@@ -448,9 +448,9 @@ jobs:
           fi
           rm -- "$EDGE_FROZEN_WORKDIR/supabase/unexpected.ts"
           printf 'workdir=%s\n' "$EDGE_FROZEN_WORKDIR" >> "$GITHUB_OUTPUT"
-      - name: Pull pinned label renderer runtime
+      - name: Prepare pinned label renderer runtime
         if: steps.edge_prep.outputs.workdir != ''
-        run: node scripts/edge/verify-label-renderer-preview.cjs --pull
+        uses: ./.github/actions/label-renderer-runtime
       - name: Check label renderer preview
         if: steps.edge_prep.outputs.workdir != ''
         env:

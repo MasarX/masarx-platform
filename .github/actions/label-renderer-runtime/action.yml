@@ -1,0 +1,40 @@
+name: Label renderer runtime image
+description: Restore or warm the digest-pinned runtime image archive
+inputs:
+  warm:
+    description: Save a missing archive without loading it into Docker
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Resolve runtime cache key
+      id: runtime
+      shell: bash
+      run: |
+        key=$(node scripts/edge/verify-label-renderer-preview.cjs --cache-key)
+        printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+    - name: Restore exact runtime digest
+      id: archive
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/label-renderer-runtime
+        key: ${{ steps.runtime.outputs.key }}
+        lookup-only: ${{ inputs.warm }}
+    - name: Pull pinned runtime on cache miss
+      if: steps.archive.outputs.cache-hit != 'true'
+      shell: bash
+      run: node scripts/edge/verify-label-renderer-preview.cjs --cache-fill "$RUNNER_TEMP/label-renderer-runtime"
+    - name: Load verified runtime archive
+      if: inputs.warm != 'true'
+      shell: bash
+      env:
+        RUNTIME_CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
+      run: |
+        node scripts/edge/verify-label-renderer-preview.cjs --cache-load "$RUNNER_TEMP/label-renderer-runtime"
+        printf 'LABEL_RENDERER_EDGE_CACHE hit=%s\n' "${RUNTIME_CACHE_HIT:-false}"
+    - name: Save runtime archive
+      if: inputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/label-renderer-runtime
+        key: ${{ steps.runtime.outputs.key }}
