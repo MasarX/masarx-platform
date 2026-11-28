@@ -115,7 +115,6 @@ describe("parseMobileV2StopDetailEnvelope", () => {
         proofChecklist: [],
         timeline: [],
       },
-      fallbackStop,
     );
 
     expect(parsed.customerPhone).toBeUndefined();
@@ -125,9 +124,21 @@ describe("parseMobileV2StopDetailEnvelope", () => {
     const parsed = parseMobileV2StopDetailEnvelope(
       {
         id: "MVT-FIRST-TASK-0606",
+        seq: 1,
+        customerInitials: "-",
+        customerName: "-",
+        trackingCode: "MVT-FIRST-TASK-0606",
+        stopType: "delivery",
+        hazards: [],
+        etaMinutes: 0,
+        distanceKm: 0,
+        window: "10:00",
+        addressLines: ["TEST0000 Olaya Riyadh", "Riyadh"],
+        parcels: [],
+        proofChecklist: [],
+        timeline: [],
         customerPhone: "+966555555555",
       },
-      fallbackStop,
     );
 
     expect(parsed.customerPhone).toBe("+966555555555");
@@ -137,6 +148,19 @@ describe("parseMobileV2StopDetailEnvelope", () => {
     const parsed = parseMobileV2StopDetailEnvelope(
       {
         id: "MVT-COD-STOP",
+        seq: 1,
+        customerInitials: "-",
+        customerName: "-",
+        trackingCode: "MVT-COD-STOP",
+        stopType: "delivery",
+        hazards: [],
+        etaMinutes: 0,
+        distanceKm: 0,
+        window: "10:00",
+        addressLines: ["TEST0000 Olaya Riyadh", "Riyadh"],
+        parcels: [],
+        proofChecklist: [],
+        timeline: [],
         paymentCollection: {
           outcome: "collected",
           method: "cash",
@@ -149,7 +173,6 @@ describe("parseMobileV2StopDetailEnvelope", () => {
           shipmentActionId: "00000000-1111-4222-8333-444444444444",
         },
       },
-      fallbackStop,
     );
 
     expect(parsed.paymentCollection).toEqual({
@@ -169,12 +192,32 @@ describe("parseMobileV2StopDetailEnvelope", () => {
     const parsed = parseMobileV2StopDetailEnvelope(
       {
         id: "MVT-FIRST-TASK-0606",
+        seq: 1,
+        customerInitials: "-",
+        customerName: "-",
+        trackingCode: "MVT-FIRST-TASK-0606",
+        stopType: "delivery",
+        hazards: [],
+        etaMinutes: 0,
+        distanceKm: 0,
+        window: "10:00",
+        addressLines: ["TEST0000 Olaya Riyadh", "Riyadh"],
+        parcels: [],
+        proofChecklist: [],
+        timeline: [],
         customerPhone: "   ",
       },
-      fallbackStop,
     );
 
     expect(parsed.customerPhone).toBeUndefined();
+  });
+
+  test("treats a payload missing a required stop field as malformed", () => {
+    expect(() =>
+      parseMobileV2StopDetailEnvelope({
+        id: "MVT-FIRST-TASK-0606",
+      }),
+    ).toThrow("mobile_v2_rpc:resolve_fieldops_stop_detail_v1 malformed payload");
   });
 });
 
