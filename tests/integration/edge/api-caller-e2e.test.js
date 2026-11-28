@@ -15,22 +15,46 @@ function isDeployedProofEnabled(env = process.env) {
     && String(env.API_CALLER_GUARDED_EGRESS_PROOF_LANE || '').trim().length > 0;
 }
 
-const runIfDeployedProof = isDeployedProofEnabled() ? describe : describe.skip;
+const deployedProofEnabled = isDeployedProofEnabled();
+const runIfDeployedProof = deployedProofEnabled ? describe : describe.skip;
 const INVOKE_JWT =
   process.env.EDGE_TASK_TOKEN ||
   process.env.API_CALLER_SHARED_SECRET ||
   process.env.API_CALLER_DB_JWT ||
   process.env.EDGE_DB_JWT ||
   '';
-const RECEIPT_CONTRACT = 'masarx.deployed-api-caller-guarded-egress.v2';
+const RECEIPT_CONTRACT = 'masarx.deployed-api-caller-guarded-egress.v3';
 const COMPONENT_AUTHORITY = 'unsigned_component_only';
+const EGRESS_MODE_INPUT = 'API_CALLER_DEPLOYED_EGRESS_MODE';
+const CHECKS_BY_EGRESS_MODE = {
+  dev_direct: ['private_target_denial'],
+  guarded_proxy: ['private_target_denial', 'controlled_public_probe'],
+};
 
 jest.setTimeout(45_000);
 
-function required(name, { trim = true } = {}) {
-  const value = String(process.env[name] || '');
+function required(name, { trim = true, env = process.env } = {}) {
+  const value = String(env[name] || '');
   if (!value.trim()) throw new Error(`[api-caller-e2e] Missing required proof input: ${name}`);
   return trim ? value.trim() : value;
+}
+
+function checksForEgressMode(egressMode) {
+  if (typeof egressMode !== 'string' || !Object.hasOwn(CHECKS_BY_EGRESS_MODE, egressMode)) {
+    throw new Error(`[api-caller-e2e] Invalid proof input: ${EGRESS_MODE_INPUT} must be dev_direct or guarded_proxy`);
+  }
+  return CHECKS_BY_EGRESS_MODE[egressMode];
+}
+
+function loadDeployedProofLane(env = process.env) {
+  const egressMode = required(EGRESS_MODE_INPUT, { trim: false, env });
+  const checkIds = checksForEgressMode(egressMode);
+  const lane = { egressMode, checkIds };
+  if (checkIds.includes('controlled_public_probe')) {
+    lane.publicProbeUrl = required('API_CALLER_GUARDED_EGRESS_PUBLIC_PROBE_URL', { env });
+    lane.expectedPublicIp = required('API_CALLER_GUARDED_EGRESS_EXPECTED_PUBLIC_IP', { env });
+  }
+  return lane;
 }
 
 function requiredFullSha(name) {
@@ -107,6 +131,7 @@ function buildComponentReceipt({
   activeDeploymentSha,
   runId,
   runAttempt,
+  egressMode,
   checks,
   generatedAt = new Date().toISOString(),
 }) {
@@ -118,6 +143,11 @@ function buildComponentReceipt({
   if (!publicChecks?.every(isPublishableCheck)) {
     throw new Error('[api-caller-e2e] Receipt evidence is not publishable');
   }
+  const expectedIds = [...checksForEgressMode(egressMode), 'exact_test_cleanup'];
+  if (publicChecks.length !== expectedIds.length ||
+      !expectedIds.every((id) => publicChecks.some((check) => check.id === id))) {
+    throw new Error('[api-caller-e2e] Receipt checks do not match the egress mode');
+  }
   const failureCount = publicChecks.filter((check) => check.status !== 'passed').length;
   const receipt = {
     schema_version: RECEIPT_CONTRACT,
@@ -127,6 +157,7 @@ function buildComponentReceipt({
     candidate_sha: candidateSha,
     run_id: runId,
     run_attempt: runAttempt,
+    egress_mode: egressMode,
     generated_at: generatedAt,
     check_count: publicChecks.length,
     failure_count: failureCount,
@@ -143,7 +174,21 @@ describe('API Caller deployed receipt component contract', () => {
     activeDeploymentSha: candidateSha,
     runId: '123456789',
     runAttempt: '1',
+    egressMode: 'guarded_proxy',
     generatedAt: '2026-07-20T00:00:00.000Z',
+  };
+  const privateDenial = {
+    id: 'private_target_denial', status: 'passed', evidence: privateTargetDenialEvidence(),
+  };
+  const publicProbe = {
+    id: 'controlled_public_probe', status: 'passed', evidence: controlledPublicProbeEvidence(),
+  };
+  const cleanup = { id: 'exact_test_cleanup', status: 'passed', evidence: { target_count: 2 } };
+  const guardedChecks = [privateDenial, publicProbe, cleanup];
+  const directChecks = [privateDenial, { ...cleanup, evidence: { target_count: 1 } }];
+  const probeInputs = {
+    API_CALLER_GUARDED_EGRESS_PUBLIC_PROBE_URL: 'https://probe.example.test/egress-ip',
+    API_CALLER_GUARDED_EGRESS_EXPECTED_PUBLIC_IP: '203.0.113.1',
   };
 
   test('selects deployed proof only for an explicit non-empty proof lane', () => {
@@ -162,19 +207,57 @@ describe('API Caller deployed receipt component contract', () => {
     })).toBe(true);
   });
 
-  test('emits only an exact-SHA unsigned component with redacted network evidence', () => {
-    const receipt = buildComponentReceipt({
-      candidateSha,
-      activeDeploymentSha: candidateSha,
-      runId: receiptInputs.runId,
-      runAttempt: receiptInputs.runAttempt,
-      checks: [{
-        id: 'controlled_public_probe',
-        status: 'passed',
-        evidence: { egress_ip_matches_expected: true },
-      }],
-      generatedAt: '2026-07-20T00:00:00.000Z',
+  test.each([undefined, '', '   '])('rejects missing deployed egress mode %#', (egressMode) => {
+    expect(() => loadDeployedProofLane({ API_CALLER_DEPLOYED_EGRESS_MODE: egressMode }))
+      .toThrow('Missing required proof input: API_CALLER_DEPLOYED_EGRESS_MODE');
+  });
+
+  test.each(['proxy', ' dev_direct', 'toString'])('rejects invalid deployed egress mode %#', (egressMode) => {
+    expect(() => loadDeployedProofLane({ API_CALLER_DEPLOYED_EGRESS_MODE: egressMode }))
+      .toThrow('API_CALLER_DEPLOYED_EGRESS_MODE must be dev_direct or guarded_proxy');
+  });
+
+  test('loads the DEV direct lane and builds its receipt without public probe inputs', () => {
+    const lane = loadDeployedProofLane({ API_CALLER_DEPLOYED_EGRESS_MODE: 'dev_direct' });
+    expect(lane).toEqual({ egressMode: 'dev_direct', checkIds: ['private_target_denial'] });
+    const receipt = buildComponentReceipt({ ...receiptInputs, egressMode: lane.egressMode, checks: directChecks });
+    expect(receipt).toMatchObject({ egress_mode: 'dev_direct', status: 'passed', check_count: 2 });
+    expect(receipt.checks.map(({ id }) => id)).toEqual(['private_target_denial', 'exact_test_cleanup']);
+    expect(() => buildComponentReceipt({ ...receiptInputs, egressMode: lane.egressMode, checks: guardedChecks }))
+      .toThrow('Receipt checks do not match the egress mode');
+  });
+
+  test('loads both checks and the public probe inputs in the guarded proxy lane', () => {
+    expect(loadDeployedProofLane({ API_CALLER_DEPLOYED_EGRESS_MODE: 'guarded_proxy', ...probeInputs })).toEqual({
+      egressMode: 'guarded_proxy',
+      checkIds: ['private_target_denial', 'controlled_public_probe'],
+      publicProbeUrl: probeInputs.API_CALLER_GUARDED_EGRESS_PUBLIC_PROBE_URL,
+      expectedPublicIp: probeInputs.API_CALLER_GUARDED_EGRESS_EXPECTED_PUBLIC_IP,
     });
+  });
+
+  test.each(Object.keys(probeInputs))('requires %s in the guarded proxy lane', (name) => {
+    expect(() => loadDeployedProofLane({
+      API_CALLER_DEPLOYED_EGRESS_MODE: 'guarded_proxy', ...probeInputs, [name]: '',
+    })).toThrow(`Missing required proof input: ${name}`);
+  });
+
+  test('rejects missing or duplicate declared receipt checks', () => {
+    for (const checks of [directChecks, [privateDenial, privateDenial, cleanup]]) {
+      expect(() => buildComponentReceipt({ ...receiptInputs, checks }))
+        .toThrow('Receipt checks do not match the egress mode');
+    }
+  });
+
+  test.each(['not_run', 'failed'])('records a failed receipt when a declared check is %s', (status) => {
+    const checks = [privateDenial, { id: publicProbe.id, status }, cleanup];
+    expect(buildComponentReceipt({ ...receiptInputs, checks })).toMatchObject({
+      status: 'failed', failure_count: 1,
+    });
+  });
+
+  test('emits only an exact-SHA unsigned component with redacted network evidence', () => {
+    const receipt = buildComponentReceipt({ ...receiptInputs, checks: guardedChecks });
     expect(receipt).toMatchObject({
       authority: 'unsigned_component_only',
       requires_external_signature: true,
@@ -202,11 +285,12 @@ describe('API Caller deployed receipt component contract', () => {
   });
 
   test('binds exact run identity strings into the receipt digest', () => {
-    const { receipt_sha256: digest, ...receipt } = buildComponentReceipt({ ...receiptInputs, checks: [] });
+    const { receipt_sha256: digest, ...receipt } = buildComponentReceipt({ ...receiptInputs, checks: guardedChecks });
     expect(receipt.run_id).toBe(receiptInputs.runId);
     expect(receipt.run_attempt).toBe(receiptInputs.runAttempt);
     expect(digest).toBe(sha256(JSON.stringify(receipt)));
-    expect(buildComponentReceipt({ ...receiptInputs, runAttempt: '2', checks: [] }).receipt_sha256).not.toBe(digest);
+    expect(buildComponentReceipt({ ...receiptInputs, runAttempt: '2', checks: guardedChecks }).receipt_sha256)
+      .not.toBe(digest);
   });
 
   test.each(['runId', 'runAttempt'].flatMap((field) =>
@@ -216,15 +300,16 @@ describe('API Caller deployed receipt component contract', () => {
       .toThrow('[api-caller-e2e] Run identity is missing or invalid');
   });
 
-  test('publishes only the v2 receipt fields and redacted deployed check evidence', () => {
-    const receipt = buildComponentReceipt({ ...receiptInputs, checks: [
-      { id: 'private_target_denial', status: 'passed', evidence: privateTargetDenialEvidence() },
-      { id: 'controlled_public_probe', status: 'passed', evidence: controlledPublicProbeEvidence() },
-    ] });
-    expect(receipt.schema_version).toBe('masarx.deployed-api-caller-guarded-egress.v2');
+  test('publishes only the v3 receipt fields and redacted deployed check evidence', () => {
+    const receipt = buildComponentReceipt({ ...receiptInputs, checks: guardedChecks });
+    expect(receipt.schema_version).toBe('masarx.deployed-api-caller-guarded-egress.v3');
+    expect(receipt.egress_mode).toBe('guarded_proxy');
+    expect(receipt.checks.map(({ id }) => id)).toEqual([
+      'private_target_denial', 'controlled_public_probe', 'exact_test_cleanup',
+    ]);
     expect(Object.keys(receipt)).toEqual([
       'schema_version', 'authority', 'requires_external_signature', 'status', 'candidate_sha', 'run_id',
-      'run_attempt', 'generated_at', 'check_count', 'failure_count', 'checks', 'receipt_sha256',
+      'run_attempt', 'egress_mode', 'generated_at', 'check_count', 'failure_count', 'checks', 'receipt_sha256',
     ]);
     const { receipt_sha256: digest, ...payload } = JSON.parse(JSON.stringify(receipt));
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
@@ -268,23 +353,20 @@ describe('API Caller deployed receipt component contract', () => {
 });
 
 runIfDeployedProof('API Caller guarded egress deployed proof', () => {
+  const lane = deployedProofEnabled ? loadDeployedProofLane() : null;
+  const checkIds = lane?.checkIds ?? CHECKS_BY_EGRESS_MODE.guarded_proxy;
   let pool;
   let proofSetupComplete = false;
   let supabaseUrl;
   let authToken;
   let anonKey;
-  let publicProbeUrl;
-  let expectedPublicIp;
   let candidateSha;
   let activeDeploymentSha;
   let runId;
   let runAttempt;
   let policyDeniedCode;
   let receiptPath;
-  const proofChecks = new Map([
-    ['private_target_denial', { id: 'private_target_denial', status: 'not_run' }],
-    ['controlled_public_probe', { id: 'controlled_public_probe', status: 'not_run' }],
-  ]);
+  const proofChecks = new Map(checkIds.map((id) => [id, { id, status: 'not_run' }]));
   const cleanupTargets = [];
 
   beforeAll(() => {
@@ -293,8 +375,6 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
     authToken = String(INVOKE_JWT || '').trim();
     if (!authToken) throw new Error('[api-caller-e2e] Missing required proof input: API caller invoke JWT');
     anonKey = String(process.env.SUPABASE_ANON_KEY || '').trim();
-    publicProbeUrl = required('API_CALLER_GUARDED_EGRESS_PUBLIC_PROBE_URL');
-    expectedPublicIp = required('API_CALLER_GUARDED_EGRESS_EXPECTED_PUBLIC_IP');
     candidateSha = requiredFullSha('API_CALLER_GUARDED_EGRESS_PROOF_SHA');
     activeDeploymentSha = requiredFullSha('API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA');
     if (candidateSha !== activeDeploymentSha) {
@@ -343,6 +423,7 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
       activeDeploymentSha,
       runId,
       runAttempt,
+      egressMode: lane.egressMode,
       checks,
     });
     writeReceipt(receiptPath, receipt);
@@ -438,7 +519,7 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
     });
   }
 
-  test('rejects a private target before transport with exact terminal evidence', async () => {
+  async function checkPrivateTargetDenial() {
     const privateUrl = `https://127.0.0.1:1/${crypto.randomUUID()}`;
     const { jobId, effectiveTransport } = await createCommittedJob(privateUrl);
     expect(effectiveTransport).toBe('guarded_proxy');
@@ -462,14 +543,11 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
     expect(rows[0].response_status_code).toBe(0);
     expect(rows[0].retry_count).toBe(1);
     expect(exactPrivateTargetDenialCode(rows[0].error_message, privateUrl, policyDeniedCode)).toBe(denialCode);
-    proofChecks.set('private_target_denial', {
-      id: 'private_target_denial',
-      status: 'passed',
-      evidence: privateTargetDenialEvidence(),
-    });
-  });
+    return privateTargetDenialEvidence();
+  }
 
-  test('routes the controlled public probe through deployed api-caller and records the fixed egress IP', async () => {
+  async function checkControlledPublicProbe() {
+    const { publicProbeUrl, expectedPublicIp } = lane;
     const separator = publicProbeUrl.includes('?') ? '&' : '?';
     const proofUrl = `${publicProbeUrl}${separator}proof_id=${encodeURIComponent(crypto.randomUUID())}`;
     const { jobId, effectiveTransport } = await createCommittedJob(proofUrl);
@@ -493,10 +571,25 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
     expect(rows[0].status).toBe('completed');
     expect(rows[0].response_status_code).toBe(200);
     expect(rows[0].response_body?.egress_ip).toBe(expectedPublicIp);
-    proofChecks.set('controlled_public_probe', {
-      id: 'controlled_public_probe',
-      status: 'passed',
-      evidence: controlledPublicProbeEvidence(),
+    return controlledPublicProbeEvidence();
+  }
+
+  const checks = {
+    private_target_denial: [
+      'rejects a private target before transport with exact terminal evidence', checkPrivateTargetDenial,
+    ],
+    controlled_public_probe: [
+      'routes the controlled public probe through deployed api-caller and records the fixed egress IP',
+      checkControlledPublicProbe,
+    ],
+  };
+  for (const id of checkIds) {
+    const [name, runCheck] = checks[id];
+    test(name, async () => {
+      const check = proofChecks.get(id);
+      check.status = 'failed';
+      check.evidence = await runCheck();
+      check.status = 'passed';
     });
-  });
+  }
 });
