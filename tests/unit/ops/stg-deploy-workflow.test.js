@@ -8,11 +8,28 @@ const { evaluate } = require('../../../scripts/deploy/apply-guard.cjs');
 
 const root = resolve(__dirname, '../../..');
 const workflow = parse(readFileSync(resolve(root, '.github/workflows/deploy.yml'), 'utf8'));
+const staging = parse(readFileSync(resolve(root, '.github/workflows/deploy-stg.yml'), 'utf8'));
 const { database, summary } = workflow.jobs;
 const preflight = database.steps.find(step => step.id === 'egress_preflight');
 const deploy = database.steps.find(step => step.id === 'deploy');
 const refGuard = summary.steps[0].run;
 const deployJobs = ['database', 'console', 'portal', 'landing', 'ingress'];
+
+test('release candidate pushes and exact-SHA dispatches share the serialized staging caller', () => {
+  expect(staging.on).toEqual({
+    push: { tags: ['v*-rc.*'] },
+    workflow_dispatch: { inputs: { expected_sha: expect.objectContaining({ type: 'string', required: true }) } },
+  });
+  expect(staging.permissions).toEqual({ contents: 'read' });
+  expect(staging.jobs).toEqual({
+    deploy: {
+      permissions: { actions: 'read', checks: 'read', contents: 'read' },
+      concurrency: { group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' },
+      uses: './.github/workflows/deploy.yml',
+      with: { environment: 'stg', mode: 'deploy', expected_sha: '${{ inputs.expected_sha }}' },
+    },
+  });
+});
 
 test('reuses deploy jobs with a target environment and the release evidence permission', () => {
   expect(workflow.on.workflow_call.inputs).toEqual({
@@ -56,13 +73,14 @@ test.each([
 });
 
 test.each([
-  ['dev', 'refs/heads/main', '', 'true', 'true'],
-  ['stg', 'refs/tags/v0.2.0-rc.1', '', 'true', 'false'],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'dev', 'true', 'false'],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'true', 'true'],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'false', 'false'],
-])('deploy guard for %s on %s with target %j and credentials %s reports configured=%s',
-  (environment, ref, target, credentials, configured) => {
+  ['dev', 'refs/heads/main', '', 'true', 'true', 0],
+  ['dev', 'refs/heads/main', '', 'false', 'false', 0],
+  ['stg', 'refs/tags/v0.2.0-rc.1', '', 'true', 'false', 1],
+  ['stg', 'refs/tags/v0.2.0-rc.1', 'dev', 'true', 'false', 1],
+  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'true', 'true', 0],
+  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'false', 'false', 1],
+])('deploy guard for %s on %s with target %j and credentials %s reports configured=%s and exits %i',
+  (environment, ref, target, credentials, configured, status) => {
     const directory = mkdtempSync(join(tmpdir(), 'stg-deploy-guard-'));
     try {
       for (const name of deployJobs) {
@@ -74,6 +92,7 @@ test.each([
             CONFIGURED: credentials,
             DEPLOY_ENV: environment,
             DEPLOY_TARGET_ENV: target,
+            GITHUB_JOB: name,
             GITHUB_OUTPUT: output,
             GITHUB_REF: ref,
             STG_RELEASE_REF_PATTERN: workflow.env.STG_RELEASE_REF_PATTERN,
@@ -81,14 +100,40 @@ test.each([
           encoding: 'utf8',
         });
         expect(result.error).toBeUndefined();
-        expect(result.status).toBe(0);
+        expect(result.status).toBe(status);
         expect(readFileSync(output, 'utf8')).toBe(`configured=${configured}\n`);
-        expect(result.stdout).toBe(configured === 'false' ? `::notice::${name} skipped: not configured\n` : '');
+        if (status === 1) {
+          expect(result.stdout).toContain(`::error::${name} is not configured for staging.`);
+        } else {
+          expect(result.stdout).toBe(configured === 'false' ? `::notice::${name} skipped: not configured\n` : '');
+        }
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+test('staging uses the renderer pre-apply before migration push', () => {
+  const preapply = [
+    'preapply_mode=executor',
+    'if [[ "$DEPLOY_ENV" == stg ]]; then',
+    '  preapply_mode=renderer',
+    'fi',
+    'bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"',
+  ].join('\n');
+  expect(deploy.run).toContain(preapply);
+  expect(deploy.run.indexOf(preapply)).toBeLessThan(deploy.run.indexOf('"$cli" db push --linked'));
+});
+
+test.each(['console', 'portal'])('staging %s publishes its preview with stable alias assignment confined to DEV', surface => {
+  const appDeploy = workflow.jobs[surface].steps.find(step => step.id === 'deploy');
+  expect(appDeploy.run).toContain([
+    'if [[ "$DEPLOY_ENV" == dev ]]; then',
+    `  node scripts/ops/vercel/validate-build.js dev-alias ${surface} "$url" "$marker"`,
+    'fi',
+    'printf \'%s\' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture',
+  ].join('\n'));
+});
 
 test('staging must pass guarded egress preflight before database mutations', () => {
   const frozenLock = database.steps.find(step => step.id === 'edge_lock');

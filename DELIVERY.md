@@ -30,6 +30,7 @@ Follows engineering standard v1.29.9.
 | [Console V2 Auth qualification](.github/workflows/console-v2-auth-qualification.yml) | One manual job binds the #629 source and starts local production-mode builds for the [Auth qualification](https://github.com/MasarX/masarx-platform/issues/684). |
 | [Verify prebuilt](.github/workflows/verify-prebuilt.yml) | Checks the Console and Portal prebuilt packaging contract on matching PR paths. |
 | [Deploy DEV](.github/workflows/deploy.yml) | `deploy` applies the database and deploys registered Edge Functions, Console, Portal, Landing and ingress. Manual `dry-run` checks the database apply and `api-schemas` reports API schema diagnostics. The report-only `e2e-report` job checks anonymous Console and Portal flows after both apps deploy when their previews allow access. |
+| [Deploy staging](.github/workflows/deploy-stg.yml) | Deploys from a numbered release candidate tag push or manual dispatch on the tag with its full commit SHA. Reuses the database, Edge, Console, Portal, Landing and ingress deploy jobs. |
 | [DEV executor plan diagnostic](.github/workflows/dev-executor-plan-diagnostic.yml) | Manual from `main`. `executor-plan` reads closure metadata. `find-extent-acl` reports effective client EXECUTE privileges and remaining EXECUTE grantors on `find_extent` in DEV, and fails if `anon` or `authenticated` can execute it or a grantor is not `postgres`. |
 | [Disable Console V2 DEV provider subdomain](.github/workflows/disable-console-v2-dev-subdomain.yml) | Manual dispatch from `main` only. Disables the Console V2 DEV Worker provider subdomain and preview URLs and verifies both settings in the run summary. Remove this workflow once the Console V2 DEV deploy ([#616](https://github.com/MasarX/masarx-platform/pull/616)) owns the setting. |
 | [DEV outbound probe](.github/workflows/dev-outbound-probe.yml) | Measures synthetic outbound dispatch and counts failures by fixed reason. |
@@ -94,7 +95,7 @@ Servers delivers each run's private `result.json` and `nightly.log` under its UT
 
 - `ci` runs per change and creates an isolated database with generated fixtures when the database lane runs.
 - `dev` hosts the integration database and receives deployments on merges to `main`. Use generated fixtures for validation.
-- `stg` is the GitHub environment for production-like qualification with approved test data. It has no deployed project, and the deploy gate is pending.
+- `stg` is the GitHub environment for production-like qualification with approved test data. The first deployment is pending the owner's go and the staging configuration checks below.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
 - DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
 - Keep each environment's data separate. Use generated fixtures for tests.
@@ -153,7 +154,15 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 - The routine DEV deploy audit row is the workflow run summary. It includes the G1–G3 guard decisions, the G4 apply summary and the final job's per-surface results table.
 - Each production deploy requires the owner's explicit approval. Production deployments are paused until the production deploy gate is ready. Verify a production backup before every production deploy. Keep the previous version ready, check health after deploy and roll back immediately on failure.
 - Use the [production release runbook](docs/ops/production-release.md) for the managed database setup, backup check, approval preflight and artifact promotion.
-- Gap: No production rollback command or staging/production deploy audit row is defined.
+- Gap: No production rollback command or production deploy audit row is defined.
+
+### Staging deploys
+
+- After the one-time gate approval and the owner's go for the first deployment, push an annotated release candidate tag on a commit from `main` that contains [Deploy staging](.github/workflows/deploy-stg.yml) and passed `ci-gate` and the DEV database apply at that exact SHA. For a manual dispatch, select the release candidate tag ref and provide its full commit as `expected_sha`. The caller runs deploy mode and queues staging runs in one group.
+- Use staging-scoped credentials, targets and generated data. Set `DEPLOY_TARGET_ENV=stg` in the `stg` environment and verify the variable is absent at repository level. Missing or mismatched staging markers and missing required deploy settings fail the affected job. Before the database apply, the deploy verifies guarded egress and runs the renderer upgrade pre-apply. Console and Portal publish previews on their staging projects.
+- Staging tracks its own database apply history. Before re-arming a failed apply, review its migration history and any committed effects. Set the staging environment variable `DB_REARMED_AT` to a valid timestamp later than the failed attempt's completion and no later than the current time. The optional `DB_APPLY_HISTORY_DAYS` sets the staging lookback.
+- The staging run summary is the deploy audit row. It records the release and apply decisions, the guarded egress mode, outbound wake read-back and per-surface results. Link the run from the release candidate's record before Actions retention expires.
+- For the first run, confirm that each staging job's configuration guard passed with `DEPLOY_TARGET_ENV` set only at environment level. This verifies that the environment variable reached job-level `env`. Record the tagged SHA, run, apply and Edge publication outcomes and approved staging smoke results on [#243](https://github.com/MasarX/masarx-platform/issues/243).
 
 ## Security
 
@@ -165,8 +174,7 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 
 | Engineering standard rule | Reason for the deviation | Review date |
 | --- | --- | --- |
-| Design principles · Configurable environments and operational limits | The deploy workflow needs a configurable environment selector, and [apply-guard.cjs](scripts/deploy/apply-guard.cjs) needs a configurable DEV history window before the workflow can reuse the guard across environments. | 2026-12-15 |
-| Environments / Security and privacy · Staging deployment and rollback rehearsal | Staging needs a deploy gate that can run a rollback rehearsal and retain its evidence. GO: Portfolio Lead 2026-11-22, review 2026-11-29. Accepted only while production stays paused; the production rollback command and a rehearsed staging rollback must exist before the first production deploy ([#200](https://github.com/MasarX/masarx-platform/issues/200)). | 2026-11-29 |
+| Environments / Security and privacy · Staging rollback rehearsal | The staging deploy audit uses the workflow run summary. The staging rollback command and rehearsal remain in [#200](https://github.com/MasarX/masarx-platform/issues/200). The 22 November deviation applies while production stays paused. Rehearse staging rollback and qualify the production rollback command before the first production deploy. | 2026-11-29 |
 | Environments / Security and privacy · Production deployment and rollback | The production deploy gate, rollback command and audit recording still need implementation. GO: Portfolio Lead 2026-11-22, review 2026-11-29. Accepted only while production stays paused; the production rollback command and a rehearsed staging rollback must exist before the first production deploy ([#200](https://github.com/MasarX/masarx-platform/issues/200)). | 2026-11-29 |
 | Environments · Build and attest once on `main`, verify and record the same digest at each deployment | [Deploy DEV](.github/workflows/deploy.yml) still needs to consume, verify and record main-build artifacts. The separate [tag workflow](.github/workflows/release-on-tag.yml) supplies an attested archive for Landing only. [#483](https://github.com/MasarX/masarx-platform/issues/483) tracks promoting the qualified Landing archive and retaining it for the promotion and rollback window. The full change is tracked in [#285](https://github.com/MasarX/masarx-platform/issues/285) and depends on [#236](https://github.com/MasarX/masarx-platform/issues/236) and the staging deploy path ([#243](https://github.com/MasarX/masarx-platform/issues/243)). | 2026-12-15 |
 | Branches, merging and releases · Zero required human approvals | The ruleset still needs to turn off `require_extra_approval_for_unattributed_changes: true`. | 2026-12-15 |
