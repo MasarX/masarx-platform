@@ -1,15 +1,15 @@
 // #940: the list state view takes its default loading, error and retry text from the
-// FieldOps catalog for the active V2 locale, so a caller that passes no text never
-// shows untranslated copy. Caller text still wins.
+// FieldOps catalog for the locale its caller passes, so a caller that passes no text
+// never shows untranslated copy. Caller text still wins. The view stays a pure render
+// function: it is checked both as a plain call and through the React renderer.
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { getFieldOpsStrings } from "../../../apps/fieldops/src/i18n";
-import { MobileV2ListStateView } from "../../../apps/fieldops/src/mobile-v2-list-state-view";
 import {
-  __INTERNAL_MOBILE_V2_THEME,
-  type MobileV2ThemeContextValue,
-} from "../../../apps/fieldops/src/mobile-v2-theme-context";
+  MobileV2ListStateView,
+  type MobileV2ListStateViewProps,
+} from "../../../apps/fieldops/src/mobile-v2-list-state-view";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
@@ -20,17 +20,29 @@ jest.mock("react-native-svg", () => {
 // The view must share the static renderer's React instance.
 jest.mock(require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }), () => jest.requireActual("react"));
 
-function render(locale: MobileV2ThemeContextValue["locale"], props: Partial<React.ComponentProps<typeof MobileV2ListStateView>> = {}) {
-  const view = React.createElement(MobileV2ListStateView, {
+function viewProps(locale: string, props: Partial<MobileV2ListStateViewProps> = {}): MobileV2ListStateViewProps {
+  return {
     theme: MOBILE_V2_THEMES.hivis,
+    locale,
     isLoading: false,
     isError: true,
     onRetry: () => undefined,
     children: null,
     ...props,
-  });
-  const value = { locale } as MobileV2ThemeContextValue;
-  return renderToStaticMarkup(React.createElement(__INTERNAL_MOBILE_V2_THEME.Context.Provider, { value }, view));
+  };
+}
+
+function render(locale: string, props: Partial<MobileV2ListStateViewProps> = {}): string {
+  return renderToStaticMarkup(React.createElement(MobileV2ListStateView, viewProps(locale, props)));
+}
+
+// Shallow walk of a plain call's element tree: every string in children and in
+// string props (such as accessibilityLabel), without rendering nested components.
+function shallowStrings(node: unknown): string[] {
+  if (typeof node === "string") return [node];
+  if (Array.isArray(node)) return node.flatMap(shallowStrings);
+  if (node === null || typeof node !== "object" || !("props" in node)) return [];
+  return Object.values((node as { props: Record<string, unknown> }).props).flatMap(shallowStrings);
 }
 
 describe("MobileV2ListStateView default text", () => {
@@ -44,6 +56,22 @@ describe("MobileV2ListStateView default text", () => {
     expect(html).toContain(strings.listState.errorMessage);
     expect(html).toContain(`>${strings.liveReads.retry}<`);
     expect(html).toContain(`aria-label="${strings.listState.retryAccessibility}"`);
+  });
+
+  test.each([
+    ["ar-SA", "ar"],
+    ["en-SA", "en"],
+  ] as const)("a plain call with locale %s returns the %s catalog text", (locale, catalog) => {
+    const strings = getFieldOpsStrings(catalog);
+    const errorText = shallowStrings(MobileV2ListStateView(viewProps(locale)));
+    expect(errorText).toEqual(expect.arrayContaining([
+      strings.listState.errorTitle,
+      strings.listState.errorMessage,
+      strings.liveReads.retry,
+      strings.listState.retryAccessibility,
+    ]));
+    const loadingText = shallowStrings(MobileV2ListStateView(viewProps(locale, { isLoading: true })));
+    expect(loadingText).toEqual(expect.arrayContaining([strings.listState.loading, strings.listState.loadingDetail]));
   });
 
   test("loading state uses the Arabic catalog", () => {

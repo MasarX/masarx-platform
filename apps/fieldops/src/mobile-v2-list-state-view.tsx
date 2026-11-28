@@ -11,7 +11,6 @@ import { ActivityIndicator, Text, View, type StyleProp, type ViewStyle } from "r
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -22,6 +21,8 @@ import {
 
 export interface MobileV2ListStateViewProps {
   readonly theme: MobileV2Theme;
+  /** Active V2 locale; selects the catalog for the default loading, error and retry text. */
+  readonly locale?: string;
   readonly isLoading: boolean;
   readonly isError: boolean;
   readonly errorMessage?: string;
@@ -48,8 +49,8 @@ export function MobileV2ListStateView(
   props: MobileV2ListStateViewProps,
 ): React.ReactElement {
   const { theme } = props;
-  // Default text follows the active V2 locale, so a caller that passes no text never shows untranslated copy.
-  const strings = getStrings(resolveLocaleCode(useOptionalMobileV2Theme()?.locale));
+  // Locale is a prop, not context, so callers and tests can still call this as a pure render function.
+  const strings = getStrings(resolveLocaleCode(props.locale));
   const copy = strings.listState;
   if (props.isLoading) {
     return (

@@ -4481,6 +4481,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         {routeReadDenied ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={false}
             isError
             errorTitle={routeReadAccess.title}
@@ -4493,6 +4494,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : gatedTabAccess === "pending" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={!navigationRpc.isError}
             isError={navigationRpc.isError}
             errorMessage={formatMobileV2UserError(navigationRpc.error, strings.liveReads.accessLoadFailed)}
@@ -4567,6 +4569,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           // Previously this tab fell through to a debug sandbox.
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(loaderTodayRpc)}
             isError={loaderTodayRpc.isError}
             errorMessage={formatMobileV2UserError(loaderTodayRpc.error, "Unable to load loader home")}
@@ -4601,6 +4604,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           // screen (resolver-backed via useFieldopsRiderTodayRpc).
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(riderTodayRpc)}
             isError={riderTodayRpc.isError}
             errorMessage={formatMobileV2UserError(riderTodayRpc.error, "Unable to load rider home")}
@@ -4690,6 +4694,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2ListStateView
                 theme={ctx.theme}
+                locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(supervisorQueueRpc)}
                 isError={supervisorQueueRpc.isError}
                 errorMessage={formatMobileV2UserError(supervisorQueueRpc.error, "Unable to load supervisor queue")}
@@ -4715,6 +4720,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               return (
                 <MobileV2ListStateView
                   theme={ctx.theme}
+                  locale={ctx.locale}
                   isLoading={isMobileV2ListLoading(tripsRpc)}
                   isError={tripsRpc.isError}
                   onRetry={() => { void tripsRpc.refetch(); }}
@@ -4789,6 +4795,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2ListStateView
                 theme={ctx.theme}
+                locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(eorRpc)}
                 isError={eorRpc.isError}
                 errorMessage={formatMobileV2UserError(eorRpc.error, "Unable to load end-of-route checklist")}
@@ -4881,6 +4888,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-settlements" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(settlementsRpc)}
             isError={settlementsRpc.isError}
             errorMessage={formatMobileV2UserError(settlementsRpc.error, "Unable to load settlements")}
@@ -4896,6 +4904,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-cod-ledger" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(cashDropRpc) || isMobileV2ListLoading(routeRpc)}
             isError={cashDropRpc.isError || routeRpc.isError}
             errorMessage={formatMobileV2UserError(cashDropRpc.error ?? routeRpc.error, "Unable to load COD ledger")}
@@ -4964,6 +4973,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-cash-drop" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(cashDropRpc)}
             isError={cashDropRpc.isError}
             errorMessage={formatMobileV2UserError(cashDropRpc.error, "Unable to load cash drop")}
@@ -5056,6 +5066,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-hold" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(holdRpc)}
             isError={holdRpc.isError}
             errorMessage={formatMobileV2UserError(holdRpc.error, "Unable to load hold queue")}
@@ -5093,6 +5104,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2ListStateView
                 theme={ctx.theme}
+                locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(hubPickupRpc)}
                 isError={hubPickupRpc.isError}
                 errorMessage={formatMobileV2UserError(hubPickupRpc.error, "Unable to load pickup queue")}
@@ -5194,6 +5206,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-returns" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(returnsRpc)}
             isError={returnsRpc.isError}
             errorMessage={formatMobileV2UserError(returnsRpc.error, "Unable to load returns")}
@@ -5312,6 +5325,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-wallet" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(walletRpc)}
             isError={walletRpc.isError}
             errorMessage={formatMobileV2UserError(walletRpc.error, "Unable to load wallet")}
@@ -5398,6 +5412,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-pre-shift" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
             errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load pre-shift status")}
@@ -5425,6 +5440,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-cleaning" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
             errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load cleaning status")}
@@ -5456,6 +5472,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-kyc-id" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
             errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load documents")}
@@ -5475,6 +5492,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-kyc-vehicle" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
             errorMessage={onboardingReadbackRpc.error ? formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load vehicle registration") : kycVehicleError ?? undefined}
@@ -5509,6 +5527,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-kyc-vehicle-photos" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
             errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load vehicle photos")}
@@ -5534,6 +5553,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           // live projection, or the showcase fixture), with its list states.
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(routeRpc)}
             isError={routeRpc.isError}
             errorMessage={formatMobileV2UserError(routeRpc.error, strings.liveReads.todayLoadFailed)}
@@ -5584,6 +5604,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-lookup" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(lookupRpc)}
             isError={lookupRpc.isError}
             errorMessage={formatMobileV2UserError(lookupRpc.error, "Unable to load lookup")}
@@ -5634,6 +5655,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-sortation" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(sortationRpc)}
             isError={sortationRpc.isError}
             errorMessage={formatMobileV2UserError(sortationRpc.error, "Unable to load sortation")}
@@ -5704,6 +5726,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               return (
                 <MobileV2ListStateView
                   theme={ctx.theme}
+                  locale={ctx.locale}
                   isLoading={isMobileV2ListLoading(tripsRpc)}
                   isError={tripsRpc.isError}
                   onRetry={() => { void tripsRpc.refetch(); }}
@@ -5798,6 +5821,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-trips" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(tripsRpc)}
             isError={tripsRpc.isError}
             errorMessage={formatMobileV2UserError(tripsRpc.error, "Unable to load trips")}
@@ -5822,6 +5846,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               return (
                 <MobileV2ListStateView
                   theme={ctx.theme}
+                  locale={ctx.locale}
                   isLoading={isMobileV2ListLoading(pickupsRpc)}
                   isError={pickupsRpc.isError}
                   onRetry={() => { void pickupsRpc.refetch(); }}
@@ -5932,6 +5957,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-pickups" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(pickupsRpc)}
             isError={pickupsRpc.isError}
             errorMessage={formatMobileV2UserError(pickupsRpc.error, "Unable to load pickups")}
@@ -6371,6 +6397,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-stop" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(stopDetailRpc)}
             isError={stopDetailRpc.isError}
             errorMessage={formatMobileV2UserError(stopDetailRpc.error, "Unable to load stop details")}
@@ -6500,6 +6527,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           // with MOBILE_V2_PREVIEW_ROUTE as the preview/offline fallback.
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(routeRpc) || mapPolicyQuery.isLoading}
             isError={routeRpc.isError || mapPolicyQuery.isError || mapPolicy === null}
             errorMessage={
@@ -6605,6 +6633,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           // "not computed" values, never fabricated estimates.
           <MobileV2ListStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             isLoading={isMobileV2ListLoading(routeRpc)}
             isError={routeRpc.isError}
             errorMessage={formatMobileV2UserError(routeRpc.error, "Unable to load route")}
@@ -6871,6 +6900,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           submit_fieldops_incident_v1 — no toast-only stub. */}
       <MobileV2IncidentSheet
         theme={ctx.theme}
+        locale={ctx.locale}
         visible={incidentSheetOpen}
         onClose={() => {
           setIncidentSheetOpen(false);
