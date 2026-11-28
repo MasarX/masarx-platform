@@ -74,7 +74,7 @@ function runPolicyReadout(input) {
   `, { POLICY_FIXTURE: input, GITHUB_STEP_SUMMARY: '/dev/null' });
 }
 
-test('deploy enables dispatch for DEV only and syncs between migrations and Edge deploy', () => {
+test('deploy enables dispatch for DEV and staging and syncs between migrations and Edge deploy', () => {
   const dispatchEnabled = deploy.env.EDGE_DISPATCH_ENABLED;
   expect(dispatchEnabled).toBe("${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}");
   const evaluateDispatch = new Function('env', `return ${dispatchEnabled.slice(3, -2)}`);
