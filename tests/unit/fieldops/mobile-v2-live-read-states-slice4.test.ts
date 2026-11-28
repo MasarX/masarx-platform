@@ -237,21 +237,58 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
     expect(readLive).not.toHaveBeenCalled();
   });
 
-  test("the route read goes through fieldopsSurfaceQuery and its strict task reader", () => {
-    const hooks = readFileSync(resolve(SRC, "mobile-v2-rpc-hooks.ts"), "utf8");
-    const start = hooks.indexOf("export function useFieldopsRouteRpc(");
-    const body = hooks.slice(start, hooks.indexOf("\nexport ", start + 1));
-    expect(start).toBeGreaterThan(-1);
-    expect(body).toMatch(/\.\.\.fieldopsSurfaceQuery<MobileV2RouteEnvelope>\(ctx\.supabase, fallback,/);
-    expect(body).toContain("readFieldopsTaskList(raw)");
-    expect(body).toContain("today: projectMobileV2TodaySummary(rows, currency)");
+  // Synthetic live route: two open stops on one route run. The manifest
+  // RPC is reported missing, which the route read treats as "no manifest".
+  const LIVE_ROUTE_TASKS = [1, 2].map((n) => ({
+    ...RAW_TASK,
+    task_id: `stop:00000000-0000-4000-8000-00000000001${n}`,
+    title: `TEST-001${n}`,
+    code: `TEST-001${n}`,
+    urgency: n === 1 ? "now" : "today",
+    meta: { route_run_id: "00000000-0000-4000-8000-000000000100", sequence_order: n, cod_amount: 40 * n },
+  }));
+
+  function liveRouteQuery(tasks: unknown) {
+    const { fieldopsRouteQuery } =
+      require("../../../apps/fieldops/src/mobile-v2-rpc-hooks") as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+    const missing = { data: null, error: { message: "PGRST202: Could not find the function" } };
+    const calls: string[] = [];
+    const rpc = async (name: string) => {
+      calls.push(name);
+      return { data: tasks, error: null };
+    };
+    const client = { rpc, schema: () => ({ rpc: async () => missing }) } as unknown as Parameters<typeof fieldopsSurfaceQuery>[0];
+    return { query: fieldopsRouteQuery({ supabase: client, activeRole: "driver", policyContext: {} }, { fallback: routeFixture() }), calls };
+  }
+
+  test("the route read goes through fieldopsSurfaceQuery and its strict task reader", async () => {
+    const { query, calls } = liveRouteQuery(LIVE_ROUTE_TASKS);
+    expect(query.initialData).toBeUndefined();
+    const envelope = await query.queryFn();
+    expect(calls).toEqual(["resolve_fieldops_tasks_v1"]);
+    expect(envelope.rows.map((r) => r.id)).toEqual(LIVE_ROUTE_TASKS.map((t) => t.task_id));
+    expect(envelope.today).toEqual(projectMobileV2TodaySummary(envelope.rows, envelope.currency));
+    await expect(liveRouteQuery([{ junk: true }]).query.queryFn()).rejects.toThrow(/resolve_fieldops_tasks_v1 malformed payload/);
   });
 
-  test("the Today tab renders the route read, never the Today fixture fields", () => {
-    const preview = readFileSync(resolve(SRC, "mobile-v2-preview-screen.tsx"), "utf8");
-    expect(preview).toContain("{...routeRpc.data.today}");
-    expect(preview).toContain("blockers={isShowcase ? MOBILE_V2_PREVIEW_TODAY.blockers : liveTodayBlockers}");
-    expect(preview).not.toMatch(/MOBILE_V2_PREVIEW_TODAY\.(done|total|pending|failed|slaRisk|etaFinish|distanceKm|codExpected|codCurrency|activeStop)/);
+  test("the Today tab renders the route read, never the Today fixture fields", async () => {
+    jest.resetModules();
+    mockNativeModules();
+    const { MobileV2TodayScreen } =
+      require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
+    const { formatMobileV2CurrencyCompact } =
+      require("../../../apps/fieldops/src/mobile-v2-ops-helpers") as typeof import("../../../apps/fieldops/src/mobile-v2-ops-helpers");
+    const { today } = await liveRouteQuery(LIVE_ROUTE_TASKS).query.queryFn();
+    for (const key of ["done", "total", "pending", "failed", "slaRisk", "etaFinish", "distanceKm", "codExpected", "activeStop"] as const) {
+      expect(today[key]).not.toEqual(MOBILE_V2_PREVIEW_TODAY[key]);
+    }
+    const text = collectText(MobileV2TodayScreen({ theme: THEME, blockers: [], ...today }));
+    expect(text).toContain("TEST-0011");
+    expect(text).not.toContain(MOBILE_V2_PREVIEW_TODAY.etaFinish);
+    expect(text).not.toContain(`${MOBILE_V2_PREVIEW_TODAY.distanceKm} km`);
+    expect(text).not.toContain(MOBILE_V2_PREVIEW_TODAY.activeStop!.customer);
+    expect(text).not.toContain(MOBILE_V2_PREVIEW_TODAY.activeStop!.address);
+    expect(text).not.toContain(formatMobileV2CurrencyCompact(MOBILE_V2_PREVIEW_TODAY.codExpected, MOBILE_V2_PREVIEW_TODAY.codCurrency));
   });
 });
 
@@ -281,8 +318,19 @@ describe("FieldOps route currency, density and showcase-only defaults (#600 slic
     expect(preview.split("currency={routeRpc.data?.currency}")).toHaveLength(3);
   });
 
-  test("live density starts from the driver's display preference", () => {
-    expect(preview).toContain("React.useState(isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : ctx.density)");
+  test("live density starts from the driver's display preference and follows one that loads later", () => {
+    const { resolveMobileV2RouteDensity } =
+      require("../../../apps/fieldops/src/mobile-v2-display-prefs") as typeof import("../../../apps/fieldops/src/mobile-v2-display-prefs");
+    const live = { toggled: null, showcaseDensity: null };
+    // First render: the stored preference, not the showcase sample.
+    expect(resolveMobileV2RouteDensity({ ...live, preference: "compact" })).toBe("compact");
+    // The preference loads later: the next render follows it.
+    expect(resolveMobileV2RouteDensity({ ...live, preference: "comfy" })).toBe("comfy");
+    // The driver's toggle wins; the showcase keeps its sample density.
+    expect(resolveMobileV2RouteDensity({ toggled: "compact", showcaseDensity: null, preference: "comfy" })).toBe("compact");
+    expect(resolveMobileV2RouteDensity({ toggled: null, showcaseDensity: MOBILE_V2_PREVIEW_ROUTE.density, preference: "compact" })).toBe(
+      MOBILE_V2_PREVIEW_ROUTE.density,
+    );
   });
 
   test("live checklists start unanswered", () => {

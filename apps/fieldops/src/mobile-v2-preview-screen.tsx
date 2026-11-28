@@ -73,6 +73,8 @@ import {
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+  resolveMobileV2RouteDensity,
+  type MobileV2DensityMode,
 } from "./mobile-v2-display-prefs";
 import {
   MOBILE_V2_SPACING,
@@ -984,12 +986,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     [routeRows, routeRpc.data?.routeId],
   );
   const [routeSearch, setRouteSearch] = React.useState("");
-  // #600: live mode starts from the driver's display-density preference.
-  const [routeDensity, setRouteDensity] = React.useState(isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : ctx.density);
-  // The stored preference can load after first render; follow it when it does.
-  React.useEffect(() => {
-    if (!isShowcase) setRouteDensity(ctx.density);
-  }, [isShowcase, ctx.density]);
+  // #600: live mode follows the driver's display-density preference until they toggle.
+  const [routeDensityToggle, setRouteDensityToggle] = React.useState<MobileV2DensityMode | null>(null);
+  const routeDensity = resolveMobileV2RouteDensity({
+    toggled: routeDensityToggle,
+    showcaseDensity: isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : null,
+    preference: ctx.density,
+  });
   const [mapFollow, setMapFollow] = React.useState(true);
   const [mapTraffic, setMapTraffic] = React.useState(true);
   // ---------------------------------------------------------------------
@@ -6574,7 +6577,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               onOpenGroup={() => setRouteSheet("group")}
               onOpenSort={() => setRouteSheet("sort")}
               onToggleDensity={() => {
-                setRouteDensity((d) => (d === "compact" ? "comfy" : "compact"));
+                setRouteDensityToggle(routeDensity === "compact" ? "comfy" : "compact");
               }}
               onSaveView={() => {
                 // Persisting a custom route view needs a saved-view write

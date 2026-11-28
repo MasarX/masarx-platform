@@ -18,6 +18,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     stopNotSelected: "لم يتم اختيار محطة",
     stopNotSelectedHint: "اختر محطة من مسارك لعرض تفاصيلها.",
     openRoute: "فتح المسار",
+    stopRefreshFailed: "تعذّر تحديث هذه المحطة. تُعرض آخر تفاصيل محمّلة.",
   },
   routeLoad: {
     title: "تحميل طرود المسار", cold: "السلسلة الباردة", weight: "الوزن المسجل",

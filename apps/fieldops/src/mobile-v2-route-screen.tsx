@@ -48,6 +48,8 @@ export interface MobileV2RouteStop {
   readonly sla: string;
   readonly status: MobileV2RouteStopStatus;
   readonly cod: number;
+  /** #600: the stop's COD currency (live `meta.cod_currency`); fixtures omit it and use the route currency. */
+  readonly codCurrency?: string;
   readonly fragile: boolean;
   readonly attempts: number;
   readonly latitude?: number | null;
@@ -235,7 +237,7 @@ function StopRow(props: {
                   {/* Design ScrRoute StopRow (flow-route.jsx:107) renders
                       the COD chip as the raw value + ﷼ (`{s.cod} ﷼`) —
                       no thousands separator. */}
-                  {formatMobileV2CurrencyCompact(stop.cod, currency, { grouped: false })}
+                  {formatMobileV2CurrencyCompact(stop.cod, stop.codCurrency ?? currency, { grouped: false })}
                 </FxChip>
               ) : null}
               {stop.fragile ? (
