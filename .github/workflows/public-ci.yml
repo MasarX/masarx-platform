@@ -415,7 +415,7 @@ jobs:
         if: steps.subject.outputs.present == 'true'
         run: |
           if git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
-            .github/workflows/deploy.yml .github/workflows/public-ci.yml \
+            .github/workflows/deploy.yml .github/workflows/public-ci.yml .github/actions/label-renderer-runtime \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
             supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
