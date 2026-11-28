@@ -29,7 +29,8 @@ const safeDockerMessages = [
   [/invalid mount config|bind source path does not exist/i, 'Invalid container mount'],
   [/port is already allocated|address already in use/i, 'Container port unavailable'],
   [/OCI runtime|failed to (?:create task|start container)/i, 'Container startup failed'],
-  [/too many requests|429 Too Many Requests/i, 'Registry rate limit'],
+  [/references with both a tag and digest|invalid reference format/i, 'Invalid image reference'],
+  [/too many requests|toomanyrequests/i, 'Registry rate limit'],
   [TRANSIENT_PULL_ERROR, 'Registry or network error'],
 ];
 
@@ -90,9 +91,10 @@ function fillRuntimeCache(image, directory) {
     }
     return imageCommand(stage, registry, 'skopeo', args, remaining);
   };
-  const index = pull('inspect', '--raw', `docker://${image}`);
-  const platformDigest = runtimePlatformDigest(index, digest);
+  // Skopeo's Docker transport accepts the digest-only reference.
   const repository = name.slice(0, name.lastIndexOf(':'));
+  const index = pull('inspect', '--raw', `docker://${repository}@${digest}`);
+  const platformDigest = runtimePlatformDigest(index, digest);
   fs.mkdirSync(directory, { recursive: true });
   pull('copy', '--preserve-digests', `docker://${repository}@${platformDigest}`, `dir:${directory}`);
   fs.writeFileSync(path.join(directory, 'pinned-manifest.json'), index);
