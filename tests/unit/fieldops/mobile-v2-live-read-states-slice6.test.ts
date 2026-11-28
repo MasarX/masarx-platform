@@ -275,6 +275,44 @@ describe("FieldOps slice 6 renders (#600)", () => {
     expect(ok.text).not.toContain(LIVE.stopRefreshFailed);
   });
 
+  test("the refresh alert is a live region and its error text reaches 4.5:1 in every theme", () => {
+    const { MobileV2StopDetailStateView } =
+      require("../../../apps/fieldops/src/mobile-v2-stop-detail-state-view") as typeof import("../../../apps/fieldops/src/mobile-v2-stop-detail-state-view");
+    const { computeContrastRatio } =
+      require("../../../apps/fieldops/src/mobile-a11y-audit") as typeof import("../../../apps/fieldops/src/mobile-a11y-audit");
+    // The ratio helper reads hex only: lay a translucent token over the solid colour behind it.
+    const over = (color: string, under: string) => {
+      const rgba = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(color);
+      if (!rgba) return color;
+      const alpha = Number(rgba[4]);
+      return `#${[1, 2, 3]
+        .map((i) => Math.round(Number(rgba[i]) * alpha + parseInt(under.slice(2 * i - 1, 2 * i + 1), 16) * (1 - alpha)))
+        .map((c) => c.toString(16).padStart(2, "0"))
+        .join("")}`;
+    };
+    const errorMessage = "Test refresh error";
+    for (const theme of Object.values(MOBILE_V2_THEMES)) {
+      const wrapper = MobileV2StopDetailStateView({
+        theme,
+        rpc: { isLoading: false, isError: true, data: MOBILE_V2_PREVIEW_STOP, refetch: jest.fn(async () => undefined) },
+        strings: LIVE,
+        errorMessage,
+        onOpenRoute: jest.fn(),
+        children: "proof-wizard",
+      });
+      const tree = (wrapper.type as (props: unknown) => React.ReactNode)(wrapper.props);
+      const alert = collectElements(tree).find((el) => el.props.accessibilityRole === "alert");
+      // Android announces only a live region, as Toast does; iOS keeps the alert role.
+      expect(alert?.props.accessibilityLiveRegion).toBe("assertive");
+      const rowBackground = (alert!.props.style as { readonly backgroundColor: string }).backgroundColor;
+      const detail = collectElements(alert!.props.children as React.ReactNode).find((el) => el.props.children === errorMessage);
+      const textColor = (detail!.props.style as { readonly color: string }).color;
+      for (const screen of [theme.bg, theme.surface]) {
+        expect(computeContrastRatio(textColor, over(rowBackground, screen))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   test("showcase still renders the Today fixture with its single COD total", async () => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");

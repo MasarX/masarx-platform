@@ -114,20 +114,6 @@ export function resolveMobileV2Density(candidate: unknown): MobileV2DensityMode 
   return MOBILE_V2_DEFAULT_DENSITY;
 }
 
-/**
- * #600: the route list density. The driver's in-session toggle wins; the
- * showcase otherwise uses its sample density; live mode otherwise follows
- * the stored preference on every render, so one that loads after the
- * first render still applies.
- */
-export function resolveMobileV2RouteDensity(input: {
-  readonly toggled: MobileV2DensityMode | null;
-  readonly showcaseDensity: MobileV2DensityMode | null;
-  readonly preference: MobileV2DensityMode;
-}): MobileV2DensityMode {
-  return input.toggled ?? input.showcaseDensity ?? input.preference;
-}
-
 // ---------------------------------------------------------------------------
 // KV load / save (uses MobileStorageAdapter from @masarx/auth/mobile)
 // ---------------------------------------------------------------------------

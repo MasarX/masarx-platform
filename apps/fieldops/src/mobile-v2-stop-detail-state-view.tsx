@@ -60,6 +60,8 @@ export function MobileV2StopDetailStateView(props: MobileV2StopDetailStateViewPr
       {staleError ? (
         <View
           accessibilityRole="alert"
+          // Android announces only live regions; the alert role alone is silent there (WCAG 4.1.3).
+          accessibilityLiveRegion="assertive"
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -80,10 +82,8 @@ export function MobileV2StopDetailStateView(props: MobileV2StopDetailStateViewPr
             >
               {strings.stopRefreshFailed}
             </Text>
-            <Text
-              style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}
-              numberOfLines={2}
-            >
+            {/* danger on dangerSoft is the themes' error-text pair: at least 4.5:1 in every theme (WCAG 1.4.3). */}
+            <Text style={{ color: theme.danger, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
               {props.errorMessage}
             </Text>
           </View>
