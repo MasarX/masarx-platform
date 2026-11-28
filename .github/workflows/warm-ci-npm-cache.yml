@@ -1,10 +1,14 @@
-name: Warm CI npm cache
+name: Warm CI caches
 
 'on':
   push:
     branches: [main]
     paths:
       - package-lock.json
+      - config/ci/deploy-cli-contract.json
+      - scripts/edge/verify-label-renderer-preview.cjs
+      - scripts/edge/runtime-image-contract.cjs
+      - .github/actions/label-renderer-runtime/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -37,3 +41,15 @@ jobs:
         if: steps.node.outputs.cache-hit != 'true'
         env: *npm_cache
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+  warm-label-renderer:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/label-renderer-runtime
+        with:
+          warm: 'true'

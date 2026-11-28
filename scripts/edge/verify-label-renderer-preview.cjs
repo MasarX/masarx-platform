@@ -1,18 +1,17 @@
 'use strict';
 
 const { spawn, spawnSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
-const { setTimeout: wait } = require('node:timers/promises');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { retry } = require('../ci-hosted/process.cjs');
-const { checkPreview } = require('../deploy/dev-label-render-probe.cjs');
-const { FINAL_PULL_ERROR, TRANSIENT_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
-const { resolveEdgeRuntimeCacheImage } = require('./verify-npm-import-lock.js');
+const { TRANSIENT_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
+const { resolveEdgeRuntimeCacheImage } = require('./runtime-image-contract.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const gateway = path.join(__dirname, 'fixtures/label-renderer-preview');
 const dockerTimeoutMs = 120_000;
+const runtimePlatform = 'linux/amd64';
+const sha256 = /^sha256:[a-f0-9]{64}$/;
 const safeMessages = [
   [/cannot access .+ before initialization/i, 'Cannot access binding before initialization'],
   [/cannot read properties of (undefined|null)/i, 'Cannot read properties of a missing value'],
@@ -30,6 +29,8 @@ const safeDockerMessages = [
   [/invalid mount config|bind source path does not exist/i, 'Invalid container mount'],
   [/port is already allocated|address already in use/i, 'Container port unavailable'],
   [/OCI runtime|failed to (?:create task|start container)/i, 'Container startup failed'],
+  [/references with both a tag and digest|invalid reference format/i, 'Invalid image reference'],
+  [/too many requests|toomanyrequests/i, 'Registry rate limit'],
   [TRANSIENT_PULL_ERROR, 'Registry or network error'],
 ];
 
@@ -46,22 +47,74 @@ function formatDockerFailure(result) {
   return `exit_status=${result.status ?? 'unavailable'} spawn_error=${spawnError} stderr=${JSON.stringify(excerpt)}`;
 }
 
-async function pullRuntimeImage(image) {
+function verifiedManifest(bytes, digest) {
+  if ('sha256:' + createHash('sha256').update(bytes).digest('hex') !== digest) {
+    throw new Error('Runtime image manifest digest mismatch');
+  }
+  return JSON.parse(bytes);
+}
+
+function runtimePlatformDigest(bytes, digest) {
+  const manifest = verifiedManifest(bytes, digest);
+  if (!Array.isArray(manifest.manifests)) return digest;
+  const matching = manifest.manifests.filter(({ platform }) =>
+    platform?.os + '/' + platform?.architecture === runtimePlatform);
+  if (matching.length !== 1 || !sha256.test(matching[0].digest)) {
+    throw new Error('Expected one runtime manifest for ' + runtimePlatform);
+  }
+  return matching[0].digest;
+}
+
+function runtimeImageTag(digest) {
+  return 'label-renderer-runtime:' + digest.replace(':', '-');
+}
+
+function imageCommand(stage, registry, command, args, timeout = dockerTimeoutMs) {
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024 });
+  if (result.status !== 0) {
+    console.error(`LABEL_RENDERER_EDGE_IMAGE_ERROR stage=${stage} registry=${registry} ${formatDockerFailure(result)}`);
+    throw new Error(stage);
+  }
+  return result.stdout;
+}
+
+function fillRuntimeCache(image, directory) {
+  const [name, digest] = image.split('@');
+  const registry = name.split('/')[0];
   const deadline = performance.now() + dockerTimeoutMs;
-  const remainingMs = () => Math.max(0, Math.floor(deadline - performance.now()));
-  await retry('label renderer image pull', async attempt => {
-    const timeout = remainingMs();
-    if (!timeout) throw new Error('runtime_image_pull_timeout');
-    const result = docker(['pull', '--platform', 'linux/amd64', image], timeout);
-    if (result.status === 0) return;
-    console.error(`LABEL_RENDERER_EDGE_DOCKER stage=runtime_image_pull attempt=${attempt} ${formatDockerFailure(result)}`);
-    const stderr = result.stderr ?? '';
-    const transient = !result.error && !FINAL_PULL_ERROR.test(stderr) && TRANSIENT_PULL_ERROR.test(stderr);
-    throw new Error(transient ? 'transient_runtime_image_pull' : 'runtime_image_pull');
-  }, delay => wait(Math.min(delay, remainingMs())), {
-    quiet: true,
-    retryable: error => error.message === 'transient_runtime_image_pull' && remainingMs() > 0,
-  });
+  const pull = (...args) => {
+    const remaining = Math.floor(deadline - performance.now());
+    const stage = 'runtime_image_pull';
+    if (remaining < 1) {
+      console.error(`LABEL_RENDERER_EDGE_IMAGE_ERROR stage=${stage} registry=${registry} spawn_error=ETIMEDOUT`);
+      throw new Error(stage);
+    }
+    return imageCommand(stage, registry, 'skopeo', args, remaining);
+  };
+  // Skopeo's Docker transport accepts the digest-only reference.
+  const repository = name.slice(0, name.lastIndexOf(':'));
+  const index = pull('inspect', '--raw', `docker://${repository}@${digest}`);
+  const platformDigest = runtimePlatformDigest(index, digest);
+  fs.mkdirSync(directory, { recursive: true });
+  pull('copy', '--preserve-digests', `docker://${repository}@${platformDigest}`, `dir:${directory}`);
+  fs.writeFileSync(path.join(directory, 'pinned-manifest.json'), index);
+}
+
+function loadRuntimeCache(image, directory) {
+  const [name, digest] = image.split('@');
+  const registry = name.split('/')[0];
+  const index = fs.readFileSync(path.join(directory, 'pinned-manifest.json'));
+  const platformDigest = runtimePlatformDigest(index, digest);
+  const manifest = verifiedManifest(fs.readFileSync(path.join(directory, 'manifest.json')), platformDigest);
+  const imageId = manifest.config?.digest;
+  if (!sha256.test(imageId)) throw new Error('Missing runtime image config digest');
+
+  const tag = runtimeImageTag(digest);
+  imageCommand('runtime_image_load', registry, 'skopeo', ['copy', `dir:${directory}`, `docker-daemon:${tag}`]);
+  const loaded = imageCommand('runtime_image_inspect', registry, 'docker', [
+    'image', 'inspect', '--format', '{{.Id}} {{.Os}}/{{.Architecture}}', tag,
+  ]).trim();
+  if (loaded !== `${imageId} ${runtimePlatform}`) throw new Error('Runtime image ID or platform mismatch');
 }
 
 function waitForRuntime(container) {
@@ -105,13 +158,13 @@ function reportWorkerError(container, responseMessage) {
   console.error(`LABEL_RENDERER_EDGE_ERROR class=${errorClass} message=${message} frames=${frames.join(',') || 'unavailable'}`);
 }
 
-async function main(pullOnly) {
+async function main(command, directory) {
   let container;
   let responseMessage;
   let stage = 'bundle_input';
   try {
     let renderer;
-    if (!pullOnly) {
+    if (!command) {
       if (!process.env.EDGE_FROZEN_WORKDIR) throw new Error(stage);
       renderer = path.resolve(process.env.EDGE_FROZEN_WORKDIR, 'supabase/functions/label-renderer');
       if (!fs.statSync(path.join(renderer, 'index.ts'), { throwIfNoEntry: false })?.isFile()) throw new Error(stage);
@@ -119,18 +172,31 @@ async function main(pullOnly) {
 
     stage = 'runtime_image';
     const image = resolveEdgeRuntimeCacheImage(root, { SUPABASE_CLI_VERSION: '2.116.0' }, fs);
-    if (pullOnly) {
-      stage = 'runtime_image_pull';
-      await pullRuntimeImage(image);
+    const digest = image.split('@')[1];
+    if (command) {
+      if (command === '--cache-key') {
+        console.log(`label-renderer-runtime-v1-${runtimePlatform.replace('/', '-')}-${digest}`);
+      } else if (command === '--cache-fill' && directory) {
+        stage = 'runtime_image_cache_fill';
+        fillRuntimeCache(image, directory);
+        console.log(`LABEL_RENDERER_EDGE_IMAGE source=registry digest=${digest}`);
+      } else if (command === '--cache-load' && directory) {
+        stage = 'runtime_image_cache_load';
+        loadRuntimeCache(image, directory);
+        console.log(`LABEL_RENDERER_EDGE_IMAGE source=archive digest=${digest}`);
+      } else {
+        stage = 'runtime_image_arguments';
+        throw new Error(stage);
+      }
       return;
     }
 
     stage = 'runtime_container';
     const started = docker([
-      'run', '--pull=never', '--detach', '--init', '--platform', 'linux/amd64', '--publish', '127.0.0.1::9000',
+      'run', '--pull=never', '--detach', '--init', '--platform', runtimePlatform, '--publish', '127.0.0.1::9000',
       '--mount', `type=bind,source=${renderer},target=/renderer,readonly`,
       '--mount', `type=bind,source=${gateway},target=/gateway,readonly`,
-      image, 'start', '--verbose', '--main-service', '/gateway',
+      runtimeImageTag(digest), 'start', '--verbose', '--main-service', '/gateway',
     ]);
     const id = started.stdout?.trim();
     if (started.status !== 0 || !/^[a-f0-9]{64}$/.test(id ?? '')) {
@@ -163,6 +229,7 @@ async function main(pullOnly) {
     });
     const body = await response.json().catch(() => null);
     responseMessage = typeof body?.error?.message === 'string' ? body.error.message : undefined;
+    const { checkPreview } = require('../deploy/dev-label-render-probe.cjs');
     const preview = checkPreview(response.status, body);
     const marked = response.headers.get('x-masarx-renderer-transport') === '1';
     if (preview.code || !marked) {
@@ -172,7 +239,7 @@ async function main(pullOnly) {
     console.log(`LABEL_RENDERER_EDGE_PASS status=200 pdf_bytes=${preview.pdfBytes}`);
   } catch {
     console.error(`LABEL_RENDERER_EDGE_FAIL stage=${stage}`);
-    reportWorkerError(container, responseMessage);
+    if (!command) reportWorkerError(container, responseMessage);
     process.exitCode = 1;
   } finally {
     if (container && docker(['rm', '--force', container]).status !== 0) {
@@ -182,6 +249,6 @@ async function main(pullOnly) {
   }
 }
 
-if (require.main === module) void main(process.argv[2] === '--pull');
+if (require.main === module) void main(process.argv[2], process.argv[3]);
 
-module.exports = { formatDockerFailure };
+module.exports = { formatDockerFailure, runtimePlatformDigest };

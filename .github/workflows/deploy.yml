@@ -564,7 +564,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_DB_PASSWORD != '' && secrets.SUPABASE_JWT_SECRET != '' && vars.SUPABASE_PROJECT_REF != '' }}
-        run: |
+        run: &guard-deploy-configuration |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
             stg:*)
@@ -580,7 +580,11 @@ jobs:
           fi
           printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
           if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::database skipped: not configured'
+            if [[ "$DEPLOY_ENV" == stg ]]; then
+              echo "::error::$GITHUB_JOB is not configured for staging. Check the target marker and required environment settings."
+              exit 1
+            fi
+            echo "::notice::$GITHUB_JOB skipped: not configured"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
@@ -745,7 +749,11 @@ jobs:
           fi
           rm -f "$deploy_temp/db-push.log" "$deploy_temp/edge-secret-metadata.json"; rmdir "$deploy_temp"' EXIT
           : > "$deploy_temp/db-push.log"
-          bash scripts/deploy/prepare-executor-plan.sh
+          preapply_mode=executor
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            preapply_mode=renderer
+          fi
+          bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           export NO_COLOR=1
           "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
             bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
@@ -1011,24 +1019,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID_CONSOLE != '' && vars.NEXT_PUBLIC_SUPABASE_URL != '' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            stg:*)
-              if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
-                echo '::error::Staging deployment requires a numbered release candidate tag'
-                exit 1
-              fi
-              ;;
-            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
-          esac
-          if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
-            CONFIGURED=false
-          fi
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::console skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1090,7 +1081,9 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > ".vercel/output/static/$marker"
           url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$GITHUB_SHA")"
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
-          node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
+          fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
 
   portal:
@@ -1112,24 +1105,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID_PORTAL != '' && vars.NEXT_PUBLIC_SUPABASE_URL != '' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            stg:*)
-              if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
-                echo '::error::Staging deployment requires a numbered release candidate tag'
-                exit 1
-              fi
-              ;;
-            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
-          esac
-          if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
-            CONFIGURED=false
-          fi
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::portal skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1191,7 +1167,9 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > ".vercel/output/static/$marker"
           url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$GITHUB_SHA")"
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
-          node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
+          fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
 
   e2e-report:
@@ -1275,24 +1253,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && vars.CLOUDFLARE_PAGES_PROJECT_LANDING != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            stg:*)
-              if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
-                echo '::error::Staging deployment requires a numbered release candidate tag'
-                exit 1
-              fi
-              ;;
-            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
-          esac
-          if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
-            CONFIGURED=false
-          fi
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::landing skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1365,24 +1326,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && vars.SUPABASE_PROJECT_REF != '' && vars.CORS_ALLOW_ORIGIN != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            stg:*)
-              if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
-                echo '::error::Staging deployment requires a numbered release candidate tag'
-                exit 1
-              fi
-              ;;
-            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
-          esac
-          if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
-            CONFIGURED=false
-          fi
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::ingress skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1466,7 +1410,7 @@ jobs:
                   result = job['result']
                   if outputs.get('superseded') == 'true':
                       result = 'skipped: superseded'
-                  elif outputs.get('configured') == 'false':
+                  elif result == 'success' and outputs.get('configured') == 'false':
                       result = 'skipped: not configured'
                   url = 'See deploy log' if outputs.get('preview_origin') else outputs.get('url') or '?'
                   summary.write(f"| {name} | {result} | {url} |\n")

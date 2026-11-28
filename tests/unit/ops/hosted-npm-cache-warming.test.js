@@ -18,7 +18,17 @@ test('warms the hosted CI npm cache from main on push, schedule, and dispatch', 
   const install = writer.steps.find(step => step.name === 'Populate the npm cache');
 
   expect(workflow.on).toEqual({
-    push: { branches: ['main'], paths: ['package-lock.json', warmFile] },
+    push: {
+      branches: ['main'],
+      paths: [
+        'package-lock.json',
+        'config/ci/deploy-cli-contract.json',
+        'scripts/edge/verify-label-renderer-preview.cjs',
+        'scripts/edge/runtime-image-contract.cjs',
+        '.github/actions/label-renderer-runtime/action.yml',
+        warmFile,
+      ],
+    },
     schedule: [{ cron: '17 5 * * *' }],
     workflow_dispatch: null,
   });

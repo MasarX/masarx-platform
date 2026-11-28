@@ -24,8 +24,9 @@ function runVerifier(requested, denoVersion, denoIntegrity = integrity, files = 
     const cli = path.join(root, verifier);
     fs.mkdirSync(path.dirname(cli), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, verifier), cli);
-    const vendorHelper = 'scripts/edge/prepare-resource-import-exceljs.js';
-    fs.copyFileSync(path.join(repoRoot, vendorHelper), path.join(root, vendorHelper));
+    for (const helper of ['scripts/edge/prepare-resource-import-exceljs.js', 'scripts/edge/runtime-image-contract.cjs']) {
+      fs.copyFileSync(path.join(repoRoot, helper), path.join(root, helper));
+    }
     const specifier = `npm:${packageName}@${requested}`;
     const inputs = {
       'supabase/config.toml': '# Supabase fixture\n',
