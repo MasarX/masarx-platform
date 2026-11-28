@@ -15,7 +15,7 @@ test('hosted CI uses an Edge image with the SQLite cache fix even when the CLI r
   expect(pin.tag.localeCompare('v1.77.1', 'en', { numeric: true })).toBeGreaterThanOrEqual(0);
   await prepareImages([pin], { checked, timed: (_label, action) => action(), summary: {}, quiet: true });
 
-  expect(checked).toHaveBeenCalledWith('docker', ['pull', '--platform', 'linux/amd64', pinnedImage], undefined, expect.any(Object));
+  expect(checked).toHaveBeenCalledWith('docker', ['pull', '--platform', 'linux/amd64', pinnedImage], undefined, expect.any(Number), expect.any(Object));
   expect(checked).toHaveBeenCalledWith('docker', ['tag', pin.image_id, cliImage], undefined, expect.any(Number));
   const request = rewrite('POST', '/containers/create', Buffer.from(JSON.stringify({ Image: cliImage })), [pin]);
   expect(JSON.parse(request.body).Image).toBe(pin.image_id);
