@@ -188,9 +188,21 @@ describe("FieldOps preview screen scan and proof routing (#602)", () => {
     expect(source).not.toContain("Parcel status toggled");
   });
 
-  test.each(["onScanParcel", "onProofPress"])("routes the stop %s tap to proof capture", (handler) => {
+  test.each(["onProofPress"])("routes the stop %s tap to proof capture", (handler) => {
     expect(source).toMatch(
       new RegExp(`${handler}=\\{\\(\\) => \\{\\s*setPodFailSheetOpen\\(false\\);\\s*setActiveTabId\\("mobile-pod"\\);\\s*\\}\\}`),
+    );
+  });
+
+  // #983, under the Master's exception on issue #983: the scan tap opens the
+  // stop scan sheet when the scan policy gate allows a stop_parcel mode, and
+  // otherwise keeps exactly today's proof capture route.
+  test("routes the stop onScanParcel tap to the scan sheet when allowed, else to proof capture", () => {
+    expect(source).toMatch(
+      /stopScanModes = React\.useMemo\(\s*\(\) => scanPolicyQuery\.data === undefined\s*\? \[\]\s*: resolveMobileV2StopScanModes\(scanPolicyQuery\.data, stopScanPlatform\),/,
+    );
+    expect(source).toMatch(
+      /onScanParcel=\{\(\) => \{\s*if \(mobileV2StopScanTapTarget\(stopScanModes\) === "scan_sheet"\) \{\s*setPodFailSheetOpen\(false\);\s*setStopScanStatus\(null\);\s*setStopScanSheetOpen\(true\);\s*return;\s*\}\s*setPodFailSheetOpen\(false\);\s*setActiveTabId\("mobile-pod"\);\s*\}\}/,
     );
   });
 });

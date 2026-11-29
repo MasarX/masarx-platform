@@ -90,7 +90,6 @@ import {
 } from "./src/mobile-background-location";
 import {
   createMobileAttestationEnvelopeBuilder,
-  MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY,
   type MobileAttestationEnvelope,
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
@@ -108,6 +107,7 @@ import {
 import { openDriverSignup } from "./src/mobile-driver-signup";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
+import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
@@ -200,7 +200,9 @@ import {
 } from "./src/mobile-shell-driving-safety";
 import {
   type MobileScanInputMode,
+  MOBILE_SCAN_CAMERA_BARCODE_TYPES,
   normalizeScanBarcode,
+  readAcceptedScanTypes,
   resolveAllowedScanInputModes,
   resolveEffectiveScanInputMode,
 } from "./src/mobile-shell-scan-input";
@@ -268,12 +270,6 @@ import {
   FIELDOPS_NATIVE_E2E_TEST_IDS,
   fieldOpsSignInMethodTestId,
 } from "./src/mobile-native-e2e-test-ids";
-
-const STORAGE_KEYS = {
-  deviceInstallId: "fieldops_device_install_id_v1",
-  deviceId: "fieldops_device_id_v1",
-  attestationKeyId: MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY,
-} as const;
 
 const KV_KEYS = {
   diagnosticsEnabled: "diagnostics_enabled_v1",
@@ -692,12 +688,6 @@ async function getStoredDeviceId(storage: MobileStorageAdapter) {
 
 async function setStoredDeviceId(storage: MobileStorageAdapter, deviceId: string) {
   await storage.setItem(STORAGE_KEYS.deviceId, deviceId);
-}
-
-async function clearStoredDeviceState(storage: MobileStorageAdapter) {
-  await storage.removeItem(STORAGE_KEYS.deviceId);
-  await storage.removeItem(STORAGE_KEYS.deviceInstallId);
-  await storage.removeItem(STORAGE_KEYS.attestationKeyId);
 }
 
 function normalizePushToken(value: unknown): string | null {
@@ -5338,16 +5328,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       const clearEpoch = ++evidenceClearEpoch.current;
       composerCaptureEpoch.current += 1;
       await pendingEvidence.invalidate();
-      try {
-        await clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null);
-        try {
-          const result = await client.auth.signOut({ scope: "local" });
-          if (result.error) throw result.error;
-        } catch (error) {
-          logDebugFailure("failed to sign out", error);
-        }
-      } finally {
-        await replaceEvidenceManagerAfterClear(async () => {
+      await runFieldOpsLocalSignOut({
+        clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
+        signOutLocal: () => client.auth.signOut({ scope: "local" }),
+        afterClear: () => replaceEvidenceManagerAfterClear(async () => {
           const remaining = await client.auth.getSession();
           if (remaining.error || !remaining.data.session) return null;
           const verified = await client.auth.getUser();
@@ -5355,23 +5339,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           return verified.data.user?.id ?? null;
         }, sessionUserId, () => clearEpoch === evidenceClearEpoch.current &&
           evidenceLifecycle.current?.manager === pendingEvidence,
-        () => setEvidenceManagerRevision(current => current + 1));
-      }
-      if (Platform.OS !== "web") {
-        try {
-          await stopBackgroundLocationTracking();
-        } catch (error) {
-          logDebugFailure("failed to stop background location tracking", error);
-        }
-      }
-      setMobileCrashReportingUser(null);
-      try {
-        await clearMobileTelemetryEvents();
-      } catch (error) {
-        logDebugFailure("failed to clear telemetry during sign out", error);
-      }
-      await clearStoredDeviceState(storage);
-      queryClient.clear();
+        () => setEvidenceManagerRevision(current => current + 1)),
+        clearStoredState: () => clearStoredDeviceState(storage),
+        clearQueryCache: () => queryClient.clear(),
+      });
     })().catch((error) => {
       logDebugFailure("failed to clear local data during sign out", error);
     });
@@ -7440,9 +7411,7 @@ function ScanScreen({
   const scanPolicyRow = scanPolicyQuery.data ?? null;
   const scanPolicyLoaded = scanPolicyQuery.isSuccess;
   const scanPolicyValue = asRecord(asRecord(scanPolicyRow).value);
-  const acceptedScanTypes = Array.isArray(scanPolicyValue?.accepted_scan_types)
-    ? (scanPolicyValue.accepted_scan_types as unknown[]).map((value) => String(value))
-    : [];
+  const acceptedScanTypes = readAcceptedScanTypes(scanPolicyValue);
   const allowedScanInputModes = React.useMemo(
     () =>
       resolveAllowedScanInputModes({
@@ -7891,7 +7860,7 @@ function ScanScreen({
             <CameraView
               style={styles.camera}
               onBarcodeScanned={onBarcodeScanned}
-              barcodeScannerSettings={{ barcodeTypes: ["qr", "code128", "ean13", "ean8", "upc_a", "upc_e"] }}
+              barcodeScannerSettings={{ barcodeTypes: MOBILE_SCAN_CAMERA_BARCODE_TYPES }}
             />
           ) : (
             <View style={styles.noticeCard}>
