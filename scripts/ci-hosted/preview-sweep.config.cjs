@@ -30,18 +30,26 @@ const consoleServer = server(
   consoleJourneys ? { url: origin(ports.console) + '/operations/routes' } : { port: ports.console },
   nextEnv,
 );
+const portalServer = server(
+  'npm run dev --workspace @masarx/portal -- --hostname ' + loopback,
+  consoleJourneys ? { url: origin(ports.portal) + '/signin' } : { port: ports.portal },
+  nextEnv,
+);
 const credentialsFile = join(RUNNER_TEMP, 'console-journey-credentials.json');
 const journeyViewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
 if (consoleJourneys) {
   process.env.E2E_SWEEP_CREDENTIALS_FILE = credentialsFile;
   process.env.CONSOLE_BASE_URL = origin(ports.console);
+  process.env.PORTAL_BASE_URL = origin(ports.portal);
   process.env.E2E_STRICT_ALLOW_EXPLICIT_LOCALHOST = '1';
 }
 
 module.exports = defineConfig({
   testDir: join(root, consoleJourneys ? 'tests/e2e' : 'tests/preview-sweep'),
   ...(consoleJourneys && {
-    testMatch: ['**/console-signed-in-coverage.spec.ts', '**/console-pickup-batch2.spec.ts'],
+    testMatch: [
+      '**/console-signed-in-coverage.spec.ts', '**/console-pickup-batch2.spec.ts', '**/portal-signed-in-coverage.spec.ts',
+    ],
     projects: Object.entries(journeyViewports).flatMap(([size, viewport]) =>
       ['light', 'dark'].map(colorScheme => ({
         name: `${size}-${colorScheme}`, use: { viewport, colorScheme, hasTouch: size === 'phone' },
@@ -66,9 +74,10 @@ module.exports = defineConfig({
         E2E_SWEEP_CREDENTIALS_FILE: credentialsFile,
       }),
       consoleServer,
+      portalServer,
     ] : [
       consoleServer,
-      server('npm run dev --workspace @masarx/portal -- --hostname ' + loopback, { port: ports.portal }, nextEnv),
+      portalServer,
       server('npm run dev --workspace @masarx/console-v2 -- --host ' + loopback + ' --strictPort', { port: ports['console-v2'] }, {
         VITE_SUPABASE_URL: fixtureUrl,
         VITE_SUPABASE_ANON_KEY: fixtureKey,
