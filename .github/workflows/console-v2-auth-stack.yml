@@ -14,6 +14,11 @@ name: Console V2 Auth stack proof
 permissions:
   contents: read
 
+# Scope cancellation to newer revisions of the same pull request.
+concurrency:
+  group: console-v2-auth-stack-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
