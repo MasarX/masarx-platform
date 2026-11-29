@@ -26,6 +26,8 @@ const expectedStatus = {
   'tenant-signup-intake': [403],
   'tenant-signup-review': [204],
   'fieldops-reassignment-request': [204],
+  'fieldops-android-integrity-submit': [405],
+  'fieldops-android-integrity-verify': [405],
   'contactless-pod-intake': [403],
   'tenant-signup-console-request': [204],
   'tenant-user-invite': [204],

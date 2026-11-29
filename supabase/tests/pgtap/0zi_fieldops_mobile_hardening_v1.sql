@@ -7,6 +7,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(16);
+\ir ../helpers/android_play_integrity_fixture.psql
 
 CREATE OR REPLACE FUNCTION pg_temp.upsert_setting_cache_v1(
   p_category TEXT,
@@ -216,8 +217,10 @@ BEGIN
       'allowed_providers', jsonb_build_array('android_play_integrity', 'ios_app_attest'),
       'max_age_seconds', 600,
       'challenge_ttl_seconds', 600
-    )
+    ) || pg_temp.android_integrity_policy_fixture()
   );
+  UPDATE public.settings_versions SET approved_by = v_user
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org AND effective_until IS NULL;
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
@@ -363,6 +366,7 @@ BEGIN
     )
     LIMIT 1;
 
+  PERFORM pg_temp.verify_android_integrity_fixture(v_challenge.challenge_id, v_challenge.challenge, v_user);
   SELECT *
     INTO v_ping_valid
     FROM public.record_location_ping_v1(
@@ -380,8 +384,7 @@ BEGIN
             'provider', 'android_play_integrity',
             'challenge_id', v_challenge.challenge_id,
             'challenge', v_challenge.challenge,
-            'generated_at', (v_now + interval '30 seconds'),
-            'integrity_token', 'pgtap-integrity-token'
+            'generated_at', (v_now + interval '30 seconds')
           )
         )
       )

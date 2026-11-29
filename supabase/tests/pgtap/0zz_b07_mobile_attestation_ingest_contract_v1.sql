@@ -6,6 +6,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(28);
+\ir ../helpers/android_play_integrity_fixture.psql
 
 CREATE OR REPLACE FUNCTION pg_temp.upsert_setting_cache_v1(
   p_category TEXT,
@@ -145,8 +146,7 @@ AS $function$
       'provider', 'android_play_integrity',
       'challenge_id', p_challenge_id,
       'challenge', p_challenge,
-      'generated_at', p_generated_at,
-      'integrity_token', encode(gen_random_bytes(32), 'hex')
+      'generated_at', p_generated_at
     )
   );
 $function$;
@@ -330,8 +330,10 @@ BEGIN
       'allowed_providers', jsonb_build_array('android_play_integrity', 'ios_app_attest'),
       'max_age_seconds', 600,
       'challenge_ttl_seconds', 600
-    )
+    ) || pg_temp.android_integrity_policy_fixture()
   );
+  UPDATE public.settings_versions SET approved_by = v_driver
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org AND effective_until IS NULL;
 
   SELECT *
     INTO v_ingest_policy
@@ -425,6 +427,7 @@ BEGIN
     'api.issue_mobile_attestation_challenge_v1 returns row-driven enforce policy context'
   );
 
+  PERFORM pg_temp.verify_android_integrity_fixture(v_challenge.challenge_id, v_challenge.challenge, v_driver);
   SELECT *
     INTO v_scan
     FROM api.record_scan_event_v1(

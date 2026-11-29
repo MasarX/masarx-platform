@@ -153,6 +153,9 @@ Outbox diagnostics preserve the complete fixed messages `AssertionError`, `Asser
   - Server issues one-time challenges (`issue_mobile_attestation_challenge_v1`) and validates challenge freshness/consumption.
   - Trigger-based enforcement gates `user_devices`, `scan_events`, `location_pings`, and `ops_sessions` for Field Ops events.
   - Rollout mode is row-driven (`off|monitor|enforce`) with safe global defaults.
+  - Before enabling Android enforcement, deploy both integrity Edge Functions, make a compatible FieldOps build available, and approve a schema-v2 tenant policy with `max_age_seconds`, the linked `android_cloud_project_number`, and `android_play_integrity` settings. The latter specifies the package name, app and device verdicts, licensing requirement, and per-user verification limit. Each covered write uses a fresh server challenge.
+  - The Android client submits a Play Integrity Standard token through the authenticated ingress. The service verifier checks the signed package and challenge digest, freshness and tenant verdict requirements through [Play Integrity Standard verification](https://developer.android.com/google/play/integrity/standard#decrypt-verify). The ingest trigger consumes verification in the write transaction. FieldOps sends only the challenge envelope to ingest.
+  - Provision `FIELDOPS_PLAY_INTEGRITY_CREDENTIALS` as a server-only Edge Function secret using service-account JSON from the app's [linked Google Cloud project](https://developer.android.com/google/play/integrity/setup). Use an isolated test package and project for live verification outside production. The mocked CI tests use generated credentials and responses.
 
 ## How to add a new mobile feature (no hardcoding)
 - Add/extend a settings category + JSON schema in `schema_registry` with safe global defaults.

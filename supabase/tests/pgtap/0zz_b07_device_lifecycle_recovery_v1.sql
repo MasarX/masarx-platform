@@ -6,6 +6,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(24);
+\ir ../helpers/android_play_integrity_fixture.psql
 
 SELECT ok(
   has_function_privilege('authenticated', 'public.register_user_device_v1(jsonb)', 'EXECUTE')
@@ -152,8 +153,7 @@ AS $function$
       'provider', 'android_play_integrity',
       'challenge_id', p_challenge_id,
       'challenge', p_challenge,
-      'generated_at', clock_timestamp(),
-      'integrity_token', encode(gen_random_bytes(32), 'hex')
+      'generated_at', clock_timestamp()
     )
   );
 $function$;
@@ -227,8 +227,10 @@ BEGIN
       'allowed_providers', jsonb_build_array('android_play_integrity', 'ios_app_attest'),
       'max_age_seconds', 600,
       'challenge_ttl_seconds', 600
-    )
+    ) || pg_temp.android_integrity_policy_fixture()
   );
+  UPDATE public.settings_versions SET approved_by = v_owner
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org AND effective_until IS NULL;
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', v_owner::text, true);
@@ -246,6 +248,7 @@ BEGIN
     )
     LIMIT 1;
 
+  PERFORM pg_temp.verify_android_integrity_fixture(v_challenge_a.challenge_id, v_challenge_a.challenge, v_owner);
   BEGIN
     SELECT *
       INTO v_device_a_reattest
@@ -383,6 +386,7 @@ BEGIN
     )
     LIMIT 1;
 
+  PERFORM pg_temp.verify_android_integrity_fixture(v_challenge_b.challenge_id, v_challenge_b.challenge, v_owner);
   BEGIN
     SELECT *
       INTO v_device_b
@@ -443,6 +447,9 @@ BEGIN
     )
     LIMIT 1;
 
+  PERFORM pg_temp.verify_android_integrity_fixture(
+    v_challenge_b_reattest.challenge_id, v_challenge_b_reattest.challenge, v_owner
+  );
   BEGIN
     SELECT *
       INTO v_device_b_reattest
