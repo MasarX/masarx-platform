@@ -6,7 +6,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(24);
-\ir ../helpers/android_play_integrity_fixture.sql
+\ir ../helpers/android_play_integrity_fixture.psql
 
 SELECT ok(
   has_function_privilege('authenticated', 'public.register_user_device_v1(jsonb)', 'EXECUTE')

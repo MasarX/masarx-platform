@@ -25,6 +25,9 @@ ALTER TABLE public.mobile_attestation_challenges
   ADD COLUMN android_started_at timestamptz,
   ADD COLUMN android_request_at timestamptz;
 
+INSERT INTO public.audit_redaction_rules (table_schema, table_name, mode, columns, redaction_token)
+VALUES ('public', 'mobile_attestation_challenges', 'denylist', ARRAY['android_token_sha256']::text[], '[REDACTED]');
+
 -- Read the approved version row through the same policy ladder as ingest.
 CREATE FUNCTION public.android_play_integrity_policy_v1(
   p_organization_id uuid, p_user_id uuid, p_resource_id uuid, p_rpc text
@@ -221,12 +224,45 @@ DECLARE
   definition text := replace(pg_get_functiondef(
     'public.assert_mobile_attestation_for_ingest_v1(text,uuid,uuid,uuid,uuid,jsonb)'::regprocedure
   ), E'\r\n', E'\n');
+  trigger_definition text := replace(pg_get_functiondef(
+    'public.tg_enforce_mobile_attestation_ingest_v1()'::regprocedure
+  ), E'\r\n', E'\n');
+  provider_declaration constant text := '  v_provider TEXT := NULL;';
+  android_check constant text := '  IF v_passed IS TRUE AND v_provider = ''android_play_integrity'' THEN';
   token_check constant text := '    IF v_has_integrity_token IS FALSE THEN';
   challenge_check constant text := '       AND c.consumed_at IS NULL';
+  ingest_call constant text := '  PERFORM public.assert_mobile_attestation_for_ingest_v1(';
 BEGIN
-  IF strpos(definition, token_check) = 0 OR strpos(definition, challenge_check) = 0 THEN
+  IF strpos(definition, provider_declaration) = 0 OR strpos(definition, android_check) = 0
+     OR strpos(definition, token_check) = 0 OR strpos(definition, challenge_check) = 0
+     OR strpos(trigger_definition, ingest_call) = 0 THEN
     RAISE EXCEPTION 'Mobile attestation ingest definition changed';
   END IF;
+  definition := replace(definition, provider_declaration, $sql$  v_provider TEXT := NULL;
+  v_device_platform TEXT;$sql$);
+  definition := replace(definition, android_check, $sql$  IF v_mode = 'enforce' AND v_passed IS TRUE THEN
+    IF pg_trigger_depth() > 0 AND v_rpc = 'register_user_device_v1'
+       AND v_metadata->>'__attestation_registration_platform' = 'android' THEN
+      v_device_platform := 'android';
+    ELSE
+      SELECT d.device_platform INTO v_device_platform
+      FROM public.user_devices d
+      WHERE d.id = p_device_id AND d.organization_id = p_organization_id AND d.user_id = p_user_id;
+    END IF;
+
+    IF v_device_platform IS NULL THEN
+      v_passed := FALSE;
+      v_failure_reason := 'device_platform_required';
+    ELSIF v_provider IS DISTINCT FROM (CASE v_device_platform
+      WHEN 'android' THEN 'android_play_integrity'
+      WHEN 'ios' THEN 'ios_app_attest'
+    END) THEN
+      v_passed := FALSE;
+      v_failure_reason := 'provider_platform_mismatch';
+    END IF;
+  END IF;
+
+  IF v_passed IS TRUE AND v_provider = 'android_play_integrity' THEN$sql$);
   definition := replace(definition, token_check, $sql$    IF v_mode = 'enforce' AND v_attestation ? 'integrity_token' THEN
       v_passed := FALSE;
       v_failure_reason := 'android_verification_required';
@@ -241,6 +277,17 @@ BEGIN
        )
        AND c.consumed_at IS NULL$sql$);
   EXECUTE definition;
+
+  trigger_definition := replace(trigger_definition, ingest_call, $sql$  -- Only an Android row entering the registry can use the verification result to register.
+  v_metadata := v_metadata - '__attestation_registration_platform';
+  IF TG_TABLE_SCHEMA = 'public' AND TG_TABLE_NAME = 'user_devices'
+     AND TG_WHEN = 'BEFORE' AND TG_OP = 'INSERT'
+     AND v_row->>'device_platform' = 'android' THEN
+    v_metadata := v_metadata || jsonb_build_object('__attestation_registration_platform', 'android');
+  END IF;
+
+  PERFORM public.assert_mobile_attestation_for_ingest_v1($sql$);
+  EXECUTE trigger_definition;
 END;
 $migration$;
 

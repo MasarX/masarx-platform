@@ -6,7 +6,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(28);
-\ir ../helpers/android_play_integrity_fixture.sql
+\ir ../helpers/android_play_integrity_fixture.psql
 
 CREATE OR REPLACE FUNCTION pg_temp.upsert_setting_cache_v1(
   p_category TEXT,

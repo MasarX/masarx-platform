@@ -2,8 +2,8 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(23);
-\ir ../helpers/android_play_integrity_fixture.sql
+SELECT plan(25);
+\ir ../helpers/android_play_integrity_fixture.psql
 
 CREATE FUNCTION pg_temp.test_fieldops_android_integrity_boundary()
 RETURNS SETOF text
@@ -13,7 +13,8 @@ DECLARE
   v_org uuid := gen_random_uuid();
   v_driver uuid := gen_random_uuid();
   v_other_driver uuid := gen_random_uuid();
-  v_policy_id uuid := gen_random_uuid();
+  v_device_id uuid := gen_random_uuid();
+  v_policy_id uuid;
   v_challenge record;
   v_policy jsonb := jsonb_build_object(
     'enabled', TRUE, 'mode', 'enforce', 'max_age_seconds', 300,
@@ -32,12 +33,17 @@ BEGIN
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, status)
   VALUES (v_driver, v_org, v_driver || '@example.com', 'Test Driver', 'driver', 'tenant', 'active'),
     (v_other_driver, v_org, v_other_driver || '@example.com', 'Other Driver', 'driver', 'tenant', 'active');
-  INSERT INTO public.settings_versions (id, category, scope_type, scope_id, version, value,
-    schema_version, change_reason, approved_by, approved_at)
-  VALUES (v_policy_id, 'mobile_attestation_policy', 'tenant', v_org, 1, v_policy,
-    2, 'Mobile integrity test', v_driver, now());
-  INSERT INTO public.settings (category, scope_type, scope_id, settings_version_id, cached_value)
-  VALUES ('mobile_attestation_policy', 'tenant', v_org, v_policy_id, v_policy);
+  INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
+  VALUES (v_device_id, v_org, v_driver, 'android', v_hash);
+  UPDATE public.settings_versions
+  SET value = v_policy, schema_version = 2, change_reason = 'Mobile integrity test',
+    approved_by = v_driver, approved_at = now(), effective_from = COALESCE(effective_from, now())
+  WHERE category = 'mobile_attestation_policy' AND scope_type = 'tenant' AND scope_id = v_org
+    AND effective_until IS NULL
+  RETURNING id INTO STRICT v_policy_id;
+  UPDATE public.settings
+  SET settings_version_id = v_policy_id, cached_value = v_policy, last_updated = now()
+  WHERE category = 'mobile_attestation_policy' AND scope_type = 'tenant' AND scope_id = v_org;
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
@@ -50,9 +56,20 @@ BEGIN
     'integrity_token', encode(gen_random_bytes(32), 'hex')
   ));
   RETURN NEXT throws_ok(
-    format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, NULL, NULL, %L)',
-      'register_user_device_v1', v_org, v_driver, v_envelope),
+    format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
+      'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope),
     '42501', NULL, 'Android ingest requires a verified integrity result'
+  );
+  v_envelope := jsonb_build_object('attestation', jsonb_build_object(
+    'provider', 'ios_app_attest', 'challenge_id', v_challenge.challenge_id,
+    'challenge', v_challenge.challenge, 'generated_at', now(),
+    'key_id', encode(gen_random_bytes(16), 'hex'), 'assertion', encode(gen_random_bytes(32), 'hex')
+  ));
+  RETURN NEXT throws_ok(
+    format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
+      'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope),
+    '42501', 'mobile attestation blocked by policy (rpc register_user_device_v1, reason provider_platform_mismatch)',
+    'a registered Android device cannot use ios_app_attest'
   );
 
   RETURN NEXT ok(
@@ -94,8 +111,8 @@ BEGIN
       'provider', 'android_play_integrity', 'challenge_id', v_challenge.challenge_id,
       'challenge', v_challenge.challenge, 'generated_at', now()
     ));
-    v_check := format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, NULL, NULL, %L)',
-      'register_user_device_v1', v_org, v_driver, v_envelope);
+    v_check := format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
+      'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope);
     RETURN NEXT throws_ok(v_check, '42501', NULL, v_case.label || ' blocks Android ingest');
   END LOOP;
 
@@ -125,8 +142,14 @@ BEGIN
     'provider', 'android_play_integrity', 'challenge_id', v_challenge.challenge_id,
     'challenge', v_challenge.challenge, 'generated_at', now()
   ));
-  v_check := format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, NULL, NULL, %L)',
-    'register_user_device_v1', v_org, v_driver, v_envelope);
+  RETURN NEXT throws_ok(
+    format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, NULL, NULL, %L)',
+      'register_user_device_v1', v_org, v_driver, v_envelope),
+    '42501', 'mobile attestation blocked by policy (rpc register_user_device_v1, reason device_platform_required)',
+    'a verified result requires a registered device platform'
+  );
+  v_check := format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
+    'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope);
   RETURN NEXT lives_ok(v_check, 'verified Android result passes ingest');
   RETURN NEXT throws_ok(v_check, '42501', NULL, 'verified result is single use');
 
