@@ -17,7 +17,7 @@ BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Import scope fixture', 'import-scope-' || v_org::text);
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
-  VALUES (v_actor, v_org, v_actor::text || '@example.invalid', 'Import scope operator', 'ops_admin', 'active', 'tenant', v_org);
+  VALUES (v_actor, v_org, v_actor::text || '@example.invalid', 'Import scope operator', 'ops_admin', 'active', 'tenant', NULL);
 
   -- The shipped sender registry is read-only. Enable prepare for this test tenant with its existing scope columns.
   SELECT jsonb_set(sv.value, ARRAY['resources', (r.ordinal - 1)::text],
