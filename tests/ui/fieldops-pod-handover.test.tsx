@@ -89,7 +89,7 @@ test("a signature-required mode adds the signature step and blocks the commit un
   });
 });
 
-test("a failed mode list explains itself and offers a reload without blocking the policy steps", () => {
+test("a failed mode list explains itself, offers a reload and blocks the commit", () => {
   const strings = EN_STRINGS.pod;
   const onCommit = jest.fn();
   const onRetry = jest.fn();
@@ -111,5 +111,5 @@ test("a failed mode list explains itself and offers a reload without blocking th
   fireEvent.click(screen.getByRole("button", { name: strings.handoverRetry }));
   expect(onRetry).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
-  expect(onCommit.mock.calls[0][0]).toMatchObject({ methods: ["photo"], handoverMode: null, signatureArtifactId: null });
+  expect(onCommit).not.toHaveBeenCalled();
 });

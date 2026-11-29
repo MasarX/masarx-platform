@@ -888,7 +888,7 @@ export const EN_STRINGS = {
     handoverA11y: "Handover mode",
     handoverRequires: "Required evidence: {list}",
     handoverLoading: "Loading handover modes...",
-    handoverUnavailable: "Handover modes did not load. The delivery can continue with the proof policy steps.",
+    handoverUnavailable: "Handover modes did not load. Reload them to complete the delivery.",
     handoverRetry: "Reload modes",
     handoverGate: "Choose a handover mode to continue.",
     handoverModeRefused: "That handover mode is no longer available. The modes were refreshed; choose one again and commit.",

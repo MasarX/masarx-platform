@@ -450,13 +450,14 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     if (activeStep !== "otp") return null;
     return otpCode.length >= 4 ? null : strings.pod.otpGate;
   }, [activeStep, otpCode.length, strings]);
-  // A failed lookup does not block: the server accepts a completion without
-  // a mode until #996 makes it required.
+  // The server refuses a full or partial delivery without a handover mode
+  // (#996), and a queued refusal is dead-lettered, so an empty or failed mode
+  // list blocks here and the card offers the reload instead.
   const handoverGateHint = !showHandover
     ? null
     : props.handoverModesLoading === true
       ? strings.pod.handoverLoading
-      : handoverModes.length > 0 && handoverMode === null
+      : handoverMode === null
         ? strings.pod.handoverGate
         : null;
   const stepGateHint = handoverGateHint ?? artifactGateHint ?? scanGateHint ?? otpGateHint;
@@ -601,7 +602,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
 
         {/* One step body */}
         <View style={{ padding: MOBILE_V2_SPACING["4xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}>
-          {showHandover && (handoverModes.length > 0 || props.handoverModesLoading === true || props.handoverModesFailed === true) ? (
+          {showHandover ? (
             <PodHandoverCard
               theme={theme}
               strings={strings}
