@@ -607,6 +607,7 @@ async function callRpc<TParams extends Record<string, unknown>>(
     });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} failed — ${error.message ?? "unknown"}`), {
       code: error.code,
+      details: error.details,
     });
   }
   emitMobileV2TraceEvent("rpc.end", {
@@ -672,6 +673,8 @@ export function isMissingRpcError(error: unknown): boolean {
  * keys dedupe at the DB), while the cost of dropping a driver's work
  * on a transient hiccup is high.
  */
+const DETERMINISTIC_SQLSTATE = /\b(42\d{3}|22(?:\d{3}|P\d{2})|23\d{3}|28\d{3}|P0\d{3})\b/;
+
 export function isRetryableRpcError(error: unknown): boolean {
   if (!error) return false;
   const message =
@@ -717,7 +720,10 @@ export function isRetryableRpcError(error: unknown): boolean {
   // (22001, 22023) and `P`-suffixed ones — notably 22P02
   // (invalid_text_representation, the bad-UUID/enum error). All are
   // deterministic, so match `22(\d{3}|P\d{2})`, not just `22\d{3}`.
-  if (/\b(42\d{3}|22(?:\d{3}|P\d{2})|23\d{3}|28\d{3}|P0\d{3})\b/.test(message)) {
+  // #984: the server message rarely carries the SQLSTATE, so a refusal
+  // such as 23514 is also read from the error's `code` (set by callRpc).
+  const code = (error as { readonly code?: unknown }).code;
+  if (DETERMINISTIC_SQLSTATE.test(message) || (typeof code === "string" && DETERMINISTIC_SQLSTATE.test(code))) {
     return false;
   }
   // Bare HTTP 5xx — treat as retryable; HTTP 4xx — do not retry.
@@ -1720,14 +1726,28 @@ export function useFieldopsRecordStopParcelScanMutation(): UseMutationResult<
 export interface MobileV2LookupValue {
   readonly value: string;
   readonly label: string;
+  /** #984: set only when the server row carries them. */
+  readonly description?: string;
+  readonly isDefault?: true;
+  readonly metadata?: Record<string, unknown>;
 }
 
 /** #602: lookup rows in server order; a row's label falls back to its value. */
 export function mapMobileV2LookupValues(raw: unknown): ReadonlyArray<MobileV2LookupValue> {
   if (!Array.isArray(raw)) throw mobileV2MalformedPayload("list_lookup_values_v1");
   return raw.flatMap((row) => {
-    const value = asNonEmpty(asRecord(row)?.value);
-    return value === null ? [] : [{ value, label: asNonEmpty(asRecord(row)?.label) ?? value }];
+    const record = asRecord(row);
+    const value = asNonEmpty(record?.value);
+    if (value === null) return [];
+    const description = asNonEmpty(record?.description);
+    const metadata = asRecord(record?.metadata);
+    return [{
+      value,
+      label: asNonEmpty(record?.label) ?? value,
+      ...(description !== null ? { description } : {}),
+      ...(record?.is_default === true ? { isDefault: true as const } : {}),
+      ...(metadata !== null && Object.keys(metadata).length > 0 ? { metadata } : {}),
+    }];
   });
 }
 

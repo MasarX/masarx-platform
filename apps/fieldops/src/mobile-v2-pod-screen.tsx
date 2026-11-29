@@ -58,6 +58,8 @@ import {
   type MobileV2PodMethod,
   type MobileV2PodPolicy,
 } from "./mobile-v2-pod-policy";
+import { resolveMobileV2HandoverMode, resolveMobileV2PodSteps } from "./mobile-v2-pod-handover";
+import type { MobileV2LookupValue } from "./mobile-v2-rpc-hooks";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -127,6 +129,10 @@ export interface MobileV2PodCommitContext {
   readonly deliveredBoxNumbers: ReadonlyArray<number>;
   readonly otpCode: string | null;
   readonly codTenderedAmount: number | null;
+  /** #984: the steps the driver completed, policy steps plus any mode-required signature. */
+  readonly methods: ReadonlyArray<MobileV2PodMethod>;
+  readonly handoverMode: string | null;
+  readonly signatureArtifactId: string | null;
 }
 
 export interface MobileV2PodFailSubmitContext {
@@ -158,6 +164,11 @@ export interface MobileV2PodScreenProps {
   readonly locale?: string;
   /** True while the final write + same-context confirmation is pending. */
   readonly submitting?: boolean;
+  /** #984: `delivery_handover_mode` lookup rows; the choice renders on the first and final steps. */
+  readonly handoverModes?: ReadonlyArray<MobileV2LookupValue>;
+  readonly handoverModesLoading?: boolean;
+  readonly handoverModesFailed?: boolean;
+  readonly onRetryHandoverModes?: () => void;
   /** When set, the fail-reason sheet renders inline at the bottom. */
   /**
    * When true the inline fail-reason flow renders. It is entered from the
@@ -186,6 +197,7 @@ export interface MobileV2PodScreenProps {
 }
 
 const EMPTY_MOBILE_V2_POD_ARTIFACTS: ReadonlyArray<MobileV2PodCapturedArtifact> = Object.freeze([]);
+const EMPTY_MOBILE_V2_HANDOVER_MODES: ReadonlyArray<MobileV2LookupValue> = Object.freeze([]);
 
 export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactElement {
   const { theme, policy } = props;
@@ -225,13 +237,23 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     codCurrency: policy.codCurrency,
   };
 
-  // Wizard step sequence is the policy.methods order (config-driven).
-  const steps = policy.methods;
+  // Wizard step sequence is the policy.methods order (config-driven), plus
+  // the signature step when the chosen handover mode requires one (#984).
+  const handoverModes = props.handoverModes ?? EMPTY_MOBILE_V2_HANDOVER_MODES;
+  const [pickedHandoverMode, setPickedHandoverMode] = React.useState<string | null>(null);
+  const handoverMode = resolveMobileV2HandoverMode(handoverModes, pickedHandoverMode);
+  const steps = React.useMemo(
+    () => resolveMobileV2PodSteps({ methods: policy.methods, handoverMode, handoverModes }),
+    [policy.methods, handoverMode, handoverModes],
+  );
   const stepCount = Math.max(steps.length, 1);
   const [stepIndex, setStepIndex] = React.useState(0);
   const safeIndex = Math.min(stepIndex, stepCount - 1);
   const activeStep: MobileV2PodMethod = steps[safeIndex] ?? "scan";
   const isFinalStep = safeIndex >= stepCount - 1;
+  // Steps are forward-only, so the choice also shows on the final step,
+  // where a refused mode is chosen again after the list refreshes.
+  const showHandover = safeIndex === 0 || isFinalStep;
   const stepTitle = strings.pod[POD_STEP_TITLE_KEY[activeStep]];
   const stepSubtitle = strings.pod.stepOf
     .replace("{step}", () => String(safeIndex + 1))
@@ -286,6 +308,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     setFailNoteText("");
     setEscalateAck(false);
     setActiveReasonCode(null);
+    setPickedHandoverMode(null);
   }, [props.contextKey, codAmount]);
 
   const replaceArtifact = React.useCallback((artifact: MobileV2PodCapturedArtifact): void => {
@@ -427,7 +450,16 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     if (activeStep !== "otp") return null;
     return otpCode.length >= 4 ? null : strings.pod.otpGate;
   }, [activeStep, otpCode.length, strings]);
-  const stepGateHint = artifactGateHint ?? scanGateHint ?? otpGateHint;
+  // A failed lookup does not block: the server accepts a completion without
+  // a mode until #996 makes it required.
+  const handoverGateHint = !showHandover
+    ? null
+    : props.handoverModesLoading === true
+      ? strings.pod.handoverLoading
+      : handoverModes.length > 0 && handoverMode === null
+        ? strings.pod.handoverGate
+        : null;
+  const stepGateHint = handoverGateHint ?? artifactGateHint ?? scanGateHint ?? otpGateHint;
 
   React.useEffect(() => {
     if (artifactGateHint === null) {
@@ -465,6 +497,11 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
         deliveredBoxNumbers,
         otpCode: otpCode.length > 0 ? otpCode : null,
         codTenderedAmount: hasCod ? codTenderedAmount : null,
+        methods: steps,
+        handoverMode,
+        signatureArtifactId: steps.includes("sig")
+          ? artifacts.find((artifact) => artifact.kind === "signature")?.artifactId ?? null
+          : null,
       });
       return;
     }
@@ -563,7 +600,20 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
         </View>
 
         {/* One step body */}
-        <View style={{ padding: MOBILE_V2_SPACING["4xl"] }}>
+        <View style={{ padding: MOBILE_V2_SPACING["4xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}>
+          {showHandover && (handoverModes.length > 0 || props.handoverModesLoading === true || props.handoverModesFailed === true) ? (
+            <PodHandoverCard
+              theme={theme}
+              strings={strings}
+              modes={handoverModes}
+              selected={handoverMode}
+              steps={steps}
+              loading={props.handoverModesLoading === true}
+              failed={props.handoverModesFailed === true}
+              onSelect={setPickedHandoverMode}
+              onRetry={props.onRetryHandoverModes}
+            />
+          ) : null}
           <PodStepBody
             step={activeStep}
             theme={theme}
@@ -825,6 +875,91 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
         )}
       </View>
     </View>
+  );
+}
+
+// #984: handover-mode choice. Labels come from the lookup rows; the evidence
+// line lists the steps this mode resolves to.
+function PodHandoverCard(props: {
+  readonly theme: MobileV2Theme;
+  readonly strings: FieldOpsStrings;
+  readonly modes: ReadonlyArray<MobileV2LookupValue>;
+  readonly selected: string | null;
+  readonly steps: ReadonlyArray<MobileV2PodMethod>;
+  readonly loading: boolean;
+  readonly failed: boolean;
+  readonly onSelect: (value: string) => void;
+  readonly onRetry?: () => void;
+}): React.ReactElement {
+  const t = props.theme;
+  const pod = props.strings.pod;
+  const textStyle = { fontFamily: MOBILE_V2_FONT_SANS, color: t.muted, fontSize: MOBILE_V2_TYPE_SIZES.body } as const;
+  return (
+    <FxCard theme={props.theme}>
+      <FxCol gap={MOBILE_V2_SPACING.lg}>
+        <FxSectionHead theme={props.theme} label={pod.handoverTitle} />
+        {props.loading ? (
+          <Text style={textStyle}>{pod.handoverLoading}</Text>
+        ) : props.modes.length === 0 ? (
+          <FxCol gap={MOBILE_V2_SPACING.md}>
+            <Text style={textStyle} accessibilityLiveRegion="polite">{pod.handoverUnavailable}</Text>
+            {props.onRetry !== undefined ? (
+              <FxButton theme={props.theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetry}>
+                {pod.handoverRetry}
+              </FxButton>
+            ) : null}
+          </FxCol>
+        ) : (
+          <View accessibilityRole="radiogroup" accessibilityLabel={pod.handoverA11y} style={{ rowGap: MOBILE_V2_SPACING.md }}>
+            {props.modes.map((mode) => {
+              const active = mode.value === props.selected;
+              return (
+                <Pressable
+                  key={mode.value}
+                  onPress={() => props.onSelect(mode.value)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={mode.label}
+                  accessibilityHint={mode.description}
+                  accessibilityState={{ selected: active, checked: active }}
+                  style={{
+                    minHeight: 48,
+                    justifyContent: "center",
+                    backgroundColor: active ? t.accentSoft : t.surface,
+                    borderColor: active ? t.accent : t.border,
+                    borderWidth: 1,
+                    borderRadius: MOBILE_V2_RADII.card,
+                    padding: MOBILE_V2_SPACING["2xl"],
+                    rowGap: MOBILE_V2_SPACING.sm,
+                  }}
+                >
+                  <FxRow gap={MOBILE_V2_SPACING.md} align="center">
+                    <FxIcon name={active ? "check" : "user"} size={18} color={active ? t.accent : t.muted} />
+                    <Text
+                      style={{
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                        color: t.ink,
+                        fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                        flex: 1,
+                      }}
+                    >
+                      {mode.label}
+                    </Text>
+                  </FxRow>
+                  {mode.description !== undefined ? <Text style={textStyle}>{mode.description}</Text> : null}
+                </Pressable>
+              );
+            })}
+            {props.selected !== null ? (
+              <Text style={textStyle} accessibilityLiveRegion="polite">
+                {pod.handoverRequires.replace("{list}", () =>
+                  props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]).join(", "))}
+              </Text>
+            ) : null}
+          </View>
+        )}
+      </FxCol>
+    </FxCard>
   );
 }
 

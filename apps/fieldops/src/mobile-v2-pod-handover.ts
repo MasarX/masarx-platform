@@ -1,0 +1,59 @@
+// #984: delivery handover mode for the V2 POD wizard. The mode list is the
+// `delivery_handover_mode` lookup (active, effective rows only, filtered by
+// the server reader), and the signature rule is the one the older composer
+// uses, imported from mobile-composer-pod so both shells agree.
+
+import type { FieldOpsStrings } from "./i18n";
+import { resolveComposerSignatureRequired } from "./mobile-composer-pod";
+import type { MobileV2PodMethod } from "./mobile-v2-pod-policy";
+import type { MobileV2LookupValue } from "./mobile-v2-rpc-hooks";
+
+export const MOBILE_V2_HANDOVER_MODE_CATEGORY = "delivery_handover_mode";
+
+/** The picked mode while the lookup still lists it, else the lookup default, else none. */
+export function resolveMobileV2HandoverMode(
+  modes: ReadonlyArray<MobileV2LookupValue>,
+  picked: string | null,
+): string | null {
+  if (picked !== null && modes.some((mode) => mode.value === picked)) return picked;
+  return modes.find((mode) => mode.isDefault === true)?.value ?? null;
+}
+
+/** Policy steps, plus the signature step when the chosen mode requires one. */
+export function resolveMobileV2PodSteps(input: {
+  readonly methods: ReadonlyArray<MobileV2PodMethod>;
+  readonly handoverMode: string | null;
+  readonly handoverModes: ReadonlyArray<MobileV2LookupValue>;
+}): ReadonlyArray<MobileV2PodMethod> {
+  const signatureRequired = resolveComposerSignatureRequired({
+    podRequirements: { signature_required: input.methods.includes("sig") },
+    handoverMode: input.handoverMode,
+    handoverModes: [...input.handoverModes],
+  });
+  return signatureRequired && !input.methods.includes("sig")
+    ? Object.freeze([...input.methods, "sig" as const])
+    : input.methods;
+}
+
+export interface MobileV2PodProofRefusal {
+  readonly kind: "handover_mode" | "signature";
+  readonly message: string;
+}
+
+/**
+ * Maps the proof RPC's handover and signature refusals (SQLSTATE 23514) to
+ * translated text with its recovery step. Anything else returns null so the
+ * caller keeps its generic, redacted message.
+ */
+export function resolveMobileV2PodProofRefusal(
+  error: unknown,
+  strings: FieldOpsStrings["pod"],
+): MobileV2PodProofRefusal | null {
+  const typed = (error ?? {}) as { readonly code?: unknown; readonly details?: unknown; readonly message?: unknown };
+  if (typed.code !== "23514") return null;
+  if (typed.details === "fieldops_handover_mode_invalid") {
+    return { kind: "handover_mode", message: strings.handoverModeRefused };
+  }
+  const message = typeof typed.message === "string" ? typed.message : "";
+  return /signature|\bsig\b/i.test(message) ? { kind: "signature", message: strings.signatureRefused } : null;
+}
