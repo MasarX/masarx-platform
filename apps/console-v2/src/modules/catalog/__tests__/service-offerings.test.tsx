@@ -29,6 +29,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { ServiceOfferingsModule, serviceOfferingDisplay } from '@/modules/catalog/service-offerings';
 import * as apiMod from '@/lib/api';
+import { seed } from '@/lib/seed-loader';
 import * as toastStore from '@/components/toastStore';
 
 beforeEach(() => {
@@ -476,18 +477,31 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
   let updateSpy: LooseSpy;
   let archiveSpy: LooseSpy;
   let toggleSpy: LooseSpy;
+  let restoreBulkSeed: (() => Promise<void>) | undefined;
   beforeEach(() => {
     createSpy = vi.spyOn(apiMod, 'service_offering_create_v1') as unknown as LooseSpy;
     updateSpy = vi.spyOn(apiMod, 'service_offering_update_v1') as unknown as LooseSpy;
     archiveSpy = vi.spyOn(apiMod, 'service_offering_archive_v1') as unknown as LooseSpy;
     toggleSpy = vi.spyOn(apiMod, 'service_offering_toggle_v1') as unknown as LooseSpy;
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await restoreBulkSeed?.();
+    restoreBulkSeed = undefined;
     createSpy.mockRestore();
     updateSpy.mockRestore();
     archiveSpy.mockRestore();
     toggleSpy.mockRestore();
   });
+
+  function isolateBulkSeed(spy: LooseSpy) {
+    const rows = seed.service_offerings as unknown[];
+    const originalRows = structuredClone(rows);
+    restoreBulkSeed = async () => {
+      // In-flight seed writes must finish even if an assertion fails.
+      await Promise.allSettled(spy.mock.results.map(({ value }: { value: unknown }) => value));
+      rows.splice(0, rows.length, ...originalRows);
+    };
+  }
 
   function mockStaleOfferingDirectoryReadback(): () => void {
     const originalList = apiMod.ui_list_resource_v1;
@@ -616,20 +630,17 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
 
   it('Archive bulk action fires the canonical archive action once per active offering', async () => {
     const user = userEvent.setup();
+    isolateBulkSeed(archiveSpy);
     renderWithProviders(<ServiceOfferingsModule />, {
       capabilities: ['service_offerings.read', 'service_offerings.write'],
     });
-    // Wait for the offerings grid so bulk action has rows to archive.
-    await screen.findByTestId('offerings-grid');
-    const archiveBtn = await screen.findByRole('button', { name: /Archive/ });
+    const grid = await screen.findByTestId('offerings-grid');
+    const activeCount = within(grid).getAllByText('Active').length;
+    const archiveBtn = screen.getByRole('button', { name: 'Archive' });
     await user.click(archiveBtn);
 
-    await waitFor(
-      () => {
-        expect(archiveSpy).toHaveBeenCalled();
-      },
-      { timeout: 3000 },
-    );
+    await screen.findByText(`Archived ${activeCount} of ${activeCount} offerings.`);
+    expect(archiveSpy).toHaveBeenCalledTimes(activeCount);
     // Each call has the canonical { service_offering_id, reason } shape.
     const firstCall = archiveSpy.mock.calls[0]?.[0] as {
       service_offering_id?: string;
@@ -654,8 +665,9 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
       renderWithProviders(<ServiceOfferingsModule />, {
         capabilities: ['service_offerings.read', 'service_offerings.write'],
       });
-      await screen.findByTestId('offerings-grid');
-      const archiveBtn = await screen.findByRole('button', { name: /Archive/ });
+      const offering = await screen.findByTestId('offering-card-sof_exp_airbridge');
+      await within(offering).findByText('Active');
+      const archiveBtn = screen.getByRole('button', { name: 'Archive' });
       await waitFor(() => {
         expect(archiveBtn).toBeEnabled();
       });
@@ -674,6 +686,7 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
         'The updated service offering was not available yet.',
         'danger',
       ]);
+      expect(toast).not.toHaveBeenCalledWith(expect.stringMatching(/^Archived ·/), expect.anything());
     } finally {
       restoreStaleReadback();
       toast.mockRestore();
@@ -682,19 +695,20 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
 
   it('Toggle availability bulk action fires the canonical availability action once per offering', async () => {
     const user = userEvent.setup();
+    isolateBulkSeed(toggleSpy);
     renderWithProviders(<ServiceOfferingsModule />, {
       capabilities: ['service_offerings.read', 'service_offerings.write'],
     });
-    await screen.findByTestId('offerings-grid');
-    const toggleBtn = await screen.findByRole('button', { name: /Toggle availability/ });
+    const grid = await screen.findByTestId('offerings-grid');
+    const offerings = within(grid).getAllByRole('listitem').map((card) => ({
+      card,
+      wasActive: within(card).queryByText('Active') !== null,
+    }));
+    const toggleBtn = screen.getByRole('button', { name: 'Toggle availability' });
     await user.click(toggleBtn);
 
-    await waitFor(
-      () => {
-        expect(toggleSpy).toHaveBeenCalled();
-      },
-      { timeout: 3000 },
-    );
+    await screen.findByText(`Toggled ${offerings.length} of ${offerings.length} offerings.`);
+    expect(toggleSpy).toHaveBeenCalledTimes(offerings.length);
     const firstCall = toggleSpy.mock.calls[0]?.[0] as {
       service_offering_id?: string;
       is_active?: boolean;
@@ -702,9 +716,10 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
     expect(firstCall?.service_offering_id).toBeTruthy();
     expect(typeof firstCall?.is_active).toBe('boolean');
     await waitFor(() => {
-      const grid = screen.getByTestId('offerings-grid');
-      expect(within(grid).queryAllByText('Active')).toHaveLength(0);
-      expect(within(grid).getAllByText('Archived').length).toBeGreaterThan(0);
+      for (const { card, wasActive } of offerings) {
+        expect(within(card).getByText(wasActive ? 'Archived' : 'Active')).toBeInTheDocument();
+        expect(within(card).queryByText(wasActive ? 'Active' : 'Archived')).not.toBeInTheDocument();
+      }
     });
   });
 
