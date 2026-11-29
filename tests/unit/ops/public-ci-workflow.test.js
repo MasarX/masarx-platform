@@ -148,7 +148,7 @@ describe('public CI workflow contract', () => {
       expect(setup.with['node-version-file']).toBe('.nvmrc');
       expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
       expect(install.if).toBe("steps.subject.outputs.present == 'true'");
-      expect(install.with.save).toBe("${{ github.job == 'build-console' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/1041-job-setup-time' }}");
+      expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
     expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");

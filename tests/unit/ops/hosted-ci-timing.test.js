@@ -16,8 +16,8 @@ test('the timing action registers an always-running post and the Jest workflow m
   expect(steps.map(step => step.with.phase)).toEqual([
     'prepare', 'setup-node', 'install', 'workload', 'reporting',
   ]);
-  expect(steps.find(step => step.with.phase === 'install').with['npm-cache']).toEqual(
-    expect.stringContaining('steps.restore_npm.outputs.cache-hit'),
+  expect(steps.find(step => step.with.phase === 'workload').with['npm-cache']).toEqual(
+    expect.stringContaining('steps.install.outputs.npm-cache-hit'),
   );
 });
 
