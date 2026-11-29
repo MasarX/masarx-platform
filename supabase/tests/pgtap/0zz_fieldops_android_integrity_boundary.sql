@@ -24,6 +24,8 @@ DECLARE
   v_check text;
   v_hash text := encode(digest(gen_random_bytes(32), 'sha256'), 'hex');
   v_case record;
+  v_challenge_refusal constant text :=
+    'mobile attestation blocked by policy (rpc register_user_device_v1, reason challenge_invalid_or_replayed)';
   v_issue constant text := $sql$SELECT * FROM api.issue_mobile_attestation_challenge_v1(
     '{"rpc_name":"register_user_device_v1"}'
   )$sql$;
@@ -58,7 +60,8 @@ BEGIN
   RETURN NEXT throws_ok(
     format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
       'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope),
-    '42501', NULL, 'Android ingest requires a verified integrity result'
+    '42501', 'mobile attestation blocked by policy (rpc register_user_device_v1, reason android_verification_required)',
+    'Android ingest requires a verified integrity result'
   );
   v_envelope := jsonb_build_object('attestation', jsonb_build_object(
     'provider', 'ios_app_attest', 'challenge_id', v_challenge.challenge_id,
@@ -113,7 +116,7 @@ BEGIN
     ));
     v_check := format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
       'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope);
-    RETURN NEXT throws_ok(v_check, '42501', NULL, v_case.label || ' blocks Android ingest');
+    RETURN NEXT throws_ok(v_check, '42501', v_challenge_refusal, v_case.label || ' blocks Android ingest');
   END LOOP;
 
   EXECUTE v_issue INTO STRICT v_challenge;
@@ -151,7 +154,7 @@ BEGIN
   v_check := format('SELECT public.assert_mobile_attestation_for_ingest_v1(%L, %L, %L, %L, NULL, %L)',
     'register_user_device_v1', v_org, v_driver, v_device_id, v_envelope);
   RETURN NEXT lives_ok(v_check, 'verified Android result passes ingest');
-  RETURN NEXT throws_ok(v_check, '42501', NULL, 'verified result is single use');
+  RETURN NEXT throws_ok(v_check, '42501', v_challenge_refusal, 'verified result is single use');
 
   SET LOCAL ROLE postgres;
   UPDATE public.settings SET cached_value = '{"enabled":false,"mode":"off"}'
