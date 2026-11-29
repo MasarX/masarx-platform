@@ -22,6 +22,9 @@ import * as Location from "expo-location";
 import * as Network from "expo-network";
 import { confirmMobileV2Action } from "./mobile-v2-confirm";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import type { MobileThemeMode } from "./mobile-shell-display";
+import type { AppliedTheme, ThemeTokens } from "./mobile-theme";
 
 import { FxIcon } from "./mobile-v2-icon";
 import {
@@ -7801,8 +7804,27 @@ export interface MobileV2NativeShellProps {
    * builds a fresh client with `buildMobileV2QueryClientOptions()`.
    */
   readonly queryClient?: QueryClient;
+  /**
+   * App theme resolved once in App.tsx `MobileThemeBoot` (tenant display
+   * policy + stored mode). The V2 body paints its own display-pref theme;
+   * these cover the backdrop and the status bar until those prefs load.
+   */
+  readonly selectedThemeMode?: MobileThemeMode;
+  readonly themeTokens?: ThemeTokens;
+  readonly appliedTheme?: AppliedTheme;
   /** App-owned outbox, cache and query stores that sign-out clears (#986). */
   readonly localStores: MobileV2LocalStores;
+}
+
+/** Status bar contrast: the V2 theme once loaded, the app theme before that. */
+function MobileV2NativeStatusBar(props: {
+  readonly selectedThemeMode?: MobileThemeMode;
+  readonly appliedTheme?: AppliedTheme;
+}): React.ReactElement {
+  const { isHydrated, themeKey } = useMobileV2Theme();
+  if (isHydrated) return <StatusBar style={themeKey === "dark" ? "light" : "dark"} />;
+  if (props.selectedThemeMode === "system" || props.appliedTheme === undefined) return <StatusBar style="auto" />;
+  return <StatusBar style={props.appliedTheme === "dark" ? "light" : "dark"} />;
 }
 
 /**
@@ -8292,10 +8314,11 @@ export function MobileV2NativeShell(
     [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
   );
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
       <QueryClientProvider client={queryClient}>
         <MobileV2RpcProvider value={rpcContext}>
           <MobileV2ThemeProvider storage={storage}>
+            <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
             <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
               outbox={observableOutbox}

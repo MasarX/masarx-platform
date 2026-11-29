@@ -78,7 +78,7 @@ describe("Theme provider covers the sign-in screen", () => {
     expect(propsSlice).toMatch(/appliedTheme:\s*AppliedTheme/);
   });
 
-  it("the BootstrapAuthed JSX invocation forwards the resolved theme triple from the MobileThemeBoot render-prop callback", () => {
+  it("the MobileV2NativeShell JSX invocation forwards the resolved theme triple from the MobileThemeBoot render-prop callback", () => {
     const wrapperOpenIdx = source.indexOf("<MobileThemeBoot");
     expect(wrapperOpenIdx).toBeGreaterThan(-1);
     const wrapperCloseIdx = source.indexOf("</MobileThemeBoot>", wrapperOpenIdx);
@@ -87,10 +87,10 @@ describe("Theme provider covers the sign-in screen", () => {
     expect(renderPropBody).toMatch(
       /\{\s*selectedThemeMode\s*,\s*themeTokens\s*,\s*appliedTheme\s*\}\s*\)/,
     );
-    // ...and forward them to <BootstrapAuthed>.
-    expect(renderPropBody).toMatch(/<BootstrapAuthed[\s\S]*?selectedThemeMode=\{\s*selectedThemeMode\s*\}/);
-    expect(renderPropBody).toMatch(/<BootstrapAuthed[\s\S]*?themeTokens=\{\s*themeTokens\s*\}/);
-    expect(renderPropBody).toMatch(/<BootstrapAuthed[\s\S]*?appliedTheme=\{\s*appliedTheme\s*\}/);
+    // ...and forward them to the V2 driver shell the authenticated gate mounts (#974).
+    expect(renderPropBody).toMatch(/<MobileV2NativeShell[\s\S]*?selectedThemeMode=\{\s*selectedThemeMode\s*\}/);
+    expect(renderPropBody).toMatch(/<MobileV2NativeShell[\s\S]*?themeTokens=\{\s*themeTokens\s*\}/);
+    expect(renderPropBody).toMatch(/<MobileV2NativeShell[\s\S]*?appliedTheme=\{\s*appliedTheme\s*\}/);
   });
 
   it("there is NO early `return <SignInScreen` outside the MobileThemeBoot wrapper", () => {
