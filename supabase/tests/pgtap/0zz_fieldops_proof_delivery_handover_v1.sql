@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(14);
+SELECT plan(16);
 
 SELECT is(
   (
@@ -16,7 +16,10 @@ SELECT is(
   'proof RPC grants EXECUTE to authenticated and service_role'
 );
 
-DO $test$
+CREATE FUNCTION pg_temp.test_fieldops_proof_delivery_handover_v1()
+RETURNS SETOF TEXT
+LANGUAGE plpgsql
+AS $test$
 DECLARE
   org_id UUID := gen_random_uuid();
   other_org_id UUID := gen_random_uuid();
@@ -31,12 +34,20 @@ DECLARE
   stop_kinds TEXT[] := ARRAY['delivery', 'delivery', 'delivery', 'pickup', 'swap'];
   task_type_id UUID;
   signature_id UUID := gen_random_uuid();
+  other_stop_signature_id UUID := gen_random_uuid();
+  other_tenant_signature_id UUID := gen_random_uuid();
+  signature_stop_photo_id UUID := gen_random_uuid();
+  legacy_stop_photo_id UUID := gen_random_uuid();
   active_mode TEXT := 'signature_' || gen_random_uuid();
   inactive_mode TEXT := 'inactive_' || gen_random_uuid();
   unknown_mode TEXT := 'unknown_' || gen_random_uuid();
   invalid_mode_message CONSTANT TEXT := 'Select an available handover mode to complete the delivery';
   rpc_sql CONSTANT TEXT := 'SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())';
   scan_proof JSONB;
+  invalid_mode_case RECORD;
+  error_state TEXT;
+  error_message TEXT;
+  error_detail TEXT;
   result JSONB;
   event_id UUID;
   event_payload JSONB;
@@ -105,12 +116,25 @@ BEGIN
   INSERT INTO public.artifacts (
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   )
-  VALUES (signature_id, org_id, 'fieldops-pod', 'pgtap/' || signature_id || '.png', 'image/png', 128,
-          driver_id, 'fieldops_mobile_v2',
-          jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[1]));
+  VALUES
+    (signature_id, org_id, 'fieldops-pod', 'pgtap/' || signature_id || '.png', 'image/png', 128,
+     driver_id, 'fieldops_mobile_v2',
+     jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[1])),
+    (other_stop_signature_id, org_id, 'fieldops-pod', 'pgtap/' || other_stop_signature_id || '.png', 'image/png', 128,
+     driver_id, 'fieldops_mobile_v2',
+     jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[2])),
+    (other_tenant_signature_id, other_org_id, 'fieldops-pod', 'pgtap/' || other_tenant_signature_id || '.png', 'image/png', 128,
+     other_driver_id, 'fieldops_mobile_v2',
+     jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[1])),
+    (signature_stop_photo_id, org_id, 'fieldops-pod', 'pgtap/' || signature_stop_photo_id || '.jpg', 'image/jpeg', 128,
+     driver_id, 'fieldops_mobile_v2',
+     jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', stop_ids[1])),
+    (legacy_stop_photo_id, org_id, 'fieldops-pod', 'pgtap/' || legacy_stop_photo_id || '.jpg', 'image/jpeg', 128,
+     driver_id, 'fieldops_mobile_v2',
+     jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', stop_ids[2]));
 
   SET LOCAL ROLE anon;
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'delivered', '{}'::jsonb),
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered', '{}'::jsonb),
     '42501', 'permission denied for function submit_fieldops_proof_v1', 'anon cannot invoke the proof RPC');
   RESET ROLE;
 
@@ -118,7 +142,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   SET LOCAL ROLE service_role;
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'delivered', '{}'::jsonb),
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered', '{}'::jsonb),
     '42501', 'submit_fieldops_proof_v1 requires authenticated user',
     'service_role can invoke the proof RPC and still needs a driver identity');
   RESET ROLE;
@@ -127,7 +151,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', other_driver_id::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', other_driver_id, 'role', 'authenticated')::text, true);
   SET LOCAL ROLE authenticated;
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'delivered', jsonb_build_object('handover_mode', active_mode)),
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered', jsonb_build_object('handover_mode', active_mode)),
     '42501', format('submit_fieldops_proof_v1: stop %s outside tenant scope', stop_ids[1]),
     'authenticated driver cannot submit delivery proof for another tenant');
   RESET ROLE;
@@ -136,52 +160,79 @@ BEGIN
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', driver_id, 'role', 'authenticated')::text, true);
   SET LOCAL ROLE authenticated;
   scan_proof := jsonb_build_object('pod_methods', 'scan',
-    'scan_codes', jsonb_build_array('POD-' || left(shipment_ids[1]::text, 8) || ':1'));
+    'scan_codes', jsonb_build_array('POD-' || left(shipment_ids[1]::text, 8) || ':1'),
+    'artifact_ids', jsonb_build_array(signature_stop_photo_id));
 
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'delivered', scan_proof || jsonb_build_object('handover_mode', unknown_mode)),
-    '23514', invalid_mode_message, 'delivery proof rejects an unknown handover mode');
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'partial',
-                          scan_proof || jsonb_build_object('pod', jsonb_build_object('handover_mode', inactive_mode))),
-    '23514', invalid_mode_message, 'partial delivery proof rejects an inactive handover mode');
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'delivered', scan_proof || jsonb_build_object('handover_mode', active_mode)),
+  FOR invalid_mode_case IN
+    SELECT * FROM (VALUES
+      ('delivered', jsonb_build_object('handover_mode', unknown_mode),
+       'delivery proof rejects an unknown handover mode'),
+      ('partial', jsonb_build_object('pod', jsonb_build_object('handover_mode', inactive_mode)),
+       'partial delivery proof rejects an inactive handover mode')
+    ) AS cases(outcome, evidence, description)
+  LOOP
+    error_state := NULL;
+    error_message := NULL;
+    error_detail := NULL;
+    BEGIN
+      PERFORM public.submit_fieldops_proof_v1(
+        stop_ids[1], invalid_mode_case.outcome, scan_proof || invalid_mode_case.evidence, gen_random_uuid());
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS error_state = RETURNED_SQLSTATE,
+        error_message = MESSAGE_TEXT, error_detail = PG_EXCEPTION_DETAIL;
+    END;
+    RETURN NEXT is(
+      ARRAY[error_state, error_message, error_detail],
+      ARRAY['23514', invalid_mode_message, 'fieldops_handover_mode_invalid'],
+      invalid_mode_case.description);
+  END LOOP;
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered', scan_proof || jsonb_build_object('handover_mode', active_mode)),
     '23514', format('delivery handover mode %s requires signature_artifact_id', active_mode),
     'signature-required handover refuses delivery proof without a signature');
-  PERFORM throws_ok(format(rpc_sql, stop_ids[1], 'delivered',
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered',
                           scan_proof || jsonb_build_object('handover_mode', active_mode, 'signature_artifact_id', gen_random_uuid())),
     '23514', 'Capture the delivery signature again', 'delivery proof rejects an unregistered signature reference');
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered',
+                          scan_proof || jsonb_build_object('handover_mode', active_mode, 'signature_artifact_id', other_stop_signature_id)),
+    '23514', 'Capture the delivery signature again', 'delivery proof rejects a signature registered for another stop');
+  RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered',
+                          scan_proof || jsonb_build_object('handover_mode', active_mode, 'signature_artifact_id', other_tenant_signature_id)),
+    '23514', 'Capture the delivery signature again', 'delivery proof rejects a signature registered for another tenant');
 
   expected_proof := jsonb_build_object('handover_mode', active_mode, 'signature_artifact_id', signature_id);
   result := public.submit_fieldops_proof_v1(stop_ids[1], 'delivered',
     scan_proof || jsonb_build_object('pod_methods', 'scan+sig', 'pod', expected_proof), gen_random_uuid());
   event_id := (result->>'task_event_id')::uuid;
-  PERFORM ok(result->>'state' = 'done' AND event_id IS NOT NULL,
+  RETURN NEXT ok(result->>'state' = 'done' AND event_id IS NOT NULL,
     'assigned driver completes a signature-required handover with saved signature evidence');
 
   result := public.submit_fieldops_proof_v1(stop_ids[2], 'delivered',
-    jsonb_build_object('pod_methods', 'scan', 'scan_codes',
-      jsonb_build_array('POD-' || left(shipment_ids[2]::text, 8) || ':1')), gen_random_uuid());
-  PERFORM is(result->>'state', 'done', 'delivery proof without handover fields retains compatibility');
+    jsonb_build_object('pod_methods', 'scan',
+      'scan_codes', jsonb_build_array('POD-' || left(shipment_ids[2]::text, 8) || ':1'),
+      'artifact_ids', jsonb_build_array(legacy_stop_photo_id)), gen_random_uuid());
+  RETURN NEXT is(result->>'state', 'done', 'delivery proof without handover fields retains compatibility');
 
   result := public.submit_fieldops_proof_v1(stop_ids[3], 'failed',
     jsonb_build_object('status_reason', 'no_answer', 'handover_mode', unknown_mode), gen_random_uuid());
-  PERFORM is(result->>'state', 'failed', 'failed delivery retains its closeout behavior');
+  RETURN NEXT is(result->>'state', 'failed', 'failed delivery retains its closeout behavior');
 
   result := public.submit_fieldops_proof_v1(stop_ids[4], 'delivered',
     '{"source":"fieldops_mobile_v2_pickup","stop_kind":"pickup","pickup_action":"handoff","pod_methods":"pickup_handoff","confirmed_quantity":1,"expected_quantity":1}',
     gen_random_uuid());
-  PERFORM is(result->>'state', 'done', 'pickup handoff completes without a delivery handover mode');
+  RETURN NEXT is(result->>'state', 'done', 'pickup handoff completes without a delivery handover mode');
 
   result := public.submit_fieldops_proof_v1(stop_ids[5], 'delivered',
     jsonb_build_object('pod_methods', 'scan', 'scan_codes',
       jsonb_build_array('POD-' || left(shipment_ids[5]::text, 8) || ':1')), gen_random_uuid());
-  PERFORM is(result->>'state', 'done', 'swap stop completes without a delivery handover mode');
+  RETURN NEXT is(result->>'state', 'done', 'swap stop completes without a delivery handover mode');
   RESET ROLE;
 
   SELECT te.payload INTO event_payload FROM public.task_events te WHERE te.id = event_id;
-  PERFORM ok(event_payload @> expected_proof AND event_payload->'pod' @> expected_proof,
+  RETURN NEXT ok(event_payload @> expected_proof AND event_payload->'pod' @> expected_proof,
     'task event stores the handover mode and signature at both payload paths');
 END;
 $test$;
 
+SELECT * FROM pg_temp.test_fieldops_proof_delivery_handover_v1();
 SELECT * FROM finish();
 ROLLBACK;
