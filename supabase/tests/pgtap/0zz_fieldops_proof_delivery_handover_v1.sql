@@ -135,7 +135,7 @@ BEGIN
 
   SET LOCAL ROLE anon;
   RETURN NEXT throws_ok(format(rpc_sql, stop_ids[1], 'delivered', '{}'::jsonb),
-    '42501', 'permission denied for function submit_fieldops_proof_v1', 'anon cannot invoke the proof RPC');
+    '42501', 'permission denied for schema public', 'anon cannot invoke the proof RPC');
   RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
