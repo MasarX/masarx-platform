@@ -179,6 +179,7 @@ BEGIN
     BEGIN
       PERFORM public.submit_fieldops_proof_v1(
         stop_ids[1], invalid_mode_case.outcome, scan_proof || invalid_mode_case.evidence, gen_random_uuid());
+      RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'diagnostic: accepted without error';
     EXCEPTION WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS error_state = RETURNED_SQLSTATE,
         error_message = MESSAGE_TEXT, error_detail = PG_EXCEPTION_DETAIL;
