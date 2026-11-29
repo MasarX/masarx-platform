@@ -53,8 +53,13 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       - name: Install locked dependencies and Android toolchain
         run: |
+          sdkmanager="${ANDROID_HOME:?The runner did not set ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Android SDK manager is missing or not executable at $sdkmanager"
+            exit 1
+          fi
           npm ci --ignore-scripts --no-audit --no-fund
-          sdkmanager "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+          "$sdkmanager" "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
       - name: Read the disposable Supabase fixture key
         id: fixture
         run: |
@@ -171,7 +176,13 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - name: Install APK signing tools
-        run: sdkmanager "build-tools;$ANDROID_BUILD_TOOLS"
+        run: |
+          sdkmanager="${ANDROID_HOME:?The runner did not set ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Android SDK manager is missing or not executable at $sdkmanager"
+            exit 1
+          fi
+          "$sdkmanager" "build-tools;$ANDROID_BUILD_TOOLS"
       - name: Sign both APKs with the dedicated CI key
         env:
           FIELDOPS_CI_KEYSTORE_B64: ${{ secrets.FIELDOPS_CI_KEYSTORE_B64 }}
