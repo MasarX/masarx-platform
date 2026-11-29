@@ -176,6 +176,21 @@ export function useMobileV2Theme(): MobileV2ThemeContextValue {
 }
 
 /**
+ * #600: the route list density and its toggle. The driver's in-session
+ * toggle wins; the showcase otherwise uses its sample density; live mode
+ * otherwise follows the stored preference on every render, so one that
+ * loads after the first render still applies.
+ */
+export function useMobileV2RouteDensity(
+  showcaseDensity: MobileV2DensityMode | null,
+): readonly [MobileV2DensityMode, () => void] {
+  const preference = useMobileV2Theme().density;
+  const [toggled, setToggled] = React.useState<MobileV2DensityMode | null>(null);
+  const density = toggled ?? showcaseDensity ?? preference;
+  return [density, () => setToggled(density === "compact" ? "comfy" : "compact")];
+}
+
+/**
  * Same as useMobileV2Theme but returns null outside a provider. Useful for
  * components that may render in either V1 or V2 surfaces during the
  * migration phase.
