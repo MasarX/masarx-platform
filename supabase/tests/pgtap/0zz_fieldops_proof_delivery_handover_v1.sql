@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(16);
+SELECT plan(18);
 
 SELECT is(
   (
@@ -168,7 +168,9 @@ BEGIN
       ('delivered', jsonb_build_object('handover_mode', unknown_mode),
        'delivery proof rejects an unknown handover mode'),
       ('partial', jsonb_build_object('pod', jsonb_build_object('handover_mode', inactive_mode)),
-       'partial delivery proof rejects an inactive handover mode')
+       'partial delivery proof rejects an inactive handover mode'),
+      ('delivered', '{}'::jsonb, 'delivery proof requires a handover mode'),
+      ('partial', '{}'::jsonb, 'partial delivery proof requires a handover mode')
     ) AS cases(outcome, evidence, description)
   LOOP
     error_state := NULL;
@@ -209,8 +211,9 @@ BEGIN
   result := public.submit_fieldops_proof_v1(stop_ids[2], 'delivered',
     jsonb_build_object('pod_methods', 'scan',
       'scan_codes', jsonb_build_array('POD-' || left(shipment_ids[2]::text, 8) || ':1'),
-      'artifact_ids', jsonb_build_array(legacy_stop_photo_id)), gen_random_uuid());
-  RETURN NEXT is(result->>'state', 'done', 'delivery proof without handover fields retains compatibility');
+      'artifact_ids', jsonb_build_array(legacy_stop_photo_id),
+      'handover_mode', 'mailroom'), gen_random_uuid());
+  RETURN NEXT is(result->>'state', 'done', 'delivery proof completes with a mode that needs no signature');
 
   result := public.submit_fieldops_proof_v1(stop_ids[3], 'failed',
     jsonb_build_object('status_reason', 'no_answer', 'handover_mode', unknown_mode), gen_random_uuid());

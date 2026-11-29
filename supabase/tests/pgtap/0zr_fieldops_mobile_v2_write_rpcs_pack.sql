@@ -656,7 +656,7 @@ BEGIN
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_missing_artifact,
            'delivered',
-           jsonb_build_object('pod_methods', 'scan+photo+sig', 'captured_at', '2026-05-26T00:00:00Z')::text),
+           jsonb_build_object('handover_mode', 'mailroom', 'pod_methods', 'scan+photo+sig', 'captured_at', '2026-05-26T00:00:00Z')::text),
     '23514',
     'submit_fieldops_proof_v1: registered POD artifact_ids are required for photo/signature/id proof',
     'submit_fieldops_proof_v1 rejects delivered photo/signature POD without registered artifact_ids'
@@ -666,7 +666,7 @@ BEGIN
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_unregistered_artifact,
            'delivered',
-           jsonb_build_object('pod_methods', 'scan+photo+sig', 'artifact_ids', jsonb_build_array(v_artifact_unregistered))::text),
+           jsonb_build_object('handover_mode', 'mailroom', 'pod_methods', 'scan+photo+sig', 'artifact_ids', jsonb_build_array(v_artifact_unregistered))::text),
     '42501',
     'submit_fieldops_proof_v1: artifact_ids must reference current-tenant registered artifacts',
     'submit_fieldops_proof_v1 rejects unregistered artifact_ids'
@@ -676,7 +676,7 @@ BEGIN
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_foreign_artifact,
            'delivered',
-           jsonb_build_object('pod_methods', 'scan+photo+sig', 'artifact_ids', jsonb_build_array(v_artifact_foreign))::text),
+           jsonb_build_object('handover_mode', 'mailroom', 'pod_methods', 'scan+photo+sig', 'artifact_ids', jsonb_build_array(v_artifact_foreign))::text),
     '42501',
     'submit_fieldops_proof_v1: artifact_ids must reference current-tenant registered artifacts',
     'submit_fieldops_proof_v1 rejects cross-tenant artifact_ids'
@@ -687,6 +687,7 @@ BEGIN
            v_stop_missing_artifact,
            'delivered',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+photo+sig',
              'artifact_ids', jsonb_build_array(v_artifact_missing_photo),
              'scan_codes', jsonb_build_array((SELECT s.tracking_number || ':1' FROM public.shipments s WHERE s.id = v_ship_missing_artifact))
@@ -701,6 +702,7 @@ BEGIN
            v_stop_missing_artifact,
            'delivered',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+photo',
              'artifact_ids', jsonb_build_array(v_artifact_missing_photo)
            )::text),
@@ -714,6 +716,7 @@ BEGIN
            v_stop_missing_artifact,
            'delivered',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+otp',
              'scan_codes', jsonb_build_array((SELECT s.tracking_number || ':1' FROM public.shipments s WHERE s.id = v_ship_missing_artifact)),
              'otp_code', '9999'
@@ -727,6 +730,7 @@ BEGIN
     v_stop,
     'delivered',
     jsonb_build_object(
+      'handover_mode', 'mailroom',
       'pod_methods', 'scan+photo+sig',
       'captured_at', '2026-05-25T00:00:00Z',
       'artifact_ids', jsonb_build_array(v_artifact_pod, v_artifact_pod_sig),
@@ -778,6 +782,7 @@ BEGIN
     v_stop_autosync,
     'delivered',
     jsonb_build_object(
+      'handover_mode', 'mailroom',
       'pod_methods', 'scan+photo+sig',
       'captured_at', '2026-05-25T00:05:00Z',
       'artifact_ids', jsonb_build_array(v_artifact_autosync, v_artifact_autosync_sig),
@@ -891,6 +896,7 @@ BEGIN
     v_stop_cod,
     'delivered',
     jsonb_build_object(
+      'handover_mode', 'mailroom',
       'pod_methods', 'scan+photo+sig+otp+cod',
       'captured_at', '2026-05-26T00:00:00Z',
       'artifact_ids', jsonb_build_array(v_artifact_cod, v_artifact_cod_sig),
@@ -986,6 +992,7 @@ BEGIN
            v_stop_partial,
            'partial',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+photo+sig',
              'captured_at', '2026-05-28T00:00:00Z',
              'artifact_ids', jsonb_build_array(v_artifact_partial, v_artifact_partial_sig),
@@ -1005,6 +1012,7 @@ BEGIN
            v_stop_partial,
            'partial',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+photo+sig',
              'captured_at', '2026-05-28T00:00:00Z',
              'artifact_ids', jsonb_build_array(v_artifact_partial, v_artifact_partial_sig),
@@ -1025,6 +1033,7 @@ BEGIN
            v_stop_partial,
            'partial',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+photo+sig',
              'captured_at', '2026-05-28T00:00:00Z',
              'artifact_ids', jsonb_build_array(v_artifact_partial, v_artifact_partial_sig),
@@ -1041,6 +1050,7 @@ BEGIN
            v_stop_partial,
            'partial',
            jsonb_build_object(
+             'handover_mode', 'mailroom',
              'pod_methods', 'scan+photo+sig',
              'captured_at', '2026-05-28T00:00:00Z',
              'artifact_ids', jsonb_build_array(v_artifact_partial, v_artifact_partial_sig),
@@ -1056,6 +1066,7 @@ BEGIN
     v_stop_partial,
     'partial',
     jsonb_build_object(
+      'handover_mode', 'mailroom',
       'pod_methods', 'scan+photo+sig',
       'captured_at', '2026-05-28T00:00:00Z',
       'artifact_ids', jsonb_build_array(v_artifact_partial, v_artifact_partial_sig),
@@ -1133,6 +1144,7 @@ BEGIN
     v_stop_single,
     'delivered',
     jsonb_build_object(
+      'handover_mode', 'mailroom',
       'pod_methods', 'scan+photo+sig',
       'captured_at', '2026-05-26T00:00:00Z',
       'artifact_ids', jsonb_build_array(v_artifact_single, v_artifact_single_sig),

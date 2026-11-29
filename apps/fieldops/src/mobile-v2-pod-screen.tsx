@@ -169,6 +169,11 @@ export interface MobileV2PodScreenProps {
   readonly handoverModesLoading?: boolean;
   readonly handoverModesFailed?: boolean;
   readonly onRetryHandoverModes?: () => void;
+  /**
+   * The resolver's raw `stop_kind`. Only `delivery` requires a handover mode,
+   * the same check the server makes (#996). Defaults to `delivery`.
+   */
+  readonly stopKind?: string;
   /** When set, the fail-reason sheet renders inline at the bottom. */
   /**
    * When true the inline fail-reason flow renders. It is entered from the
@@ -450,15 +455,20 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     if (activeStep !== "otp") return null;
     return otpCode.length >= 4 ? null : strings.pod.otpGate;
   }, [activeStep, otpCode.length, strings]);
-  // A failed lookup does not block: the server accepts a completion without
-  // a mode until #996 makes it required.
-  const handoverGateHint = !showHandover
-    ? null
-    : props.handoverModesLoading === true
-      ? strings.pod.handoverLoading
-      : handoverModes.length > 0 && handoverMode === null
-        ? strings.pod.handoverGate
-        : null;
+  // The server refuses a full or partial delivery of a delivery stop without a
+  // handover mode (#996), and a queued refusal is dead-lettered, so an empty or
+  // failed mode list blocks a delivery stop here and the card offers the
+  // reload. Other stop kinds go on without a mode, as the server allows.
+  const handoverRequired = (props.stopKind ?? "delivery") === "delivery";
+  const handoverModesLoading = props.handoverModesLoading === true;
+  const handoverListBlocks = showHandover
+    && (handoverModesLoading || (handoverRequired && handoverModes.length === 0));
+  // While the modes load or did not load, the card's status line is the one
+  // announcement (DESIGN.md: one live region per state change), so the
+  // footer adds no hint of its own.
+  const handoverGateHint = showHandover && !handoverModesLoading && handoverModes.length > 0 && handoverMode === null
+    ? strings.pod.handoverGate
+    : null;
   const stepGateHint = handoverGateHint ?? artifactGateHint ?? scanGateHint ?? otpGateHint;
 
   React.useEffect(() => {
@@ -472,6 +482,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       setArtifactGateMessage(stepGateHint);
       return;
     }
+    if (handoverListBlocks) return;
     if (isFinalStep) {
       if (props.submitting === true) return;
       const scannedSet = new Set(scannedCodes);
@@ -601,14 +612,15 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
 
         {/* One step body */}
         <View style={{ padding: MOBILE_V2_SPACING["4xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}>
-          {showHandover && (handoverModes.length > 0 || props.handoverModesLoading === true || props.handoverModesFailed === true) ? (
+          {/* A non-delivery stop needs no mode, so the "reload to complete the delivery" card would not be true there. */}
+          {showHandover && (handoverRequired || handoverModes.length > 0 || handoverModesLoading) ? (
             <PodHandoverCard
               theme={theme}
               strings={strings}
               modes={handoverModes}
               selected={handoverMode}
               steps={steps}
-              loading={props.handoverModesLoading === true}
+              loading={handoverModesLoading}
               failed={props.handoverModesFailed === true}
               onSelect={setPickedHandoverMode}
               onRetry={props.onRetryHandoverModes}
@@ -856,7 +868,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             size="lg"
             iconRight={isFinalStep ? "check" : "arrow-right"}
             onPress={goNext}
-            disabled={props.submitting === true || capturingKind !== null || stepGateHint !== null}
+            disabled={props.submitting === true || capturingKind !== null || stepGateHint !== null || handoverListBlocks}
           >
             {isFinalStep && props.submitting === true
               ? strings.pod.committing
@@ -898,12 +910,13 @@ function PodHandoverCard(props: {
     <FxCard theme={props.theme}>
       <FxCol gap={MOBILE_V2_SPACING.lg}>
         <FxSectionHead theme={props.theme} label={pod.handoverTitle} />
-        {props.loading ? (
-          <Text style={textStyle}>{pod.handoverLoading}</Text>
-        ) : props.modes.length === 0 ? (
+        {props.loading || props.modes.length === 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
-            <Text style={textStyle} accessibilityLiveRegion="polite">{pod.handoverUnavailable}</Text>
-            {props.onRetry !== undefined ? (
+            {/* One status line that stays mounted from loading to failed, so the change is announced once. */}
+            <Text style={textStyle} accessibilityLiveRegion="polite">
+              {props.loading ? pod.handoverLoading : pod.handoverUnavailable}
+            </Text>
+            {!props.loading && props.onRetry !== undefined ? (
               <FxButton theme={props.theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetry}>
                 {pod.handoverRetry}
               </FxButton>
