@@ -152,6 +152,7 @@ Outbox diagnostics preserve the complete fixed messages `AssertionError`, `Asser
 - Device attestation foundation is policy-driven (`mobile_attestation_policy`) and enforced server-side on mobile ingest ledgers:
   - Server issues one-time challenges (`issue_mobile_attestation_challenge_v1`) and validates challenge freshness/consumption.
   - Trigger-based enforcement gates `user_devices`, `scan_events`, `location_pings`, and `ops_sessions` for Field Ops events.
+  - When a tenant enforces device attestation, FieldOps refuses covered writes without a registered device and requires a verified Android integrity result to register a new device. iOS devices cannot register under enforcement, so tenants with iOS drivers should keep enforcement off until iOS support lands.
   - Rollout mode is row-driven (`off|monitor|enforce`) with safe global defaults.
 
 ## How to add a new mobile feature (no hardcoding)
