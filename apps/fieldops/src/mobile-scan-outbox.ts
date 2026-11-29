@@ -1,5 +1,5 @@
 import type { OutboxEnqueueInput } from "@masarx/mobile-core";
-import type { MobileScanInputMode } from "./mobile-shell-scan-input";
+import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 
 export type MobileAttestationEnvelope = {
   provider: "android_play_integrity" | "ios_app_attest";
@@ -46,7 +46,9 @@ export function buildMobileScanOutboxEntry(input: {
   deviceId: string;
   scanType: string;
   barcode: string;
-  scanInputMode: MobileScanInputMode;
+  scanInputMode: MobileScanEntryMode;
+  /** #602: required by the server for `manual_entry`; a `stop_scan_manual_entry_reason` code. */
+  scanReasonCode?: string | null;
   capturedAt: string;
   scanContext?: MobileScanOutboxContext | null;
   activeOpsSessionId?: string | null;
@@ -64,6 +66,10 @@ export function buildMobileScanOutboxEntry(input: {
   const opsSessionId = nullableTrimmed(input.activeOpsSessionId) ?? nullableTrimmed(context?.opsSessionId);
   if ((shipmentId == null) !== (clientId == null)) {
     throw new Error("Mobile scan outbox requires shipment id and client id together.");
+  }
+  const scanReasonCode = nullableTrimmed(input.scanReasonCode);
+  if (input.scanInputMode === "manual_entry" && scanReasonCode == null) {
+    throw new Error("Mobile scan outbox requires a reason code for manual entry.");
   }
 
   return {
@@ -84,6 +90,7 @@ export function buildMobileScanOutboxEntry(input: {
           app: "fieldops",
           source: "mobile",
           scan_input_mode: input.scanInputMode,
+          ...(scanReasonCode ? { scan_reason_code: scanReasonCode } : {}),
           context: {
             label: nullableTrimmed(context?.label),
             task_id: nullableTrimmed(context?.taskId),

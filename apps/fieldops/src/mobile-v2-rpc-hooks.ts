@@ -1676,6 +1676,53 @@ export function useFieldopsRecordStopParcelScanMutation(): UseMutationResult<
   });
 }
 
+export interface MobileV2LookupValue {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** #602: lookup rows in server order; a row's label falls back to its value. */
+export function mapMobileV2LookupValues(raw: unknown): ReadonlyArray<MobileV2LookupValue> {
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("list_lookup_values_v1");
+  return raw.flatMap((row) => {
+    const value = asNonEmpty(asRecord(row)?.value);
+    return value === null ? [] : [{ value, label: asNonEmpty(asRecord(row)?.label) ?? value }];
+  });
+}
+
+/**
+ * #602: one lookup category through the existing `api.list_lookup_values_v1`
+ * reader, which grants a driver the categories their registry commands
+ * declare. Exported so tests run the real read without a query client.
+ */
+export async function readMobileV2LookupValues(
+  supabase: SupabaseClient | null,
+  category: string,
+): Promise<ReadonlyArray<MobileV2LookupValue>> {
+  return mapMobileV2LookupValues(await callRpc({
+    supabase,
+    schema: "api",
+    name: "list_lookup_values_v1",
+    params: { p_category: category },
+  }));
+}
+
+export function useFieldopsLookupValues(
+  category: string,
+  options: { readonly enabled: boolean },
+): UseQueryResult<ReadonlyArray<MobileV2LookupValue>, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<ReadonlyArray<MobileV2LookupValue>, Error>({
+    queryKey: ["mobile-v2", "lookup-values", category],
+    enabled: options.enabled,
+    ...fieldopsSurfaceQuery<ReadonlyArray<MobileV2LookupValue>>(
+      ctx.supabase,
+      [],
+      (supabase) => readMobileV2LookupValues(supabase, category),
+    ),
+  });
+}
+
 export interface UseFieldopsRouteOptions {
   /** Fallback envelope when the RPC errors / preview mode. */
   readonly fallback: MobileV2RouteEnvelope;

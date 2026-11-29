@@ -1244,6 +1244,20 @@ export const EN_STRINGS = {
     needsStop: "This stop is missing route details. Reopen the stop and try again.",
     needsDevice: "This device is not registered for scanning. Contact dispatch to register it.",
     done: "Done",
+    modeManual: "Type code",
+    manualHint: "Type the parcel code printed on the label, then pick why it could not be scanned.",
+    manualCodeLabel: "Parcel code",
+    manualReasonLabel: "Reason for typing the code",
+    manualSubmit: "Record scan",
+    manualRefused: "The scan was not recorded. Check the parcel code and reason, then try again.",
+    reasonsLoading: "Loading reasons...",
+    reasonsUnavailable: "Reasons could not load. Try again, or scan the label with the camera or scanner.",
+    reasonsRetry: "Try again",
+    // Keyed by stop_scan_manual_entry_reason code; the server label covers any other code.
+    reasons: {
+      scanner_unavailable: "Scanner unavailable",
+      barcode_unreadable: "Barcode unreadable",
+    },
   },
 } as const;
 
