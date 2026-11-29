@@ -43,6 +43,7 @@ test("preloads Expo peer resolution and keeps the receiving workspace boundaries
   expect(preload).toBeLessThan(loads.indexOf("expo/metro-config"));
   expect(config.watchFolders).not.toContain(workspaceRoot);
   expect(config.watchFolders).toContain(path.join(workspaceRoot, "packages", "mobile-core"));
+  expect(config.watchFolders).toContain(path.join(workspaceRoot, "supabase", "functions", "resource-import-studio"));
   expect(config.resolver.nodeModulesPaths).toContain(path.join(projectRoot, "node_modules", "expo", "node_modules"));
   expect(config.resolver.blockList.some((pattern) => pattern.test(nestedWorktree))).toBe(true);
   expect(config.resolver.resolveRequest({}, "react", "web")).toEqual({ type: "sourceFile", filePath: reactFile });

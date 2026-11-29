@@ -66,7 +66,14 @@ const workspacePackageRoots = ["api", "auth", "config", "mobile-core", "ui"]
 const nestedWorktreeRoots = fs.readdirSync(workspaceRoot, { withFileTypes: true })
   .filter(entry => entry.isDirectory() && entry.name.startsWith("."))
   .map(entry => path.resolve(workspaceRoot, entry.name, "worktrees"));
-const watchFolders = new Set([...(config.watchFolders || []), ...workspacePackageRoots]);
+// packages/api imports the upload limits it shares with the resource-import-studio Edge function (#1035).
+const sharedSourceRoots = [path.resolve(workspaceRoot, "supabase", "functions", "resource-import-studio")]
+  .filter((sourcePath) => resolveExistingRealPath(sourcePath));
+const watchFolders = new Set([
+  ...(config.watchFolders || []),
+  ...workspacePackageRoots,
+  ...sharedSourceRoots,
+]);
 for (const nodeModulesPath of [
   path.resolve(projectRoot, "node_modules"),
   path.resolve(workspaceRoot, "node_modules"),
