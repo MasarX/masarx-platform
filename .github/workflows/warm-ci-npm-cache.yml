@@ -5,6 +5,11 @@ name: Warm CI caches
     branches: [main]
     paths:
       - package-lock.json
+      - '**/package.json'
+      - '**/.npmrc'
+      - .nvmrc
+      - scripts/ci-hosted/tasks.cjs
+      - .github/actions/ci-workspace-dependencies/action.yml
       - config/ci/deploy-cli-contract.json
       - scripts/edge/verify-label-renderer-preview.cjs
       - scripts/edge/runtime-image-contract.cjs
@@ -31,16 +36,17 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         id: node
-        env: &npm_cache
+        env:
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
         with:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: package-lock.json
-      - name: Populate the npm cache
-        if: steps.node.outputs.cache-hit != 'true'
-        env: *npm_cache
-        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Populate the workspace and npm caches
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          save: 'true'
+          download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
 
   warm-label-renderer:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'

@@ -90,6 +90,7 @@ jobs:
         uses: ./.github/actions/ci-timing
         with:
           phase: workload
+          npm-cache: ${{ steps.install.outputs.npm-cache-hit == 'true' && 'hit' || (steps.install.outputs.npm-cache-hit == 'false' && 'miss' || 'NOT_RUN') }}
       - name: Run subject
         id: qualification
         if: steps.subject.outputs.present == 'true'
@@ -362,42 +363,20 @@ jobs:
       - &setup_npm
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
-        env:
-          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
         with:
-          node-version: '24.22.1'
+          node-version-file: .nvmrc
           package-manager-cache: false
-          cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'npm' || '' }}
-          cache-dependency-path: package-lock.json
-      - &timing_restore
-        name: Mark npm-cache-restore timing boundary
-        if: always() && steps.timing_prepare.outcome == 'success'
-        uses: ./.github/actions/ci-timing
-        with:
-          phase: npm-cache-restore
-      - &restore_npm
-        id: restore_npm
-        name: Restore npm cache
-        if: steps.subject.outputs.present == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') && hashFiles('package-lock.json') != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Match setup-node's path and key so the cache version is identical.
-          path: ${{ runner.temp }}/npm-cache
-          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}
       - &timing_install
         name: Mark install timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
         uses: ./.github/actions/ci-timing
         with:
           phase: install
-          npm-cache: ${{ steps.restore_npm.outcome == 'success' && (steps.restore_npm.outputs.cache-hit == 'true' && 'hit' || 'miss') || 'NOT_RUN' }}
       - &install_locked
         name: Locked dependency installation
         id: install
         if: steps.subject.outputs.present == 'true'
-        env:
-          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
-        run: node scripts/ci-hosted/tasks.cjs install
+        uses: ./.github/actions/ci-workspace-dependencies
       - *timing_work
       - name: Require CI coverage or an active quarantine for every test suite
         run: node scripts/ci-hosted/suite-coverage.cjs
@@ -478,8 +457,6 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect typecheck
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - *install_locked
       - *timing_work
@@ -516,8 +493,6 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect unit
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - *install_locked
       - name: Install pinned Deno
@@ -590,8 +565,6 @@ jobs:
         run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - *install_locked
       - *timing_work
@@ -707,8 +680,6 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect apps/console
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - *install_locked
       - *timing_work
@@ -772,8 +743,6 @@ jobs:
           fi
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - *install_locked
       - *timing_work
@@ -812,8 +781,6 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect apps/console-v2
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - *install_locked
       - name: Install lockfile-selected Chromium
@@ -879,8 +846,6 @@ jobs:
         run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - *setup_npm
-      - *timing_restore
-      - *restore_npm
       - *timing_install
       - name: Check visual prerequisites before installation
         run: node scripts/ci-hosted/tasks.cjs visual-preflight

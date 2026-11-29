@@ -138,21 +138,17 @@ describe('public CI workflow contract', () => {
     }
   });
 
-  test('restores npm cache read-only except on a trunk push and keeps visual prerequisites first', () => {
+  test('shares the locked workspace setup and keeps visual prerequisites first', () => {
     const { jobs } = workflow;
     for (const name of ['lint', 'typecheck', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines']) {
       const setup = jobs[name].steps.find(step => step.uses?.startsWith('actions/setup-node@'));
-      const restore = jobs[name].steps.find(step => step.name === 'Restore npm cache');
+      const install = jobs[name].steps.find(step => step.id === 'install');
       expect(setup.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
       expect(setup.with['package-manager-cache']).toBe(false);
-      expect(setup.with.cache).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'npm' || '' }}");
-      expect(setup.with['cache-dependency-path']).toBe('package-lock.json');
-      expect(restore.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
-      expect(restore.if).toContain("github.event_name != 'push' || github.ref != 'refs/heads/main'");
-      expect(restore.with.path).toBe('${{ runner.temp }}/npm-cache');
-      expect(setup.env.NPM_CONFIG_CACHE).toBe(restore.with.path);
-      expect(jobs[name].steps.find(step => step.id === 'install').env.NPM_CONFIG_CACHE).toBe(restore.with.path);
-      expect(restore.with.key).toBe("node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}");
+      expect(setup.with['node-version-file']).toBe('.nvmrc');
+      expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
+      expect(install.if).toBe("steps.subject.outputs.present == 'true'");
+      expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
     expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
