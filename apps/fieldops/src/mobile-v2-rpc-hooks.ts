@@ -3006,6 +3006,24 @@ export function mapFieldopsRiderTodayEnvelope(
 }
 
 /**
+ * #600: the rider Today state before or without a live ticket. It holds
+ * no fixture data; its currency is the app default label ("SAR", as in
+ * the rider screen), used only when the resolver sends none.
+ */
+export const MOBILE_V2_EMPTY_RIDER_TODAY: MobileV2RiderTodayEnvelope = Object.freeze({
+  greetingName: "",
+  employeeId: "",
+  online: false,
+  earningsToday: 0,
+  tripsCompleted: 0,
+  rating: 0,
+  shiftDuration: "",
+  currency: "SAR",
+  active: null,
+  upcoming: Object.freeze([]),
+});
+
+/**
  * #600: the live read path. A non-object payload is malformed (an error
  * state); a resolver envelope maps honestly. `fallback` supplies only the
  * cosmetic currency label, as in `mapFieldopsRiderTodayEnvelope`.
@@ -3031,7 +3049,7 @@ export function useFieldopsRiderTodayRpc(
         supabase,
         name: "resolve_fieldops_rider_today_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      }), options.fallback)),
+      }), MOBILE_V2_EMPTY_RIDER_TODAY)),
   });
 }
 
@@ -3152,13 +3170,12 @@ export function useFieldopsProfileRpc(
 
 export interface UseFieldopsStopDetailOptions {
   /**
-   * Stop id to resolve. A canonical UUID is sent to the RPC; a fixture
-   * id (e.g. `STP-003`) short-circuits to the fallback without a round
-   * trip — the RPC rejects a non-UUID `p_stop_id` with SQLSTATE 22P02.
-   * `null` also short-circuits to the fallback (no active stop yet).
+   * Stop id to resolve. A canonical UUID is sent to the RPC. In live mode
+   * any other id (or `null`) keeps the read idle: the RPC rejects a
+   * non-UUID `p_stop_id` with SQLSTATE 22P02.
    */
   readonly stopId: string | null;
-  /** Fallback stop used in preview mode or when the id is not persisted. */
+  /** Showcase stop, used only in preview mode (#600). */
   readonly fallback: MobileV2StopDetail;
   /** Pass-through useQuery overrides. */
   readonly query?: Omit<UseQueryOptions<MobileV2StopDetail, Error>, "queryKey" | "queryFn">;
@@ -3166,28 +3183,50 @@ export interface UseFieldopsStopDetailOptions {
 
 /**
  * Parse the `resolve_fieldops_stop_detail_v1` envelope into a
- * `MobileV2StopDetail`. The resolver builds the envelope key-for-key
- * against the interface, but a future migration drift must not render
- * `undefined` fields — so required scalars fall back to the fixture's
- * value and array fields default to `[]`.
+ * `MobileV2StopDetail`. #600: nothing is filled from the demo stop. The
+ * resolver always builds the required keys (it strips only NULLs, and
+ * each required value is NOT NULL or COALESCEd), so a missing or
+ * wrong-typed required key is a malformed payload. Required: `id`,
+ * `seq`, `customerInitials`, `customerName`, `trackingCode`, `stopType`,
+ * `hazards`, `addressLines`, `parcels`, `proofChecklist`, `timeline`,
+ * `etaMinutes`, `distanceKm`, `window` (`window` may be empty). Optional,
+ * empty when absent: `customerPhone`, `addressNote`, `parcelsTotalLabel`,
+ * `cod`, `paymentCollection` (`stopCount` and `meta` are not read).
  */
-export function parseMobileV2StopDetailEnvelope(
-  raw: unknown,
-  fallback: MobileV2StopDetail,
-): MobileV2StopDetail {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fallback;
-  const r = raw as Record<string, unknown>;
-  const str = (key: string, fb: string): string =>
-    typeof r[key] === "string" && (r[key] as string).length > 0 ? (r[key] as string) : fb;
-  const num = (key: string, fb: number): number =>
-    typeof r[key] === "number" && Number.isFinite(r[key]) ? (r[key] as number) : fb;
-  const arr = <T,>(key: string): ReadonlyArray<T> =>
-    Array.isArray(r[key]) ? Object.freeze(r[key] as ReadonlyArray<T>) : Object.freeze([]);
-  const stopTypeRaw = r.stopType;
+export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetail {
+  const r = asRecord(raw);
+  if (r === null) throw mobileV2MalformedPayload("resolve_fieldops_stop_detail_v1");
+  const str = (key: string): string | null => (typeof r[key] === "string" ? (r[key] as string) : null);
+  const num = (key: string): number | null =>
+    typeof r[key] === "number" && Number.isFinite(r[key]) ? (r[key] as number) : null;
+  const arr = <T,>(key: string): ReadonlyArray<T> | null =>
+    Array.isArray(r[key]) ? Object.freeze(r[key] as ReadonlyArray<T>) : null;
+  const id = str("id");
+  const seq = num("seq");
+  const customerInitials = str("customerInitials");
+  const customerName = str("customerName");
+  const trackingCode = str("trackingCode");
+  const stopTypeRaw = str("stopType");
+  const hazards = arr<MobileV2StopDetail["hazards"][number]>("hazards");
+  const etaMinutes = num("etaMinutes");
+  const distanceKm = num("distanceKm");
+  const window = str("window");
+  const addressLines = arr<string>("addressLines");
+  const parcels = arr<MobileV2StopDetail["parcels"][number]>("parcels");
+  const proofChecklist = arr<MobileV2StopDetail["proofChecklist"][number]>("proofChecklist");
+  const timeline = arr<MobileV2StopDetail["timeline"][number]>("timeline");
+  if (
+    id === null || id.length === 0 || seq === null || customerInitials === null || customerName === null
+    || trackingCode === null || stopTypeRaw === null || stopTypeRaw.length === 0 || hazards === null
+    || etaMinutes === null || distanceKm === null || window === null || addressLines === null
+    || parcels === null || proofChecklist === null || timeline === null
+  ) {
+    throw mobileV2MalformedPayload("resolve_fieldops_stop_detail_v1");
+  }
+  // Stop kinds without their own layout (such as `swap`) render as a
+  // delivery, the resolver's own default kind.
   const stopType: MobileV2StopDetail["stopType"] =
-    stopTypeRaw === "pickup" || stopTypeRaw === "rto" || stopTypeRaw === "delivery"
-      ? stopTypeRaw
-      : fallback.stopType;
+    stopTypeRaw === "pickup" || stopTypeRaw === "rto" ? stopTypeRaw : "delivery";
   const cod =
     r.cod !== null && typeof r.cod === "object" && !Array.isArray(r.cod)
       ? (() => {
@@ -3240,32 +3279,32 @@ export function parseMobileV2StopDetailEnvelope(
         })()
       : undefined;
   return Object.freeze({
-    id: str("id", fallback.id),
-    seq: typeof r.seq === "number" && Number.isFinite(r.seq) ? r.seq : fallback.seq,
-    customerInitials: str("customerInitials", fallback.customerInitials),
-    customerName: str("customerName", fallback.customerName),
+    id,
+    seq,
+    customerInitials,
+    customerName,
     customerPhone:
       typeof r.customerPhone === "string" && r.customerPhone.trim().length > 0
         ? r.customerPhone.trim()
         : undefined,
-    trackingCode: str("trackingCode", fallback.trackingCode),
+    trackingCode,
     stopType,
-    hazards: arr<MobileV2StopDetail["hazards"][number]>("hazards"),
-    etaMinutes: num("etaMinutes", fallback.etaMinutes),
-    distanceKm: num("distanceKm", fallback.distanceKm),
-    window: str("window", fallback.window),
-    addressLines: arr<string>("addressLines"),
+    hazards,
+    etaMinutes,
+    distanceKm,
+    window,
+    addressLines,
     addressNote:
       typeof r.addressNote === "string" && r.addressNote.length > 0
         ? r.addressNote
-        : fallback.addressNote,
-    parcels: arr<MobileV2StopDetail["parcels"][number]>("parcels"),
+        : undefined,
+    parcels,
     parcelsTotalLabel:
       typeof r.parcelsTotalLabel === "string" && r.parcelsTotalLabel.length > 0
         ? r.parcelsTotalLabel
         : undefined,
-    proofChecklist: arr<MobileV2StopDetail["proofChecklist"][number]>("proofChecklist"),
-    timeline: arr<MobileV2StopDetail["timeline"][number]>("timeline"),
+    proofChecklist,
+    timeline,
     cod,
     paymentCollection,
   }) as MobileV2StopDetail;
@@ -3273,56 +3312,82 @@ export function parseMobileV2StopDetailEnvelope(
 
 export interface ResolveMobileV2StopDetailRenderOptions {
   readonly data: MobileV2StopDetail | undefined;
+  /** Showcase stop; used only when `allowPreviewFallback` is true. */
   readonly fallback: MobileV2StopDetail;
   readonly stopId: string | null;
   readonly allowPreviewFallback: boolean;
 }
 
+/**
+ * #600: live mode never shows the demo stop. Until the read settles the
+ * stop is empty, keyed by the selected id; the stop and proof tabs show
+ * the read's loading, error or no-stop state over it.
+ */
 export function resolveMobileV2StopDetailForRender(
   options: ResolveMobileV2StopDetailRenderOptions,
 ): MobileV2StopDetail {
   const { data, fallback, stopId, allowPreviewFallback } = options;
   if (data !== undefined) return data;
-  if (allowPreviewFallback || !isMobileV2PersistedUuid(stopId)) return fallback;
-
+  if (allowPreviewFallback) return fallback;
   return Object.freeze({
-    ...fallback,
-    id: stopId,
-    customerPhone: undefined,
+    id: stopId ?? "",
+    seq: 0,
+    customerInitials: "",
+    customerName: "",
+    trackingCode: "",
+    stopType: "delivery",
     hazards: Object.freeze([]),
+    etaMinutes: 0,
+    distanceKm: 0,
+    window: "",
+    addressLines: Object.freeze([]),
     parcels: Object.freeze([]),
     proofChecklist: Object.freeze([]),
     timeline: Object.freeze([]),
   }) as MobileV2StopDetail;
 }
 
-export function useFieldopsStopDetailRpc(
-  options: UseFieldopsStopDetailOptions,
-): UseQueryResult<MobileV2StopDetail, Error> {
-  const ctx = useMobileV2Rpc();
-  const { stopId, fallback } = options;
-  return useQuery<MobileV2StopDetail, Error>({
-    ...(options.query ?? {}),
-    queryKey: ["mobile-v2", "stop-detail", stopId, ctx.activeRole],
-    queryFn: async () => {
-      // Preview mode OR a non-persisted fixture id -> fallback. Sending a
-      // fixture id to the RPC would fail Postgres UUID parsing (22P02).
-      if (isPreviewMode(ctx.supabase) || !isMobileV2PersistedUuid(stopId)) {
-        return fallback;
-      }
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+/**
+ * #600: the stop-detail read. The demo stop is a showcase sample only.
+ * Live mode reads only a persisted stop id (the RPC rejects any other id
+ * with 22P02); with none selected the read stays idle and the screen
+ * says so. Exported so tests run the real read without a query client.
+ */
+export function fieldopsStopDetailQuery(
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
+  stopId: string | null,
+  fallback: MobileV2StopDetail,
+) {
+  return {
+    queryKey: ["mobile-v2", "stop-detail", stopId, ctx.activeRole] as const,
+    ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
+      if (!isMobileV2PersistedUuid(stopId)) throw new Error(MOBILE_V2_NO_ACTIVE_STOP);
+      return parseMobileV2StopDetailEnvelope(await callRpc({
+        supabase,
         name: "resolve_fieldops_stop_detail_v1",
         params: {
           p_stop_id: stopId,
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
         },
-      });
-      return parseMobileV2StopDetailEnvelope(raw, fallback);
-    },
+      }));
+    }),
+    enabled: isPreviewMode(ctx.supabase) || isMobileV2PersistedUuid(stopId),
+  };
+}
+
+export function useFieldopsStopDetailRpc(
+  options: UseFieldopsStopDetailOptions,
+): UseQueryResult<MobileV2StopDetail, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<MobileV2StopDetail, Error>({
+    ...(options.query ?? {}),
+    ...fieldopsStopDetailQuery(ctx, options.stopId, options.fallback),
   });
 }
+
+/** Error text when a live stop read runs with no persisted stop selected. */
+export const MOBILE_V2_NO_ACTIVE_STOP = "mobile_v2_rpc:resolve_fieldops_stop_detail_v1 no active stop";
 
 // ---------------------------------------------------------------------------
 // Navigation — ui_navigation_v1('mobile') over ui_navigation.apps.mobile (SSOT)
