@@ -1223,6 +1223,19 @@ export const EN_STRINGS = {
     quickTemplatesHint: "Send policy-approved customer messages.",
     diagnostics: "contact:{contact} - phone:{phone} - Route reference: {route}",
   },
+  stopScan: {
+    title: "Scan stop parcels",
+    cameraHint: "Point the camera at a parcel label.",
+    scannerHint: "Scan a parcel label with the handheld scanner.",
+    recording: "Recording scan...",
+    confirmed: "Parcel {code} is confirmed at this stop.",
+    notConfirmed: "Scan sent, but the stop has not confirmed it yet. Reopen the stop to check.",
+    queued: "Scan saved offline. It syncs when you reconnect.",
+    refused: "The scan was not recorded. Check the parcel label and try again.",
+    needsStop: "This stop is missing route details. Reopen the stop and try again.",
+    needsDevice: "This device is not registered for scanning. Contact dispatch to register it.",
+    done: "Done",
+  },
 } as const;
 
 type Localized<T> = T extends (...args: infer Args) => infer Result

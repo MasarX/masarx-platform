@@ -1647,6 +1647,35 @@ export function useFieldopsRecordRouteLoadScanMutation(
   });
 }
 
+/**
+ * #983: record one V2 stop parcel scan (`scan_type` `stop_parcel`) through
+ * the shared RPC execution point, so offline enqueue and device checks
+ * apply as for every other V2 write. Resolves the recorded scan event id.
+ */
+export async function recordMobileV2StopParcelScan(
+  ctx: MobileV2RpcContext,
+  args: { readonly p_scan: Record<string, unknown> },
+): Promise<string> {
+  if (isPreviewMode(ctx.supabase)) return `preview-${newIdempotencyKey()}`;
+  const raw = await callRpcOrEnqueue(ctx, "record_scan_event_v1", { p_scan: args.p_scan });
+  const scanEventId = asNonEmpty(readRouteLoadScanRow(raw)?.scan_event_id);
+  if (scanEventId === null) {
+    throw new Error("mobile_v2_rpc: unexpected stop parcel scan readback");
+  }
+  return scanEventId;
+}
+
+export function useFieldopsRecordStopParcelScanMutation(): UseMutationResult<
+  string,
+  Error,
+  { readonly p_scan: Record<string, unknown> }
+> {
+  const ctx = useMobileV2Rpc();
+  return useMutation<string, Error, { readonly p_scan: Record<string, unknown> }>({
+    mutationFn: (args) => recordMobileV2StopParcelScan(ctx, args),
+  });
+}
+
 export interface UseFieldopsRouteOptions {
   /** Fallback envelope when the RPC errors / preview mode. */
   readonly fallback: MobileV2RouteEnvelope;

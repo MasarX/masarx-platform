@@ -206,7 +206,9 @@ import {
 } from "./src/mobile-shell-driving-safety";
 import {
   type MobileScanInputMode,
+  MOBILE_SCAN_CAMERA_BARCODE_TYPES,
   normalizeScanBarcode,
+  readAcceptedScanTypes,
   resolveAllowedScanInputModes,
   resolveEffectiveScanInputMode,
 } from "./src/mobile-shell-scan-input";
@@ -7585,9 +7587,7 @@ function ScanScreen({
   const scanPolicyRow = scanPolicyQuery.data ?? null;
   const scanPolicyLoaded = scanPolicyQuery.isSuccess;
   const scanPolicyValue = asRecord(asRecord(scanPolicyRow).value);
-  const acceptedScanTypes = Array.isArray(scanPolicyValue?.accepted_scan_types)
-    ? (scanPolicyValue.accepted_scan_types as unknown[]).map((value) => String(value))
-    : [];
+  const acceptedScanTypes = readAcceptedScanTypes(scanPolicyValue);
   const allowedScanInputModes = React.useMemo(
     () =>
       resolveAllowedScanInputModes({
@@ -8036,7 +8036,7 @@ function ScanScreen({
             <CameraView
               style={styles.camera}
               onBarcodeScanned={onBarcodeScanned}
-              barcodeScannerSettings={{ barcodeTypes: ["qr", "code128", "ean13", "ean8", "upc_a", "upc_e"] }}
+              barcodeScannerSettings={{ barcodeTypes: MOBILE_SCAN_CAMERA_BARCODE_TYPES }}
             />
           ) : (
             <View style={styles.noticeCard}>
