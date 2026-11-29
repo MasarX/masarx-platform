@@ -2542,6 +2542,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     loaderSessionContext,
     loaderSessionMutating,
     loaderTodayRpc,
+    mobileRpc.attestRpc,
     mobileRpc.supabase,
     online,
     registeredDeviceId,
@@ -7828,7 +7829,7 @@ function MobileV2NativeShellBody(props: {
     return () => {
       mounted = false;
     };
-  }, [connectivity.online, deviceId, rpcCtx.supabase, storage]);
+  }, [connectivity.online, deviceId, rpcCtx.attestRpc, rpcCtx.supabase, storage]);
 
   // Real session sign-out — invalidate the supabase auth session.
   const handleSignOut = React.useCallback(async (): Promise<void> => {
@@ -7928,7 +7929,7 @@ function MobileV2NativeShellBody(props: {
         shiftMutationInFlightRef.current = false;
         setShiftMutating(false);
       });
-  }, [activeDriverShift, connectivity.online, deviceId, rpcCtx.supabase, storage]);
+  }, [activeDriverShift, connectivity.online, deviceId, rpcCtx.attestRpc, rpcCtx.supabase, storage]);
 
   const handleEndDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current) {
