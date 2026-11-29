@@ -838,13 +838,13 @@ jobs:
             exit 1
           fi
       # Runs after a landing failure too, so one run reports both suites.
-      - name: Run Console V2 seed-mode axe suite
+      - name: 'Run browser tests: Console V2 seed-mode axe suite'
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
         run: node scripts/ci-hosted/tasks.cjs console-a11y
-      - name: Run Console V2 seed-mode E2E
+      - name: 'Run browser tests: Console V2 seed-mode E2E'
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
       - *timing_report
