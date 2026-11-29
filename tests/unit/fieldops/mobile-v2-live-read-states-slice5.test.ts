@@ -341,6 +341,7 @@ describe("FieldOps slice 5 state renders (#600)", () => {
     const refetch = jest.fn(async () => undefined);
     const wrapper = MobileV2StopDetailStateView({
       theme: THEME,
+      locale: "en",
       rpc: { ...rpc, refetch },
       strings: LIVE,
       errorMessage: LIVE.stopLoadFailed,
@@ -397,6 +398,7 @@ describe("FieldOps slice 5 state renders (#600)", () => {
     const text = collectText(
       MobileV2ListStateView({
         theme: THEME,
+        locale: "en",
         isLoading,
         isError,
         errorMessage: "Unable to load pre-shift status",

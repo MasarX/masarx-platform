@@ -47,6 +47,7 @@ import {
 
 export interface MobileV2IncidentSheetProps {
   readonly theme: MobileV2Theme;
+  readonly locale: string;
   readonly visible: boolean;
   readonly onClose: () => void;
   readonly types: ReadonlyArray<MobileV2IncidentType>;
@@ -160,6 +161,7 @@ export function MobileV2IncidentSheet(
           the rows reach the panel edges, matching design SheetIncident. */}
       <MobileV2ListStateView
         theme={theme}
+        locale={props.locale}
         isLoading={props.typesState?.isLoading ?? false}
         isError={props.typesState?.isError ?? false}
         errorMessage={props.typesState?.errorMessage}

@@ -422,6 +422,27 @@ export interface MobileV2RpcContext {
    * any RPC call anyway).
    */
   readonly outbox?: MobileV2OutboxHandle;
+  /**
+   * Adds the device attestation envelope that the tenant's
+   * mobile_attestation_policy requires for this RPC (#989). Returns the
+   * params unchanged when the policy does not cover it. The native shell
+   * wires it; preview and gallery omit it.
+   */
+  readonly attestRpc?: MobileV2AttestRpc;
+}
+
+export type MobileV2AttestRpc = (
+  rpc: string,
+  params: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
+/** Attests params for V2 calls that use the raw client instead of callRpc. */
+export async function withMobileV2Attestation(
+  ctx: Pick<MobileV2RpcContext, "attestRpc">,
+  rpc: string,
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return ctx.attestRpc === undefined ? params : ctx.attestRpc(rpc, params);
 }
 
 const MobileV2RpcContextValue = React.createContext<MobileV2RpcContext | null>(null);
@@ -506,6 +527,7 @@ interface RpcCallInput<TParams extends Record<string, unknown>> {
   readonly name: string;
   readonly params: TParams;
   readonly schema?: "public" | "api";
+  readonly attestRpc?: MobileV2AttestRpc;
 }
 
 export type MobileV2SupabaseSchemaClient = Pick<
@@ -558,7 +580,23 @@ async function callRpc<TParams extends Record<string, unknown>>(
   // supabase-js exposes the schema-scoped client via .schema(...) which
   // returns a typed builder; .rpc() is the universal entry point either way.
   const client = getMobileV2SupabaseSchemaClient(input.supabase, schema);
-  const { data, error } = await client.rpc(input.name, input.params);
+  let params: Record<string, unknown> = input.params;
+  try {
+    params = await withMobileV2Attestation(input, input.name, input.params);
+  } catch (attestError) {
+    const code = (attestError as { code?: unknown } | null)?.code;
+    const message =
+      (attestError as { message?: unknown } | null)?.message;
+    const text = typeof message === "string" && message !== "" ? message : "unknown";
+    emitMobileV2TraceEvent("rpc.error", {
+      rpc: input.name,
+      correlationId: trace.correlationId,
+      durationMs: 0,
+      message: code === "42501" ? code : text,
+    });
+    throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
+  }
+  const { data, error } = await client.rpc(input.name, params);
   const durationMs =
     (typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -721,6 +759,7 @@ export async function callRpcOrEnqueue(
       schema: "api",
       name: rpcName,
       params,
+      attestRpc: ctx.attestRpc,
     });
   } catch (error) {
     const outbox = ctx.outbox;
@@ -809,8 +848,10 @@ export async function drainMobileV2Outbox(params: {
   readonly outbox: MobileV2OutboxDrainBundle;
   readonly limit?: number;
   readonly force?: boolean;
+  /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
+  readonly attestRpc?: MobileV2AttestRpc;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force } = params;
+  const { supabase, outbox, limit, force, attestRpc } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
@@ -820,7 +861,7 @@ export async function drainMobileV2Outbox(params: {
   try {
     const result = await outbox.sync(
       async (rpc, args) => {
-        return await callRpc({ supabase, schema: "api", name: rpc, params: args });
+        return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
       },
       { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
     );
@@ -871,7 +912,7 @@ export function useMobileV2OutboxDrainer(params: {
     const run = async () => {
       if (cancelled) return;
       try {
-        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox });
+        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox, attestRpc: ctx.attestRpc });
         await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
       } catch {
         /* drain errors are emitted via trace; no re-throw */
@@ -900,7 +941,7 @@ export function useMobileV2OutboxDrainer(params: {
         }).removeEventListener("online", onlineHandler);
       }
     };
-  }, [outbox, ctx.supabase, queryClient, tickMs]);
+  }, [outbox, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
 }
 
 /**
@@ -1111,6 +1152,7 @@ export function mapMobileV2TaskToRouteStop(
     sla: isoToHhMm(task.eta_iso),
     status,
     cod,
+    codCurrency: deriveMobileV2TaskCodCurrency(task),
     fragile: false,
     attempts: 1,
     latitude: readRouteStopMetaNumber(meta, [
@@ -1407,7 +1449,10 @@ export interface MobileV2RouteEnvelope {
 /**
  * Project the Today summary from the live route rows. No live resolver
  * gives a finish ETA or route distance yet, so ETA is the last open
- * stop's ETA and distance stays `null` (shown as a dash).
+ * stop's ETA and distance stays `null` (shown as a dash). COD is totalled
+ * per currency (a row without its own currency uses `currency`); when open
+ * stops mix currencies there is no single total, so `codExpected` is
+ * `null` and `codTotals` holds one total per currency.
  */
 export function projectMobileV2TodaySummary(
   rows: ReadonlyArray<MobileV2RouteStop>,
@@ -1416,6 +1461,14 @@ export function projectMobileV2TodaySummary(
   const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
   const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
   const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
+  const codByCurrency = new Map<string, number>();
+  for (const r of open) {
+    if (r.cod <= 0) continue;
+    const c = r.codCurrency ?? currency;
+    codByCurrency.set(c, (codByCurrency.get(c) ?? 0) + r.cod);
+  }
+  const mixed = codByCurrency.size > 1;
+  const single = mixed ? undefined : Array.from(codByCurrency)[0];
   return Object.freeze({
     done: rows.filter((r) => r.status === "done").length,
     total: rows.length,
@@ -1424,8 +1477,11 @@ export function projectMobileV2TodaySummary(
     slaRisk: rows.filter((r) => r.status === "sla").length,
     etaFinish: lastEta === "—" ? "" : lastEta,
     distanceKm: null,
-    codExpected: open.reduce((sum, r) => sum + r.cod, 0),
-    codCurrency: currency,
+    codExpected: mixed ? null : (single?.[1] ?? 0),
+    codCurrency: single?.[0] ?? currency,
+    ...(mixed
+      ? { codTotals: Object.freeze(Array.from(codByCurrency).map(([c, amount]) => Object.freeze({ currency: c, amount }))) }
+      : {}),
     activeStop: active === null
       ? null
       : Object.freeze({
@@ -1435,6 +1491,7 @@ export function projectMobileV2TodaySummary(
           address: active.address,
           sla: active.sla,
           cod: active.cod,
+          codCurrency: active.codCurrency,
           fragile: active.fragile,
         }),
   });
@@ -1634,6 +1691,82 @@ export function useFieldopsRecordRouteLoadScanMutation(
   });
 }
 
+/**
+ * #983: record one V2 stop parcel scan (`scan_type` `stop_parcel`) through
+ * the shared RPC execution point, so offline enqueue and device checks
+ * apply as for every other V2 write. Resolves the recorded scan event id.
+ */
+export async function recordMobileV2StopParcelScan(
+  ctx: MobileV2RpcContext,
+  args: { readonly p_scan: Record<string, unknown> },
+): Promise<string> {
+  if (isPreviewMode(ctx.supabase)) return `preview-${newIdempotencyKey()}`;
+  const raw = await callRpcOrEnqueue(ctx, "record_scan_event_v1", { p_scan: args.p_scan });
+  const scanEventId = asNonEmpty(readRouteLoadScanRow(raw)?.scan_event_id);
+  if (scanEventId === null) {
+    throw new Error("mobile_v2_rpc: unexpected stop parcel scan readback");
+  }
+  return scanEventId;
+}
+
+export function useFieldopsRecordStopParcelScanMutation(): UseMutationResult<
+  string,
+  Error,
+  { readonly p_scan: Record<string, unknown> }
+> {
+  const ctx = useMobileV2Rpc();
+  return useMutation<string, Error, { readonly p_scan: Record<string, unknown> }>({
+    mutationFn: (args) => recordMobileV2StopParcelScan(ctx, args),
+  });
+}
+
+export interface MobileV2LookupValue {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** #602: lookup rows in server order; a row's label falls back to its value. */
+export function mapMobileV2LookupValues(raw: unknown): ReadonlyArray<MobileV2LookupValue> {
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("list_lookup_values_v1");
+  return raw.flatMap((row) => {
+    const value = asNonEmpty(asRecord(row)?.value);
+    return value === null ? [] : [{ value, label: asNonEmpty(asRecord(row)?.label) ?? value }];
+  });
+}
+
+/**
+ * #602: one lookup category through the existing `api.list_lookup_values_v1`
+ * reader, which grants a driver the categories their registry commands
+ * declare. Exported so tests run the real read without a query client.
+ */
+export async function readMobileV2LookupValues(
+  supabase: SupabaseClient | null,
+  category: string,
+): Promise<ReadonlyArray<MobileV2LookupValue>> {
+  return mapMobileV2LookupValues(await callRpc({
+    supabase,
+    schema: "api",
+    name: "list_lookup_values_v1",
+    params: { p_category: category },
+  }));
+}
+
+export function useFieldopsLookupValues(
+  category: string,
+  options: { readonly enabled: boolean },
+): UseQueryResult<ReadonlyArray<MobileV2LookupValue>, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<ReadonlyArray<MobileV2LookupValue>, Error>({
+    queryKey: ["mobile-v2", "lookup-values", category],
+    enabled: options.enabled,
+    ...fieldopsSurfaceQuery<ReadonlyArray<MobileV2LookupValue>>(
+      ctx.supabase,
+      [],
+      (supabase) => readMobileV2LookupValues(supabase, category),
+    ),
+  });
+}
+
 export interface UseFieldopsRouteOptions {
   /** Fallback envelope when the RPC errors / preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
@@ -1642,12 +1775,16 @@ export interface UseFieldopsRouteOptions {
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
 }
 
-export function useFieldopsRouteRpc(
-  options: UseFieldopsRouteOptions,
-): UseQueryResult<MobileV2RouteEnvelope, Error> {
-  const ctx = useMobileV2Rpc();
-  const fallback = options.fallback;
-  return useQuery<MobileV2RouteEnvelope, Error>({
+/**
+ * #600: the route read behind Route, Map and Today. The fixture route is a
+ * showcase sample only. Exported so tests run the real read without a
+ * query client.
+ */
+export function fieldopsRouteQuery(
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
+  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId">,
+) {
+  return {
     queryKey: [
       "mobile-v2",
       "route",
@@ -1655,9 +1792,8 @@ export function useFieldopsRouteRpc(
       ctx.policyContext ?? null,
       options.preferredTaskId ?? null,
       options.preferredRouteRunId ?? null,
-    ],
-    // #600: the fixture route is a showcase sample only.
-    ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, fallback, async (supabase) => {
+    ] as const,
+    ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
         name: "resolve_fieldops_tasks_v1",
@@ -1704,6 +1840,15 @@ export function useFieldopsRouteRpc(
         today: projectMobileV2TodaySummary(rows, currency),
       });
     }),
+  };
+}
+
+export function useFieldopsRouteRpc(
+  options: UseFieldopsRouteOptions,
+): UseQueryResult<MobileV2RouteEnvelope, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<MobileV2RouteEnvelope, Error>({
+    ...fieldopsRouteQuery(ctx, options),
     ...options.query,
   });
 }

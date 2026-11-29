@@ -17,6 +17,14 @@ export const EN_STRINGS = {
     stopNotSelected: "No stop selected",
     stopNotSelectedHint: "Choose a stop from your route to see its details.",
     openRoute: "Open route",
+    stopRefreshFailed: "Couldn't refresh this stop. Showing the last loaded details.",
+  },
+  listState: {
+    loading: "Loading…",
+    loadingDetail: "Fetching from cloud · falls back to last-known state if offline.",
+    errorTitle: "Couldn’t reach the server",
+    errorMessage: "The data resolver failed. Check your connection or retry.",
+    retryAccessibility: "Try again to load the data",
   },
   routeLoad: {
     title: "Route parcel loading", cold: "Cold-chain", weight: "Known weight",
@@ -435,6 +443,8 @@ export const EN_STRINGS = {
       "This will clear local cached data and queued actions on this device.",
     signOutButton: "Sign out",
     cancelButton: "Cancel",
+    signOutFailedTitle: "Sign out did not finish",
+    signOutFailedMessage: "You are still signed in on this device. Try again to clear your local data and sign out.",
     endShiftTitle: "End shift?",
     endShiftMessage:
       "Ending the shift closes your ops session and stops further assignments. Make sure every stop is completed or handed off.",
@@ -1221,6 +1231,33 @@ export const EN_STRINGS = {
     quickTemplates: "Quick templates",
     quickTemplatesHint: "Send policy-approved customer messages.",
     diagnostics: "contact:{contact} - phone:{phone} - Route reference: {route}",
+  },
+  stopScan: {
+    title: "Scan stop parcels",
+    cameraHint: "Point the camera at a parcel label.",
+    scannerHint: "Scan a parcel label with the handheld scanner.",
+    recording: "Recording scan...",
+    confirmed: "Parcel {code} is confirmed at this stop.",
+    notConfirmed: "Scan sent, but the stop has not confirmed it yet. Reopen the stop to check.",
+    queued: "Scan saved offline. It syncs when you reconnect.",
+    refused: "The scan was not recorded. Check the parcel label and try again.",
+    needsStop: "This stop is missing route details. Reopen the stop and try again.",
+    needsDevice: "This device is not registered for scanning. Contact dispatch to register it.",
+    done: "Done",
+    modeManual: "Type code",
+    manualHint: "Type the parcel code printed on the label, then pick why it could not be scanned.",
+    manualCodeLabel: "Parcel code",
+    manualReasonLabel: "Reason for typing the code",
+    manualSubmit: "Record scan",
+    manualRefused: "The scan was not recorded. Check the parcel code and reason, then try again.",
+    reasonsLoading: "Loading reasons...",
+    reasonsUnavailable: "Reasons could not load. Try again, or scan the label with the camera or scanner.",
+    reasonsRetry: "Try again",
+    // Keyed by stop_scan_manual_entry_reason code; the server label covers any other code.
+    reasons: {
+      scanner_unavailable: "Scanner unavailable",
+      barcode_unreadable: "Barcode unreadable",
+    },
   },
 } as const;
 

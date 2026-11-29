@@ -68,7 +68,7 @@ export interface MobileV2LoaderTodayScreenProps {
   /** `null`: the live tile list is missing or malformed, so the section shows its error state (#600). `[]` hides the section. */
   readonly quickActions: ReadonlyArray<MobileV2LoaderQuickAction> | null;
   readonly drivers: ReadonlyArray<MobileV2LoaderDriverQueueEntry>;
-  readonly locale?: string;
+  readonly locale: string;
   readonly onRetryQuickActions?: () => void;
   readonly onSelectAction?: (id: MobileV2LoaderQuickActionId) => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -318,6 +318,7 @@ export function MobileV2LoaderTodayScreen(
           {quickActions === null ? (
             <MobileV2ListStateView
               theme={theme}
+              locale={props.locale}
               isLoading={false}
               isError
               errorTitle={copy.quickActionsErrorTitle}

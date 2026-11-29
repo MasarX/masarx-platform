@@ -89,14 +89,10 @@ import {
   syncBackgroundLocationTracking,
 } from "./src/mobile-background-location";
 import {
-  attestIosKeyAsync,
-  generateIosAssertionAsync,
-  generateIosAttestationKeyAsync,
-  isExpoAppIntegrityAvailable,
-  isIosAppIntegritySupported,
-  prepareAndroidIntegrityTokenProviderAsync,
-  requestAndroidIntegrityCheckAsync,
-} from "./src/mobile-app-integrity";
+  createMobileAttestationEnvelopeBuilder,
+  type MobileAttestationEnvelope,
+  type MobileAttestationEnvelopeInput,
+} from "./src/mobile-attestation-envelope";
 import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
 import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
@@ -111,11 +107,9 @@ import {
 import { openDriverSignup } from "./src/mobile-driver-signup";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
+import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
-import {
-  normalizeMobileAttestationPolicy,
-  shouldEnforceAttestationForRpc,
-} from "./src/mobile-attestation-policy";
+import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
   normalizeMobilePushPolicy,
   resolveExpoProjectIdFromConstants,
@@ -206,7 +200,9 @@ import {
 } from "./src/mobile-shell-driving-safety";
 import {
   type MobileScanInputMode,
+  MOBILE_SCAN_CAMERA_BARCODE_TYPES,
   normalizeScanBarcode,
+  readAcceptedScanTypes,
   resolveAllowedScanInputModes,
   resolveEffectiveScanInputMode,
 } from "./src/mobile-shell-scan-input";
@@ -276,12 +272,6 @@ import {
   FIELDOPS_NATIVE_E2E_TEST_IDS,
   fieldOpsSignInMethodTestId,
 } from "./src/mobile-native-e2e-test-ids";
-
-const STORAGE_KEYS = {
-  deviceInstallId: "fieldops_device_install_id_v1",
-  deviceId: "fieldops_device_id_v1",
-  attestationKeyId: "fieldops_attestation_key_id_v1",
-} as const;
 
 const KV_KEYS = {
   diagnosticsEnabled: "diagnostics_enabled_v1",
@@ -702,12 +692,6 @@ async function setStoredDeviceId(storage: MobileStorageAdapter, deviceId: string
   await storage.setItem(STORAGE_KEYS.deviceId, deviceId);
 }
 
-async function clearStoredDeviceState(storage: MobileStorageAdapter) {
-  await storage.removeItem(STORAGE_KEYS.deviceId);
-  await storage.removeItem(STORAGE_KEYS.deviceInstallId);
-  await storage.removeItem(STORAGE_KEYS.attestationKeyId);
-}
-
 function normalizePushToken(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -740,17 +724,6 @@ function resolveBranchIdFromMe(me: UiMe | null | undefined): string | null {
   const userBranchId = coerceValueText(user.branch_id);
   return userBranchId ?? null;
 }
-
-type MobileAttestationEnvelope = {
-  provider: "android_play_integrity" | "ios_app_attest";
-  challenge_id: string;
-  challenge: string;
-  generated_at: string;
-  integrity_token?: string;
-  key_id?: string;
-  assertion?: string;
-  attestation?: string;
-};
 
 function toExpoLocationAccuracy(value: "lowest" | "low" | "balanced" | "high" | "highest") {
   if (value === "lowest") return Location.Accuracy.Lowest;
@@ -3068,152 +3041,24 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     () => normalizeMobileAttestationPolicy(asRecord(mobileAttestationPolicyQuery.data).value ?? null),
     [mobileAttestationPolicyQuery.data]
   );
-  const iosAttestationKeyIdRef = React.useRef<string | null>(null);
-  const androidAttestationPreparedForRef = React.useRef<string | null>(null);
-
-  const getOrCreateIosAttestationKeyId = React.useCallback(async () => {
-    const cached = iosAttestationKeyIdRef.current;
-    if (cached) return cached;
-
-    const stored = await storage.getItem(STORAGE_KEYS.attestationKeyId);
-    if (stored && stored.trim()) {
-      iosAttestationKeyIdRef.current = stored.trim();
-      return stored.trim();
-    }
-
-    const next = await generateIosAttestationKeyAsync();
-    await storage.setItem(STORAGE_KEYS.attestationKeyId, next);
-    iosAttestationKeyIdRef.current = next;
-    return next;
-  }, [storage]);
-
+  const attestationEnvelopeBuilder = React.useMemo(
+    () => createMobileAttestationEnvelopeBuilder(storage),
+    [storage]
+  );
   const buildAttestationEnvelope = React.useCallback(
-    async (input: {
-      rpcName: string;
-      deviceId?: string | null;
-      resourceId?: string | null;
-      source?: string | null;
-    }): Promise<MobileAttestationEnvelope | null> => {
-      const rpcName = input.rpcName.trim().toLowerCase();
-      if (!rpcName) return null;
-      if (!shouldEnforceAttestationForRpc(mobileAttestationPolicy, rpcName)) return null;
-      if (
-        input.source === "mobile_background" &&
-        mobileAttestationPolicy.allowBackgroundWithoutAttestation
-      ) {
-        return null;
-      }
-
-      if (!effectiveOnline) {
-        if (mobileAttestationPolicy.mode === "enforce") {
-          throw new Error("Attestation requires an online connection.");
-        }
-        return null;
-      }
-      if (Platform.OS === "web" || !Device.isDevice) {
-        if (mobileAttestationPolicy.mode === "enforce") {
-          throw new Error("Attestation requires a native device build.");
-        }
-        return null;
-      }
-      if (!isExpoAppIntegrityAvailable()) {
-        if (mobileAttestationPolicy.mode === "enforce") {
-          throw new Error(
-            "Attestation requires a development build with Expo App Integrity enabled."
-          );
-        }
-        return null;
-      }
-
-      try {
-        const fallbackResourceId = readContextId(policyContext, "resource_id");
-        const challengeInput = {
-          rpc_name: rpcName,
-          device_id: input.deviceId ?? null,
-          resource_id: input.resourceId ?? fallbackResourceId ?? null,
-          metadata: {
-            app: "fieldops",
-            platform: Platform.OS,
-            source: input.source ?? "mobile",
-          },
-        };
-
-        const { data, error } = await client.rpc("issue_mobile_attestation_challenge_v1", {
-          p_input: challengeInput,
-        });
-        if (error) throw error;
-        const row = Array.isArray(data) ? data[0] : data;
-        const challengeId =
-          row && row.challenge_id != null ? String(row.challenge_id).trim() : "";
-        const challenge = row && typeof row.challenge === "string" ? row.challenge.trim() : "";
-        if (!challengeId || !challenge) {
-          throw new Error("Attestation challenge was not returned by the server.");
-        }
-
-        const generatedAt = new Date().toISOString();
-        if (Platform.OS === "android") {
-          const cloudProjectNumber = String(
-            mobileAttestationPolicy.androidCloudProjectNumber ?? ""
-          ).trim();
-          if (!/^\d+$/.test(cloudProjectNumber) || /^0+$/.test(cloudProjectNumber)) {
-            if (mobileAttestationPolicy.mode === "enforce") {
-              throw new Error("Attestation policy requires android_cloud_project_number.");
-            }
-            return null;
-          }
-          if (androidAttestationPreparedForRef.current !== cloudProjectNumber) {
-            await prepareAndroidIntegrityTokenProviderAsync(cloudProjectNumber);
-            androidAttestationPreparedForRef.current = cloudProjectNumber;
-          }
-          const integrityToken = await requestAndroidIntegrityCheckAsync(challenge);
-          return {
-            provider: "android_play_integrity",
-            challenge_id: challengeId,
-            challenge,
-            generated_at: generatedAt,
-            integrity_token: integrityToken,
-          };
-        }
-
-        if (Platform.OS === "ios") {
-          if (!isIosAppIntegritySupported()) {
-            if (mobileAttestationPolicy.mode === "enforce") {
-              throw new Error("App Attest is not supported on this iOS device.");
-            }
-            return null;
-          }
-          const keyId = await getOrCreateIosAttestationKeyId();
-          let assertion = "";
-          let attestation: string | undefined;
-          try {
-            assertion = await generateIosAssertionAsync(keyId, challenge);
-          } catch {
-            attestation = await attestIosKeyAsync(keyId, challenge);
-            assertion = await generateIosAssertionAsync(keyId, challenge);
-          }
-          return {
-            provider: "ios_app_attest",
-            challenge_id: challengeId,
-            challenge,
-            generated_at: generatedAt,
-            key_id: keyId,
-            assertion,
-            ...(attestation ? { attestation } : {}),
-          };
-        }
-
-        if (mobileAttestationPolicy.mode === "enforce") {
-          throw new Error("Attestation policy is enabled for an unsupported platform.");
-        }
-        return null;
-      } catch (error) {
-        if (mobileAttestationPolicy.mode === "enforce") {
-          throw error;
-        }
-        return null;
-      }
-    },
-    [client, getOrCreateIosAttestationKeyId, mobileAttestationPolicy, effectiveOnline, policyContext]
+    (input: MobileAttestationEnvelopeInput) =>
+      attestationEnvelopeBuilder(
+        {
+          client,
+          policy: mobileAttestationPolicy,
+          online: effectiveOnline,
+          platform: Platform.OS,
+          isDevice: Device.isDevice,
+          fallbackResourceId: readContextId(policyContext, "resource_id"),
+        },
+        input
+      ),
+    [attestationEnvelopeBuilder, client, mobileAttestationPolicy, effectiveOnline, policyContext]
   );
 
   const [expoPushToken, setExpoPushToken] = React.useState<string | null>(null);
@@ -5470,16 +5315,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       const clearEpoch = ++evidenceClearEpoch.current;
       composerCaptureEpoch.current += 1;
       await pendingEvidence.invalidate();
-      try {
-        await clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null);
-        try {
-          const result = await client.auth.signOut({ scope: "local" });
-          if (result.error) throw result.error;
-        } catch (error) {
-          logDebugFailure("failed to sign out", error);
-        }
-      } finally {
-        await replaceEvidenceManagerAfterClear(async () => {
+      await runFieldOpsLocalSignOut({
+        clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
+        signOutLocal: () => client.auth.signOut({ scope: "local" }),
+        afterClear: () => replaceEvidenceManagerAfterClear(async () => {
           const remaining = await client.auth.getSession();
           if (remaining.error || !remaining.data.session) return null;
           const verified = await client.auth.getUser();
@@ -5487,23 +5326,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           return verified.data.user?.id ?? null;
         }, sessionUserId, () => clearEpoch === evidenceClearEpoch.current &&
           evidenceLifecycle.current?.manager === pendingEvidence,
-        () => setEvidenceManagerRevision(current => current + 1));
-      }
-      if (Platform.OS !== "web") {
-        try {
-          await stopBackgroundLocationTracking();
-        } catch (error) {
-          logDebugFailure("failed to stop background location tracking", error);
-        }
-      }
-      setMobileCrashReportingUser(null);
-      try {
-        await clearMobileTelemetryEvents();
-      } catch (error) {
-        logDebugFailure("failed to clear telemetry during sign out", error);
-      }
-      await clearStoredDeviceState(storage);
-      queryClient.clear();
+        () => setEvidenceManagerRevision(current => current + 1)),
+        clearStoredState: () => clearStoredDeviceState(storage),
+        clearQueryCache: () => queryClient.clear(),
+      });
     })().catch((error) => {
       logDebugFailure("failed to clear local data during sign out", error);
     });
@@ -7572,9 +7398,7 @@ function ScanScreen({
   const scanPolicyRow = scanPolicyQuery.data ?? null;
   const scanPolicyLoaded = scanPolicyQuery.isSuccess;
   const scanPolicyValue = asRecord(asRecord(scanPolicyRow).value);
-  const acceptedScanTypes = Array.isArray(scanPolicyValue?.accepted_scan_types)
-    ? (scanPolicyValue.accepted_scan_types as unknown[]).map((value) => String(value))
-    : [];
+  const acceptedScanTypes = readAcceptedScanTypes(scanPolicyValue);
   const allowedScanInputModes = React.useMemo(
     () =>
       resolveAllowedScanInputModes({
@@ -8023,7 +7847,7 @@ function ScanScreen({
             <CameraView
               style={styles.camera}
               onBarcodeScanned={onBarcodeScanned}
-              barcodeScannerSettings={{ barcodeTypes: ["qr", "code128", "ean13", "ean8", "upc_a", "upc_e"] }}
+              barcodeScannerSettings={{ barcodeTypes: MOBILE_SCAN_CAMERA_BARCODE_TYPES }}
             />
           ) : (
             <View style={styles.noticeCard}>
