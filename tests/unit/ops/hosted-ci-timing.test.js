@@ -14,7 +14,7 @@ test('the timing action registers an always-running post and the Jest workflow m
   }));
   const steps = workflow.jobs.unit.steps.filter(step => step.uses === './.github/actions/ci-timing');
   expect(steps.map(step => step.with.phase)).toEqual([
-    'prepare', 'setup-node', 'npm-cache-restore', 'install', 'workload', 'reporting',
+    'prepare', 'setup-node', 'install', 'workload', 'reporting',
   ]);
   expect(steps.find(step => step.with.phase === 'install').with['npm-cache']).toEqual(
     expect.stringContaining('steps.restore_npm.outputs.cache-hit'),

@@ -1,11 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('yaml');
+const { install } = require('../../../scripts/ci-hosted/tasks.cjs');
 
 const root = path.resolve(__dirname, '../../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('warms the hosted CI npm cache from main on push, schedule, and dispatch', () => {
+test('warms the shared workspace and npm caches from main on push, schedule, and dispatch', () => {
   const warmFile = '.github/workflows/warm-ci-npm-cache.yml';
   expect(fs.existsSync(path.join(root, warmFile))).toBe(true);
   const workflow = yaml.parse(read(warmFile));
@@ -14,14 +15,23 @@ test('warms the hosted CI npm cache from main on push, schedule, and dispatch', 
   const reader = ci.jobs.lint;
   const writerSetup = writer.steps.find(step => step.id === 'node');
   const readerSetup = reader.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
-  const restore = reader.steps.find(step => step.name === 'Restore npm cache');
-  const install = writer.steps.find(step => step.name === 'Populate the npm cache');
+  const writerInstall = writer.steps.find(step => step.name === 'Populate the workspace and npm caches');
+  const readerInstall = reader.steps.find(step => step.id === 'install');
+  const cacheSetup = yaml.parse(read(`${readerInstall.uses}/action.yml`)).runs.steps;
+  const restoreWorkspace = cacheSetup.find(step => step.id === 'workspace');
+  const restoreDownloads = cacheSetup.find(step => step.id === 'downloads');
+  const saveWorkspace = cacheSetup.find(step => step.uses?.startsWith('actions/cache/save@'));
 
   expect(workflow.on).toEqual({
     push: {
       branches: ['main'],
       paths: [
         'package-lock.json',
+        '**/package.json',
+        '**/.npmrc',
+        '.nvmrc',
+        'scripts/ci-hosted/tasks.cjs',
+        '.github/actions/ci-workspace-dependencies/action.yml',
         'config/ci/deploy-cli-contract.json',
         'scripts/edge/verify-label-renderer-preview.cjs',
         'scripts/edge/runtime-image-contract.cjs',
@@ -36,11 +46,32 @@ test('warms the hosted CI npm cache from main on push, schedule, and dispatch', 
   expect(writer.if).toBe("github.ref == 'refs/heads/main'");
   expect(writer['runs-on']).toBe(reader['runs-on']);
   expect(writerSetup.uses).toBe(readerSetup.uses);
-  expect(read(writerSetup.with['node-version-file']).trim()).toBe(readerSetup.with['node-version']);
+  expect(writerSetup.with['node-version-file']).toBe(readerSetup.with['node-version-file']);
   expect(writerSetup.with.cache).toBe('npm');
-  expect(writerSetup.with['cache-dependency-path']).toBe(readerSetup.with['cache-dependency-path']);
-  expect(writerSetup.env.NPM_CONFIG_CACHE).toBe(restore.with.path);
-  expect(install.env.NPM_CONFIG_CACHE).toBe(restore.with.path);
-  expect(install.if).toBe("steps.node.outputs.cache-hit != 'true'");
-  expect(install.run).toMatch(/^npm ci --ignore-scripts\b/);
+  expect(writerSetup.with['cache-dependency-path']).toBe('package-lock.json');
+  expect(writerSetup.env.NPM_CONFIG_CACHE).toBe(restoreDownloads.with.path);
+  expect(restoreDownloads.with.key).toBe("node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}");
+  expect(restoreDownloads.if).toContain("steps.workspace.outputs.cache-hit != 'true'");
+  expect(writerInstall.uses).toBe(readerInstall.uses);
+  expect(writerInstall.with).toEqual({ save: 'true', 'download-cache-restored': "${{ steps.node.outputs.cache-hit == 'true' }}" });
+  expect(restoreWorkspace.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+  expect(restoreWorkspace.with.key).toContain("hashFiles('package-lock.json', '**/package.json', '**/.npmrc', '.nvmrc',");
+  expect(restoreWorkspace.with['restore-keys']).toBeUndefined();
+  expect(saveWorkspace.uses).toMatch(/^actions\/cache\/save@[a-f0-9]{40}$/);
+  expect(saveWorkspace.with).toEqual({ path: restoreWorkspace.with.path, key: '${{ steps.workspace.outputs.cache-primary-key }}' });
+  expect(saveWorkspace.if).toContain("inputs.save == 'true'");
+});
+
+test('keeps pinned npm on cache hits and uses the locked install on misses', async () => {
+  const checked = jest.fn().mockResolvedValue(undefined);
+  const manager = JSON.parse(read('package.json')).packageManager;
+  const npmArgs = ['--ignore-scripts', '--no-audit', '--no-fund'];
+  await install(checked);
+  expect(checked.mock.calls).toEqual([
+    ['npm', ['install', '--global', manager, ...npmArgs]],
+    ['npm', ['ci', ...npmArgs]],
+  ]);
+  checked.mockClear();
+  await install(checked, true);
+  expect(checked.mock.calls).toEqual([['npm', ['install', '--global', manager, ...npmArgs]]]);
 });

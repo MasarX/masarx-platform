@@ -45,16 +45,20 @@ function detect(subject) {
   console.log(`${subject}: ${result}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `present=${present}\n`);
 }
-async function install(checked) {
+async function install(checked, cachedWorkspace = false) {
   const manager = read('package.json').packageManager;
   if (!/^npm@\d+\.\d+\.\d+$/.test(manager || '')) throw new Error('Exact npm packageManager required');
   await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  if (cachedWorkspace) {
+    if (!exists('node_modules/.package-lock.json')) throw new Error('Restored npm workspace is incomplete');
+    return;
+  }
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
 async function main() {
   const [command, subject] = process.argv.slice(2);
   if (command === 'detect') return detect(subject);
-  if (command === 'install') return install(checked);
+  if (command === 'install') return install(checked, subject === 'cached-workspace');
   if (command === 'lint') {
     for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker']) {
       npmScript(name);
