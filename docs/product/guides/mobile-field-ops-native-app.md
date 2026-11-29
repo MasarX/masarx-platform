@@ -84,7 +84,7 @@ Native tool routes (mobile `href`)
 ## Auth UX (mobile)
 - Sign-in is controlled by `NEXT_PUBLIC_AUTH_METHODS` (`password` and/or `magic_link`).
 - `magic_link` uses an OTP code verification flow (`verifyOtp`) to avoid deep-link coupling.
-- Sign-out wipes local SQLite outbox/cache and secure storage.
+- Sign-out wipes local SQLite outbox/cache and secure storage. The older screens and the V2 driver shell run the same lifecycle (`src/mobile-sign-out.ts`): clear queued work, cached data and pending evidence, end the local session, stop background location, then clear telemetry, device keys and the query cache. If clearing or the local sign-out fails, V2 tells the driver they are still signed in and offers Try again.
 - Route-stop incident reporting keeps every actor/scope-bound queue receipt in one versioned KV list before outbox enqueue. Foreground and background sync retain only matched incident task/event IDs; the selected task shows each verified incident type, statement, review task, evidence count, route stop, and current source-task status only after a fresh online `api.ui_get_route_stop_incident_readback_v1` read. Offline, loading, or failed reads show pending feedback and a manual refresh path; a queued or synced action alone is not incident proof.
 
 ## Device setup (required for ingest)

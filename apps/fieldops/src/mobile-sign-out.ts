@@ -1,0 +1,67 @@
+import { Platform } from "react-native";
+
+import type { MobileStorageAdapter } from "@masarx/auth/mobile";
+
+import { stopBackgroundLocationTracking } from "./mobile-background-location";
+import { setMobileCrashReportingUser } from "./mobile-crash-reporting";
+import { logDebugFailure } from "./mobile-debug";
+import { clearMobileTelemetryEvents } from "./mobile-telemetry";
+
+export const STORAGE_KEYS = {
+  deviceInstallId: "fieldops_device_install_id_v1",
+  deviceId: "fieldops_device_id_v1",
+  attestationKeyId: "fieldops_attestation_key_id_v1",
+} as const;
+
+export async function clearStoredDeviceState(storage: MobileStorageAdapter) {
+  await storage.removeItem(STORAGE_KEYS.deviceId);
+  await storage.removeItem(STORAGE_KEYS.deviceInstallId);
+  await storage.removeItem(STORAGE_KEYS.attestationKeyId);
+}
+
+/** What each shell binds to its own stores; the order and failure handling live in runFieldOpsLocalSignOut. */
+export interface FieldOpsLocalSignOutSteps {
+  /** Clears queued work, cached data and pending evidence. A throw stops sign-out before logout. */
+  readonly clearLocalData: () => Promise<unknown>;
+  readonly signOutLocal: () => Promise<{ error: unknown }>;
+  /** Runs after clearing, whether or not clearing succeeded. */
+  readonly afterClear?: () => Promise<unknown>;
+  readonly clearStoredState: () => Promise<void>;
+  readonly clearQueryCache: () => void;
+}
+
+/**
+ * The FieldOps sign-out lifecycle shared by the older screens and the V2 shell (#986).
+ * Resolves true only when the local session ended; rejects when local data could not be cleared.
+ */
+export async function runFieldOpsLocalSignOut(steps: FieldOpsLocalSignOutSteps): Promise<boolean> {
+  let signedOut = false;
+  try {
+    await steps.clearLocalData();
+    try {
+      const result = await steps.signOutLocal();
+      if (result.error) throw result.error;
+      signedOut = true;
+    } catch (error) {
+      logDebugFailure("failed to sign out", error);
+    }
+  } finally {
+    await steps.afterClear?.();
+  }
+  if (Platform.OS !== "web") {
+    try {
+      await stopBackgroundLocationTracking();
+    } catch (error) {
+      logDebugFailure("failed to stop background location tracking", error);
+    }
+  }
+  setMobileCrashReportingUser(null);
+  try {
+    await clearMobileTelemetryEvents();
+  } catch (error) {
+    logDebugFailure("failed to clear telemetry during sign out", error);
+  }
+  await steps.clearStoredState();
+  steps.clearQueryCache();
+  return signedOut;
+}

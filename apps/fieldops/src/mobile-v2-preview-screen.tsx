@@ -47,6 +47,7 @@ import {
   type MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
 import { createFieldOpsStorage } from "./mobile-storage";
+import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
@@ -679,7 +680,7 @@ interface PreviewBodyProps {
   /**
    * Real session sign-out. Omitted by the showcase (sign-out is a
    * preview no-op there); `MobileV2NativeShell` passes a handler that
-   * invalidates the supabase session.
+   * runs the FieldOps sign-out lifecycle and rejects while still signed in.
    */
   readonly onSignOut?: () => void | Promise<void>;
   /**
@@ -2237,32 +2238,37 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ],
   );
 
-  // B1 fix: shared sign-out — confirm, then REALLY invalidate the
-  // session in the native shell (props.onSignOut). Routed through
+  // B1 fix: shared sign-out — confirm, then run the FieldOps sign-out
+  // lifecycle in the native shell (props.onSignOut, #986). Routed through
   // confirmMobileV2Action so the prompt renders on the web preview
   // (Alert.alert is a no-op there). The `?v2=preview` showcase has no
   // session, so it stays an explicit preview no-op toast.
   const handleSignOut = React.useCallback((): void => {
-    confirmMobileV2Action({
-      title: "Sign out?",
-      message: "Any queued offline writes will be retried after you sign in again.",
-      confirmLabel: "Sign out",
-      destructive: true,
-      onConfirm: () => {
-        if (props.onSignOut !== undefined) {
-          void Promise.resolve(props.onSignOut()).catch(() => {
-            setToast({
-              id: `out-err-${Date.now()}`,
-              message: "Sign out failed — try again",
-              kind: "danger",
-            });
-          });
-          return;
-        }
+    const runSignOut = (): void => {
+      if (props.onSignOut === undefined) {
         setToast({ id: `out-${Date.now()}`, message: "Signed out (preview)", kind: "warning" });
-      },
+        return;
+      }
+      void Promise.resolve(props.onSignOut()).catch(() => {
+        // The driver is still signed in: say so and offer the same sign-out again.
+        confirmMobileV2Action({
+          title: strings.confirm.signOutFailedTitle,
+          message: strings.confirm.signOutFailedMessage,
+          confirmLabel: strings.liveReads.retry,
+          cancelLabel: strings.confirm.cancelButton,
+          onConfirm: runSignOut,
+        });
+      });
+    };
+    confirmMobileV2Action({
+      title: strings.confirm.signOutTitle,
+      message: strings.confirm.signOutMessage,
+      confirmLabel: strings.confirm.signOutButton,
+      cancelLabel: strings.confirm.cancelButton,
+      destructive: true,
+      onConfirm: runSignOut,
     });
-  }, [props]);
+  }, [props, strings]);
 
   // B1 fix: manual sync REALLY drains the offline outbox in the native
   // shell (props.onManualSync replays queued mutations through the live
@@ -7631,6 +7637,8 @@ export interface MobileV2NativeShellProps {
    * builds a fresh client with `buildMobileV2QueryClientOptions()`.
    */
   readonly queryClient?: QueryClient;
+  /** App-owned outbox, cache and query stores that sign-out clears (#986). */
+  readonly localStores: MobileV2LocalStores;
 }
 
 /**
@@ -7665,6 +7673,7 @@ function MobileV2NativeShellBody(props: {
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
   readonly onActiveRoleChange: (role: MobileV2Role) => void;
+  readonly localStores: MobileV2LocalStores;
 }): React.ReactElement {
   const rpcCtx = useMobileV2Rpc();
   const queryClient = useQueryClient();
@@ -7853,14 +7862,18 @@ function MobileV2NativeShellBody(props: {
     };
   }, [connectivity.online, deviceId, rpcCtx.supabase, storage]);
 
-  // Real session sign-out — invalidate the supabase auth session.
+  // Real sign-out: the shared FieldOps lifecycle clears this driver's local data, then ends the local session.
+  const localStores = props.localStores;
   const handleSignOut = React.useCallback(async (): Promise<void> => {
     const client = rpcCtx.supabase;
-    if (client === null) return;
-    await (client as unknown as {
-      auth: { signOut: () => Promise<{ error: unknown }> };
-    }).auth.signOut();
-  }, [rpcCtx.supabase]);
+    if (client === null) throw new Error("Sign out needs a live session");
+    await signOutMobileV2({
+      auth: client.auth,
+      stores: localStores,
+      storage,
+      shellQueryClient: queryClient,
+    });
+  }, [localStores, queryClient, rpcCtx.supabase, storage]);
 
   // Real manual sync — drain the offline outbox through the live client.
   const handleManualSync = React.useCallback(async (): Promise<void> => {
@@ -8093,6 +8106,7 @@ export function MobileV2NativeShell(
               activeRole={activeRole}
               deviceId={props.deviceId}
               onActiveRoleChange={setActiveRole}
+              localStores={props.localStores}
             />
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>
