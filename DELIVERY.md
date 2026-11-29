@@ -100,6 +100,8 @@ Servers delivers each run's private `result.json` and `nightly.log` under its UT
 - DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
 - Keep each environment's data separate. Use generated fixtures for tests.
 
+Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.
+
 ### DEV Management API credentials
 
 Use fine-grained tokens scoped to the single DEV project. The DEV environment secret `SUPABASE_DIAGNOSTICS_ACCESS_TOKEN` serves the API schema and Edge log diagnostics with Data API Config Read (`data_api_config_read`) and Logs Read (`analytics_logs_read`) only.

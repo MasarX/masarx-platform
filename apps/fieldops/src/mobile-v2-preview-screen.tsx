@@ -80,6 +80,7 @@ import {
 } from "./mobile-v2-themes";
 import {
   MobileV2ThemeProvider,
+  useMobileV2RouteDensity,
   useMobileV2Theme,
 } from "./mobile-v2-theme-context";
 import { MobileV2TasksScreen, type MobileV2TasksDataState } from "./mobile-v2-tasks-screen";
@@ -206,6 +207,7 @@ import {
   type MobileV2LookupRecent,
 } from "./mobile-v2-lookup-screen";
 import { MobileV2TodayScreen } from "./mobile-v2-today-screen";
+import { selectMobileV2TodayTabProps } from "./mobile-v2-today-tab";
 import {
   MobileV2CleaningScreen,
   type MobileV2CleaningItem,
@@ -984,12 +986,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     [routeRows, routeRpc.data?.routeId],
   );
   const [routeSearch, setRouteSearch] = React.useState("");
-  // #600: live mode starts from the driver's display-density preference.
-  const [routeDensity, setRouteDensity] = React.useState(isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : ctx.density);
-  // The stored preference can load after first render; follow it when it does.
-  React.useEffect(() => {
-    if (!isShowcase) setRouteDensity(ctx.density);
-  }, [isShowcase, ctx.density]);
+  // #600: live mode follows the driver's display-density preference until they toggle.
+  const [routeDensity, toggleRouteDensity] = useMobileV2RouteDensity(isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : null);
   const [mapFollow, setMapFollow] = React.useState(true);
   const [mapTraffic, setMapTraffic] = React.useState(true);
   // ---------------------------------------------------------------------
@@ -5568,8 +5566,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           {routeRpc.data !== undefined ? (
           <MobileV2TodayScreen
             theme={ctx.theme}
-            {...routeRpc.data.today}
-            blockers={isShowcase ? MOBILE_V2_PREVIEW_TODAY.blockers : liveTodayBlockers}
+            {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
               // ui_navigation exposes it for this role/capability set.
@@ -6602,9 +6599,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               onOpenFilters={() => setRouteSheet("filters")}
               onOpenGroup={() => setRouteSheet("group")}
               onOpenSort={() => setRouteSheet("sort")}
-              onToggleDensity={() => {
-                setRouteDensity((d) => (d === "compact" ? "comfy" : "compact"));
-              }}
+              onToggleDensity={toggleRouteDensity}
               onSaveView={() => {
                 // Persisting a custom route view needs a saved-view write
                 // RPC (none in the V2 RPC pack). No fabricated "saved"

@@ -1108,6 +1108,7 @@ export function mapMobileV2TaskToRouteStop(
     sla: isoToHhMm(task.eta_iso),
     status,
     cod,
+    codCurrency: deriveMobileV2TaskCodCurrency(task),
     fragile: false,
     attempts: 1,
     latitude: readRouteStopMetaNumber(meta, [
@@ -1404,7 +1405,10 @@ export interface MobileV2RouteEnvelope {
 /**
  * Project the Today summary from the live route rows. No live resolver
  * gives a finish ETA or route distance yet, so ETA is the last open
- * stop's ETA and distance stays `null` (shown as a dash).
+ * stop's ETA and distance stays `null` (shown as a dash). COD is totalled
+ * per currency (a row without its own currency uses `currency`); when open
+ * stops mix currencies there is no single total, so `codExpected` is
+ * `null` and `codTotals` holds one total per currency.
  */
 export function projectMobileV2TodaySummary(
   rows: ReadonlyArray<MobileV2RouteStop>,
@@ -1413,6 +1417,14 @@ export function projectMobileV2TodaySummary(
   const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
   const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
   const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
+  const codByCurrency = new Map<string, number>();
+  for (const r of open) {
+    if (r.cod <= 0) continue;
+    const c = r.codCurrency ?? currency;
+    codByCurrency.set(c, (codByCurrency.get(c) ?? 0) + r.cod);
+  }
+  const mixed = codByCurrency.size > 1;
+  const single = mixed ? undefined : Array.from(codByCurrency)[0];
   return Object.freeze({
     done: rows.filter((r) => r.status === "done").length,
     total: rows.length,
@@ -1421,8 +1433,11 @@ export function projectMobileV2TodaySummary(
     slaRisk: rows.filter((r) => r.status === "sla").length,
     etaFinish: lastEta === "—" ? "" : lastEta,
     distanceKm: null,
-    codExpected: open.reduce((sum, r) => sum + r.cod, 0),
-    codCurrency: currency,
+    codExpected: mixed ? null : (single?.[1] ?? 0),
+    codCurrency: single?.[0] ?? currency,
+    ...(mixed
+      ? { codTotals: Object.freeze(Array.from(codByCurrency).map(([c, amount]) => Object.freeze({ currency: c, amount }))) }
+      : {}),
     activeStop: active === null
       ? null
       : Object.freeze({
@@ -1432,6 +1447,7 @@ export function projectMobileV2TodaySummary(
           address: active.address,
           sla: active.sla,
           cod: active.cod,
+          codCurrency: active.codCurrency,
           fragile: active.fragile,
         }),
   });
@@ -1639,12 +1655,16 @@ export interface UseFieldopsRouteOptions {
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
 }
 
-export function useFieldopsRouteRpc(
-  options: UseFieldopsRouteOptions,
-): UseQueryResult<MobileV2RouteEnvelope, Error> {
-  const ctx = useMobileV2Rpc();
-  const fallback = options.fallback;
-  return useQuery<MobileV2RouteEnvelope, Error>({
+/**
+ * #600: the route read behind Route, Map and Today. The fixture route is a
+ * showcase sample only. Exported so tests run the real read without a
+ * query client.
+ */
+export function fieldopsRouteQuery(
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
+  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId">,
+) {
+  return {
     queryKey: [
       "mobile-v2",
       "route",
@@ -1652,9 +1672,8 @@ export function useFieldopsRouteRpc(
       ctx.policyContext ?? null,
       options.preferredTaskId ?? null,
       options.preferredRouteRunId ?? null,
-    ],
-    // #600: the fixture route is a showcase sample only.
-    ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, fallback, async (supabase) => {
+    ] as const,
+    ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
         name: "resolve_fieldops_tasks_v1",
@@ -1701,6 +1720,15 @@ export function useFieldopsRouteRpc(
         today: projectMobileV2TodaySummary(rows, currency),
       });
     }),
+  };
+}
+
+export function useFieldopsRouteRpc(
+  options: UseFieldopsRouteOptions,
+): UseQueryResult<MobileV2RouteEnvelope, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<MobileV2RouteEnvelope, Error>({
+    ...fieldopsRouteQuery(ctx, options),
     ...options.query,
   });
 }

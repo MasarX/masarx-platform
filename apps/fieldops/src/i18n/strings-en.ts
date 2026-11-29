@@ -17,6 +17,7 @@ export const EN_STRINGS = {
     stopNotSelected: "No stop selected",
     stopNotSelectedHint: "Choose a stop from your route to see its details.",
     openRoute: "Open route",
+    stopRefreshFailed: "Couldn't refresh this stop. Showing the last loaded details.",
   },
   listState: {
     loading: "Loading…",
