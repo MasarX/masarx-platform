@@ -155,7 +155,7 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - *timing_work
-      - name: Build database from zero and run pgTAP and integration shards
+      - name: 'Run tests: pgTAP and integration shards on a database built from zero'
         id: qualification
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs
@@ -225,7 +225,7 @@ jobs:
           path: ci-reports/database-result/shards
           merge-multiple: false
       - *timing_work
-      - name: Require database build and complete shard coverage
+      - name: 'Run tests: require database build and complete shard coverage'
         if: always()
         env:
           HOSTED_INTEGRATION_REQUIRED: 'true'
@@ -456,7 +456,7 @@ jobs:
         env:
           EDGE_FROZEN_WORKDIR: ${{ steps.edge_prep.outputs.workdir }}
         run: node scripts/edge/verify-label-renderer-preview.cjs
-      - name: Run subject
+      - name: Run lint
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/tasks.cjs lint
 
@@ -820,7 +820,7 @@ jobs:
         if: steps.subject.outputs.present == 'true' || steps.console.outputs.present == 'true'
         run: node scripts/ci-hosted/tasks.cjs browser-install
       - *timing_work
-      - name: Run synthetic local landing suite
+      - name: 'Run browser tests: synthetic local landing suite'
         id: landing_e2e
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/tasks.cjs landing-e2e
@@ -838,13 +838,13 @@ jobs:
             exit 1
           fi
       # Runs after a landing failure too, so one run reports both suites.
-      - name: Run Console V2 seed-mode axe suite
+      - name: 'Run browser tests: Console V2 seed-mode axe suite'
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
         run: node scripts/ci-hosted/tasks.cjs console-a11y
-      - name: Run Console V2 seed-mode E2E
+      - name: 'Run browser tests: Console V2 seed-mode E2E'
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
       - *timing_report
