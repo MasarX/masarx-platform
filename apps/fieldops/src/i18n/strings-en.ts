@@ -436,6 +436,8 @@ export const EN_STRINGS = {
       "This will clear local cached data and queued actions on this device.",
     signOutButton: "Sign out",
     cancelButton: "Cancel",
+    signOutFailedTitle: "Sign out did not finish",
+    signOutFailedMessage: "You are still signed in on this device. Try again to clear your local data and sign out.",
     endShiftTitle: "End shift?",
     endShiftMessage:
       "Ending the shift closes your ops session and stops further assignments. Make sure every stop is completed or handed off.",
