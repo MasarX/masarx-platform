@@ -24,7 +24,7 @@ import {
 export interface MobileV2StopDetailStateViewProps {
   readonly theme: MobileV2Theme;
   /** Active V2 locale; selects the catalog for the default loading and error text. */
-  readonly locale?: string;
+  readonly locale: string;
   readonly rpc: {
     readonly isLoading: boolean;
     readonly isError: boolean;

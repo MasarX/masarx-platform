@@ -449,6 +449,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
     const onRetry = jest.fn();
     const tree = MobileV2ListStateView({
       theme: THEME,
+      locale: "en",
       isLoading,
       isError,
       errorMessage: LIVE.todayLoadFailed,
@@ -525,6 +526,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
   describe("incident type picker", () => {
     const sheetProps = {
       theme: THEME,
+      locale: "en",
       visible: true,
       onClose: () => undefined,
       selectedTypeId: null,
@@ -604,6 +606,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
         require("../../../apps/fieldops/src/mobile-v2-list-state-view") as typeof import("../../../apps/fieldops/src/mobile-v2-list-state-view");
       const tree = MobileV2ListStateView({
         theme: THEME,
+        locale: "en",
         isLoading: !isError,
         isError,
         errorMessage: LIVE.accessLoadFailed,
