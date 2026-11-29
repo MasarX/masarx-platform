@@ -222,6 +222,8 @@ import {
   type MobileConnectivityStatus,
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
+import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
+import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
   type MobileDirectionMode,
@@ -2172,31 +2174,17 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           </View>
           )}
         >
-        <BootstrapAuthed
+        {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
+        <MobileV2NativeShell
           key={Platform.OS === "web" ? webScopeKey : undefined}
-          ctx={ctxQuery.data}
+          supabase={client}
+          activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
+          outbox={outbox}
+          policyContext={mobileShellPolicyContext}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
-          displayPolicy={displayPolicy}
-          devicePolicyRow={devicePolicyQuery.data}
-          sessionUserId={auth.session.user.id}
-          safeAreaInsets={safeAreaInsets}
-          publicConfig={publicConfig}
-          storage={storage}
-          client={client}
-          uiClient={uiClient}
-          executor={executor}
-          network={network}
-          outboxStore={outboxStore}
-          outbox={outbox}
-          outboxInitSuccess={outboxInitQuery.isSuccess}
-          cacheStore={cacheStore}
-          cacheInitSuccess={cacheInitQuery.isSuccess}
-          outboxCount={outboxCountQuery.data ?? 0}
-          lastSyncSuccessAt={lastSyncSuccessAt}
-          syncErrorCount={syncErrorCount}
-          syncMutation={syncMutation}
+          localStores={{ outboxStore, cacheStore, appQueryClient: queryClient }}
         />
         </FieldOpsV2Gate>
       );
