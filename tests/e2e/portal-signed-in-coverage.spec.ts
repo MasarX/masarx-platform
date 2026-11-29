@@ -1,2 +1,37 @@
-import { test } from '@playwright/test';
-test.skip('Product integration provisioning adapter is not yet available in the hosted lane', async () => {});
+import { expect, test } from "@playwright/test";
+import { captureRouteEvidence } from "./utils/evidence";
+import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
+
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
+const route = "/resources/shipments";
+
+for (const state of ["rows", "empty"] as const) {
+  test(`Portal sender sees the loaded shipment list (${state})`, async ({ context }) => {
+    const { page, scopeId, reference } = await strictPortalSenderSignIn(context, state);
+    const scope = page.getByTestId("ui-context-strip-scope").getByText(`sender ${scopeId}`, { exact: true });
+    const ready = page.getByRole("main").getByTestId("portal-resource-ready");
+    const references = ready.locator('[data-column-key="tracking_number"]');
+    const content = reference
+      ? references.getByText(reference, { exact: true })
+      : ready.getByRole("status").getByText("No records returned for this resource.", { exact: true });
+
+    try {
+      await expect(scope).toBeVisible();
+      const target = new URL(route, page.url()).href;
+      await page.goto(target, { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(target);
+      await expect(scope).toBeVisible();
+      await expect(ready).toBeVisible();
+      await expect(content).toBeVisible();
+      await expect(references).toHaveCount(reference ? 1 : 0);
+      const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
+      await expect(blocker.filter({ visible: true })).toHaveCount(0);
+      await expect(page.getByTestId("portal-resource-create-action")).toHaveCount(0);
+    } catch {
+      throw new Error("ROUTE_ASSERTION_FAILED/portal-shipments-" + state);
+    }
+
+    await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state });
+  });
+}

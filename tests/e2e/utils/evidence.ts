@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { isTruthy } from "./env";
 
 const deterministicCss = `
@@ -118,6 +118,7 @@ const routeKeys = new Map([
   ["/operations/pickups/waves", "pickup-waves"],
   ["/operations/pickups/requests", "pickup-requests"],
   ["/operations/routes", "dispatch"],
+  ["/resources/shipments", "portal-shipments"],
 ]);
 
 type RouteEvidenceOptions = {
@@ -136,7 +137,13 @@ type ViewportMeasurement = {
   ratio: number;
 };
 
-type EvidenceFailure = "BAD_ARGUMENT" | "NOT_IN_VIEW" | "MASK_MISSING" | "CAPTURE_FAILED";
+type EvidenceFailure =
+  | "BAD_ARGUMENT"
+  | "NOT_IN_VIEW"
+  | "MASK_MISSING"
+  | "THEME_MISMATCH"
+  | "NAVIGATION_NOT_READY"
+  | "CAPTURE_FAILED";
 
 class EvidenceError extends Error {
   constructor(code: EvidenceFailure) {
@@ -153,7 +160,7 @@ export function validateRouteEvidenceOptions(options: unknown): RouteEvidenceOpt
   if (typeof role !== "string" || !sweepRoles.has(role) || !routeKey) {
     throw new EvidenceError("BAD_ARGUMENT");
   }
-  if (routeKey === "pickup-waves" || routeKey === "pickup-requests") {
+  if (routeKey === "pickup-waves" || routeKey === "pickup-requests" || routeKey === "portal-shipments") {
     if (ledgerState !== "rows" && ledgerState !== "empty") {
       throw new EvidenceError("BAD_ARGUMENT");
     }
@@ -225,10 +232,12 @@ export async function captureRouteEvidence(
   assertedLocator: Locator,
   options: RouteEvidenceOptions,
 ) {
+  let failure: EvidenceFailure = "CAPTURE_FAILED";
   try {
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
     const entry = buildRouteEvidenceEntry(args, info.project.name);
+    const app = args.route === "portal-shipments" ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
       console.log([box.viewportWidth, box.viewportHeight, box.x, box.y, box.width, box.height, box.ratio].join(" "));
@@ -237,7 +246,7 @@ export async function captureRouteEvidence(
 
     const requiredMasks = ["context-identity"];
     if (args.route === "dashboard") requiredMasks.push("dashboard-identity");
-    if (args.ledgerState === "rows") requiredMasks.push("record-id");
+    if (app === "console" && args.ledgerState === "rows") requiredMasks.push("record-id");
     const counts = await Promise.all(
       requiredMasks.map((name) => page.locator('[data-evidence-mask="' + name + '"]').count()),
     );
@@ -245,20 +254,46 @@ export async function captureRouteEvidence(
       throw new EvidenceError("MASK_MISSING");
     }
 
+    failure = "THEME_MISMATCH";
+    const theme = info.project.use.colorScheme === "dark" ? "dark" : "light";
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+    failure = "NAVIGATION_NOT_READY";
+    const sidebar = page.getByTestId(`${app}-app-shell-sidebar`);
+    await expect(sidebar.locator(":scope > .opacity-0")).toHaveCount(0);
+    const navLink = sidebar.getByTestId("navigation-list").getByRole("link", { includeHidden: true }).first();
+    if (await page.getByTestId(`${app}-app-shell-mobile-open`).isVisible()) {
+      await expect(navLink).toBeAttached();
+    } else {
+      await expect(navLink).toBeVisible();
+    }
+
+    failure = "CAPTURE_FAILED";
     const imagePath = info.outputPath(entry.image);
+    const mask = [page.locator("[data-evidence-mask]")];
+    if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
     await page.screenshot({
       path: imagePath,
       type: "png",
       fullPage: false,
       animations: "disabled",
-      mask: [page.locator("[data-evidence-mask]")],
+      mask,
+      style: "nextjs-portal { display: none }",
     });
     await info.attach("route-evidence-image", { path: imagePath, contentType: "image/png" });
+    const recordPath = info.outputPath(entry.image.replace(/\.png$/, ".json"));
+    fs.writeFileSync(recordPath, JSON.stringify({
+      ...entry,
+      routePath: options.route,
+      checkoutSha: process.env.GITHUB_SHA,
+      runId: process.env.GITHUB_RUN_ID,
+      job: process.env.GITHUB_JOB,
+    }));
     await info.attach("route-evidence-record", {
-      body: JSON.stringify(entry),
+      path: recordPath,
       contentType: "application/json",
     });
   } catch (error) {
-    throw error instanceof EvidenceError ? error : new EvidenceError("CAPTURE_FAILED");
+    throw error instanceof EvidenceError ? error : new EvidenceError(failure);
   }
 }
