@@ -498,7 +498,7 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
     const originalRows = structuredClone(rows);
     restoreBulkSeed = async () => {
       // In-flight seed writes must finish even if an assertion fails.
-      await Promise.allSettled(spy.mock.results.map(({ value }) => value));
+      await Promise.allSettled(spy.mock.results.map(({ value }: { value: unknown }) => value));
       rows.splice(0, rows.length, ...originalRows);
     };
   }
