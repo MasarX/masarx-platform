@@ -300,6 +300,7 @@ import {
   type MobileV2StopLocationReadback,
 } from "./mobile-v2-route-map-location";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
+import { MobileV2StopDetailStateView } from "./mobile-v2-stop-detail-state-view";
 import {
   MobileV2MoreScreen,
   resolveMobileV2DrawerIdentity,
@@ -434,7 +435,7 @@ import {
   normalizeMobileV2Role,
   newIdempotencyKey,
   buildNeutralFieldopsLoaderTodayEnvelope,
-  mapFieldopsRiderTodayEnvelope,
+  MOBILE_V2_EMPTY_RIDER_TODAY,
   type MobileV2CashDropEnvelope,
   type MobileV2LookupEnvelope,
   type MobileV2ReturnsEnvelope,
@@ -587,9 +588,8 @@ const EMPTY_MOBILE_V2_RETURNS: MobileV2ReturnsEnvelope = Object.freeze({
 });
 const EMPTY_MOBILE_V2_HUB_PICKUP: ReadonlyArray<MobileV2HubPickupQueueItem> = Object.freeze([]);
 const EMPTY_MOBILE_V2_HOLD: ReadonlyArray<MobileV2HoldItem> = Object.freeze([]);
-// The fixture supplies only the cosmetic currency label here.
-const EMPTY_MOBILE_V2_RIDER_TODAY: MobileV2RiderTodayEnvelope =
-  mapFieldopsRiderTodayEnvelope(null, MOBILE_V2_PREVIEW_RIDER_TODAY);
+// #600: no fixture data; the currency is the app default label.
+const EMPTY_MOBILE_V2_RIDER_TODAY: MobileV2RiderTodayEnvelope = MOBILE_V2_EMPTY_RIDER_TODAY;
 const EMPTY_MOBILE_V2_SUPERVISOR_QUEUE: MobileV2SupervisorQueueEnvelope = Object.freeze({
   supervisorName: "",
   queue: Object.freeze([]),
@@ -904,7 +904,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [tripsTab, setTripsTab] = React.useState<MobileV2TripsTab>("all");
   // Active stop identity is declared before the Route RPC so readback can pin
   // the visible route run even after this stop becomes terminal.
-  const [activeStopId, setActiveStopId] = React.useState<string>(SAMPLE_STOP.id);
+  // #600: live mode starts with no stop; only the showcase opens the demo stop.
+  const [activeStopId, setActiveStopId] = React.useState<string>(isShowcase ? SAMPLE_STOP.id : "");
   const activeStopTaskId = isMobileV2PersistedUuid(activeStopId)
     ? `stop:${activeStopId}`
     : activeStopId;
@@ -985,6 +986,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [routeSearch, setRouteSearch] = React.useState("");
   // #600: live mode starts from the driver's display-density preference.
   const [routeDensity, setRouteDensity] = React.useState(isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : ctx.density);
+  // The stored preference can load after first render; follow it when it does.
+  React.useEffect(() => {
+    if (!isShowcase) setRouteDensity(ctx.density);
+  }, [isShowcase, ctx.density]);
   const [mapFollow, setMapFollow] = React.useState(true);
   const [mapTraffic, setMapTraffic] = React.useState(true);
   // ---------------------------------------------------------------------
@@ -1137,15 +1142,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [pickupFailureNotes, setPickupFailureNotes] = React.useState("");
   const [lookupRecentExtras, setLookupRecentExtras] = React.useState<ReadonlyArray<MobileV2LookupRecent>>([]);
   const [tripStageOverrides, setTripStageOverrides] = React.useState<ReadonlyMap<string, MobileV2TripStage>>(() => new Map<string, MobileV2TripStage>());
-  // The active stop id feeding useFieldopsStopDetailRpc. Defaults to the
-  // fixture id; `onTaskPress` sets it to the tapped task's real
-  // `route_stops` UUID — `resolve_fieldops_tasks_v1` builds `task_id` as
-  // `'stop:' || rs.id`, so the id after the `stop:` prefix IS the row
-  // UUID. In the native shell that makes the stop screen + POD write
-  // target the real row; the `?v2=preview` showcase keeps the fixture id
-  // (the RPC short-circuits to the SAMPLE_STOP fallback).
-  // B2 fix: stop detail is bound to resolve_fieldops_stop_detail_v1.
-  // The fixture is the fallback only (preview / non-persisted id).
+  // The active stop id feeding useFieldopsStopDetailRpc. `onTaskPress`
+  // sets it to the tapped task's real `route_stops` UUID —
+  // `resolve_fieldops_tasks_v1` builds `task_id` as `'stop:' || rs.id`, so
+  // the id after the `stop:` prefix IS the row UUID. The showcase keeps
+  // the fixture id and shows the demo stop; live mode never does (#600).
   const stopDetailRpc = useFieldopsStopDetailRpc({
     stopId: activeStopId,
     fallback: SAMPLE_STOP,
@@ -1456,9 +1457,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const latestVehicleReadback = onboardingReadbackRpc.data?.latestVehicle ?? null;
   const latestVehiclePhotoReadback =
     vehiclePhotosVerifiedReadback ?? onboardingReadbackRpc.data?.latestVehiclePhotos ?? null;
-  const livePreShiftCadence = React.useMemo<MobileV2PreShiftCadenceSummary>(() => {
+  // #600: null until the onboarding policy read has data; the pre-shift
+  // tab shows that read's loading or error state, never the demo cadence.
+  const livePreShiftCadence = React.useMemo<MobileV2PreShiftCadenceSummary | null>(() => {
+    if (isShowcase) return MOBILE_V2_PREVIEW_PRE_SHIFT.cadence;
     const policy = onboardingReadbackRpc.data?.policy;
-    if (policy === undefined || isShowcase) return MOBILE_V2_PREVIEW_PRE_SHIFT.cadence;
+    if (policy === undefined) return null;
     const hours = Math.max(0, policy.cleaningCadenceHours);
     return {
       photoCadenceDays: Math.max(1, Math.round(policy.photoCadenceHours / 24)),
@@ -1525,7 +1529,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         route: "mobile-cleaning",
       });
     }
-    if (livePreShiftCadence.healthAttestation && !preShiftHealthOk) {
+    // An unknown policy still asks for the attestation (fail closed).
+    if ((livePreShiftCadence?.healthAttestation ?? true) && !preShiftHealthOk) {
       blockers.push({
         id: "health",
         icon: "shield",
@@ -1539,7 +1544,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     return Object.freeze(blockers);
   }, [
     isShowcase,
-    livePreShiftCadence.healthAttestation,
+    livePreShiftCadence?.healthAttestation,
     onboardingReadbackRpc.data?.requirements,
     preShiftHealthOk,
     preShiftShiftId,
@@ -4047,16 +4052,16 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <ScreenShell
         // The POD wizard renders its own per-step app-bar — suppress the
         // shell's bar on that tab so two headers do not stack.
-        hideAppBar={activeTabId === "mobile-pod" && !routeReadDenied}
+        hideAppBar={activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined}
         title={
           routeReadDenied ? routeReadAccess.title : activeTabId === "mobile-stop"
             ? // Design ScrStopDetail (flow-route.jsx:318) titles the app
               // bar `Stop <seq> of <total>` (e.g. "Stop 3 of 12"). The
               // sequence + route total are resolver-driven (liveStop.seq +
               // routeTotalStops), never hardcoded.
-              `Stop ${liveStop.seq ?? 1} of ${routeTotalStops}`
+              stopDetailRpc.data === undefined ? "" : `Stop ${liveStop.seq ?? 1} of ${routeTotalStops}`
             : activeTabId === "mobile-pod"
-              ? `POD · ${liveStop.trackingCode}`
+              ? stopDetailRpc.data === undefined ? "" : `POD · ${liveStop.trackingCode}`
               : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan"
                 ? "Loader · Scan"
                 : activeTabId === "mobile-route"
@@ -4147,7 +4152,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               : undefined
         }
         sub={
-          routeReadDenied ? undefined : activeTabId === "mobile-stop"
+          routeReadDenied ? undefined : activeTabId === "mobile-stop" && stopDetailRpc.data !== undefined
             ? // Design ScrStopDetail subtitle (flow-route.jsx:318):
               // `SLA <window> · <eta>` where the eta segment reads
               // "arrives in <n>m" while en route, "arriving now" once the
@@ -5398,12 +5403,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-pre-shift" ? (
           <MobileV2ListStateView
             theme={ctx.theme}
-            isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
+            isLoading={livePreShiftCadence === null && !onboardingReadbackRpc.isError}
             isError={onboardingReadbackRpc.isError}
             errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load pre-shift status")}
             onRetry={() => { void onboardingReadbackRpc.refetch(); }}
           >
-            <MobileV2PreShiftGateScreen
+            {livePreShiftCadence === null ? null : <MobileV2PreShiftGateScreen
               theme={ctx.theme}
               shiftId={preShiftShiftId ?? "not-started"}
               stopCount={routeTotalStops}
@@ -5420,7 +5425,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               submitting={passPreShiftGateMutation.isPending || preShiftReadbackPending}
               readbackError={preShiftReadbackError}
               latestReadback={preShiftVerifiedReadback ?? onboardingReadbackRpc.data?.latestPreShift ?? null}
-            />
+            />}
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-cleaning" ? (
           <MobileV2ListStateView
@@ -6283,6 +6288,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             }}
           />
         ) : activeTabId === "mobile-pod" ? (
+          <MobileV2StopDetailStateView
+            theme={ctx.theme}
+            rpc={stopDetailRpc}
+            strings={strings.liveReads}
+            errorMessage={formatMobileV2UserError(stopDetailRpc.error, strings.liveReads.stopLoadFailed)}
+            onOpenRoute={() => setActiveTabId("mobile-route")}
+          >
           <MobileV2PodScreen
             theme={ctx.theme}
             locale={ctx.locale}
@@ -6368,13 +6380,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               );
             }}
           />
+          </MobileV2StopDetailStateView>
         ) : activeTabId === "mobile-stop" ? (
-          <MobileV2ListStateView
+          <MobileV2StopDetailStateView
             theme={ctx.theme}
-            isLoading={isMobileV2ListLoading(stopDetailRpc)}
-            isError={stopDetailRpc.isError}
-            errorMessage={formatMobileV2UserError(stopDetailRpc.error, "Unable to load stop details")}
-            onRetry={() => { void stopDetailRpc.refetch(); }}
+            rpc={stopDetailRpc}
+            strings={strings.liveReads}
+            errorMessage={formatMobileV2UserError(stopDetailRpc.error, strings.liveReads.stopLoadFailed)}
+            onOpenRoute={() => setActiveTabId("mobile-route")}
           >
           <MobileV2StopScreen
             theme={ctx.theme}
@@ -6491,7 +6504,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setActiveTabId("mobile-pod");
             }}
           />
-          </MobileV2ListStateView>
+          </MobileV2StopDetailStateView>
         ) : activeTabId === "mobile-route" ? (
           // B1 fix: the Route tab previously matched no branch and fell
           // through to the showcase debug panel. The real Route screen

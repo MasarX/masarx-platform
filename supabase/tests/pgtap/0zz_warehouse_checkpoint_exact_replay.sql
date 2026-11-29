@@ -1,7 +1,7 @@
 SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(13);
+SELECT plan(15);
 
 CREATE FUNCTION pg_temp.check_warehouse_checkpoint_exact_replay()
 RETURNS SETOF TEXT
@@ -139,35 +139,66 @@ BEGIN
       AND NOT command#>'{execution,input_schema,fields}' @> '[{"key":"device_id"}]'
   ), 2::bigint, 'both commands keep the ops session field and use the managed scanner');
 
-  SELECT s.cached_value, active.value AS current_value, active.change_reason AS current_reason,
-         active.approved_at, active.effective_until AS current_end, active.schema_version,
+  SELECT s.cached_value, active.value, active.schema_version, active.approved_at, active.effective_until
+    INTO STRICT v_registry
+    FROM public.settings s
+    JOIN public.settings_versions active ON active.id = s.settings_version_id
+     AND active.category = s.category AND active.scope_type = s.scope_type AND active.scope_hash = s.scope_hash
+   WHERE s.category = 'ui_command_registry' AND s.scope_type = 'global' AND s.scope_id IS NULL;
+
+  RETURN NEXT ok(v_registry.cached_value = v_registry.value
+    AND v_registry.approved_at IS NOT NULL AND v_registry.effective_until IS NULL,
+    'the registry cache equals the approved open active version');
+
+  PERFORM public.upsert_settings_value_v1('ui_command_registry', 'global', NULL,
+    v_registry.value, v_registry.schema_version, 'pgTAP later command registry version');
+
+  SELECT s.cached_value, active.value AS active_value, active.version AS active_version,
+         active.change_reason AS active_reason, active.approved_at AS active_approved_at,
+         active.effective_until AS active_end, warehouse.version AS warehouse_version,
+         warehouse.value AS warehouse_value, warehouse.approved_at AS warehouse_approved_at,
+         warehouse.schema_version,
          prior.value AS prior_value, prior.change_reason AS prior_reason, prior.effective_from AS prior_start,
          prior.effective_until AS prior_end, prior.schema_version AS prior_schema_version
-    INTO v_registry
+    INTO STRICT v_registry
     FROM public.settings s
-    JOIN public.settings_versions active ON active.id = s.settings_version_id AND active.scope_hash = s.scope_hash
+    JOIN public.settings_versions active ON active.id = s.settings_version_id
+     AND active.category = s.category AND active.scope_type = s.scope_type AND active.scope_hash = s.scope_hash
+    LEFT JOIN public.settings_versions warehouse ON warehouse.category = s.category
+     AND warehouse.scope_type = s.scope_type AND warehouse.scope_hash = s.scope_hash
+     AND warehouse.change_reason = 'Use the managed scanner for warehouse checkpoint commands.'
     LEFT JOIN LATERAL (
       SELECT sv.value, sv.change_reason, sv.effective_from, sv.effective_until, sv.schema_version
         FROM public.settings_versions sv
-       WHERE sv.category = s.category AND sv.scope_type = s.scope_type AND sv.scope_hash = s.scope_hash
-         AND sv.version < active.version AND sv.approved_at IS NOT NULL
+       WHERE sv.category = warehouse.category AND sv.scope_type = warehouse.scope_type
+         AND sv.scope_hash = warehouse.scope_hash
+         AND sv.version < warehouse.version AND sv.approved_at IS NOT NULL
        ORDER BY sv.version DESC
        LIMIT 1
     ) prior ON TRUE
-   WHERE s.category = 'ui_command_registry' AND s.scope_type = 'global';
+   WHERE s.category = 'ui_command_registry' AND s.scope_type = 'global' AND s.scope_id IS NULL;
 
+  RETURN NEXT ok(v_registry.active_version > v_registry.warehouse_version
+    AND v_registry.active_reason = 'pgTAP later command registry version'
+    AND v_registry.active_approved_at IS NOT NULL AND v_registry.active_end IS NULL
+    AND v_registry.cached_value = v_registry.active_value,
+    'a later approved registry version becomes active and matches the cache');
   RETURN NEXT ok(v_registry.prior_end > v_registry.prior_start
     AND v_registry.prior_reason = 'Add provider credential retirement action'
     AND v_registry.prior_schema_version = v_registry.schema_version,
     'the closed registry predecessor retains its original reason and schema version');
-  RETURN NEXT ok(v_registry.current_end IS NULL AND v_registry.approved_at IS NOT NULL
-    AND v_registry.current_reason = 'Use the managed scanner for warehouse checkpoint commands.',
-    'the settings pointer references the approved open managed-scanner version');
-  RETURN NEXT ok(v_registry.cached_value = v_registry.current_value,
-    'the registry cache equals the current version');
-  RETURN NEXT ok(jsonb_path_query_array(v_registry.current_value, v_other_commands)
+  RETURN NEXT ok(v_registry.warehouse_approved_at IS NOT NULL,
+    'the managed-scanner registry version is approved');
+  RETURN NEXT ok(jsonb_path_query_array(v_registry.warehouse_value, v_other_commands)
     = jsonb_path_query_array(v_registry.prior_value, v_other_commands),
     'all other commands retain their content and order');
+  RETURN NEXT is((
+    SELECT jsonb_path_query_array(jsonb_set(v_registry.warehouse_value,
+      ARRAY['commands', (ordinality - 1)::text, 'label'], '"Changed retirement label"'), v_other_commands)
+      = jsonb_path_query_array(v_registry.prior_value, v_other_commands)
+    FROM jsonb_array_elements(v_registry.warehouse_value->'commands') WITH ORDINALITY AS commands(command, ordinality)
+    WHERE command->>'key' = 'provider_auth_configs.retire'
+  ), false, 'the other-commands comparison detects a changed retirement command');
 END;
 $test$;
 
