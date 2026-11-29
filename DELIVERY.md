@@ -129,7 +129,7 @@ Use the synthetic tenant's read-only `dispatcher` account for Console `/operatio
 
 ### FieldOps Android CI build
 
-Run [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) from `main` after the exact commit passes `ci-gate`. Supply the public anon or publishable key for the disposable fixture. The app connects to device loopback on the [local Supabase API port](supabase/config.toml). Forward that port to the fixture with `adb reverse` when running the tests.
+Run [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) from `main` after the exact commit passes `ci-gate`. The build starts a disposable local Supabase stack, reads its public anon or publishable key and stops the stack before building the APKs. The app connects to device loopback on the [local Supabase API port](supabase/config.toml). Forward that port to the fixture with `adb reverse` when running the tests.
 
 The successful attempt's `fieldops-android-ci-<attempt>` artifact contains the embedded-bundle APK, its same-signed Detox instrumentation APK and a JSON receipt with the source commit, tree, signing certificate and APK hashes. Use the Detox version in the receipt. The [workflow](.github/workflows/fieldops-android-ci.yml) sets retention. This build verifies packaging and signatures. [#679](https://github.com/MasarX/masarx-platform/issues/679) covers installation and the emulator journey, and [#989](https://github.com/MasarX/masarx-platform/issues/989) requires an attestation run on a supported physical device.
 
