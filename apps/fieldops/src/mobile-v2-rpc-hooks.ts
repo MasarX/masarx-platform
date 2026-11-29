@@ -419,6 +419,27 @@ export interface MobileV2RpcContext {
    * any RPC call anyway).
    */
   readonly outbox?: MobileV2OutboxHandle;
+  /**
+   * Adds the device attestation envelope that the tenant's
+   * mobile_attestation_policy requires for this RPC (#989). Returns the
+   * params unchanged when the policy does not cover it. The native shell
+   * wires it; preview and gallery omit it.
+   */
+  readonly attestRpc?: MobileV2AttestRpc;
+}
+
+export type MobileV2AttestRpc = (
+  rpc: string,
+  params: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
+/** Attests params for V2 calls that use the raw client instead of callRpc. */
+export async function withMobileV2Attestation(
+  ctx: Pick<MobileV2RpcContext, "attestRpc">,
+  rpc: string,
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return ctx.attestRpc === undefined ? params : ctx.attestRpc(rpc, params);
 }
 
 const MobileV2RpcContextValue = React.createContext<MobileV2RpcContext | null>(null);
@@ -503,6 +524,7 @@ interface RpcCallInput<TParams extends Record<string, unknown>> {
   readonly name: string;
   readonly params: TParams;
   readonly schema?: "public" | "api";
+  readonly attestRpc?: MobileV2AttestRpc;
 }
 
 export type MobileV2SupabaseSchemaClient = Pick<
@@ -555,7 +577,23 @@ async function callRpc<TParams extends Record<string, unknown>>(
   // supabase-js exposes the schema-scoped client via .schema(...) which
   // returns a typed builder; .rpc() is the universal entry point either way.
   const client = getMobileV2SupabaseSchemaClient(input.supabase, schema);
-  const { data, error } = await client.rpc(input.name, input.params);
+  let params: Record<string, unknown> = input.params;
+  try {
+    params = await withMobileV2Attestation(input, input.name, input.params);
+  } catch (attestError) {
+    const code = (attestError as { code?: unknown } | null)?.code;
+    const message =
+      (attestError as { message?: unknown } | null)?.message;
+    const text = typeof message === "string" && message !== "" ? message : "unknown";
+    emitMobileV2TraceEvent("rpc.error", {
+      rpc: input.name,
+      correlationId: trace.correlationId,
+      durationMs: 0,
+      message: code === "42501" ? code : text,
+    });
+    throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
+  }
+  const { data, error } = await client.rpc(input.name, params);
   const durationMs =
     (typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -718,6 +756,7 @@ export async function callRpcOrEnqueue(
       schema: "api",
       name: rpcName,
       params,
+      attestRpc: ctx.attestRpc,
     });
   } catch (error) {
     const outbox = ctx.outbox;
@@ -806,8 +845,10 @@ export async function drainMobileV2Outbox(params: {
   readonly outbox: MobileV2OutboxDrainBundle;
   readonly limit?: number;
   readonly force?: boolean;
+  /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
+  readonly attestRpc?: MobileV2AttestRpc;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force } = params;
+  const { supabase, outbox, limit, force, attestRpc } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
@@ -817,7 +858,7 @@ export async function drainMobileV2Outbox(params: {
   try {
     const result = await outbox.sync(
       async (rpc, args) => {
-        return await callRpc({ supabase, schema: "api", name: rpc, params: args });
+        return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
       },
       { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
     );
@@ -868,7 +909,7 @@ export function useMobileV2OutboxDrainer(params: {
     const run = async () => {
       if (cancelled) return;
       try {
-        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox });
+        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox, attestRpc: ctx.attestRpc });
         await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
       } catch {
         /* drain errors are emitted via trace; no re-throw */
@@ -897,7 +938,7 @@ export function useMobileV2OutboxDrainer(params: {
         }).removeEventListener("online", onlineHandler);
       }
     };
-  }, [outbox, ctx.supabase, queryClient, tickMs]);
+  }, [outbox, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
 }
 
 /**

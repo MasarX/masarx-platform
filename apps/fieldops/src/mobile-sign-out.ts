@@ -2,6 +2,7 @@ import { Platform } from "react-native";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
+import { MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY } from "./mobile-attestation-envelope";
 import { stopBackgroundLocationTracking } from "./mobile-background-location";
 import { setMobileCrashReportingUser } from "./mobile-crash-reporting";
 import { logDebugFailure } from "./mobile-debug";
@@ -10,7 +11,7 @@ import { clearMobileTelemetryEvents } from "./mobile-telemetry";
 export const STORAGE_KEYS = {
   deviceInstallId: "fieldops_device_install_id_v1",
   deviceId: "fieldops_device_id_v1",
-  attestationKeyId: "fieldops_attestation_key_id_v1",
+  attestationKeyId: MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY,
 } as const;
 
 export async function clearStoredDeviceState(storage: MobileStorageAdapter) {
