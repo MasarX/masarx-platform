@@ -1247,5 +1247,18 @@ export const AR_STRINGS: FieldOpsStrings = {
     needsStop: "تفاصيل المسار ناقصة لهذه المحطة. أعد فتح المحطة وحاول مجددًا.",
     needsDevice: "هذا الجهاز غير مسجّل للمسح. تواصل مع فريق الإرسال لتسجيله.",
     done: "تم",
+    modeManual: "إدخال الرمز",
+    manualHint: "اكتب رمز الطرد المطبوع على الملصق، ثم اختر سبب تعذّر مسحه.",
+    manualCodeLabel: "رمز الطرد",
+    manualReasonLabel: "سبب إدخال الرمز يدويًا",
+    manualSubmit: "تسجيل المسح",
+    manualRefused: "لم يُسجَّل المسح. تحقّق من رمز الطرد والسبب، ثم حاول مجددًا.",
+    reasonsLoading: "جارٍ تحميل الأسباب...",
+    reasonsUnavailable: "تعذّر تحميل الأسباب. حاول مجددًا، أو امسح الملصق بالكاميرا أو الماسح.",
+    reasonsRetry: "حاول مجددًا",
+    reasons: {
+      scanner_unavailable: "الماسح غير متاح",
+      barcode_unreadable: "الباركود غير مقروء",
+    },
   },
 };

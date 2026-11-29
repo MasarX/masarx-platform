@@ -1,6 +1,9 @@
 import type { MobilePlatform } from "./mobile-shell-policy";
 
 export type MobileScanInputMode = "camera" | "scanner";
+// #602: what a recorded scan says it came from. Manual entry is gated by the
+// scan policy's `manual_entry` block, never by `scan_input_modes`.
+export type MobileScanEntryMode = MobileScanInputMode | "manual_entry";
 
 export function normalizeScanBarcode(value: string): string {
   // Scanner prefixes and suffixes are transport framing. Keep separators inside the barcode.

@@ -405,6 +405,7 @@ import {
   useFieldopsReleaseHubPickupMutation,
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
+  useFieldopsLookupValues,
   useFieldopsRecordStopParcelScanMutation,
   isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
@@ -493,12 +494,15 @@ import {
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
-import type { MobileScanInputMode } from "./mobile-shell-scan-input";
+import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import {
   buildMobileV2StopParcelScanArgs,
+  MOBILE_V2_STOP_SCAN_REASON_CATEGORY,
   mobileV2StopScanTapTarget,
   parseMobileV2ScanPolicy,
+  readMobileV2StopScanReasonCodes,
   resolveMobileV2StopScanModes,
+  resolveMobileV2StopScanReasons,
   submitMobileV2StopParcelScan,
 } from "./mobile-v2-stop-parcel-scan";
 import {
@@ -1678,6 +1682,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       : resolveMobileV2StopScanModes(scanPolicyQuery.data, stopScanPlatform),
     [scanPolicyQuery.data, stopScanPlatform],
   );
+  // #602: manual-entry reasons come from the lookup the stop scan command
+  // declares, limited to the policy's codes, with catalog text by code.
+  const stopScanReasonRows = useFieldopsLookupValues(MOBILE_V2_STOP_SCAN_REASON_CATEGORY, {
+    enabled: stopScanModes.includes("manual_entry"),
+  });
+  const stopScanReasons = React.useMemo(
+    () => resolveMobileV2StopScanReasons({
+      rows: stopScanReasonRows.data ?? [],
+      allowedCodes: readMobileV2StopScanReasonCodes(scanPolicyQuery.data),
+      catalog: strings.stopScan.reasons,
+    }),
+    [scanPolicyQuery.data, stopScanReasonRows.data, strings.stopScan.reasons],
+  );
   const recordStopParcelScanMutation = useFieldopsRecordStopParcelScanMutation();
   const [stopScanSheetOpen, setStopScanSheetOpen] = React.useState(false);
   const [stopScanBusy, setStopScanBusy] = React.useState(false);
@@ -1685,7 +1702,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const stopScanInFlight = React.useRef(false);
   const handleStopParcelBarcode = React.useCallback(async (
     barcode: string,
-    mode: MobileScanInputMode,
+    mode: MobileScanEntryMode,
+    reasonCode?: string,
   ): Promise<void> => {
     if (stopScanInFlight.current) return;
     const copy = strings.stopScan;
@@ -1701,6 +1719,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       deviceId: registeredDeviceId,
       opsSessionId: activeRouteDepartureOpsSessionId,
       scanInputMode: mode,
+      scanReasonCode: reasonCode ?? null,
       capturedAt: new Date().toISOString(),
     });
     if (args === null) {
@@ -1724,7 +1743,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             ? { tone: "info", text: copy.notConfirmed }
             : outcome.kind === "queued"
               ? { tone: "info", text: copy.queued }
-              : { tone: "error", text: copy.refused },
+              : { tone: "error", text: mode === "manual_entry" ? copy.manualRefused : copy.refused },
       );
     } finally {
       stopScanInFlight.current = false;
@@ -7153,7 +7172,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         modes={stopScanModes}
         busy={stopScanBusy}
         status={stopScanStatus}
-        onBarcode={(barcode, mode) => { void handleStopParcelBarcode(barcode, mode); }}
+        reasons={stopScanReasons}
+        reasonsState={stopScanReasonRows.isError ? "error" : stopScanReasonRows.data === undefined ? "loading" : "ready"}
+        onRetryReasons={() => { void stopScanReasonRows.refetch(); }}
+        onBarcode={(barcode, mode, reasonCode) => { void handleStopParcelBarcode(barcode, mode, reasonCode); }}
         onClose={() => setStopScanSheetOpen(false)}
       />
 
