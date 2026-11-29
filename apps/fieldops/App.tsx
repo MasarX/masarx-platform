@@ -2184,6 +2184,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
+          localStores={{ outboxStore, cacheStore, appQueryClient: queryClient }}
         />
         </FieldOpsV2Gate>
       );

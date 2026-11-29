@@ -35,6 +35,12 @@ describe("FieldOps V2 gate after sign-in", () => {
     expect(gate).not.toMatch(/<BootstrapAuthed[\s/>]/);
   });
 
+  it("V2 on passes the app's outbox, cache and query client as localStores so sign-out clears them (#997)", () => {
+    const gate = gateSlice();
+    const shell = gate.slice(gate.indexOf("<MobileV2NativeShell"));
+    expect(shell).toMatch(/localStores=\{\{ outboxStore, cacheStore, appQueryClient: queryClient \}\}/);
+  });
+
   it("V2 off keeps the translated not-enabled message", () => {
     const gate = gateSlice();
     const disabled = gate.slice(gate.indexOf("disabled={("), gate.indexOf("<MobileV2NativeShell"));
