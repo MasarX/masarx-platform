@@ -14,6 +14,10 @@ export const AR_STRINGS: FieldOpsStrings = {
     todayLoadFailed: "تعذّر تحميل مسار اليوم.",
     deviceStateUnknown: "حالة الجهاز غير معروفة",
     retry: "حاول مرة أخرى",
+    stopLoadFailed: "تعذّر تحميل تفاصيل المحطة.",
+    stopNotSelected: "لم يتم اختيار محطة",
+    stopNotSelectedHint: "اختر محطة من مسارك لعرض تفاصيلها.",
+    openRoute: "فتح المسار",
   },
   listState: {
     loading: "جارٍ التحميل…",

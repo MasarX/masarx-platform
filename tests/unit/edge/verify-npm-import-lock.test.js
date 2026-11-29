@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { resolveEdgeRuntimeCacheImage } = require('../../../scripts/edge/verify-npm-import-lock.js');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const verifier = 'scripts/edge/verify-npm-import-lock.js';
@@ -11,14 +12,21 @@ const packageName = 'fixture-package';
 const integrity = `sha512-${createHash('sha512').update(packageName).digest('base64')}`;
 const remoteUrl = 'https://fixture.example/dependency.ts';
 
+test.each(['2.109.1', '2.116.0'])('Supabase CLI %s uses an Edge Runtime with the SQLite cache fix', (cliVersion) => {
+  const image = resolveEdgeRuntimeCacheImage(repoRoot, { SUPABASE_CLI_VERSION: cliVersion }, fs);
+  const [, tag] = image.match(/:(v\d+\.\d+\.\d+)@sha256:/);
+  expect(tag.localeCompare('v1.77.1', 'en', { numeric: true })).toBeGreaterThanOrEqual(0);
+});
+
 function runVerifier(requested, denoVersion, denoIntegrity = integrity, files = {}, remote = {}, link) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-npm-lock-'));
   try {
     const cli = path.join(root, verifier);
     fs.mkdirSync(path.dirname(cli), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, verifier), cli);
-    const vendorHelper = 'scripts/edge/prepare-resource-import-exceljs.js';
-    fs.copyFileSync(path.join(repoRoot, vendorHelper), path.join(root, vendorHelper));
+    for (const helper of ['scripts/edge/prepare-resource-import-exceljs.js', 'scripts/edge/runtime-image-contract.cjs']) {
+      fs.copyFileSync(path.join(repoRoot, helper), path.join(root, helper));
+    }
     const specifier = `npm:${packageName}@${requested}`;
     const inputs = {
       'supabase/config.toml': '# Supabase fixture\n',

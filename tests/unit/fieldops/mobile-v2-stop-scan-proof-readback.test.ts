@@ -104,11 +104,11 @@ const fallbackStop: MobileV2StopDetail = Object.freeze({
 function readback(parcelStatus: string, photoStatus: string): MobileV2StopDetail {
   return parseMobileV2StopDetailEnvelope(
     {
+      ...fallbackStop,
       id: STOP_ID,
       parcels: [{ id: "box-1", code: "TEST-BOX-01", status: parcelStatus }],
       proofChecklist: [{ key: "photo", label: "Capture photo at door", status: photoStatus }],
     },
-    fallbackStop,
   );
 }
 

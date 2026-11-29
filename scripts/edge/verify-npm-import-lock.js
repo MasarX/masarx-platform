@@ -9,6 +9,7 @@ const { fileURLToPath, pathToFileURL } = require('url');
 const ts = require('typescript');
 const { parse: parseToml } = require('smol-toml');
 const { DIRECTORY, FILES, readArtifact } = require('./prepare-resource-import-exceljs');
+const { EDGE_RUNTIME_IMAGE_PATTERN, resolveEdgeRuntimeCacheImage } = require('./runtime-image-contract.cjs');
 
 const OFFLINE_EDGE_CACHE_SOURCE_FILES = [
   'label-renderer/index.ts',
@@ -22,7 +23,6 @@ const EDGE_DENO_CONFIGS = new Set(['deno.json', 'deno.jsonc']);
 const EXCELJS_FUNCTION_ENTRY = 'resource-import-studio/index.ts';
 const EXCELJS_VENDOR_FILES = new Set(FILES.map((file) => path.posix.relative('supabase/functions', path.posix.join(DIRECTORY, file))));
 const EDGE_CACHE_RECEIPT_SCHEMA = 'masarx.edge-runtime-cache-materialization.v1';
-const EDGE_RUNTIME_IMAGE_PATTERN = /^public\.ecr\.aws\/supabase\/edge-runtime:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/;
 const DOCKER_PROXY_FIELDS = [
   ['HTTP_PROXY', 'HTTPProxy'],
   ['HTTPS_PROXY', 'HTTPSProxy'],
@@ -553,32 +553,6 @@ function resolveDockerProxyEnv(runtimeEnv, spawnSyncImpl) {
     if (value) dockerEnv[envName] = value;
   }
   return dockerEnv;
-}
-
-function resolveEdgeRuntimeCacheImage(repoRoot, runtimeEnv, fsImpl, options = {}) {
-  const cliVersion = String(runtimeEnv.SUPABASE_CLI_VERSION || '').trim();
-  if (!/^\d+\.\d+\.\d+$/.test(cliVersion)) {
-    throw new Error('Edge runtime cache requires an exact SUPABASE_CLI_VERSION.');
-  }
-  const contractPath = path.resolve(
-    options.cliContractPath || path.join(repoRoot, 'config', 'ci', 'deploy-cli-contract.json'),
-  );
-  let contract;
-  try {
-    contract = JSON.parse(fsImpl.readFileSync(contractPath, 'utf8'));
-  } catch (error) {
-    throw new Error(`Edge runtime cache CLI contract is unreadable: ${error.message}`);
-  }
-  const supabase = Array.isArray(contract?.tools)
-    ? contract.tools.find((tool) => tool?.tool_id === 'supabase')
-    : null;
-  const image = String(
-    supabase?.local_runtime_images_by_version?.[cliVersion]?.edge_runtime || '',
-  ).trim();
-  if (!EDGE_RUNTIME_IMAGE_PATTERN.test(image)) {
-    throw new Error(`Edge runtime cache has no exact image contract for Supabase CLI ${cliVersion}.`);
-  }
-  return image;
 }
 
 function materializeEdgeRuntimeCache(options = {}) {

@@ -13,6 +13,10 @@ export const EN_STRINGS = {
     todayLoadFailed: "Unable to load today's route.",
     deviceStateUnknown: "Device status unknown",
     retry: "Try again",
+    stopLoadFailed: "Unable to load stop details.",
+    stopNotSelected: "No stop selected",
+    stopNotSelectedHint: "Choose a stop from your route to see its details.",
+    openRoute: "Open route",
   },
   listState: {
     loading: "Loading…",

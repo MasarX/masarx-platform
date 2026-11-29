@@ -1,0 +1,33 @@
+name: Deploy staging
+
+'on':
+  push:
+    tags: ['v*-rc.*']
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full release candidate commit SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  deploy:
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    concurrency:
+      group: deploy-stg
+      cancel-in-progress: false
+      queue: max
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: stg
+      mode: deploy
+      expected_sha: ${{ inputs.expected_sha }}
