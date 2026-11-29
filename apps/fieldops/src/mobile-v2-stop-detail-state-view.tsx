@@ -12,6 +12,8 @@ import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export interface MobileV2StopDetailStateViewProps {
   readonly theme: MobileV2Theme;
+  /** Active V2 locale; selects the catalog for the default loading and error text. */
+  readonly locale?: string;
   readonly rpc: {
     readonly isLoading: boolean;
     readonly isError: boolean;
@@ -32,6 +34,7 @@ export function MobileV2StopDetailStateView(props: MobileV2StopDetailStateViewPr
   return (
     <MobileV2ListStateView
       theme={props.theme}
+      locale={props.locale}
       isLoading={isMobileV2ListLoading(rpc)}
       isError={rpc.isError || noStop}
       errorTitle={noStop ? strings.stopNotSelected : undefined}

@@ -10,6 +10,7 @@ import {
   MobileV2ListStateView,
   type MobileV2ListStateViewProps,
 } from "../../../apps/fieldops/src/mobile-v2-list-state-view";
+import { MobileV2StopDetailStateView } from "../../../apps/fieldops/src/mobile-v2-stop-detail-state-view";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
@@ -87,5 +88,41 @@ describe("MobileV2ListStateView default text", () => {
     expect(html).toContain("Caller message");
     expect(html).toContain('aria-label="Caller retry"');
     expect(html).not.toContain(getFieldOpsStrings("ar").listState.errorTitle);
+  });
+});
+
+// The stop and proof tabs reach the view through this wrapper, so it must forward the locale.
+describe("MobileV2StopDetailStateView default text", () => {
+  function wrapperText(locale: string, catalog: "ar" | "en", rpc: { isLoading: boolean; isError: boolean }): string[] {
+    const strings = getFieldOpsStrings(catalog);
+    const wrapper = MobileV2StopDetailStateView({
+      theme: MOBILE_V2_THEMES.hivis,
+      locale,
+      rpc: { ...rpc, data: undefined, refetch: async () => undefined },
+      strings: strings.liveReads,
+      errorMessage: strings.liveReads.stopLoadFailed,
+      onOpenRoute: () => undefined,
+      children: null,
+    });
+    const inner = wrapper.type as (props: unknown) => React.ReactNode;
+    return shallowStrings(inner(wrapper.props));
+  }
+
+  test.each([
+    ["ar-SA", "ar"],
+    ["en-SA", "en"],
+  ] as const)("loading with locale %s uses the %s catalog", (locale, catalog) => {
+    const strings = getFieldOpsStrings(catalog);
+    expect(wrapperText(locale, catalog, { isLoading: true, isError: false }))
+      .toEqual(expect.arrayContaining([strings.listState.loading, strings.listState.loadingDetail]));
+  });
+
+  test.each([
+    ["ar-SA", "ar"],
+    ["en-SA", "en"],
+  ] as const)("a read error with locale %s uses the %s catalog title", (locale, catalog) => {
+    const strings = getFieldOpsStrings(catalog);
+    expect(wrapperText(locale, catalog, { isLoading: false, isError: true }))
+      .toEqual(expect.arrayContaining([strings.listState.errorTitle, strings.liveReads.stopLoadFailed, strings.liveReads.retry]));
   });
 });

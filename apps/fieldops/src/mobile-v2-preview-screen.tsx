@@ -6316,6 +6316,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-pod" ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             rpc={stopDetailRpc}
             strings={strings.liveReads}
             errorMessage={formatMobileV2UserError(stopDetailRpc.error, strings.liveReads.stopLoadFailed)}
@@ -6410,6 +6411,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-stop" ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
+            locale={ctx.locale}
             rpc={stopDetailRpc}
             strings={strings.liveReads}
             errorMessage={formatMobileV2UserError(stopDetailRpc.error, strings.liveReads.stopLoadFailed)}
