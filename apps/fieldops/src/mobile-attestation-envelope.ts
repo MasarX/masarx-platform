@@ -41,7 +41,7 @@ export type MobileAttestationEnvelopeInput = {
 };
 
 export type MobileAttestationEnvelopeContext = {
-  client: Pick<SupabaseClient<any, any, any, any, any>, "rpc">;
+  client: Pick<SupabaseClient<any, any, any, any, any>, "rpc" | "functions">;
   policy: MobileAttestationPolicy;
   online: boolean;
   platform: string;
@@ -108,10 +108,14 @@ export function createMobileAttestationEnvelopeBuilder(storage: KeyStorage): Mob
     }
 
     try {
+      const verifyAndroid = ctx.platform === "android" && policy.mode === "enforce" &&
+        policy.androidVerificationConfigured;
       const challengeInput = {
         rpc_name: rpcName,
         device_id: input.deviceId ?? null,
-        resource_id: input.resourceId ?? ctx.fallbackResourceId ?? null,
+        resource_id: verifyAndroid && rpcName === "register_user_device_v1"
+          ? null
+          : input.resourceId ?? ctx.fallbackResourceId ?? null,
         metadata: {
           app: "fieldops",
           platform: ctx.platform,
@@ -143,13 +147,26 @@ export function createMobileAttestationEnvelopeBuilder(storage: KeyStorage): Mob
           await prepareAndroidIntegrityTokenProviderAsync(cloudProjectNumber);
           androidPreparedFor = cloudProjectNumber;
         }
-        const integrityToken = await requestAndroidIntegrityCheckAsync(challenge);
+        let requestHash = challenge;
+        if (verifyAndroid) {
+          const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
+          requestHash = await digestStringAsync(CryptoDigestAlgorithm.SHA256, challenge);
+        }
+        const integrityToken = await requestAndroidIntegrityCheckAsync(requestHash);
+        if (verifyAndroid) {
+          const result = await ctx.client.functions.invoke<{ verified: boolean }>("fieldops-android-integrity-submit", {
+            body: { challenge_id: challengeId, challenge, integrity_token: integrityToken },
+          });
+          if (result.error || result.data?.verified !== true) {
+            throw new Error("Android device attestation failed. Retry while online.");
+          }
+        }
         return {
           provider: "android_play_integrity",
           challenge_id: challengeId,
           challenge,
           generated_at: generatedAt,
-          integrity_token: integrityToken,
+          ...(!verifyAndroid ? { integrity_token: integrityToken } : {}),
         };
       }
 

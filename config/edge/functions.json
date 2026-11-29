@@ -103,6 +103,16 @@
       "enabled": true
     },
     {
+      "name": "fieldops-android-integrity-submit",
+      "auth_mode": "public_no_jwt",
+      "enabled": true
+    },
+    {
+      "name": "fieldops-android-integrity-verify",
+      "auth_mode": "public_no_jwt",
+      "enabled": true
+    },
+    {
       "name": "contactless-pod-intake",
       "auth_mode": "public_no_jwt",
       "enabled": true
