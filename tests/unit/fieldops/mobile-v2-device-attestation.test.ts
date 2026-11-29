@@ -321,32 +321,12 @@ describe("V2 RPC execution point (callRpc via callRpcOrEnqueue and the outbox dr
 // withMobileV2Attestation(ctx, rpc, { <key>: builder(...) }) through the raw
 // client, so these use the same builders and the same helper.
 const OPENED_AT = "2026-01-01T00:00:00.000Z";
+const REGISTRATION = { deviceIdentifierSha256: "a1b2", platform: "android", deviceLabel: null, appVersion: "1.0.0", osVersion: "14", expoSdk: null, expoRuntime: null };
+const LOADER_CONTEXT = { bay: "B-01", waveLabel: null, routeLabel: null, cutOff: null };
 const DIRECT_CALLS: Array<[string, string, string, Record<string, unknown>]> = [
-  [
-    "device registration",
-    "register_user_device_v1",
-    "p_device",
-    buildMobileV2NativeDeviceRegistrationPayload({
-      deviceIdentifierSha256: "a1b2",
-      platform: "android",
-      deviceLabel: null,
-      appVersion: "1.0.0",
-      osVersion: "14",
-      expoSdk: null,
-      expoRuntime: null,
-    }),
-  ],
+  ["device registration", "register_user_device_v1", "p_device", buildMobileV2NativeDeviceRegistrationPayload(REGISTRATION)],
   ["driver shift open", "open_ops_session_v1", "p_input", buildMobileV2StartDriverShiftInput({ deviceId: "dev-0001", openedAt: OPENED_AT })],
-  [
-    "loader session open",
-    "open_ops_session_v1",
-    "p_input",
-    buildMobileV2StartLoaderSessionInput({
-      deviceId: "dev-0001",
-      openedAt: OPENED_AT,
-      context: { bay: "B-01", waveLabel: null, routeLabel: null, cutOff: null },
-    }),
-  ],
+  ["loader session open", "open_ops_session_v1", "p_input", buildMobileV2StartLoaderSessionInput({ deviceId: "dev-0001", openedAt: OPENED_AT, context: LOADER_CONTEXT })],
 ];
 
 describe("V2 direct calls (device registration, driver shift open, loader session open)", () => {
@@ -357,22 +337,14 @@ describe("V2 direct calls (device registration, driver shift open, loader sessio
     const challenges = challengeCalls(client);
     expect(challenges).toHaveLength(1);
     expect(challenges[0].params.p_input).toMatchObject({ rpc_name: rpc });
-    expect((out[key] as Record<string, any>).metadata).toEqual({
-      ...(payload.metadata as Record<string, unknown>),
-      attestation: expect.objectContaining({
-        provider: "android_play_integrity",
-        challenge_id: "ch-1",
-        integrity_token: "play-token-nonce-1",
-      }),
-    });
+    const attestation = expect.objectContaining({ provider: "android_play_integrity", challenge_id: "ch-1", integrity_token: "play-token-nonce-1" });
+    expect((out[key] as Record<string, any>).metadata).toEqual({ ...(payload.metadata as Record<string, unknown>), attestation });
   });
 
   test.each(DIRECT_CALLS)("%s: refused under enforce on a non-native build, before any challenge", async (_label, rpc, key, payload) => {
     const client = makeClient();
     const { attest } = makeAttest(client, { isDevice: false });
-    await expect(withMobileV2Attestation({ attestRpc: attest }, rpc, { [key]: payload })).rejects.toThrow(
-      "Attestation requires a native device build.",
-    );
+    await expect(withMobileV2Attestation({ attestRpc: attest }, rpc, { [key]: payload })).rejects.toThrow("Attestation requires a native device build.");
     expect(client.calls).toHaveLength(0);
   });
 });
@@ -399,18 +371,13 @@ describe("V2 timer outbox drainer (useMobileV2OutboxDrainer)", () => {
         ReactRuntime.createElement(
           QueryClientProvider,
           { client: queryClient },
-          ReactRuntime.createElement(MobileV2RpcProvider, {
-            value: { supabase: client, activeRole: "driver", policyContext: {}, attestRpc },
-            children,
-          }),
+          ReactRuntime.createElement(MobileV2RpcProvider, { value: { supabase: client, activeRole: "driver", policyContext: {}, attestRpc }, children }),
         );
       const { unmount } = renderHook(() => useMobileV2OutboxDrainer({ outbox, tickMs: 60_000 }), { wrapper });
       try {
         // The mount drain takes the entry out, then sends it or puts it back.
         await waitFor(() => expect(attestRpc).toHaveBeenCalledWith("record_scan_event_v1", PAYLOADS.record_scan_event_v1));
-        await waitFor(() =>
-          expect(client.calls.some((c) => c.name === "record_scan_event_v1") || outbox.entries.length === 1).toBe(true),
-        );
+        await waitFor(() => expect(client.calls.some((c) => c.name === "record_scan_event_v1") || outbox.entries.length === 1).toBe(true));
       } finally {
         unmount();
         queryClient.clear();
