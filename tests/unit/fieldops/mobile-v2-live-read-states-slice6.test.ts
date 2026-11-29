@@ -237,6 +237,7 @@ describe("FieldOps slice 6 renders (#600)", () => {
     const refetch = jest.fn(async () => undefined);
     const wrapper = MobileV2StopDetailStateView({
       theme: THEME,
+      locale: "en",
       rpc: { ...rpc, refetch },
       strings: LIVE,
       errorMessage: LIVE.stopLoadFailed,
@@ -294,6 +295,7 @@ describe("FieldOps slice 6 renders (#600)", () => {
     for (const theme of Object.values(MOBILE_V2_THEMES)) {
       const wrapper = MobileV2StopDetailStateView({
         theme,
+        locale: "en",
         rpc: { isLoading: false, isError: true, data: MOBILE_V2_PREVIEW_STOP, refetch: jest.fn(async () => undefined) },
         strings: LIVE,
         errorMessage,
