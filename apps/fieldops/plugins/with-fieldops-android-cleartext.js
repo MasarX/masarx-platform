@@ -32,10 +32,12 @@ const REACT_EMBED_DEBUG_BUNDLE_BLOCK = `
         debuggableVariants = []
     }
 `.trimEnd();
+const EMBEDDED_DEV_SUPPORT = "BuildConfig.DEBUG && !BuildConfig.FIELDOPS_EMBED_DEBUG_BUNDLE";
 const MAIN_APPLICATION_DEV_SUPPORT_LINE =
   "          override fun getUseDeveloperSupport(): Boolean = BuildConfig.DEBUG";
 const MAIN_APPLICATION_EMBEDDED_DEV_SUPPORT_LINE =
-  "          override fun getUseDeveloperSupport(): Boolean = BuildConfig.DEBUG && !BuildConfig.FIELDOPS_EMBED_DEBUG_BUNDLE";
+  `          override fun getUseDeveloperSupport(): Boolean = ${EMBEDDED_DEV_SUPPORT}`;
+const EXPO_REACT_HOST_FACTORY = "ExpoReactHostFactory.getDefaultReactHost(";
 
 const GRADLE_CLEAR_TEXT_BLOCK = `
 ${GRADLE_BLOCK_BEGIN}
@@ -208,16 +210,19 @@ function applyFieldopsNativeBuildGradle(contents) {
 }
 
 function applyFieldopsMainApplicationDevSupport(contents) {
-  if (contents.includes(MAIN_APPLICATION_EMBEDDED_DEV_SUPPORT_LINE)) {
+  if (contents.includes(EMBEDDED_DEV_SUPPORT)) {
     return contents;
   }
-  if (!contents.includes(MAIN_APPLICATION_DEV_SUPPORT_LINE)) {
-    throw new Error(`[${PLUGIN_NAME}] Could not find getUseDeveloperSupport in MainApplication.`);
+  if (contents.includes(EXPO_REACT_HOST_FACTORY)) {
+    return contents.replace(
+      EXPO_REACT_HOST_FACTORY,
+      `${EXPO_REACT_HOST_FACTORY}\n      useDevSupport = ${EMBEDDED_DEV_SUPPORT},`
+    );
   }
-  return contents.replace(
-    MAIN_APPLICATION_DEV_SUPPORT_LINE,
-    MAIN_APPLICATION_EMBEDDED_DEV_SUPPORT_LINE
-  );
+  if (contents.includes(MAIN_APPLICATION_DEV_SUPPORT_LINE)) {
+    return contents.replace(MAIN_APPLICATION_DEV_SUPPORT_LINE, MAIN_APPLICATION_EMBEDDED_DEV_SUPPORT_LINE);
+  }
+  throw new Error(`[${PLUGIN_NAME}] Could not find the React host developer support configuration in MainApplication.`);
 }
 
 function applyFieldopsReactNativeGradleRoot(contents) {
