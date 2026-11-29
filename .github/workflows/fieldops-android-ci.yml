@@ -2,11 +2,6 @@ name: FieldOps Android CI
 
 'on':
   workflow_dispatch:
-    inputs:
-      fixture_anon_key:
-        description: Public anon or publishable key for the disposable local fixture
-        type: string
-        required: true
 
 permissions: {}
 
@@ -60,6 +55,49 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           sdkmanager "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Read the disposable Supabase fixture key
+        id: fixture
+        run: |
+          fixture=$(mktemp -d "$RUNNER_TEMP/fieldops-fixture.XXXXXX")
+          # The fixture needs the checked-in Auth settings and templates. Database contents do not affect the key.
+          mkdir -p "$fixture/bin" "$fixture/supabase/migrations"
+          cp -r supabase/config.toml supabase/templates "$fixture/supabase/"
+          node - "$fixture" <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { installHostedCli } = require('./scripts/ci-hosted/backend.cjs');
+          const fixture = process.argv[2];
+          const run = (command, args, env) => execFileSync(command, args, { env, stdio: 'inherit' });
+          installHostedCli(run, process.env, fixture, `${fixture}/bin`).catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+          cli="$fixture/bin/supabase"
+          exclude=$(jq -er '.supabase_start_exclude | join(",")' config/ci/cloud-pool-db-local.json)
+          network=fieldops-android-fixture
+          docker network create --driver bridge -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
+          cleanup() {
+            local status=$?
+            "$cli" stop --workdir "$fixture" --no-backup >/dev/null || status=1
+            docker network rm "$network" >/dev/null || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          "$cli" --network-id "$network" start --workdir "$fixture" -x "$exclude" >/dev/null
+          key=$("$cli" status --workdir "$fixture" -o json | jq -r '.ANON_KEY // .PUBLISHABLE_KEY // empty')
+          NEXT_PUBLIC_SUPABASE_ANON_KEY="$key" node <<'NODE'
+          const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '';
+          const parts = key.match(/^[\w-]+\.([\w-]+)\.[\w-]+$/);
+          const isAnon = () => {
+            try { return !!parts && JSON.parse(Buffer.from(parts[1], 'base64url')).role === 'anon'; }
+            catch { return false; }
+          };
+          if (!/^sb_publishable_[\w-]+$/.test(key) && !isAnon()) {
+            console.error('::error::The disposable fixture did not report a public anon or publishable key.');
+            process.exit(1);
+          }
+          NODE
+          printf 'anon_key=%s\n' "$key" >> "$GITHUB_OUTPUT"
       - name: Build FieldOps and its Detox instrumentation APK
         id: build
         working-directory: apps/fieldops
@@ -70,23 +108,11 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
           SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ inputs.fixture_anon_key }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.fixture.outputs.anon_key }}
           FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
           DETOX_VERSION: '20.51.4'
           DETOX_ARCHIVE_SHA512: b557acd2c555fa376be47a775ce3510ed2ea2ef6d31d93917c4008998e7431876b520b67ad21f1f07b20a99a80bb0dee95175fa7890de911f93f5b340286a09e
         run: |
-          node <<'NODE'
-          const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '';
-          const parts = key.match(/^[\w-]+\.([\w-]+)\.[\w-]+$/);
-          const isAnon = () => {
-            try { return !!parts && JSON.parse(Buffer.from(parts[1], 'base64url')).role === 'anon'; }
-            catch { return false; }
-          };
-          if (!/^sb_publishable_[\w-]+$/.test(key) && !isAnon()) {
-            console.error('::error::Supply the public anon or publishable key for the disposable fixture.');
-            process.exit(1);
-          }
-          NODE
           port=$(python3 -c 'import tomllib; print(tomllib.load(open("../../supabase/config.toml", "rb"))["api"]["port"])')
           export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="http://127.0.0.1:$port"
           export EXPO_PUBLIC_SUPABASE_URL="$FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL"
