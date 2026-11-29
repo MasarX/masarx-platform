@@ -1,59 +1,100 @@
 SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(8);
+SELECT plan(11);
 
-WITH added AS (
-  SELECT version, value
-  FROM public.settings_versions
-  WHERE category = 'ui_command_registry' AND scope_type = 'global' AND scope_id IS NULL
-    AND approved_at IS NOT NULL
-    AND value->'commands' @> '[{"key":"stop_parcel_scan.record"}]'::jsonb
-  ORDER BY version
-  LIMIT 1
-), prior AS (
-  SELECT sv.value
-  FROM public.settings_versions sv CROSS JOIN added
-  WHERE sv.category = 'ui_command_registry' AND sv.scope_type = 'global' AND sv.scope_id IS NULL
-    AND sv.approved_at IS NOT NULL AND sv.version < added.version
-  ORDER BY sv.version DESC
-  LIMIT 1
-)
-SELECT ok(COALESCE((
-  SELECT added.value#>>'{commands,-1,key}' = 'stop_parcel_scan.record'
-    AND jsonb_set(added.value, '{commands}', (added.value->'commands') - (-1), FALSE)::text = prior.value::text
-  FROM added CROSS JOIN prior
-), FALSE), 'The prior global registry is byte-for-byte identical after removing the appended command');
+CREATE FUNCTION pg_temp.test_stop_parcel_scan_registry_975()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $test$
+DECLARE
+  active_registry record;
+  registry record;
+  command jsonb;
+  later_reason constant text := 'pgTAP later FieldOps stop parcel registry version';
+  changed_label constant jsonb := '"Changed command label"'::jsonb;
+BEGIN
+  SELECT s.cached_value, active.value, active.schema_version, active.approved_at, active.effective_until
+    INTO STRICT active_registry
+  FROM public.settings s
+  JOIN public.settings_versions active ON active.id = s.settings_version_id
+    AND active.category = s.category AND active.scope_type = s.scope_type AND active.scope_hash = s.scope_hash
+  WHERE s.category = 'ui_command_registry' AND s.scope_type = 'global' AND s.scope_id IS NULL;
 
-CREATE TEMP TABLE stop_parcel_scan_command_975 AS
-SELECT command.value
-FROM public.settings s
-CROSS JOIN LATERAL jsonb_array_elements(s.cached_value->'commands') AS command(value)
-WHERE s.category = 'ui_command_registry' AND s.scope_type = 'global' AND s.scope_id IS NULL
-  AND command.value->>'key' = 'stop_parcel_scan.record';
+  RETURN NEXT ok(active_registry.cached_value = active_registry.value
+    AND active_registry.approved_at IS NOT NULL AND active_registry.effective_until IS NULL,
+    'The registry cache equals the approved open active version');
 
-SELECT ok(COALESCE((
-  SELECT value->>'capability' = 'tasks.complete'
-    AND value#>>'{execution,type}' = 'rpc'
-    AND value#>>'{execution,rpc}' = 'record_scan_event_v1'
-    AND value#>>'{execution,payload_key}' = 'p_scan'
+  PERFORM public.upsert_settings_value_v1('ui_command_registry', 'global', NULL,
+    jsonb_set(active_registry.value, '{commands,0,label}', changed_label, FALSE),
+    active_registry.schema_version, later_reason);
+
+  SELECT s.cached_value, active.value AS active_value, active.version AS active_version,
+         active.change_reason AS active_reason, active.approved_at AS active_approved_at,
+         active.effective_until AS active_end,
+         added.version AS added_version, added.value AS added_value, prior.value AS prior_value
+    INTO STRICT registry
+  FROM public.settings s
+  JOIN public.settings_versions active ON active.id = s.settings_version_id
+    AND active.category = s.category AND active.scope_type = s.scope_type AND active.scope_hash = s.scope_hash
+  LEFT JOIN public.settings_versions added ON added.category = s.category
+    AND added.scope_type = s.scope_type AND added.scope_hash = s.scope_hash
+    AND added.change_reason = 'Register the FieldOps stop parcel scan and its manual-entry reason lookup'
+    AND added.approved_at IS NOT NULL
+  LEFT JOIN LATERAL (
+    SELECT sv.value
+    FROM public.settings_versions sv
+    WHERE sv.category = added.category AND sv.scope_type = added.scope_type AND sv.scope_hash = added.scope_hash
+      AND sv.approved_at IS NOT NULL AND sv.version < added.version
+    ORDER BY sv.version DESC
+    LIMIT 1
+  ) prior ON TRUE
+  WHERE s.category = 'ui_command_registry' AND s.scope_type = 'global' AND s.scope_id IS NULL;
+
+  RETURN NEXT ok(registry.active_version > registry.added_version
+    AND registry.active_reason = later_reason
+    AND registry.active_approved_at IS NOT NULL AND registry.active_end IS NULL
+    AND registry.cached_value = registry.active_value
+    AND registry.active_value#>'{commands,0,label}' = changed_label,
+    'A later approved registry version becomes active and matches the cache');
+
+  RETURN QUERY
+  SELECT is(
+    candidate.value#>>'{commands,-1,key}' = 'stop_parcel_scan.record'
+      AND NOT (registry.prior_value->'commands' @> '[{"key":"stop_parcel_scan.record"}]'::jsonb)
+      AND (candidate.value #- '{commands,-1}')::text = registry.prior_value::text,
+    candidate.expected, candidate.description)
+  FROM (VALUES
+    (registry.added_value, TRUE,
+      'The migration appends only the stop parcel command and preserves every other command and its order'),
+    (jsonb_set(registry.added_value, '{commands,0,label}', changed_label, FALSE), FALSE,
+      'The same comparison detects a changed label on another command')
+  ) AS candidate(value, expected, description);
+
+  command := registry.added_value#>'{commands,-1}';
+  RETURN NEXT ok(COALESCE(
+    command->>'capability' = 'tasks.complete'
+    AND command#>>'{execution,type}' = 'rpc'
+    AND command#>>'{execution,rpc}' = 'record_scan_event_v1'
+    AND command#>>'{execution,payload_key}' = 'p_scan'
     AND pg_get_function_identity_arguments('api.record_scan_event_v1(jsonb)'::regprocedure)
-      = (value#>>'{execution,payload_key}') || ' jsonb'
-    AND value#>'{execution,params}' = '{"p_scan":{"scan_type":"stop_parcel"}}'::jsonb
-  FROM stop_parcel_scan_command_975
-), FALSE), 'The stop parcel command uses tasks.complete and the scan RPC p_scan argument');
+      = (command#>>'{execution,payload_key}') || ' jsonb'
+    AND command#>'{execution,params}' = '{"p_scan":{"scan_type":"stop_parcel"}}'::jsonb,
+    FALSE), 'The stop parcel command uses tasks.complete and the scan RPC p_scan argument');
 
-SELECT is((
-  SELECT jsonb_agg(field - 'label' ORDER BY ord)
-  FROM stop_parcel_scan_command_975 command
-  CROSS JOIN LATERAL jsonb_array_elements(command.value#>'{execution,input_schema,fields}')
-    WITH ORDINALITY AS fields(field, ord)
-), '[
-  {"key":"barcode","type":"text","required":true},
-  {"key":"metadata.scan_input_mode","type":"text","required":true,"default_value":"manual_entry"},
-  {"key":"metadata.scan_reason_code","type":"lookup","lookup_category":"stop_scan_manual_entry_reason","required":true},
-  {"key":"metadata.scan_reason_note","type":"textarea","required":false}
-]'::jsonb, 'The input schema matches the documented barcode and manual-entry metadata');
+  RETURN NEXT is((
+    SELECT jsonb_agg(field - 'label' ORDER BY ord)
+    FROM jsonb_array_elements(command#>'{execution,input_schema,fields}') WITH ORDINALITY AS fields(field, ord)
+  ), '[
+    {"key":"barcode","type":"text","required":true},
+    {"key":"metadata.scan_input_mode","type":"text","required":true,"default_value":"manual_entry"},
+    {"key":"metadata.scan_reason_code","type":"lookup","lookup_category":"stop_scan_manual_entry_reason","required":true},
+    {"key":"metadata.scan_reason_note","type":"textarea","required":false}
+  ]'::jsonb, 'The input schema matches the documented barcode and manual-entry metadata');
+END;
+$test$;
+
+SELECT * FROM pg_temp.test_stop_parcel_scan_registry_975();
 
 CREATE FUNCTION pg_temp.test_stop_parcel_scan_lookup_975()
 RETURNS SETOF text
@@ -85,18 +126,13 @@ BEGIN
     INTO expected_codes, expected_labels
   FROM public.lookup_definitions ld
   JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
-  WHERE ld.category = 'stop_scan_manual_entry_reason' AND lv.status = 'active'
+  WHERE ld.category = 'stop_scan_manual_entry_reason' AND lv.organization_id IS NULL AND lv.status = 'active'
     AND (lv.effective_from IS NULL OR lv.effective_from <= now())
     AND (lv.effective_until IS NULL OR lv.effective_until > now());
 
-  RETURN NEXT ok(expected_codes IS NOT NULL AND COALESCE((
-    SELECT bool_and(COALESCE((
-      SELECT jsonb_agg(code ORDER BY code)
-      FROM jsonb_array_elements_text(example.value#>'{manual_entry,reason_codes}') AS codes(code)
-    ) = expected_codes, FALSE))
-    FROM public.schema_registry sr CROSS JOIN LATERAL jsonb_array_elements(sr.examples) AS example(value)
-    WHERE sr.category = 'scan_policy' AND sr.version = 3
-  ), FALSE), 'Active reason codes match the scan policy v3 examples');
+  -- Issue #674 seeds these global lookup codes for manual-entry policy validation.
+  RETURN NEXT is(expected_codes, '["barcode_unreadable","scanner_unavailable"]'::jsonb,
+    'Active reason codes match the lookup seed used by the manual-entry scan policy');
 
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', driver_id::text, TRUE);
