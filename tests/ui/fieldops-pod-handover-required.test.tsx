@@ -1,6 +1,7 @@
-// #996: the server refuses a full or partial delivery without a handover mode,
-// so the V2 POD wizard blocks that commit while the mode list is empty or
-// failed, offers the reload, and leaves the failed-delivery path unchanged.
+// #996: the server refuses a full or partial delivery of a delivery stop
+// without a handover mode, so the V2 POD wizard blocks that commit while the
+// mode list is empty or failed and offers the reload. Other stop kinds and the
+// failed-delivery path stay unchanged.
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MobileV2PodScreen, type MobileV2PodScreenProps } from "../../apps/fieldops/src/mobile-v2-pod-screen";
@@ -55,7 +56,7 @@ test.each([
   render(pod({ locale, handoverModes: [], onRetryHandoverModes: onRetry, onCommit }));
 
   expect(screen.getByText(strings.handoverUnavailable)).toBeInTheDocument();
-  expect(screen.getByText(strings.handoverGate)).toBeInTheDocument();
+  expect(screen.queryByText(strings.handoverGate)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: strings.handoverRetry }));
   expect(onRetry).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
@@ -120,4 +121,31 @@ test("a failed delivery still submits while the mode list is unavailable", () =>
   expect(onSubmitFail).toHaveBeenCalledTimes(1);
   expect(onSubmitFail.mock.calls[0][0]).toMatchObject({ code: reason.code });
   expect(onCommit).not.toHaveBeenCalled();
+});
+
+test.each(["pickup", "swap", "rto"])("a %s stop commits while the mode list is unavailable", (stopKind) => {
+  const strings = EN_STRINGS.pod;
+  const onCommit = jest.fn();
+  render(pod({ stopKind, handoverModesFailed: true, onRetryHandoverModes: noop, onCommit }));
+
+  expect(screen.queryByText(strings.handoverUnavailable)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: strings.commit }));
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  expect(onCommit.mock.calls[0][0]).toMatchObject({ outcome: "delivered", handoverMode: null });
+});
+
+test("a failed mode list is announced once, by one live region that stays mounted from loading", () => {
+  const strings = EN_STRINGS.pod;
+  const announcers = () => Array.from(document.querySelectorAll('[aria-live], [role="alert"], [role="status"]'));
+  const view = render(pod({ handoverModesLoading: true, onRetryHandoverModes: noop }));
+  const loading = announcers().filter((node) => node.textContent === strings.handoverLoading);
+  expect(loading).toHaveLength(1);
+
+  view.rerender(pod({ handoverModesFailed: true, onRetryHandoverModes: noop }));
+  const failed = announcers().filter((node) => node.textContent?.includes(strings.handoverUnavailable));
+  expect(failed).toHaveLength(1);
+  expect(failed[0]).toBe(loading[0]);
+  expect(failed[0]).toHaveAttribute("aria-live", "polite");
+  expect(screen.queryByText(strings.handoverGate)).toBeNull();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
 });

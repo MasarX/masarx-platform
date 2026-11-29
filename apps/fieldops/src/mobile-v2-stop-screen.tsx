@@ -102,6 +102,8 @@ export interface MobileV2StopDetail {
   readonly customerPhone?: string;
   readonly trackingCode: string;
   readonly stopType: "delivery" | "pickup" | "rto";
+  /** The resolver's raw `stop_kind`; `stopType` folds kinds without their own layout (such as `swap`) into `delivery`. */
+  readonly stopKind?: string;
   readonly hazards: ReadonlyArray<MobileV2StopHazardChip>;
   readonly etaMinutes: number;
   readonly distanceKm: number;

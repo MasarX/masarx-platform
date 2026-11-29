@@ -6485,6 +6485,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
+            // Showcase stops carry only the mapped stopType.
+            stopKind={liveStop.stopKind ?? liveStop.stopType}
             failSheetOpen={podFailSheetOpen}
             onCloseFailSheet={() => setPodFailSheetOpen(false)}
             onExit={() => setActiveTabId("mobile-stop")}

@@ -3457,6 +3457,7 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
         : undefined,
     trackingCode,
     stopType,
+    stopKind: stopTypeRaw,
     hazards,
     etaMinutes,
     distanceKm,
