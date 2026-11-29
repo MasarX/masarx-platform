@@ -25,8 +25,8 @@ describe("FieldOps V2 gate after sign-in", () => {
     const shellIdx = gate.indexOf("<MobileV2NativeShell");
     expect(shellIdx).toBeGreaterThan(gate.indexOf("{strings.bootstrap.v2Disabled}"));
     const shell = gate.slice(shellIdx);
-    expect(shell).toMatch(/supabase=\{client as unknown as/);
-    expect(shell).toMatch(/outbox=\{outbox as unknown as/);
+    expect(shell).toMatch(/supabase=\{client\}/);
+    expect(shell).toMatch(/outbox=\{outbox\}/);
     expect(shell).toMatch(/policyContext=\{mobileShellPolicyContext\}/);
     expect(shell).toMatch(/activeRole=\{normalizeMobileV2Role\(/);
     expect(shell).toMatch(/selectedThemeMode=\{selectedThemeMode\}/);

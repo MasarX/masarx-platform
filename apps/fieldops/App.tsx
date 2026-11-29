@@ -2204,9 +2204,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
         <MobileV2NativeShell
           key={Platform.OS === "web" ? webScopeKey : undefined}
-          supabase={client as unknown as React.ComponentProps<typeof MobileV2NativeShell>["supabase"]}
+          supabase={client}
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
-          outbox={outbox as unknown as React.ComponentProps<typeof MobileV2NativeShell>["outbox"]}
+          outbox={outbox}
           policyContext={mobileShellPolicyContext}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}

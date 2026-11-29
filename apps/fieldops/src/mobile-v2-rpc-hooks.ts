@@ -103,6 +103,9 @@ import {
   type MobileV2IncidentType,
 } from "./mobile-v2-incident-types";
 
+/** Any schema: the live client is built with `db.schema` "api" (`createMobileClient`), not the default "public". */
+type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
+
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
   readonly safeLocation: string;
@@ -405,7 +408,7 @@ export interface MobileV2OutboxHandle {
 
 export interface MobileV2RpcContext {
   /** Active supabase client (createMobileClient output). May be null while booting. */
-  readonly supabase: SupabaseClient | null;
+  readonly supabase: MobileV2SupabaseClient | null;
   /** Active role for role-aware aggregators. */
   readonly activeRole: MobileV2Role;
   /** Optional policy resolver context (passed verbatim to each RPC). */
@@ -499,19 +502,19 @@ export function useFieldopsSetActiveRoleMutation(
 // ---------------------------------------------------------------------------
 
 interface RpcCallInput<TParams extends Record<string, unknown>> {
-  readonly supabase: SupabaseClient | null;
+  readonly supabase: MobileV2SupabaseClient | null;
   readonly name: string;
   readonly params: TParams;
   readonly schema?: "public" | "api";
 }
 
 export type MobileV2SupabaseSchemaClient = Pick<
-  SupabaseClient<any, any, any, any, any>,
+  MobileV2SupabaseClient,
   "rpc"
 >;
 
 export function getMobileV2SupabaseSchemaClient(
-  supabase: SupabaseClient<any, any, any, any, any>,
+  supabase: MobileV2SupabaseClient,
   schema: "public" | "api",
 ): MobileV2SupabaseSchemaClient {
   if (schema === "public") return supabase;
@@ -789,7 +792,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
    * that omit it (gallery preview) simply get no live entry list.
    */
   readonly list?: (params?: {
-    status?: ReadonlyArray<MobileV2OutboxEntryView["status"]>;
+    status?: Array<MobileV2OutboxEntryView["status"]>;
     limit?: number;
   }) => Promise<ReadonlyArray<MobileV2OutboxEntryView>>;
 }
@@ -802,7 +805,7 @@ export interface MobileV2OutboxDrainResult {
 }
 
 export async function drainMobileV2Outbox(params: {
-  readonly supabase: SupabaseClient | null;
+  readonly supabase: MobileV2SupabaseClient | null;
   readonly outbox: MobileV2OutboxDrainBundle;
   readonly limit?: number;
   readonly force?: boolean;
@@ -912,7 +915,7 @@ export function useMobileV2OutboxDrainer(params: {
  *     isError to the caller; callers can render a retry chip and the
  *     RPC layer keeps its strict error semantics.
  */
-function isPreviewMode(supabase: SupabaseClient | null): supabase is null {
+function isPreviewMode(supabase: MobileV2SupabaseClient | null): supabase is null {
   return supabase === null;
 }
 
@@ -951,9 +954,9 @@ export function mobileV2MalformedPayload(rpc: string): Error {
  * ever settles to the resolver's parsed payload or an error.
  */
 export function fieldopsSurfaceQuery<T>(
-  supabase: SupabaseClient | null,
+  supabase: MobileV2SupabaseClient | null,
   fixture: T,
-  readLive: (client: SupabaseClient) => Promise<T>,
+  readLive: (client: MobileV2SupabaseClient) => Promise<T>,
 ): { readonly initialData: T | undefined; readonly queryFn: () => Promise<T> } {
   if (isPreviewMode(supabase)) return { initialData: fixture, queryFn: async () => fixture };
   return { initialData: undefined, queryFn: () => readLive(supabase) };
@@ -1295,7 +1298,7 @@ export function parseMobileV2RouteManifestSummary(
 }
 
 async function fetchMobileV2RouteManifestSummary(
-  supabase: SupabaseClient,
+  supabase: MobileV2SupabaseClient,
   routeRunId: string,
   routeLabel: string | null,
 ): Promise<MobileV2RouteManifestSummary | null> {
