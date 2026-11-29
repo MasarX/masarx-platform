@@ -37,6 +37,7 @@ Follows engineering standard v1.29.9.
 | [DEV design sweep users](.github/workflows/dev-sweep-users.yml) | Refreshes the synthetic sign-in accounts and delivers the encrypted credential artifact described under [Signed-in DEV sweep](#signed-in-dev-sweep). |
 | [Guarded egress probe](.github/workflows/guarded-egress-probe.yml) | Manual DEV and staging diagnostic that currently reports `not_configured`. |
 | [Release on tag](.github/workflows/release-on-tag.yml) | Verifies the tagged commit and builds, attests and publishes the static Landing archive. |
+| [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) | Manual from `main` after `ci-gate` passes on the exact commit. `build` (30 minutes) builds the embedded-bundle APK and its Detox instrumentation APK; `sign` (10 minutes) signs and verifies both in the signing environment. See [FieldOps Android CI build](#fieldops-android-ci-build). |
 
 - Use the [job timing samples](.github/ci-timings.json) for measured CI and DEV deploy jobs. Set job and step limits in the workflow files from measured timings, plus a margin.
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
@@ -132,7 +133,7 @@ Run [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) from `main`
 
 The successful attempt's `fieldops-android-ci-<attempt>` artifact contains the embedded-bundle APK, its same-signed Detox instrumentation APK and a JSON receipt with the source commit, tree, signing certificate and APK hashes. Use the Detox version in the receipt. The [workflow](.github/workflows/fieldops-android-ci.yml) sets retention. This build verifies packaging and signatures. [#679](https://github.com/MasarX/masarx-platform/issues/679) covers installation and the emulator journey, and [#989](https://github.com/MasarX/masarx-platform/issues/989) requires an attestation run on a supported physical device.
 
-Only an authorized repository operator may change the signing environment using a MasarX Master-approved settings packet.
+The signing environment allows only the `main` branch, so a workflow dispatched from any other branch cannot read its secrets. Only an authorized repository operator may change it, using a MasarX Master-approved settings packet.
 
 ## Deploys
 
