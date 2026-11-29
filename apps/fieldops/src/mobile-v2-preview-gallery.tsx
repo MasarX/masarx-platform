@@ -1050,10 +1050,12 @@ function BreakSheetDemo({
 
 function IncidentSheetDemo({
   theme,
+  locale,
   visible,
   onClose,
 }: {
   readonly theme: MobileV2Theme;
+  readonly locale: string;
   readonly visible: boolean;
   readonly onClose: () => void;
 }): React.ReactElement {
@@ -1063,6 +1065,7 @@ function IncidentSheetDemo({
   return (
     <MobileV2IncidentSheet
       theme={theme}
+      locale={locale}
       visible={visible}
       onClose={onClose}
       types={MOBILE_V2_PREVIEW_INCIDENT_TYPES}
@@ -1989,7 +1992,7 @@ function GalleryBody(): React.ReactElement {
               <BreakSheetDemo theme={theme} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "incident" ? (
-              <IncidentSheetDemo theme={theme} visible={true} onClose={closeSheet} />
+              <IncidentSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "switch-lang" ? (
               <SwitchLangSheetDemo theme={theme} visible={true} onClose={closeSheet} />

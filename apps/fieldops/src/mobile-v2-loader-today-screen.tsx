@@ -318,6 +318,7 @@ export function MobileV2LoaderTodayScreen(
           {quickActions === null ? (
             <MobileV2ListStateView
               theme={theme}
+              locale={props.locale}
               isLoading={false}
               isError
               errorTitle={copy.quickActionsErrorTitle}
