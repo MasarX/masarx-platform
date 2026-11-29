@@ -273,7 +273,7 @@ E2E coverage is primarily delivered by the signed-in coverage specs (`console-si
 | Coverage Type | Mechanism | Route Count |
 |--------------|-----------|-------------|
 | Signed-in route load (console) | `console-signed-in-coverage.spec.ts` | 34/34 |
-| Signed-in route load (portal) | `portal-signed-in-coverage.spec.ts` | 30/30 |
+| Signed-in route load (portal) | `portal-signed-in-coverage.spec.ts` | 1/1 (`/resources/shipments` as `sender_user`, populated and loaded empty) |
 | Feature-specific flows | Individual spec files | ~15 key flows |
 | Accessibility | `a11y/*.spec.ts` | Shared patterns |
 
