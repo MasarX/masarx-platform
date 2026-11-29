@@ -84,6 +84,7 @@ Native tool routes (mobile `href`)
 ## Auth UX (mobile)
 - Sign-in is controlled by `NEXT_PUBLIC_AUTH_METHODS` (`password` and/or `magic_link`).
 - `magic_link` uses an OTP code verification flow (`verifyOtp`) to avoid deep-link coupling.
+- After sign-in, the app resolves `mobile_shell_policy`. When `v2_enabled` is true, the driver lands in the V2 driver shell (Today, Route, stop, scan and More views) from the normal entry point. Otherwise the app shows the translated "FieldOps V2 is not enabled for this workspace" message.
 - Sign-out wipes local SQLite outbox/cache and secure storage.
 - Route-stop incident reporting keeps every actor/scope-bound queue receipt in one versioned KV list before outbox enqueue. Foreground and background sync retain only matched incident task/event IDs; the selected task shows each verified incident type, statement, review task, evidence count, route stop, and current source-task status only after a fresh online `api.ui_get_route_stop_incident_readback_v1` read. Offline, loading, or failed reads show pending feedback and a manual refresh path; a queued or synced action alone is not incident proof.
 
