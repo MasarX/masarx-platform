@@ -1,0 +1,14 @@
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        project.repositories.maven {
+            url = project.uri(System.getenv('DETOX_MAVEN_DIR'))
+            content { includeModule('com.wix', 'detox') }
+        }
+        project.dependencies.add('androidTestImplementation', "com.wix:detox:${System.getenv('DETOX_VERSION')}")
+        def android = project.extensions.getByName('android')
+        android.testBuildType = 'release'
+        android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+        android.sourceSets.androidTest.java.srcDir(new File(System.getenv('DETOX_PROJECT'), 'androidTest'))
+    }
+}
