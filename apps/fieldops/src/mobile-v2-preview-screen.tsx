@@ -17,6 +17,7 @@ import { redactDisplayErrorText } from "./mobile-display-error";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
+import * as Device from "expo-device";
 import * as Location from "expo-location";
 import * as Network from "expo-network";
 import { confirmMobileV2Action } from "./mobile-v2-confirm";
@@ -47,6 +48,8 @@ import {
   type MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
 import { createFieldOpsStorage } from "./mobile-storage";
+import { createMobileAttestRpc } from "./mobile-attestation-envelope";
+import { resolvePolicyRow } from "./mobile-policy-row";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
@@ -454,6 +457,8 @@ import {
   type MobileV2OnboardingVehiclePhotosReadback,
   type MobileV2OutboxDrainBundle,
   type MobileV2Role,
+  type MobileV2AttestRpc,
+  withMobileV2Attestation,
 } from "./mobile-v2-rpc-hooks";
 import {
   MOBILE_V2_PREVIEW_CONNECTIVITY,
@@ -2496,13 +2501,16 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           args: Record<string, unknown>,
         ) => Promise<{ data: unknown; error: { message?: string } | null }>;
       };
-      const { data, error } = await client.rpc("open_ops_session_v1", {
-        p_input: buildMobileV2StartLoaderSessionInput({
-          deviceId: registeredDeviceId,
-          openedAt,
-          context: loaderSessionContext,
+      const { data, error } = await client.rpc(
+        "open_ops_session_v1",
+        await withMobileV2Attestation(mobileRpc, "open_ops_session_v1", {
+          p_input: buildMobileV2StartLoaderSessionInput({
+            deviceId: registeredDeviceId,
+            openedAt,
+            context: loaderSessionContext,
+          }),
         }),
-      });
+      );
       if (error !== null && error !== undefined) throw error;
       const row = Array.isArray(data) ? data[0] : data;
       const opsSessionId =
@@ -7781,7 +7789,7 @@ function MobileV2NativeShellBody(props: {
           name: string,
           args: Record<string, unknown>,
         ) => Promise<{ data: unknown; error: { message?: string } | null }>;
-      }).rpc("register_user_device_v1", {
+      }).rpc("register_user_device_v1", await withMobileV2Attestation(rpcCtx, "register_user_device_v1", {
         p_device: buildMobileV2NativeDeviceRegistrationPayload({
           deviceIdentifierSha256,
           platform: Platform.OS,
@@ -7794,7 +7802,7 @@ function MobileV2NativeShellBody(props: {
               ? (Constants.expoConfig as { runtimeVersion: string }).runtimeVersion
               : null,
         }),
-      });
+      }));
       if (error !== null && error !== undefined) throw error;
       const row = Array.isArray(data) ? data[0] : data;
       const nextDeviceId =
@@ -7836,7 +7844,12 @@ function MobileV2NativeShellBody(props: {
     if (outbox === undefined || rpcCtx.supabase === null) return;
     setSyncing(true);
     try {
-      const result = await drainMobileV2Outbox({ supabase: rpcCtx.supabase, outbox, force: true });
+      const result = await drainMobileV2Outbox({
+        supabase: rpcCtx.supabase,
+        outbox,
+        force: true,
+        attestRpc: rpcCtx.attestRpc,
+      });
       await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result, force: true });
       if (result.succeeded > 0) setLastSyncMs(Date.now());
     } finally {
@@ -7844,7 +7857,7 @@ function MobileV2NativeShellBody(props: {
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, rpcCtx.supabase, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, rpcCtx.supabase, rpcCtx.attestRpc, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -7874,9 +7887,12 @@ function MobileV2NativeShellBody(props: {
           args: Record<string, unknown>,
         ) => Promise<{ data: unknown; error: { message?: string } | null }>;
       };
-      const { data, error } = await client.rpc("open_ops_session_v1", {
-        p_input: buildMobileV2StartDriverShiftInput({ deviceId, openedAt }),
-      });
+      const { data, error } = await client.rpc(
+        "open_ops_session_v1",
+        await withMobileV2Attestation(rpcCtx, "open_ops_session_v1", {
+          p_input: buildMobileV2StartDriverShiftInput({ deviceId, openedAt }),
+        }),
+      );
       if (error !== null && error !== undefined) throw error;
       const row = Array.isArray(data) ? data[0] : data;
       const opsSessionId =
@@ -8042,14 +8058,38 @@ export function MobileV2NativeShell(
       },
     };
   }, [props.outbox, queryClient]);
+  // #989: the same device attestation as the older screens, applied at send time.
+  const attestRpc = React.useMemo<MobileV2AttestRpc>(() => {
+    const supabase = props.supabase;
+    const policyContext = props.policyContext ?? ({} as Record<string, unknown>);
+    return createMobileAttestRpc({
+      client: supabase,
+      storage,
+      readPolicyRow: () =>
+        queryClient.fetchQuery({
+          queryKey: ["mobile-v2", "native-shell", "mobile-attestation-policy", policyContext],
+          queryFn: () => resolvePolicyRow(supabase, "resolve_mobile_attestation_policy", policyContext),
+          staleTime: 60_000,
+        }),
+      readOnline: async () =>
+        buildMobileV2Connectivity({
+          networkState: await Network.getNetworkStateAsync().catch(() => null),
+          queueCount: 0,
+        }).online,
+      platform: Platform.OS,
+      isDevice: Device.isDevice,
+      fallbackResourceId: readMobileV2PolicyContextId(policyContext, "resource_id"),
+    });
+  }, [props.supabase, props.policyContext, queryClient, storage]);
   const rpcContext = React.useMemo(
     () => ({
       supabase: props.supabase,
       activeRole,
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
+      attestRpc,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
   );
   return (
     <SafeAreaProvider>
