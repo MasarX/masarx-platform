@@ -4,7 +4,7 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(21);
 
 CREATE TEMP TABLE live_refresh_policy_fixture AS
-SELECT s.id, s.settings_version_id, s.cached_value
+SELECT s.id, s.category, s.scope_type, s.scope_hash, s.settings_version_id, s.cached_value
   FROM public.settings s
  WHERE s.category = 'ui_presentation_policy'
    AND s.scope_type = 'global'
@@ -21,18 +21,24 @@ SELECT is(
 SELECT ok(EXISTS (
   SELECT 1
     FROM live_refresh_policy_fixture f
-    JOIN public.settings_versions seeded ON seeded.id = f.settings_version_id
-    JOIN public.settings_versions previous
-      ON previous.category = seeded.category
-     AND previous.scope_type = seeded.scope_type
-     AND previous.scope_id IS NULL
-     AND previous.approved_at IS NOT NULL
-     AND previous.effective_until IS NOT NULL
-     AND previous.version < seeded.version
-   WHERE seeded.approved_at IS NOT NULL
-     AND seeded.effective_until IS NULL
+    JOIN public.settings_versions active ON active.id = f.settings_version_id
+     AND active.category = f.category AND active.scope_type = f.scope_type AND active.scope_hash = f.scope_hash
+    JOIN public.settings_versions seeded ON seeded.category = f.category
+     AND seeded.scope_type = f.scope_type AND seeded.scope_hash = f.scope_hash
      AND seeded.change_reason LIKE 'Seed Console V2 live refresh defaults (migration actor: %)'
-     AND seeded.value = f.cached_value
+    JOIN LATERAL (
+      SELECT sv.value, sv.effective_until
+        FROM public.settings_versions sv
+       WHERE sv.category = seeded.category AND sv.scope_type = seeded.scope_type AND sv.scope_hash = seeded.scope_hash
+         AND sv.approved_at IS NOT NULL AND sv.version < seeded.version
+       ORDER BY sv.version DESC
+       LIMIT 1
+    ) previous ON TRUE
+   WHERE active.approved_at IS NOT NULL AND active.effective_until IS NULL AND active.value = f.cached_value
+     AND seeded.approved_at IS NOT NULL
+     AND (seeded.id = active.id OR (seeded.version < active.version AND seeded.effective_until > seeded.effective_from))
+     AND previous.effective_until IS NOT NULL
+     AND seeded.value ? 'live_refresh'
      AND NOT (previous.value ? 'live_refresh')
      AND seeded.value - 'live_refresh' = previous.value
 ), 'seed appends an audited version and preserves the previous policy value');
