@@ -3,23 +3,25 @@ import type { BrowserContext, Request } from "@playwright/test";
 import * as sweepRoles from "../../../config/dev/sweep-roles.json";
 import { isPasswordGrantTokenRequest } from "./auth-request";
 import { findSupabaseSessionIdentity } from "./auth-session";
-import { getConsoleBaseUrl } from "./base-urls";
+import { getConsoleBaseUrl, getPortalBaseUrl } from "./base-urls";
 
 export const CONSOLE_AUTH_GATE = "console-auth-required";
 export const CONSOLE_SIGNED_IN_SHELL = "ui-context-strip-sign-out";
 
 type SweepRole = keyof typeof sweepRoles;
+type SweepAccount = SweepRole | "sender_user_empty";
 type Credentials = { email: string; password: string };
+type FixtureAccount = Credentials & { scopeId?: unknown; shipment?: { tracking_number?: unknown } };
 const timeout = 10_000;
 
-function readCredentials(role: SweepRole): Credentials {
+function readCredentials(accountKey: SweepAccount): FixtureAccount {
   try {
     const file = process.env.E2E_SWEEP_CREDENTIALS_FILE?.trim();
-    if (!file || !Object.hasOwn(sweepRoles, role)) throw new Error();
+    if (!file || (accountKey !== "sender_user_empty" && !Object.hasOwn(sweepRoles, accountKey))) throw new Error();
     const accounts = JSON.parse(readFileSync(file, "utf8")) as Partial<
-      Record<SweepRole, Partial<Credentials>>
+      Record<SweepAccount, Partial<FixtureAccount>>
     >;
-    const account = accounts[role];
+    const account = accounts[accountKey];
     if (
       typeof account?.email !== "string" ||
       typeof account.password !== "string" ||
@@ -28,7 +30,7 @@ function readCredentials(role: SweepRole): Credentials {
     ) {
       throw new Error();
     }
-    return { email: account.email.trim(), password: account.password };
+    return { ...account, email: account.email.trim(), password: account.password };
   } catch {
     throw new Error("FIXTURE_UNAVAILABLE");
   }
@@ -47,22 +49,38 @@ export async function strictConsoleSignIn(
   role: SweepRole,
   route: string,
 ) {
-  const credentials = readCredentials(role);
+  return strictSignIn(context, readCredentials(role), "console", route);
+}
+
+export async function strictPortalSenderSignIn(context: BrowserContext, state: "rows" | "empty") {
+  const account = readCredentials(state === "rows" ? "sender_user" : "sender_user_empty");
+  const { scopeId, shipment } = account;
+  const reference = shipment?.tracking_number;
+  if (typeof scopeId !== "string" || !scopeId ||
+      (state === "rows" ? typeof reference !== "string" || !reference : shipment !== undefined)) {
+    throw new Error("FIXTURE_UNAVAILABLE");
+  }
+  const page = await strictSignIn(context, account, "portal", "/");
+  return { page, scopeId, reference: typeof reference === "string" ? reference : null };
+}
+
+async function strictSignIn(context: BrowserContext, { email, password }: Credentials, app: "console" | "portal", route: string) {
+  const authGate = app === "console" ? CONSOLE_AUTH_GATE : "portal-auth-required";
   let failure = "SIGN_IN_FAILED/FORM_NOT_READY";
   let passwordRequests = 0;
   let submitted = false;
   try {
     const page = await context.newPage();
-    const url = new URL(route, getConsoleBaseUrl());
+    const url = new URL(route, app === "console" ? getConsoleBaseUrl() : getPortalBaseUrl());
     const countGrants = (request: Request) => {
       if (isPasswordGrant(request)) passwordRequests += 1;
     };
     page.on("request", countGrants);
     try {
       await page.goto(url.href, { waitUntil: "domcontentloaded", timeout });
-      const gate = page.getByTestId(CONSOLE_AUTH_GATE);
+      const gate = page.getByTestId(authGate);
       const form = page
-        .getByTestId(CONSOLE_AUTH_GATE + "-sign-in")
+        .getByTestId(authGate + "-sign-in")
         .and(page.locator('[data-hydrated="true"]'))
         .locator("form");
       await form.waitFor({ state: "visible", timeout });
@@ -84,7 +102,7 @@ export async function strictConsoleSignIn(
         setValue.call(passwordInput, password);
         passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
         return true;
-      }, credentials, { timeout });
+      }, { email, password }, { timeout });
       if (!filled) throw new Error();
 
       const [response, submission] = await Promise.allSettled([
@@ -106,7 +124,7 @@ export async function strictConsoleSignIn(
       ]);
       failure = "SIGN_IN_FAILED/IDENTITY_MISMATCH";
       const cookies = await context.cookies(url.origin);
-      if (!findSupabaseSessionIdentity(cookies, credentials.email)) throw new Error();
+      if (!findSupabaseSessionIdentity(cookies, email)) throw new Error();
 
       if (passwordRequests !== 1) throw new Error();
       return page;

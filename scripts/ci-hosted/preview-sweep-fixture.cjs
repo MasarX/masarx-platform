@@ -17,6 +17,13 @@ const registry = {
     columns: [{ key: 'id', label: 'Reference', label_ar: 'المرجع' }],
   }],
 };
+const senderRegistry = {
+  resources: [{
+    ...registry.resources[0],
+    read_scope_types: ['sender'], scope_columns: { sender: 'sender_id' }, strict_columns: true,
+    columns: [{ key: 'tracking_number', label: 'Tracking number' }],
+  }],
+};
 const emptyList = { items: [], total: 0, total_strategy: 'exact', total_is_estimate: false };
 const shipmentsNavigation = {
   id: 'operate', label: 'Operate', label_ar: 'التشغيل',
@@ -50,10 +57,11 @@ async function startFixture(credentials = {}) {
     if (request.method === 'OPTIONS') return reply(204);
     if (request.method === 'POST' && request.url === '/auth/v1/token?grant_type=password') {
       const { email, password } = await readBody(request);
-      const role = Object.keys(credentials).find(key =>
+      const accountKey = Object.keys(credentials).find(key =>
         credentials[key].email === email && credentials[key].password === password);
-      if (!role) return reply(400, { message: 'Synthetic credentials required' });
-      const account = session(role, 'journey', email);
+      if (!accountKey) return reply(400, { message: 'Synthetic credentials required' });
+      const role = accountKey === 'sender_user_empty' ? 'sender_user' : accountKey;
+      const account = session(role, 'journey', email, credentials[accountKey].scopeId);
       account.release();
       return reply(200, account.session);
     }
@@ -63,13 +71,15 @@ async function startFixture(credentials = {}) {
     const rpc = /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(request.url)?.[1];
     if (request.method !== 'POST' || !rpc) return reply(404, { message: 'Unknown fixture route' });
     const { identity, state, pending } = entry;
+    const senderJourney = state === 'journey' && identity.user.user_type === 'sender_user';
     switch (rpc) {
       case 'ui_me_v1': return reply(200, identity);
-      case 'ui_navigation_v1': return reply(200, { sections: state === 'journey'
+      case 'ui_navigation_v1': return reply(200, { sections: state === 'journey' && !senderJourney
         ? journeyNavigation : [shipmentsNavigation] });
-      case 'ui_read_registry_v1': return state === 'error'
-        ? reply(400, { code: 'P0001', message: 'Synthetic read failure' })
-        : reply(200, state === 'journey' ? { resources: [{
+      case 'ui_read_registry_v1':
+        if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
+        if (senderJourney) return reply(200, senderRegistry);
+        return reply(200, state === 'journey' ? { resources: [{
           key: 'route_plans', relation: 'route_plans', label: 'Route plans',
           capability_read: 'route_plans.read', id_column: 'id', columns: [],
         }] } : registry);
@@ -91,10 +101,23 @@ async function startFixture(credentials = {}) {
         if (state === 'journey' && identity.user.user_type === 'dispatcher') return reply(200, []);
         break;
       case 'ui_list_resource_v1': {
-        const { p_resource: resource } = await readBody(request);
+        const { p_resource: resource, p_filters: filters } = await readBody(request);
         if (resource !== 'shipments') return reply(200, emptyList);
         if (!identity.capabilities.includes(readCapability)) {
           return reply(403, { code: '42501', message: 'Missing required capability: shipments.read' });
+        }
+        if (senderJourney) {
+          const { scope_type: scopeType, scope_id: scopeId } = identity.access_scope;
+          const sender = [credentials.sender_user, credentials.sender_user_empty].find(account =>
+            account?.scopeId === scopeId);
+          // This checks request scope in the synthetic fixture. Database RLS requires a separate hosted check.
+          if (scopeType !== 'sender' || !sender || !filters || typeof filters !== 'object' ||
+              Array.isArray(filters) || Object.keys(filters).length !== 0) {
+            return reply(403, { code: '42501', message: 'Synthetic sender scope required' });
+          }
+          return reply(200, sender.shipment
+            ? { ...emptyList, items: [sender.shipment], total: 1 }
+            : emptyList);
         }
         await pending.promise;
         return reply(200, emptyList);
@@ -111,7 +134,7 @@ async function startFixture(credentials = {}) {
   });
   await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
 
-  function session(role, state, email) {
+  function session(role, state, email, accountScopeId = senderId) {
     const { required, optional, scope } = roles[role];
     const user = { id: randomUUID(), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {},
       ...(email && { email }) };
@@ -129,7 +152,7 @@ async function startFixture(credentials = {}) {
     const identity = {
       user: { id: user.id, user_type: role, status: 'active' },
       org: { id: tenantId },
-      access_scope: { scope_type: scope, scope_id: scope === 'sender' ? senderId : null },
+      access_scope: { scope_type: scope, scope_id: scope === 'sender' ? accountScopeId : null },
       capabilities: [...required, ...optional],
     };
     const pending = Promise.withResolvers();
@@ -157,12 +180,17 @@ async function readBody(request) {
 }
 
 if (require.main === module) {
-  const credentials = Object.fromEntries(Object.keys(roles).map(role => [role, {
+  const credentials = Object.fromEntries([...Object.keys(roles), 'sender_user_empty'].map(account => [account, {
     email: `${randomUUID()}@example.invalid`, password: randomBytes(24).toString('hex'),
   }]));
+  credentials.sender_user.scopeId = randomUUID();
+  credentials.sender_user.shipment = {
+    id: randomUUID(), tracking_number: 'SWP-' + randomBytes(4).toString('hex').toUpperCase(),
+  };
+  credentials.sender_user_empty.scopeId = randomUUID();
   writeFile(process.env.E2E_SWEEP_CREDENTIALS_FILE, JSON.stringify(credentials), { mode: 0o600, flag: 'wx' })
     .then(() => startFixture(credentials))
-    .catch(() => { console.error('Console journey fixture setup failed'); process.exitCode = 1; });
+    .catch(() => { console.error('Signed-in journey fixture setup failed'); process.exitCode = 1; });
 }
 
 module.exports = { loopback, ports, origin, appOrigins, startFixture };
