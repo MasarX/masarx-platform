@@ -216,7 +216,7 @@ interface GalleryEntry {
   /** When true, render a chevron-down caret after the title to signal
    * a context-switching dropdown (design ScrRoute "My route ▾"). */
   readonly titleDropdown?: boolean;
-  readonly render: (theme: MobileV2Theme) => React.ReactElement;
+  readonly render: (theme: MobileV2Theme, locale: string) => React.ReactElement;
 }
 
 // --- Stateful wrappers ----------------------------------------------------
@@ -503,10 +503,12 @@ function PreShiftGateDemo({
 
 function LoaderTodayDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   return (
     <MobileV2LoaderTodayScreen
       theme={theme}
+      locale={locale}
       waveLabel={MOBILE_V2_PREVIEW_LOADER_TODAY.waveLabel}
       cutOff={MOBILE_V2_PREVIEW_LOADER_TODAY.cutOff}
       coldChainCount={MOBILE_V2_PREVIEW_LOADER_TODAY.coldChainCount}
@@ -1571,7 +1573,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   { id: "cod-ledger", section: "Driver", label: "COD ledger", title: "COD ledger", sub: "7 cash stops · 4,300 ﷼ expected", back: true, tabRoot: true, activeTabId: "mobile-cash-drop", role: "driver", render: (t) => <CodLedgerDemo theme={t} /> },
   { id: "wallet", section: "Driver", label: "Wallet", title: "Wallet", sub: "Pay & earnings", back: true, rightChip: "184 SAR", rightChipTone: "success", rightChipIcon: "cash", render: (t) => <WalletDemo theme={t} /> },
   // Loader tab-roots.
-  { id: "loader-today", section: "Loader", label: "Loader today", title: "Hello, Omar", sub: "Bay B · Wave 3 · 06:40", menu: true, tabRoot: true, activeTabId: "mobile-loader-today", role: "loader", rightChip: "Loader", rightChipTone: "info", rightChipIcon: "package", render: (t) => <LoaderTodayDemo theme={t} /> },
+  { id: "loader-today", section: "Loader", label: "Loader today", title: "Hello, Omar", sub: "Bay B · Wave 3 · 06:40", menu: true, tabRoot: true, activeTabId: "mobile-loader-today", role: "loader", rightChip: "Loader", rightChipTone: "info", rightChipIcon: "package", render: (t, locale) => <LoaderTodayDemo theme={t} locale={locale} /> },
   // Aligned to design canvas s-loader-manifest artboard: header title
   // is "Manifest · Wave 3" (manifest identity inline), sub is "9
   // parcels · 3 routes" (parcel + route counts). Earlier "Manifest"
@@ -1933,7 +1935,7 @@ function GalleryBody(): React.ReactElement {
                 </Text>
               </View>
             ) : entry.bare === true ? (
-              entry.render(theme)
+              entry.render(theme, ctx.locale)
             ) : (
               <ScreenShell
                 title={entry.title}
@@ -1981,7 +1983,7 @@ function GalleryBody(): React.ReactElement {
                     : undefined
                 }
               >
-                {entry.render(theme)}
+                {entry.render(theme, ctx.locale)}
               </ScreenShell>
             )}
             {/* Sheets render INSIDE the PhoneFrame content area (not as a

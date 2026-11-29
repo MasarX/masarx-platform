@@ -22,7 +22,7 @@ import {
 export interface MobileV2ListStateViewProps {
   readonly theme: MobileV2Theme;
   /** Active V2 locale; selects the catalog for the default loading, error and retry text. */
-  readonly locale?: string;
+  readonly locale: string;
   readonly isLoading: boolean;
   readonly isError: boolean;
   readonly errorMessage?: string;
