@@ -13,6 +13,7 @@ import {
 import {
   buildMobileV2StopParcelScanArgs,
   mobileV2StopParcelIsScanned,
+  mobileV2StopScanTapTarget,
   parseMobileV2ScanPolicy,
   resolveMobileV2StopScanModes,
   submitMobileV2StopParcelScan,
@@ -76,6 +77,20 @@ describe("V2 stop parcel scan policy gate", () => {
     ["no policy", null],
   ])("fails closed when %s", (_label, policy) => {
     expect(resolveMobileV2StopScanModes(policy, "android")).toEqual([]);
+  });
+
+  test("the stop scan tap opens the scan sheet when the policy allows a stop_parcel mode", () => {
+    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(allowed, "android"))).toBe("scan_sheet");
+    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(allowed, "scanner"))).toBe("scan_sheet");
+  });
+
+  test.each([
+    ["stop_parcel not accepted", { ...allowed, accepted_scan_types: ["load"] }],
+    ["policy disabled", { ...allowed, enabled: false }],
+    ["no input modes", { ...allowed, scan_input_modes: [] }],
+    ["no policy", null],
+  ])("the stop scan tap falls back to proof capture when %s", (_label, policy) => {
+    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(policy, "android"))).toBe("proof_capture");
   });
 
   test("rejects a non-object policy value", () => {

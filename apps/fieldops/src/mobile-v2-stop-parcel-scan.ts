@@ -47,6 +47,16 @@ export function resolveMobileV2StopScanModes(
   return resolveAllowedScanInputModes({ policyValue: policy, platform });
 }
 
+/**
+ * Where the stop's scan tap goes: the stop scan sheet when the gate above
+ * allows an input mode, otherwise proof capture, as before #983.
+ */
+export function mobileV2StopScanTapTarget(
+  modes: ReadonlyArray<MobileScanInputMode>,
+): "scan_sheet" | "proof_capture" {
+  return modes.length > 0 ? "scan_sheet" : "proof_capture";
+}
+
 function metaText(task: MobileV2Task, key: string): string | null {
   const value = task.meta[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
