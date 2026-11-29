@@ -31,6 +31,9 @@ import {
   type MobileV2AttestRpc,
   type MobileV2OutboxDrainBundle,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { buildMobileV2StartDriverShiftInput } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
+import { buildMobileV2StartLoaderSessionInput } from "../../../apps/fieldops/src/mobile-v2-loader-session";
+import { buildMobileV2NativeDeviceRegistrationPayload } from "../../../apps/fieldops/src/mobile-v2-route-map-location";
 
 const ENFORCED_RPCS = [
   "register_user_device_v1",
@@ -257,22 +260,24 @@ describe("V2 attestation when the policy enforces the RPC", () => {
 });
 
 describe("V2 RPC execution point (callRpc via callRpcOrEnqueue and the outbox drainer)", () => {
-  test("callRpcOrEnqueue sends the attested params", async () => {
+  const DRIVER_WRITES = ["record_scan_event_v1", "record_location_ping_v1"];
+
+  test.each(DRIVER_WRITES)("callRpcOrEnqueue sends the attested %s params", async (rpc) => {
     const client = makeClient();
     const { attest } = makeAttest(client);
-    await callRpcOrEnqueue({ supabase: client, activeRole: "driver", attestRpc: attest }, "record_scan_event_v1", PAYLOADS.record_scan_event_v1);
-    const write = client.calls.find((c) => c.name === "record_scan_event_v1");
+    await callRpcOrEnqueue({ supabase: client, activeRole: "driver", attestRpc: attest }, rpc, PAYLOADS[rpc]);
+    const write = client.calls.find((c) => c.name === rpc);
     expect(write?.schema).toBe("api");
     expect(payloadOf(write!.params).metadata.attestation.challenge_id).toBe("ch-1");
   });
 
-  test("attestation failure: the write is not sent", async () => {
+  test.each(DRIVER_WRITES)("attestation failure: the %s write is not sent", async (rpc) => {
     const client = makeClient();
     const { attest } = makeAttest(client, { isDevice: false });
     await expect(
-      callRpcOrEnqueue({ supabase: client, activeRole: "driver", attestRpc: attest }, "record_scan_event_v1", PAYLOADS.record_scan_event_v1),
-    ).rejects.toThrow(/record_scan_event_v1 attestation failed/);
-    expect(client.calls.find((c) => c.name === "record_scan_event_v1")).toBeUndefined();
+      callRpcOrEnqueue({ supabase: client, activeRole: "driver", attestRpc: attest }, rpc, PAYLOADS[rpc]),
+    ).rejects.toThrow(`mobile_v2_rpc:${rpc} attestation failed`);
+    expect(client.calls.find((c) => c.name === rpc)).toBeUndefined();
   });
 
   test("offline write is queued without an envelope and re-attested fresh on drain", async () => {
@@ -309,5 +314,124 @@ describe("V2 RPC execution point (callRpc via callRpcOrEnqueue and the outbox dr
     const params = PAYLOADS.open_ops_session_v1;
     await callRpcOrEnqueue({ supabase: client, activeRole: "driver" }, "open_ops_session_v1", params);
     expect(client.calls).toEqual([{ schema: "api", name: "open_ops_session_v1", params }]);
+  });
+});
+
+// The three direct V2 calls in mobile-v2-preview-screen.tsx send
+// withMobileV2Attestation(ctx, rpc, { <key>: builder(...) }) through the raw
+// client, so these use the same builders and the same helper.
+const OPENED_AT = "2026-01-01T00:00:00.000Z";
+const DIRECT_CALLS: Array<[string, string, string, Record<string, unknown>]> = [
+  [
+    "device registration",
+    "register_user_device_v1",
+    "p_device",
+    buildMobileV2NativeDeviceRegistrationPayload({
+      deviceIdentifierSha256: "a1b2",
+      platform: "android",
+      deviceLabel: null,
+      appVersion: "1.0.0",
+      osVersion: "14",
+      expoSdk: null,
+      expoRuntime: null,
+    }),
+  ],
+  ["driver shift open", "open_ops_session_v1", "p_input", buildMobileV2StartDriverShiftInput({ deviceId: "dev-0001", openedAt: OPENED_AT })],
+  [
+    "loader session open",
+    "open_ops_session_v1",
+    "p_input",
+    buildMobileV2StartLoaderSessionInput({
+      deviceId: "dev-0001",
+      openedAt: OPENED_AT,
+      context: { bay: "B-01", waveLabel: null, routeLabel: null, cutOff: null },
+    }),
+  ],
+];
+
+describe("V2 direct calls (device registration, driver shift open, loader session open)", () => {
+  test.each(DIRECT_CALLS)("%s: the request carries a fresh envelope", async (_label, rpc, key, payload) => {
+    const client = makeClient();
+    const { attest } = makeAttest(client);
+    const out = await withMobileV2Attestation({ attestRpc: attest }, rpc, { [key]: payload });
+    const challenges = challengeCalls(client);
+    expect(challenges).toHaveLength(1);
+    expect(challenges[0].params.p_input).toMatchObject({ rpc_name: rpc });
+    expect((out[key] as Record<string, any>).metadata).toEqual({
+      ...(payload.metadata as Record<string, unknown>),
+      attestation: expect.objectContaining({
+        provider: "android_play_integrity",
+        challenge_id: "ch-1",
+        integrity_token: "play-token-nonce-1",
+      }),
+    });
+  });
+
+  test.each(DIRECT_CALLS)("%s: refused under enforce on a non-native build, before any challenge", async (_label, rpc, key, payload) => {
+    const client = makeClient();
+    const { attest } = makeAttest(client, { isDevice: false });
+    await expect(withMobileV2Attestation({ attestRpc: attest }, rpc, { [key]: payload })).rejects.toThrow(
+      "Attestation requires a native device build.",
+    );
+    expect(client.calls).toHaveLength(0);
+  });
+});
+
+// The timer drainer is the second drain path (manual sync calls
+// drainMobileV2Outbox with force: true, covered above).
+describe("V2 timer outbox drainer (useMobileV2OutboxDrainer)", () => {
+  async function runTimerDrain(overrides: Partial<MobileAttestRpcDeps>) {
+    const { installJsdomForHooks } = require("./jsdom-hook-env") as typeof import("./jsdom-hook-env");
+    const restoreGlobals = installJsdomForHooks();
+    try {
+      const ReactRuntime = require("react") as typeof import("react");
+      const { renderHook, waitFor } = require("@testing-library/react") as typeof import("@testing-library/react");
+      const { QueryClient, QueryClientProvider } = require("@tanstack/react-query") as typeof import("@tanstack/react-query");
+      const { MobileV2RpcProvider, useMobileV2OutboxDrainer } =
+        require("../../../apps/fieldops/src/mobile-v2-rpc-hooks") as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+      const client = makeClient();
+      const { attest } = makeAttest(client, overrides);
+      const attestRpc = jest.fn(attest);
+      const outbox = drainBundle();
+      await outbox.enqueue({ rpc: "record_scan_event_v1", args: PAYLOADS.record_scan_event_v1 });
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const wrapper = ({ children }: { readonly children: import("react").ReactNode }) =>
+        ReactRuntime.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          ReactRuntime.createElement(MobileV2RpcProvider, {
+            value: { supabase: client, activeRole: "driver", policyContext: {}, attestRpc },
+            children,
+          }),
+        );
+      const { unmount } = renderHook(() => useMobileV2OutboxDrainer({ outbox, tickMs: 60_000 }), { wrapper });
+      try {
+        // The mount drain takes the entry out, then sends it or puts it back.
+        await waitFor(() => expect(attestRpc).toHaveBeenCalledWith("record_scan_event_v1", PAYLOADS.record_scan_event_v1));
+        await waitFor(() =>
+          expect(client.calls.some((c) => c.name === "record_scan_event_v1") || outbox.entries.length === 1).toBe(true),
+        );
+      } finally {
+        unmount();
+        queryClient.clear();
+      }
+      return { client, outbox };
+    } finally {
+      restoreGlobals();
+    }
+  }
+
+  test("timer drain re-attests the queued write fresh", async () => {
+    const { client, outbox } = await runTimerDrain({});
+    const write = client.calls.find((c) => c.name === "record_scan_event_v1");
+    expect(write?.schema).toBe("api");
+    expect(payloadOf(write!.params).metadata.attestation).toMatchObject({ challenge_id: "ch-1" });
+    expect(outbox.entries).toHaveLength(0);
+  });
+
+  test("timer drain with a failing attestation keeps the entry queued and sends nothing", async () => {
+    const { client, outbox } = await runTimerDrain({ readOnline: async () => false });
+    expect(outbox.entries).toEqual([{ rpc: "record_scan_event_v1", args: PAYLOADS.record_scan_event_v1 }]);
+    expect(client.calls).toHaveLength(0);
   });
 });
