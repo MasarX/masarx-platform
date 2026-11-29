@@ -2,7 +2,7 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard v1.29.9.
+Follows engineering standard v1.29.10.
 
 ## Branching and merging
 
@@ -185,11 +185,10 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 
 | Engineering standard rule | Reason for the deviation | Review date |
 | --- | --- | --- |
-| Environments / Security and privacy · Staging rollback rehearsal | The staging deploy audit uses the workflow run summary. The staging rollback command and rehearsal remain in [#200](https://github.com/MasarX/masarx-platform/issues/200). The 22 November deviation applies while production stays paused. Rehearse staging rollback and qualify the production rollback command before the first production deploy. | 2026-11-29 |
-| Environments / Security and privacy · Production deployment and rollback | The production deploy gate, rollback command and audit recording still need implementation. GO: Portfolio Lead 2026-11-22, review 2026-11-29. Accepted only while production stays paused; the production rollback command and a rehearsed staging rollback must exist before the first production deploy ([#200](https://github.com/MasarX/masarx-platform/issues/200)). | 2026-11-29 |
+| Environments / Security and privacy · Staging rollback rehearsal | GitHub lists zero `stg` deploy runs. The staging deploy audit uses the workflow run summary. [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the staging rollback rehearsal. The deviation applies while production stays paused. Rehearse staging rollback and qualify the production rollback command before the first production deploy. | 2026-12-16 |
+| Environments / Security and privacy · Production deployment and rollback | GitHub lists zero `prod` deploy runs. The production deploy gate and audit recording still need implementation, and [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the production rollback command. The deviation applies while production stays paused. Qualify the production rollback command and rehearse staging rollback before the first production deploy. | 2026-12-16 |
 | Environments · Build and attest once on `main`, verify and record the same digest at each deployment | [Deploy DEV](.github/workflows/deploy.yml) still needs to consume, verify and record main-build artifacts. The separate [tag workflow](.github/workflows/release-on-tag.yml) supplies an attested archive for Landing only. [#483](https://github.com/MasarX/masarx-platform/issues/483) tracks promoting the qualified Landing archive and retaining it for the promotion and rollback window. The full change is tracked in [#285](https://github.com/MasarX/masarx-platform/issues/285) and depends on [#236](https://github.com/MasarX/masarx-platform/issues/236) and the staging deploy path ([#243](https://github.com/MasarX/masarx-platform/issues/243)). | 2026-12-15 |
 | Branches, merging and releases · Zero required human approvals | The ruleset still needs to turn off `require_extra_approval_for_unattributed_changes: true`. | 2026-12-15 |
-| Branches, merging and releases · The verdict, enforced by CI | The `ci-gate` verdict step still needs implementation. The merging thread checks manually for a GO naming the current head of a critical PR before enabling auto-merge or queueing it until [#655](https://github.com/MasarX/masarx-platform/issues/655) lands. | 2026-11-29 |
 | Branches, merging and releases · Annotated version and release-candidate tags | A tag push runs the tagged commit's workflow. Earlier commits can run the old publication path. The [pre-tag check](#releases) requires a target on `main` that contains the release tag workflow. Tracked in [#284](https://github.com/MasarX/masarx-platform/issues/284). | 2026-12-02 |
 | Environments / CI/CD · Full CI on pushes to `main` | [Public CI](.github/workflows/public-ci.yml) exercises the full graph on the queue's combined tree before merge. A full suite after merge would repeat that coverage. | 2026-12-15 |
 | CI/CD · PR feedback and full queue suite timing | The November first-attempt sample missed both PR targets and the merge-group p50 target. More speed work is needed beyond timing-weighted pgTAP shards. | 2026-12-15 |
