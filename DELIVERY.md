@@ -37,6 +37,7 @@ Follows engineering standard v1.29.9.
 | [DEV design sweep users](.github/workflows/dev-sweep-users.yml) | Refreshes the synthetic sign-in accounts and delivers the encrypted credential artifact described under [Signed-in DEV sweep](#signed-in-dev-sweep). |
 | [Guarded egress probe](.github/workflows/guarded-egress-probe.yml) | Manual DEV and staging diagnostic that currently reports `not_configured`. |
 | [Release on tag](.github/workflows/release-on-tag.yml) | Verifies the tagged commit and builds, attests and publishes the static Landing archive. |
+| [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) | Manual from `main` after `ci-gate` passes on the exact commit. `build` (30 minutes) builds the embedded-bundle APK and its Detox instrumentation APK; `sign` (10 minutes) signs and verifies both in the signing environment. See [FieldOps Android CI build](#fieldops-android-ci-build). |
 
 - Use the [job timing samples](.github/ci-timings.json) for measured CI and DEV deploy jobs. Set job and step limits in the workflow files from measured timings, plus a margin.
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
@@ -125,6 +126,14 @@ Use the synthetic tenant's read-only `dispatcher` account for Console `/operatio
 - Release tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) are annotated and are created with the owner's login, the organization admin that `release-tags-create` allows, as the engineering standard permits for tag creation. The App never creates release tags.
 - Before creating a tag, fetch `origin/main` and set `RELEASE_SHA` to the full target commit SHA. Run `git merge-base --is-ancestor "$RELEASE_SHA" origin/main` and `git cat-file -e "$RELEASE_SHA:.github/workflows/release-on-tag.yml"`. Stop if either command fails. Verify against GitHub that the commit is in the first-parent history of `main` and that a `ci-gate` check run succeeded on that exact SHA. After creating the tag, read back the tag ref, the annotated tag object's name and the commit the tag object points to.
 - For a hotfix, cut from the deployed tag, test the fix, get the owner's explicit approval before a production deploy, and merge the deployed fix forward through the protected PR path.
+
+### FieldOps Android CI build
+
+Run [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) from `main` after the exact commit passes `ci-gate`. Supply the public anon or publishable key for the disposable fixture. The app connects to device loopback on the [local Supabase API port](supabase/config.toml). Forward that port to the fixture with `adb reverse` when running the tests.
+
+The successful attempt's `fieldops-android-ci-<attempt>` artifact contains the embedded-bundle APK, its same-signed Detox instrumentation APK and a JSON receipt with the source commit, tree, signing certificate and APK hashes. Use the Detox version in the receipt. The [workflow](.github/workflows/fieldops-android-ci.yml) sets retention. This build verifies packaging and signatures. [#679](https://github.com/MasarX/masarx-platform/issues/679) covers installation and the emulator journey, and [#989](https://github.com/MasarX/masarx-platform/issues/989) requires an attestation run on a supported physical device.
+
+The signing environment allows only the `main` branch, so a workflow dispatched from any other branch cannot read its secrets. Only an authorized repository operator may change it, using a MasarX Master-approved settings packet.
 
 ## Deploys
 
