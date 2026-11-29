@@ -35,8 +35,11 @@
     {
       "id": "ci",
       "include_re": [
+        "^scripts/deploy/apply-guard\\.cjs$",
+        "^scripts/deploy/disable-console-v2-dev-subdomain\\.sh$",
         "^\\.github/",
         "^config/ci/",
+        "^scripts/ci-hosted/review-verdict\\.cjs$",
         "^scripts/ops/ci/",
         "^tooling/apps/console-v2-worker/",
         "^scripts/ops/security-(?:audit-inventory|scan-gate)\\.js$",

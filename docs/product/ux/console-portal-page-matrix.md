@@ -14,6 +14,7 @@ Sources:
 - **Console and Portal shell**: `apps/shared/app-layout.tsx` drives locale, config, theme, telemetry, navigation, capabilities, and auth gating via `AuthGate`.
 - **Context**: every console/portal page uses shared `createUiServerClient().context(appKey)` and permission-aware navigation data from `ui.context`.
 - **API surface**: `/api/ui-event` and `/api/resource-download` are frontend server endpoints for telemetry events and signed resource downloads.
+- **Client imports**: supply `name` and `slug` when creating clients through universal import. The database generates each client ID on save.
 - **Field Ops execution boundary**: route acceptance, scan-out, stop progress, customer contact, delivery completion, exceptions, and shift closeout remain Field Ops-owned executor journeys. Console and Portal may expose oversight or support views for the same route/task resources, but they must not become the primary mutation surface for driver execution.
 
 ## Routing conventions
@@ -140,6 +141,7 @@ Sources:
 | Home | `/` | loading, empty, error, denied | Portal landing dashboard. |
 | Sign-in | `/signin` | loading, error, denied | Explicit sign-in route alias for auth entry. |
 | Tracking | `/tracking` | loading, empty, error, denied | Tracking query entry + result filtering. Authenticated shipment results reuse the shipment detail footer, including canonical timeline events and signed proof-of-delivery asset downloads when policy-visible artifacts exist. |
+| Customer delivery signing | `/delivery-signing` | loading, ready, submitted, expired, error | Customer opens the task signing link and submits a signature to the private proof intake. The page supports Arabic, right-to-left layout, and keyboard controls. |
 | Commands catalog | `/commands` | loading, empty, error, denied | Command catalog for tenant users. |
 | Shipment create command | `/commands/shipments.create` | loading, error, denied, submitted | Tenant shipment-create command surface. |
 | Label designer | `/labels/designer` | loading, empty, error, denied | Label designer parity surface. |

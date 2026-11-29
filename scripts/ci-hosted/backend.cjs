@@ -9,8 +9,12 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
-const { captureDatabaseLog, collectStackDiagnostics, isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
+const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
+  isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches } = require('./pgtap.cjs');
+const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
+  exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
+const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
 const { prepareImages } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
@@ -19,6 +23,7 @@ const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const root = process.cwd();
 const HOSTED_PORT_MIN = 15420;
 const HOSTED_PORT_MAX = 15431;
+const CLONE_COMMAND_TIMEOUT = 15000;
 const bucketSections = text => text.split(/(?=^\[)/m).filter(section => section.startsWith('[storage.buckets.')).join('\n');
 function canBindPort(port) {
   return new Promise((resolve, reject) => {
@@ -27,17 +32,17 @@ function canBindPort(port) {
     server.listen(port, '0.0.0.0', () => server.close(error => error ? reject(error) : resolve(true)));
   });
 }
-async function hostedStackPorts(probe = canBindPort) {
+async function hostedStackPorts(probe = canBindPort, withMail = false) {
   // Keep Docker's published ports away from the default Linux ephemeral range.
   const ports = [];
   for (let port = HOSTED_PORT_MIN; port <= HOSTED_PORT_MAX; port++) {
     if (await probe(port)) ports.push(port);
-    if (ports.length === 3) {
-      const [shadowPort, apiPort, dbPort] = ports;
-      return { shadowPort, apiPort, dbPort };
+    if (ports.length === (withMail ? 4 : 3)) {
+      const [shadowPort, apiPort, dbPort, mailPort] = ports;
+      return { shadowPort, apiPort, dbPort, ...(withMail ? { mailPort } : {}) };
     }
   }
-  throw new Error(`Could not find three free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`);
+  throw new Error(`Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`);
 }
 async function installHostedCli(checked, env, temp, bin) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
@@ -93,9 +98,16 @@ async function waitForCronPause(db, wait = delay) {
   throw new Error('pg_cron did not acknowledge the launch pause');
 }
 
-async function configureHostedDatabase(admin, db, logConnections) {
+// Worker clones can spend seconds pre-zeroing each new WAL segment on a slow disk; the shard's database is discarded with its job.
+async function disableHostedWalInitZero(admin) {
+  if ((await admin('ALTER SYSTEM SET wal_init_zero = off', 'SELECT pg_reload_conf()')).trim() !== 't') {
+    throw new Error('Could not reload WAL segment setup for the disposable CI database');
+  }
+}
+
+async function configureHostedDatabase(admin, db, disposableShard) {
   const commands = ["ALTER SYSTEM SET cron.launch_active_jobs = 'off'"];
-  if (logConnections) {
+  if (disposableShard) {
     commands.push(
       'ALTER SYSTEM SET log_connections = on',
       'ALTER SYSTEM SET log_disconnections = on',
@@ -119,6 +131,14 @@ async function reloadHostedCloneLogging(admin, command, level) {
   throw new Error(`Postgres clone logging did not reach ${level}`);
 }
 
+// A backend can exit on its own between the scan and its signal, so count what is left instead of trusting each signal.
+const releasePostgres = "DO $$BEGIN PERFORM pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = 'postgres'; END$$";
+const postgresConnections = "SELECT count(*) FROM pg_stat_activity WHERE datname = 'postgres'";
+
+async function releasePostgresConnections(admin, message) {
+  if ((await admin(releasePostgres, postgresConnections)).trim() !== '0') throw new Error(message);
+}
+
 async function cloneHostedDatabases(admin, databases, created, restore = admin) {
   if (!databases.length) return;
   const { owner, limit, explicitAcl } = JSON.parse(await admin(`SELECT json_build_object(
@@ -126,9 +146,9 @@ async function cloneHostedDatabases(admin, databases, created, restore = admin) 
     FROM pg_database WHERE datname = 'postgres'`));
   try {
     await admin('ALTER DATABASE postgres ALLOW_CONNECTIONS false');
-    const live = (await admin("SELECT bool_and(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE datname = 'postgres'")).trim();
-    if (live && live !== 't') throw new Error('Could not release connections to the migrated template');
+    await releasePostgresConnections(admin, 'Could not release connections to the migrated template');
     for (const database of databases) {
+      // Avoid the forced checkpoints that can exhaust the clone deadline.
       await admin(`CREATE DATABASE ${database} TEMPLATE postgres STRATEGY WAL_LOG OWNER ${owner} CONNECTION LIMIT ${limit}`);
       created.push(database);
       if (explicitAcl) {
@@ -207,6 +227,80 @@ async function withHostedCloneIsolation(admin, restore, clone) {
   }
 }
 
+async function withHostedCloneServices({ checked, env, project, summary, remaining = () => CLONE_COMMAND_TIMEOUT }, clone) {
+  const cloneBudget = () => Math.min(CLONE_COMMAND_TIMEOUT, remaining());
+  const services = (await checked('docker', ['ps', '--filter', `label=com.supabase.cli.project=${project}`, '--format', '{{.Names}}'],
+    env, cloneBudget(), { quiet: true })).trim().split(/\s+/).filter(name => name && name !== `supabase_db_${project}`)
+    .map(container => {
+      const service = container.slice(0, -(project.length + 1));
+      if (container !== `${service}_${project}` || !/^supabase_[a-z0-9_]+$/.test(service)) {
+        throw new Error('Unexpected auxiliary container name in hosted clone window');
+      }
+      return { container, service };
+    });
+  if (!services.length) return clone();
+
+  async function changeServices(step, options, timeout) {
+    const results = await Promise.allSettled(services.map(({ container, service }) =>
+      stage(summary, `database-clone-${step}:${service}`, async () => {
+        try {
+          await checked('docker', [step, ...options, container], env, timeout, { quiet: true, printQuietFailure: false });
+        } catch (error) {
+          const timedOut = Boolean(error.failure?.timeout);
+          const failure = new Error(`Docker ${step} ${timedOut ? 'timed out' : 'failed'} for ${service}`);
+          failure.failure = { timeout: timedOut };
+          throw failure;
+        }
+      })));
+    const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) {
+      const error = new Error(failures.map(failure => failure.message).join('; '));
+      error.failure = { timeout: failures.some(failure => failure.failure.timeout) };
+      throw error;
+    }
+  }
+
+  // The job tears down its disposable stack on a failed stop. Starting then could race a pending stop.
+  await changeServices('stop', ['--time', '1'], cloneBudget());
+  let cloneError;
+  try {
+    return await clone();
+  } catch (error) {
+    cloneError = error;
+    throw error;
+  } finally {
+    try { await changeServices('start', [], CLONE_COMMAND_TIMEOUT); }
+    catch (error) {
+      if (!cloneError) throw error;
+      console.error(error.message);
+    }
+  }
+}
+
+const integrationSnapshot = 'integration_pristine';
+
+async function snapshotIntegrationDatabase({ checked, env, admin, dockerRoot, project, summary }) {
+  const size = Number((await admin("SELECT pg_database_size('postgres')")).trim());
+  if (!Number.isSafeInteger(size) || size < 1) throw new Error('Could not measure the pristine integration database');
+  diskFloor(dockerRoot, size);
+  await withHostedCloneServices({ checked, env, project, summary }, () =>
+    withHostedCloneIsolation(admin, admin, restore =>
+      cloneHostedDatabases(admin, [integrationSnapshot], [], restore)));
+  return (await admin(`SELECT oid FROM pg_database WHERE datname = '${integrationSnapshot}'`)).trim();
+}
+
+async function activateIntegrationDatabase(admin, expectedOid) {
+  if (!/^[1-9]\d*$/.test(expectedOid)) throw new Error('Missing pristine integration database identity');
+  await admin('ALTER DATABASE postgres ALLOW_CONNECTIONS false');
+  await releasePostgresConnections(admin, 'Could not release pgTAP database connections');
+  // Keep the local services' normal database name and switch both names atomically.
+  await admin(`ALTER DATABASE postgres RENAME TO pgtap_completed;
+    ALTER DATABASE ${integrationSnapshot} RENAME TO postgres`);
+  const actualOid = (await admin("SELECT oid FROM pg_database WHERE datname = 'postgres'")).trim();
+  if (actualOid !== expectedOid) throw new Error('The integration database does not match the pristine snapshot');
+}
+
 function availableMemory() {
   const match = /^MemAvailable:\s+(\d+) kB$/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'));
   if (!match) throw new Error('Hosted runner did not report MemAvailable');
@@ -281,27 +375,21 @@ async function runHostedShard({ selected, checked, testEnv, admin, summary, dock
   try {
     const [setupResult] = await Promise.allSettled([execute('setup', setup.length ? setup : selected.slice(0, 1), 'postgres', !setup.length)]);
     if (setupResult.status === 'rejected' && !fs.existsSync('ci-reports/pgtap-setup.json')) throw setupResult.reason;
-    const boundedAdmin = (...commands) => admin(Math.min(15000, remaining()), ...commands);
+    const boundedAdmin = (...commands) => admin(Math.min(CLONE_COMMAND_TIMEOUT, remaining()), ...commands);
     const cloneAdmin = (...commands) => timeHostedCloneCommand(summary, boundedAdmin, ...commands);
     const migratedDatabaseBytes = Number((await cloneAdmin("SELECT pg_database_size('postgres')")).trim());
     if (!Number.isSafeInteger(migratedDatabaseBytes) || migratedDatabaseBytes < 1) throw new Error('Could not measure migrated database size');
     summary.migratedDatabaseBytes = migratedDatabaseBytes;
     console.log(`Migrated database size: ${migratedDatabaseBytes} bytes`);
     diskFloor(dockerRoot, databases.length * migratedDatabaseBytes);
-    const services = (await checked('docker', ['ps', '--filter', `label=com.supabase.cli.project=${project}`, '--format', '{{.Names}}'],
-      testEnv, Math.min(15000, remaining()), { quiet: true })).trim().split(/\s+/)
-      .filter(name => name && name !== `supabase_db_${project}`);
-    const restoreAdmin = (...commands) => admin(15000, ...commands);
+    const restoreAdmin = (...commands) => admin(CLONE_COMMAND_TIMEOUT, ...commands);
     let results;
     try {
-      try {
-        if (services.length) await checked('docker', ['stop', ...services], testEnv, Math.min(15000, remaining()));
+      await withHostedCloneServices({ checked, env: testEnv, project, summary, remaining }, async () => {
         await withHostedCloneIsolation(cloneAdmin, restoreAdmin, async restoreTemplate => {
           await cloneHostedDatabases(cloneAdmin, databases, created, restoreTemplate);
         });
-      } finally {
-        if (services.length) await checked('docker', ['start', ...services], testEnv, 15000);
-      }
+      });
       diskFloor(dockerRoot);
       results = await Promise.allSettled(workers.map((files, index) => execute(`worker-${index}`, files, index === 0 ? 'postgres' : databases[index - 1])));
     } finally {
@@ -383,12 +471,15 @@ function diskFloor(directory, cloneBytes = 0) {
     throw new Error('Less than 6 GiB free; backend qualification blocked');
   }
 }
-function completePins(pins) {
+const integrationImages = { postgrest: 'supabase/postgrest', 'edge-runtime': 'supabase/edge-runtime', mailpit: 'supabase/mailpit' };
+function completePins(pins, integration = false) {
   const expected = { database: 'supabase/postgres', auth: 'supabase/gotrue', storage: 'supabase/storage-api', gateway: 'supabase/kong', realtime: 'supabase/realtime' };
+  if (integration) Object.assign(expected, integrationImages);
   return Array.isArray(pins) && pins.length === Object.keys(expected).length && Object.entries(expected).every(([role, image]) =>
     pins.filter(pin => pin.role === role && pin.image === image && /^[a-zA-Z0-9_.-]+$/.test(pin.tag)
       && /^sha256:[a-f0-9]{64}$/.test(pin.digest) && /^sha256:[a-f0-9]{64}$/.test(pin.image_id)
-      && pin.mirror === 'ghcr.io' && /^[a-zA-Z0-9_.-]+$/.test(pin.cli_tag)).length === 1);
+      && pin.mirror === 'ghcr.io'
+      && /^[a-zA-Z0-9_.-]+$/.test(pin.cli_tag)).length === 1);
 }
 function mainSwitch(env = process.env, read = git, file = targetFile) {
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main') return '';
@@ -461,6 +552,10 @@ async function qualify(diagnostic) {
   const disposableShard = isHostedPgtap(process.env);
   if (disposableShard && pinState.qualificationOnly) throw new Error('Hosted pgTAP database init requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && needsHostedDatabaseInit(process.env);
+  if (disposableShard) {
+    pins.push(...JSON.parse(fs.readFileSync('config/ci/hosted-integration-images.json', 'utf8')));
+    if (!completePins(pins, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
+  }
   const workers = process.env.PGTAP_WORKERS || 'nproc';
   if (disposableShard) hostedWorkerLimit(workers, PGTAP_WORKER_CAP);
   const selected = shard ? shardFiles(fs.readdirSync('supabase/tests/pgtap'), shard, { hosted: disposableShard }) : undefined;
@@ -485,10 +580,11 @@ async function qualify(diagnostic) {
   const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
     QA_RUN_ID: '', NX_DAEMON: 'false', PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const cli = path.join(bin, 'supabase');
-  let started = false; let guard; let cliEnv = env; let dockerRoot;
+  let started = false; let guard; let cliEnv = env; let dockerRoot; let integrationStackStartedAt;
+  let stopIntegrationEdgeEvents;
   const summary = { stages: [], sha: process.env.GITHUB_SHA || 'unknown', migrations: 0, pgtap: 'NOT_RUN',
     ...(shard ? { shard, selected, files: [] } : {}),
-    integration: 'SKIPPED_BY_DESIGN: local equivalence of the integration inventory is unproved',
+    integration: disposableShard ? 'NOT_RUN' : 'DEFERRED_TO_HOSTED_SHARDS',
     serviceImagePins: pinState.qualificationOnly ? 'PIN_NEEDED' : 'resolved SHA-256 indices', imageQualificationOnly: pinState.qualificationOnly, ok: false };
   fs.mkdirSync('ci-reports', { recursive: true });
   const logFile = `ci-reports/${reportName}.log`;
@@ -538,24 +634,59 @@ async function qualify(diagnostic) {
     // This workdir owns an empty DB. No remote profiles, seed files or cached schema are copied.
     const sb = path.join(temp, 'supabase');
     diagnostic.stage = 'stack-configuration';
-    summary.stackPorts = await hostedStackPorts();
-    const { dbPort } = summary.stackPorts;
-    writeHostedStackConfig(temp, project, summary.stackPorts, major, ['site_url = "http://127.0.0.1:3001"']);
-    diagnostic.stage = 'stack-start';
+    if (disposableShard) {
+      await timed('edge-preparation', async () => {
+        await checked('npm', ['run', 'edge:sync-shared'], env);
+        await checked('npm', ['run', 'edge:prepare-resource-import-exceljs'], env);
+        fs.cpSync('supabase/functions', path.join(sb, 'functions'), { recursive: true });
+      });
+    }
+    summary.stackPorts = await hostedStackPorts(canBindPort, disposableShard);
+    const { apiPort, dbPort, mailPort } = summary.stackPorts;
+    const edge = disposableShard ? integrationEdgeEnvironment(apiPort) : undefined;
+    const edgeRuntimeEnv = edge && { ...edge.vars, RUST_LOG: 'info,deno::cache::cache_db=trace' };
+    if (edge) {
+      Object.assign(env, edge.vars);
+      // The Edge worker reaches Kong on the stack network.
+      cliEnv = { ...cliEnv, ...edgeRuntimeEnv, EDGE_SUPABASE_URL: 'http://kong:8000',
+        SUPABASE_AUTH_JWT_SECRET: edge.jwtSecret };
+    }
+    writeHostedStackConfig(temp, project, summary.stackPorts, major, [
+      'site_url = "http://127.0.0.1:3001"',
+      ...(edge ? ['jwt_secret = "env(SUPABASE_AUTH_JWT_SECRET)"',
+        '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
+        '[edge_runtime.secrets]', ...Object.keys(edgeRuntimeEnv).map(name => `${name} = "env(${name})"`),
+        ...integrationFunctionConfig(), '[local_smtp]', 'enabled = true', `port = ${mailPort}`] : []),
+    ]);
+    const startStack = (name, excludedServices) => {
+      const exclude = excludedServices.join(',');
+      console.log(`Stack service exclusions: ${exclude}`);
+      return timed(name, () => checked(cli, ['start', '--debug', '--workdir', temp, '-x', exclude], cliEnv, 6 * 60000));
+    };
     started = true; // A partial start must also be stopped.
-    console.log(`Stack service exclusions: ${lane.exclude.join(',')}`);
-    await timed('stack-start', () => checked(cli, ['start', '--debug', '--workdir', temp, '-x', lane.exclude.join(',')], cliEnv, 6 * 60000));
+    await startStack('stack-start', lane.exclude);
     if (useDatabaseInit) {
       summary.databasePid1 = await timed('database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
     }
     diagnostic.stage = 'stack-status';
     const status = JSON.parse(await checked(cli, ['status', '--workdir', temp, '-o', 'json'], cliEnv, undefined, { quiet: true }));
-    if (!status.DB_URL) throw new Error('Local stack did not provide DB_URL');
+    if (!status.DB_URL?.trim()) throw new Error('Local stack did not provide DB_URL for DATABASE_URL');
     if (new URL(status.DB_URL).port !== String(dbPort)) throw new Error('Local stack reported an unexpected database port');
     Object.assign(env, { DATABASE_URL: status.DB_URL, DATABASE_URL_DIRECT: status.DB_URL,
       SUPABASE_URL: status.API_URL || '', SUPABASE_ANON_KEY: status.ANON_KEY || '',
       SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY || '', WORKSPACE_NAME: project });
     local.assertLoopbackOnly(env, 'local stack');
+    if (edge) {
+      const missing = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY']
+        .filter(name => !env[name].trim());
+      if (missing.length) throw new Error(`Local integration stack did not provide ${missing.join(', ')}`);
+      if (new URL(env.SUPABASE_URL).port !== String(apiPort)) {
+        throw new Error('Local integration stack reported an unexpected SUPABASE_URL port');
+      }
+      if (!isJwtSignedWithSecret(env.SUPABASE_SERVICE_ROLE_KEY, edge.jwtSecret)) {
+        throw new Error('Local integration stack reported a SUPABASE_SERVICE_ROLE_KEY with the wrong signing key');
+      }
+    }
     diagnostic.stage = 'database-connect';
     const { Client } = require('pg');
     const db = new Client({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
@@ -574,6 +705,7 @@ async function qualify(diagnostic) {
       // Disable background ANALYZE before exposing the application migrations to this stack.
       summary.autovacuum = await timed('autovacuum-off', () => disableHostedAutovacuum(status.DB_URL, dbPort, stackAdmin, db));
       // The disposable fixture uses the registered schedules without launching background jobs.
+      if (disposableShard) await disableHostedWalInitZero(stackAdmin);
       await timed('cron-pause', () => configureHostedDatabase(stackAdmin, db, disposableShard));
       const versions = migrationInventory(fs.readdirSync('supabase/migrations'));
       fs.rmdirSync(path.join(sb, 'migrations'));
@@ -628,12 +760,24 @@ async function qualify(diagnostic) {
       console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
     } finally { await db.end(); }
     if (shard) {
+      const templateAdmin = (...commands) => stackAdminFor('template1', CLONE_COMMAND_TIMEOUT, ...commands);
+      const integrationOid = edge && await timed('integration-database-snapshot', () =>
+        snapshotIntegrationDatabase({ checked, env, admin: templateAdmin, dockerRoot, project, summary }));
+      if (edge) {
+        // Keep the replayed volume and let the CLI start and health-check PostgREST against it.
+        await timed('integration-stack-stop', () => checked(cli, ['stop', '--workdir', temp], cliEnv, 120000));
+        const integrationExclude = lane.exclude.filter(service => !Object.hasOwn(integrationImages, service));
+        integrationStackStartedAt = new Date().toISOString();
+        stopIntegrationEdgeEvents = observeIntegrationEdgeLifecycle({ project, env, since: integrationStackStartedAt });
+        await startStack('integration-stack-start', integrationExclude);
+        await timed('integration-database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
+      }
       if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) {
         // Only the disposable stack administrator can persist custom database settings.
         await stackAdmin(`DO $fixture$
           BEGIN
             EXECUTE format('ALTER DATABASE %I SET app.local_label_renderer_url = %L', current_database(),
-              concat('http', '://', concat_ws('.', 127, 0, 0, 1), ':54321/functions/v1/label-renderer'));
+              concat('http', '://', concat_ws('.', 127, 0, 0, 1), ':${apiPort}/functions/v1/label-renderer'));
           END
         $fixture$`);
       }
@@ -659,6 +803,33 @@ async function qualify(diagnostic) {
       if (JSON.stringify(rows.map(row => row.file)) !== JSON.stringify(selected) || rows.some(row => row.status !== 'passed')) throw new Error('Incomplete pgTAP shard results');
       summary.pgtap = 'passed';
       summary.ok = true;
+      if (edge) {
+        diagnostic.stage = 'integration';
+        summary.integration = 'running';
+        const deadline = pgtapDeadline(Date.now(), env.JOB_STARTED_AT);
+        const remaining = () => {
+          const milliseconds = deadline - Date.now();
+          if (milliseconds < 1) throw new Error('Integration shard exceeded the database job deadline');
+          return milliseconds;
+        };
+        const integrationAdmin = (...commands) => stackAdminFor('postgres', Math.min(15000, remaining()), ...commands);
+        summary.integrationDatabase = await timed('integration-database-restore', async () => {
+          await activateIntegrationDatabase(templateAdmin, integrationOid);
+          const settings = await restoreIntegrationDatabase(integrationAdmin);
+          return { ...settings, origin: 'pristine-migrated-snapshot' };
+        });
+        await integrationAdmin("NOTIFY pgrst, 'reload schema'");
+        await timed(`integration:${shard}`, async () => {
+          const chosen = integrationShardFiles(shard);
+          const files = await runIntegration(chosen, env, checked, remaining, path.join(temp, 'integration-jest.json'));
+          summary.integrationFiles = files;
+          const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
+          const verdict = integrationCoverage([{ shard, integration: 'passed', integrationFiles: files }], chosen, entries);
+          if (!verdict.ok) throw new Error(verdict.errors.join('\n'));
+          summary.integrationKnownFailures = verdict.knownFailures;
+        });
+        summary.integration = 'passed';
+      }
     } else {
       diagnostic.stage = 'backend-lint';
       await backendLint(summary, local.loadBackendLocalPreSuiteCommands(), lint => checked('npm', ['run', lint.script], {
@@ -670,10 +841,17 @@ async function qualify(diagnostic) {
     console.log(summary.integration);
     diagnostic.stage = 'complete';
   } catch (error) {
+    summary.ok = false;
     if (summary.pgtap === 'running') summary.pgtap = 'failed';
+    if (summary.integration === 'running') summary.integration = 'failed';
     if (guard && fs.existsSync(guard.policyFile)) diagnostic.imagePolicy = { ...diagnostic.imagePolicy, ...JSON.parse(fs.readFileSync(guard.policyFile, 'utf8')) };
     saveFailure(diagnostic, error, environmentSecrets(env)); // Persist before stack teardown and temporary-file removal.
-    if (started && diagnostic.stage === 'stack-start') {
+    if (summary.integration === 'failed') {
+      diagnostic.integrationEdge = await captureIntegrationEdge({ project, env, since: integrationStackStartedAt,
+        stopEvents: stopIntegrationEdgeEvents }).catch(() => null);
+      console.log(`Integration Edge diagnostics: ${JSON.stringify(diagnostic.integrationEdge)}`);
+      saveFailure(diagnostic, error, environmentSecrets(env));
+    } else if (started && ['stack-start', 'integration-stack-start'].includes(diagnostic.stage)) {
       diagnostic.startupDiagnostics = await stage(summary, 'stack-diagnostics', () => collectStackDiagnostics({
         project, env, dockerRoot, imagePolicy: diagnostic.imagePolicy, logFile,
       })).catch(diagnosticError => ({ error: sanitize(diagnosticError.message) }));
@@ -685,6 +863,7 @@ async function qualify(diagnostic) {
     if (started && (!summary.ok || diagnostic.failure)) {
       await captureDatabaseLog({ project, env, logFile: 'ci-reports/postgres-server.log' });
     }
+    await stopIntegrationEdgeEvents?.();
     // Each pgTAP job on a GitHub-hosted runner owns a disposable VM.
     if (started && disposableShard) console.log('Stack stop delegated to GitHub-hosted VM teardown');
     if (started && !disposableShard) {
@@ -727,4 +906,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, dropHostedDatabases, withHostedCloneIsolation, pgtapDeadline };
+module.exports = { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };

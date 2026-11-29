@@ -1,6 +1,9 @@
 import type { MobilePlatform } from "./mobile-shell-policy";
 
 export type MobileScanInputMode = "camera" | "scanner";
+// #602: what a recorded scan says it came from. Manual entry is gated by the
+// scan policy's `manual_entry` block, never by `scan_input_modes`.
+export type MobileScanEntryMode = MobileScanInputMode | "manual_entry";
 
 export function normalizeScanBarcode(value: string): string {
   // Scanner prefixes and suffixes are transport framing. Keep separators inside the barcode.
@@ -10,6 +13,14 @@ export function normalizeScanBarcode(value: string): string {
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   return value as Record<string, unknown>;
+}
+
+// Symbologies the camera decodes for parcel labels; shared by every scan screen.
+export const MOBILE_SCAN_CAMERA_BARCODE_TYPES: Array<"qr" | "code128" | "ean13" | "ean8" | "upc_a" | "upc_e"> = ["qr", "code128", "ean13", "ean8", "upc_a", "upc_e"];
+
+export function readAcceptedScanTypes(policyValue: unknown): string[] {
+  const types = asRecord(policyValue).accepted_scan_types;
+  return Array.isArray(types) ? types.map((value) => String(value)) : [];
 }
 
 export function defaultScanInputModeForPlatform(

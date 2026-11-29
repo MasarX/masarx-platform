@@ -46,9 +46,10 @@ test('keeps deploy and its summary on push and on the normal dispatch mode', () 
   const deployCondition = "github.event_name == 'push' || inputs.mode == 'deploy'";
   expect(workflow.jobs.database.if).toBe(deployCondition);
   expect(workflow.jobs.summary.if).toBe(`\${{ always() && (${deployCondition}) }}`);
-  for (const target of ['console', 'portal', 'landing', 'ingress']) {
+  for (const target of ['console', 'console-v2', 'portal', 'landing', 'ingress']) {
     expect(workflow.jobs[target].needs).toBe('database');
     expect(workflow.jobs[target].if).toContain("needs.database.result == 'success'");
+    expect(workflow.jobs.summary.needs).toContain(target);
   }
 });
 

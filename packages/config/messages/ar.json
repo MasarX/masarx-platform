@@ -360,6 +360,7 @@
       "previewFailed": "تعذر السماح بالمعاينة الخاصة. حاول مجددًا."
     },
     "common": {
+      "errorReference": "المرجع: ⁦{id}⁩",
       "workflowFirst": "‏Workflow-first",
       "remove": "‏Remove",
       "invalidJson": "‏أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
@@ -413,6 +414,21 @@
           "passwordRequired": "‏Password is required.",
           "signInFailed": "Sign-in failed. Try again or contact support."
         }
+      },
+      "mfa": {
+        "title": "التحقق بتطبيق المصادقة",
+        "description": "استخدم تطبيق المصادقة للمتابعة.",
+        "continue": "متابعة",
+        "setupInstructions": "امسح رمز الاستجابة السريعة في تطبيق المصادقة، ثم أدخل الرمز الذي ينشئه التطبيق.",
+        "qrLabel": "رمز الاستجابة السريعة لإعداد المصادقة",
+        "manualKey": "مفتاح الإعداد اليدوي",
+        "factorLabel": "تطبيق المصادقة",
+        "codeLabel": "رمز المصادقة المكوّن من ستة أرقام",
+        "verify": "تحقق",
+        "signOut": "تسجيل الخروج",
+        "setupFailed": "تعذّر إعداد تطبيق المصادقة. حاول مرة أخرى.",
+        "verificationFailed": "تعذّر التحقق. أدخل رمزًا جديدًا وحاول مرة أخرى.",
+        "signOutFailed": "تعذّر تسجيل الخروج. حاول مرة أخرى."
       },
       "gate": {
         "contextError": "‏Failed to load UI context.",
@@ -3565,13 +3581,6 @@
       "calls": "‏الاستدعاءات",
       "avgResponse": "‏متوسط الاستجابة"
     },
-    "dispatchBoard": {
-      "unassigned": "‏غير مُعيَّن",
-      "allJobsAssigned": "‏تم تعيين جميع المهام",
-      "drivers": "‏السائقون",
-      "eta": "‏الوقت المتوقع",
-      "noJobsDropHere": "‏لا توجد مهام — أسقط هنا للتعيين"
-    },
     "pickupStatus": {
       "unknown": "غير معروف",
       "statuses": {
@@ -3606,7 +3615,9 @@
       "dismissAriaLabel": "‏تجاهل قائمة الإعداد"
     },
     "kanbanBoard": {
-      "noItems": "‏لا توجد عناصر"
+      "noItems": "‏لا توجد عناصر",
+      "moveTo": "‏نقل إلى عمود…",
+      "moveCard": "‏نقل إلى عمود: {card}"
     },
     "pickupOperations": {
       "form": {

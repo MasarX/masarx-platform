@@ -108,7 +108,8 @@ export type MobileV2TraceEventStep =
   | "loader.submit.press"
   | "loader.submit.blocked"
   | "loader.submit.route_load.start"
-  | "loader.submit.route_load.readback";
+  | "loader.submit.route_load.readback"
+  | "stop_scan.result";
 
 export function emitMobileV2TraceEvent(
   step: MobileV2TraceEventStep,

@@ -22,6 +22,16 @@ name: Deploy dev
       project_ref:
         description: DEV Supabase project ref (required in dry-run mode before the deploy variable is set)
         type: string
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      mode:
+        type: string
+        default: deploy
+      expected_sha:
+        type: string
 
 permissions:
   contents: read
@@ -32,6 +42,7 @@ defaults:
 
 env:
   DEPLOY_ENV: ${{ inputs.environment || 'dev' }}
+  STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
   CI: 'true'
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   NEXT_TELEMETRY_DISABLED: '1'
@@ -530,33 +541,50 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       EDGE_FROZEN_WORKDIR: &edge-frozen-workdir .edge-frozen
+      DEPLOY_TARGET_ENV: &deploy-target-env ${{ vars.DEPLOY_TARGET_ENV }}
     permissions:
       actions: read
+      checks: read
       contents: read
     # shortcut: Allow time for the first full apply, then set the steady-state limit from the measured first-deploy time.
     timeout-minutes: &dev-db-deploy-timeout-minutes 180
-    environment: dev
+    environment: ${{ inputs.environment || 'dev' }}
     concurrency:
-      group: deploy-dev-database
+      group: deploy-${{ inputs.environment || 'dev' }}-database
       cancel-in-progress: false
     outputs:
       superseded: ${{ steps.apply_guard.outputs.superseded }}
       configured: ${{ steps.guard.outputs.configured }}
       not_configured: ${{ steps.guard.outputs.configured == 'false' }}
+      database_apply: ${{ steps.record_apply_completion.outcome == 'success' && 'success' || steps.deploy.outputs.attempted == 'true' && 'incomplete' || 'unrecorded' }}
+      edge_publication: ${{ steps.deploy.outputs.apply_completed == 'true' && steps.deploy.outcome || 'skipped' }}
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
     steps:
       - name: Guard configuration
         id: guard
         env:
           CONFIGURED: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_DB_PASSWORD != '' && secrets.SUPABASE_JWT_SECRET != '' && vars.SUPABASE_PROJECT_REF != '' }}
-        run: |
+        run: &guard-deploy-configuration |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
-            *) echo '::error::Deployment requires the dev environment and the main branch ref'; exit 1 ;;
+            stg:*)
+              if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
+                echo '::error::Staging deployment requires a numbered release candidate tag'
+                exit 1
+              fi
+              ;;
+            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
           esac
+          if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
+            CONFIGURED=false
+          fi
           printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
           if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::database skipped: not configured'
+            if [[ "$DEPLOY_ENV" == stg ]]; then
+              echo "::error::$GITHUB_JOB is not configured for staging. Check the target marker and required environment settings."
+              exit 1
+            fi
+            echo "::notice::$GITHUB_JOB skipped: not configured"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
@@ -576,6 +604,8 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           DEV_DB_REARMED_AT: ${{ vars.DEV_DB_REARMED_AT }}
+          DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
+          DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
         run: node scripts/deploy/apply-guard.cjs
       - name: Install locked edge dependencies
         if: &prepare-dev-edge steps.guard.outputs.configured == 'true' && steps.apply_guard.outputs.superseded == 'false'
@@ -615,11 +645,23 @@ jobs:
         id: edge_lock
         if: *prepare-dev-edge
         run: &verify-edge-lock node scripts/edge/verify-frozen-lock.cjs
+      - name: Verify staging egress before database apply
+        id: egress_preflight
+        if: env.DEPLOY_ENV == 'stg' && steps.edge_lock.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
+          cli="$RUNNER_TEMP/deploy-tools/supabase"
+          "$cli" secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null |
+            node scripts/deploy/guarded-egress.cjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Apply migrations and deploy registered edge functions
         id: deploy
-        if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false' && steps.edge_lock.outcome == 'success'
+        if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false' && steps.edge_lock.outcome == 'success' && (env.DEPLOY_ENV == 'dev' || steps.egress_preflight.outcome == 'success')
         env: &dev-database-env
-          EDGE_DISPATCH_ENABLED: ${{ env.DEPLOY_ENV == 'dev' && 'true' || 'false' }}
+          EDGE_DISPATCH_ENABLED: ${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
@@ -630,6 +672,7 @@ jobs:
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
         run: |
           set -euo pipefail
+          : "${DEPLOY_ENV:?Deployment environment is required}"
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           mapfile -t edge_deploy < edge-deploy.tsv
           if (( ${#edge_deploy[@]} == 0 )); then
@@ -706,13 +749,18 @@ jobs:
           fi
           rm -f "$deploy_temp/db-push.log" "$deploy_temp/edge-secret-metadata.json"; rmdir "$deploy_temp"' EXIT
           : > "$deploy_temp/db-push.log"
-          bash scripts/deploy/prepare-executor-plan.sh
+          preapply_mode=executor
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            preapply_mode=renderer
+          fi
+          bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           export NO_COLOR=1
           "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
             bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
           apply_status=0
           apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
+          printf 'apply_completed=true\n' >> "$GITHUB_OUTPUT"
           trap 'exec 1>&3 2>&4 3>&- 4>&-; echo "::error::Edge secret update failed" >&2' ERR
           exec 3>&1 4>&2 >/dev/null 2>&1
           "$cli" secrets set --project-ref "$SUPABASE_PROJECT_REF" --env-file "$secret_file"
@@ -737,8 +785,10 @@ jobs:
               const { createHash } = require("node:crypto");
               const listed = JSON.parse(readFileSync(0, "utf8"));
               const local = readFileSync(process.env.EDGE_SECRET_FILE, "utf8");
+              const { DEPLOY_ENV } = process.env;
               const names = ["LABEL_RENDERER_SIGNING_KEY", "LABEL_RENDERER_GATEWAY_JWT"];
-              if (process.env.DEPLOY_ENV === "dev") names.push("EDGE_ENVIRONMENT", "EDGE_INTERNAL_CALLER_ROLES");
+              if (DEPLOY_ENV !== undefined) names.push("EDGE_INTERNAL_CALLER_ROLES");
+              if (DEPLOY_ENV === "dev") names.push("EDGE_ENVIRONMENT");
               for (const name of names) {
                 const value = local.match(new RegExp(`^${name}=(.+)$`, "m"))?.[1];
                 if (!value || listed.find(entry => entry.name === name)?.value !== createHash("sha256").update(value).digest("hex")) {
@@ -754,8 +804,16 @@ jobs:
           while IFS=$'\t' read -r function_name auth_mode; do
             flags=()
             if [[ "$auth_mode" == public_no_jwt ]]; then flags+=(--no-verify-jwt); fi
-            "$cli" functions deploy "$function_name" --project-ref "$SUPABASE_PROJECT_REF" --use-api --workdir "$EDGE_FROZEN_WORKDIR" "${flags[@]}"
+            "$cli" functions deploy "$function_name" --project-ref "$SUPABASE_PROJECT_REF" --use-api --workdir "$EDGE_FROZEN_WORKDIR" "${flags[@]}" || {
+              status=$?
+              printf '::error::Edge publication failed for %s.\n' "$function_name"
+              exit "$status"
+            }
           done < <(printf '%s\n' "${edge_deploy[@]}")
+      - name: Record database apply completion
+        id: record_apply_completion
+        if: ${{ always() && steps.deploy.outputs.apply_completed == 'true' }}
+        run: echo 'Database apply completed'
       - name: Record database push attempt
         if: ${{ always() && steps.deploy.outputs.attempted == 'true' }}
         run: echo 'Database push started'
@@ -766,7 +824,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 3
     environment:
       name: dev
       deployment: false
@@ -946,10 +1004,12 @@ jobs:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    environment: dev
+    timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 3 }}
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency:
-      group: deploy-dev-console
+      group: deploy-${{ inputs.environment || 'dev' }}-console
       cancel-in-progress: false
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
@@ -959,15 +1019,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID_CONSOLE != '' && vars.NEXT_PUBLIC_SUPABASE_URL != '' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            *) echo '::error::Deployment requires the dev environment and the main branch ref'; exit 1 ;;
-          esac
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::console skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1029,7 +1081,9 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > ".vercel/output/static/$marker"
           url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$GITHUB_SHA")"
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
-          node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
+          fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
 
   console-v2:
@@ -1102,10 +1156,12 @@ jobs:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    environment: dev
+    timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 3 }}
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency:
-      group: deploy-dev-portal
+      group: deploy-${{ inputs.environment || 'dev' }}-portal
       cancel-in-progress: false
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
@@ -1115,15 +1171,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID_PORTAL != '' && vars.NEXT_PUBLIC_SUPABASE_URL != '' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            *) echo '::error::Deployment requires the dev environment and the main branch ref'; exit 1 ;;
-          esac
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::portal skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1185,7 +1233,9 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > ".vercel/output/static/$marker"
           url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$GITHUB_SHA")"
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
-          node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
+          fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
 
   e2e-report:
@@ -1254,10 +1304,12 @@ jobs:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: dev
+    timeout-minutes: ${{ inputs.environment == 'stg' && 20 || 2 }}
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency:
-      group: deploy-dev-landing
+      group: deploy-${{ inputs.environment || 'dev' }}-landing
       cancel-in-progress: false
     outputs:
       url: ${{ steps.deploy.outputs.url }}
@@ -1267,15 +1319,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && vars.CLOUDFLARE_PAGES_PROJECT_LANDING != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            *) echo '::error::Deployment requires the dev environment and the main branch ref'; exit 1 ;;
-          esac
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::landing skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1333,10 +1377,12 @@ jobs:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: dev
+    timeout-minutes: ${{ inputs.environment == 'stg' && 15 || 1 }}
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency:
-      group: deploy-dev-ingress
+      group: deploy-${{ inputs.environment || 'dev' }}-ingress
       cancel-in-progress: false
     outputs:
       url: ${{ steps.deploy.outputs.url }}
@@ -1346,15 +1392,7 @@ jobs:
         id: guard
         env:
           CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && vars.SUPABASE_PROJECT_REF != '' && vars.CORS_ALLOW_ORIGIN != '' }}
-        run: |
-          case "$DEPLOY_ENV:$GITHUB_REF" in
-            dev:refs/heads/main) ;;
-            *) echo '::error::Deployment requires the dev environment and the main branch ref'; exit 1 ;;
-          esac
-          printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [[ "$CONFIGURED" != true ]]; then
-            echo '::notice::ingress skipped: not configured'
-          fi
+        run: *guard-deploy-configuration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1411,13 +1449,19 @@ jobs:
     needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
     if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}
     steps:
       - name: Guard deployment ref
         run: |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
-            *) echo '::error::Deployment requires the dev environment and the main branch ref'; exit 1 ;;
+            stg:*)
+              if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
+                echo '::error::Staging deployment requires a numbered release candidate tag'
+                exit 1
+              fi
+              ;;
+            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
           esac
       - name: Report deployment URLs and outcomes
         env:
@@ -1432,8 +1476,11 @@ jobs:
                   result = job['result']
                   if outputs.get('superseded') == 'true':
                       result = 'skipped: superseded'
-                  elif outputs.get('configured') == 'false':
+                  elif result == 'success' and outputs.get('configured') == 'false':
                       result = 'skipped: not configured'
                   url = 'See deploy log' if outputs.get('preview_origin') else outputs.get('url') or '?'
                   summary.write(f"| {name} | {result} | {url} |\n")
+                  if name == 'database':
+                      for phase, key in (('Database apply', 'database_apply'), ('Edge publication', 'edge_publication')):
+                          summary.write(f"| {phase} | {outputs.get(key) or 'unrecorded'} | |\n")
           PY

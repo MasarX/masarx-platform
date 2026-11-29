@@ -1,0 +1,311 @@
+// #983: V2 stop parcel scan sheet. Camera or handheld-scanner input, as the
+// scan policy allows. #602: when the policy allows manual entry, the driver
+// can type the parcel code and pick a reason from the lookup. The
+// orchestrator owns the write and readback and passes the result back as
+// `status`.
+
+import * as React from "react";
+import { Linking, Pressable, Text, TextInput, View } from "react-native";
+import { CameraView, useCameraPermissions } from "expo-camera";
+
+import { getStrings, resolveLocaleCode } from "./i18n";
+import type { MobilePlatform } from "./mobile-shell-policy";
+import {
+  MOBILE_SCAN_CAMERA_BARCODE_TYPES,
+  type MobileScanEntryMode,
+  type MobileScanInputMode,
+  normalizeScanBarcode,
+  resolveEffectiveScanInputMode,
+} from "./mobile-shell-scan-input";
+import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import type { MobileV2StopScanReason } from "./mobile-v2-stop-parcel-scan";
+import { FxButton, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  MOBILE_V2_FONT_MONO,
+  MOBILE_V2_FONT_SANS,
+  MOBILE_V2_RADII,
+  MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
+  type MobileV2Theme,
+} from "./mobile-v2-themes";
+
+// Same window as the older ScanScreen: one label held in view scans once.
+const CAMERA_REPEAT_MS = 1200;
+// WCAG 2.2 target size; the design system's minimum touch target.
+const MIN_TARGET = 44;
+
+export interface MobileV2StopParcelScanStatus {
+  readonly tone: "info" | "success" | "error";
+  readonly text: string;
+}
+
+export interface MobileV2StopParcelScanSheetProps {
+  readonly theme: MobileV2Theme;
+  readonly visible: boolean;
+  readonly locale?: string | null;
+  readonly platform: MobilePlatform;
+  readonly modes: ReadonlyArray<MobileScanEntryMode>;
+  readonly busy: boolean;
+  readonly status: MobileV2StopParcelScanStatus | null;
+  /** Manual-entry reasons, already labelled; read only when `modes` has `manual_entry`. */
+  readonly reasons: ReadonlyArray<MobileV2StopScanReason>;
+  readonly reasonsState: "loading" | "error" | "ready";
+  readonly onRetryReasons: () => void;
+  readonly onBarcode: (barcode: string, mode: MobileScanEntryMode, reasonCode?: string) => void;
+  readonly onClose: () => void;
+}
+
+export function MobileV2StopParcelScanSheet(
+  props: MobileV2StopParcelScanSheetProps,
+): React.ReactElement {
+  const { theme } = props;
+  const strings = getStrings(resolveLocaleCode(props.locale));
+  const copy = strings.stopScan;
+  const [pickedMode, setPickedMode] = React.useState<MobileScanEntryMode | null>(null);
+  const manualAllowed = props.modes.includes("manual_entry");
+  // A device mode stays the default; manual entry is the driver's pick.
+  const mode: MobileScanEntryMode | null = pickedMode === "manual_entry" && manualAllowed
+    ? "manual_entry"
+    : resolveEffectiveScanInputMode({
+      storedMode: pickedMode,
+      platform: props.platform,
+      allowedModes: props.modes.filter((option): option is MobileScanInputMode => option !== "manual_entry"),
+    }) ?? (manualAllowed ? "manual_entry" : null);
+  const [scannerText, setScannerText] = React.useState("");
+  const [manualCode, setManualCode] = React.useState("");
+  const [pickedReason, setPickedReason] = React.useState<string | null>(null);
+  const reasonCode = props.reasons.some((reason) => reason.code === pickedReason) ? pickedReason : null;
+  const [permission, requestPermission] = useCameraPermissions();
+  const lastCameraScan = React.useRef<{ data: string; at: number } | null>(null);
+
+  // The next parcel starts from an empty code once the stop confirms this one.
+  React.useEffect(() => {
+    if (props.status?.tone === "success") setManualCode("");
+  }, [props.status]);
+
+  const submit = (raw: string, inputMode: MobileScanEntryMode, reason?: string): void => {
+    const barcode = normalizeScanBarcode(raw);
+    if (!barcode || props.busy) return;
+    props.onBarcode(barcode, inputMode, reason);
+  };
+  const onCameraScan = (result: { data?: string }): void => {
+    const data = normalizeScanBarcode(String(result.data ?? ""));
+    const now = Date.now();
+    const last = lastCameraScan.current;
+    if (!data || (last && last.data === data && now - last.at < CAMERA_REPEAT_MS)) return;
+    lastCameraScan.current = { data, at: now };
+    submit(data, "camera");
+  };
+
+  const statusColor = props.status?.tone === "error"
+    ? theme.danger
+    : props.status?.tone === "success" ? theme.success : theme.inkSoft;
+  const textStyle = {
+    fontSize: MOBILE_V2_TYPE_SIZES.body,
+    fontFamily: MOBILE_V2_FONT_SANS,
+    color: theme.inkSoft,
+  } as const;
+  const inputStyle = {
+    minHeight: MIN_TARGET,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: MOBILE_V2_RADII.input,
+    backgroundColor: theme.surface,
+    color: theme.ink,
+    fontFamily: MOBILE_V2_FONT_MONO,
+    fontSize: MOBILE_V2_TYPE_SIZES.body,
+    paddingHorizontal: MOBILE_V2_SPACING["2xl"],
+    paddingVertical: MOBILE_V2_SPACING.xl,
+    // Barcodes read left to right in both locales.
+    writingDirection: "ltr",
+  } as const;
+
+  return (
+    <MobileV2BottomSheet
+      theme={theme}
+      visible={props.visible}
+      onClose={props.onClose}
+      title={copy.title}
+      primary={
+        <FxButton theme={theme} variant="primary" full size="lg" onPress={props.onClose} testID="mobile-v2-stop-scan-done">
+          {copy.done}
+        </FxButton>
+      }
+    >
+      <FxCol gap={MOBILE_V2_SPACING["2xl"]} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
+        {props.modes.length > 1 ? (
+          <FxRow gap={MOBILE_V2_SPACING.md}>
+            {props.modes.map((option) => (
+              <Pressable
+                key={option}
+                onPress={() => setPickedMode(option)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: mode === option }}
+                hitSlop={8}
+                style={{ minHeight: MIN_TARGET, justifyContent: "center" }}
+              >
+                <FxChip theme={theme} tone={mode === option ? "accent" : "neutral"}>
+                  {option === "camera"
+                    ? strings.scan.modeCamera
+                    : option === "scanner" ? strings.scan.modeScanner : copy.modeManual}
+                </FxChip>
+              </Pressable>
+            ))}
+          </FxRow>
+        ) : null}
+
+        {mode === "camera" ? (
+          permission?.granted === true ? (
+            <FxCol gap={MOBILE_V2_SPACING.md}>
+              <Text style={textStyle}>{copy.cameraHint}</Text>
+              <View style={{ height: 220, borderRadius: MOBILE_V2_RADII.input, overflow: "hidden" }}>
+                <CameraView
+                  style={{ flex: 1 }}
+                  facing="back"
+                  onBarcodeScanned={props.busy ? undefined : onCameraScan}
+                  barcodeScannerSettings={{ barcodeTypes: MOBILE_SCAN_CAMERA_BARCODE_TYPES }}
+                />
+              </View>
+            </FxCol>
+          ) : (
+            <FxCol gap={MOBILE_V2_SPACING.md}>
+              <Text style={textStyle}>
+                {permission?.canAskAgain === false ? strings.scan.permissionDenied : strings.scan.permissionPrompt}
+              </Text>
+              {permission?.canAskAgain === false ? (
+                <FxButton
+                  theme={theme}
+                  variant="soft"
+                  onPress={() => { void Linking.openSettings(); }}
+                  accessibilityLabel={strings.actionAccessibility.settingsCamera}
+                >
+                  {strings.scan.openSettings}
+                </FxButton>
+              ) : (
+                <FxButton
+                  theme={theme}
+                  variant="soft"
+                  onPress={() => { void requestPermission(); }}
+                  accessibilityLabel={strings.actionAccessibility.grantCamera}
+                >
+                  {strings.scan.grantPermission}
+                </FxButton>
+              )}
+            </FxCol>
+          )
+        ) : mode === "scanner" ? (
+          <FxCol gap={MOBILE_V2_SPACING.md}>
+            <Text style={textStyle}>{copy.scannerHint}</Text>
+            <TextInput
+              value={scannerText}
+              onChangeText={setScannerText}
+              onSubmitEditing={() => { submit(scannerText, "scanner"); setScannerText(""); }}
+              autoFocus
+              blurOnSubmit={false}
+              showSoftInputOnFocus={false}
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!props.busy}
+              accessibilityLabel={strings.scan.barcodePlaceholder}
+              placeholder={strings.scan.barcodePlaceholder}
+              placeholderTextColor={theme.muted}
+              testID="mobile-v2-stop-scan-scanner-input"
+              style={inputStyle}
+            />
+          </FxCol>
+        ) : mode === "manual_entry" ? (
+          // Column order is the focus order: code, reason, record. It mirrors in RTL.
+          <FxCol gap={MOBILE_V2_SPACING.md}>
+            <Text style={textStyle}>{copy.manualHint}</Text>
+            <Text style={{ ...textStyle, color: theme.ink }} nativeID="mobile-v2-stop-scan-manual-code-label">
+              {copy.manualCodeLabel}
+            </Text>
+            <TextInput
+              value={manualCode}
+              onChangeText={setManualCode}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel={copy.manualCodeLabel}
+              accessibilityLabelledBy="mobile-v2-stop-scan-manual-code-label"
+              placeholder={strings.scan.barcodePlaceholder}
+              placeholderTextColor={theme.muted}
+              testID="mobile-v2-stop-scan-manual-code"
+              style={inputStyle}
+            />
+            <Text style={{ ...textStyle, color: theme.ink }}>{copy.manualReasonLabel}</Text>
+            {props.reasonsState === "loading" ? (
+              <Text style={textStyle} accessibilityLiveRegion="polite">{copy.reasonsLoading}</Text>
+            ) : props.reasonsState === "error" || props.reasons.length === 0 ? (
+              <FxCol gap={MOBILE_V2_SPACING.md}>
+                <Text
+                  style={{ ...textStyle, color: theme.danger }}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                  testID="mobile-v2-stop-scan-reasons-error"
+                >
+                  {copy.reasonsUnavailable}
+                </Text>
+                <FxButton theme={theme} variant="soft" onPress={props.onRetryReasons}>
+                  {copy.reasonsRetry}
+                </FxButton>
+              </FxCol>
+            ) : (
+              <View accessibilityRole="radiogroup" accessibilityLabel={copy.manualReasonLabel}>
+                <FxCol gap={MOBILE_V2_SPACING.md}>
+                  {props.reasons.map((reason) => {
+                    const active = reason.code === reasonCode;
+                    return (
+                      <Pressable
+                        key={reason.code}
+                        onPress={() => setPickedReason(reason.code)}
+                        accessibilityRole="radio"
+                        accessibilityLabel={reason.label}
+                        accessibilityState={{ checked: active }}
+                        testID={`mobile-v2-stop-scan-reason-${reason.code}`}
+                        style={{
+                          minHeight: MIN_TARGET,
+                          justifyContent: "center",
+                          borderWidth: 1,
+                          borderColor: active ? theme.accent : theme.border,
+                          backgroundColor: active ? theme.accentSoft : theme.surface,
+                          borderRadius: MOBILE_V2_RADII.input,
+                          paddingHorizontal: MOBILE_V2_SPACING["2xl"],
+                        }}
+                      >
+                        <Text style={{ ...textStyle, color: theme.ink }}>{reason.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </FxCol>
+              </View>
+            )}
+            <FxButton
+              theme={theme}
+              variant="soft"
+              size="lg"
+              full
+              disabled={props.busy || reasonCode === null || normalizeScanBarcode(manualCode) === ""}
+              onPress={() => { if (reasonCode !== null) submit(manualCode, "manual_entry", reasonCode); }}
+              testID="mobile-v2-stop-scan-manual-submit"
+            >
+              {copy.manualSubmit}
+            </FxButton>
+          </FxCol>
+        ) : null}
+
+        {props.busy ? (
+          <Text style={textStyle} accessibilityLiveRegion="polite">{copy.recording}</Text>
+        ) : props.status ? (
+          <Text
+            style={{ ...textStyle, color: statusColor }}
+            accessibilityRole={props.status.tone === "error" ? "alert" : "text"}
+            accessibilityLiveRegion={props.status.tone === "error" ? "assertive" : "polite"}
+            testID="mobile-v2-stop-scan-status"
+          >
+            {props.status.text}
+          </Text>
+        ) : null}
+      </FxCol>
+    </MobileV2BottomSheet>
+  );
+}

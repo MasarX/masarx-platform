@@ -360,6 +360,7 @@
       "previewFailed": "Could not authorize a private preview. Try again."
     },
     "common": {
+      "errorReference": "Reference: {id}",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again."
@@ -413,6 +414,21 @@
           "passwordRequired": "Password is required.",
           "signInFailed": "Sign-in failed. Try again or contact support."
         }
+      },
+      "mfa": {
+        "title": "Authenticator verification",
+        "description": "Use an authenticator app to continue.",
+        "continue": "Continue",
+        "setupInstructions": "Scan this QR code in your authenticator app, then enter the code it generates.",
+        "qrLabel": "Authenticator setup QR code",
+        "manualKey": "Manual setup key",
+        "factorLabel": "Authenticator",
+        "codeLabel": "Six-digit authenticator code",
+        "verify": "Verify",
+        "signOut": "Sign out",
+        "setupFailed": "The authenticator could not be prepared. Try again.",
+        "verificationFailed": "Verification failed. Enter a fresh code and try again.",
+        "signOutFailed": "Sign-out failed. Try again."
       },
       "gate": {
         "contextError": "Failed to load UI context.",
@@ -3565,13 +3581,6 @@
       "calls": "Calls",
       "avgResponse": "Avg Response"
     },
-    "dispatchBoard": {
-      "unassigned": "Unassigned",
-      "allJobsAssigned": "All jobs assigned",
-      "drivers": "Drivers",
-      "eta": "ETA",
-      "noJobsDropHere": "No jobs — drop here to assign"
-    },
     "pickupStatus": {
       "unknown": "Unknown",
       "statuses": {
@@ -3606,7 +3615,9 @@
       "dismissAriaLabel": "Dismiss onboarding checklist"
     },
     "kanbanBoard": {
-      "noItems": "No items"
+      "noItems": "No items",
+      "moveTo": "Move to column…",
+      "moveCard": "Move to column: {card}"
     },
     "pickupOperations": {
       "form": {

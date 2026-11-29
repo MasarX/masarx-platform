@@ -6,8 +6,8 @@ const { loadExceptions, assessFile } = require('./pgtap-exceptions.cjs');
 const { sanitize } = require('./diagnostics.cjs');
 const { seconds, hostedSerialShardLoadFactor } = require('./pgtap-timings.json');
 
-// Refresh when the gap between the slowest and fastest pgTAP shards exceeds about 30 s.
-// Record per-file median seconds from the durationMs fields in green six-shard pgTAP artifacts.
+// Refresh from successful shard artifacts when pgTAP phases diverge by about 30 seconds.
+// Use per-file median durationMs and the measured parallel-to-serial workload ratio.
 const weights = new Map(Object.entries(seconds).map(([file, time]) => [file, Math.round(time * 1000)]));
 const sortedWeights = [...weights.values()].sort((a, b) => a - b);
 const middle = Math.floor(sortedWeights.length / 2);

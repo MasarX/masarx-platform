@@ -10,6 +10,7 @@ export type MobileAttestationPolicy = {
   challengeTtlSeconds: number;
   allowBackgroundWithoutAttestation: boolean;
   androidCloudProjectNumber: string | null;
+  androidVerificationConfigured?: boolean;
 };
 
 export const DEFAULT_MOBILE_ATTESTATION_POLICY: MobileAttestationPolicy = {
@@ -116,6 +117,9 @@ export function normalizeMobileAttestationPolicy(value: unknown): MobileAttestat
       DEFAULT_MOBILE_ATTESTATION_POLICY.allowBackgroundWithoutAttestation
     ),
     androidCloudProjectNumber: readString(input.android_cloud_project_number),
+    ...(Object.keys(asRecord(input.android_play_integrity)).length > 0
+      ? { androidVerificationConfigured: true }
+      : {}),
   };
 }
 

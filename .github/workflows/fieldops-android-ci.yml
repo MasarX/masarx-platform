@@ -1,0 +1,234 @@
+name: FieldOps Android CI
+
+'on':
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  JAVA_VERSION: '17.0.21+9'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      tree: ${{ steps.source.outputs.tree }}
+      artifact_id: ${{ steps.stage.outputs.artifact-id }}
+      detox_version: ${{ steps.build.outputs.detox_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require successful CI on the checked-out commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          tree=$(git rev-parse 'HEAD^{tree}')
+          test "$commit" = "$GITHUB_SHA"
+          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh
+          printf 'commit=%s\ntree=%s\n' "$commit" "$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - name: Install locked dependencies and Android toolchain
+        run: |
+          sdkmanager="${ANDROID_HOME:?The runner did not set ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Android SDK manager is missing or not executable at $sdkmanager"
+            exit 1
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
+          "$sdkmanager" "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Read the disposable Supabase fixture key
+        id: fixture
+        run: |
+          fixture=$(mktemp -d "$RUNNER_TEMP/fieldops-fixture.XXXXXX")
+          # The fixture needs the checked-in Auth settings and templates. Database contents do not affect the key.
+          mkdir -p "$fixture/bin" "$fixture/supabase/migrations"
+          cp -r supabase/config.toml supabase/templates "$fixture/supabase/"
+          node - "$fixture" <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { installHostedCli } = require('./scripts/ci-hosted/backend.cjs');
+          const fixture = process.argv[2];
+          const run = (command, args, env) => execFileSync(command, args, { env, stdio: 'inherit' });
+          installHostedCli(run, process.env, fixture, `${fixture}/bin`).catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+          cli="$fixture/bin/supabase"
+          exclude=$(jq -er '.supabase_start_exclude | join(",")' config/ci/cloud-pool-db-local.json)
+          network=fieldops-android-fixture
+          docker network create --driver bridge -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
+          cleanup() {
+            local status=$?
+            "$cli" stop --workdir "$fixture" --no-backup >/dev/null || status=1
+            docker network rm "$network" >/dev/null || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          "$cli" --network-id "$network" start --workdir "$fixture" -x "$exclude" >/dev/null
+          key=$("$cli" status --workdir "$fixture" -o json | jq -r '.ANON_KEY // .PUBLISHABLE_KEY // empty')
+          NEXT_PUBLIC_SUPABASE_ANON_KEY="$key" node <<'NODE'
+          const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '';
+          const parts = key.match(/^[\w-]+\.([\w-]+)\.[\w-]+$/);
+          const isAnon = () => {
+            try { return !!parts && JSON.parse(Buffer.from(parts[1], 'base64url')).role === 'anon'; }
+            catch { return false; }
+          };
+          if (!/^sb_publishable_[\w-]+$/.test(key) && !isAnon()) {
+            console.error('::error::The disposable fixture did not report a public anon or publishable key.');
+            process.exit(1);
+          }
+          NODE
+          printf 'anon_key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Build FieldOps and its Detox instrumentation APK
+        id: build
+        working-directory: apps/fieldops
+        env:
+          CI: 'true'
+          ENV_FILE: /dev/null
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.fixture.outputs.anon_key }}
+          FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
+          DETOX_VERSION: '20.51.4'
+          DETOX_ARCHIVE_SHA512: b557acd2c555fa376be47a775ce3510ed2ea2ef6d31d93917c4008998e7431876b520b67ad21f1f07b20a99a80bb0dee95175fa7890de911f93f5b340286a09e
+        run: |
+          port=$(python3 -c 'import tomllib; print(tomllib.load(open("../../supabase/config.toml", "rb"))["api"]["port"])')
+          export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="http://127.0.0.1:$port"
+          export EXPO_PUBLIC_SUPABASE_URL="$FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL"
+          export EXPO_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          expo=../../node_modules/expo
+          node "$expo/bin/cli" prebuild --platform android --no-install --template "$expo/template.tgz"
+
+          export DETOX_PROJECT="$GITHUB_WORKSPACE/tests/e2e/fieldops-e2e-detox"
+          export DETOX_MAVEN_DIR="$RUNNER_TEMP/package/Detox-android"
+          archive="$RUNNER_TEMP/detox.tgz"
+          curl --fail --silent --show-error --location --max-time 60 \
+            "https://registry.npmjs.org/detox/-/detox-$DETOX_VERSION.tgz" --output "$archive"
+          printf '%s  %s\n' "$DETOX_ARCHIVE_SHA512" "$archive" | sha512sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" package/Detox-android
+          android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
+            -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
+            :app:assembleRelease :app:assembleAndroidTest
+
+          outputs="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/apk"
+          aapt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt"
+          app="$outputs/release/app-release.apk"
+          test_apk="$outputs/androidTest/release/app-release-androidTest.apk"
+          unzip -p "$app" assets/index.android.bundle > "$RUNNER_TEMP/index.android.bundle"
+          test -s "$RUNNER_TEMP/index.android.bundle"
+          test "$("$aapt" dump badging "$app" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")" = "$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS"
+          manifest=$("$aapt" dump xmltree "$test_apk" AndroidManifest.xml)
+          grep -Fq '="androidx.test.runner.AndroidJUnitRunner"' <<< "$manifest"
+          grep -F 'android:targetPackage(' <<< "$manifest" | grep -Fq "=\"$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS\""
+          mkdir "$RUNNER_TEMP/build-apks"
+          cp "$app" "$RUNNER_TEMP/build-apks/fieldops.apk"
+          cp "$test_apk" "$RUNNER_TEMP/build-apks/fieldops-androidTest.apk"
+          printf 'detox_version=%s\n' "$DETOX_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Stage APKs for CI signing
+        id: stage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fieldops-android-build-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-apks/
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: fieldops-android-ci-signing
+      deployment: false
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/build-apks
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - name: Install APK signing tools
+        run: |
+          sdkmanager="${ANDROID_HOME:?The runner did not set ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Android SDK manager is missing or not executable at $sdkmanager"
+            exit 1
+          fi
+          "$sdkmanager" "build-tools;$ANDROID_BUILD_TOOLS"
+      - name: Sign both APKs with the dedicated CI key
+        env:
+          FIELDOPS_CI_KEYSTORE_B64: ${{ secrets.FIELDOPS_CI_KEYSTORE_B64 }}
+          FIELDOPS_CI_KEYSTORE_PASSWORD: ${{ secrets.FIELDOPS_CI_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$FIELDOPS_CI_KEYSTORE_B64" || -z "$FIELDOPS_CI_KEYSTORE_PASSWORD" ]]; then
+            echo '::error::Configure both FieldOps CI signing secrets in the signing environment.'
+            exit 1
+          fi
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/fieldops-key.XXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$FIELDOPS_CI_KEYSTORE_B64" | base64 --decode > "$keystore"
+          mkdir "$RUNNER_TEMP/signed-apks"
+          for apk in fieldops.apk fieldops-androidTest.apk; do
+            "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner" sign \
+              --ks "$keystore" --ks-type PKCS12 --ks-key-alias fieldops-ci \
+              --ks-pass env:FIELDOPS_CI_KEYSTORE_PASSWORD --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/signed-apks/$apk" "$RUNNER_TEMP/build-apks/$apk"
+          done
+      - name: Verify both signatures and write the receipt
+        env:
+          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+          SOURCE_TREE: ${{ needs.build.outputs.tree }}
+          DETOX_VERSION: ${{ needs.build.outputs.detox_version }}
+        run: |
+          cd "$RUNNER_TEMP/signed-apks"
+          test "$SOURCE_COMMIT" = "$GITHUB_SHA"
+          apksigner="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
+          signer() {
+            "$apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}'
+          }
+          certificate=$(signer fieldops.apk)
+          [[ "$certificate" =~ ^[0-9a-f]{64}$ ]]
+          test "$certificate" = "$(signer fieldops-androidTest.apk)"
+          app_hash=$(sha256sum fieldops.apk | cut -d' ' -f1)
+          test_hash=$(sha256sum fieldops-androidTest.apk | cut -d' ' -f1)
+          jq -n --arg commit "$SOURCE_COMMIT" --arg tree "$SOURCE_TREE" \
+            --arg signer "$certificate" --arg app "$app_hash" --arg test "$test_hash" \
+            --arg detox "$DETOX_VERSION" \
+            '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, detox_version: $detox}' \
+            > receipt.json
+      - name: Publish the verified FieldOps test build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fieldops-android-ci-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed-apks/
+          retention-days: 14
+          if-no-files-found: error

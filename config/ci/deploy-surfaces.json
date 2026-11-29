@@ -1924,11 +1924,11 @@
         "propagates_to_surface_ids": []
       },
       "allowed_secret_keys": [
-        "VERCEL_TOKEN"
+        "VERCEL_TOKEN",
+        "VERCEL_ORG_ID",
+        "VERCEL_PROJECT_ID_CONSOLE"
       ],
       "allowed_var_keys": [
-        "VERCEL_ORG_ID",
-        "VERCEL_PROJECT_ID_CONSOLE",
         "SUPABASE_URL",
         "SUPABASE_ANON_KEY",
         "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS",
@@ -1945,11 +1945,11 @@
         "prewarm_supported": true,
         "full_deploy_required_on_pr_full_mode": true,
         "required_preview_secret_keys": [
-          "VERCEL_TOKEN"
+          "VERCEL_TOKEN",
+          "VERCEL_ORG_ID",
+          "VERCEL_PROJECT_ID_CONSOLE"
         ],
         "required_preview_var_keys": [
-          "VERCEL_ORG_ID",
-          "VERCEL_PROJECT_ID_CONSOLE",
           "SUPABASE_URL",
           "SUPABASE_ANON_KEY",
           "CONSOLE_BASE_URL"
@@ -2063,11 +2063,11 @@
         "propagates_to_surface_ids": []
       },
       "allowed_secret_keys": [
-        "VERCEL_TOKEN"
+        "VERCEL_TOKEN",
+        "VERCEL_ORG_ID",
+        "VERCEL_PROJECT_ID_PORTAL"
       ],
       "allowed_var_keys": [
-        "VERCEL_ORG_ID",
-        "VERCEL_PROJECT_ID_PORTAL",
         "SUPABASE_URL",
         "SUPABASE_ANON_KEY",
         "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS",
@@ -2084,11 +2084,11 @@
         "prewarm_supported": true,
         "full_deploy_required_on_pr_full_mode": true,
         "required_preview_secret_keys": [
-          "VERCEL_TOKEN"
+          "VERCEL_TOKEN",
+          "VERCEL_ORG_ID",
+          "VERCEL_PROJECT_ID_PORTAL"
         ],
         "required_preview_var_keys": [
-          "VERCEL_ORG_ID",
-          "VERCEL_PROJECT_ID_PORTAL",
           "SUPABASE_URL",
           "SUPABASE_ANON_KEY",
           "PORTAL_BASE_URL"

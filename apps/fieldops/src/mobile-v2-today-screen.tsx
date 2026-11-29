@@ -34,8 +34,11 @@ export interface MobileV2TodayActiveStop {
   readonly address: string;
   readonly sla: string;
   readonly cod: number;
+  /** The stop's own COD currency; when absent the summary currency applies. */
+  readonly codCurrency?: string;
   readonly fragile: boolean;
-  readonly parcels: number;
+  /** Omitted when the live route read carries no parcel count. */
+  readonly parcels?: number;
 }
 
 export interface MobileV2TodayScreenProps {
@@ -46,9 +49,13 @@ export interface MobileV2TodayScreenProps {
   readonly failed: number;
   readonly slaRisk: number;
   readonly etaFinish: string;
-  readonly distanceKm: number;
-  readonly codExpected: number;
+  /** `null` when no live distance is known; the screen shows a dash. */
+  readonly distanceKm: number | null;
+  /** COD due in `codCurrency`; `null` when open stops mix currencies (see `codTotals`). */
+  readonly codExpected: number | null;
   readonly codCurrency: string;
+  /** #600: one COD total per currency, present only when open stops mix currencies. */
+  readonly codTotals?: ReadonlyArray<{ readonly currency: string; readonly amount: number }>;
   readonly blockers: ReadonlyArray<MobileV2TodayPreShiftBlocker>;
   readonly activeStop: MobileV2TodayActiveStop | null;
   readonly onOpenPreShift?: () => void;
@@ -56,6 +63,12 @@ export interface MobileV2TodayScreenProps {
   readonly onContinueStop?: (stopId: string) => void;
   readonly style?: StyleProp<ViewStyle>;
 }
+
+/** The Today values one route read supplies (#600: live, or the showcase fixture). */
+export type MobileV2TodaySummary = Pick<
+  MobileV2TodayScreenProps,
+  "done" | "total" | "pending" | "failed" | "slaRisk" | "etaFinish" | "distanceKm" | "codExpected" | "codCurrency" | "codTotals" | "activeStop"
+>;
 
 export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.ReactElement {
   const { theme } = props;
@@ -185,7 +198,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 ETA finish
               </Text>
               <Text style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
-                {props.etaFinish}
+                {props.etaFinish === "" ? "—" : props.etaFinish}
               </Text>
             </FxCol>
             <FxCol gap={2}>
@@ -193,7 +206,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 Distance
               </Text>
               <Text style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
-                {props.distanceKm} km
+                {props.distanceKm === null ? "—" : `${props.distanceKm} km`}
               </Text>
             </FxCol>
             <FxCol gap={2}>
@@ -208,7 +221,9 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 dir="ltr"
                 style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}
               >
-                {formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency)}
+                {props.codExpected === null
+                  ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency)).join(" · ")
+                  : formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency)}
               </Text>
             </FxCol>
           </FxRow>
@@ -293,7 +308,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 </FxChip>
                 {props.activeStop.cod > 0 ? (
                   <FxChip theme={theme} tone="accent" icon="cash" dense mono>
-                    {formatMobileV2CurrencyCompact(props.activeStop.cod, props.codCurrency)}
+                    {formatMobileV2CurrencyCompact(props.activeStop.cod, props.activeStop.codCurrency ?? props.codCurrency)}
                   </FxChip>
                 ) : null}
                 {props.activeStop.fragile ? (
@@ -301,9 +316,11 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                     Fragile
                   </FxChip>
                 ) : null}
-                <FxChip theme={theme} tone="neutral" dense mono>
-                  {props.activeStop.parcels}× parcel
-                </FxChip>
+                {props.activeStop.parcels !== undefined ? (
+                  <FxChip theme={theme} tone="neutral" dense mono>
+                    {props.activeStop.parcels}× parcel
+                  </FxChip>
+                ) : null}
               </FxRow>
             </FxCard>
           </Pressable>

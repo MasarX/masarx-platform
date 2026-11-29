@@ -69,7 +69,25 @@ export interface MobileV2MoreScreenProps {
   readonly loaderSession?: MobileV2LoaderSessionPanel;
   readonly userName: string;
   readonly userBadge: string;
+  /** #600: set while the live profile read loads or has failed; the card shows it instead of an identity. */
+  readonly identityState?: MobileV2MoreIdentityState;
+  /** #600: set when the shell gave no device state; sync and outbox show it instead of values. */
+  readonly deviceStateUnknownLabel?: string;
   readonly style?: StyleProp<ViewStyle>;
+}
+
+export type MobileV2MoreIdentityState =
+  | { readonly kind: "loading"; readonly label: string }
+  | { readonly kind: "error"; readonly message: string; readonly retryLabel: string; readonly onRetry: () => void };
+
+/** #600: the drawer header shows the profile read's loading or error state, never a stale or demo name. */
+export function resolveMobileV2DrawerIdentity(
+  name: string,
+  badge: string,
+  state: MobileV2MoreIdentityState | undefined,
+): { readonly name: string; readonly employeeId?: string } {
+  if (state === undefined) return { name, employeeId: badge };
+  return { name: state.kind === "loading" ? state.label : state.message };
 }
 
 const SECTION_HEAD_STYLE = {
@@ -91,7 +109,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
     inFlightCount > 0 ? `${inFlightCount} in-flight` : null,
     failedCount > 0 ? `${failedCount} failed` : null,
   ].filter((segment): segment is string => segment !== null);
-  const outboxLabel = outboxSegments.length > 0 ? outboxSegments.join(" · ") : "clear";
+  const outboxLabel = props.deviceStateUnknownLabel
+    ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : "clear");
+  const syncLabel = props.deviceStateUnknownLabel ?? (props.online ? "Online" : "Offline");
+  const statusDot = props.deviceStateUnknownLabel !== undefined ? "pending" : props.online ? "current" : "failed";
   const supportActionHandlers: Readonly<Record<MobileV2MoreSupportActionId, (() => void) | undefined>> = {
     "report-incident": props.onOpenIncident,
     diagnostics: props.onOpenDiagnostics,
@@ -131,6 +152,27 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 {props.userName.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
               </Text>
             </View>
+            {props.identityState !== undefined ? (
+              <FxCol gap={MOBILE_V2_SPACING.md} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, textAlign: "auto" }}
+                >
+                  {props.identityState.kind === "loading" ? props.identityState.label : props.identityState.message}
+                </Text>
+                {props.identityState.kind === "error" ? (
+                  <FxButton
+                    theme={theme}
+                    variant="soft"
+                    size="sm"
+                    onPress={props.identityState.onRetry}
+                    accessibilityLabel={props.identityState.retryLabel}
+                  >
+                    {props.identityState.retryLabel}
+                  </FxButton>
+                ) : null}
+              </FxCol>
+            ) : (
             <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
               <Text
                 style={{
@@ -153,14 +195,15 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 {props.userBadge} · {props.activeRole}
               </Text>
             </FxCol>
-            <FxStatusDot theme={theme} kind={props.online ? "current" : "failed"} size={10} />
+            )}
+            <FxStatusDot theme={theme} kind={statusDot} size={10} />
           </FxRow>
         </FxCard>
 
         {/* Sync / outbox */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
           <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>
-            Sync · {props.online ? "Online" : "Offline"}
+            Sync · {syncLabel}
           </Text>
           <FxCard theme={theme} padding={14}>
             <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>

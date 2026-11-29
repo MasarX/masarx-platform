@@ -8,6 +8,7 @@
 import * as React from "react";
 import { ActivityIndicator, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import {
@@ -20,9 +21,13 @@ import {
 
 export interface MobileV2ListStateViewProps {
   readonly theme: MobileV2Theme;
+  /** Active V2 locale; selects the catalog for the default loading, error and retry text. */
+  readonly locale: string;
   readonly isLoading: boolean;
   readonly isError: boolean;
   readonly errorMessage?: string;
+  readonly errorTitle?: string;
+  readonly retryLabel?: string;
   readonly onRetry?: () => void;
   /**
    * When the RPC is loading and there is no fresh data, render the
@@ -44,6 +49,9 @@ export function MobileV2ListStateView(
   props: MobileV2ListStateViewProps,
 ): React.ReactElement {
   const { theme } = props;
+  // Locale is a prop, not context, so callers and tests can still call this as a pure render function.
+  const strings = getStrings(resolveLocaleCode(props.locale));
+  const copy = strings.listState;
   if (props.isLoading) {
     return (
       <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -59,7 +67,7 @@ export function MobileV2ListStateView(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                 }}
               >
-                Loading…
+                {copy.loading}
               </Text>
               <Text
                 style={{
@@ -69,7 +77,7 @@ export function MobileV2ListStateView(
                   textAlign: "center",
                 }}
               >
-                Fetching from cloud · falls back to last-known state if offline.
+                {copy.loadingDetail}
               </Text>
             </FxCol>
           </FxCard>
@@ -118,7 +126,7 @@ export function MobileV2ListStateView(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 }}
               >
-                Couldn’t reach the server
+                {props.errorTitle ?? copy.errorTitle}
               </Text>
               <Text
                 style={{
@@ -129,7 +137,7 @@ export function MobileV2ListStateView(
                 }}
                 numberOfLines={3}
               >
-                {props.errorMessage ?? "The data resolver failed. Check your connection or retry."}
+                {props.errorMessage ?? copy.errorMessage}
               </Text>
               {props.onRetry !== undefined ? (
                 <FxButton
@@ -137,9 +145,9 @@ export function MobileV2ListStateView(
                   variant="soft"
                   icon="cloud-up"
                   onPress={props.onRetry}
-                  accessibilityLabel="Retry loading"
+                  accessibilityLabel={props.retryLabel ?? copy.retryAccessibility}
                 >
-                  Retry
+                  {props.retryLabel ?? strings.liveReads.retry}
                 </FxButton>
               ) : null}
             </FxCol>

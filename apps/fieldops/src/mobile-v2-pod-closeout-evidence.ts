@@ -17,6 +17,9 @@ export interface BuildMobileV2PodCloseoutEvidenceInput {
   readonly deliveredBoxNumbers?: ReadonlyArray<number> | null;
   readonly otpCode?: string | null;
   readonly cod?: MobileV2PodCloseoutCodInput | null;
+  /** #984: read by submit_fieldops_proof_v1 at the top level or under `pod`. */
+  readonly handoverMode?: string | null;
+  readonly signatureArtifactId?: string | null;
 }
 
 export interface MobileV2PodFailureContext {
@@ -112,6 +115,15 @@ export function buildMobileV2PodCloseoutEvidence(
       ...(deliveredBoxIds.length > 0 ? { delivered_box_ids: deliveredBoxIds } : {}),
       ...(deliveredBoxNumbers.length > 0 ? { delivered_box_numbers: deliveredBoxNumbers } : {}),
     };
+  }
+  const handover: Record<string, string> = {};
+  const handoverMode = input.handoverMode?.trim().toLowerCase() ?? "";
+  if (handoverMode !== "") handover.handover_mode = handoverMode;
+  const signatureArtifactId = input.signatureArtifactId?.trim() ?? "";
+  if (signatureArtifactId !== "") handover.signature_artifact_id = signatureArtifactId;
+  if (Object.keys(handover).length > 0) {
+    Object.assign(evidence, handover);
+    evidence.pod = { ...(evidence.pod as Record<string, unknown> | undefined), ...handover };
   }
   const otpCode = input.otpCode?.replace(/\D/g, "").slice(0, 12) ?? "";
   if (otpCode.length > 0) {

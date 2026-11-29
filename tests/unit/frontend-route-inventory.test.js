@@ -12,6 +12,6 @@ describe("frontend route inventory doc", () => {
     expect(body).toContain("| **Total** | **76**    |");
     expect(body).toContain("| `/catalog/service-offerings` | `ServiceCatalogPage`");
     expect(body).toContain("| `/integrations/mappings` | `PortalMappingsPage` | None | N/A | N/A | N/A | Y |");
-    expect(body).toContain("| Signed-in route load (portal) | `portal-signed-in-coverage.spec.ts` | 30/30 |");
+    expect(body).toContain("| Signed-in route load (portal) | `portal-signed-in-coverage.spec.ts` | 1/1 (`/resources/shipments` as `sender_user`, populated and loaded empty) |");
   });
 });

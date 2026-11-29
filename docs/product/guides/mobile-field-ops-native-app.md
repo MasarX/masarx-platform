@@ -40,6 +40,11 @@ Native tool routes (mobile `href`)
   - `/mobile/outbox` (queued/failed writes; retry/clear flows)
   - `/mobile/scan` (manual + camera barcode capture -> `record_scan_event_v1`)
     - Scan input mode is policy/platform-driven (`camera`/`scanner`) with persisted user preference and safe fallback per platform.
+    - The stop parcel API uses `api.record_scan_event_v1` with `scan_type: stop_parcel`, an assigned `route_stop_id`, the parcel barcode and an idempotency key. The server derives the route branch from the stop and uses it to resolve policy.
+    - Onboarding creates a client-scope `scan_policy` row that takes precedence over the tenant row. A tenant-only opt-in has no effect for onboarded clients.
+    - To opt in, save a v3 `scan_policy` row at client scope or a narrower matching scope. Include `stop_parcel` in `accepted_scan_types`, set `manual_entry.enabled` to `true` and list active codes from the `stop_scan_manual_entry_reason` lookup in `manual_entry.reason_codes`. The resolved policy returns the configured choices and retains its camera and scanner list for earlier app versions. Drivers with `tasks.complete` can read the labels through `api.list_lookup_values_v1` with `p_category: stop_scan_manual_entry_reason`. Use the returned labels for the codes allowed by the resolved policy.
+    - Manual requests use `metadata.scan_input_mode: manual_entry` and `metadata.scan_reason_code`, with optional text in `metadata.scan_reason_note`. The scan ledger records the reason with the resolved policy version, actor and timestamps.
+    - After a confirmed write, refetch `api.resolve_fieldops_stop_detail_v1` and render the matching parcel's `status`. A parcel scan leaves proof-of-delivery state to the proof workflow.
     - While driving lock is active, scan capture/submit is blocked and the UI remains explicit about lock state.
     - Warehouse checkpoint scans are sequence-enforced and append-only: `warehouse_checkpoint` capture must follow the resolved checkpoint order, bulk manifest/container capture must fan out through `api.record_scan_events_batch_v1`, and corrections must append a new supervised scan row instead of mutating the original event.
   - `/mobile/location` (one-shot capture -> `record_location_ping_v1`)
@@ -66,7 +71,12 @@ Native tool routes (mobile `href`)
   - failure captures pickup reasons like `sender_unavailable`, `pickup_not_ready`, `access_restricted`, and `quantity_mismatch`
   - route-stop pickup exceptions still finalize the stop through the completed task-transition bridge, so the app must not invent a separate pickup state machine
 - Delivery completion uses the same composer and canonical `tasks.complete` command, but selected `delivery_handover_mode` rows may require a saved recipient signature. The mobile shell must honor the lookup metadata and fail closed before queueing when signature proof is required.
+  - For full or partial delivery, `api.submit_fieldops_proof_v1` accepts the selected handover mode and saved signature reference in the proof evidence. It validates a supplied mode against the active lookup and records the mode and signature reference on the completion event for the canonical signature rule. Select an available mode for every full or partial delivery.
+  - The V2 proof wizard shows the active `delivery_handover_mode` rows on its first and final steps, preselects the lookup default and lists the evidence the chosen mode requires. A mode whose metadata sets `requires_signature` adds the signature step through the same rule as the older composer, and the wizard cannot commit until the signature artifact is registered. The completion sends `handover_mode` and `signature_artifact_id` at the top level and under `pod`. If the modes do not load or the list is empty, the driver reloads them and cannot complete a full or partial delivery of a delivery stop until a mode is chosen. The server requires the mode only for delivery stops, so pickup, return and other stop kinds commit without one, and a failed delivery keeps its own path.
+  - When the server refuses an unavailable mode or a signature, the driver sees a translated message with the recovery step: the mode list reloads to choose again, or the signature is captured again. These refusals are never queued or retried; a queued completion the server refuses is marked dead in the outbox.
 - Delivery POD capture must also persist canonical proof anchors: `pod.captured_at` plus a normalized proof geostamp (`latitude`, `longitude`, optional `accuracy_m`) so shipment actions, tracking, and support views all resolve from the same backend truth.
+- Assigned drivers can share a short-lived customer signing link or show its QR code from the delivery task when the tenant opts in through `customer_device_sign_policy`. The Portal submits the signature to the configured intake, which stores the evidence privately. FieldOps shows receipt when the server confirms it.
+- With `mid_route_injection_policy` enabled, FieldOps checks for pending offers on the driver's active route. The driving safety policy controls when FieldOps can announce an offer.
 
 ## Driver reassignment requests
 - The row-driven route-stop command uses the existing composer and scoped candidate RPC, retaining active same-organization driver identity, capacity remaining, ETA, and distance. Missing lookup data is not an unrestricted driver chooser.
@@ -77,7 +87,8 @@ Native tool routes (mobile `href`)
 ## Auth UX (mobile)
 - Sign-in is controlled by `NEXT_PUBLIC_AUTH_METHODS` (`password` and/or `magic_link`).
 - `magic_link` uses an OTP code verification flow (`verifyOtp`) to avoid deep-link coupling.
-- Sign-out wipes local SQLite outbox/cache and secure storage.
+- After sign-in, the app resolves `mobile_shell_policy`. When `v2_enabled` is true, the driver lands in the V2 driver shell (Today, Route, stop, scan and More views) from the normal entry point. Otherwise the app shows the translated "FieldOps V2 is not enabled for this workspace" message.
+- Sign-out wipes local SQLite outbox/cache and secure storage. The older screens and the V2 driver shell run the same lifecycle (`src/mobile-sign-out.ts`): clear queued work, cached data and pending evidence, end the local session, stop background location, then clear telemetry, device keys and the query cache. If clearing or the local sign-out fails, V2 tells the driver they are still signed in and offers Try again.
 - Route-stop incident reporting keeps every actor/scope-bound queue receipt in one versioned KV list before outbox enqueue. Foreground and background sync retain only matched incident task/event IDs; the selected task shows each verified incident type, statement, review task, evidence count, route stop, and current source-task status only after a fresh online `api.ui_get_route_stop_incident_readback_v1` read. Offline, loading, or failed reads show pending feedback and a manual refresh path; a queued or synced action alone is not incident proof.
 
 ## Device setup (required for ingest)
@@ -86,6 +97,7 @@ Native tool routes (mobile `href`)
 - Push token registration is controlled by `mobile_push_policy` and updates `user_devices.push_token` through the same idempotent `register_user_device_v1` path.
 - Console/Portal device-governance support reads the same `public.user_devices` ledger through the registry-driven `user_devices` resource, and operator revoke flows must use `api.ui_execute_user_device_revoke_v1` so browser clients stay pinned to `db.schema=api`.
 - Attestation challenge + envelope flow is controlled by `mobile_attestation_policy`; clients request one-time challenges via `issue_mobile_attestation_challenge_v1` and attach attestation metadata to ingest writes.
+- Re-attestation updates the existing device record. An authorized revocation can clear its push token without a new device challenge.
 
 ## SSOT contracts (mobile)
 - `ui_me_v1`
@@ -140,7 +152,11 @@ Outbox diagnostics preserve the complete fixed messages `AssertionError`, `Asser
 - Device attestation foundation is policy-driven (`mobile_attestation_policy`) and enforced server-side on mobile ingest ledgers:
   - Server issues one-time challenges (`issue_mobile_attestation_challenge_v1`) and validates challenge freshness/consumption.
   - Trigger-based enforcement gates `user_devices`, `scan_events`, `location_pings`, and `ops_sessions` for Field Ops events.
+  - When a tenant enforces device attestation, FieldOps refuses covered writes without a registered device and requires a verified Android integrity result to register a new device. iOS devices cannot register under enforcement, so tenants with iOS drivers should keep enforcement off until iOS support lands.
   - Rollout mode is row-driven (`off|monitor|enforce`) with safe global defaults.
+  - Before enabling Android enforcement, deploy both integrity Edge Functions, make a compatible FieldOps build available, and approve a schema-v2 tenant policy with `max_age_seconds`, the linked `android_cloud_project_number`, and `android_play_integrity` settings. The latter specifies the package name, app and device verdicts, licensing requirement, and per-user verification limit. Each covered write uses a fresh server challenge.
+  - The Android client submits a Play Integrity Standard token through the authenticated ingress. The service verifier checks the signed package and challenge digest, freshness and tenant verdict requirements through [Play Integrity Standard verification](https://developer.android.com/google/play/integrity/standard#decrypt-verify). The ingest trigger consumes verification in the write transaction. FieldOps sends only the challenge envelope to ingest.
+  - Provision `FIELDOPS_PLAY_INTEGRITY_CREDENTIALS` as a server-only Edge Function secret using service-account JSON from the app's [linked Google Cloud project](https://developer.android.com/google/play/integrity/setup). Use an isolated test package and project for live verification outside production. The mocked CI tests use generated credentials and responses.
 
 ## How to add a new mobile feature (no hardcoding)
 - Add/extend a settings category + JSON schema in `schema_registry` with safe global defaults.

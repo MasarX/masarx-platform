@@ -34,10 +34,11 @@ const ensureRendererDeps = (): Promise<void> => {
   }
   return rendererDepsPromise;
 };
-import { classifyError, logStructured, readEnv } from "./_shared/mod.mjs";
+import { canonicalStorageKey, classifyError, logStructured, parseStorageObjectUrl, readEnv } from "./_shared/mod.mjs";
 import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
+import { RendererConfigurationError, rendererError, rendererInternalErrorBody } from "./error-response.mjs";
 import { executeHotpathRpc, hotpathModeEnabled } from "../_shared/db-hotpath.ts";
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 import { AssetCache } from "../_shared/asset-cache.ts";
@@ -52,6 +53,21 @@ const logRenderer = (
     ...context,
     ...(error == null ? {} : { error_type: classifyError(error) }),
   });
+};
+
+const classifyRendererFailure = (code: string, error: unknown, level: "warn" | "error" = "error") => {
+  try {
+    logRenderer(level, code, { error });
+  } catch {
+    // Logging must not prevent the classified response.
+  }
+  return rendererError(code, error);
+};
+
+// Keep string error fields used by job completion and workflow consumers.
+const rendererFailure = (code: string, error: unknown) => {
+  const failure = classifyRendererFailure(code, error);
+  return { error: failure.code, error_class: failure.class };
 };
 
 interface LeaseRequest {
@@ -341,36 +357,18 @@ const STORAGE_API_BASE = SUPABASE_URL ? `${SUPABASE_URL.replace(/\/+$/, "")}/sto
 const buildLabelOutputFilePath = (organizationId: string, jobId: string) =>
   `${organizationId}/labels/${jobId}.pdf`;
 
-const normalizeBundleFilePathCandidate = (value: unknown): string | null => {
+const normalizeBundleFilePathCandidate = (value: unknown, organizationId: string): string | null => {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    const pathname = decodeURIComponent(parsed.pathname || "");
-    const signMarker = `/storage/v1/object/sign/${LABEL_BUCKET}/`;
-    const publicMarker = `/storage/v1/object/public/${LABEL_BUCKET}/`;
-    if (pathname.includes(signMarker)) {
-      const index = pathname.indexOf(signMarker);
-      const slice = pathname.slice(index + signMarker.length);
-      return slice.length > 0 ? slice : null;
-    }
-    if (pathname.includes(publicMarker)) {
-      const index = pathname.indexOf(publicMarker);
-      const slice = pathname.slice(index + publicMarker.length);
-      return slice.length > 0 ? slice : null;
-    }
-    return pathname.startsWith("/") ? pathname.slice(1) : pathname;
-  } catch (_err) {
-    return trimmed;
-  }
+  const url = parseStorageObjectUrl(value);
+  if (url && url.bucket !== LABEL_BUCKET) return null;
+  return canonicalStorageKey(url?.path ?? value, organizationId);
 };
 
-const dedupeBundleTargets = (targets: BundleTarget[]): BundleTarget[] => {
+const dedupeBundleTargets = (targets: BundleTarget[], organizationId: string): BundleTarget[] => {
   const seen = new Set<string>();
   const deduped: BundleTarget[] = [];
   for (const target of targets) {
-    const normalizedFilePath = normalizeBundleFilePathCandidate(target.fileUrl ?? null);
+    const normalizedFilePath = normalizeBundleFilePathCandidate(target.fileUrl, organizationId);
     const key =
       normalizedFilePath ??
       [
@@ -383,14 +381,7 @@ const dedupeBundleTargets = (targets: BundleTarget[]): BundleTarget[] => {
       ].join(":");
     if (seen.has(key)) continue;
     seen.add(key);
-    deduped.push(
-      normalizedFilePath
-        ? {
-            ...target,
-            fileUrl: normalizedFilePath,
-          }
-        : target,
-    );
+    deduped.push({ ...target, fileUrl: normalizedFilePath });
   }
   return deduped;
 };
@@ -500,7 +491,7 @@ const BUCKET_HEALTH_TTL_ERROR = 60 * 1000;
 
 const ensureSupabase = () => {
   if (!supabase) {
-    throw new Error(
+    throw new RendererConfigurationError(
       EDGE_REQUIRE_DB_JWT
         ? "Supabase client not initialised. Provide SUPABASE_URL + SUPABASE_ANON_KEY + LABEL_RENDERER_DB_JWT (EDGE_REQUIRE_DB_JWT=1)."
         : "Supabase client not initialised. Provide LABEL_RENDERER_DB_JWT (preferred) or LABEL_RENDERER_TOKEN/service role key.",
@@ -753,8 +744,7 @@ const storageCreateSignedUrls = async (
   const deduped = Array.from(
     new Set(
       (Array.isArray(paths) ? paths : [])
-        .map((path) => String(path || "").trim())
-        .filter((path) => path.length > 0),
+        .filter((path) => typeof path === "string" && path.length > 0),
     ),
   );
   if (deduped.length === 0) return { data: [], error: null };
@@ -827,7 +817,7 @@ const storageCreateSignedUrl = async (
 
 const createUserClient = (token: string) => {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    throw new Error("Supabase anon credentials missing");
+    throw new RendererConfigurationError("Supabase anon credentials missing");
   }
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -1397,23 +1387,15 @@ const prepareDesignerPreviewSnapshot = async (
   const unknownRefs = new Set<string>();
   const dropKeys = new Set<string>();
 
-  const isAllowedPath = (path: string) => {
-    const normalized = path.trim();
-    return (
-      normalized.startsWith(`${orgId}/`) ||
-      normalized.startsWith("fonts/") ||
-      normalized.startsWith("global/")
-    );
-  };
-
   for (const asset of rawAssets) {
     const name = normalizeString(asset?.name);
-    const path = normalizeString(asset?.path);
-    const display = name ?? path ?? "";
-    if (path && !isAllowedPath(path)) {
+    const rawPath = normalizeString(asset?.path);
+    const path = canonicalStorageKey(asset?.path, orgId, { allowShared: true });
+    const display = name ?? rawPath ?? "";
+    if (rawPath && !path) {
       if (display) unknownRefs.add(display);
       if (name) dropKeys.add(name);
-      if (path) dropKeys.add(path);
+      dropKeys.add(rawPath);
       continue;
     }
     if (!path) {
@@ -1427,8 +1409,8 @@ const prepareDesignerPreviewSnapshot = async (
     if (!bytes) {
       if (display) missingRefs.add(display);
       if (name) missingKeySet.add(name);
-      missingKeySet.add(path);
-      dropKeys.add(path);
+      missingKeySet.add(rawPath ?? path);
+      dropKeys.add(rawPath ?? path);
     }
   }
 
@@ -1621,15 +1603,12 @@ const toBidiVisualOrder = (value: string, direction?: string): string => {
 const resolveEdgeDbMode = (value: unknown): "rest_rpc" | "direct_pooler" =>
   hotpathModeEnabled(value) ? "direct_pooler" : "rest_rpc";
 
-const wrapRpcError = (error: unknown): Error =>
-  error instanceof Error ? error : new Error(typeof error === "string" ? error : "rpc failed");
-
 const callRendererRpc = async <T>(
   client: ReturnType<typeof ensureSupabase>,
   functionName: string,
   args: Record<string, unknown>,
   edgeDbMode: "rest_rpc" | "direct_pooler" = "rest_rpc",
-): Promise<{ data: T | null; error: Error | null; transport: "rest_rpc" | "direct_pooler" }> => {
+): Promise<{ data: T | null; error: unknown; transport: "rest_rpc" | "direct_pooler" }> => {
   if (edgeDbMode === "direct_pooler") {
     const directResult = await executeHotpathRpc<T>(edgeDbMode, functionName, args);
     if (!directResult.error) {
@@ -1642,13 +1621,13 @@ const callRendererRpc = async <T>(
     const { data, error } = await client.rpc(functionName, args);
     return {
       data: (data as T | null) ?? null,
-      error: error ? new Error(error.message) : null,
+      error,
       transport: "rest_rpc",
     };
   } catch (error) {
     return {
       data: null,
-      error: wrapRpcError(error),
+      error: error ?? new Error("rpc failed"),
       transport: "rest_rpc",
     };
   }
@@ -2314,6 +2293,7 @@ const registerAssetKeys = (
 const loadTemplateAssets = async (
   snapshot: TemplateSnapshot,
   rendererConfig: TemplateRendererConfig,
+  organizationId: string,
   missingAssets?: string[],
 ): Promise<Map<string, LoadedAsset>> => {
   const map = new Map<string, LoadedAsset>();
@@ -2331,7 +2311,8 @@ const loadTemplateAssets = async (
     const key = asset.name ?? asset.path;
     if (map.has(key) || map.has(asset.path)) continue;
 
-    const bytes = await fetchAsset(asset.path);
+    const path = canonicalStorageKey(asset.path, organizationId, { allowShared: true });
+    const bytes = path ? await fetchAsset(path) : null;
     if (!bytes) {
       missing.push(key);
       continue;
@@ -2371,8 +2352,8 @@ const renderTemplateBlocksToPage = async (
   const arabicPolicy = asRecord(labelRenderPolicy?.arabic) ?? {};
   const arabicEnabled = arabicPolicy?.enabled === true;
   const arabicDirection = normalizeString(arabicPolicy?.direction);
-  const arabicFontRegularKey = normalizeString(arabicPolicy?.font_asset_regular);
-  const arabicFontBoldKey = normalizeString(arabicPolicy?.font_asset_bold);
+  const arabicFontRegularKey = arabicPolicy?.font_asset_regular;
+  const arabicFontBoldKey = arabicPolicy?.font_asset_bold;
   let fontkitRegistered = false;
 
   const resolveFontName = (fontName?: string) => {
@@ -2390,8 +2371,8 @@ const renderTemplateBlocksToPage = async (
     fontkitRegistered = true;
   };
 
-  const embedFontFromAsset = async (assetKey: string | null) => {
-    const key = normalizeString(assetKey);
+  const embedFontFromAsset = async (assetKey: unknown) => {
+    const key = canonicalStorageKey(assetKey, job.organization_id, { allowShared: true });
     if (!key) return null;
     const cacheKey = `asset_font:${key}`;
     if (options.fontCache.has(cacheKey)) {
@@ -2868,7 +2849,7 @@ const renderTemplatePdf = async (
 
   const fontCache = new Map<string, EmbeddedFontPromise>();
   const missingAssets: string[] = [];
-  const assets = await loadTemplateAssets(snapshot, rendererConfig, missingAssets);
+  const assets = await loadTemplateAssets(snapshot, rendererConfig, job.organization_id, missingAssets);
 
   const getAssetEmbed = async (ref?: string) => {
     if (!ref) {
@@ -3058,7 +3039,7 @@ const completeProcessedLabelJobs = async (
     p_results: payload,
   });
   if (error) {
-    throw new Error(`complete_label_jobs failed: ${error.message}`);
+    throw error;
   }
 };
 
@@ -3069,6 +3050,7 @@ type LabelJobProcessResult = {
   file_size_bytes: number | null;
   metadata: Record<string, unknown> | null;
   error: string | null;
+  error_class?: string;
 };
 
 type ProcessLabelJobOptions = {
@@ -3114,16 +3096,16 @@ const renderAndUploadLabelFromComposedPayload = async (
     renderMs = performance.now() - renderStart;
   } catch (renderErr) {
     if (renderErr instanceof TemplateError) {
+      const failure = rendererFailure(renderErr.code, renderErr);
       const totalMs = Math.max(0, performance.now() - overallStart) + Math.max(0, composeMs);
       const errorMetadata = {
         correlation_id: correlationId,
         stage: "render",
         template_id: templateSnapshot?.template_id ?? typedJob.template_id,
         template_version: templateSnapshot?.template_version ?? typedJob.template_version,
-        error: renderErr.message,
+        ...failure,
         settings_resolution: settingsResolution,
         timings: { compose_ms: composeMs, render_ms: renderMs, total_ms: totalMs },
-        ...renderErr.metadata,
       };
       return {
         status: "failed",
@@ -3131,7 +3113,7 @@ const renderAndUploadLabelFromComposedPayload = async (
         file_url: null,
         file_size_bytes: null,
         metadata: errorMetadata,
-        error: renderErr.code,
+        ...failure,
       };
     }
     throw renderErr;
@@ -3149,11 +3131,12 @@ const renderAndUploadLabelFromComposedPayload = async (
   const uploadMs = performance.now() - uploadStart;
 
   if (uploadError) {
+    const failure = rendererFailure("upload_failed", uploadError);
     const totalMs = Math.max(0, performance.now() - overallStart) + Math.max(0, composeMs);
     const errorMetadata = {
       correlation_id: correlationId,
       stage: "upload",
-      error: uploadError.message,
+      ...failure,
       settings_resolution: settingsResolution,
       timings: { compose_ms: composeMs, render_ms: renderMs, upload_ms: uploadMs, total_ms: totalMs },
     };
@@ -3162,14 +3145,14 @@ const renderAndUploadLabelFromComposedPayload = async (
       client: typedJob.client_id ?? null,
       integration: integration.kind,
       bucket: LABEL_BUCKET,
-    }, { error: uploadError.message });
+    }, failure);
     return {
       status: "failed",
       job_id: typedJob.id,
       file_url: null,
       file_size_bytes: null,
       metadata: errorMetadata,
-      error: uploadError.message,
+      ...failure,
     };
   }
 
@@ -3236,24 +3219,12 @@ const handleDesignerPreview = async (
     };
   }
 
-  let userClient;
-  try {
-    userClient = createUserClient(userJwt);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Preview configuration missing";
-    return { statusCode: 500, body: { ok: false, error: { code: "config_missing", message } } };
-  }
+  const userClient = createUserClient(userJwt);
 
   const { data: who, error: whoErr } = await userClient.rpc("label_designer_whoami").single();
   if (whoErr || !who || (who as any).ok !== true) {
-    const message =
-      (who as any)?.error?.message ??
-      whoErr?.message ??
-      "Authentication required";
-    return {
-      statusCode: 403,
-      body: { ok: false, error: { code: "auth_required", message } },
-    };
+    const error = classifyRendererFailure("auth_required", whoErr ?? (who as any)?.error, "warn");
+    return { statusCode: 403, body: { ok: false, error } };
   }
   const orgId = normalizeString((who as any).organization_id);
   if (!orgId) {
@@ -3269,10 +3240,8 @@ const handleDesignerPreview = async (
     .eq("id", draftId)
     .single();
   if (draftErr || !draft) {
-    return {
-      statusCode: 404,
-      body: { ok: false, error: { code: "draft_not_found", message: draftErr?.message ?? "Draft not found" } },
-    };
+    const error = classifyRendererFailure("draft_not_found", draftErr, "warn");
+    return { statusCode: 404, body: { ok: false, error } };
   }
 
   const draftValue = asRecord((draft as any).draft_value);
@@ -3291,7 +3260,7 @@ const handleDesignerPreview = async (
     .rpc("label_designer_validate_label_design_draft", { p_draft_id: draftId })
     .single();
   const validation = validationErr
-    ? { ok: false, error: { code: "validation_failed", message: validationErr.message } }
+    ? { ok: false, error: classifyRendererFailure("validation_failed", validationErr) }
     : validationData ?? null;
 
   const { data: sampleData, error: sampleErr } = await userClient
@@ -3301,15 +3270,12 @@ const handleDesignerPreview = async (
     })
     .single();
   if (sampleErr || !sampleData || (sampleData as any).ok !== true) {
-    const message =
-      (sampleData as any)?.error?.message ??
-      sampleErr?.message ??
-      "Sample payload not available";
+    const error = classifyRendererFailure("payload_missing", sampleErr ?? (sampleData as any)?.error, "warn");
     return {
       statusCode: 400,
       body: {
         ok: false,
-        error: { code: "payload_missing", message },
+        error,
         validation,
       },
     };
@@ -3350,12 +3316,12 @@ const handleDesignerPreview = async (
     };
   } catch (err) {
     const code = err instanceof TemplateError ? err.code : "render_failure";
-    const message = err instanceof Error ? err.message : "Preview render failed";
+    const error = classifyRendererFailure(code, err);
     return {
       statusCode: 200,
       body: {
         ok: false,
-        error: { code, message },
+        error,
         renderer_metadata: {
           assets_missing_refs: assetsMissingRefs,
           assets_unknown_refs: assetsUnknownRefs,
@@ -3383,12 +3349,15 @@ const processLabelJob = async (
     const composeMs = performance.now() - composeStart;
 
     if (payloadError || !payloadData) {
-      const reason = payloadError?.message ?? "compose_label_payload returned no data";
+      const failure = rendererFailure(
+        payloadError ? "compose_label_payload_failed" : "compose_label_payload returned no data",
+        payloadError,
+      );
       const totalMs = performance.now() - startedAt;
       const errorMetadata = {
         correlation_id: correlationId,
         stage: "compose_payload",
-        error: reason,
+        ...failure,
         timings: { compose_ms: composeMs, total_ms: totalMs },
       };
       if (completeInDb) {
@@ -3398,7 +3367,7 @@ const processLabelJob = async (
           file_url: null,
           file_size_bytes: null,
           metadata: errorMetadata,
-          error: reason,
+          ...failure,
         }]);
       }
       return {
@@ -3407,7 +3376,7 @@ const processLabelJob = async (
         file_url: null,
         file_size_bytes: null,
         metadata: errorMetadata,
-        error: reason,
+        ...failure,
       };
     }
 
@@ -3464,14 +3433,10 @@ const processLabelJob = async (
       file_size_bytes: null,
       metadata,
       error: errorReason,
+      error_class: renderResult.error_class,
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    try {
-      await logLabelRenderFailure(typedJob, correlationId, "unhandled_error", { stage: "unhandled", error: message });
-    } catch (_err) {
-      // ignore
-    }
+    const failure = rendererFailure("label_render_failed", err);
     if (completeInDb) {
       try {
         await completeProcessedLabelJobs(client, [{
@@ -3479,8 +3444,8 @@ const processLabelJob = async (
           job_id: typedJob.id,
           file_url: null,
           file_size_bytes: null,
-          metadata: { stage: "unhandled", error: message },
-          error: message,
+          metadata: { stage: "unhandled", ...failure },
+          ...failure,
         }]);
       } catch (_err) {
         // ignore
@@ -3492,7 +3457,7 @@ const processLabelJob = async (
       file_url: null,
       file_size_bytes: null,
       metadata: null,
-      error: message,
+      ...failure,
     };
   }
 };
@@ -3544,7 +3509,7 @@ const collectBundleTargets = async (bundle: BundleRequest): Promise<BundleTarget
         targets.push({ labelId: null, shipmentId: null, shipmentBoxId: null, targetType: null, targetId: null, targetBoxId: null, fileUrl: null });
       }
     }
-    return dedupeBundleTargets(targets);
+    return dedupeBundleTargets(targets, bundle.organization_id);
   }
 
   const labelIds = Array.isArray(bundle.label_ids) && bundle.label_ids.length > 0 ? bundle.label_ids : null;
@@ -3583,7 +3548,7 @@ const collectBundleTargets = async (bundle: BundleRequest): Promise<BundleTarget
     });
   });
 
-  return dedupeBundleTargets(targets);
+  return dedupeBundleTargets(targets, bundle.organization_id);
 };
 
 const downloadLabelPdf = async (filePath: string | null | undefined): Promise<Uint8Array | null> => {
@@ -3866,6 +3831,16 @@ const logDecisionBestEffort = async (
   }
 };
 
+type CompactComposeFallback = {
+  compact_compose_fallback_reason: string;
+  compact_compose_fallback_reason_class?: string;
+};
+
+const classifyCompactComposeFailure = (error: unknown): CompactComposeFallback => {
+  const failure = classifyRendererFailure("compact_compose_failed", error, "warn");
+  return { compact_compose_fallback_reason: failure.code, compact_compose_fallback_reason_class: failure.class };
+};
+
 const handlePrintRequest = async (
   payload: any,
   correlationId: string,
@@ -4102,7 +4077,7 @@ const handlePrintRequest = async (
           edgeDbMode,
         );
         if (error) {
-          throw new Error(`${enqueueRpc} failed: ${error.message}`);
+          throw error;
         }
         const jobId = typeof data === "string" ? data : typeof (data as any)?.job_id === "string" ? (data as any).job_id : null;
         if (!jobId) {
@@ -4138,7 +4113,7 @@ const handlePrintRequest = async (
         edgeDbMode,
       );
       if (error) {
-        throw new Error(`${enqueueRpc} failed: ${error.message}`);
+        throw error;
       }
       const jobIdValues = Array.isArray((data as any)?.job_ids)
         ? (data as any).job_ids
@@ -4157,9 +4132,9 @@ const handlePrintRequest = async (
       });
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to enqueue label jobs";
-    recordStep("enqueue_label_jobs", enqueueStart, { ok: false, error: message });
-    return await returnPrintResponse(500, { status: "error", error: message, steps });
+    const failure = rendererFailure("enqueue_label_jobs_failed", err);
+    recordStep("enqueue_label_jobs", enqueueStart, { ok: false, ...failure });
+    return await returnPrintResponse(500, { status: "error", ...failure, steps });
   }
 
   const uniqueJobIds = Array.from(new Set(jobIds));
@@ -4201,11 +4176,11 @@ const handlePrintRequest = async (
     try {
       await assertLabelBucketAvailable();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Label bucket unavailable";
-      recordStep("render_label_jobs", renderStart, { ok: false, error: message });
+      const failure = rendererFailure("label_bucket_unavailable", err);
+      recordStep("render_label_jobs", renderStart, { ok: false, ...failure });
       return await returnPrintResponse(503, {
         status: "error",
-        error: message,
+        ...failure,
         artifact_kind: "bundle",
         steps,
       });
@@ -4225,7 +4200,7 @@ const handlePrintRequest = async (
       let signedMs = 0;
       let completeMs = 0;
       let compactComposeUsed = false;
-      let compactComposeFallbackReason: string | null = null;
+      let compactComposeFallback: CompactComposeFallback | undefined;
       const passthroughStart = Date.now();
       try {
         let leasedJob: LabelJob | null = null;
@@ -4299,13 +4274,17 @@ const handlePrintRequest = async (
             composeMs = resolvedComposeMs;
             compactComposeUsed = true;
           } else {
-            compactComposeFallbackReason = "lease_and_compose_label_payloads_compact missing composed payload";
+            compactComposeFallback = {
+              compact_compose_fallback_reason: "lease_and_compose_label_payloads_compact missing composed payload",
+            };
           }
         } else if (compactError) {
-          compactComposeFallbackReason = `lease_and_compose_label_payloads_compact failed: ${compactError.message}`;
+          compactComposeFallback = classifyCompactComposeFailure(compactError);
         } else {
           const count = Array.isArray(compactRows) ? compactRows.length : 0;
-          compactComposeFallbackReason = `lease_and_compose_label_payloads_compact returned ${count}/1 rows`;
+          compactComposeFallback = {
+            compact_compose_fallback_reason: `lease_and_compose_label_payloads_compact returned ${count}/1 rows`,
+          };
         }
 
         if (!compactComposeUsed) {
@@ -4322,7 +4301,7 @@ const handlePrintRequest = async (
           );
           leaseMs = performance.now() - leaseStart;
           if (leaseError) {
-            throw new Error(`lease_label_jobs_by_ids failed: ${leaseError.message}`);
+            throw leaseError;
           }
           leasedJob = Array.isArray(leasedRows) && leasedRows.length > 0
             ? (leasedRows[0] as LabelJob)
@@ -4342,7 +4321,7 @@ const handlePrintRequest = async (
           );
           composeMs = performance.now() - composeStart;
           if (composeError) {
-            throw new Error(`compose_label_payloads failed: ${composeError.message}`);
+            throw composeError;
           }
           const composedRow = Array.isArray(composedRows)
             ? (composedRows as any[]).find((row) => normalizeString(row?.job_id) === singleJobId) ??
@@ -4444,7 +4423,7 @@ const handlePrintRequest = async (
         );
         completeMs = performance.now() - completeStart;
         if (completeError) {
-          throw new Error(`complete_label_jobs failed: ${completeError.message}`);
+          throw completeError;
         }
 
         recordStep("render_label_jobs", renderStart, {
@@ -4466,7 +4445,7 @@ const handlePrintRequest = async (
               complete_ms: jobCompletionPending ? null : Math.round(completeMs),
               strategy: "single_file_passthrough",
               compact_compose_used: compactComposeUsed,
-              compact_compose_fallback_reason: compactComposeFallbackReason ?? undefined,
+              ...compactComposeFallback,
             },
           ],
           bundle_strategy: "direct",
@@ -4584,7 +4563,7 @@ const handlePrintRequest = async (
           bundle: bundleBody,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const failure = classifyRendererFailure("single_file_passthrough_failed", err, "warn");
         renderCalls.push({
           call_index: renderCalls.length + 1,
           leased: 1,
@@ -4595,8 +4574,9 @@ const handlePrintRequest = async (
           complete_ms: Math.round(completeMs),
           strategy: "single_file_passthrough",
           compact_compose_used: compactComposeUsed,
-          compact_compose_fallback_reason: compactComposeFallbackReason ?? undefined,
-          fallback_reason: message,
+          ...compactComposeFallback,
+          fallback_reason: failure.code,
+          fallback_reason_class: failure.class,
         });
       }
     }
@@ -4641,7 +4621,7 @@ const handlePrintRequest = async (
       let leaseRecoveryMs = 0;
       let leaseWarning: string | null = null;
       let compactComposeUsed = false;
-      let compactComposeFallbackReason: string | null = null;
+      let compactComposeFallback: CompactComposeFallback | undefined;
       let rows: any[] = [];
 
       if (printSyncCompactEnabled) {
@@ -4662,10 +4642,12 @@ const handlePrintRequest = async (
           composeBatchMs = compactMs;
           rows = compactRows as any[];
         } else if (compactError) {
-          compactComposeFallbackReason = compactError.message;
+          compactComposeFallback = classifyCompactComposeFailure(compactError);
         } else {
           const count = Array.isArray(compactRows) ? compactRows.length : 0;
-          compactComposeFallbackReason = `lease_and_compose_label_payloads_compact returned ${count}/${batchIds.length} rows`;
+          compactComposeFallback = {
+            compact_compose_fallback_reason: `lease_and_compose_label_payloads_compact returned ${count}/${batchIds.length} rows`,
+          };
         }
       }
 
@@ -4690,14 +4672,11 @@ const handlePrintRequest = async (
           : [];
         let legacyLeaseRecovered = 0;
         if (leaseError) {
-        recordStep("render_label_jobs", renderStart, {
-          ok: false,
-          error: `lease_label_jobs_by_ids_compact failed: ${leaseError.message}`,
-          calls: renderCalls,
-        });
+          const failure = rendererFailure("lease_label_jobs_by_ids_compact_failed", leaseError);
+          recordStep("render_label_jobs", renderStart, { ok: false, ...failure, calls: renderCalls });
           return await returnPrintResponse(500, {
             status: "error",
-            error: `lease_label_jobs_by_ids_compact failed: ${leaseError.message}`,
+            ...failure,
             artifact_kind: "bundle",
             steps,
           });
@@ -4706,7 +4685,7 @@ const handlePrintRequest = async (
         if (leasedIds.length !== batchIds.length) {
           let recoveryAttempts = 0;
           let stillMissing: string[] = [];
-          let recoveryStatusError: string | null = null;
+          let recoveryStatusError: ReturnType<typeof rendererError> | null = null;
           let statusProbeMs = 0;
           const compactLeasedSet = new Set(leasedIds);
           const initiallyMissing = batchIds.filter((id) => !compactLeasedSet.has(id));
@@ -4724,7 +4703,7 @@ const handlePrintRequest = async (
             );
             leaseRecoveryMs += performance.now() - legacyLeaseStart;
             if (legacyLeaseError) {
-              recoveryStatusError = legacyLeaseError.message;
+              recoveryStatusError = classifyRendererFailure("lease_label_jobs_by_ids_failed", legacyLeaseError, "warn");
             } else {
               const legacyLeasedIds = Array.isArray(legacyRows)
                 ? (legacyRows as any[])
@@ -4755,7 +4734,7 @@ const handlePrintRequest = async (
             );
             statusProbeMs += performance.now() - statusStart;
             if (statusError) {
-              recoveryStatusError = statusError.message;
+              recoveryStatusError = classifyRendererFailure("get_label_jobs_status_failed", statusError, "warn");
             }
 
             const nowMs = Date.now();
@@ -4805,7 +4784,7 @@ const handlePrintRequest = async (
             );
             leaseRecoveryMs += performance.now() - recoveryStart;
             if (retryLeaseError) {
-              recoveryStatusError = retryLeaseError.message;
+              recoveryStatusError = classifyRendererFailure("lease_label_jobs_by_ids_compact_failed", retryLeaseError, "warn");
             }
             const retryLeasedIds = Array.isArray(retryRows)
               ? (retryRows as any[])
@@ -4827,7 +4806,8 @@ const handlePrintRequest = async (
               missing_jobs: stillMissing.slice(0, 20),
               missing_jobs_count: stillMissing.length,
               lease_recovery_attempts: clampedLeaseRecoveryMaxAttempts,
-              lease_recovery_status_error: recoveryStatusError,
+              lease_recovery_status_error: recoveryStatusError?.code ?? null,
+              lease_recovery_status_error_class: recoveryStatusError?.class,
               lease_recovery_status_probe_ms: Math.round(statusProbeMs),
               calls: renderCalls,
             });
@@ -4857,14 +4837,15 @@ const handlePrintRequest = async (
         composeBatchMs = performance.now() - composeBatchStart;
 
         if (composeError) {
+          const failure = rendererFailure("compose_label_payloads_failed", composeError);
           recordStep("render_label_jobs", renderStart, {
             ok: false,
-            error: `compose_label_payloads failed: ${composeError.message}`,
+            ...failure,
             calls: renderCalls,
           });
           return await returnPrintResponse(500, {
             status: "error",
-            error: `compose_label_payloads failed: ${composeError.message}`,
+            ...failure,
             artifact_kind: "bundle",
             steps,
           });
@@ -4892,7 +4873,7 @@ const handlePrintRequest = async (
           error: "compose_label_payloads missing rows",
           missing_jobs: missingComposed.slice(0, 20),
           missing_jobs_count: missingComposed.length,
-          compact_compose_fallback_reason: compactComposeFallbackReason ?? undefined,
+          ...compactComposeFallback,
           calls: renderCalls,
         });
         return await returnPrintResponse(500, {
@@ -4926,7 +4907,7 @@ const handlePrintRequest = async (
             templateSnapshot.renderer_config.blocks.length > 0
           );
           if (!templateSnapshot || !canUseTemplate) {
-            throw new Error(`Template snapshot unavailable or incomplete for job ${typedJob.id}`);
+            throw new TemplateError("template_missing", "Template snapshot unavailable or incomplete");
           }
 
           const rendererConfig = templateSnapshot.renderer_config ?? {};
@@ -4938,13 +4919,13 @@ const handlePrintRequest = async (
             ? [heightPoints, widthPoints]
             : [widthPoints, heightPoints];
 
-          const cacheKey = `${templateSnapshot.template_id ?? templateSnapshot.template_key ?? "template"}:${
+          const cacheKey = `${jobForTemplate.organization_id}:${templateSnapshot.template_id ?? templateSnapshot.template_key ?? "template"}:${
             templateSnapshot.template_version ?? 0
           }`;
           let template = templateCache.get(cacheKey);
           if (!template) {
             const missingAssets: string[] = [];
-            const assets = await loadTemplateAssets(templateSnapshot, rendererConfig, missingAssets);
+            const assets = await loadTemplateAssets(templateSnapshot, rendererConfig, jobForTemplate.organization_id, missingAssets);
             const assetsLoaded = new Set(assets.values()).size;
             const dpi = typeof pageCfg.dpi === "number" && pageCfg.dpi > 0 ? pageCfg.dpi : 203;
             const dotPt = 72 / dpi;
@@ -5019,15 +5000,16 @@ const handlePrintRequest = async (
           });
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const code = err instanceof TemplateError ? err.code : "render_failure";
+        const failure = rendererFailure(code, err);
         recordStep("render_label_jobs", renderStart, {
           ok: false,
-          error: message,
+          ...failure,
           calls: renderCalls,
         });
         return await returnPrintResponse(500, {
           status: "error",
-          error: message,
+          ...failure,
           artifact_kind: "bundle",
           steps,
         });
@@ -5043,7 +5025,7 @@ const handlePrintRequest = async (
         lease_warning: leaseWarning ?? undefined,
         compose_ms: Math.round(composeBatchMs),
         compact_compose_used: compactComposeUsed,
-        compact_compose_fallback_reason: compactComposeFallbackReason ?? undefined,
+        ...compactComposeFallback,
         render_ms: Math.round(renderBatchMs),
         pending_after: orderedIds.length - pageIndex,
       });
@@ -5090,8 +5072,7 @@ const handlePrintRequest = async (
         returnMode: bundleReturnMode,
       });
     } catch (uploadError) {
-      const uploadMessage =
-        uploadError instanceof Error ? uploadError.message : "bundle_upload_failed";
+      const failure = rendererFailure("bundle_upload_failed", uploadError);
       try {
         if (!workflowManagedPrint) {
           await client.rpc("log_decision", {
@@ -5104,7 +5085,7 @@ const handlePrintRequest = async (
             p_performed_by_system: "label_renderer",
             p_correlation_id: correlationId,
             p_decision_inputs: {
-              error: uploadMessage,
+              ...failure,
               bucket: LABEL_BUCKET,
               client_id: incomingClientId ?? null,
               sender_id: incomingSenderId ?? null,
@@ -5116,10 +5097,10 @@ const handlePrintRequest = async (
       } catch (_err) {
         // ignore
       }
-      recordStep("bundle_labels", bundleStart, { ok: false, error: uploadMessage });
+      recordStep("bundle_labels", bundleStart, { ok: false, ...failure });
       return await returnPrintResponse(500, {
         status: "error",
-        error: uploadMessage,
+        ...failure,
         artifact_kind: "bundle",
         steps,
       });
@@ -5175,10 +5156,11 @@ const handlePrintRequest = async (
     );
     completeMs = performance.now() - completeStart;
     if (completeError) {
-      recordStep("bundle_labels", bundleStart, { ok: false, error: `complete_label_jobs failed: ${completeError.message}` });
+      const failure = rendererFailure("complete_label_jobs_failed", completeError);
+      recordStep("bundle_labels", bundleStart, { ok: false, ...failure });
       return await returnPrintResponse(500, {
         status: "error",
-        error: `complete_label_jobs failed: ${completeError.message}`,
+        ...failure,
         artifact_kind: "bundle",
         steps,
       });
@@ -5315,15 +5297,16 @@ const handlePrintRequest = async (
 
     const leased = Array.isArray(leasedJobs) ? (leasedJobs as LabelJob[]) : [];
     if (leaseError) {
+      const failure = rendererFailure("lease_label_jobs_by_ids_failed", leaseError);
       recordStep("render_label_jobs", renderStart, {
         ok: false,
-        error: `lease_label_jobs_by_ids failed: ${leaseError.message}`,
+        ...failure,
         calls: renderCalls,
         results: renderResults,
       });
       return await returnPrintResponse(500, {
         status: "error",
-        error: `lease_label_jobs_by_ids failed: ${leaseError.message}`,
+        ...failure,
         artifact_kind: "bundle",
         steps,
       });
@@ -5368,15 +5351,16 @@ const handlePrintRequest = async (
     const composeMsFallback = leasedJobIds.length > 0 ? composeBatchMs / leasedJobIds.length : 0;
 
     if (composeError) {
+      const failure = rendererFailure("compose_label_payloads_failed", composeError);
       recordStep("render_label_jobs", renderStart, {
         ok: false,
-        error: `compose_label_payloads failed: ${composeError.message}`,
+        ...failure,
         calls: renderCalls,
         results: renderResults,
       });
       return await returnPrintResponse(500, {
         status: "error",
-        error: `compose_label_payloads failed: ${composeError.message}`,
+        ...failure,
         artifact_kind: "bundle",
         steps,
       });
@@ -5456,15 +5440,16 @@ const handlePrintRequest = async (
     completeMs = performance.now() - completeStart;
 
     if (completeError) {
+      const failure = rendererFailure("complete_label_jobs_failed", completeError);
       recordStep("render_label_jobs", renderStart, {
         ok: false,
-        error: `complete_label_jobs failed: ${completeError.message}`,
+        ...failure,
         calls: renderCalls,
         results: renderResults,
       });
       return await returnPrintResponse(500, {
         status: "error",
-        error: `complete_label_jobs failed: ${completeError.message}`,
+        ...failure,
         artifact_kind: "bundle",
         steps,
       });
@@ -5477,6 +5462,7 @@ const handlePrintRequest = async (
         status: result.status,
         file_url: result.file_url ?? null,
         reason: result.error ?? null,
+        error_class: result.error_class,
       });
       if (result.status !== "ok") failedJobs += 1;
     });
@@ -5635,7 +5621,8 @@ const handleBundleRequest = async (
       bucket: LABEL_BUCKET,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Label bucket unavailable";
+    const reason = "label_bucket_unavailable";
+    const failure = rendererFailure(reason, err);
     scheduleMetricEmit("label_bundle.bucket_missing", {
       org: effectiveOrgId,
       client: effectiveClientId ?? null,
@@ -5643,7 +5630,7 @@ const handleBundleRequest = async (
       integration: integration.kind,
       bucket: LABEL_BUCKET,
     });
-    const responseBody = { status: "failed", error: message, reason: "label_bucket_unavailable" };
+    const responseBody = { status: "failed", ...failure, reason };
     return returnBundleResponse(503, responseBody);
   }
 
@@ -5674,7 +5661,7 @@ const handleBundleRequest = async (
   );
   const passthroughPath =
     singleFilePassthroughEnabled && targets.length === 1
-      ? normalizeBundleFilePathCandidate(targets[0]?.fileUrl ?? null)
+      ? targets[0].fileUrl
       : null;
 
   if (passthroughPath) {
@@ -5835,8 +5822,8 @@ const handleBundleRequest = async (
       returnMode: bundleReturnMode,
     });
   } catch (uploadError) {
-    const uploadMessage =
-      uploadError instanceof Error ? uploadError.message : "upload_failed";
+    const reason = "upload_failed";
+    const failure = { error: reason, error_class: rendererError(reason, uploadError).class };
     await logDecisionBestEffort(
       {
         p_organization_id: bundleInput.organization_id,
@@ -5848,12 +5835,12 @@ const handleBundleRequest = async (
         p_performed_by_system: "label_renderer",
         p_correlation_id: null,
         p_decision_inputs: {
-          error: uploadMessage,
+          ...failure,
           bucket: LABEL_BUCKET,
           client_id: bundleInput.client_id ?? null,
           sender_id: bundleInput.sender_id ?? null,
         },
-        p_decision_reason: "upload_failed",
+        p_decision_reason: reason,
       },
       "Unable to log bundle failure decision",
     );
@@ -5864,8 +5851,8 @@ const handleBundleRequest = async (
       sender: bundleInput.sender_id ?? null,
       integration: integration.kind,
       bucket: LABEL_BUCKET,
-    }, { error: uploadMessage });
-    const responseBody = { status: "failed", error: uploadMessage, reason: "upload_failed" };
+    }, failure);
+    const responseBody = { status: "failed", ...failure, reason };
     return returnBundleResponse(500, responseBody);
   }
   const signedUrl: string | null = artifactReturn.signed_url;
@@ -5992,22 +5979,23 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const { headers: corsHeaders } = resolveCorsPolicy(req, {
-    hostedAllowedOrigins: readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS"),
-    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
-    allowedMethods: "POST, OPTIONS",
-  });
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
-  }
-  // Optional smoke-test bypass: only when explicitly enabled by env
-  const smokeAllow = Deno.env.get("EDGE_SMOKE_ALLOW");
-  const smokeHeader = req.headers.get("x-smoke-test");
-  if (smokeAllow === "1" && smokeHeader === "edge-allow") {
-    // Return 204 to indicate idle/successful no-op
-    return withCors(new Response(null, { status: 204 }), corsHeaders);
-  }
+  let corsHeaders: Record<string, string> = {};
   try {
+    ({ headers: corsHeaders } = resolveCorsPolicy(req, {
+      hostedAllowedOrigins: readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS"),
+      localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+      allowedMethods: "POST, OPTIONS",
+    }));
+    if (req.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
+    // Optional smoke-test bypass: only when explicitly enabled by env
+    const smokeAllow = Deno.env.get("EDGE_SMOKE_ALLOW");
+    const smokeHeader = req.headers.get("x-smoke-test");
+    if (smokeAllow === "1" && smokeHeader === "edge-allow") {
+      // Return 204 to indicate idle/successful no-op
+      return withCors(new Response(null, { status: 204 }), corsHeaders);
+    }
     const payload = await parseRequest(req);
     if (
       payload &&
@@ -6113,7 +6101,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         p_max_jobs: Math.min(maxJobs, targetedJobIds.length),
       });
       if (targetedError) {
-        throw new Error(`lease_label_jobs_by_ids failed: ${targetedError.message}`);
+        throw targetedError;
       }
       if (Array.isArray(targetedJobs)) {
         targetedJobs.forEach((job) => {
@@ -6147,7 +6135,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       for (let i = 0; i < maxJobs; i += 1) {
         const { data: job, error: leaseError } = await client.rpc("lease_label_job", leaseParams).single();
         if (leaseError) {
-          throw new Error(`Failed to lease label job: ${leaseError.message}`);
+          throw leaseError;
         }
         if (!job || !(job as Record<string, unknown>)?.["id"]) {
           break;
@@ -6180,14 +6168,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
         }), corsHeaders);
       }
 
-      const message = typeof (result.metadata as any)?.error === "string"
-        ? String((result.metadata as any).error)
-        : result.error ?? "label_render_failed";
       return withCors(new Response(JSON.stringify({
         status: "failed",
         job_id: result.job_id,
         reason: result.error ?? "label_render_failed",
-        message,
+        error_class: result.error_class,
       }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -6242,10 +6227,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     }), corsHeaders);
   } catch (err) {
-    logRenderer("error", "request_failed", { error: err });
-    return withCors(new Response(JSON.stringify({
-      error: err instanceof Error ? err.message : "Unknown error",
-    }), {
+    try {
+      logRenderer("error", "request_failed", { error: err });
+    } catch {
+      // Logging must not prevent the classified response.
+    }
+    return withCors(new Response(JSON.stringify(rendererInternalErrorBody(err)), {
       status: 500,
       headers: { "content-type": "application/json" },
     }), corsHeaders);

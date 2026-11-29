@@ -2,12 +2,11 @@
 
 This guide explains how to run, interpret, and extend the test suites for the MasarX Delivery Platform.
 
-The repo is cloud-first: most suites run against the Supabase cloud database using `ENV_FILE=config/env/.env.cloud`
-(or an exported `DATABASE_URL`). Local runs are optional and should use the `local:*` commands.
+The repo is cloud-first: most suites run against the Supabase cloud database using `ENV_FILE=path/to/cloud-config` (or an exported `DATABASE_URL`). Replace the sample path with the path to your private cloud configuration file. Local runs are optional and should use the `local:*` commands.
 
 Shell note:
-- PowerShell: `$env:ENV_FILE = "config/env/.env.cloud"; <command>`
-- bash/zsh: `ENV_FILE=config/env/.env.cloud <command>`
+- PowerShell: `$env:ENV_FILE = "path/to/cloud-config"; <command>`
+- bash/zsh: `ENV_FILE=path/to/cloud-config <command>`
 
 ---
 
@@ -55,7 +54,7 @@ Schema validation runs against the cloud database using `psql` (the runner strea
 on first failure).
 
 ```bash
-ENV_FILE=config/env/.env.cloud npm run test:pgtap
+ENV_FILE=path/to/cloud-config npm run test:pgtap
 ```
 
 Covers (examples):
@@ -73,21 +72,27 @@ Integration tests exercise workflow orchestration, settings/policies, webhook in
 and worker flows against the cloud database.
 
 ```bash
-ENV_FILE=config/env/.env.cloud npm run test:integration -- --runInBand
+ENV_FILE=path/to/cloud-config npm run test:integration -- --runInBand
 ```
 
 Live external calls are guarded by env toggles (for example: `RUN_LIVE_*` flags).
 The cloud integration runner keeps caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
 
+The RLS and Data API boundary tests run whenever Jest selects their files. Use an isolated backend.
+RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
+
 ---
 
 ### 4) Edge Smoke Tests (cloud)
+
+Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected response and a Supabase runtime execution marker for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. These checks exercise startup and the handler's initial response. The label renderer deploy probe and the cloud smoke suite below exercise application behavior.
 
 Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 (secrets, auth, routing, basic RPC behavior).
 
 ```bash
-ENV_FILE=config/env/.env.cloud npm run test:edge-smoke
+ENV_FILE=path/to/cloud-config npm run test:edge-smoke
 ```
 
 ---
@@ -98,8 +103,8 @@ The load runner uses Docker when available, and can fall back to a local Go tool
 build for xk6 when Docker is unavailable.
 
 ```bash
-ENV_FILE=config/env/.env.cloud npm run test:load -- --scenario=partition-performance
-ENV_FILE=config/env/.env.cloud npm run test:load -- --scenario=webhook-ingest-http
+ENV_FILE=path/to/cloud-config npm run test:load -- --scenario=partition-performance
+ENV_FILE=path/to/cloud-config npm run test:load -- --scenario=webhook-ingest-http
 ```
 
 Notes:
@@ -149,8 +154,8 @@ The suite uses zero retries and retains traces, screenshots, and video on failur
 
 Use the [E2E utilities](../../tests/e2e/utils/) for sign-in and sessions (`auth.ts`, `session.ts`), test accounts (`demo-accounts.ts`), origins and route prefixes (`base-urls.ts`, `base-paths.ts`), navigation and route coverage (`navigation.ts`, `coverage-routes.ts`), performance assertions (`performance.ts`), and runtime error checks (`error-guards.ts`, `runtime-errors.ts`).
 
-After the asserted route is ready, call `captureRouteEvidence(page, assertedLocator, { role, route, ledgerState })` from [evidence.ts](../../tests/e2e/utils/evidence.ts). Pass `rows` or `empty` for the pickup waves and requests ledgers and omit the field for Dashboard and Dispatch.
-Tag identity and record fields with `data-evidence-mask`. The helper requires `context-identity` on every route, `dashboard-identity` on Dashboard and `record-id` for populated pickup ledgers. It attaches a masked viewport PNG as `route-evidence-image` and its JSON entry as `route-evidence-record`.
+After the asserted route is ready, call `captureRouteEvidence(page, assertedLocator, { role, route, ledgerState })`. Pass `rows` or `empty` for the pickup ledgers and Portal shipment list. Omit the field for Dashboard and Dispatch. [Evidence helper](../../tests/e2e/utils/evidence.ts)
+Tag identity and record fields with `data-evidence-mask`. The helper requires `context-identity` on every route, `dashboard-identity` on Dashboard and `record-id` for populated pickup ledgers. For populated Portal shipments, pass the asserted reference locator, which the helper masks. It attaches a masked viewport PNG as `route-evidence-image` and its JSON entry as `route-evidence-record`.
 Use a sweep configuration with automatic screenshots, traces and video disabled.
 
 #### Landing E2E

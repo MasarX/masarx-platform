@@ -103,6 +103,9 @@ import {
   type MobileV2IncidentType,
 } from "./mobile-v2-incident-types";
 
+/** Any schema: the live client is built with `db.schema` "api" (`createMobileClient`), not the default "public". */
+type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
+
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
   readonly safeLocation: string;
@@ -171,7 +174,8 @@ export interface MobileV2LoaderTodayEnvelope {
   readonly totalParcels: number;
   readonly scannedParcels: number;
   readonly driversWaiting: number;
-  readonly quickActions: ReadonlyArray<MobileV2LoaderQuickAction>;
+  /** Row-defined tiles. `null`: the live tile list is missing or malformed (#600 error state). */
+  readonly quickActions: ReadonlyArray<MobileV2LoaderQuickAction> | null;
   readonly drivers: ReadonlyArray<MobileV2LoaderDriverQueueEntry>;
 }
 
@@ -317,9 +321,11 @@ export interface MobileV2ProfileEnvelope {
   readonly currency?: string;
 }
 import {
+  deriveMobileV2TaskCodCurrency,
   parseMobileV2TaskList,
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
+import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -402,7 +408,7 @@ export interface MobileV2OutboxHandle {
 
 export interface MobileV2RpcContext {
   /** Active supabase client (createMobileClient output). May be null while booting. */
-  readonly supabase: SupabaseClient | null;
+  readonly supabase: MobileV2SupabaseClient | null;
   /** Active role for role-aware aggregators. */
   readonly activeRole: MobileV2Role;
   /** Optional policy resolver context (passed verbatim to each RPC). */
@@ -416,6 +422,27 @@ export interface MobileV2RpcContext {
    * any RPC call anyway).
    */
   readonly outbox?: MobileV2OutboxHandle;
+  /**
+   * Adds the device attestation envelope that the tenant's
+   * mobile_attestation_policy requires for this RPC (#989). Returns the
+   * params unchanged when the policy does not cover it. The native shell
+   * wires it; preview and gallery omit it.
+   */
+  readonly attestRpc?: MobileV2AttestRpc;
+}
+
+export type MobileV2AttestRpc = (
+  rpc: string,
+  params: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
+/** Attests params for V2 calls that use the raw client instead of callRpc. */
+export async function withMobileV2Attestation(
+  ctx: Pick<MobileV2RpcContext, "attestRpc">,
+  rpc: string,
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return ctx.attestRpc === undefined ? params : ctx.attestRpc(rpc, params);
 }
 
 const MobileV2RpcContextValue = React.createContext<MobileV2RpcContext | null>(null);
@@ -496,19 +523,20 @@ export function useFieldopsSetActiveRoleMutation(
 // ---------------------------------------------------------------------------
 
 interface RpcCallInput<TParams extends Record<string, unknown>> {
-  readonly supabase: SupabaseClient | null;
+  readonly supabase: MobileV2SupabaseClient | null;
   readonly name: string;
   readonly params: TParams;
   readonly schema?: "public" | "api";
+  readonly attestRpc?: MobileV2AttestRpc;
 }
 
 export type MobileV2SupabaseSchemaClient = Pick<
-  SupabaseClient<any, any, any, any, any>,
+  MobileV2SupabaseClient,
   "rpc"
 >;
 
 export function getMobileV2SupabaseSchemaClient(
-  supabase: SupabaseClient<any, any, any, any, any>,
+  supabase: MobileV2SupabaseClient,
   schema: "public" | "api",
 ): MobileV2SupabaseSchemaClient {
   if (schema === "public") return supabase;
@@ -519,6 +547,10 @@ export function getMobileV2SupabaseSchemaClient(
     throw new Error("Mobile V2 API RPCs require a Supabase client with schema('api') support.");
   }
   return schemaClientFactory.call(supabase, schema);
+}
+
+export function isMobileV2RpcAccessDenied(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "42501";
 }
 
 async function callRpc<TParams extends Record<string, unknown>>(
@@ -548,7 +580,23 @@ async function callRpc<TParams extends Record<string, unknown>>(
   // supabase-js exposes the schema-scoped client via .schema(...) which
   // returns a typed builder; .rpc() is the universal entry point either way.
   const client = getMobileV2SupabaseSchemaClient(input.supabase, schema);
-  const { data, error } = await client.rpc(input.name, input.params);
+  let params: Record<string, unknown> = input.params;
+  try {
+    params = await withMobileV2Attestation(input, input.name, input.params);
+  } catch (attestError) {
+    const code = (attestError as { code?: unknown } | null)?.code;
+    const message =
+      (attestError as { message?: unknown } | null)?.message;
+    const text = typeof message === "string" && message !== "" ? message : "unknown";
+    emitMobileV2TraceEvent("rpc.error", {
+      rpc: input.name,
+      correlationId: trace.correlationId,
+      durationMs: 0,
+      message: code === "42501" ? code : text,
+    });
+    throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
+  }
+  const { data, error } = await client.rpc(input.name, params);
   const durationMs =
     (typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -558,9 +606,12 @@ async function callRpc<TParams extends Record<string, unknown>>(
       rpc: input.name,
       correlationId: trace.correlationId,
       durationMs: Math.round(durationMs),
-      message: error.message ?? "unknown",
+      message: error.code === "42501" ? error.code : error.message ?? "unknown",
     });
-    throw new Error(`mobile_v2_rpc:${input.name} failed — ${error.message ?? "unknown"}`);
+    throw Object.assign(new Error(`mobile_v2_rpc:${input.name} failed — ${error.message ?? "unknown"}`), {
+      code: error.code,
+      details: error.details,
+    });
   }
   emitMobileV2TraceEvent("rpc.end", {
     rpc: input.name,
@@ -569,11 +620,6 @@ async function callRpc<TParams extends Record<string, unknown>>(
     ok: true,
   });
   return data;
-}
-
-function withFallback<T>(value: T | null | undefined, fallback: T): T {
-  if (value === null || value === undefined) return fallback;
-  return value;
 }
 
 /**
@@ -630,6 +676,8 @@ export function isMissingRpcError(error: unknown): boolean {
  * keys dedupe at the DB), while the cost of dropping a driver's work
  * on a transient hiccup is high.
  */
+const DETERMINISTIC_SQLSTATE = /\b(42\d{3}|22(?:\d{3}|P\d{2})|23\d{3}|28\d{3}|P0\d{3})\b/;
+
 export function isRetryableRpcError(error: unknown): boolean {
   if (!error) return false;
   const message =
@@ -675,7 +723,10 @@ export function isRetryableRpcError(error: unknown): boolean {
   // (22001, 22023) and `P`-suffixed ones — notably 22P02
   // (invalid_text_representation, the bad-UUID/enum error). All are
   // deterministic, so match `22(\d{3}|P\d{2})`, not just `22\d{3}`.
-  if (/\b(42\d{3}|22(?:\d{3}|P\d{2})|23\d{3}|28\d{3}|P0\d{3})\b/.test(message)) {
+  // #984: the server message rarely carries the SQLSTATE, so a refusal
+  // such as 23514 is also read from the error's `code` (set by callRpc).
+  const code = (error as { readonly code?: unknown }).code;
+  if (DETERMINISTIC_SQLSTATE.test(message) || (typeof code === "string" && DETERMINISTIC_SQLSTATE.test(code))) {
     return false;
   }
   // Bare HTTP 5xx — treat as retryable; HTTP 4xx — do not retry.
@@ -714,6 +765,7 @@ export async function callRpcOrEnqueue(
       schema: "api",
       name: rpcName,
       params,
+      attestRpc: ctx.attestRpc,
     });
   } catch (error) {
     const outbox = ctx.outbox;
@@ -785,7 +837,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
    * that omit it (gallery preview) simply get no live entry list.
    */
   readonly list?: (params?: {
-    status?: ReadonlyArray<MobileV2OutboxEntryView["status"]>;
+    status?: Array<MobileV2OutboxEntryView["status"]>;
     limit?: number;
   }) => Promise<ReadonlyArray<MobileV2OutboxEntryView>>;
 }
@@ -798,12 +850,14 @@ export interface MobileV2OutboxDrainResult {
 }
 
 export async function drainMobileV2Outbox(params: {
-  readonly supabase: SupabaseClient | null;
+  readonly supabase: MobileV2SupabaseClient | null;
   readonly outbox: MobileV2OutboxDrainBundle;
   readonly limit?: number;
   readonly force?: boolean;
+  /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
+  readonly attestRpc?: MobileV2AttestRpc;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force } = params;
+  const { supabase, outbox, limit, force, attestRpc } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
@@ -813,7 +867,7 @@ export async function drainMobileV2Outbox(params: {
   try {
     const result = await outbox.sync(
       async (rpc, args) => {
-        return await callRpc({ supabase, schema: "api", name: rpc, params: args });
+        return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
       },
       { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
     );
@@ -864,7 +918,7 @@ export function useMobileV2OutboxDrainer(params: {
     const run = async () => {
       if (cancelled) return;
       try {
-        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox });
+        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox, attestRpc: ctx.attestRpc });
         await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
       } catch {
         /* drain errors are emitted via trace; no re-throw */
@@ -893,7 +947,7 @@ export function useMobileV2OutboxDrainer(params: {
         }).removeEventListener("online", onlineHandler);
       }
     };
-  }, [outbox, ctx.supabase, queryClient, tickMs]);
+  }, [outbox, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
 }
 
 /**
@@ -908,7 +962,7 @@ export function useMobileV2OutboxDrainer(params: {
  *     isError to the caller; callers can render a retry chip and the
  *     RPC layer keeps its strict error semantics.
  */
-function isPreviewMode(supabase: SupabaseClient | null): supabase is null {
+function isPreviewMode(supabase: MobileV2SupabaseClient | null): supabase is null {
   return supabase === null;
 }
 
@@ -932,6 +986,30 @@ export function isMobileV2ListLoading(
 }
 
 /**
+ * #600: a live resolver payload that fails shape validation. The parsers
+ * throw it so react-query reports `isError` and the screen shows its
+ * standard error state with a retry, never a fixture in its place.
+ */
+export function mobileV2MalformedPayload(rpc: string): Error {
+  return new Error(`mobile_v2_rpc:${rpc} malformed payload`);
+}
+
+/**
+ * #600: the one gate between fixtures and FieldOps screens. Showcase mode
+ * (no Supabase client) shows the fixture from the first paint. A live read
+ * starts with no data, so the screen shows its loading state, and it only
+ * ever settles to the resolver's parsed payload or an error.
+ */
+export function fieldopsSurfaceQuery<T>(
+  supabase: MobileV2SupabaseClient | null,
+  fixture: T,
+  readLive: (client: MobileV2SupabaseClient) => Promise<T>,
+): { readonly initialData: T | undefined; readonly queryFn: () => Promise<T> } {
+  if (isPreviewMode(supabase)) return { initialData: fixture, queryFn: async () => fixture };
+  return { initialData: undefined, queryFn: () => readLive(supabase) };
+}
+
+/**
  * Re-audit E11: the loader induction bay must be sourced ONLY from a
  * settled `resolve_fieldops_loader_today_v1` envelope — never the
  * screen-level `liveLoaderToday = loaderTodayRpc.data ?? FIXTURE`
@@ -952,6 +1030,18 @@ export function resolveFieldopsInductionBay(
 // Tasks — resolve_fieldops_tasks_v1
 // ---------------------------------------------------------------------------
 
+/**
+ * #600: an empty task list is an honest empty day. A non-array, or rows
+ * that are all invalid, is a malformed payload, so Tasks, Route and Today
+ * show the error state instead of an empty route.
+ */
+export function readFieldopsTaskList(raw: unknown): ReadonlyArray<MobileV2Task> {
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_tasks_v1");
+  const tasks = parseMobileV2TaskList(raw);
+  if (raw.length > 0 && tasks.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_tasks_v1");
+  return tasks;
+}
+
 export interface UseFieldopsTasksOptions {
   /**
    * Preview/offline showcase sample. Returned ONLY in preview mode
@@ -971,11 +1061,9 @@ export function useFieldopsTasksRpc(
   const fallback = options.fallback ?? [];
   return useQuery<ReadonlyArray<MobileV2Task>, Error>({
     queryKey: ["mobile-v2", "tasks", ctx.activeRole, ctx.policyContext ?? null],
-    queryFn: async () => {
-      // Preview/showcase mode: the fixture is a legitimate sample.
-      if (isPreviewMode(ctx.supabase)) return fallback;
+    ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
       const raw = await callRpc({
-        supabase: ctx.supabase,
+        supabase,
         name: "resolve_fieldops_tasks_v1",
         params: {
           p_active_role: ctx.activeRole,
@@ -987,8 +1075,8 @@ export function useFieldopsTasksRpc(
       // NEVER substituted here, so the Tasks screen renders its real
       // "All clear" empty state instead of fabricated jobs. (Genuine RPC
       // errors still throw → react-query isError surfaces the retry card.)
-      return parseMobileV2TaskList(raw);
-    },
+      return readFieldopsTaskList(raw);
+    }),
     ...options.query,
   });
 }
@@ -1070,6 +1158,7 @@ export function mapMobileV2TaskToRouteStop(
     sla: isoToHhMm(task.eta_iso),
     status,
     cod,
+    codCurrency: deriveMobileV2TaskCodCurrency(task),
     fragile: false,
     attempts: 1,
     latitude: readRouteStopMetaNumber(meta, [
@@ -1257,7 +1346,7 @@ export function parseMobileV2RouteManifestSummary(
 }
 
 async function fetchMobileV2RouteManifestSummary(
-  supabase: SupabaseClient,
+  supabase: MobileV2SupabaseClient,
   routeRunId: string,
   routeLabel: string | null,
 ): Promise<MobileV2RouteManifestSummary | null> {
@@ -1357,6 +1446,61 @@ export interface MobileV2RouteEnvelope {
   readonly routeId: string | null;
   readonly routeRunId: string | null;
   readonly manifestSummary: MobileV2RouteManifestSummary | null;
+  /** COD currency of the route's stops (live `meta.cod_currency`). */
+  readonly currency: string;
+  /** #600: the Today screen's values, projected from the same route read. */
+  readonly today: MobileV2TodaySummary;
+}
+
+/**
+ * Project the Today summary from the live route rows. No live resolver
+ * gives a finish ETA or route distance yet, so ETA is the last open
+ * stop's ETA and distance stays `null` (shown as a dash). COD is totalled
+ * per currency (a row without its own currency uses `currency`); when open
+ * stops mix currencies there is no single total, so `codExpected` is
+ * `null` and `codTotals` holds one total per currency.
+ */
+export function projectMobileV2TodaySummary(
+  rows: ReadonlyArray<MobileV2RouteStop>,
+  currency: string,
+): MobileV2TodaySummary {
+  const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
+  const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
+  const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
+  const codByCurrency = new Map<string, number>();
+  for (const r of open) {
+    if (r.cod <= 0) continue;
+    const c = r.codCurrency ?? currency;
+    codByCurrency.set(c, (codByCurrency.get(c) ?? 0) + r.cod);
+  }
+  const mixed = codByCurrency.size > 1;
+  const single = mixed ? undefined : Array.from(codByCurrency)[0];
+  return Object.freeze({
+    done: rows.filter((r) => r.status === "done").length,
+    total: rows.length,
+    pending: open.length,
+    failed: rows.filter((r) => r.status === "failed").length,
+    slaRisk: rows.filter((r) => r.status === "sla").length,
+    etaFinish: lastEta === "—" ? "" : lastEta,
+    distanceKm: null,
+    codExpected: mixed ? null : (single?.[1] ?? 0),
+    codCurrency: single?.[0] ?? currency,
+    ...(mixed
+      ? { codTotals: Object.freeze(Array.from(codByCurrency).map(([c, amount]) => Object.freeze({ currency: c, amount }))) }
+      : {}),
+    activeStop: active === null
+      ? null
+      : Object.freeze({
+          id: active.id,
+          seq: active.seq,
+          customer: active.customer,
+          address: active.address,
+          sla: active.sla,
+          cod: active.cod,
+          codCurrency: active.codCurrency,
+          fragile: active.fragile,
+        }),
+  });
 }
 
 export interface MobileV2RouteDepartureConfirmation {
@@ -1553,6 +1697,96 @@ export function useFieldopsRecordRouteLoadScanMutation(
   });
 }
 
+/**
+ * #983: record one V2 stop parcel scan (`scan_type` `stop_parcel`) through
+ * the shared RPC execution point, so offline enqueue and device checks
+ * apply as for every other V2 write. Resolves the recorded scan event id.
+ */
+export async function recordMobileV2StopParcelScan(
+  ctx: MobileV2RpcContext,
+  args: { readonly p_scan: Record<string, unknown> },
+): Promise<string> {
+  if (isPreviewMode(ctx.supabase)) return `preview-${newIdempotencyKey()}`;
+  const raw = await callRpcOrEnqueue(ctx, "record_scan_event_v1", { p_scan: args.p_scan });
+  const scanEventId = asNonEmpty(readRouteLoadScanRow(raw)?.scan_event_id);
+  if (scanEventId === null) {
+    throw new Error("mobile_v2_rpc: unexpected stop parcel scan readback");
+  }
+  return scanEventId;
+}
+
+export function useFieldopsRecordStopParcelScanMutation(): UseMutationResult<
+  string,
+  Error,
+  { readonly p_scan: Record<string, unknown> }
+> {
+  const ctx = useMobileV2Rpc();
+  return useMutation<string, Error, { readonly p_scan: Record<string, unknown> }>({
+    mutationFn: (args) => recordMobileV2StopParcelScan(ctx, args),
+  });
+}
+
+export interface MobileV2LookupValue {
+  readonly value: string;
+  readonly label: string;
+  /** #984: set only when the server row carries them. */
+  readonly description?: string;
+  readonly isDefault?: true;
+  readonly metadata?: Record<string, unknown>;
+}
+
+/** #602: lookup rows in server order; a row's label falls back to its value. */
+export function mapMobileV2LookupValues(raw: unknown): ReadonlyArray<MobileV2LookupValue> {
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("list_lookup_values_v1");
+  return raw.flatMap((row) => {
+    const record = asRecord(row);
+    const value = asNonEmpty(record?.value);
+    if (value === null) return [];
+    const description = asNonEmpty(record?.description);
+    const metadata = asRecord(record?.metadata);
+    return [{
+      value,
+      label: asNonEmpty(record?.label) ?? value,
+      ...(description !== null ? { description } : {}),
+      ...(record?.is_default === true ? { isDefault: true as const } : {}),
+      ...(metadata !== null && Object.keys(metadata).length > 0 ? { metadata } : {}),
+    }];
+  });
+}
+
+/**
+ * #602: one lookup category through the existing `api.list_lookup_values_v1`
+ * reader, which grants a driver the categories their registry commands
+ * declare. Exported so tests run the real read without a query client.
+ */
+export async function readMobileV2LookupValues(
+  supabase: SupabaseClient | null,
+  category: string,
+): Promise<ReadonlyArray<MobileV2LookupValue>> {
+  return mapMobileV2LookupValues(await callRpc({
+    supabase,
+    schema: "api",
+    name: "list_lookup_values_v1",
+    params: { p_category: category },
+  }));
+}
+
+export function useFieldopsLookupValues(
+  category: string,
+  options: { readonly enabled: boolean },
+): UseQueryResult<ReadonlyArray<MobileV2LookupValue>, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<ReadonlyArray<MobileV2LookupValue>, Error>({
+    queryKey: ["mobile-v2", "lookup-values", category],
+    enabled: options.enabled,
+    ...fieldopsSurfaceQuery<ReadonlyArray<MobileV2LookupValue>>(
+      ctx.supabase,
+      [],
+      (supabase) => readMobileV2LookupValues(supabase, category),
+    ),
+  });
+}
+
 export interface UseFieldopsRouteOptions {
   /** Fallback envelope when the RPC errors / preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
@@ -1561,12 +1795,16 @@ export interface UseFieldopsRouteOptions {
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
 }
 
-export function useFieldopsRouteRpc(
-  options: UseFieldopsRouteOptions,
-): UseQueryResult<MobileV2RouteEnvelope, Error> {
-  const ctx = useMobileV2Rpc();
-  const fallback = options.fallback;
-  return useQuery<MobileV2RouteEnvelope, Error>({
+/**
+ * #600: the route read behind Route, Map and Today. The fixture route is a
+ * showcase sample only. Exported so tests run the real read without a
+ * query client.
+ */
+export function fieldopsRouteQuery(
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
+  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId">,
+) {
+  return {
     queryKey: [
       "mobile-v2",
       "route",
@@ -1574,18 +1812,17 @@ export function useFieldopsRouteRpc(
       ctx.policyContext ?? null,
       options.preferredTaskId ?? null,
       options.preferredRouteRunId ?? null,
-    ],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return fallback;
+    ] as const,
+    ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
-        supabase: ctx.supabase,
+        supabase,
         name: "resolve_fieldops_tasks_v1",
         params: {
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
         },
       });
-      const tasks = parseMobileV2TaskList(raw);
+      const tasks = readFieldopsTaskList(raw);
       // Route rows are scoped to one backend route run so pickup cards
       // and stale stops cannot render under the selected manifest.
       const routeSelection = selectMobileV2RouteTasks(
@@ -1594,6 +1831,7 @@ export function useFieldopsRouteRpc(
         options.preferredRouteRunId ?? null,
       );
       const { stopTasks, routeRunId, routeId } = routeSelection;
+      const currency = stopTasks.length > 0 ? deriveMobileV2TaskCodCurrency(stopTasks[0]) : "SAR";
       if (stopTasks.length === 0) {
         return Object.freeze({
           rows: Object.freeze([]),
@@ -1601,6 +1839,8 @@ export function useFieldopsRouteRpc(
           routeId: null,
           routeRunId: null,
           manifestSummary: null,
+          currency,
+          today: projectMobileV2TodaySummary([], currency),
         });
       }
       const rows = stopTasks
@@ -1608,7 +1848,7 @@ export function useFieldopsRouteRpc(
         .slice()
         .sort((a, b) => a.seq - b.seq);
       const manifestSummary = routeRunId
-        ? await fetchMobileV2RouteManifestSummary(ctx.supabase, routeRunId, routeId)
+        ? await fetchMobileV2RouteManifestSummary(supabase, routeRunId, routeId)
         : null;
       return Object.freeze({
         rows: Object.freeze(rows),
@@ -1616,8 +1856,19 @@ export function useFieldopsRouteRpc(
         routeId,
         routeRunId,
         manifestSummary,
+        currency,
+        today: projectMobileV2TodaySummary(rows, currency),
       });
-    },
+    }),
+  };
+}
+
+export function useFieldopsRouteRpc(
+  options: UseFieldopsRouteOptions,
+): UseQueryResult<MobileV2RouteEnvelope, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<MobileV2RouteEnvelope, Error>({
+    ...fieldopsRouteQuery(ctx, options),
     ...options.query,
   });
 }
@@ -1680,7 +1931,9 @@ function parsePickupStatus(raw: unknown): MobileV2Pickup["status"] {
   return "pending";
 }
 
-export function parsePickupList(raw: unknown, fallback: ReadonlyArray<MobileV2Pickup>): ReadonlyArray<MobileV2Pickup> {
+// `_fallback` is unused since #600: live reads never substitute fixtures.
+// It stays in the signature so existing callers keep compiling.
+export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2Pickup>): ReadonlyArray<MobileV2Pickup> {
   // P0 audit fix: previously fabricated `expectedQty` and `priority`
   // from the task `priority` numeric (e.g. priority 88 -> 9 parcels)
   // which invented business data. Now we read shape-correct fields only:
@@ -1688,9 +1941,9 @@ export function parsePickupList(raw: unknown, fallback: ReadonlyArray<MobileV2Pi
   // (production: resolve_fieldops_pickups_v1 ships those fields), or
   // we report a truthful empty (expectedQty=0, status="pending",
   // priority="normal", sealRequired=false) until they exist.
-  // 2nd-pass audit fix: empty array is a legitimate "no pickups today"
-  // state — only fall back when payload is malformed (not an array).
-  if (!Array.isArray(raw)) return fallback;
+  // An empty array is a legitimate "no pickups today" state. A non-array,
+  // or rows that are all invalid, is a malformed payload (#600).
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_pickups_v1");
   if (raw.length === 0) return Object.freeze([]);
   const out: MobileV2Pickup[] = [];
   for (const r of raw) {
@@ -1746,7 +1999,8 @@ export function parsePickupList(raw: unknown, fallback: ReadonlyArray<MobileV2Pi
       }),
     );
   }
-  return out.length > 0 ? Object.freeze(out) : fallback;
+  if (out.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_pickups_v1");
+  return Object.freeze(out);
 }
 
 export function findMobileV2PickupReadback(
@@ -1774,15 +2028,14 @@ export function useFieldopsPickupsRpc(
   const fallback = options.fallback ?? [];
   return useQuery<ReadonlyArray<MobileV2Pickup>, Error>({
     queryKey: ["mobile-v2", "pickups", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return fallback;
+    ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
       const raw = await callRpc({
-        supabase: ctx.supabase,
+        supabase,
         name: "resolve_fieldops_pickups_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       });
-      return parsePickupList(raw, fallback);
-    },
+      return parsePickupList(raw);
+    }),
     ...options.query,
   });
 }
@@ -1798,14 +2051,14 @@ export interface UseFieldopsTripsOptions {
   readonly query?: Omit<UseQueryOptions<ReadonlyArray<MobileV2Trip>, Error>, "queryKey" | "queryFn">;
 }
 
-export function parseTripList(raw: unknown, fallback: ReadonlyArray<MobileV2Trip>): ReadonlyArray<MobileV2Trip> {
+// `_fallback` is unused since #600: live reads never substitute fixtures.
+// It stays in the signature so existing callers keep compiling.
+export function parseTripList(raw: unknown, _fallback?: ReadonlyArray<MobileV2Trip>): ReadonlyArray<MobileV2Trip> {
   // P0 audit fix #1: shape-validate so a future migration drift doesn't
   // render `undefined.name` in the UI.
-  // P0 audit fix #2 (2nd pass): only fall back when payload is NOT a
-  // valid array (truly malformed). An empty array is a legitimate empty
-  // state from the backend; returning fallback there would mask "no
-  // trips today" with sample data for an authenticated driver.
-  if (!Array.isArray(raw)) return fallback;
+  // An empty array is a legitimate "no trips today" state. A non-array,
+  // or rows that are all invalid, is a malformed payload (#600).
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_trips_v1");
   if (raw.length === 0) return Object.freeze([]);
   const out: MobileV2Trip[] = [];
   for (const r of raw) {
@@ -1851,7 +2104,8 @@ export function parseTripList(raw: unknown, fallback: ReadonlyArray<MobileV2Trip
       }) as MobileV2Trip,
     );
   }
-  return out.length > 0 ? Object.freeze(out) : fallback;
+  if (out.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_trips_v1");
+  return Object.freeze(out);
 }
 
 export function useFieldopsTripsRpc(
@@ -1861,21 +2115,20 @@ export function useFieldopsTripsRpc(
   const fallback = options.fallback ?? [];
   return useQuery<ReadonlyArray<MobileV2Trip>, Error>({
     queryKey: ["mobile-v2", "trips", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return fallback;
+    ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
       const raw = await callRpc({
-        supabase: ctx.supabase,
+        supabase,
         name: "resolve_fieldops_trips_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       });
-      return parseTripList(raw, fallback);
-    },
+      return parseTripList(raw);
+    }),
     ...options.query,
   });
 }
 
 // ---------------------------------------------------------------------------
-// Sortation — bays + recent. Stubbed until aggregator lands; returns fallback.
+// Sortation — bays + recent from resolve_fieldops_sortation_v1.
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsSortationOptions {
@@ -1888,30 +2141,42 @@ export interface UseFieldopsSortationOptions {
   };
 }
 
+export type MobileV2SortationEnvelope = UseFieldopsSortationOptions["fallback"];
+
+/** #600: the resolver always emits every key; anything else is malformed. */
+export function mapFieldopsSortationEnvelope(raw: unknown): MobileV2SortationEnvelope {
+  const r = asRecord(raw);
+  const inducted = r === null ? null : parseFiniteNumber(r.inducted);
+  const throughputPerHour = r === null ? null : parseFiniteNumber(r.throughput_per_hour);
+  const minutesElapsed = r === null ? null : parseFiniteNumber(r.minutes_elapsed);
+  if (
+    r === null || !Array.isArray(r.bays) || !Array.isArray(r.recent) ||
+    inducted === null || throughputPerHour === null || minutesElapsed === null
+  ) {
+    throw mobileV2MalformedPayload("resolve_fieldops_sortation_v1");
+  }
+  return Object.freeze({
+    bays: r.bays as ReadonlyArray<MobileV2SortationBay>,
+    recent: r.recent as ReadonlyArray<MobileV2SortationInduction>,
+    inductedThisSession: inducted,
+    throughputPerHour,
+    minutesElapsed,
+  });
+}
+
 export function useFieldopsSortationRpc(
   options: UseFieldopsSortationOptions,
-): UseQueryResult<UseFieldopsSortationOptions["fallback"], Error> {
+): UseQueryResult<MobileV2SortationEnvelope, Error> {
   const ctx = useMobileV2Rpc();
-  return useQuery<UseFieldopsSortationOptions["fallback"], Error>({
+  return useQuery<MobileV2SortationEnvelope, Error>({
     queryKey: ["mobile-v2", "sortation"],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      mapFieldopsSortationEnvelope(await callRpc({
+        supabase,
         schema: "api",
         name: "resolve_fieldops_sortation_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      });
-      if (raw === null || typeof raw !== "object") return options.fallback;
-      const r = raw as Record<string, unknown>;
-      return Object.freeze({
-        bays: withFallback(r.bays as ReadonlyArray<MobileV2SortationBay> | undefined, options.fallback.bays),
-        recent: withFallback(r.recent as ReadonlyArray<MobileV2SortationInduction> | undefined, options.fallback.recent),
-        inductedThisSession: withFallback(r.inducted as number | undefined, options.fallback.inductedThisSession),
-        throughputPerHour: withFallback(r.throughput_per_hour as number | undefined, options.fallback.throughputPerHour),
-        minutesElapsed: withFallback(r.minutes_elapsed as number | undefined, options.fallback.minutesElapsed),
-      });
-    },
+      }))),
   });
 }
 
@@ -1927,36 +2192,36 @@ export interface UseFieldopsLookupOptions {
   };
 }
 
+export type MobileV2LookupEnvelope = UseFieldopsLookupOptions["fallback"];
+
+/** #600: `records` and `recent` are always lists; anything else is malformed. */
+export function mapFieldopsLookupEnvelope(raw: unknown): MobileV2LookupEnvelope {
+  const r = asRecord(raw);
+  if (r === null || !Array.isArray(r.records) || !Array.isArray(r.recent)) {
+    throw mobileV2MalformedPayload("resolve_fieldops_lookup_v1");
+  }
+  return Object.freeze({
+    records: r.records as ReadonlyArray<MobileV2LookupRecord>,
+    recent: r.recent as ReadonlyArray<MobileV2LookupRecent>,
+  });
+}
+
 export function useFieldopsLookupRpc(
   options: UseFieldopsLookupOptions,
-): UseQueryResult<UseFieldopsLookupOptions["fallback"], Error> {
+): UseQueryResult<MobileV2LookupEnvelope, Error> {
   const ctx = useMobileV2Rpc();
-  return useQuery<UseFieldopsLookupOptions["fallback"], Error>({
+  return useQuery<MobileV2LookupEnvelope, Error>({
     queryKey: ["mobile-v2", "lookup", options.query],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      mapFieldopsLookupEnvelope(await callRpc({
+        supabase,
         name: "resolve_fieldops_lookup_v1",
         params: {
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
           p_query: options.query,
         },
-      });
-      if (raw === null || typeof raw !== "object") return options.fallback;
-      const r = raw as Record<string, unknown>;
-      return Object.freeze({
-        records: withFallback(
-          r.records as ReadonlyArray<MobileV2LookupRecord> | undefined,
-          options.fallback.records,
-        ),
-        recent: withFallback(
-          r.recent as ReadonlyArray<MobileV2LookupRecent> | undefined,
-          options.fallback.recent,
-        ),
-      });
-    },
+      }))),
   });
 }
 
@@ -1985,16 +2250,14 @@ export function useFieldopsWalletRpc(
   const enabled = options.enabled ?? true;
   return useQuery<MobileV2WalletEnvelope, Error>({
     queryKey: ["mobile-v2", "wallet", ctx.activeRole],
-    queryFn: async () => {
-      if (!enabled) return options.fallback;
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
-        supabase: ctx.supabase,
+        supabase,
         name: "resolve_fieldops_wallet_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       });
-      return mapFieldopsWalletEnvelope(raw, options.fallback);
-    },
+      return mapFieldopsWalletEnvelope(raw);
+    }),
     enabled,
   });
 }
@@ -2017,33 +2280,31 @@ function parseWalletWithdrawal(raw: unknown): MobileV2WalletWithdrawal | null {
   });
 }
 
+// `_fallback` is unused since #600: a malformed live wallet is an error,
+// never fixture money. It stays in the signature so callers keep compiling.
 export function mapFieldopsWalletEnvelope(
   raw: unknown,
-  fallback: MobileV2WalletEnvelope,
+  _fallback?: MobileV2WalletEnvelope,
 ): MobileV2WalletEnvelope {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fallback;
-  const r = raw as Record<string, unknown>;
-  const w = r.wallet !== null && typeof r.wallet === "object" && !Array.isArray(r.wallet)
-    ? (r.wallet as Record<string, unknown>)
-    : undefined;
-  const wallet: MobileV2WalletBalance =
-    w !== undefined
-      ? Object.freeze({
-          balanceSar: parseFiniteNumber(w.balance_sar) ?? fallback.wallet.balanceSar,
-          weekToDateSar: parseFiniteNumber(w.week_to_date_sar) ?? fallback.wallet.weekToDateSar,
-          postsToBankLabel:
-            typeof w.posts_to_bank_label === "string" && w.posts_to_bank_label.trim().length > 0
-              ? w.posts_to_bank_label
-              : fallback.wallet.postsToBankLabel,
-        })
-      : fallback.wallet;
+  const r = asRecord(raw);
+  const w = r === null ? null : asRecord(r.wallet);
+  const balanceSar = w === null ? null : parseFiniteNumber(w.balance_sar);
+  const weekToDateSar = w === null ? null : parseFiniteNumber(w.week_to_date_sar);
+  if (
+    r === null || w === null || balanceSar === null || weekToDateSar === null ||
+    !Array.isArray(r.week) || !Array.isArray(r.breakdown)
+  ) {
+    throw mobileV2MalformedPayload("resolve_fieldops_wallet_v1");
+  }
+  const wallet: MobileV2WalletBalance = Object.freeze({
+    balanceSar,
+    weekToDateSar,
+    postsToBankLabel: typeof w.posts_to_bank_label === "string" ? w.posts_to_bank_label : "",
+  });
   return Object.freeze({
     wallet,
-    week: withFallback(r.week as ReadonlyArray<MobileV2WalletWeekBar> | undefined, fallback.week),
-    breakdown: withFallback(
-      r.breakdown as ReadonlyArray<MobileV2WalletBreakdownRow> | undefined,
-      fallback.breakdown,
-    ),
+    week: r.week as ReadonlyArray<MobileV2WalletWeekBar>,
+    breakdown: r.breakdown as ReadonlyArray<MobileV2WalletBreakdownRow>,
     latestWithdrawal: parseWalletWithdrawal(r.latest_withdrawal),
   });
 }
@@ -2088,8 +2349,8 @@ export function mobileV2CashDropMatchesWrite(
 }
 
 // ---------------------------------------------------------------------------
-// Returns — driver returns failed/RTO stops to hub. Stubbed against
-// resolve_fieldops_returns_v1; returns fallback envelope otherwise.
+// Returns — driver returns failed/RTO stops to hub, from
+// resolve_fieldops_returns_v1.
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsReturnsOptions {
@@ -2136,44 +2397,29 @@ function parseMobileV2ReturnsReturnedStop(row: unknown): MobileV2ReturnsRtoStop 
   return Object.freeze(stopId === null ? base : { ...base, stopId });
 }
 
-function parseMobileV2ReturnsFailedList(
-  value: unknown,
-  fallback: ReadonlyArray<MobileV2ReturnsStop>,
-): ReadonlyArray<MobileV2ReturnsStop> {
-  if (!Array.isArray(value)) return fallback;
-  if (value.length === 0) return Object.freeze([]);
-  const out = value
-    .map(parseMobileV2ReturnsFailedStop)
-    .filter((item): item is MobileV2ReturnsStop => item !== null);
+// #600: a non-list, or a non-empty list with no valid row, is malformed.
+function parseMobileV2ReturnsList<T>(value: unknown, parseRow: (row: unknown) => T | null): ReadonlyArray<T> {
+  if (!Array.isArray(value)) throw mobileV2MalformedPayload("resolve_fieldops_returns_v1");
+  const out = value.map(parseRow).filter((item): item is T => item !== null);
+  if (value.length > 0 && out.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_returns_v1");
   return Object.freeze(out);
 }
 
-function parseMobileV2ReturnsReturnedList(
-  value: unknown,
-  fallback: ReadonlyArray<MobileV2ReturnsRtoStop>,
-): ReadonlyArray<MobileV2ReturnsRtoStop> {
-  if (!Array.isArray(value)) return fallback;
-  if (value.length === 0) return Object.freeze([]);
-  const out = value
-    .map(parseMobileV2ReturnsReturnedStop)
-    .filter((item): item is MobileV2ReturnsRtoStop => item !== null);
-  return Object.freeze(out);
-}
-
+// `_fallback` is unused since #600: a malformed live payload is an error,
+// never fixture returns. It stays so existing callers keep compiling.
 export function mapFieldopsReturnsEnvelope(
   raw: unknown,
-  fallback: MobileV2ReturnsEnvelope,
+  _fallback?: MobileV2ReturnsEnvelope,
 ): MobileV2ReturnsEnvelope {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fallback;
-  const r = raw as Record<string, unknown>;
+  const r = asRecord(raw);
+  const codCollected = r === null ? null : parseFiniteNumber(r.cod_collected ?? r.cod_collected_sar);
+  if (r === null || codCollected === null) throw mobileV2MalformedPayload("resolve_fieldops_returns_v1");
   return Object.freeze({
-    failed: parseMobileV2ReturnsFailedList(r.failed, fallback.failed),
-    returned: parseMobileV2ReturnsReturnedList(r.returned, fallback.returned),
-    codCollected: parseFiniteNumber(r.cod_collected ?? r.cod_collected_sar) ?? fallback.codCollected,
-    currency:
-      typeof r.currency === "string" && r.currency.length > 0
-        ? r.currency
-        : fallback.currency,
+    failed: parseMobileV2ReturnsList(r.failed, parseMobileV2ReturnsFailedStop),
+    returned: parseMobileV2ReturnsList(r.returned, parseMobileV2ReturnsReturnedStop),
+    codCollected,
+    // An absent currency stays absent; the screen applies its display default.
+    ...(typeof r.currency === "string" && r.currency.length > 0 ? { currency: r.currency } : {}),
   });
 }
 
@@ -2199,35 +2445,28 @@ export function useFieldopsReturnsRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<UseFieldopsReturnsOptions["fallback"], Error>({
     queryKey: ["mobile-v2", "returns", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      mapFieldopsReturnsEnvelope(await callRpc({
+        supabase,
         name: "resolve_fieldops_returns_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      });
-      return mapFieldopsReturnsEnvelope(raw, options.fallback);
-    },
+      }))),
   });
 }
 
 // ---------------------------------------------------------------------------
-// Hub pickup — counter staff queue. Stubbed against
-// resolve_fieldops_hub_pickup_v1; returns fallback queue otherwise.
+// Hub pickup — counter staff queue from resolve_fieldops_hub_pickup_v1.
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsHubPickupOptions {
   readonly fallback: ReadonlyArray<MobileV2HubPickupQueueItem>;
 }
 
-function parseHubPickupList(
-  raw: unknown,
-  fallback: ReadonlyArray<MobileV2HubPickupQueueItem>,
-): ReadonlyArray<MobileV2HubPickupQueueItem> {
+export function parseHubPickupList(raw: unknown): ReadonlyArray<MobileV2HubPickupQueueItem> {
   // P0 audit fix: shape-validate RPC payload before exposing to UI.
-  // Empty array is a legitimate "queue empty" state — only fall back
-  // when payload is malformed (not an array).
-  if (!Array.isArray(raw)) return fallback;
+  // Empty array is a legitimate "queue empty" state. A non-array, or rows
+  // that are all invalid, is a malformed payload (#600).
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_hub_pickup_v1");
   if (raw.length === 0) return Object.freeze([]);
   const out: MobileV2HubPickupQueueItem[] = [];
   for (const r of raw) {
@@ -2247,7 +2486,8 @@ function parseHubPickupList(
       }) as MobileV2HubPickupQueueItem,
     );
   }
-  return out.length > 0 ? Object.freeze(out) : fallback;
+  if (out.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_hub_pickup_v1");
+  return Object.freeze(out);
 }
 
 export function useFieldopsHubPickupRpc(
@@ -2256,34 +2496,28 @@ export function useFieldopsHubPickupRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<ReadonlyArray<MobileV2HubPickupQueueItem>, Error>({
     queryKey: ["mobile-v2", "hub-pickup", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      parseHubPickupList(await callRpc({
+        supabase,
         name: "resolve_fieldops_hub_pickup_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      });
-      return parseHubPickupList(raw, options.fallback);
-    },
+      }))),
   });
 }
 
 // ---------------------------------------------------------------------------
-// Hold queue — exceptions awaiting decision. Stubbed against
-// resolve_fieldops_hold_v1; returns fallback list otherwise.
+// Hold queue — exceptions awaiting decision, from resolve_fieldops_hold_v1.
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsHoldOptions {
   readonly fallback: ReadonlyArray<MobileV2HoldItem>;
 }
 
-function parseHoldList(
-  raw: unknown,
-  fallback: ReadonlyArray<MobileV2HoldItem>,
-): ReadonlyArray<MobileV2HoldItem> {
+export function parseHoldList(raw: unknown): ReadonlyArray<MobileV2HoldItem> {
   // P0 audit fix: shape-validate RPC payload before exposing to UI.
-  // Empty array is a legitimate "no exceptions" state.
-  if (!Array.isArray(raw)) return fallback;
+  // Empty array is a legitimate "no exceptions" state. A non-array, or
+  // rows that are all invalid, is a malformed payload (#600).
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_hold_v1");
   if (raw.length === 0) return Object.freeze([]);
   const validReasons = new Set(["addr", "damage", "wrong_route", "other"]);
   const out: MobileV2HoldItem[] = [];
@@ -2308,7 +2542,8 @@ function parseHoldList(
       }) as MobileV2HoldItem,
     );
   }
-  return out.length > 0 ? Object.freeze(out) : fallback;
+  if (out.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_hold_v1");
+  return Object.freeze(out);
 }
 
 export function useFieldopsHoldRpc(
@@ -2317,16 +2552,13 @@ export function useFieldopsHoldRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<ReadonlyArray<MobileV2HoldItem>, Error>({
     queryKey: ["mobile-v2", "hold", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      parseHoldList(await callRpc({
+        supabase,
         schema: "api",
         name: "resolve_fieldops_hold_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      });
-      return parseHoldList(raw, options.fallback);
-    },
+      }))),
   });
 }
 
@@ -2348,16 +2580,14 @@ export function useFieldopsCashDropRpc(
   const enabled = options.enabled ?? true;
   return useQuery<MobileV2CashDropEnvelope, Error>({
     queryKey: ["mobile-v2", "cash-drop", ctx.activeRole],
-    queryFn: async () => {
-      if (!enabled) return options.fallback;
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
-        supabase: ctx.supabase,
+        supabase,
         name: "resolve_fieldops_cash_drop_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       });
-      return mapFieldopsCashDropEnvelope(raw, options.fallback);
-    },
+      return mapFieldopsCashDropEnvelope(raw);
+    }),
     enabled,
   });
 }
@@ -2403,18 +2633,20 @@ function parseCashDropLastDrop(raw: unknown): MobileV2CashDropLastDrop | null {
   });
 }
 
+// `_fallback` is unused since #600: a malformed live cash drop is an
+// error, never fixture money. It stays so existing callers keep compiling.
 export function mapFieldopsCashDropEnvelope(
   raw: unknown,
-  fallback: MobileV2CashDropEnvelope,
+  _fallback?: MobileV2CashDropEnvelope,
 ): MobileV2CashDropEnvelope {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fallback;
-  const r = raw as Record<string, unknown>;
+  const r = asRecord(raw);
+  const expectedSar = r === null ? null : parseFiniteNumber(r.expected_sar);
+  if (r === null || expectedSar === null || typeof r.safe_location !== "string") {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
   return Object.freeze({
-    expectedSar: parseFiniteNumber(r.expected_sar) ?? fallback.expectedSar,
-    safeLocation:
-      typeof r.safe_location === "string" && r.safe_location.trim().length > 0
-        ? r.safe_location
-        : fallback.safeLocation,
+    expectedSar,
+    safeLocation: r.safe_location,
     lastDrop: parseCashDropLastDrop(r.latest_drop),
   });
 }
@@ -2618,10 +2850,14 @@ export interface UseFieldopsEorOptions {
  */
 export function mapFieldopsEorEnvelope(
   raw: unknown,
-  fallback: MobileV2EorEnvelope,
+  _fallback?: MobileV2EorEnvelope,
 ): MobileV2EorEnvelope {
-  const r =
-    raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  // #600: the resolver always emits summary + checklist; without them the
+  // payload is malformed and the screen shows its error state, not fixtures.
+  const r = asRecord(raw);
+  if (r === null || asRecord(r.summary) === null || !Array.isArray(r.checklist)) {
+    throw mobileV2MalformedPayload("resolve_fieldops_eor_v1");
+  }
   const reconRaw =
     r.recon !== null && typeof r.recon === "object"
       ? (r.recon as Record<string, unknown>)
@@ -2676,13 +2912,9 @@ export function mapFieldopsEorEnvelope(
         })()
       : null;
   return Object.freeze({
-    // summary / checklist are the resolver's real aggregation; the typed
-    // fallback is kept only as a shape guard for a malformed payload.
-    summary: (r.summary as MobileV2EorSummary | undefined) ?? fallback.summary,
-    checklist: withFallback(
-      r.checklist as ReadonlyArray<MobileV2EorChecklistItem> | undefined,
-      fallback.checklist,
-    ),
+    // summary / checklist are the resolver's real aggregation.
+    summary: r.summary as MobileV2EorSummary,
+    checklist: r.checklist as ReadonlyArray<MobileV2EorChecklistItem>,
     // performanceNote: honest null when the resolver omits it.
     performanceNote:
       typeof r.performance_note === "string" ? r.performance_note : null,
@@ -2700,32 +2932,22 @@ export function useFieldopsEorRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2EorEnvelope, Error>({
     queryKey: ["mobile-v2", "eor", ctx.activeRole, options.routeRunId ?? null],
-    queryFn: async () => {
-      // Preview/showcase mode: the fixture is a legitimate sample.
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      let raw: unknown;
-      try {
-        raw = await callRpc({
-          supabase: ctx.supabase,
-          name: "resolve_fieldops_eor_v1",
-          params: {
-            p_active_role: ctx.activeRole,
-            p_context: {
-              ...(ctx.policyContext ?? {}),
-              ...(options.routeRunId ? { route_run_id: options.routeRunId } : {}),
-            },
+    // #600: a missing resolver is an error in live mode, like any other
+    // failed read; the fixture is a showcase sample only.
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
+      const raw = await callRpc({
+        supabase,
+        name: "resolve_fieldops_eor_v1",
+        params: {
+          p_active_role: ctx.activeRole,
+          p_context: {
+            ...(ctx.policyContext ?? {}),
+            ...(options.routeRunId ? { route_run_id: options.routeRunId } : {}),
           },
-        });
-      } catch (error) {
-        // Resolver not migrated onto this DB yet — degrade to the typed
-        // fixture. Any other error (RLS denial, network fault) is
-        // re-thrown for the error card.
-        if (isMissingRpcError(error)) return options.fallback;
-        throw error;
-      }
-      // A real resolver response — map it honestly.
-      return mapFieldopsEorEnvelope(raw, options.fallback);
-    },
+        },
+      });
+      return mapFieldopsEorEnvelope(raw);
+    }),
   });
 }
 
@@ -2780,14 +3002,14 @@ export interface UseFieldopsLoaderTodayOptions {
  *
  * `raw` is the resolver's JSON response. Every loader-session/business
  * field is read honestly: a missing/NULL field degrades to a neutral
- * empty/zero value, NEVER to fixture business data. `fallback` supplies
- * only the row-defined quick-action navigation tiles when the resolver
- * omits them. Exported for direct unit testing of the E6 honest-degrade
- * contract without a react-query harness.
+ * empty/zero value, NEVER to fixture business data. Exported for direct
+ * unit testing of the E6 honest-degrade contract without a react-query
+ * harness. `_fallback` is unused since #600: showcase tiles come only
+ * from `fieldopsSurfaceQuery`; it stays so existing callers keep compiling.
  */
 export function mapFieldopsLoaderTodayEnvelope(
   raw: unknown,
-  fallback: MobileV2LoaderTodayEnvelope,
+  _fallback?: MobileV2LoaderTodayEnvelope,
 ): MobileV2LoaderTodayEnvelope {
   const r =
     raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -2813,13 +3035,12 @@ export function mapFieldopsLoaderTodayEnvelope(
       typeof r.scanned_parcels === "number" ? r.scanned_parcels : 0,
     driversWaiting:
       typeof r.drivers_waiting === "number" ? r.drivers_waiting : 0,
-    // Quick-action tiles are a row-defined navigation surface (not
-    // tenant business data); the resolver always returns them, but if it
-    // omits the key keep the fixture's identical navigation grid.
-    quickActions: withFallback(
-      r.quick_actions as ReadonlyArray<MobileV2LoaderQuickAction> | undefined,
-      fallback.quickActions,
-    ),
+    // Quick-action tiles are a row-defined navigation surface. #600: a
+    // missing or malformed tile list (or a non-object payload) gives the
+    // section its error state (null), never the fixture tiles.
+    quickActions: Array.isArray(r.quick_actions)
+      ? (r.quick_actions as ReadonlyArray<MobileV2LoaderQuickAction>)
+      : null,
     // An absent `drivers` key → empty list (honest "no queue"); only
     // fall back to [] (never the fixture queue).
     drivers: Array.isArray(r.drivers)
@@ -2831,6 +3052,7 @@ export function mapFieldopsLoaderTodayEnvelope(
 export function buildNeutralFieldopsLoaderTodayEnvelope(
   fallback: MobileV2LoaderTodayEnvelope,
 ): MobileV2LoaderTodayEnvelope {
+  // #600: neutral means no fixture tiles either; null is the error state.
   return mapFieldopsLoaderTodayEnvelope(null, fallback);
 }
 
@@ -2840,28 +3062,29 @@ export function useFieldopsLoaderTodayRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2LoaderTodayEnvelope, Error>({
     queryKey: ["mobile-v2", "loader-today", ctx.activeRole],
-    queryFn: async () => {
-      // Preview/showcase mode: the fixture is a legitimate sample.
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
       let raw: unknown;
       try {
         raw = await callRpc({
-          supabase: ctx.supabase,
+          supabase,
           schema: "api",
           name: "resolve_fieldops_loader_today_v1",
           params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
         });
       } catch (error) {
-        // Resolver not migrated onto this DB yet — degrade to the typed
-        // fixture so the loader home renders. Any other error (RLS
+        // Resolver not migrated onto this DB yet — degrade to the neutral
+        // envelope so the loader home renders. Any other error (RLS
         // denial, network fault) is re-thrown for the error card.
         if (isMissingRpcError(error)) return buildNeutralFieldopsLoaderTodayEnvelope(options.fallback);
         throw error;
       }
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        throw mobileV2MalformedPayload("resolve_fieldops_loader_today_v1");
+      }
       // A real resolver response — map it honestly. Resolver-NULL
       // wave/bay/route/cut-off degrade to "", never the fixture values.
       return mapFieldopsLoaderTodayEnvelope(raw, options.fallback);
-    },
+    }),
   });
 }
 
@@ -2888,9 +3111,9 @@ export function useFieldopsLoaderTodayRpc(
 // "never hide mocks as production" contract.
 //
 // The honest contract is now binary, not per-field:
-//   - Preview mode (`supabase === null`) OR a genuinely-absent resolver
-//     (`isMissingRpcError`) → the typed fixture fallback, which is a
-//     legitimate showcase/offline sample.
+//   - Preview mode (`supabase === null`) → the typed fixture, a
+//     legitimate showcase sample. #600: in live mode an absent resolver
+//     or a non-object payload is an error state, never the fixture.
 //   - A real resolver envelope in production → its real fields pass
 //     through HONESTLY. `active: null` stays `null`; `online` / `rating`
 //     / `shiftDuration` stay false/0/"" when the resolver omits them;
@@ -2950,33 +3173,51 @@ export function mapFieldopsRiderTodayEnvelope(
   });
 }
 
+/**
+ * #600: the rider Today state before or without a live ticket. It holds
+ * no fixture data; its currency is the app default label ("SAR", as in
+ * the rider screen), used only when the resolver sends none.
+ */
+export const MOBILE_V2_EMPTY_RIDER_TODAY: MobileV2RiderTodayEnvelope = Object.freeze({
+  greetingName: "",
+  employeeId: "",
+  online: false,
+  earningsToday: 0,
+  tripsCompleted: 0,
+  rating: 0,
+  shiftDuration: "",
+  currency: "SAR",
+  active: null,
+  upcoming: Object.freeze([]),
+});
+
+/**
+ * #600: the live read path. A non-object payload is malformed (an error
+ * state); a resolver envelope maps honestly. `fallback` supplies only the
+ * cosmetic currency label, as in `mapFieldopsRiderTodayEnvelope`.
+ */
+export function readFieldopsRiderTodayPayload(
+  raw: unknown,
+  fallback: MobileV2RiderTodayEnvelope,
+): MobileV2RiderTodayEnvelope {
+  if (asRecord(raw) === null) throw mobileV2MalformedPayload("resolve_fieldops_rider_today_v1");
+  return mapFieldopsRiderTodayEnvelope(raw, fallback);
+}
+
 export function useFieldopsRiderTodayRpc(
   options: UseFieldopsRiderTodayOptions,
 ): UseQueryResult<MobileV2RiderTodayEnvelope, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2RiderTodayEnvelope, Error>({
     queryKey: ["mobile-v2", "rider-today", ctx.activeRole],
-    queryFn: async () => {
-      // Preview/showcase mode: the fixture is a legitimate sample.
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      let raw: unknown;
-      try {
-        raw = await callRpc({
-          supabase: ctx.supabase,
-          name: "resolve_fieldops_rider_today_v1",
-          params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-        });
-      } catch (error) {
-        // Resolver not migrated onto this DB yet — degrade to the typed
-        // fixture so the home screen renders. Any other error (RLS
-        // denial, network fault) re-throws for the error card.
-        if (isMissingRpcError(error)) return options.fallback;
-        throw error;
-      }
-      // A real resolver response — map it honestly. `active: null` stays
-      // null; the fixture never substitutes live gig business data.
-      return mapFieldopsRiderTodayEnvelope(raw, options.fallback);
-    },
+    // #600: a missing resolver is an error in live mode, like any other
+    // failed read; the fixture is a showcase sample only.
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      readFieldopsRiderTodayPayload(await callRpc({
+        supabase,
+        name: "resolve_fieldops_rider_today_v1",
+        params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
+      }), MOBILE_V2_EMPTY_RIDER_TODAY)),
   });
 }
 
@@ -2991,13 +3232,30 @@ export function useFieldopsRiderTodayRpc(
 // route_runs awaiting review + fieldops_v2_incidents — both canonical
 // tables — into the approvals queue. An empty queue is a legitimate
 // "no approvals" state and is preserved verbatim (NOT replaced by the
-// fixture). If the resolver is absent on a not-yet-migrated DB the hook
-// degrades to the typed fixture via `isMissingRpcError`; genuine RLS /
-// network failures still surface as an error card.
+// fixture). #600: in live mode an absent resolver, an RLS or network
+// failure, or a malformed payload surfaces as an error card; the fixture
+// is a showcase sample only.
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsSupervisorQueueOptions {
   readonly fallback: MobileV2SupervisorQueueEnvelope;
+}
+
+/**
+ * #600: `queue` is always a list (an empty list is "no pending
+ * approvals"); anything else is malformed. Absent labels stay empty.
+ */
+export function mapFieldopsSupervisorQueueEnvelope(raw: unknown): MobileV2SupervisorQueueEnvelope {
+  const r = asRecord(raw);
+  if (r === null || !Array.isArray(r.queue)) {
+    throw mobileV2MalformedPayload("resolve_fieldops_supervisor_queue_v1");
+  }
+  const queue = r.queue as ReadonlyArray<MobileV2SupervisorItem>;
+  return Object.freeze({
+    supervisorName: typeof r.supervisor_name === "string" ? r.supervisor_name : "",
+    queue,
+    activeId: typeof r.active_id === "string" ? r.active_id : queue[0]?.id ?? "",
+  });
 }
 
 export function useFieldopsSupervisorQueueRpc(
@@ -3006,38 +3264,14 @@ export function useFieldopsSupervisorQueueRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2SupervisorQueueEnvelope, Error>({
     queryKey: ["mobile-v2", "supervisor-queue", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      let raw: unknown;
-      try {
-        raw = await callRpc({
-          supabase: ctx.supabase,
-          name: "resolve_fieldops_supervisor_queue_v1",
-          params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-        });
-      } catch (error) {
-        if (isMissingRpcError(error)) return options.fallback;
-        throw error;
-      }
-      if (raw === null || typeof raw !== "object") return options.fallback;
-      const r = raw as Record<string, unknown>;
-      // An empty queue ([]) is a legitimate "no pending approvals"
-      // state — keep it. Only fall back when `queue` is absent entirely.
-      const queue = Array.isArray(r.queue)
-        ? (r.queue as ReadonlyArray<MobileV2SupervisorItem>)
-        : options.fallback.queue;
-      return Object.freeze({
-        supervisorName:
-          typeof r.supervisor_name === "string"
-            ? r.supervisor_name
-            : options.fallback.supervisorName,
-        queue,
-        activeId:
-          typeof r.active_id === "string"
-            ? r.active_id
-            : queue[0]?.id ?? options.fallback.activeId,
-      });
-    },
+    // #600: a missing resolver is an error in live mode; the fixture is a
+    // showcase sample only.
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      mapFieldopsSupervisorQueueEnvelope(await callRpc({
+        supabase,
+        name: "resolve_fieldops_supervisor_queue_v1",
+        params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
+      }))),
   });
 }
 
@@ -3049,13 +3283,31 @@ export function useFieldopsSupervisorQueueRpc(
 // in the production native shell. This hook binds the chrome identity to
 // `resolve_fieldops_profile_v1` (migration 202605180000), which returns
 // the CALLER's real name (users.full_name) + a stable display badge.
-// The fixture is the preview/offline fallback only; a not-yet-migrated
-// DB degrades to it via `isMissingRpcError` rather than erroring.
+// The fixture is a showcase sample only (#600).
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsProfileOptions {
-  /** Fallback identity used in preview mode or when the resolver is absent. */
+  /** Showcase identity; never shown in live mode. */
   readonly fallback: MobileV2ProfileEnvelope;
+}
+
+/**
+ * #600: the resolver returns `name` and `badge` as text or NULL (NULL when
+ * the caller has no org or users row) and no `currency`, so every field is
+ * optional: NULL or absent stays empty. A non-object payload, or a field of
+ * the wrong type, is malformed. No field is ever filled from the fixture.
+ */
+export function mapFieldopsProfileEnvelope(raw: unknown): MobileV2ProfileEnvelope {
+  const r = asRecord(raw);
+  const text = (value: unknown): string | null =>
+    typeof value === "string" ? value : value === null || value === undefined ? "" : null;
+  const name = r === null ? null : text(r.name);
+  const badge = r === null ? null : text(r.badge);
+  const currency = r === null ? null : text(r.currency);
+  if (name === null || badge === null || currency === null) {
+    throw mobileV2MalformedPayload("resolve_fieldops_profile_v1");
+  }
+  return Object.freeze(currency.length > 0 ? { name, badge, currency } : { name, badge });
 }
 
 export function useFieldopsProfileRpc(
@@ -3064,36 +3316,12 @@ export function useFieldopsProfileRpc(
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2ProfileEnvelope, Error>({
     queryKey: ["mobile-v2", "profile", ctx.activeRole],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return options.fallback;
-      let raw: unknown;
-      try {
-        raw = await callRpc({
-          supabase: ctx.supabase,
-          name: "resolve_fieldops_profile_v1",
-          params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-        });
-      } catch (error) {
-        if (isMissingRpcError(error)) return options.fallback;
-        throw error;
-      }
-      if (raw === null || typeof raw !== "object") return options.fallback;
-      const r = raw as Record<string, unknown>;
-      // Each field falls through to the fixture value when the resolver
-      // returns null (caller has no users row / no org) — never an empty
-      // chrome label.
-      return Object.freeze({
-        name: typeof r.name === "string" && r.name.length > 0 ? r.name : options.fallback.name,
-        badge:
-          typeof r.badge === "string" && r.badge.length > 0
-            ? r.badge
-            : options.fallback.badge,
-        currency:
-          typeof r.currency === "string" && r.currency.length > 0
-            ? r.currency
-            : options.fallback.currency,
-      });
-    },
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
+      mapFieldopsProfileEnvelope(await callRpc({
+        supabase,
+        name: "resolve_fieldops_profile_v1",
+        params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
+      }))),
   });
 }
 
@@ -3110,13 +3338,12 @@ export function useFieldopsProfileRpc(
 
 export interface UseFieldopsStopDetailOptions {
   /**
-   * Stop id to resolve. A canonical UUID is sent to the RPC; a fixture
-   * id (e.g. `STP-003`) short-circuits to the fallback without a round
-   * trip — the RPC rejects a non-UUID `p_stop_id` with SQLSTATE 22P02.
-   * `null` also short-circuits to the fallback (no active stop yet).
+   * Stop id to resolve. A canonical UUID is sent to the RPC. In live mode
+   * any other id (or `null`) keeps the read idle: the RPC rejects a
+   * non-UUID `p_stop_id` with SQLSTATE 22P02.
    */
   readonly stopId: string | null;
-  /** Fallback stop used in preview mode or when the id is not persisted. */
+  /** Showcase stop, used only in preview mode (#600). */
   readonly fallback: MobileV2StopDetail;
   /** Pass-through useQuery overrides. */
   readonly query?: Omit<UseQueryOptions<MobileV2StopDetail, Error>, "queryKey" | "queryFn">;
@@ -3124,28 +3351,50 @@ export interface UseFieldopsStopDetailOptions {
 
 /**
  * Parse the `resolve_fieldops_stop_detail_v1` envelope into a
- * `MobileV2StopDetail`. The resolver builds the envelope key-for-key
- * against the interface, but a future migration drift must not render
- * `undefined` fields — so required scalars fall back to the fixture's
- * value and array fields default to `[]`.
+ * `MobileV2StopDetail`. #600: nothing is filled from the demo stop. The
+ * resolver always builds the required keys (it strips only NULLs, and
+ * each required value is NOT NULL or COALESCEd), so a missing or
+ * wrong-typed required key is a malformed payload. Required: `id`,
+ * `seq`, `customerInitials`, `customerName`, `trackingCode`, `stopType`,
+ * `hazards`, `addressLines`, `parcels`, `proofChecklist`, `timeline`,
+ * `etaMinutes`, `distanceKm`, `window` (`window` may be empty). Optional,
+ * empty when absent: `customerPhone`, `addressNote`, `parcelsTotalLabel`,
+ * `cod`, `paymentCollection` (`stopCount` and `meta` are not read).
  */
-export function parseMobileV2StopDetailEnvelope(
-  raw: unknown,
-  fallback: MobileV2StopDetail,
-): MobileV2StopDetail {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fallback;
-  const r = raw as Record<string, unknown>;
-  const str = (key: string, fb: string): string =>
-    typeof r[key] === "string" && (r[key] as string).length > 0 ? (r[key] as string) : fb;
-  const num = (key: string, fb: number): number =>
-    typeof r[key] === "number" && Number.isFinite(r[key]) ? (r[key] as number) : fb;
-  const arr = <T,>(key: string): ReadonlyArray<T> =>
-    Array.isArray(r[key]) ? Object.freeze(r[key] as ReadonlyArray<T>) : Object.freeze([]);
-  const stopTypeRaw = r.stopType;
+export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetail {
+  const r = asRecord(raw);
+  if (r === null) throw mobileV2MalformedPayload("resolve_fieldops_stop_detail_v1");
+  const str = (key: string): string | null => (typeof r[key] === "string" ? (r[key] as string) : null);
+  const num = (key: string): number | null =>
+    typeof r[key] === "number" && Number.isFinite(r[key]) ? (r[key] as number) : null;
+  const arr = <T,>(key: string): ReadonlyArray<T> | null =>
+    Array.isArray(r[key]) ? Object.freeze(r[key] as ReadonlyArray<T>) : null;
+  const id = str("id");
+  const seq = num("seq");
+  const customerInitials = str("customerInitials");
+  const customerName = str("customerName");
+  const trackingCode = str("trackingCode");
+  const stopTypeRaw = str("stopType");
+  const hazards = arr<MobileV2StopDetail["hazards"][number]>("hazards");
+  const etaMinutes = num("etaMinutes");
+  const distanceKm = num("distanceKm");
+  const window = str("window");
+  const addressLines = arr<string>("addressLines");
+  const parcels = arr<MobileV2StopDetail["parcels"][number]>("parcels");
+  const proofChecklist = arr<MobileV2StopDetail["proofChecklist"][number]>("proofChecklist");
+  const timeline = arr<MobileV2StopDetail["timeline"][number]>("timeline");
+  if (
+    id === null || id.length === 0 || seq === null || customerInitials === null || customerName === null
+    || trackingCode === null || stopTypeRaw === null || stopTypeRaw.length === 0 || hazards === null
+    || etaMinutes === null || distanceKm === null || window === null || addressLines === null
+    || parcels === null || proofChecklist === null || timeline === null
+  ) {
+    throw mobileV2MalformedPayload("resolve_fieldops_stop_detail_v1");
+  }
+  // Stop kinds without their own layout (such as `swap`) render as a
+  // delivery, the resolver's own default kind.
   const stopType: MobileV2StopDetail["stopType"] =
-    stopTypeRaw === "pickup" || stopTypeRaw === "rto" || stopTypeRaw === "delivery"
-      ? stopTypeRaw
-      : fallback.stopType;
+    stopTypeRaw === "pickup" || stopTypeRaw === "rto" ? stopTypeRaw : "delivery";
   const cod =
     r.cod !== null && typeof r.cod === "object" && !Array.isArray(r.cod)
       ? (() => {
@@ -3198,32 +3447,33 @@ export function parseMobileV2StopDetailEnvelope(
         })()
       : undefined;
   return Object.freeze({
-    id: str("id", fallback.id),
-    seq: typeof r.seq === "number" && Number.isFinite(r.seq) ? r.seq : fallback.seq,
-    customerInitials: str("customerInitials", fallback.customerInitials),
-    customerName: str("customerName", fallback.customerName),
+    id,
+    seq,
+    customerInitials,
+    customerName,
     customerPhone:
       typeof r.customerPhone === "string" && r.customerPhone.trim().length > 0
         ? r.customerPhone.trim()
         : undefined,
-    trackingCode: str("trackingCode", fallback.trackingCode),
+    trackingCode,
     stopType,
-    hazards: arr<MobileV2StopDetail["hazards"][number]>("hazards"),
-    etaMinutes: num("etaMinutes", fallback.etaMinutes),
-    distanceKm: num("distanceKm", fallback.distanceKm),
-    window: str("window", fallback.window),
-    addressLines: arr<string>("addressLines"),
+    stopKind: stopTypeRaw,
+    hazards,
+    etaMinutes,
+    distanceKm,
+    window,
+    addressLines,
     addressNote:
       typeof r.addressNote === "string" && r.addressNote.length > 0
         ? r.addressNote
-        : fallback.addressNote,
-    parcels: arr<MobileV2StopDetail["parcels"][number]>("parcels"),
+        : undefined,
+    parcels,
     parcelsTotalLabel:
       typeof r.parcelsTotalLabel === "string" && r.parcelsTotalLabel.length > 0
         ? r.parcelsTotalLabel
         : undefined,
-    proofChecklist: arr<MobileV2StopDetail["proofChecklist"][number]>("proofChecklist"),
-    timeline: arr<MobileV2StopDetail["timeline"][number]>("timeline"),
+    proofChecklist,
+    timeline,
     cod,
     paymentCollection,
   }) as MobileV2StopDetail;
@@ -3231,56 +3481,82 @@ export function parseMobileV2StopDetailEnvelope(
 
 export interface ResolveMobileV2StopDetailRenderOptions {
   readonly data: MobileV2StopDetail | undefined;
+  /** Showcase stop; used only when `allowPreviewFallback` is true. */
   readonly fallback: MobileV2StopDetail;
   readonly stopId: string | null;
   readonly allowPreviewFallback: boolean;
 }
 
+/**
+ * #600: live mode never shows the demo stop. Until the read settles the
+ * stop is empty, keyed by the selected id; the stop and proof tabs show
+ * the read's loading, error or no-stop state over it.
+ */
 export function resolveMobileV2StopDetailForRender(
   options: ResolveMobileV2StopDetailRenderOptions,
 ): MobileV2StopDetail {
   const { data, fallback, stopId, allowPreviewFallback } = options;
   if (data !== undefined) return data;
-  if (allowPreviewFallback || !isMobileV2PersistedUuid(stopId)) return fallback;
-
+  if (allowPreviewFallback) return fallback;
   return Object.freeze({
-    ...fallback,
-    id: stopId,
-    customerPhone: undefined,
+    id: stopId ?? "",
+    seq: 0,
+    customerInitials: "",
+    customerName: "",
+    trackingCode: "",
+    stopType: "delivery",
     hazards: Object.freeze([]),
+    etaMinutes: 0,
+    distanceKm: 0,
+    window: "",
+    addressLines: Object.freeze([]),
     parcels: Object.freeze([]),
     proofChecklist: Object.freeze([]),
     timeline: Object.freeze([]),
   }) as MobileV2StopDetail;
 }
 
-export function useFieldopsStopDetailRpc(
-  options: UseFieldopsStopDetailOptions,
-): UseQueryResult<MobileV2StopDetail, Error> {
-  const ctx = useMobileV2Rpc();
-  const { stopId, fallback } = options;
-  return useQuery<MobileV2StopDetail, Error>({
-    ...(options.query ?? {}),
-    queryKey: ["mobile-v2", "stop-detail", stopId, ctx.activeRole],
-    queryFn: async () => {
-      // Preview mode OR a non-persisted fixture id -> fallback. Sending a
-      // fixture id to the RPC would fail Postgres UUID parsing (22P02).
-      if (isPreviewMode(ctx.supabase) || !isMobileV2PersistedUuid(stopId)) {
-        return fallback;
-      }
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+/**
+ * #600: the stop-detail read. The demo stop is a showcase sample only.
+ * Live mode reads only a persisted stop id (the RPC rejects any other id
+ * with 22P02); with none selected the read stays idle and the screen
+ * says so. Exported so tests run the real read without a query client.
+ */
+export function fieldopsStopDetailQuery(
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
+  stopId: string | null,
+  fallback: MobileV2StopDetail,
+) {
+  return {
+    queryKey: ["mobile-v2", "stop-detail", stopId, ctx.activeRole] as const,
+    ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
+      if (!isMobileV2PersistedUuid(stopId)) throw new Error(MOBILE_V2_NO_ACTIVE_STOP);
+      return parseMobileV2StopDetailEnvelope(await callRpc({
+        supabase,
         name: "resolve_fieldops_stop_detail_v1",
         params: {
           p_stop_id: stopId,
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
         },
-      });
-      return parseMobileV2StopDetailEnvelope(raw, fallback);
-    },
+      }));
+    }),
+    enabled: isPreviewMode(ctx.supabase) || isMobileV2PersistedUuid(stopId),
+  };
+}
+
+export function useFieldopsStopDetailRpc(
+  options: UseFieldopsStopDetailOptions,
+): UseQueryResult<MobileV2StopDetail, Error> {
+  const ctx = useMobileV2Rpc();
+  return useQuery<MobileV2StopDetail, Error>({
+    ...(options.query ?? {}),
+    ...fieldopsStopDetailQuery(ctx, options.stopId, options.fallback),
   });
 }
+
+/** Error text when a live stop read runs with no persisted stop selected. */
+export const MOBILE_V2_NO_ACTIVE_STOP = "mobile_v2_rpc:resolve_fieldops_stop_detail_v1 no active stop";
 
 // ---------------------------------------------------------------------------
 // Navigation — ui_navigation_v1('mobile') over ui_navigation.apps.mobile (SSOT)
@@ -3355,25 +3631,38 @@ export function useFieldopsIncidentTypesRpc(
   return useQuery<ReadonlyArray<MobileV2IncidentType>, Error>({
     ...(options.query ?? {}),
     queryKey: ["mobile-v2", "incident-types", ctx.activeRole, ctx.policyContext ?? null],
-    queryFn: async () => {
-      if (isPreviewMode(ctx.supabase)) return fallback;
-      const raw = await callRpc({
-        supabase: ctx.supabase,
+    ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) =>
+      mapFieldopsIncidentTypesPayload(await callRpc({
+        supabase,
         schema: "api",
         name: "resolve_settings_row_from_policy_context_v1",
         params: {
           p_category: "mobile_incident_policy",
           p_context: ctx.policyContext ?? {},
         },
-      });
-      const row = Array.isArray(raw) ? raw[0] : raw;
-      if (row === null || row === undefined || typeof row !== "object") return fallback;
-      const value = (row as Record<string, unknown>).value;
-      if (value === undefined || value === null) return fallback;
-      const types = parseMobileV2IncidentTypeList(value);
-      return types.length > 0 ? types : fallback;
-    },
+      }))),
   });
+}
+
+/**
+ * #600: no policy row (or a row with no value) parses to an empty list,
+ * which the incident sheet shows as an error with a retry: the database
+ * contract always returns types. A value that is not a type list, or a
+ * non-empty list with no valid type, is malformed. The fixture is never
+ * substituted in live mode.
+ */
+export function mapFieldopsIncidentTypesPayload(raw: unknown): ReadonlyArray<MobileV2IncidentType> {
+  const row = Array.isArray(raw) ? raw[0] : raw;
+  if (row === null || row === undefined) return Object.freeze([]);
+  const record = asRecord(row);
+  if (record === null) throw mobileV2MalformedPayload("mobile_incident_policy");
+  const value = record.value;
+  if (value === null || value === undefined) return Object.freeze([]);
+  const list = Array.isArray(value) ? value : asRecord(value)?.types;
+  if (!Array.isArray(list)) throw mobileV2MalformedPayload("mobile_incident_policy");
+  const types = parseMobileV2IncidentTypeList(list);
+  if (list.length > 0 && types.length === 0) throw mobileV2MalformedPayload("mobile_incident_policy");
+  return types;
 }
 
 // ---------------------------------------------------------------------------
