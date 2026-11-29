@@ -104,6 +104,10 @@ import {
   buildMobileV2PodFailureEvidence,
 } from "./mobile-v2-pod-closeout-evidence";
 import {
+  MOBILE_V2_HANDOVER_MODE_CATEGORY,
+  resolveMobileV2PodProofRefusal,
+} from "./mobile-v2-pod-handover";
+import {
   buildMobileV2CleaningEvidenceStorageKey,
   buildMobileV2CashDropEvidenceStorageKey,
   buildMobileV2IstimaraStorageKey,
@@ -2415,6 +2419,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // fail Postgres UUID parsing (22P02). In the native shell a
   // non-persisted id is treated as an error (the stop never resolved)
   // — never a fabricated success.
+  // #984: handover modes come from the lookup the tasks.complete command declares.
+  const handoverModeRows = useFieldopsLookupValues(MOBILE_V2_HANDOVER_MODE_CATEGORY, {
+    enabled: activeTabId === "mobile-pod",
+  });
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
     evidence: Record<string, unknown>,
@@ -2529,7 +2537,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         },
         onError: (err) => {
           setPodReadbackPending(false);
-          setToast({ id: `pod-err-${Date.now()}`, message: formatMobileV2UserError(err, "Delivery proof failed"), kind: "danger" });
+          // #984: a handover or signature refusal gets its translated recovery
+          // text; a refused mode also reloads the list to choose again.
+          const refusal = resolveMobileV2PodProofRefusal(err, strings.pod);
+          if (refusal?.kind === "handover_mode") void handoverModeRows.refetch();
+          setToast({
+            id: `pod-err-${Date.now()}`,
+            message: refusal?.message ?? formatMobileV2UserError(err, "Delivery proof failed"),
+            kind: "danger",
+          });
         },
       },
     );
@@ -2719,7 +2735,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     () => resolveMobileV2PodPolicyForStop(podPolicy, liveStop.proofChecklist),
     [podPolicy, liveStop.proofChecklist],
   );
-  const activePodMethods = activePodPolicy.methods;
 
   const registerPodArtifact = React.useCallback(async (
     input: MobileV2PodArtifactCaptureInput,
@@ -6463,6 +6478,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             }
             initialArtifacts={activePodCapturedArtifacts}
             submitting={submitProofMutation.isPending || podReadbackPending}
+            handoverModes={handoverModeRows.data}
+            handoverModesLoading={handoverModeRows.isLoading}
+            handoverModesFailed={handoverModeRows.isError}
+            onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             failSheetOpen={podFailSheetOpen}
             onCloseFailSheet={() => setPodFailSheetOpen(false)}
             onExit={() => setActiveTabId("mobile-stop")}
@@ -6476,8 +6495,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               submitPodProof(
                 commitContext.outcome,
                 buildMobileV2PodCloseoutEvidence({
-                  methods: activePodMethods,
+                  methods: commitContext.methods,
                   capturedAt: new Date().toISOString(),
+                  handoverMode: commitContext.handoverMode,
+                  signatureArtifactId: commitContext.signatureArtifactId,
                   artifactIds: commitContext.artifactIds,
                   scanCodes: commitContext.scanCodes,
                   deliveredBoxIds: commitContext.deliveredBoxIds,
@@ -6499,7 +6520,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   });
                   setActiveTabId("mobile-stop");
                 },
-                activePodMethods.filter((method) =>
+                commitContext.methods.filter((method) =>
                   liveStop.proofChecklist.some((checkpoint) => checkpoint.key === method),
                 ),
                 commitContext.outcome === "partial" ? commitContext.scanCodes : undefined,
