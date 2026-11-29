@@ -402,6 +402,8 @@ import {
   useFieldopsReleaseHubPickupMutation,
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
+  useFieldopsRecordStopParcelScanMutation,
+  isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
   useFieldopsReturnsRpc,
   useFieldopsRouteRpc,
@@ -485,6 +487,19 @@ import {
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
+import type { MobileScanInputMode } from "./mobile-shell-scan-input";
+import {
+  buildMobileV2StopParcelScanArgs,
+  mobileV2StopScanTapTarget,
+  parseMobileV2ScanPolicy,
+  resolveMobileV2StopScanModes,
+  submitMobileV2StopParcelScan,
+} from "./mobile-v2-stop-parcel-scan";
+import {
+  MobileV2StopParcelScanSheet,
+  type MobileV2StopParcelScanStatus,
+} from "./mobile-v2-stop-parcel-scan-sheet";
 
 // PREVIEW/DEV FIXTURES — single import line is the production cutover
 // gate. Delete `./fixtures/` (and this import) to force the preview to
@@ -1642,6 +1657,83 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       message: null,
     }));
   const activeRouteDepartureOpsSessionId = props.driverShift?.activeOpsSessionId ?? null;
+
+  // #983: when the scan policy accepts stop_parcel, stop scans go to the scan
+  // ledger and show as scanned only after the stop detail reads them back.
+  const scanPolicyQuery = useFieldopsPolicy({
+    category: "scan_policy",
+    parse: parseMobileV2ScanPolicy,
+    fallback: {},
+    requireResolved: true,
+  });
+  const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
+  const stopScanModes = React.useMemo(
+    () => scanPolicyQuery.data === undefined
+      ? []
+      : resolveMobileV2StopScanModes(scanPolicyQuery.data, stopScanPlatform),
+    [scanPolicyQuery.data, stopScanPlatform],
+  );
+  const recordStopParcelScanMutation = useFieldopsRecordStopParcelScanMutation();
+  const [stopScanSheetOpen, setStopScanSheetOpen] = React.useState(false);
+  const [stopScanBusy, setStopScanBusy] = React.useState(false);
+  const [stopScanStatus, setStopScanStatus] = React.useState<MobileV2StopParcelScanStatus | null>(null);
+  const stopScanInFlight = React.useRef(false);
+  const handleStopParcelBarcode = React.useCallback(async (
+    barcode: string,
+    mode: MobileScanInputMode,
+  ): Promise<void> => {
+    if (stopScanInFlight.current) return;
+    const copy = strings.stopScan;
+    if (registeredDeviceId === null) {
+      setStopScanStatus({ tone: "error", text: copy.needsDevice });
+      return;
+    }
+    const task = (tasksRpc.data ?? []).find((entry) => entry.task_id === activeStopTaskId) ?? null;
+    const args = task === null ? null : buildMobileV2StopParcelScanArgs({
+      id: newIdempotencyKey(),
+      task,
+      barcode,
+      deviceId: registeredDeviceId,
+      opsSessionId: activeRouteDepartureOpsSessionId,
+      scanInputMode: mode,
+      capturedAt: new Date().toISOString(),
+    });
+    if (args === null) {
+      setStopScanStatus({ tone: "error", text: copy.needsStop });
+      return;
+    }
+    stopScanInFlight.current = true;
+    setStopScanBusy(true);
+    try {
+      const outcome = await submitMobileV2StopParcelScan({
+        args,
+        record: recordStopParcelScanMutation.mutateAsync,
+        refetchStop: stopDetailRpc.refetch,
+        isRetryable: isRetryableRpcError,
+      });
+      emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
+      setStopScanStatus(
+        outcome.kind === "confirmed"
+          ? { tone: "success", text: copy.confirmed.replace("{code}", () => barcode) }
+          : outcome.kind === "unconfirmed"
+            ? { tone: "info", text: copy.notConfirmed }
+            : outcome.kind === "queued"
+              ? { tone: "info", text: copy.queued }
+              : { tone: "error", text: copy.refused },
+      );
+    } finally {
+      stopScanInFlight.current = false;
+      setStopScanBusy(false);
+    }
+  }, [
+    activeRouteDepartureOpsSessionId,
+    activeStopTaskId,
+    recordStopParcelScanMutation.mutateAsync,
+    registeredDeviceId,
+    stopDetailRpc.refetch,
+    strings.stopScan,
+    tasksRpc.data,
+  ]);
 
   const advanceTripStageWithReadback = React.useCallback((input: {
     readonly trip: MobileV2Trip;
@@ -6514,9 +6606,17 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 { success: "Share sheet opened", missing: "No address on this stop" },
               )
             }
-            // Parcel scans and proof items are recorded by the proof capture
-            // flow (submit_fieldops_proof_v1); the stop shows them from its read-back.
+            // #983: with a scan policy that accepts stop_parcel, parcel scans go
+            // to the scan ledger. Otherwise the proof capture flow
+            // (submit_fieldops_proof_v1) records them. The stop shows both
+            // from its read-back.
             onScanParcel={() => {
+              if (mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet") {
+                setPodFailSheetOpen(false);
+                setStopScanStatus(null);
+                setStopScanSheetOpen(true);
+                return;
+              }
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
@@ -7034,6 +7134,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         onSelectWindow={setRescheduleWindowId}
         onNoteChange={setRescheduleNote}
         onConfirm={handleSubmitReschedule}
+      />
+
+      <MobileV2StopParcelScanSheet
+        theme={ctx.theme}
+        locale={ctx.locale}
+        visible={stopScanSheetOpen}
+        platform={stopScanPlatform}
+        modes={stopScanModes}
+        busy={stopScanBusy}
+        status={stopScanStatus}
+        onBarcode={(barcode, mode) => { void handleStopParcelBarcode(barcode, mode); }}
+        onClose={() => setStopScanSheetOpen(false)}
       />
 
       <MobileV2DamageHoldSheet

@@ -47,7 +47,7 @@ function isUuid(value: string | null): value is string {
   );
 }
 
-function taskRouteStopId(task: MobileV2Task): string | null {
+export function taskRouteStopId(task: MobileV2Task): string | null {
   return asNonEmptyText(task.meta.route_stop_id)
     ?? (task.task_id.startsWith("stop:") ? task.task_id.slice("stop:".length) : null);
 }

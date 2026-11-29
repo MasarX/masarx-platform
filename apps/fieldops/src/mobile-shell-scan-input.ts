@@ -12,6 +12,14 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+// Symbologies the camera decodes for parcel labels; shared by every scan screen.
+export const MOBILE_SCAN_CAMERA_BARCODE_TYPES: Array<"qr" | "code128" | "ean13" | "ean8" | "upc_a" | "upc_e"> = ["qr", "code128", "ean13", "ean8", "upc_a", "upc_e"];
+
+export function readAcceptedScanTypes(policyValue: unknown): string[] {
+  const types = asRecord(policyValue).accepted_scan_types;
+  return Array.isArray(types) ? types.map((value) => String(value)) : [];
+}
+
 export function defaultScanInputModeForPlatform(
   platform: MobilePlatform
 ): MobileScanInputMode {
