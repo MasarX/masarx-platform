@@ -37,6 +37,8 @@ export interface MobileV2TripNavScreenProps {
   readonly onReportIncident?: () => void;
   readonly onArrived?: () => void;
   readonly isArriving?: boolean;
+  /** Display locale; defaults to English. */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -104,7 +106,7 @@ export function MobileV2TripNavScreen(
                   color: theme.onChrome,
                 }}
               >
-                {formatMobileV2Eta(trip.etaMin)}
+                {formatMobileV2Eta(trip.etaMin, props.locale)}
               </Text>
               <Text
                 style={{

@@ -739,6 +739,7 @@ export const EN_STRINGS = {
     },
     etaNow: "Now",
     etaDuration: "{hours}h {minutes}m",
+    etaMinutes: "{minutes}m",
     etaLate: "{minutes}m late",
     openTrip: "Open trip {id}",
     eta: "ETA",
