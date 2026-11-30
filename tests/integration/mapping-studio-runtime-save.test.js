@@ -6,6 +6,7 @@ const {
   createOrganization,
   createSender,
   createUser,
+  createWebhookSource,
   fetchDecisionLog,
   setAuthContext,
   setServiceContext,
@@ -177,11 +178,10 @@ describeIfDb("mapping studio runtime save", () => {
   async function saveBoundWebhookMapping() {
     const orgId = randomUUID();
     const userId = randomUUID();
-    const sourceId = randomUUID();
     const initialMappingId = randomUUID();
     const workflowTemplateId = randomUUID();
     const slug = `mapping-webhook-org-${orgId.slice(0, 8)}`;
-    const token = `map_${sourceId}`;
+    const token = `map_${randomUUID()}`;
 
     await client.query(
       `INSERT INTO organizations (id, name, slug)
@@ -205,16 +205,16 @@ describeIfDb("mapping studio runtime save", () => {
          id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version, notes
        )
        VALUES ($1::uuid, $2::uuid, 'webhook_inbound', $3, '{}'::jsonb, 1, 'initial source mapping')`,
-      [initialMappingId, orgId, `webhook-initial-${sourceId}`],
+      [initialMappingId, orgId, `webhook-initial-${initialMappingId}`],
     );
-    await client.query(
-      `INSERT INTO public.webhook_sources (
-         id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id,
-         sender_id, client_id, enabled
-       )
-       VALUES ($1::uuid, $2::uuid, $3, 'Mapping source', 'generic', $4, $5::uuid, $6::uuid, $7::uuid, TRUE)`,
-      [sourceId, orgId, `mapping-source-${sourceId}`, token, initialMappingId, senderId, clientId],
-    );
+    const { id: sourceId } = await createWebhookSource(client, {
+      organizationId: orgId,
+      sourceIdentifier: `mapping-source-${initialMappingId}`,
+      name: "Mapping source",
+      authToken: token,
+      mappingConfigId: initialMappingId,
+      senderId,
+    });
     await withFixtureAdminContext(client, async (adminClient) => {
       await adminClient.query(
         `INSERT INTO public.workflow_templates (
@@ -413,21 +413,22 @@ describeIfDb("mapping studio runtime save", () => {
     const { id: clientId } = await createClient(client, orgId, "Unbound Mapping Webhook Client");
     const senderId = await createSender(client, clientId, "Unbound Mapping Webhook Sender");
     const userId = await createUser(client, orgId, `unbound-mapping-${orgId}@example.com`);
-    const sourceId = randomUUID();
     const mappingId = randomUUID();
     const token = `mapping-unbound-${randomUUID()}`;
     await client.query(
-      `INSERT INTO public.mapping_configs (id, mapping_type, mapping_key, mapping_config, mapping_version)
-       VALUES ($1::uuid, 'webhook_inbound', $2, '{}'::jsonb, 1)`,
-      [mappingId, `webhook-unbound-${sourceId}`],
+      `INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
+       VALUES ($1::uuid, $2::uuid, 'webhook_inbound', $3, '{}'::jsonb, 1)`,
+      [mappingId, orgId, `webhook-unbound-${mappingId}`],
     );
-    await client.query(
-      `INSERT INTO public.webhook_sources (
-         id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id,
-         sender_id, client_id, enabled
-       ) VALUES ($1::uuid, $2::uuid, $3, 'Unbound mapping source', 'provider', $4, $5::uuid, $6::uuid, $7::uuid, TRUE)`,
-      [sourceId, orgId, `mapping-source-${sourceId}`, token, mappingId, senderId, clientId],
-    );
+    const { id: sourceId } = await createWebhookSource(client, {
+      organizationId: orgId,
+      sourceIdentifier: `mapping-source-${mappingId}`,
+      name: "Unbound mapping source",
+      providerType: "provider",
+      authToken: token,
+      mappingConfigId: mappingId,
+      senderId,
+    });
     const { rows: [policy] } = await client.query(
       `SELECT scope_type, settings_id FROM public.resolve_webhook_ingest_policy($1::uuid)`,
       [sourceId],

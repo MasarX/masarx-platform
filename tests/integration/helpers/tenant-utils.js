@@ -668,6 +668,7 @@ async function createWebhookSource(client, params) {
     name,
     providerType = 'generic',
     authToken,
+    senderId = null,
     rateLimitPerHour = 1000,
     enabled = true
   } = params;
@@ -682,6 +683,7 @@ async function createWebhookSource(client, params) {
         provider_type,
         auth_token,
         mapping_config_id,
+        sender_id,
         rate_limit_per_hour,
         enabled
       )
@@ -692,8 +694,9 @@ async function createWebhookSource(client, params) {
         $4,
         $5,
         $6::uuid,
-        $7,
-        $8
+        $7::uuid,
+        $8,
+        $9
       )
       RETURNING id, auth_token, source_identifier`,
     [
@@ -703,6 +706,7 @@ async function createWebhookSource(client, params) {
       providerType,
       token,
       mappingConfigId,
+      senderId,
       rateLimitPerHour,
       enabled
     ]
