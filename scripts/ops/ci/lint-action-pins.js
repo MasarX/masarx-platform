@@ -5,6 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const yaml = require('js-yaml');
 const PINNED_DOCKER_IMAGE = /^(?:docker:\/\/)?[^\s@]+@sha256:[0-9a-f]{64}$/i;
+const GITHUB_ACTION_OWNER = /^(?:actions|github)\//i;
 
 function checkWorkflowFile(filePath, onLocalAction = () => {}) {
   const workflow = yaml.load(fs.readFileSync(filePath, 'utf8'));
@@ -17,11 +18,9 @@ function checkWorkflowFile(filePath, onLocalAction = () => {}) {
       else onLocalAction(uses, `${filePath}: ${location}`, reusableWorkflow, checkouts);
       return;
     }
-    if (typeof uses === 'string' && uses.startsWith('docker://')) {
-      if (!PINNED_DOCKER_IMAGE.test(uses)) {
-        violations.push(`${filePath}: ${location} requires an immutable Docker sha256 digest`);
-      }
-    } else if (typeof uses !== 'string' || !/^[^\s@]+@[0-9a-f]{40}$/i.test(uses)) {
+    if (typeof uses !== 'string' || !GITHUB_ACTION_OWNER.test(uses)) {
+      violations.push(`${filePath}: ${location} requires a GitHub-owned or repository-local action`);
+    } else if (!/^[^\s@]+@[0-9a-f]{40}$/i.test(uses)) {
       violations.push(`${filePath}: ${location} requires a full action commit SHA`);
     }
   }

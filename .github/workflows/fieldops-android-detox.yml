@@ -105,14 +105,18 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           test -r /dev/kvm && test -w /dev/kvm
+      - &boot_emulator
+        name: Boot the Android emulator
+        run: bash tests/e2e/fieldops-e2e-detox/boot-emulator.sh
       - name: Run the native Detox suite
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-linux-hw-accel: false
-          script: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh smoke
+        run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh smoke
+      - &stop_emulator
+        name: Stop the Android emulator
+        if: always()
+        run: |
+          if adb devices | grep -q '^emulator-'; then
+            adb -e emu kill
+          fi
 
   fixture-detox:
     name: FieldOps Android persisted writes
@@ -150,14 +154,10 @@ jobs:
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
       - name: Build and verify the test-only APK pair
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
+      - *boot_emulator
       - name: Run the signed-in Detox cases
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-linux-hw-accel: false
-          script: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
+        run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
+      - *stop_emulator
       - name: Stop the shared disposable backend
         if: always() && steps.backend.outcome != 'skipped'
         run: node scripts/ci-hosted/disposable-backend.cjs stop
