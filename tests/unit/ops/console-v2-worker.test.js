@@ -223,6 +223,7 @@ test.each([
   ['HTTP 403', { status: 403 }, undefined],
   ['check failed', { status: '403' }, undefined],
   ['HTTP 401', {}, () => 401],
+  ['DEV_DISPATCHER_UNVERIFIED', { message: 'DEV_DISPATCHER_UNVERIFIED', status: 403 }, undefined],
 ])('reports the readout stage and %s without forwarding error details', async (reason, details, readStatus) => {
   const privateError = Object.assign(new Error('private origin and request data'), details);
   const check = jest.fn().mockRejectedValue(privateError);

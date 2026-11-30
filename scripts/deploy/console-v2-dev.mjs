@@ -61,7 +61,9 @@ export async function checkDispatcherStage(stage, check, readStatus) {
   } catch (error) {
     // Browser and provider error messages can include credentials or request data.
     const status = readStatus?.() ?? error?.status;
-    const reason = Number.isInteger(status) && status >= 400 && status <= 599
+    // The fixed identity code is safe to report and keeps DELIVERY.md's documented code in the log.
+    const reason = error?.message === dispatcherError ? dispatcherError
+      : Number.isInteger(status) && status >= 400 && status <= 599
       ? `HTTP ${status}`
       : error?.name === 'TimeoutError' ? 'timeout' : 'check failed';
     const label = typeof stage === 'function' ? stage() : stage;
