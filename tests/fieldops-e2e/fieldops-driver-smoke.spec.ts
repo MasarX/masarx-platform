@@ -444,7 +444,10 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
     await tasksTab(page).click();
     await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
-    await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
+    const tracking = page.getByText(driver.trackingNumber, { exact: true });
+    await expect(tracking.first()).toBeVisible();
+    const task = page.getByRole('button').filter({ has: tracking });
+    await expect(task.getByText('2 boxes', { exact: true })).toBeVisible();
     mkdirSync(artifactDir(), { recursive: true });
     await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
   });
