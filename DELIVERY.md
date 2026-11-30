@@ -42,6 +42,7 @@ Follows engineering standard v1.29.10.
 | [FieldOps Android Detox](.github/workflows/fieldops-android-detox.yml) | Runs the native installation case against the verified Android CI artifact. The pull request job also builds test-only APKs for a KVM-backed emulator and checks persisted writes and attestation refusal against the [disposable fixture](docs/guides/TESTING_GUIDE.md#fieldops-native-android). |
 
 - Use the [job timing samples](.github/ci-timings.json) for measured CI and DEV deploy jobs. Set job and step limits in the workflow files from measured timings, plus a margin.
+- Run merge-blocking journey workflows only through [`public-ci.yml`](.github/workflows/public-ci.yml) and `ci-gate`. A standalone path-filtered workflow never reports a check outside its paths, so requiring that check would leave unrelated pull requests waiting.
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
 - Root Markdown changes select Unit Jest, which runs the public-source boundary test.
 - Manual branch CI uses the merge base of the dispatched commit and the protected default branch for Lint. Pull requests and merge groups use the base supplied by their event.
