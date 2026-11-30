@@ -9,6 +9,7 @@ Follows engineering standard v1.29.10.
 - The `main` queue permits four concurrent builds. Parallel builds let GitHub check later queue entries while earlier entries run. With `ALLGREEN` grouping, removing an earlier entry can change later combined trees and require fresh checks even after CI has passed. [#673](https://github.com/MasarX/masarx-platform/issues/673) records the observed build overlap and rebuild cost. Use the queue without admission caps, drains or bypasses. Keep one migration item and one non-migration item in progress at a time. Serializing migration items keeps timestamp assignment in landing order and reduces re-stamps as `main` advances.
 - The manual merge hold is retired. The DEV apply guard (G1–G3) protects DEV database applies.
 - The thread that made the change pushes its topic branch and opens its own PR ready under the project's agent identity. Each PR names its issue (`Closes #n` or `Refs #n`).
+- Bulk-close issues by their content, never by title prefix. Have an independent reviewer spot-check a sample.
 - Use the approved tree-publisher App helper for authenticated GitHub work. If the helper fails, stop and report it to Delivery. Keep installation tokens and signing material out of output and shared artifacts. The owner login is reserved for approved settings changes and release tags.
 - Never force-push, rewrite public history or push directly to `main`. Change repository or organization settings only through an approved packet naming the exact setting and target value. Record the before and after values.
 - For a non-critical change, the thread that made it enables auto-merge as soon as it opens the PR. Use `enablePullRequestAutoMerge` with `SQUASH` and set `expectedHeadOid` to the PR head. GitHub merges it on green required CI.
@@ -25,7 +26,7 @@ Follows engineering standard v1.29.10.
 | Workflow | Work |
 | --- | --- |
 | [CI](.github/workflows/public-ci.yml) | PR static checks and affected database, lint, Jest, UI, build and browser jobs. The Append-only migrations job also runs the public privacy check, which scans new commits and additions on PR updates and merge groups. It reports rule IDs and locations only. The UI job shares its locked dependency setup with Typecheck when selected. It includes [signed-in captures](DESIGN.md#review-and-sweeps) on pull request runs selected for UI inputs and omits that step on `merge_group`. The browser job runs the Landing E2E suite and the Console V2 seed-mode axe suite and uploads its Playwright JSON report as the axe evidence. The Console and Portal build jobs run their [speed specs](DESIGN.md#speed) on production builds. The base version of [changes.cjs](scripts/ci-hosted/changes.cjs) owns the shared inputs and fallback. [selfcheck.cjs](scripts/ci-hosted/selfcheck.cjs) checks its routing. Prove affected-job selection when changing it by hiding a representative change from the selector once and confirming CI reports the missed coverage. The merge group runs the full hosted suite on the combined tree. Dependency review is PR-only. Manual dispatch can regenerate visual baselines. `ci-gate` aggregates the job results and checks the build and shard reports when CI selects database coverage. |
-| [CodeQL](.github/workflows/codeql.yml) | Scans JavaScript/TypeScript and Actions on PRs into `main` and on pushes to `main`. The Monday schedule also prunes Actions caches. |
+| [CodeQL](.github/workflows/codeql.yml) | Scans JavaScript/TypeScript and Actions on PRs into `main` and on pushes to `main`. The Monday schedule prunes Actions caches when usage reaches 6 GB. On `main`, it protects the newest CodeQL TRAP cache per cache format version, CodeQL version and language. Unfamiliar `main` caches require an exact-key replacement. |
 | [Warm CI caches](.github/workflows/warm-ci-npm-cache.yml) | Saves the locked npm workspace, npm downloads and pinned label renderer runtime archive on `main` on relevant pushes, daily, or on manual dispatch. CI uses an exact workspace cache hit with pinned npm. On a miss, it restores npm downloads if available and runs the locked install. A branch dispatch can warm the runtime archive for that branch. |
 | [Console V2 Auth qualification](.github/workflows/console-v2-auth-qualification.yml) | One manual job binds the #629 source and starts local production-mode builds for the [Auth qualification](https://github.com/MasarX/masarx-platform/issues/684). |
 | [Verify prebuilt](.github/workflows/verify-prebuilt.yml) | Checks the Console and Portal prebuilt packaging contract on matching PR paths. |
@@ -80,7 +81,7 @@ QA supplies `scripts/ci-hosted/console-v2-auth-qa-fixture.cjs` and `scripts/ci-h
 - Run workstation-restricted checks in hosted CI as specified in [AGENTS.md](AGENTS.md#commands). Use services started inside the CI job and mocks for routine tests. See [Deviations](#deviations) for the retired cloud qualification paths and the jobs that provide current coverage.
 - Hosted Jest ([jest.cjs](scripts/ci-hosted/jest.cjs)) reads the target-base known-failure baseline at `config/ci/known-failures.txt`. A missing baseline is empty. The file is absent on `main`. A candidate can retain or remove target-base entries.
 - The [UI flake quarantine manifest](config/ci/ui-flake-quarantine.json) is retained for the retired cloud E2E wrapper's summary. Hosted CI runs without that manifest.
-- [database-result.cjs](scripts/ci-hosted/database-result.cjs) requires all six pgTAP shards and an exact count and name match against the SQL test inventory. [database-selfcheck.cjs](scripts/ci-hosted/database-selfcheck.cjs) probes missing and incorrect coverage. Hosted sharding uses [median per-file timings](scripts/ci-hosted/pgtap-timings.json) and the measured workload ratio to give the single-worker shard a smaller share of SQL work.
+- The hosted `Database pgTAP` matrix runs on PRs selected for database coverage and on every `merge_group`. [database-result.cjs](scripts/ci-hosted/database-result.cjs) requires all six shards and an exact count and name match against the SQL test inventory. [database-selfcheck.cjs](scripts/ci-hosted/database-selfcheck.cjs) probes missing and incorrect coverage. Hosted sharding uses [median per-file timings](scripts/ci-hosted/pgtap-timings.json) and the measured workload ratio to give the single-worker shard a smaller share of SQL work.
 - The digest-pinned Docker guard enables and verifies `docker-init` for the from-zero database build and pgTAP shards on GitHub-hosted runners.
 - A failed hosted integration shard includes `pgtap-diagnostic.json` in its `pgtap-summary` artifact. It records Edge and gateway container state, network attachment, recent lifecycle events captured from stack startup, and classified Edge cache and gateway errors.
 - The hosted integration shards and renderer upgrade rehearsal share the [CI Edge Runtime image pin](config/ci/hosted-integration-images.json). Use v1.77.1 or newer for the [SQLite cache initialization fix](https://github.com/supabase/edge-runtime/pull/747). The digest guard resolves the Supabase CLI's service tag (`cli_tag`) to the verified image ID.
@@ -101,7 +102,7 @@ Servers delivers each run's private `result.json` and `nightly.log` under its UT
 - `stg` is the GitHub environment for production-like qualification with approved test data. The first deployment is pending the owner's go and the staging configuration checks below.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
 - DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
-- Keep each environment's data separate. Use generated fixtures for tests.
+- Follow the [environment data isolation rules](AGENTS.md#data-safety).
 
 Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.
 
@@ -138,6 +139,22 @@ Run [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) from `main`
 The successful attempt's `fieldops-android-ci-<attempt>` artifact contains the embedded-bundle APK, its same-signed Detox instrumentation APK and a JSON receipt with the source commit, tree, signing certificate and APK hashes. Use the Detox version in the receipt. The [workflow](.github/workflows/fieldops-android-ci.yml) sets retention. This build verifies packaging and signatures. [#679](https://github.com/MasarX/masarx-platform/issues/679) covers installation and the emulator journey, and [#989](https://github.com/MasarX/masarx-platform/issues/989) requires an attestation run on a supported physical device.
 
 The signing environment allows only the `main` branch, so a workflow dispatched from any other branch cannot read its secrets. Only an authorized repository operator may change it, using a MasarX Master-approved settings packet.
+
+### FieldOps Play internal testing
+
+Only Delivery-authorized repository maintainers with Actions write access may dispatch [FieldOps Play internal testing](.github/workflows/fieldops-play-internal.yml) from `main` after CI passes for that commit. Dispatches on other refs fail before accessing the publishing environment. The workflow builds the `com.masarx.fieldops.ci` release AAB using browser-public DEV configuration, signs it with the registered upload key and commits a draft on the private internal-testing track (Publishing API track `qa`). The run summary records the commit and signed bundle SHA-256. An authorized Play operator can review the draft and roll it out to opted-in internal testers. [GitHub dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) · [Play tracks and drafts](https://developers.google.com/android-publisher/tracks)
+
+The setup stays inactive until the owner completes account verification and Delivery provisions the app entry, Play App Signing, the registered upload key, the publishing service account and the GitHub environment inputs. Enable the Play Developer API and grant that account access only to the CI app with the permission to release to testing tracks. Play requires an initial upload through the Console before API edits are available. Reserve version code 1 for that upload. The workflow uses its run number plus 1 for later drafts. It retries transient request failures before commit. The edit commit gets one attempt. After an ambiguous commit error, check the Play draft before dispatching again. [API setup](https://developers.google.com/android-publisher/getting_started) · [Initial upload](https://developers.google.com/android-publisher/edits) · [Android version codes](https://developer.android.com/studio/publish/versioning)
+
+Configure the `play-internal` GitHub environment to allow deployments only from `main`. Store the following inputs at environment scope. The first step fails when any input is missing.
+
+| Kind | Name | Purpose |
+| --- | --- | --- |
+| Secret | `FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64` | Base64-encoded PKCS12 keystore with alias `fieldops-play-upload`. |
+| Secret | `FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD` | Password for the upload keystore and its key. |
+| Secret | `FIELDOPS_PLAY_SERVICE_ACCOUNT_JSON` | Play publishing service-account credentials. |
+| Variable | `FIELDOPS_PLAY_DEV_SUPABASE_URL` | Browser-public DEV project URL. |
+| Variable | `FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY` | Browser-public DEV anon or publishable key. |
 
 ## Deploys
 
@@ -185,9 +202,16 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 ## Security
 
 - The Delivery Lead acts on Dependabot, code scanning and secret scanning alerts from both default and generic patterns. Record new high or critical findings the same day. Report vulnerabilities through the repository's private reporting channel. [dependabot.yml](.github/dependabot.yml) configures weekly grouped npm and Actions updates.
-- Follow the [privacy screening rules](AGENTS.md#privacy) before pushing or posting public text.
 - On pull requests and merge groups, the privacy check accepts a GitHub squash footer when GitHub web flow is the committer and the final message line exactly repeats the commit author's name and GitHub no-reply address. Stacked pull requests can include those squash commits from `main`.
 - Treat a privacy hit on pushed material as an exposure. Revoke and rotate exposed credentials immediately through the authorized owner. Escalate exposed personal data, customer data, hosts or internal names to the owner as a private blocker and propose a remedy. Leave any history rewrite or cache purge to the authorized incident response.
+
+### Public contribution screening
+
+- Keep personal names, customer identifiers and images, real data, our hosts, IPs, internal machine and agent names, the names of the tools we use, private paths and instructions, project references, email addresses, account IDs and other account details, and credentials out of public material. A tool's default prefix may start a working branch name and appear in merge commits that exist only on that branch. Squash merge and branch deletion keep it off `main`.
+- Values the product deliberately sends to every browser are public. This includes each environment's Supabase project URL and reference, its anon key, and its public site and form addresses. Hosts, project references and account IDs that browsers do not receive, including hosting and Cloudflare account IDs, stay private.
+- Verify that the commits you create use GitHub no-reply addresses for both author and committer. Commit authors, committers and trailers name only bots or the project's public identity, each with a no-reply address, never a real person's name or personal email. Omit tool-name footers from public PRs, issues and commits. If you use a co-author trailer, name a bot or the project's public identity with a no-reply address. See the [hosted squash attribution rule](#security). Keep private names and private tooling details out of commit messages. Keep generated dependencies out of Git and verify licensing before adding third-party material. Check restored content line by line before it returns to the public tree.
+- Before pushing, screen the exact candidate, including each new commit's message and identities, paths, added content, binary names and hashes, and the branch name. Screen PR titles and bodies and issue or comment text before publishing or editing. Stop on a hit or push refusal and report the rule and affected path privately. Keep secret scanning and push protection enabled. Follow the [exposure response](#security).
+- CI runs the privacy check on pull requests and merge groups. The pre-push privacy hook still needs wiring.
 
 ## Deviations
 

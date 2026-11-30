@@ -20,6 +20,10 @@ When adding a fixture, generate identifiers at setup and reuse them across reque
 
 ## Hosted suite coverage
 
+The [delivery checks](../../DELIVERY.md#checks) describe affected PR runs and the full `merge_group` suite. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
+
+Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
+
 The required CI lint job inventories tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted
 runners, the post-DEV browser report and the
@@ -58,8 +62,7 @@ shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
-Schema validation runs against the cloud database using `psql` (the runner streams and stops
-on first failure).
+The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap

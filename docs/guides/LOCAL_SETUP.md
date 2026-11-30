@@ -1,6 +1,6 @@
 # Local development
 
-Use the Node.js version specified in the root `.nvmrc` and install the locked npm dependencies from the root. Use a disposable database and generated test data for work that writes application state. Keep environment files and credentials out of version control.
+Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [privacy rules](../../AGENTS.md#privacy).
 
 Run the application you are changing from the repository root.
 
@@ -32,6 +32,25 @@ RETURNING name, enabled;
 ```
 
 Verify one row returns with `enabled = false`, then verify a privileged synthetic session and the application rollback. To recover an individual lost authenticator, have support verify the account owner's identity and route the reset through a separately authorized Auth administrator. Reset only the confirmed lost factor, revoke the affected sessions, and confirm fresh enrollment and verification. Keep the setup key and recovery evidence out of logs.
+
+## Application entry points
+
+| Area | Entry point |
+| --- | --- |
+| Console V2 operations console | [`apps/console-v2/src/App.tsx`](../../apps/console-v2/src/App.tsx) wires the router and app providers. |
+| Next.js console | [`apps/console/app/layout.tsx`](../../apps/console/app/layout.tsx) defines the root layout. |
+| Tenant portal | [`apps/portal/app/layout.tsx`](../../apps/portal/app/layout.tsx) defines the root layout. |
+| FieldOps mobile app | [`apps/fieldops/App.tsx`](../../apps/fieldops/App.tsx) defines the root. |
+| Shared web code | [`apps/shared/app-layout.tsx`](../../apps/shared/app-layout.tsx) defines the shared layout. |
+
+## Command reference
+
+Follow the [workstation verification rules](../../AGENTS.md#commands) when using these commands. See the [testing guide](TESTING_GUIDE.md#hosted-suite-coverage) for verification commands.
+
+- Lint: `npm run lint:frontend`, `npm run lint:structure`, `npm run lint:commands`, `npm run lint:docs:ssot`, `npm run lint:db` and `npm run lint:db:managed-grants`.
+- Format Console V2: `npm --prefix apps/console-v2 run format`.
+- Typecheck: `npm run typecheck:frontend`, `npm --prefix apps/console-v2 run typecheck`, or `npm run typecheck:fieldops`.
+- Build: `npm run build` from the Console, Console V2 or Portal app directory, or `npm run build:landing` from the root.
 
 ## Local deploy workflow tests
 

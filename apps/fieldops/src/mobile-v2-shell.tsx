@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -133,6 +134,7 @@ export interface FxAppBarProps {
 export function FxAppBar(props: FxAppBarProps): React.ReactElement {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;
   const lead = resolveAppBarLeadIcon({
     hasOnBack: typeof props.onBack === "function",
     hasOnMenu: typeof props.onMenu === "function",
@@ -165,7 +167,7 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
         <Pressable
           onPress={props.onBack}
           accessibilityRole="button"
-          accessibilityLabel="Back"
+          accessibilityLabel={shellStrings.back}
           hitSlop={8}
         >
           <FxIcon name="arrow-left" size={22} color={fg} />
@@ -174,7 +176,7 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
         <Pressable
           onPress={props.onMenu}
           accessibilityRole="button"
-          accessibilityLabel="Open menu"
+          accessibilityLabel={shellStrings.openMenu}
           hitSlop={8}
         >
           <FxIcon name="menu" size={22} color={fg} />

@@ -52,14 +52,7 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - name: Install locked dependencies and Android toolchain
-        run: |
-          sdkmanager="${ANDROID_HOME:?The runner did not set ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdkmanager" ]]; then
-            echo "::error::Android SDK manager is missing or not executable at $sdkmanager"
-            exit 1
-          fi
-          npm ci --ignore-scripts --no-audit --no-fund
-          "$sdkmanager" "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+        run: bash scripts/ops/mobile/fieldops-android-ci.sh install
       - name: Read the disposable Supabase fixture key
         id: fixture
         run: |
@@ -112,7 +105,6 @@ jobs:
           EXPO_NO_DOTENV: '1'
           EXPO_NO_TELEMETRY: '1'
           SENTRY_DISABLE_AUTO_UPLOAD: 'true'
-          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.fixture.outputs.anon_key }}
           FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
           DETOX_VERSION: '20.51.4'
@@ -122,8 +114,9 @@ jobs:
           export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="http://127.0.0.1:$port"
           export EXPO_PUBLIC_SUPABASE_URL="$FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL"
           export EXPO_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
-          expo=../../node_modules/expo
-          node "$expo/bin/cli" prebuild --platform android --no-install --template "$expo/template.tgz"
+          export NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS
+          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS=$(jq -er .package_name ../../config/ci/fieldops-android.json)
+          bash ../../scripts/ops/mobile/fieldops-android-ci.sh prebuild
 
           export DETOX_PROJECT="$GITHUB_WORKSPACE/tests/e2e/fieldops-e2e-detox"
           export DETOX_MAVEN_DIR="$RUNNER_TEMP/package/Detox-android"
