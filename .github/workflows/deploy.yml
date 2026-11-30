@@ -778,11 +778,7 @@ jobs:
                 if (list.find(entry => entry.name === "EDGE_ENVIRONMENT")?.value !== marker) process.exit(1);
               }
             ' 2>/dev/null; then
-            if [[ "$DEPLOY_ENV" == stg ]]; then
-              echo '::error::Staging Edge environment marker or marketing token verification failed.'
-            else
-              echo '::error::Marketing token verification failed.'
-            fi
+            echo '::error::Marketing token verification failed. In staging, this error also covers a failed Edge environment marker check.'
             exit 1
           fi
           if ! "$cli" secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null |

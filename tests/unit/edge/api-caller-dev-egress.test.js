@@ -247,7 +247,7 @@ test.each(['stg', 'dev', undefined])('staging only accepts its own Edge environm
   const deployPath = resolve(__dirname, '../../../.github/workflows/deploy.yml');
   const workflow = yaml.parse(readFileSync(deployPath, 'utf8'));
   const { run } = workflow.jobs.database.steps.find(step => step.id === 'deploy');
-  const mint = run.match(/node <<'NODE'\\n([\\s\\S]+?)\\nNODE/);
+  const mint = run.match(/node <<'NODE'\n([\s\S]+?)\nNODE/);
   const writeFileSync = jest.fn();
   const deps = name => name === 'node:fs'
     ? { writeFileSync }
@@ -261,7 +261,7 @@ test.each(['stg', 'dev', undefined])('staging only accepts its own Edge environm
   const local = writeFileSync.mock.calls[0][1];
   expect(local).toMatch(/^EDGE_ENVIRONMENT=stg$/m);
 
-  const readBack = run.match(/secrets list[^\\n]+\\|\\n\\s+node -e '([\\s\\S]+?)' 2>\\/dev\\/null/);
+  const readBack = run.match(/secrets list[^\n]+\|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/);
   const recorded = [['MARKETING_DB_JWT', local.match(/^MARKETING_DB_JWT=(.+)$/m)[1]]];
   if (marker !== undefined) recorded.push(['EDGE_ENVIRONMENT', marker]);
   const listed = recorded.map(([name, value]) => ({ name, value: createHash('sha256').update(value).digest('hex') }));
