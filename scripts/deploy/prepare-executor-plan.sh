@@ -3,6 +3,9 @@ set -euo pipefail
 
 refuse() {
   echo '::error::Database pre-apply could not verify the linked target or prepare the pending migration.' >&2
+  if [[ ${screen_pending:-false} == true ]]; then
+    printf '\nDatabase apply held: could not verify the linked target, screen the pending revisions or run pre-apply.\n' >> "$GITHUB_STEP_SUMMARY"
+  fi
   exit 1
 }
 
@@ -11,10 +14,20 @@ shopt -s nullglob
 planner_fix=(supabase/migrations/*_executor_partition_write_plan_v1.sql)
 mode="${1:-executor}"
 case "$mode:${DEPLOY_ENV:-}" in
-  executor:dev|renderer:dev|renderer:stg|renderer:prod) ;;
+  executor:dev|renderer:dev|renderer:stg) screen_pending=true ;;
+  renderer:prod) screen_pending=false ;;
   *) refuse ;;
 esac
 [[ ${#planner_fix[@]} == 1 && -n "${SUPABASE_DB_PASSWORD:-}" ]] || refuse
+managed_schemas=''
+if [[ $screen_pending == true ]]; then
+  psql_version="$(LC_ALL=C psql --version 2>/dev/null)" || psql_version=''
+  if ! [[ $psql_version =~ ^psql\ \(PostgreSQL\)\ ([1-9][0-9]*)\. ]] || (( BASH_REMATCH[1] < 16 )); then
+    echo '::error::The pending migration screen requires a PostgreSQL psql client version 16 or later.' >&2
+    refuse
+  fi
+  managed_schemas="$(node -p "require('./config/ci/supabase-managed-grants.json').managed_schemas.join(',')")" || refuse
+fi
 
 # Reuse the pinned CLI's session-pooler link without passing connection secrets in argv.
 pooler="$(node 2>/dev/null <<'NODE'
@@ -37,11 +50,13 @@ state="$(
     PGPASSWORD="$SUPABASE_DB_PASSWORD" PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" \
     PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 PGOPTIONS='-c search_path=pg_catalog -c statement_timeout=15000' \
     timeout 30s psql -X -w -A -q -t -v ON_ERROR_STOP=1 -v "planner_fix=${planner_fix[0]}" \
-      -v "renderer_only=$([[ $mode == renderer ]] && echo true || echo false)" 2>/dev/null <<'SQL'
+      -v "renderer_only=$([[ $mode == renderer ]] && echo true || echo false)" \
+      -v "screen_pending=$screen_pending" -v "managed_schemas=$managed_schemas" 2>/dev/null <<'SQL'
 SELECT to_regclass('supabase_migrations.schema_migrations') IS NOT NULL AS has_history,
        to_regclass('public.outbound_calls') IS NOT NULL AS has_outbound \gset
 \if :has_history
 SELECT max(version) IS NULL AS fresh,
+       max(version) AS applied_revision,
        count(*) FILTER (WHERE version = '20261126163709') = 1 AS closure_applied,
        COALESCE(max(version) = '20261124213942', false) AS at_predecessor,
        count(*) FILTER (WHERE version = '20261124213942') = 1 AS renderer_gate_applied,
@@ -53,6 +68,38 @@ SELECT max(version) IS NULL AS fresh,
 FROM supabase_migrations.schema_migrations \gset
 \else
 \set fresh true
+\endif
+\if :screen_pending
+-- Screen before the planner correction or renderer hold can write to the database.
+\if :fresh
+-- An absent or empty history only permits bootstrap on an empty application schema.
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_namespace
+          WHERE nspname NOT LIKE 'pg\_%'
+            AND nspname NOT IN ('information_schema', 'public', 'supabase_migrations')
+            AND nspname <> ALL (string_to_array(:'managed_schemas', ','))
+       ) AND NOT EXISTS (
+         SELECT 1 FROM pg_depend
+          WHERE refclassid = 'pg_namespace'::regclass AND refobjid = to_regnamespace('public')
+       ) AS empty_target \gset
+\if :empty_target
+\else
+\echo missing_history_on_existing_schema
+\quit
+\endif
+\else
+\setenv APPLIED_MIGRATION_REVISION :applied_revision
+\! node scripts/deploy/check-pending-migrations.cjs
+\if :SHELL_ERROR
+\echo pending_migrations_held
+\quit
+\endif
+\endif
+\! printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
+\if :SHELL_ERROR
+\echo attempt_unrecorded
+\quit
+\endif
 \endif
 \if :fresh
 \if :renderer_only
@@ -100,6 +147,13 @@ case "$state" in
   renderer_gate_applied|renderer_jobs_held) printf 'renderer_upgrade_preapply=%s\n' "$state" ;;
   renderer_history_unprotected)
     echo '::error::The leased renderer migration started without the upgrade hold. Review the existing renderer receipts before resuming.' >&2
+    exit 1 ;;
+  pending_migrations_held)
+    echo '::error::Database apply held by the pending migration screen. See the run summary.' >&2
+    exit 1 ;;
+  missing_history_on_existing_schema)
+    printf '\nDatabase apply held: the linked target has a schema but no applied migration revision.\n' >> "$GITHUB_STEP_SUMMARY"
+    echo '::error::Database apply held: the linked target has a schema but no applied migration revision.' >&2
     exit 1 ;;
   *) refuse ;;
 esac
