@@ -208,7 +208,10 @@ The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
 and parcel scans in the exported FieldOps web app. Its run artifact contains
 commit-bound case records and desktop and phone screenshots in light and
-dark. The handheld case exercises the scanner's keyboard input.
+dark. Journey diagnostics record allowlisted RPC names, HTTP statuses and
+database error codes. Failed assertions record their matcher and sanitized
+values. Fixture references use opaque IDs. The handheld case exercises the
+scanner's keyboard input.
 
 #### Console V2 readiness
 
