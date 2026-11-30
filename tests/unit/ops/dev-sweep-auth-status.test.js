@@ -1,10 +1,16 @@
-const { randomBytes, X509Certificate } = require('node:crypto');
+const { randomBytes, randomUUID, X509Certificate } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { buildSupabaseProjectUrl } = require('../../../scripts/ops/workspace/preview-project');
 
 const projectRef = 'a'.repeat(20);
+
+function fixtureResult(body) {
+  const [, , organization, sender, shipment] = JSON.parse(body).parameters;
+  const toUuid = key => key.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  return { organization_id: toUuid(organization), sender_id: toUuid(sender), shipment_id: toUuid(shipment) };
+}
 
 function sweepEnv() {
   const certificate = new X509Certificate(readFileSync(join(__dirname, '../../../config/dev/sweep-recipient.crt')));
@@ -82,17 +88,16 @@ test.each([
 });
 
 test('sweep reports the status and SQLSTATE of a read query under its own label', async () => {
-  const { randomUUID } = require('node:crypto');
   const { provisionSweep } = await import('../../../scripts/deploy/dev-sweep-users.mjs');
   const claims = Buffer.from(JSON.stringify({ role: 'service_role', ref: projectRef })).toString('base64url');
   const serviceKey = `e30.${claims}.${randomBytes(16).toString('base64url')}`;
   const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
   let queries = 0;
-  const request = jest.spyOn(global, 'fetch').mockImplementation(async url => {
+  const request = jest.spyOn(global, 'fetch').mockImplementation(async (url, { body }) => {
     if (url.endsWith('/config/auth')) return json({ external_email_enabled: true });
     if (url.endsWith('/api-keys?reveal=true')) return json([{ name: 'service_role', api_key: serviceKey }]);
     // The fixture write succeeds; the first role's identity read is refused.
-    if (++queries === 1) return json([{ organization_id: randomUUID(), sender_id: randomUUID() }]);
+    if (++queries === 1) return json([fixtureResult(body)]);
     return new Response(JSON.stringify({ message: `ERROR:  42501: permission denied ${rowValue}` }), { status: 400 });
   });
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -106,5 +111,24 @@ test('sweep reports the status and SQLSTATE of a read query under its own label'
     request.mockRestore();
     log.mockRestore();
     error.mockRestore();
+  }
+});
+
+test.each(['organization_id', 'shipment_id'])('sweep stops before creating users when the fixture returns the wrong %s', async field => {
+  const { provisionSweep } = await import('../../../scripts/deploy/dev-sweep-users.mjs');
+  const claims = Buffer.from(JSON.stringify({ role: 'service_role', ref: projectRef })).toString('base64url');
+  const serviceKey = `e30.${claims}.${randomBytes(16).toString('base64url')}`;
+  const request = jest.spyOn(global, 'fetch').mockImplementation(async (url, { body }) => {
+    if (url.endsWith('/config/auth')) return Response.json({ external_email_enabled: true });
+    if (url.endsWith('/api-keys?reveal=true')) return Response.json([{ name: 'service_role', api_key: serviceKey }]);
+    return Response.json([{ ...fixtureResult(body), [field]: randomUUID() }]);
+  });
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await expect(provisionSweep(sweepEnv())).rejects.toBeDefined();
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    request.mockRestore();
+    log.mockRestore();
   }
 });
