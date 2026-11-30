@@ -14,7 +14,9 @@ const CRITERIA = [
   "status-messages", // 4.1.3
   "reduced-motion", // 2.2.2 and DESIGN.md section 9
 ];
-// Slice 9 screens; slice 8 adds the Console V2 core screens here.
+// Console V2 runtime checks (apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts).
+const CONSOLE_CRITERIA = ["keyboard-focus-order", "focus-not-obscured", "reflow-320", "text-spacing"];
+const CONSOLE_SCREENS = ["dashboard", "shipments", "dispatch", "exceptions", "pickups", "tracking-map", "cod"];
 const REQUIRED = {
   landing: CRITERIA,
   "public-tracking": CRITERIA,
@@ -23,6 +25,7 @@ const REQUIRED = {
   "fieldops-stop": CRITERIA,
   "fieldops-pod": CRITERIA,
   "print-progress-widget": ["reduced-motion"],
+  ...Object.fromEntries(CONSOLE_SCREENS.map((screen) => [`console-${screen}`, CONSOLE_CRITERIA])),
 };
 const ISSUE_URL = /^https:\/\/github\.com\/MasarX\/masarx-platform\/issues\/\d+$/;
 

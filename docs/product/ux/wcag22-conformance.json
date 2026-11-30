@@ -1,5 +1,5 @@
 {
-  "about": "WCAG 2.2 AA conformance records for the criteria axe cannot check (#301). One record per core screen and criterion: status pass, fail or na, evidence, and an issue link for each fail. tests/unit/wcag22-conformance-records.test.js lists the required screens and criteria. Records whose evidence starts with 'ci:' are asserted by that spec in CI; the others are manual reviews.",
+  "about": "WCAG 2.2 AA conformance records for the criteria axe cannot check (#301). One record per core screen and criterion: status pass, fail or na, evidence, and an issue link for each fail. tests/unit/wcag22-conformance-records.test.js lists the required screens and criteria. Records whose evidence starts with 'ci:' are asserted by that spec in CI; the others are manual reviews. A fail record checked by apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts lists the exact observed failures in 'failures'.",
   "screens": {
     "landing": {
       "name": "Landing (docs/marketing/landing-v2/index.html), EN and AR",
@@ -89,6 +89,69 @@
         "redundant-entry": { "status": "pass", "evidence": "manual code review at aa89ab81a: recipient name and phone come from the stop and are shown, not asked again, across the photo, signature, OTP, cash and ID steps" },
         "status-messages": { "status": "fail", "issue": "https://github.com/MasarX/masarx-platform/issues/490", "evidence": "manual code review at aa89ab81a: capture errors (PodCaptureError) are plain Text with no live region, and the busy ActivityIndicator has no accessible label" },
         "reduced-motion": { "status": "pass", "evidence": "manual code review at aa89ab81a: only the platform ActivityIndicator while busy; no Animated, LayoutAnimation or looping animation" }
+      }
+    },
+    "console-dashboard": {
+      "name": "Console V2 Dashboard (/), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dashboard: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dashboard: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dashboard: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dashboard: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
+      }
+    },
+    "console-shipments": {
+      "name": "Console V2 Shipments (/operate/shipments), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-shipments: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-shipments: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-shipments: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-shipments: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
+      }
+    },
+    "console-dispatch": {
+      "name": "Console V2 Dispatch (/operate/dispatch), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dispatch: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dispatch: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dispatch: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-dispatch: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
+      }
+    },
+    "console-exceptions": {
+      "name": "Console V2 Exceptions (/operate/exceptions), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-exceptions: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-exceptions: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-exceptions: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-exceptions: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
+      }
+    },
+    "console-pickups": {
+      "name": "Console V2 Pickups (/operate/pickups), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-pickups: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-pickups: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-pickups: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-pickups: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
+      }
+    },
+    "console-tracking-map": {
+      "name": "Console V2 Tracking Map (/operate/tracking-map), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-tracking-map: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-tracking-map: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-tracking-map: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-tracking-map: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
+      }
+    },
+    "console-cod": {
+      "name": "Console V2 COD (/finance/cod), EN and AR, light and dark",
+      "records": {
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-cod: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7) (Tab walk from the skip link in light-en, dark-en and light-ar at 1440px: skip link first, DOM order, visible focus indicator, no positive tabindex, every visible control reached)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-cod: focus-not-obscured (2.4.11) (each Tab stop hit-tested against author content in light-en, dark-en and light-ar at 1440px and light-en at 390px)" },
+        "reflow-320": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-cod: reflow-320 (1.4.10) (no page-level horizontal scroll and no text cut by the viewport edge at 320px in light-en, dark-en and light-ar, outside regions that scroll on their own)" },
+        "text-spacing": { "status": "pass", "evidence": "ci: apps/console-v2/tests/a11y/core-screens.conformance.a11y.spec.ts › conformance console-cod: text-spacing (1.4.12) (1.4.12 overrides add no clipped text in light-en, dark-en and light-ar at 1440px and light-en at 390px)" }
       }
     }
   }
