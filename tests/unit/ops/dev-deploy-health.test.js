@@ -8,7 +8,8 @@ const {
 } = require('../../../scripts/deploy/dev-health.cjs');
 const { restoreDevAlias } = require('../../../scripts/ops/vercel/validate-build');
 
-const workflows = resolve(__dirname, '../../../.github/workflows');
+const root = resolve(__dirname, '../../..');
+const workflows = join(root, '.github/workflows');
 const deploy = parse(readFileSync(join(workflows, 'deploy.yml'), 'utf8'));
 const reporter = parse(readFileSync(join(workflows, 'dev-deploy-bug.yml'), 'utf8'));
 const origin = `https://${['console-dev', 'fixture', 'invalid'].join('.')}`;
@@ -16,6 +17,12 @@ const origin = `https://${['console-dev', 'fixture', 'invalid'].join('.')}`;
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test.each(['console', 'portal'])('sets the %s dev job limit from its timed deploy sample', (name) => {
+  const { deploy: { web_deploy_sample: sample } } = require('../../../.github/ci-timings.json');
+  const minutes = Math.ceil(sample.jobs[name].p95_minutes * 1.25);
+  expect(deploy.jobs[name]['timeout-minutes']).toContain(` || ${minutes} }}`);
 });
 
 test('checks only dev deployments from main, after every deploy job and the renderer check', () => {
@@ -32,7 +39,7 @@ test('checks only dev deployments from main, after every deploy job and the rend
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
 
-test('grants issue writes only to the reporter for a failed main push of the deploy workflow', () => {
+test('grants issue writes only to the reporter for a failed or cancelled main push of the deploy workflow', () => {
   expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
@@ -43,31 +50,34 @@ test('grants issue writes only to the reporter for a failed main push of the dep
     "github.event.workflow_run.path == '.github/workflows/deploy.yml'",
     "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
   ].join(' && '));
-  expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', issues: 'write' });
+  expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', checks: 'read', issues: 'write' });
   expect(deploy.permissions).toEqual({ contents: 'read' });
   expect(Object.fromEntries(Object.entries(deploy.jobs)
     .filter(([, job]) => job.permissions).map(([name, job]) => [name, job.permissions])))
     .toEqual({ database: { actions: 'read', checks: 'read', contents: 'read' } });
 });
 
-function runReporter({ conclusion, jobs, issues = [], annotations = [] }) {
+function runReporter({ conclusion, jobs, issues = [], annotations = [], jobsReadFails = false, annotationsReadFails = false }) {
   const mock = [
     'gh() {',
     '  case "${4:-}" in',
-    '    repos/*/actions/runs/*/attempts/*/jobs*) printf "%s\\n" "$JOBS" ;;',
-    '    repos/*/check-runs/*/annotations*) printf "%s\\n" "$ANNOTATIONS" ;;',
+    '    repos/*/actions/runs/*/attempts/*/jobs*) [[ "$JOBS_READ_FAILS" == false ]] && printf "%s\\n" "$JOBS" ;;',
+    '    repos/*/check-runs/*/annotations*) [[ "$ANNOTATIONS_READ_FAILS" == false ]] && printf "%s\\n" "$ANNOTATIONS" ;;',
     '    repos/*/issues?state=open*) printf "%s\\n" "$ISSUES" ;;',
     '    *) printf "%s\\n" "$@" ;;',
     '  esac',
     '}',
   ].join('\n');
-  return spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\n${reporter.jobs.report.steps[0].run}`], {
+  return spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
+    cwd: root,
     encoding: 'utf8',
     env: {
       ...process.env,
       JOBS: JSON.stringify([{ jobs }]),
+      JOBS_READ_FAILS: String(jobsReadFails),
       ISSUES: JSON.stringify([issues]),
       ANNOTATIONS: JSON.stringify([annotations]),
+      ANNOTATIONS_READ_FAILS: String(annotationsReadFails),
       RUN_ID: '17', RUN_ATTEMPT: '2', RUN_CONCLUSION: conclusion,
       GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'owner/repository',
     },
@@ -131,6 +141,24 @@ test.each([
     jobs: [cancelledPortal, { name: 'dev-health', conclusion: 'failure' }],
     details: '- `dev-health` / step unavailable',
   },
+  {
+    name: 'a cancelled run when the jobs API read fails',
+    conclusion: 'cancelled',
+    jobsReadFails: true,
+    details: 'Cancellation cause unavailable: could not read workflow job conclusions.',
+  },
+  {
+    name: 'a cancelled run when the jobs API omits its jobs list',
+    conclusion: 'cancelled',
+    details: 'Cancellation cause unavailable: could not read workflow job conclusions.',
+  },
+  {
+    name: 'a cancelled run when the annotations API read fails',
+    conclusion: 'cancelled',
+    jobs: [cancelledPortal],
+    annotationsReadFails: true,
+    details: 'Cancellation cause unavailable: could not read check-run annotations.',
+  },
 ])('files a Bug for $name', ({ details, ...run }) => {
   const result = runReporter(run);
   expect(result.stderr).toBe('');
@@ -148,6 +176,13 @@ test('files nothing when a newer deploy only superseded the cancelled run', () =
       message: 'The operation was canceled.',
     }],
   });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+});
+
+test('files nothing when a pending run was superseded before any jobs started', () => {
+  const result = runReporter({ conclusion: 'cancelled', jobs: [] });
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
   expect(result.stdout).toBe('');
@@ -177,10 +212,19 @@ test('backs off and stops after three failures without exposing the address or f
     .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: `${origin.replace('console', 'other')}/` } }));
   const wait = jest.fn();
-  await expect(checkHealth({ origin }, request, wait)).rejects.toThrow(/^Unexpected health redirect$/);
+  await expect(checkHealth({ origin }, request, wait)).rejects.toThrow(/^cross-origin-redirect$/);
   expect(wait.mock.calls).toEqual([[5000], [15000]]);
   expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls.every(([url]) => url.origin === origin)).toBe(true);
+});
+
+test.each([
+  ['invalid-redirect', 'https://['],
+  ['credentialed-redirect', origin.replace('://', '://fixture-user@')],
+  ['redirect-limit', '/sign-in'],
+])('reports %s for a rejected redirect', async (reason, location) => {
+  const request = jest.fn(async () => new Response(null, { status: 302, headers: { location } }));
+  await expect(checkHealth({ origin }, request, jest.fn())).rejects.toHaveProperty('message', reason);
 });
 
 function publicationFixture(surface, publication, key = 'fixture-key') {
@@ -212,17 +256,26 @@ test('logs only surface outcomes and skips publication receipts from other attem
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-test('a failed status fails health and records the rollback gap without printing an address', async () => {
+const responseBody = 'private response body';
+test.each([
+  ['http-503', () => new Response(responseBody, { status: 503 })],
+  ['timeout', () => { throw new DOMException(origin, 'TimeoutError'); }],
+  ['request-failed', () => { throw new Error(`Could not reach ${origin}`); }],
+  ['cross-origin-redirect', () => new Response(null, {
+    status: 302, headers: { location: `${origin.replace('console', 'other')}/` },
+  })],
+])('logs a failed probe as %s and records the rollback gap without printing request data', async (reason, respond) => {
   jest.useFakeTimers();
   const key = 'fixture-key';
   const { env, receipt } = publicationFixture('landing', { origin }, key);
-  const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error(`Could not reach ${origin}`));
+  const request = jest.spyOn(global, 'fetch').mockImplementation(async () => respond());
   const log = { log: jest.fn(), error: jest.fn() };
   const outcome = runHealth({ ...env, LANDING_PUBLICATION: receipt, CLOUDFLARE_API_TOKEN: key }, log);
   await jest.advanceTimersByTimeAsync(20_000);
   await expect(outcome).resolves.toBe(false);
   expect(request).toHaveBeenCalledTimes(3);
-  expect(log.error.mock.calls).toEqual([['landing health=failed']]);
+  expect(log.error.mock.calls).toEqual([[`landing health=failed reason=${reason}`]]);
+  expect(log.error.mock.calls.flat().some(line => line.includes(responseBody) || line.includes('://'))).toBe(false);
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 
