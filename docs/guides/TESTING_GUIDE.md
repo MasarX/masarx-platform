@@ -211,7 +211,8 @@ commit-bound case records and desktop and phone screenshots in light and
 dark. Journey diagnostics record allowlisted RPC names, HTTP statuses and
 database error codes. Failed assertions record their matcher and sanitized
 values. Fixture references use opaque IDs. The handheld case exercises the
-scanner's keyboard input.
+scanner's keyboard input. The desktop stop read-back also records the
+replayed catalog's resolver chain and display field sources.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Request, type Response, type TestInfo } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
@@ -23,24 +24,37 @@ type DriverTask = { task_id: string };
 type PolicyIds = { settings_id: string; settings_version_id: string };
 type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
 type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
-  policyIdentity?: Partial<PolicyIdentity> };
+  policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
+  scanRejection?: string };
 type CaseEvidence = { drivers: [Driver, Driver]; rpcs: RpcResult[] };
 
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
-  'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1',
+  'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
 const policyScopes = new Set(['tenant', 'global', 'client', 'sender', 'source', 'resource']);
 const safeValues = new Set([
   'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
-  'stop_parcel', 'scanner', 'manual_entry', '23514', reason, ...policyScopes,
+  'stop_parcel', 'scanner', 'manual_entry', '23514', '42501', reason, ...policyScopes,
 ]);
 const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
   'code', 'status', 'barcode', 'mode', 'reason', 'sample',
   'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
 const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
 const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const scanRejections = new Map([
+  ['api.record_scan_event_v1 requires tasks.complete permission', 'tasks-complete-denied'],
+  ['record_scan_event_v1 requires tenant scope', 'tenant-scope-denied'],
+  ['record_scan_event_v1 blocked by mobile_ingest_policy.enabled=false', 'ingest-disabled'],
+  ['record_scan_event_v1 blocked by mobile_ingest_policy.accepted_event_types', 'ingest-event-type-denied'],
+  ['record_scan_event_v1 blocked by scan_policy.enabled=false', 'scan-disabled'],
+  ['record_scan_event_v1 blocked by scan_policy.accepted_scan_types', 'scan-type-denied'],
+  ['Stop parcel scan requires a matching route stop and branch', 'stop-branch-mismatch'],
+  ['Stop parcel scan requires access to the assigned stop', 'stop-access-denied'],
+  ['Barcode does not match a parcel at this stop', 'parcel-mismatch'],
+  ['Manual entry is unavailable for this scan under the resolved scan policy', 'manual-entry-denied'],
+]);
 
 const tasksTab = (page: Page) => page.getByRole('tab', { name: 'Tasks', exact: true });
 const routeTab = (page: Page) => page.getByRole('tab', { name: 'Route', exact: true });
@@ -77,24 +91,32 @@ function requestPolicy(request: Request, name: string) {
 
 function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a') {
   const origin = apiOrigin();
-  const requests = new WeakMap<Request, RpcResult>();
+  const requests = new WeakMap<Request, { result: RpcResult; navigation: number }>();
+  let navigation = 0;
   page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation++;
     const name = rpcName(request, origin);
     if (!name) return;
     const policy = requestPolicy(request, name);
     if (!policy && !observedRpcs.has(name)) return;
     const result: RpcResult = { name, driver, status: null, policy };
-    requests.set(request, result);
+    requests.set(request, { result, navigation });
     evidence.rpcs.push(result);
   });
   page.on('response', response => {
-    const result = requests.get(response.request());
+    const result = requests.get(response.request())?.result;
     if (!result) return;
     result.status = response.status();
     if (response.ok()) return;
     void response.json().then(data => {
       if (typeof data?.code === 'string' && sqlCode.test(data.code)) result.code = data.code;
     }).catch(() => {});
+  });
+  page.on('requestfailed', request => {
+    const attempt = requests.get(request);
+    if (!attempt) return;
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') attempt.result.failure = 'network-error';
+    else attempt.result.failure = navigation > attempt.navigation ? 'navigation-abort' : 'aborted';
   });
 }
 
@@ -103,7 +125,7 @@ function assertionValue(value: unknown, drivers: [Driver, Driver], depth = 0): u
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') {
     for (const driver of drivers) {
-      if (value === driver.trackingNumber) return driver.shipmentId;
+      if (value === driver.trackingNumber) return { kind: 'tracking-number', driverId: driver.id };
       const parcel = driver.parcels.find(item => item.barcode === value);
       if (parcel) return parcel.id;
     }
@@ -383,6 +405,7 @@ test('each signed-in driver sees only their assigned stop', { tag: hosted }, asy
     throw error;
   }
   await phase(info, 'stop-readback', async () => {
+    if (info.project.name === 'desktop-light') await recordStopDetailCatalog();
     const parcels = await openStop(page, driver, routeStop(page, driver));
     await visibleParcels(page, parcels);
   }, evidence);
@@ -427,10 +450,42 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
   });
 });
 
-async function ledger(driver: Driver, other: Driver) {
-  const db = new Client({
+function disposableDatabase() {
+  return new Client({
     connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
   });
+}
+
+async function recordStopDetailCatalog() {
+  const db = disposableDatabase();
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT n.nspname || '.' || p.proname AS name, pg_get_functiondef(p.oid) AS definition
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname IN ('api', 'public') AND p.proname LIKE 'resolve_fieldops_stop_detail%'
+          AND p.prokind = 'f' AND p.pronargs = 3
+        ORDER BY name`,
+    );
+    const functions = rows.map(({ name, definition }) => ({
+      name,
+      sha256: createHash('sha256').update(definition).digest('hex'),
+      delegatesTo: [...new Set(Array.from(definition.matchAll(/\b(?:api|public)\.resolve_fieldops_stop_detail_[a-z0-9_]+(?=\()/g),
+        (match: RegExpMatchArray) => match[0]).filter(target => target !== name))],
+      trackingFields: ['id', 'trackingCode'].filter(field =>
+        new RegExp(`'${field}',\\s*COALESCE\\(v_ship\\.tracking_number`).test(definition)),
+    }));
+    mkdirSync(artifactDir(), { recursive: true });
+    writeFileSync(join(artifactDir(), 'stop-detail-catalog.json'), JSON.stringify({
+      commit: process.env.GITHUB_SHA, prHead: process.env.FIELDOPS_PR_HEAD, functions,
+    }) + '\n');
+  } finally {
+    await db.end();
+  }
+}
+
+async function ledger(driver: Driver, other: Driver) {
+  const db = disposableDatabase();
   await db.connect();
   try {
     const { rows } = await db.query(
@@ -447,7 +502,7 @@ async function ledger(driver: Driver, other: Driver) {
   }
 }
 
-async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual_entry') {
+async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual_entry', evidence: CaseEvidence) {
   const scan = page.getByRole('button', { name: EN_STRINGS.detail.scanParcel, exact: true })
     .and(page.getByTestId('mobile-v2-stop-scan-parcel'));
   await expect(scan).toBeVisible();
@@ -464,12 +519,18 @@ async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual
       : page.getByTestId('mobile-v2-stop-scan-scanner-input').fill(barcode)
         .then(() => page.getByTestId('mobile-v2-stop-scan-scanner-input').press('Enter')),
   ]);
+  const detail = await responseRow(response);
+  const receipt = evidence.rpcs.filter(entry => entry.name === 'record_scan_event_v1').at(-1);
+  if (receipt && !response.ok()) {
+    if (typeof detail?.code === 'string' && sqlCode.test(detail.code)) receipt.code = detail.code;
+    receipt.scanRejection = scanRejections.get(detail?.message) ?? 'unclassified';
+  }
   const { p_scan } = response.request().postDataJSON();
   expect(p_scan.scan_type).toBe('stop_parcel');
   expect(p_scan.barcode).toBe(barcode);
   expect(p_scan.metadata.scan_input_mode).toBe(mode);
   if (mode === 'manual_entry') expect(p_scan.metadata.scan_reason_code).toBe(reason);
-  return response;
+  return { ok: response.ok(), code: detail?.code };
 }
 
 async function reloadStop(page: Page, driver: Driver) {
@@ -492,8 +553,8 @@ for (const [name, mode, index] of [
       await routeTab(page).click();
       const before = await openStop(page, driver, routeStop(page, driver));
       expect(before).toContainEqual({ code: barcode, status: 'pending' });
-      const result = await submitScan(page, barcode, mode);
-      expect(result.ok()).toBe(true);
+      const result = await submitScan(page, barcode, mode, evidence);
+      expect(result.ok).toBe(true);
       await expect(page.getByTestId('mobile-v2-stop-scan-status')).toContainText(barcode);
       await scanSheet(page).click();
       const after = await reloadStop(page, driver);
@@ -517,9 +578,9 @@ test('a denied parcel leaves the UI and persisted state unchanged', { tag: [host
     await routeTab(page).click();
     const before = await openStop(page, driver, routeStop(page, driver));
     const priorLedger = await ledger(driver, other);
-    const response = await submitScan(page, other.parcels[0].barcode, 'scanner');
-    expect(response.ok()).toBe(false);
-    expect((await response.json()).code).toBe('23514');
+    const response = await submitScan(page, other.parcels[0].barcode, 'scanner', evidence);
+    expect(response.ok).toBe(false);
+    expect(response.code).toBe('23514');
     await expect(page.getByTestId('mobile-v2-stop-scan-status')).toHaveText(
       'The scan was not recorded. Check the parcel label and try again.',
     );
