@@ -1,4 +1,4 @@
-// The Typecheck job covers Console V2, which is a Vite app and has no Next typegen step (#429).
+// The UI job also typechecks Console V2, which is a Vite app and has no Next typegen step (#429).
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('yaml');
@@ -8,8 +8,8 @@ const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/p
 const tasks = fs.readFileSync(path.join(root, 'scripts/ci-hosted/tasks.cjs'), 'utf8');
 
 describe('Console V2 typecheck in CI', () => {
-  test('the Typecheck job runs the Console V2 subject', () => {
-    expect(workflow.jobs.typecheck.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?');
+  test('the UI job runs the Console V2 typecheck subject', () => {
+    expect(workflow.jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?');
   });
 
   test('tasks.cjs generates the route tree, then runs the Console V2 tsc script', () => {

@@ -22,11 +22,6 @@
       "p95_minutes": 15.833333,
       "max_minutes": 15.9
     },
-    "database": {
-      "runs": 25,
-      "p95_minutes": 0.316667,
-      "max_minutes": 0.383333
-    },
     "append-only": {
       "runs": 25,
       "p95_minutes": 0.35,
@@ -37,20 +32,15 @@
       "p95_minutes": 1.233333,
       "max_minutes": 1.466667
     },
-    "typecheck": {
-      "runs": 25,
-      "p95_minutes": 2.116667,
-      "max_minutes": 2.266667
-    },
     "unit": {
       "runs": 25,
       "p95_minutes": 4.4,
       "max_minutes": 4.616667
     },
     "ui": {
-      "runs": 56,
-      "p95_minutes": 12.55,
-      "max_minutes": 12.733333
+      "runs": 0,
+      "status": "unsampled",
+      "reason": "The historical sample predates typechecking in Ui Jest. The interim 20-minute limit adds the earlier ui p95 (12.55 min) and typecheck p95 (2.12 min) plus margin; a pull request run with signed-in captures took 16.0 min. Resample after 25 runs, #1149."
     },
     "build-console": {
       "runs": 25,
@@ -78,9 +68,9 @@
       "max_minutes": 0.1
     },
     "ci-gate": {
-      "runs": 25,
-      "p95_minutes": 0.15,
-      "max_minutes": 0.183333
+      "runs": 0,
+      "status": "unsampled",
+      "reason": "The historical sample predates database report aggregation in ci-gate."
     }
   },
   "exceptions": [

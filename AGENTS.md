@@ -1,10 +1,12 @@
 # MasarX: rules for agents
 
+Where this file and the code or configuration disagree, the code wins; fix this file in the same PR.
+
 ## Project facts
 
 - Repository: https://github.com/MasarX/masarx-platform · main branch: main
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Project brief: the board README
-- Environments: `ci` and `dev` are active. See [delivery environments](DELIVERY.md#environments) for `stg`, `prod` and the deploy target.
+- Environments: `ci` and `dev` are active; `stg`, `prod` and the deploy target: [DELIVERY.md](DELIVERY.md#environments).
 - Release plan: [repository milestones](https://github.com/MasarX/masarx-platform/milestones).
 - Leads (thread titles): "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - UI project: yes
@@ -13,7 +15,7 @@
 
 ## Product, vision and current goal
 
-MasarX is a last-mile delivery platform. Delivery operators, third-party logistics providers and last-mile platforms connect their client systems to it, then run shipments, warehouse activity, field execution and customer communication in one place. Operators and integration staff work in the console, drivers and field teams in the FieldOps app, tenant users in the portal, and recipients use public tracking.
+MasarX is a last-mile delivery platform. Delivery operators, third-party logistics providers and last-mile platforms connect their client systems to it, then run shipments, warehouse activity, field execution and customer communication in one place.
 
 **Vision (one to three years).** Any last-mile delivery business runs its whole operation on MasarX. Each [milestone](https://github.com/MasarX/masarx-platform/milestones) names the step it advances:
 
@@ -21,11 +23,11 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 2. **Run:** operators, warehouses, drivers and customers work from one shared shipment record in Arabic and English, and every decision can be traced.
 3. **Scale:** many organisations share one platform. Each has its own clients and fleet, and all can use a vetted marketplace driver network.
 
-**Built for the long run.** Every feature follows these constraints, so parallel work fits the vision:
+**Built for the long run.** Every feature follows these constraints.
 
 - **Works for many organisations.** Tenant data stays isolated, and each role gets only the access it needs. A difference between tenants or clients is configuration, never code.
-- **Configured, not coded.** Mappings, workflows, policies, SLAs and templates are versioned records shared by every app. Policy resolves from the applicable scopes, and the winning definition is recorded with each operational decision.
-- **One shipment record.** The console, portal, FieldOps and public tracking read and change the same server-side contracts. No app keeps its own copy of the truth.
+- **Shared configuration.** All apps use versioned mappings, workflows, policies, SLAs and templates. Record the definition that wins scope resolution with each decision.
+- **One shipment record.** The console, portal, FieldOps and public tracking use the same server-side contracts for reads and writes.
 - **State, reason and next action.** Operators see the current state, the decision that produced it and the actions their role allows. Integration staff see the mapping, the workflow run and its retries. Customers see only their own shipment's status and delivery options.
 - **Arabic and English everywhere.** Every screen, message and document supports both, including right-to-left layouts.
 
@@ -35,33 +37,39 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 - drivers run an attested shift in FieldOps;
 - customers track shipments and request changes.
 
-## Architecture and single sources
+## Single sources
 
-- See [app entry points](docs/guides/LOCAL_SETUP.md#application-entry-points). [SQL migrations](supabase/migrations) are the ordered schema, function, grant and RLS history. The [deployment inventory](config/edge/functions.json) lists [Edge Functions](supabase/functions).
-- Setup, CI, test and deploy tooling live in `scripts/`. See [CI checks](DELIVERY.md#checks) and [test sources](docs/guides/TESTING_GUIDE.md#hosted-suite-coverage).
+- Schema, functions, grants and row-level security: the ordered history in `supabase/migrations/`.
+- Edge Function deployment inventory: `config/edge/functions.json`.
+- Critical paths for the CI verdict check: `config/ci/critical-paths.json`; test impact: `config/ci/test-impact-map.json`.
 
 ## Commands
 
-Push and let CI run tests, lint, typecheck and builds. Do not run them locally on the shared workstation.
+On the shared workstation, push and let hosted CI run tests, lint, typecheck and builds.
 
-- [Setup and local app commands](docs/guides/LOCAL_SETUP.md)
-- [Lint, format, typecheck and build commands](docs/guides/LOCAL_SETUP.md#command-reference)
-- [Affected and full verification commands](docs/guides/TESTING_GUIDE.md#hosted-suite-coverage) and [pgTAP requirements](docs/guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification)
+- Set up: `npm ci --ignore-scripts` with the Node version in `.nvmrc`; lint, format, typecheck, build and run: [LOCAL_SETUP.md](docs/guides/LOCAL_SETUP.md#command-reference).
+- One test file: `npm run test:unit -- --runTestsByPath <file>` or `npm run test:e2e -- --project=<app> <spec>` ([details](docs/guides/TESTING_GUIDE.md#run-one-test-file)).
+- Affected and full suites: `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`; [pgTAP](docs/guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification); running app: [VERIFICATION.md](docs/guides/VERIFICATION.md).
 
 ## Must-follow coding rules
 
-- Open one issue per root cause before fixing a finding. Follow [PR and bulk issue closure rules](DELIVERY.md#branching-and-merging).
-- Search the repository, accessible portfolio sources and the board before adding anything. Prefer removal or reuse of existing code, built-ins or installed tools. Add extension points only for a second real consumer. File duplicate implementations as bugs and consolidate them in their own PR. For additions, summarize the search and cite current primary docs without exposing private sources.
-- Read affected code and callers before editing and reproduce defects before fixing them. Give each PR one reviewable purpose and update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for any temporary workaround.
-- Follow the [configuration, contract and runtime rules](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime).
-- Follow the [test policy](DELIVERY.md#test-policy) and [CI checks and runner rules](DELIVERY.md#checks).
-- Apply the [critical-change review rule](#critical-changes-the-only-changes-that-get-a-review) when preparing a PR.
-- Follow the [design rules](DESIGN.md#9-rules) for UI changes.
-- The owner's approval is required only for production deployments, spending money or using paid services, access only the owner can grant, destructive operations on real data, and making private things public.
+1. Never copy one environment's data into another, so real records stay protected. Use an isolated test database and generated data. No automated check yet: the critical-change review checks database-target selection.
+2. Check access on the server to protect each tenant's records; the client is never the boundary. Deny by default and test each role. `Database pgTAP` checks database grants and row access.
+3. Keep each release's schema usable by the previous release's code, so rollback works. Add schema first; ship drops, renames and narrowing only after an earlier release stops using the old shape. `Database pgTAP` checks replayed contracts; see the [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules).
+4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) to catch risks to data and release controls. `ci-gate` checks the verdict. Use the standard queue checks for other changes.
+5. Keep credentials and private information in approved storage to prevent exposure. Use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
+
+Before adding anything, search the repo, accessible portfolio sources and the board; prefer removal, existing code, built-ins and installed tools. Add an extension point only when it has a second real consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite current primary documentation for additions, without exposing private sources.
+
+Read affected code and callers first. Give each PR one purpose and update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for temporary workarounds. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks).
+
+Keep each rule or value in one source. See [configuration, contracts and runtime](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime) and [UI design rules](DESIGN.md#9-rules).
+
+The owner's approval is required only for production deploys, spending money or using paid services, access only the owner can grant, destructive operations on real data, and making private things public.
 
 ## Critical changes (the only changes that get a review)
 
-[Critical paths](config/ci/critical-paths.json) lists the file rules used by the CI verdict check. Use the categories below to assess the behavior of a change, including changes CI cannot classify by path.
+[Critical paths](config/ci/critical-paths.json) drives the CI verdict check. Apply these categories to behavior outside the listed paths too.
 
 - Production configuration and deploys.
 - Storage, reading, scoping and rotation of secrets, including token helpers.
@@ -75,14 +83,12 @@ Documentation changes that alter a manual or automated merge or deploy gate, or 
 
 **Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests that preserve existing checks. Spending money still requires the owner's approval.
 
-Follow the [review and merge process](DELIVERY.md#branching-and-merging).
-
 ## Data safety
 
-Use an isolated test database and generated data. Never copy data between environments. Follow the [data handling, inventory and retention rules](docs/guides/DATA_SAFETY.md), [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules) and [production backup requirement](DELIVERY.md#deploys).
+See the [personal data inventory and retention rules](docs/guides/DATA_SAFETY.md) and [production backup requirement](DELIVERY.md#deploys).
 
 ## Privacy
 
-- Keep secrets out of chats, logs and source repositories. Research with authorized read-only access and leave discovered credentials unused.
-- Generate credential-shaped fixtures at runtime from synthetic values. Never commit literal credential-shaped fixtures. Keep environment files and real credentials out of version control.
-- Follow [public contribution screening](DELIVERY.md#public-contribution-screening) for what may be public, branch and commit identity, and screening before pushing or publishing. Follow the [exposure response](DELIVERY.md#security) for pushed material.
+- Keep chats, logs and source repositories free of secrets. Research with authorized read-only access and leave discovered credentials unused.
+- Generate credential-shaped fixtures at runtime from synthetic values; never commit literal credential-shaped fixtures. Keep environment files and real credentials out of version control.
+- See [public contribution screening](DELIVERY.md#public-contribution-screening) for public material, branch and commit identity, and [exposure response](DELIVERY.md#security) for pushed material.
