@@ -114,6 +114,27 @@ export function mobileV2DriverShiftStartMatchesReadback(
   );
 }
 
+export async function confirmMobileV2DriverShiftStart(
+  client: {
+    rpc: (
+      name: string,
+      args: Record<string, unknown>,
+    ) => PromiseLike<{ data: unknown; error: { message?: string } | null }>;
+  },
+  expected: { readonly opsSessionId: string; readonly deviceId: string },
+): Promise<string | null> {
+  const { data, error } = await client.rpc("read_driver_shift_session_v1", {
+    p_ops_session_id: expected.opsSessionId,
+    p_device_id: expected.deviceId,
+  });
+  if (error !== null && error !== undefined) throw error;
+  const readback = parseMobileV2OpsSessionReadback(data);
+  if (!mobileV2DriverShiftStartMatchesReadback(readback, expected)) {
+    throw new Error(MOBILE_V2_DRIVER_SHIFT_START_READBACK_FAILED_MESSAGE);
+  }
+  return readback?.openedAt ?? null;
+}
+
 export function mobileV2DriverShiftCloseMatchesReadback(
   readback: MobileV2OpsSessionReadback | null,
   expected: {
