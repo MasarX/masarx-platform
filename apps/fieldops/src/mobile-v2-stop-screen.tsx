@@ -364,6 +364,26 @@ function StopStat({
   );
 }
 
+/**
+ * "Action logged" readback as a polite live region, announced on iOS when the text changes.
+ * Its own component so the screen calls no hook and stays callable as a plain function.
+ */
+function MobileV2ActionLoggedReadback(props: {
+  readonly text: string;
+  readonly style: React.ComponentProps<typeof Text>["style"];
+}): React.ReactElement {
+  const { text } = props;
+  React.useEffect(() => {
+    // accessibilityLiveRegion is Android-only, so iOS needs an explicit announcement (WCAG 4.1.3).
+    if (Platform.OS === "ios" && text !== "") AccessibilityInfo.announceForAccessibility(text);
+  }, [text]);
+  return (
+    <Text accessibilityLiveRegion="polite" style={props.style}>
+      {text}
+    </Text>
+  );
+}
+
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
   const { theme, stop } = props;
   const strings = getStrings(resolveLocaleCode(props.locale));
@@ -401,10 +421,6 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
       : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
           .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
           .replace("{count}", () => String(intentReadback.eventCount));
-  React.useEffect(() => {
-    // accessibilityLiveRegion is Android-only, so iOS needs an explicit announcement (WCAG 4.1.3).
-    if (Platform.OS === "ios" && actionLoggedText !== "") AccessibilityInfo.announceForAccessibility(actionLoggedText);
-  }, [actionLoggedText]);
   const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
     resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);
 
@@ -567,16 +583,14 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
 
         {props.intentReadback ? (
           <FxCard theme={theme}>
-            <Text
-              accessibilityLiveRegion="polite"
+            <MobileV2ActionLoggedReadback
+              text={actionLoggedText}
               style={{
                 ...sansSemibold,
                 color: props.intentReadback.status === "synced" ? theme.success : theme.warning,
                 fontSize: MOBILE_V2_TYPE_SIZES.body,
               }}
-            >
-              {actionLoggedText}
-            </Text>
+            />
           </FxCard>
         ) : null}
 
