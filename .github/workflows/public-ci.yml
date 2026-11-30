@@ -332,6 +332,9 @@ jobs:
       - *timing_work
       - name: Require CI coverage or an active quarantine for every test suite
         run: node scripts/ci-hosted/suite-coverage.cjs
+      - name: Reject new raw runtime logs
+        if: steps.subject.outputs.present == 'true' && github.event_name != 'schedule'
+        run: node scripts/ci-hosted/log-boundary.cjs "$LOCAL_GATE_BASE_SHA"
       - name: Verify Edge npm import lock
         run: |
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]] &&

@@ -340,7 +340,6 @@ const finalizeRun = async ({ runId, pgClient }) => {
 const processClaim = async (claim, pgClient) => {
   emitTraceWithContext(ctx, 'info', {
     event: 'tabular_import.claimed',
-    worker_id: workerId,
     run_id: claim.run_id,
     task_id: claim.task_id,
   });
@@ -366,9 +365,7 @@ const processClaim = async (claim, pgClient) => {
 
   emitTraceWithContext(ctx, 'info', {
     event: 'tabular_import.completed',
-    worker_id: workerId,
     run_id: claim.run_id,
-    result,
   });
 };
 
@@ -397,12 +394,8 @@ const main = async () => {
         let finalized = null;
         try {
           finalized = await finalizeRun({ pgClient });
-        } catch (error) {
-          emitTraceWithContext(ctx, 'error', {
-            event: 'tabular_import.finalize_failed',
-            worker_id: workerId,
-            error_message: error instanceof Error ? error.message : String(error),
-          });
+        } catch {
+          emitTraceWithContext(ctx, 'error', { event: 'tabular_import.finalize_failed' });
         }
         if (finalized && !once) continue;
         if (once) break;
@@ -415,18 +408,14 @@ const main = async () => {
       } catch (error) {
         emitTraceWithContext(ctx, 'error', {
           event: 'tabular_import.failed',
-          worker_id: workerId,
           run_id: claim.run_id,
-          error_message: error instanceof Error ? error.message : String(error),
         });
         try {
           await finalizeRun({ runId: claim.run_id, pgClient });
-        } catch (finalizeError) {
+        } catch {
           emitTraceWithContext(ctx, 'error', {
             event: 'tabular_import.finalize_failed',
-            worker_id: workerId,
             run_id: claim.run_id,
-            error_message: finalizeError instanceof Error ? finalizeError.message : String(finalizeError),
           });
         }
         if (runId) throw error;
@@ -439,11 +428,7 @@ const main = async () => {
   }
 };
 
-main().catch((error) => {
-  emitTraceWithContext(ctx, 'error', {
-    event: 'tabular_import.worker_fatal',
-    worker_id: workerId,
-    error_message: error instanceof Error ? error.message : String(error),
-  });
+main().catch(() => {
+  emitTraceWithContext(ctx, 'error', { event: 'tabular_import.worker_fatal' });
   process.exit(1);
 });

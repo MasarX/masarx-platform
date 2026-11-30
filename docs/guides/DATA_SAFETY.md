@@ -4,6 +4,8 @@
 
 Keep real data in approved production databases, identity services, private object storage and protected backups. Limit any copies in approved integrations or on devices to what the feature needs. Restrict access by role and tenant. Use structured logs with request or trace IDs and identify people and records only by opaque IDs. Keep personal values, documents, payloads and tokens out of logs and fixtures. Generate consistent synthetic data for tests and examples.
 
+Use `logStructured` for Edge diagnostics and `emitTraceWithContext` for Node worker diagnostics. Pass fixed events, controlled status values and opaque IDs. Keep URLs, headers, payloads and exception text outside the log context. The hosted Lint job rejects newly introduced direct console diagnostics and recognized private fields in the covered runtime paths.
+
 ## Personal data inventory
 
 Personal data handled by MasarX includes:

@@ -157,6 +157,20 @@ test('an exact run skips an earlier queued run', async () => {
   expect(earlier.status).toBe('queued');
 });
 
+test('import worker completion logs an opaque run ID without imported row values', async () => {
+  const run = makeRun('ac59b6cf-e2d2-4fb8-98bf-187ccffccc86', 1);
+  const personalValue = ['Example', 'Recipient'].join(' ');
+  run.rows[0].original_row['External ID'] = personalValue;
+  const h = harness([run]);
+
+  await h.worker.main();
+
+  expect(h.trace).toHaveBeenCalledWith({ correlationId: 'correlation' }, 'info', {
+    event: 'tabular_import.completed', run_id: run.id,
+  });
+  expect(JSON.stringify(h.trace.mock.calls)).not.toContain(personalValue);
+});
+
 test('an unavailable exact run leaves unrelated terminal exports alone', async () => {
   const earlier = makeRun('earlier', 0, 1);
   const h = harness([earlier], true, 'ac59b6cf-e2d2-4fb8-98bf-187ccffccc86');
