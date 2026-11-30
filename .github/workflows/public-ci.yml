@@ -295,6 +295,7 @@ jobs:
           fetch-depth: 1
       - *timing_begin
       - name: Fetch lint base
+        if: github.event_name != 'schedule'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
@@ -344,7 +345,8 @@ jobs:
         id: edge_prep
         if: steps.subject.outputs.present == 'true'
         run: |
-          if git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
+          if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
+             git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
             .github/workflows/deploy.yml .github/workflows/public-ci.yml .github/actions/label-renderer-runtime \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \

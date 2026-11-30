@@ -30,7 +30,7 @@ case "${1:-}" in
     [[ "${RUN_CREATED_AT:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
     failures="$(jq -r '
       .[].jobs[] | select(.conclusion | IN("failure", "timed_out", "cancelled"))
-      | if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end as $job
+      | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end) as $job
       | "- `\($job)` (\(.conclusion))"
     ' <<< "$jobs")"
     ;;

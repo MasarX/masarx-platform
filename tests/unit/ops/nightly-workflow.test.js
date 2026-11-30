@@ -19,6 +19,7 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
     for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
   }
   expect(nightly.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
+  expect(nightly.jobs['hosted-ci'].permissions.actions).toBe('read');
   expect(publicCi.on.workflow_call).toBeNull();
   expect(publicCi.jobs['append-only'].steps.find(step => step.id === 'changes').if)
     .toBe("github.event_name == 'pull_request'");
@@ -31,6 +32,24 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   for (const job of Object.keys(nightly.jobs)) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(nightly.jobs)).not.toContain('ci-gate');
   expect(Object.values(nightly.jobs).map(job => job.name)).not.toContain('ci-gate');
+});
+
+test('runs full lint on a schedule without needing an event base SHA', () => {
+  const lint = publicCi.jobs.lint;
+  const base = lint.steps.find(step => step.name === 'Fetch lint base');
+  expect(base.if).toBe("github.event_name != 'schedule'");
+
+  const prep = lint.steps.find(step => step.id === 'edge_prep');
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-ec', `
+    git() { return 0; }
+    npm() { printf '%s\\n' "$*"; exit 0; }
+    ${prep.run}
+  `], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_EVENT_NAME: 'schedule', LOCAL_GATE_BASE_SHA: '' },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout.trim()).toBe('run edge:sync-shared');
 });
 
 test('reports only failed, timed-out or cancelled scheduled runs from the same repository', () => {
@@ -54,6 +73,9 @@ test('reports only failed, timed-out or cancelled scheduled runs from the same r
 test('uses the same Bug writer for nightly and dev deployment reports', () => {
   const devReporter = workflow('dev-deploy-bug.yml');
   const writer = 'bash scripts/ci-hosted/report-workflow-bug.sh';
+  const checkout = devReporter.jobs.report.steps[0].run;
+  expect(checkout).toContain("git sparse-checkout set --no-cone '/scripts/ci-hosted/report-workflow-bug.sh'");
+  expect(checkout).toContain('git checkout --quiet --detach "$GITHUB_SHA"');
   expect(reporter.jobs.report.steps.at(-1).run).toBe(writer + ' nightly');
   expect(devReporter.jobs.report.steps.at(-1).run).toBe(writer + ' dev-deploy');
 });
