@@ -2237,8 +2237,7 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
     setMode: setShellThemeMode,
   }), [appliedTheme, selectedThemeMode, setShellThemeMode]);
   React.useEffect(() => {
-    const setColorScheme = (Appearance as unknown as { setColorScheme?: (mode: "light" | "dark" | null) => void })
-      .setColorScheme;
+    const { setColorScheme } = Appearance;
     if (typeof setColorScheme !== "function") return;
     try {
       setColorScheme(toAppearanceColorScheme(selectedThemeMode));
