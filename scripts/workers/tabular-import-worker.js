@@ -18,6 +18,9 @@ const SERVICE_KEY =
 const DATABASE_URL = process.env.DATABASE_URL;
 const EDGE_RPC_SCHEMA = process.env.RESOURCE_IMPORT_RPC_SCHEMA || process.env.EDGE_RPC_SCHEMA || process.env.API_RPC_SCHEMA || 'api';
 const IMPORT_BUCKET = 'tabular-imports';
+const EXPORT_UPLOAD_FAILURE = { error_message: 'Upload unavailable' };
+
+class ErrorExportUploadError extends Error {}
 
 if (!SUPABASE_URL || !SERVICE_KEY || !DATABASE_URL) {
   console.error('Missing SUPABASE_URL, service key, or DATABASE_URL for tabular import worker.');
@@ -148,7 +151,7 @@ const uploadErrorExport = async ({ run, rows, pgClient }) => {
       contentType: 'text/csv',
     });
   if (uploadError) {
-    throw new Error(uploadError.message || 'Failed to upload tabular import error export');
+    throw new ErrorExportUploadError(EXPORT_UPLOAD_FAILURE.error_message, { cause: uploadError });
   }
 
   const artifactResult = firstRecord(await rpc('register_artifact_v1', {
@@ -369,6 +372,14 @@ const processClaim = async (claim, pgClient) => {
   });
 };
 
+const logFinalizationFailure = (error, runId) => {
+  emitTraceWithContext(ctx, 'error', {
+    event: 'tabular_import.finalize_failed',
+    ...(runId ? { run_id: runId } : {}),
+    ...(error instanceof ErrorExportUploadError ? EXPORT_UPLOAD_FAILURE : {}),
+  });
+};
+
 const main = async () => {
   const pgClient = new Client({ connectionString: DATABASE_URL });
   await pgClient.connect();
@@ -394,8 +405,8 @@ const main = async () => {
         let finalized = null;
         try {
           finalized = await finalizeRun({ pgClient });
-        } catch {
-          emitTraceWithContext(ctx, 'error', { event: 'tabular_import.finalize_failed' });
+        } catch (error) {
+          logFinalizationFailure(error);
         }
         if (finalized && !once) continue;
         if (once) break;
@@ -412,11 +423,8 @@ const main = async () => {
         });
         try {
           await finalizeRun({ runId: claim.run_id, pgClient });
-        } catch {
-          emitTraceWithContext(ctx, 'error', {
-            event: 'tabular_import.finalize_failed',
-            run_id: claim.run_id,
-          });
+        } catch (finalizeError) {
+          logFinalizationFailure(finalizeError, claim.run_id);
         }
         if (runId) throw error;
       }
