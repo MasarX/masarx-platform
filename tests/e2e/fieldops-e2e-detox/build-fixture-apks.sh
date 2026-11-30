@@ -18,6 +18,29 @@ export DETOX_VERSION
 log=$(mktemp "$RUNNER_TEMP/fieldops-fixture-build.XXXXXX")
 trap 'rm -f -- "$log"' EXIT
 cd "$GITHUB_WORKSPACE/apps/fieldops"
+# Expo links its published location artifact without including an :expo-location subproject.
+FIELDOPS_DETOX_LOCATION_MAVEN=$(node <<'NODE'
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+const configPath = require.resolve('expo-location/expo-module.config.json');
+const { repository, groupId, artifactId, version } = require(configPath).android.publication;
+const metadataPath = join(dirname(configPath), repository, ...groupId.split('.'), artifactId,
+  version, `${artifactId}-${version}.module`);
+const { variants } = JSON.parse(readFileSync(metadataPath, 'utf8'));
+const group = 'com.google.android.gms';
+const moduleName = 'play-services-location';
+const versions = new Set(variants.flatMap(variant => variant.dependencies ?? [])
+  .filter(dependency => dependency.group === group && dependency.module === moduleName)
+  .map(dependency => dependency.version?.requires));
+assert.equal(versions.size, 1, 'Expo Location must publish one Play services location version');
+const [locationVersion] = versions;
+assert.match(locationVersion, /^\d+\.\d+\.\d+$/);
+console.log(`${group}:${moduleName}:${locationVersion}`);
+NODE
+)
+export FIELDOPS_DETOX_LOCATION_MAVEN
+
 if ! node ../../node_modules/expo/bin/cli prebuild --platform android --no-install \
   --template ../../node_modules/expo/template.tgz > "$log" 2>&1; then
   echo '::error::FieldOps Expo Android prebuild failed.'

@@ -12,10 +12,6 @@ android {
     }
 }
 
-evaluationDependsOn(':expo-location')
-def playServicesLocation = project(':expo-location').configurations.api.dependencies.find {
-    it.group == 'com.google.android.gms' && it.name == 'play-services-location'
-}
 dependencies {
-    implementation playServicesLocation.copy()
+    implementation System.getenv('FIELDOPS_DETOX_LOCATION_MAVEN')
 }
