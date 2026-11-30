@@ -45,6 +45,7 @@ test('uploads only the encrypted archive after a successful, manually dispatched
   expect(workflow.on.workflow_dispatch.inputs.expected_sha.required).toBe(true);
   expect(job.steps.at(-3).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
   expect(job.steps.at(-2).run).toBe(`bash ${script}`);
+  expect(job.steps.at(-2).env.STG_BACKUP_POOLER_HOST).toBe('${{ secrets.STG_BACKUP_POOLER_HOST }}');
   expect(job.steps.at(-1)).toMatchObject({ with: {
     path: '${{ runner.temp }}/stg-backup.tar.gpg', 'retention-days': 1, 'if-no-files-found': 'error',
   } });

@@ -43,7 +43,7 @@ jobs:
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-          STG_BACKUP_POOLER_HOST: ${{ vars.STG_BACKUP_POOLER_HOST }}
+          STG_BACKUP_POOLER_HOST: ${{ secrets.STG_BACKUP_POOLER_HOST }}
           STG_BACKUP_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_BACKUP_PASSPHRASE: ${{ secrets.STG_BACKUP_PASSPHRASE }}
         run: bash scripts/deploy/stg-backup-restore.sh
