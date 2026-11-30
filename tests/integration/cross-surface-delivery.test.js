@@ -698,14 +698,12 @@ describe('cross-surface delivery flow', () => {
 
     const actors = await createCrossSurfaceActors(client, 'Cross Surface Import Delivery');
     const isolationActors = await createCrossSurfaceActors(client, 'Cross Surface Import Isolation');
-    const provisionSenderReader = (owner) => createUser(
+    const portalUserId = await createUser(
       client,
-      owner.organizationId,
+      actors.organizationId,
       `import-reader-${randomUUID()}@example.com`,
-      { accessScopeType: 'sender', accessScopeId: owner.senderId, userType: 'sender_user' },
+      { accessScopeType: 'sender', accessScopeId: actors.senderId, userType: 'sender_user' },
     );
-    const portalUserId = await provisionSenderReader(actors);
-    const foreignPortalUserId = await provisionSenderReader(isolationActors);
     const recipientPhone = '+12025550123';
 
     const shipment = await createShipmentViaTabularImport(client, {
@@ -920,25 +918,27 @@ describe('cross-surface delivery flow', () => {
     const portalItems = Array.isArray(portalShipmentList?.items) ? portalShipmentList.items : [];
     expect(portalItems.some((item) => item?.id === shipment.shipmentId)).toBe(true);
 
-    const timeline = await getShipmentTimeline(client, {
-      organizationId: actors.organizationId,
-      userId: portalUserId,
-      shipmentId: shipment.shipmentId,
-    });
-    const timelineEvents = Array.isArray(timeline?.timeline_events) ? timeline.timeline_events : [];
-    expect(timeline?.shipment_id).toBe(shipment.shipmentId);
-    expect(
-      timelineEvents.some(
-        (event) =>
-          event?.event_source === 'shipment_action'
-          && event?.event_type === 'status_change'
-          && event?.status === deliveredOutcome.value,
-      ),
-    ).toBe(true);
+    for (const userId of [actors.portalUserId, portalUserId]) {
+      const timeline = await getShipmentTimeline(client, {
+        organizationId: actors.organizationId,
+        userId,
+        shipmentId: shipment.shipmentId,
+      });
+      const timelineEvents = Array.isArray(timeline?.timeline_events) ? timeline.timeline_events : [];
+      expect(timeline?.shipment_id).toBe(shipment.shipmentId);
+      expect(
+        timelineEvents.some(
+          (event) =>
+            event?.event_source === 'shipment_action'
+            && event?.event_type === 'status_change'
+            && event?.status === deliveredOutcome.value,
+        ),
+      ).toBe(true);
+    }
 
     const isolationList = await listUiResource(client, {
       organizationId: isolationActors.organizationId,
-      userId: foreignPortalUserId,
+      userId: isolationActors.portalUserId,
       ...shipmentListInput,
     });
     expect(Number(isolationList?.total || 0)).toBe(0);
@@ -963,6 +963,14 @@ describe('cross-surface delivery flow', () => {
       ok: true,
       tracking: { shipment: { tracking_number: shipment.trackingNumber, status: deliveredOutcome.value } },
     });
+
+    await expect(
+      getShipmentTimeline(client, {
+        organizationId: isolationActors.organizationId,
+        userId: isolationActors.portalUserId,
+        shipmentId: shipment.shipmentId,
+      }),
+    ).rejects.toThrow(/not found or inaccessible/i);
   });
 
   test('webhook-created shipment can use the same delivery completion and visibility path', async () => {
