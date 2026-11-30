@@ -11,7 +11,7 @@
   },
   "dispatcher": {
     "scope": "tenant",
-    "required": ["shipments.read", "route_plans.read", "routes.read", "warehouse_transfers.read"],
+    "required": ["shipments.read", "route_plans.read", "routes.read", "warehouse_transfers.read", "console_metadata.read"],
     "optional": [],
     "provisionTenantRole": true
   }
