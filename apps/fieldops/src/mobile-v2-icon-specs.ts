@@ -109,6 +109,13 @@ export const MOBILE_V2_ICON_NAMES = [
 
 export type MobileV2IconName = (typeof MOBILE_V2_ICON_NAMES)[number];
 
+/** #1116: forward and back icons mirror in RTL; vertical and non-directional icons never do. */
+export const MOBILE_V2_ICON_MIRRORS_RTL: ReadonlySet<MobileV2IconName> = new Set<MobileV2IconName>([
+  "arrow-left",
+  "arrow-right",
+  "chevron-right",
+]);
+
 export type MobileV2IconShape =
   | { readonly kind: "path"; readonly d: string; readonly fill?: "currentColor" }
   | {
