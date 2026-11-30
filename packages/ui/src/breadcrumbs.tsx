@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { NavigationSection, NavigationItem } from "./navigation";
 import { normalizePath } from "./navigation-paths";
+import { createUiTranslator } from "./i18n";
 
 type BreadcrumbSegment = {
   label: string;
@@ -43,10 +44,11 @@ function findMatchingItem(
 function buildSegments(
   pathname: string,
   appBasePath: string,
-  sections: NavigationSection[]
+  sections: NavigationSection[],
+  homeLabel: string
 ): BreadcrumbSegment[] {
   const segments: BreadcrumbSegment[] = [
-    { label: "Home", href: appBasePath || "/" },
+    { label: homeLabel, href: appBasePath || "/" },
   ];
 
   const normalizedPath = normalizePath(pathname, appBasePath);
@@ -93,9 +95,11 @@ export function Breadcrumbs({
   testIdPrefix,
 }: BreadcrumbsProps) {
   const pathname = usePathname();
+  const t = createUiTranslator("ui.breadcrumbs");
+  const homeLabel = t("home");
   const segments = React.useMemo(
-    () => buildSegments(pathname, appBasePath, navigationSections),
-    [pathname, appBasePath, navigationSections]
+    () => buildSegments(pathname, appBasePath, navigationSections, homeLabel),
+    [pathname, appBasePath, navigationSections, homeLabel]
   );
 
   if (segments.length <= 1) return null;
@@ -103,13 +107,14 @@ export function Breadcrumbs({
   const prefix = testIdPrefix ?? "breadcrumb";
 
   return (
-    <nav aria-label="Breadcrumb" data-testid={`${prefix}-breadcrumb`}>
+    <nav aria-label={t("ariaLabel")} data-testid={`${prefix}-breadcrumb`}>
       <ol className="flex items-center gap-1 text-xs text-ui-muted">
         {segments.map((segment, index) => {
           const isLast = index === segments.length - 1;
           return (
             <li key={index} className="flex items-center gap-1">
               {index > 0 && (
+                // The slash is not directional, so it stays unmirrored in RTL, as in the app shell.
                 <span aria-hidden="true" className="select-none">
                   /
                 </span>
@@ -119,6 +124,7 @@ export function Breadcrumbs({
                   href={segment.href}
                   className="hover:text-ui-ink transition"
                   data-testid={`${prefix}-breadcrumb-${index}`}
+                  dir="auto"
                 >
                   {segment.label}
                 </Link>
@@ -126,6 +132,7 @@ export function Breadcrumbs({
                 <span
                   aria-current={isLast ? "page" : undefined}
                   data-testid={`${prefix}-breadcrumb-${index}`}
+                  dir="auto"
                 >
                   {segment.label}
                 </span>
