@@ -85,7 +85,7 @@ Documentation changes that alter a manual or automated merge or deploy gate, or 
 
 ## Data safety
 
-See the [personal data inventory and retention rules](docs/guides/DATA_SAFETY.md) and [production backup requirement](DELIVERY.md#deploys).
+See the [personal data inventory and handling rules](docs/guides/DATA_SAFETY.md), [retention schedule](docs/product/standards/privacy/retention-schedule.md) and [production backup requirement](DELIVERY.md#deploys).
 
 ## Privacy
 
