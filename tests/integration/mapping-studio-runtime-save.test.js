@@ -3,8 +3,10 @@ const { randomUUID } = require("crypto");
 const { loadEnv } = require("../../scripts/utils/load-env");
 const {
   createClient,
+  createOrganization,
   createSender,
   createUser,
+  createWebhookSource,
   fetchDecisionLog,
   setAuthContext,
   setServiceContext,
@@ -173,19 +175,21 @@ describeIfDb("mapping studio runtime save", () => {
     expect(reportResult.rows[0].report.primary_resource_id).toBe(result.mapping_config_id);
   });
 
-  test("binds webhook inbound workflow through source policy without retired rule truth", async () => {
+  async function saveBoundWebhookMapping() {
     const orgId = randomUUID();
     const userId = randomUUID();
-    const sourceId = randomUUID();
     const initialMappingId = randomUUID();
     const workflowTemplateId = randomUUID();
     const slug = `mapping-webhook-org-${orgId.slice(0, 8)}`;
+    const token = `map_${randomUUID()}`;
 
     await client.query(
       `INSERT INTO organizations (id, name, slug)
        VALUES ($1::uuid, 'Mapping Webhook Org', $2)`,
       [orgId, slug],
     );
+    const { id: clientId } = await createClient(client, orgId, "Mapping Webhook Client");
+    const senderId = await createSender(client, clientId, "Mapping Webhook Sender");
     await createUser(client, orgId, `mapping-webhook-${userId.slice(0, 8)}@example.com`, {
       id: userId,
       userType: "ops_admin",
@@ -201,15 +205,16 @@ describeIfDb("mapping studio runtime save", () => {
          id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version, notes
        )
        VALUES ($1::uuid, $2::uuid, 'webhook_inbound', $3, '{}'::jsonb, 1, 'initial source mapping')`,
-      [initialMappingId, orgId, `webhook-initial-${sourceId}`],
+      [initialMappingId, orgId, `webhook-initial-${initialMappingId}`],
     );
-    await client.query(
-      `INSERT INTO public.webhook_sources (
-         id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, enabled
-       )
-       VALUES ($1::uuid, $2::uuid, $3, 'Mapping source', 'generic', $4, $5::uuid, TRUE)`,
-      [sourceId, orgId, `mapping-source-${sourceId}`, `map_${sourceId}`, initialMappingId],
-    );
+    const { id: sourceId } = await createWebhookSource(client, {
+      organizationId: orgId,
+      sourceIdentifier: `mapping-source-${initialMappingId}`,
+      name: "Mapping source",
+      authToken: token,
+      mappingConfigId: initialMappingId,
+      senderId,
+    });
     await withFixtureAdminContext(client, async (adminClient) => {
       await adminClient.query(
         `INSERT INTO public.workflow_templates (
@@ -244,22 +249,67 @@ describeIfDb("mapping studio runtime save", () => {
         address: { city: ["shipment.destination.city", "destination.city", "address.city"] },
       },
     };
-    const saveResult = await client.query(
-      `SELECT public.ui_upsert_mapping_artifact_v1($1::jsonb) AS result`,
-      [JSON.stringify({
-        organization_id: orgId,
-        artifact: "webhook_inbound",
-        webhook_source_id: sourceId,
+    const bindingRequest = {
+      organization_id: orgId,
+      artifact: "webhook_inbound",
+      webhook_source_id: sourceId,
+      event_type: "shipment.created",
+      mapping_config: savedMapping,
+      workflow_binding: {
+        workflow_template_id: workflowTemplateId,
         event_type: "shipment.created",
-        mapping_config: savedMapping,
-        workflow_binding: {
-          workflow_template_id: workflowTemplateId,
-          event_type: "shipment.created",
-        },
-      })],
+      },
+    };
+    const { rows: [{ result }] } = await client.query(
+      `SELECT public.ui_upsert_mapping_artifact_v1($1::jsonb) AS result`,
+      [JSON.stringify(bindingRequest)],
     );
+    return { bindingRequest, orgId, result, sourceId, token, userId, workflowTemplateId };
+  }
 
-    const result = saveResult.rows[0].result;
+  async function intakeShipmentWebhook(token, eventId) {
+    const body = JSON.stringify({
+      event: { id: eventId, type: "shipment.created" },
+      data: { example: true },
+    });
+    const { rows: [{ result }] } = await client.query(
+      `SELECT api.workflow_intake_webhook($1::text, $2::jsonb, $3::text, $3::jsonb) AS result`,
+      [token, JSON.stringify({ "idempotency-key": eventId }), body],
+    );
+    return result;
+  }
+
+  test("persists the submitted webhook mapping verbatim", async () => {
+    const { bindingRequest: { mapping_config: savedMapping }, result } = await saveBoundWebhookMapping();
+    const savedRow = await client.query(
+      `SELECT mapping_config FROM public.mapping_configs WHERE id = $1::uuid`, [result.mapping_config_id],
+    );
+    expect(savedRow.rows[0].mapping_config).toEqual(savedMapping);
+  });
+
+  test("binds webhook inbound workflow through source policy without retired rule truth", async () => {
+    const { bindingRequest, orgId, result, sourceId, token, userId, workflowTemplateId } =
+      await saveBoundWebhookMapping();
+    const foreignSourceId = randomUUID();
+    await withFixtureAdminContext(client, async (adminClient) => {
+      const { id: foreignOrgId } = await createOrganization(adminClient, "Foreign Mapping Webhook Org");
+      const foreignMappingId = randomUUID();
+      await adminClient.query(
+        `INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
+         VALUES ($1::uuid, $2::uuid, 'webhook_inbound', $3, '{}'::jsonb, 1)`,
+        [foreignMappingId, foreignOrgId, `webhook-initial-${foreignSourceId}`],
+      );
+      await adminClient.query(
+        `INSERT INTO public.webhook_sources (
+           id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, enabled
+         ) VALUES ($1::uuid, $2::uuid, $3, 'Foreign mapping source', 'generic', $4, $5::uuid, TRUE)`,
+        [foreignSourceId, foreignOrgId, `mapping-source-${foreignSourceId}`, `map_${foreignSourceId}`, foreignMappingId],
+      );
+    });
+    await expectArtifactFailure(client, {
+      ...bindingRequest,
+      webhook_source_id: foreignSourceId,
+    }, /webhook source .* not found for organization/i);
     expect(result.webhook_source_id).toBe(sourceId);
     expect(result.workflow_template_id).toBe(workflowTemplateId);
     expect(result.workflow_binding_outcome).toEqual(
@@ -287,10 +337,6 @@ describeIfDb("mapping studio runtime save", () => {
     );
     expect(sourceRow.rows[0].mapping_config_id).toBe(result.mapping_config_id);
 
-    const savedRow = await client.query(
-      `SELECT mapping_config FROM public.mapping_configs WHERE id = $1::uuid`, [result.mapping_config_id],
-    );
-    expect(savedRow.rows[0].mapping_config).toEqual(savedMapping);
     const mapped = await client.query(
       `SELECT public.apply_mapping_config($1::jsonb, $2::uuid) AS payload`,
       [JSON.stringify({ awb: "SYNTHETIC-TRACK", customer: { name: "Synthetic recipient" },
@@ -299,6 +345,7 @@ describeIfDb("mapping studio runtime save", () => {
     expect(mapped.rows[0].payload).toEqual({ shipment: { tracking_number: "SYNTHETIC-TRACK" },
       recipient: { name: "Synthetic recipient" }, address: { city: "Riyadh" } });
 
+    const { mapping_config: savedMapping } = bindingRequest;
     const { rows: [{ item: readback }] } = await client.query(
       `SELECT api.ui_get_resource_v1('mapping_configs', $1::uuid) AS item`,
       [result.mapping_config_id],
@@ -315,11 +362,16 @@ describeIfDb("mapping studio runtime save", () => {
     expect(readback.inherited_mapping_paths).not.toContainEqual(["transforms", "shipment", "tracking_number"]);
 
     const policyRow = await client.query(
-      `SELECT policy
+      `SELECT settings_id, scope_type, scope_id, policy
          FROM public.resolve_webhook_ingest_policy($1::uuid)
          LIMIT 1`,
       [sourceId],
     );
+    expect(policyRow.rows[0]).toMatchObject({
+      settings_id: result.workflow_binding_outcome.settings_id,
+      scope_type: "source",
+      scope_id: sourceId,
+    });
     expect(policyRow.rows[0].policy.workflow.templates_by_intent["shipment.create"].template_id)
       .toBe(workflowTemplateId);
 
@@ -329,6 +381,24 @@ describeIfDb("mapping studio runtime save", () => {
       [JSON.stringify(policyRow.rows[0].policy)],
     );
     expect(resolvedTemplate.rows[0].id).toBe(workflowTemplateId);
+
+    const intake = await intakeShipmentWebhook(token, randomUUID());
+    const boundRun = await withFixtureAdminContext(client, (adminClient) => adminClient.query(
+      `SELECT inbox.policy_settings_id, inbox.policy_scope_type, inbox.policy_scope_id,
+              run.workflow_template_id, step.operation_name
+         FROM public.webhook_inbox inbox
+         JOIN public.workflow_runs run ON run.id = $2::uuid AND run.context->>'webhook_id' = inbox.id::text
+         JOIN public.workflow_run_steps step ON step.workflow_run_id = run.id
+        WHERE inbox.id = $1::uuid AND inbox.webhook_source_id = $3::uuid`,
+      [intake.webhook_id, intake.followup_workflow_run_id, sourceId],
+    ));
+    expect(boundRun.rows).toEqual([{
+      policy_settings_id: policyRow.rows[0].settings_id,
+      policy_scope_type: "source",
+      policy_scope_id: sourceId,
+      workflow_template_id: workflowTemplateId,
+      operation_name: "create_shipment",
+    }]);
 
     const functionRow = await client.query(
       `SELECT pg_get_functiondef('public.ui_upsert_mapping_artifact_v1(jsonb)'::regprocedure) AS definition`,
@@ -342,6 +412,85 @@ describeIfDb("mapping studio runtime save", () => {
           AND table_name = 'webhook_rules'`,
     );
     expect(staleContract.rows[0].count).toBe(0);
+  });
+
+  test("acknowledges an unbound source without dispatching a Mapping Studio workflow", async () => {
+    const { id: orgId } = await createOrganization(client, "Unbound Mapping Webhook Org");
+    const { id: clientId } = await createClient(client, orgId, "Unbound Mapping Webhook Client");
+    const senderId = await createSender(client, clientId, "Unbound Mapping Webhook Sender");
+    const userId = await createUser(client, orgId, `unbound-mapping-${orgId}@example.com`);
+    const mappingId = randomUUID();
+    const token = `mapping-unbound-${randomUUID()}`;
+    await client.query(
+      `INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
+       VALUES ($1::uuid, $2::uuid, 'webhook_inbound', $3, '{}'::jsonb, 1)`,
+      [mappingId, orgId, `webhook-unbound-${mappingId}`],
+    );
+    const { id: sourceId } = await createWebhookSource(client, {
+      organizationId: orgId,
+      sourceIdentifier: `mapping-source-${mappingId}`,
+      name: "Unbound mapping source",
+      providerType: "provider",
+      authToken: token,
+      mappingConfigId: mappingId,
+      senderId,
+    });
+    const { rows: [policy] } = await client.query(
+      `SELECT scope_type, settings_id FROM public.resolve_webhook_ingest_policy($1::uuid)`,
+      [sourceId],
+    );
+    expect(policy.scope_type).not.toBe("source");
+
+    const eventId = randomUUID();
+    await setServiceContext(client, userId, orgId);
+    const intake = await intakeShipmentWebhook(token, eventId);
+    expect(intake.status).toBe(202);
+    expect(intake.followup_workflow_run_id).toBeFalsy();
+
+    // The intake entry can acknowledge the request. Mapping Studio is a separate follow-up.
+    const persisted = await withFixtureAdminContext(client, (adminClient) => adminClient.query(
+      `WITH intake AS (
+         SELECT id, correlation_id, workflow_run_id, policy_settings_id, policy_scope_type
+           FROM public.webhook_inbox
+          WHERE webhook_source_id = $1::uuid AND idempotency_key = $2
+       ), followup_runs AS (
+         SELECT run.id
+           FROM public.workflow_runs run CROSS JOIN intake
+          WHERE (run.context->>'webhook_id' = intake.id::text
+              OR run.context->>'correlation_id' = intake.correlation_id::text
+              OR run.metadata->>'started_by_run_id' = intake.workflow_run_id::text)
+            AND (run.id IS DISTINCT FROM intake.workflow_run_id OR run.workflow_template_id IS DISTINCT FROM
+                 (public.resolve_settings('webhook_intake', 'global', NULL)->>'entry_template_id')::uuid)
+       )
+       SELECT intake.id, intake.policy_settings_id, intake.policy_scope_type,
+              entry.context->>'followup_workflow_run_id' AS followup_run_id,
+              COALESCE(entry.context#>>'{workflow,context_patch,followup_template_id}',
+                       entry.context#>>'{workflow,template_id}') AS followup_template_id,
+              (SELECT count(*)::int FROM public.settings
+                WHERE category = 'webhook_ingest_policy' AND scope_type = 'source' AND scope_id = $1::uuid
+              ) AS source_policy_count,
+              (SELECT count(*)::int FROM public.workflow_binding_dispatches AS binding
+                WHERE (binding.resource_type = 'webhook_inbox' AND binding.resource_id = intake.id)
+                   OR binding.workflow_run_id IN (SELECT id FROM followup_runs)
+              ) AS binding_count,
+              (SELECT count(*)::int FROM followup_runs) AS run_count,
+              (SELECT count(*)::int FROM public.workflow_run_steps AS step
+                WHERE step.workflow_run_id IN (SELECT id FROM followup_runs)
+              ) AS step_count
+         FROM intake LEFT JOIN public.workflow_runs AS entry ON entry.id = intake.workflow_run_id`,
+      [sourceId, eventId],
+    ));
+    expect(persisted.rows).toEqual([{
+      id: intake.webhook_id,
+      policy_settings_id: policy.settings_id,
+      policy_scope_type: policy.scope_type,
+      followup_run_id: null,
+      followup_template_id: null,
+      source_policy_count: 0,
+      binding_count: 0,
+      run_count: 0,
+      step_count: 0,
+    }]);
   });
 
   test("rejects unsafe workflow bindings and leaves create-new drafts unbound", async () => {
