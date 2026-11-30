@@ -12,11 +12,13 @@ let jsonRequest;
 let verifyDispatcher;
 let runDispatcherReadout;
 let customDomainFailures;
+let checkDomain;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
-  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, customDomainFailures } = await import('../../../scripts/deploy/console-v2-dev.mjs'));
+  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, customDomainFailures, checkDomain } =
+    await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
 beforeEach(() => {
@@ -32,17 +34,77 @@ beforeEach(() => {
   };
 });
 
+const customDomain = { hostname: 'console.example.test', service: 'console-dev', enabled: true, previews_enabled: false };
+const otherDomain = { ...customDomain, hostname: 'other.example.test' };
+
 test('names each failed custom-domain condition without printing the host or Worker name', () => {
-  const ok = { hostname: 'console.example.test', service: 'console-dev', enabled: true, previews_enabled: false };
-  expect(customDomainFailures([ok], ok.hostname, ok.service)).toEqual([]);
-  expect(customDomainFailures(null, ok.hostname, ok.service)).toEqual(['result is not a list']);
-  expect(customDomainFailures([], ok.hostname, ok.service)).toEqual(['expected 1 domain, got 0']);
-  const withoutPreviews = { ...ok };
+  expect(customDomainFailures([customDomain], customDomain.hostname, customDomain.service)).toEqual([]);
+  expect(customDomainFailures(null, customDomain.hostname, customDomain.service)).toEqual(['result is not a list']);
+  const withoutPreviews = { ...customDomain, service: 'other', enabled: false };
   delete withoutPreviews.previews_enabled;
-  expect(customDomainFailures([{ ...withoutPreviews, service: 'other', enabled: false }], ok.hostname, ok.service))
-    .toEqual(['service differs', 'enabled=false', 'previews_enabled=undefined']);
-  expect(customDomainFailures([{ ...ok, hostname: 'other.example.test' }], ok.hostname, ok.service).join(' '))
-    .not.toContain('example.test');
+  expect(customDomainFailures([withoutPreviews], customDomain.hostname, customDomain.service))
+    .toEqual(['visible domains=1, matching hostname=1', 'service differs', 'enabled=false', 'previews_enabled=undefined']);
+});
+
+test.each([
+  ['zero visible domains', [], 'visible domains=0, matching hostname=0'],
+  ['one visible domain with a different hostname', [otherDomain], 'visible domains=1, matching hostname=0'],
+  ['two matching domains', [customDomain, customDomain], 'visible domains=2, matching hostname=2'],
+])('reports the counts for %s', (_, domains, counts) => {
+  expect(customDomainFailures(domains, customDomain.hostname, customDomain.service))
+    .toEqual([`expected 1 matching domain (${counts})`]);
+});
+
+test.each([
+  [{ previews_enabled: true }, 'previews_enabled=true'],
+  [{ enabled: 'true' }, 'enabled=string'],
+])('rejects custom-domain flags %j', (flags, failure) => {
+  expect(customDomainFailures([{ ...customDomain, ...flags }], customDomain.hostname, customDomain.service))
+    .toEqual(['visible domains=1, matching hostname=1', failure]);
+});
+
+test('matches one uppercase hostname among the visible domains', () => {
+  const uppercaseDomain = { ...customDomain, hostname: customDomain.hostname.toUpperCase() };
+  expect(customDomainFailures([otherDomain, uppercaseDomain], customDomain.hostname, customDomain.service)).toEqual([]);
+});
+
+const missingDomainMessage = 'The approved custom domain must route to the DEV Worker with previews disabled. '
+  + 'Failed: expected 1 matching domain (visible domains=0, matching hostname=0)';
+
+test('reports account domain count and Worker visibility when the DEV host has no match', async () => {
+  const cf = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([otherDomain]).mockResolvedValueOnce({});
+  await expect(checkDomain(cf, customDomain.hostname, customDomain.service))
+    .rejects.toThrow(new Error(`${missingDomainMessage}, account domains=1, worker visible=yes.`));
+  expect(cf.mock.calls.map(([path]) => path)).toEqual([
+    `/domains?service=${customDomain.service}`, '/domains', `/scripts/${customDomain.service}/settings`,
+  ]);
+});
+
+test('reports unavailable diagnostics with only their HTTP status', async () => {
+  const cf = jest.fn().mockResolvedValueOnce([])
+    .mockRejectedValueOnce(Object.assign(new Error(otherDomain.hostname), { status: 403 }))
+    .mockRejectedValueOnce(Object.assign(new Error(customDomain.service), { status: 401 }));
+  await expect(checkDomain(cf, customDomain.hostname, customDomain.service)).rejects.toThrow(new Error(
+    `${missingDomainMessage}, account domains=unavailable (HTTP 403), worker visible=unavailable (HTTP 401).`,
+  ));
+});
+
+test.each([{ status: 404 }, { hasCloudflareError: true }])('reports an invisible Worker for %j', async failure => {
+  const cf = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([])
+    .mockRejectedValueOnce(Object.assign(new Error(customDomain.service), failure));
+  await expect(checkDomain(cf, customDomain.hostname, customDomain.service))
+    .rejects.toThrow(new Error(`${missingDomainMessage}, account domains=0, worker visible=no.`));
+});
+
+test('checks the subdomain without diagnostics when the custom domain matches', async () => {
+  const cf = jest.fn().mockResolvedValueOnce([customDomain]).mockResolvedValueOnce({
+    enabled: false,
+    previews_enabled: false,
+  });
+  await expect(checkDomain(cf, customDomain.hostname, customDomain.service)).resolves.toBeUndefined();
+  expect(cf.mock.calls.map(([path]) => path)).toEqual([
+    `/domains?service=${customDomain.service}`, `/scripts/${customDomain.service}/subdomain`,
+  ]);
 });
 
 test('rejects requests from a different origin before fetching assets', async () => {

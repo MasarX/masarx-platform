@@ -767,6 +767,7 @@ function routeStopToMapStop(stop: MobileV2RouteStop): MobileV2MapStop {
     etaMin: 0,
     distanceKm: 0,
     cod: stop.cod,
+    codCurrency: stop.codCurrency,
     latitude: stop.latitude ?? null,
     longitude: stop.longitude ?? null,
     accuracyM: stop.accuracyM ?? null,

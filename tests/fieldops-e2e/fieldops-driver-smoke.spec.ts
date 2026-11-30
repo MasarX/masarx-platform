@@ -2,6 +2,7 @@ import { expect, test, type Page, type Response, type TestInfo } from '@playwrig
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
+import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
 
 const { connection, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const hosted = '@disposable-backend';
@@ -276,7 +277,8 @@ async function ledger(driver: Driver, other: Driver) {
 }
 
 async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual_entry') {
-  await page.getByText('Parcels', { exact: true }).locator('..').getByRole('button').click();
+  await page.getByRole('button', { name: EN_STRINGS.detail.scanParcel, exact: true })
+    .and(page.getByTestId('mobile-v2-stop-scan-parcel')).click();
   await expect(scanSheet(page)).toBeVisible();
   if (mode === 'manual_entry') {
     await page.getByRole('button', { name: 'Type code', exact: true }).click();

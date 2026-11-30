@@ -62,6 +62,8 @@ export interface MobileV2MapStop {
   readonly etaMin: number;
   readonly distanceKm: number;
   readonly cod: number;
+  /** #600: the stop's own COD currency; when absent the screen currency applies. */
+  readonly codCurrency?: string;
   readonly latitude?: number | null;
   readonly longitude?: number | null;
   readonly accuracyM?: number | null;
@@ -423,7 +425,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       {/* Design ScrMap (flow-route.jsx:267) renders the
                           active-stop COD chip as the raw value + ﷼
                           (`{active.cod} ﷼`) — no thousands separator. */}
-                      {formatMobileV2CurrencyCompact(active.cod, currency, { grouped: false })}
+                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false })}
                     </FxChip>
                   ) : null}
                   <FxChip theme={theme} dense mono>
