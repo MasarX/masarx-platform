@@ -214,7 +214,7 @@
     "file": "tests/integration/mapping-studio-runtime-save.test.js",
     "kind": "known-failure",
     "runner": "Hosted integration",
-    "reason": "Hosted results differ from the current integration assertions",
+    "reason": "Webhook mapping persistence differs from the saved mapping contract (#927), and operation template readback omits the saved method (#928)",
     "issue": "#575",
     "expires": "2026-12-08"
   }
