@@ -7,6 +7,10 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 
+const webFlowCommitter = {
+  GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: ['noreply', 'github.com'].join('@'),
+};
+
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'privacy-check-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -65,24 +69,50 @@ test('privacy check rejects each seeded rule, including findings removed by a la
   ].sort());
 });
 
-test('privacy check scans only additions and accepts GitHub squash attribution only in the merge group', t => {
+test('privacy check scans only additions and accepts GitHub squash attribution on both events', t => {
   const { email, git, scan, write } = fixture(t);
   const inherited = [10, 9, 8, 7].join('.');
   write('sample.txt', `${inherited}\n`);
   git(['add', '.']);
   git(['commit', '-qm', 'Base']);
   const base = git(['rev-parse', 'HEAD']);
+  const stackedBase = git(['commit-tree', `${base}^{tree}`, '-p', base, '-m', 'Stack base']);
   write('sample.txt', `${inherited}\n203.0.113.10\n`);
   git(['add', '.']);
-  git(['commit', '-qm', `Public example\n\nCo-authored-by: Fixture <${email}>`], {
-    GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: ['noreply', 'github.com'].join('@'),
-  });
+  const footer = `Co-authored-by: Fixture <${email}>`;
+  git(['commit', '-qm', `Public example\n\n${footer}`], webFlowCommitter);
 
   const group = scan(base, 'merge_group');
   assert.equal(group.status, 0, group.stderr);
   assert.equal(group.stderr, '');
   assert.equal(group.stdout, '');
+  git(['commit', '--allow-empty', '-qm', 'Stacked change']);
+  const stackedPr = scan(stackedBase);
+  assert.equal(stackedPr.status, 0, stackedPr.stderr);
+  assert.equal(stackedPr.stderr, '');
+  assert.equal(stackedPr.stdout, '');
+
+  git(['commit', '--allow-empty', '-qm', `Manual trailer\n\n${footer}`]);
   const pr = scan(base);
   assert.equal(pr.status, 1);
   assert.equal(pr.stderr, `co-author-trailer commit/${git(['rev-parse', 'HEAD'])}:5\n`);
+});
+
+test('privacy check rejects a different author or a non-final squash footer on pull requests', t => {
+  const { email, git, scan } = fixture(t);
+  const otherEmail = ['other-fixture[bot]', 'users.noreply.github.com'].join('@');
+  git(['commit', '--allow-empty', '-qm', 'Base']);
+  let base = git(['rev-parse', 'HEAD']);
+
+  for (const footer of [
+    `Co-authored-by: Other Fixture <${otherEmail}>`,
+    `Co-authored-by: Fixture <${email}>\nAdditional text`,
+  ]) {
+    git(['commit', '--allow-empty', '-qm', `Candidate\n\n${footer}`], webFlowCommitter);
+    const head = git(['rev-parse', 'HEAD']);
+    const result = scan(base);
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, `co-author-trailer commit/${head}:5\n`);
+    base = head;
+  }
 });
