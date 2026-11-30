@@ -13,11 +13,12 @@ let verifyDispatcher;
 let runDispatcherReadout;
 let customDomainFailures;
 let checkDomain;
+let checkDispatcherStage;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
-  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, customDomainFailures, checkDomain } =
+  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, customDomainFailures, checkDomain, checkDispatcherStage } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -215,6 +216,34 @@ test('rewrites HTML metadata and replaces only placeholder nonces on each respon
     if (original === undefined) delete global.HTMLRewriter;
     else global.HTMLRewriter = original;
   }
+});
+
+test.each([
+  ['timeout', { name: 'TimeoutError' }, undefined],
+  ['HTTP 403', { status: 403 }, undefined],
+  ['check failed', { status: '403' }, undefined],
+  ['HTTP 401', {}, () => 401],
+])('reports the readout stage and %s without forwarding error details', async (reason, details, readStatus) => {
+  const privateError = Object.assign(new Error('private origin and request data'), details);
+  const check = jest.fn().mockRejectedValue(privateError);
+
+  await expect(checkDispatcherStage(() => 'dispatcher check', check, readStatus)).rejects.toMatchObject({
+    message: `The DEV dispatcher did not render a shipment from the live API. Stage: dispatcher check (${reason}).`,
+    exitCode: 1,
+  });
+});
+
+test.each([
+  ['HTTP 403', { status: 403 }],
+  ['timeout', { name: 'TimeoutError' }],
+  ['check failed', { message: 'DEV_DISPATCHER_UNVERIFIED' }],
+])('keeps the documented identity code with the readout stage and %s', async (reason, details) => {
+  const check = jest.fn().mockRejectedValue(Object.assign(new Error('private origin and request data'), details));
+
+  await expect(checkDispatcherStage('password sign-in request', check, undefined, 'DEV_DISPATCHER_UNVERIFIED')).rejects.toMatchObject({
+    message: `The DEV dispatcher did not render a shipment from the live API. Stage: password sign-in request (DEV_DISPATCHER_UNVERIFIED, ${reason}).`,
+    exitCode: 1,
+  });
 });
 
 const sweepSession = {
