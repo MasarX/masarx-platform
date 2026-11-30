@@ -20,7 +20,7 @@ const legacyShimModule = require.resolve('../ops/ci/install-unit-qualification-d
 const { legacyCmdShimTargetPatternFlags, legacyCmdShimTargetPatternSource } = require(legacyShimModule);
 const { generate } = require('./generate-migration-exceptions.cjs');
 const { rewrite, policyDecision } = require('./docker-images.cjs');
-const { sanitize, outputTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
+const { sanitize, outputTail, gradleFailureTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
 const { detect } = require('./tasks.cjs');
 assert.equal(
   installCommandPatternSource,
@@ -57,6 +57,25 @@ assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.i
 
 assert.equal(outputTail('safe\n'.repeat(200)).split('\n').length <= 80, true);
 assert.equal(outputTail('x'.repeat(20000)).length, 16384);
+const gradleLog = [
+  '* What went wrong:',
+  "Execution failed for task ':app:packageRelease'.",
+  '> A failure occurred while executing IncrementalSplitterRunnable',
+  '* Try:',
+  'Run with --info for more log output.',
+  '* Exception is:',
+  'Caused by: org.gradle.workers.WorkerExecutionException: Packaging failed',
+  `Caused by: java.io.IOException: Synthetic file could not be written (${sensitive[0]})`,
+  ...Array(100).fill('    at synthetic.PackageWorker.run(PackageWorker.java:12)'),
+  'BUILD FAILED',
+].join('\r\n');
+const gradleTail = gradleFailureTail(gradleLog, sensitive);
+assert.match(gradleTail, /Execution failed for task ':app:packageRelease'/);
+assert.match(gradleTail, /Caused by: java\.io\.IOException: Synthetic file could not be written \(\[REDACTED\]\)$/);
+const manyCauses = gradleFailureTail(`${'Caused by: synthetic wrapper\n'.repeat(30)}Caused by: synthetic root`);
+assert.equal(manyCauses.split('\n').length, 24);
+assert.ok(manyCauses.endsWith('Caused by: synthetic root'));
+assert.equal(Buffer.byteLength(gradleFailureTail(`Caused by: ${'x'.repeat(5000)}`)), 4096);
 assert.deepEqual(environmentSecrets({ TOKEN: 'synthetic-value', ORDINARY: 'visible' }), ['synthetic-value']);
 const failure = failureDetails({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' }, stderr: rawDiagnostic }, [sensitive[0]]);
 assert.equal(failure.timeout, true); assert.equal(failure.signal, 'SIGTERM'); assert.equal(failure.exitCode, null);
