@@ -229,3 +229,47 @@ test('DEV deploy writes the environment marker and verifies its digest before up
   expect(() => verify('dev', 'stg')).toThrow('digest mismatch');
   expect(() => verify('dev')).toThrow('digest mismatch');
 });
+
+test('staging refuses direct transport even for an exactly allowlisted public IP', async () => {
+  const worker = loadWorker({
+    env: { EDGE_ENVIRONMENT: 'stg' },
+    spec: { url: `${httpsPrefix}${publicIpv4}/call` },
+    policy: { transport_mode: 'direct_trusted_host', domain_allowlist: [publicIpv4] },
+  });
+  const { status, data } = await worker.invoke();
+  expect(status).toBe(502);
+  expect(data.result.error).toContain('staging requires guarded proxy transport');
+  expect(worker.resolveDns).not.toHaveBeenCalled();
+  expect(worker.fetch).not.toHaveBeenCalled();
+});
+
+test.each(['stg', 'dev', undefined])('staging only accepts its own Edge environment marker digest (%s)', marker => {
+  const deployPath = resolve(__dirname, '../../../.github/workflows/deploy.yml');
+  const workflow = yaml.parse(readFileSync(deployPath, 'utf8'));
+  const { run } = workflow.jobs.database.steps.find(step => step.id === 'deploy');
+  const mint = run.match(/node <<'NODE'\n([\s\S]+?)\nNODE/);
+  const writeFileSync = jest.fn();
+  const deps = name => name === 'node:fs'
+    ? { writeFileSync }
+    : { buildEdgeDbJwtBundle: () => ({
+      marketing_db_jwt: ['fixture', Buffer.from(JSON.stringify({ role: 'edge_marketing_role' })).toString('base64url'),
+        'fixture'].join('.'),
+    }) };
+  const runtime = { env: { DEPLOY_ENV: 'stg', EDGE_SECRET_FILE: 'fixture.env' }, exit: jest.fn() };
+  new Function('require', 'process', 'console', mint[1])(deps, runtime, { log: jest.fn() });
+  expect(runtime.exit).not.toHaveBeenCalled();
+  const local = writeFileSync.mock.calls[0][1];
+  expect(local).toMatch(/^EDGE_ENVIRONMENT=stg$/m);
+
+  const readBack = run.match(/secrets list[^\n]+\|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/);
+  const recorded = [['MARKETING_DB_JWT', local.match(/^MARKETING_DB_JWT=(.+)$/m)[1]]];
+  if (marker !== undefined) recorded.push(['EDGE_ENVIRONMENT', marker]);
+  const listed = recorded.map(([name, value]) => ({ name, value: createHash('sha256').update(value).digest('hex') }));
+  const verifyDeps = name => name === 'node:fs'
+    ? { readFileSync: file => file === 0 ? JSON.stringify(listed) : local }
+    : { createHash };
+  expect(run.indexOf('secrets set')).toBeLessThan(readBack.index);
+  expect(readBack.index).toBeLessThan(run.indexOf('functions deploy'));
+  new Function('require', 'process', readBack[1])(verifyDeps, runtime);
+  expect(runtime.exit.mock.calls).toEqual(marker === 'stg' ? [] : [[1]]);
+});
