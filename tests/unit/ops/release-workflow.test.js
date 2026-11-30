@@ -1,12 +1,16 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const yaml = require('yaml');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/release-on-tag.yml'), 'utf8');
 const workflow = yaml.parse(body);
-const { verify, build } = workflow.jobs;
+const { verify, publish } = workflow.jobs;
+const stagingPath = '.github/workflows/deploy-stg.yml';
+const staging = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../', stagingPath), 'utf8'));
+const deploy = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
 const gate = verify.steps.find(step => step.id === 'verify').run;
 const sharedPath = 'scripts/deploy/require-ci-gate.sh';
 const sharedGate = fs.readFileSync(path.resolve(__dirname, '../../../', sharedPath), 'utf8');
@@ -34,54 +38,68 @@ describe('release workflow contract', () => {
 
   test('gives the two bounded jobs only the permissions they use', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(Object.keys(workflow.jobs)).toEqual(['verify', 'build']);
+    expect(Object.keys(workflow.jobs)).toEqual(['verify', 'publish']);
     expect(verify.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
-    expect(build.permissions).toEqual({ contents: 'write', 'id-token': 'write', attestations: 'write' });
-    for (const job of [verify, build]) {
+    expect(publish.permissions).toEqual({ contents: 'write', attestations: 'read', actions: 'read' });
+    for (const job of [verify, publish]) {
       expect(job.strategy).toBeUndefined();
       expect(job['timeout-minutes']).toBeGreaterThan(0);
     }
   });
 
-  test('binds the build and public CI queries to the verified tag commit', () => {
+  test('binds candidate selection and public CI queries to the verified tag commit', () => {
     expect(gate).toContain('git rev-parse --verify "$GITHUB_REF^{commit}"');
     expect(gate).toContain('"$sha" != "$(git rev-parse HEAD)"');
     expect(gate).toContain(`bash ${sharedPath} "$GITHUB_REPOSITORY" "$sha"`);
     expect(verify.steps[0].with['sparse-checkout'].split('\n')).toContain(sharedPath);
     expect(sharedGate).toContain('actions/workflows/public-ci.yml/runs?head_sha=$sha');
     expect(sharedGate).toContain('commits/$sha/check-runs?check_name=ci-gate&filter=all');
-    expect(build.needs).toBe('verify');
-    expect(build.steps[0].with.ref).toBe('${{ needs.verify.outputs.sha }}');
+    expect(publish.needs).toBe('verify');
+    expect(publish.env.RELEASE_SHA).toBe('${{ needs.verify.outputs.sha }}');
+    expect(publish.steps[0].run).toContain('actions/workflows/deploy-stg.yml/runs?head_sha=$RELEASE_SHA');
   });
 
-  test('pins GitHub-owned actions and attests the artifact before publishing', () => {
-    const actions = [verify, build].flatMap(job => job.steps.filter(step => step.uses));
-    for (const { uses } of actions) {
-      expect(uses).toMatch(/^(actions|github)\/[\w/-]+@[a-f0-9]{40}$/);
-      expect(body.split('\n').find(line => line.includes(uses))).toMatch(/ # v\d/);
+  test('pins GitHub-owned actions and verifies the staging attestation before publishing', () => {
+    const pinnedJobs = [
+      ['.github/workflows/release-on-tag.yml', [verify, publish]],
+      [stagingPath, [staging.jobs['qualify-landing']]],
+    ];
+    for (const [workflowPath, jobs] of pinnedJobs) {
+      const source = fs.readFileSync(path.resolve(__dirname, '../../..', workflowPath), 'utf8');
+      for (const { uses } of jobs.flatMap(job => job.steps.filter(step => step.uses))) {
+        expect(uses).toMatch(/^(actions|github)\/[\w/-]+@[a-f0-9]{40}$/);
+        expect(source.split('\n').find(line => line.includes(uses))).toMatch(/ # v\d/);
+      }
     }
-    const attest = build.steps.find(step => step.uses?.startsWith('actions/attest-build-provenance@'));
+    const attest = staging.jobs['qualify-landing'].steps.find(step => step.uses?.startsWith('actions/attest-build-provenance@'));
     expect(attest?.with['subject-checksums']).toBe('release/SHA256SUMS');
-    const publish = build.steps.at(-1);
-    expect(build.steps.indexOf(attest)).toBeLessThan(build.steps.indexOf(publish));
-    expect(publish.run).toContain('"$current_sha" != "$RELEASE_SHA"');
-    expect(publish.run).toContain('gh release create "$RELEASE_TAG" release/landing.tar.gz release/SHA256SUMS');
-    expect(publish.run).toContain('--verify-tag');
+    const publication = publish.steps.at(-1);
+    expect(publish.steps.at(-2).run).toContain('gh attestation verify landing.tar.gz');
+    expect(publish.steps.at(-2).env.ATTESTED_RUNNER_ENVIRONMENT).toBe('github-hosted');
+    expect(publication.run).toContain('"$current_sha" != "$RELEASE_SHA"');
+    expect(publication.run).toContain('gh release create "$RELEASE_TAG" release/landing.tar.gz release/SHA256SUMS');
+    expect(publication.run).toContain('--verify-tag');
+    expect(publish.steps.map(step => step.id || step.name)).toEqual([
+      'candidate', 'Download the archive from that staging attempt', 'archive', 'Publish GitHub release',
+    ]);
   });
 
   test('normalizes archive order, ownership and timestamps before checksumming', () => {
-    const pack = build.steps.find(step => step.run?.includes('sha256sum landing.tar.gz'));
+    const pack = deploy.jobs.landing.steps.find(step => step.run?.includes('sha256sum landing.tar.gz'));
     expect(pack.run).toContain('git show -s --format=%ct HEAD');
     expect(pack.run).toContain('tar --sort=name --mtime="@$commit_time" --owner=0 --group=0 --numeric-owner');
     expect(pack.run).toContain('gzip -n > release/landing.tar.gz');
     expect(pack.run).toContain('sha256sum landing.tar.gz > SHA256SUMS');
+    expect(pack.run).toContain('tar -xzf release/landing.tar.gz -C "$RUNNER_TEMP/landing-pages"');
   });
 
   test('avoids deployment, environment bindings and repository secrets', () => {
-    expect(body.replaceAll(sharedPath, 'require-ci-gate.sh'))
+    const source = body.replaceAll(sharedPath, 'require-ci-gate.sh')
+      .replaceAll(stagingPath, 'staging-workflow.yml').replaceAll('/deploy-stg.yml/runs', '/staging-workflow.yml/runs');
+    expect(source)
       .not.toMatch(/\b(?:deploy(?:ment)?|npm\s+publish|gh-pages|pages\s+deploy|vercel|cloudflare|wrangler|secrets)\b|^\s*environment:/im);
-    const tokenBindings = [verify, build].flatMap(job => job.steps.map(step => step.env?.GH_TOKEN).filter(Boolean));
-    expect(tokenBindings).toEqual(['${{ github.token }}', '${{ github.token }}']);
+    const tokenBindings = [verify, publish].flatMap(job => job.steps.map(step => step.env?.GH_TOKEN).filter(Boolean));
+    expect(tokenBindings).toEqual(Array(4).fill('${{ github.token }}'));
   });
 });
 
@@ -180,5 +198,131 @@ describe('release admission behavior', () => {
     expect(result.stdout).toBe('');
     if (accepted) expect(result.stderr).toBe('');
     else expect(result.stderr).toContain('Release requires a successful ci-gate');
+  });
+});
+
+describe('Landing archive promotion and rollback', () => {
+  const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const repo = 'example/platform';
+  const sha = 'a'.repeat(40);
+  const tag = 'v1.2.3';
+  const candidateTag = `${tag}-rc.2`;
+  const run = {
+    id: 10, run_number: 10, run_attempt: 2, head_repository: { id: 1 }, head_sha: sha,
+    head_branch: candidateTag, event: 'push', status: 'completed', conclusion: 'success',
+  };
+  let directory;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-promotion-'));
+  });
+  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  function shell(script, env = {}, cwd = directory) {
+    const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script], {
+      cwd, encoding: 'utf8', timeout: 10000, windowsHide: true,
+      env: {
+        ...process.env, GITHUB_REPOSITORY: repo, REPO: repo, GITHUB_REPOSITORY_ID: '1',
+        RELEASE_TAG: tag, RELEASE_SHA: sha, CANDIDATE_TAG: candidateTag, GITHUB_OUTPUT: 'github-output', ...env,
+      },
+    });
+    expect(result.error).toBeUndefined();
+    return result;
+  }
+
+  test.each([
+    ['exact successful attempt', [run], true],
+    ['exact successful dispatch', [{ ...run, event: 'workflow_dispatch' }], true],
+    ['older run after unrelated newer runs', [run, { ...run, run_number: 11, head_sha: 'b'.repeat(40) },
+      { ...run, run_number: 12, head_branch: 'v2.0.0-rc.1' }, { ...run, run_number: 13, head_repository: { id: 2 } }], true],
+    ['newer failed run for the same candidate SHA', [run, { ...run, run_number: 11, conclusion: 'failure' }], false],
+    ['newer pending run for the same candidate SHA', [run, { ...run, run_number: 11, status: 'in_progress' }], false],
+    ['missing staging run', [], false],
+    ['wrong SHA', [{ ...run, head_sha: 'b'.repeat(40) }], false],
+    ['malformed candidate tag', [{ ...run, head_branch: `${tag}-rc.02` }], false],
+    ['missing attempt number', [{ ...run, run_attempt: null }], false],
+  ])('selects a staging run only with eligible evidence: %s', (_label, runs, accepted) => {
+    const result = shell(`
+      gh() {
+        test "$*" = "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/workflows/deploy-stg.yml/runs?head_sha=$RELEASE_SHA&per_page=100"
+        printf '%s' "$RUNS"
+      }
+      ${publish.steps[0].run}`,
+    { RUNS: JSON.stringify(runs.map(row => ({ workflow_runs: [row] }))) });
+    expect(result.status).toBe(accepted ? 0 : 1);
+    const output = path.join(directory, 'github-output');
+    if (accepted) expect(fs.readFileSync(output, 'utf8')).toBe(`run=10\nattempt=2\ntag=${candidateTag}\n`);
+    else expect(fs.existsSync(output)).toBe(false);
+  });
+
+  const attestation = `
+    gh() {
+      test "$*" = "attestation verify landing.tar.gz --repo $REPO --signer-workflow $REPO/.github/workflows/deploy-stg.yml --signer-digest $RELEASE_SHA --source-digest $RELEASE_SHA --source-ref refs/tags/$CANDIDATE_TAG --format json" || return 2
+      test "$ATTESTED" = true || return 1
+      printf '%s' "$ATTESTATION_RESULTS"
+    }
+  `;
+
+  test.each([
+    'valid', 'changed archive', 'changed checksum', 'missing checksum', 'missing archive',
+    'invalid attestation', 'unexpected signing runner', 'missing signing runner',
+  ])(
+    'release and rollback verification with %s', state => {
+      const release = path.join(directory, 'release');
+      fs.mkdirSync(release);
+      const archive = Buffer.from('fixture Landing archive bytes');
+      const digest = createHash('sha256').update(archive).digest('hex');
+      if (state !== 'missing archive') {
+        fs.writeFileSync(path.join(release, 'landing.tar.gz'), state === 'changed archive' ? 'changed bytes' : archive);
+      }
+      if (state !== 'missing checksum') {
+        fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  landing.tar.gz\n`);
+      }
+      const trustedRunner = 'fixture-hosted';
+      const runnerEnvironment = state === 'unexpected signing runner' ? 'fixture-other' : trustedRunner;
+      const certificate = state === 'missing signing runner' ? {} : { runnerEnvironment };
+      const env = {
+        ATTESTED: String(state !== 'invalid attestation'),
+        ATTESTATION_RESULTS: JSON.stringify([{ verificationResult: { signature: { certificate } } }]),
+        ATTESTED_RUNNER_ENVIRONMENT: trustedRunner,
+        LANDING_DIGEST: digest,
+      };
+      const verified = shell(attestation + publish.steps[2].run, env);
+      expect(verified.status === 0).toBe(state === 'valid');
+      const docs = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8');
+      const rollback = docs.split('### Landing archive retention and rollback')[1].split('```bash\n')[1].split('```')[0];
+      const restored = shell(attestation + rollback, env, release);
+      expect(restored.status === 0).toBe(state === 'valid');
+      if (state === 'valid') {
+        expect(fs.readFileSync(path.join(release, 'github-output'), 'utf8')).toBe(`digest=${digest}\n`);
+        expect(fs.readFileSync(path.join(release, 'landing.tar.gz'))).toEqual(archive);
+      }
+    },
+  );
+
+  test('publishes the verified archive and checksum without changing either asset', () => {
+    const archive = Buffer.from('fixture staging archive');
+    const digest = createHash('sha256').update(archive).digest('hex');
+    const checksum = `${digest}  landing.tar.gz\n`;
+    const release = path.join(directory, 'release');
+    fs.mkdirSync(release);
+    fs.writeFileSync(path.join(release, 'landing.tar.gz'), archive);
+    fs.writeFileSync(path.join(release, 'SHA256SUMS'), checksum);
+    const publication = shell(`
+      gh() {
+        case "$1 $2" in
+          'api repos/example/platform/commits/refs%2Ftags%2Fv1.2.3') printf '%s' "$RELEASE_SHA" ;;
+          'release create')
+            test "$3" = "$RELEASE_TAG"
+            mkdir published
+            cp -- "$4" "$5" published/
+            ;;
+          *) return 2 ;;
+        esac
+      }
+      ${publish.steps.at(-1).run}`, { LANDING_DIGEST: digest, STAGING_RUN: '10', STAGING_ATTEMPT: '2' });
+    expect(publication.status).toBe(0);
+    expect(fs.readFileSync(path.join(directory, 'published/landing.tar.gz'))).toEqual(archive);
+    expect(fs.readFileSync(path.join(directory, 'published/SHA256SUMS'), 'utf8')).toBe(checksum);
   });
 });

@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(27);
+SELECT plan(28);
 
 SET search_path TO public, pgtap, extensions, pg_temp;
 
@@ -123,27 +123,34 @@ ON CONFLICT (id) DO UPDATE
        mapping_version = EXCLUDED.mapping_version,
        notes = EXCLUDED.notes;
 
+WITH readback AS (
+  SELECT public.shipment_webhook_mapping_readback_v1(mapping_config)->'effective_mapping_config' AS config
+  FROM public.mapping_configs
+  WHERE id = '00000000-0000-0000-0000-00000000ad51'::uuid
+)
 SELECT ok(
-  EXISTS (
-    SELECT 1
-      FROM public.mapping_configs
-     WHERE id = '00000000-0000-0000-0000-00000000ad51'::uuid
-       AND mapping_config#>>'{metadata,payload_shape}' = 'external_shipment_envelope_v1'
-       AND mapping_config#>>'{metadata,short_address_profile}' = 'sa_short_national_address_v1'
-  ),
-  'mapping_configs trigger normalizes product-created minimal shipment mappings'
+  (SELECT config#>>'{metadata,payload_shape}' = 'external_shipment_envelope_v1'
+      AND config#>>'{metadata,short_address_profile}' = 'sa_short_national_address_v1' FROM readback),
+  'effective readback preserves the default payload shape and short address profile'
 );
 
+WITH readback AS (
+  SELECT public.shipment_webhook_mapping_readback_v1(mapping_config)->'effective_mapping_config' AS config
+  FROM public.mapping_configs
+  WHERE id = '00000000-0000-0000-0000-00000000ad51'::uuid
+)
 SELECT ok(
-  EXISTS (
-    SELECT 1
-      FROM public.mapping_configs
-     WHERE id = '00000000-0000-0000-0000-00000000ad51'::uuid
-       AND mapping_config#>'{transforms,shipment}' IS NOT NULL
-       AND mapping_config#>'{transforms,recipient}' IS NOT NULL
-       AND mapping_config#>'{transforms,address}' IS NOT NULL
-  ),
-  'normalized product-created mapping carries shipment, recipient, and address transforms'
+  (SELECT config#>'{transforms,shipment}' IS NOT NULL
+      AND config#>'{transforms,recipient}' IS NOT NULL
+      AND config#>'{transforms,address}' IS NOT NULL FROM readback),
+  'effective readback carries shipment, recipient, and address transforms'
+);
+
+SELECT is(
+  (SELECT mapping_config FROM public.mapping_configs
+    WHERE id = '00000000-0000-0000-0000-00000000ad51'::uuid),
+  '{"target":"shipments.create"}'::jsonb,
+  'stored shipment-create mapping contains only the submitted target'
 );
 
 WITH mapped AS (
