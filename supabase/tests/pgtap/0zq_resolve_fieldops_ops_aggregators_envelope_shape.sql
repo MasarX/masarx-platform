@@ -25,7 +25,7 @@
 --     so ladder tables remain untouched on rollback.
 
 BEGIN;
-SELECT plan(43);
+SELECT plan(50);
 
 -- ===========================================================================
 -- Synthetic auth session: bind a deterministic user uuid and authenticated
@@ -548,6 +548,57 @@ BEGIN
     (api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run))->'recon')::text,
     true
   );
+  PERFORM set_config('pgtap.eor_mixed_driver', v_driver::text, true);
+  PERFORM set_config('pgtap.eor_mixed_other_route', v_foreign_run::text, true);
+
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+END $$;
+
+-- The writer timestamps decisions by statement, so submit the new snapshot
+-- in a separate statement from the existing legacy reconciliation.
+DO $$
+DECLARE
+  v_run UUID := (current_setting('pgtap.eor_mixed_recon')::jsonb->>'route_run_id')::uuid;
+  v_foreign_run UUID := current_setting('pgtap.eor_mixed_other_route')::uuid;
+  v_mixed_cash JSONB;
+  v_mixed_submit JSONB;
+  v_mixed_key UUID := gen_random_uuid();
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', current_setting('pgtap.eor_mixed_driver'), true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  v_mixed_cash := jsonb_set(
+    jsonb_set(current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency', '{0,counted}', '35.25'),
+    '{1,counted}', '130.50'
+  );
+  v_mixed_submit := api.submit_fieldops_eod_recon_v2(3, 0, v_mixed_cash, 'synced', v_mixed_key, v_run);
+  PERFORM set_config('pgtap.eor_mixed_submit', v_mixed_submit::text, true);
+  PERFORM set_config(
+    'pgtap.eor_mixed_saved',
+    (api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run))->'last_recon')::text,
+    true
+  );
+  PERFORM set_config(
+    'pgtap.eor_mixed_replay',
+    api.submit_fieldops_eod_recon_v2(3, 0, v_mixed_cash, 'synced', v_mixed_key, v_run)::text,
+    true
+  );
+
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           v_mixed_cash, 'synced', gen_random_uuid(), v_foreign_run),
+    '42501', NULL, 'currency reconciliation rejects another driver route'
+  );
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           v_mixed_cash || v_mixed_cash, 'synced', gen_random_uuid(), v_run),
+    '22023', NULL, 'currency reconciliation rejects duplicate currency entries'
+  );
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           '[]', 'synced', v_mixed_key, v_run),
+    '22023', NULL, 'currency reconciliation rejects a replay with altered cash amounts'
+  );
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
@@ -557,6 +608,27 @@ SELECT is(
   current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency',
   '[{"currency":"AED","declared":40.25,"counted":40.25},{"currency":"SAR","declared":125.50,"counted":125.50}]'::jsonb,
   'EOR reconciliation keeps collected amounts separate by currency'
+);
+
+SELECT is(
+  (current_setting('pgtap.eor_mixed_recon')::jsonb->>'cash_declared')::numeric,
+  165.75::numeric,
+  'EOR legacy scalar remains compatible with the previous FieldOps release'
+);
+SELECT is(
+  current_setting('pgtap.eor_mixed_submit')::jsonb->>'state',
+  'with_variances',
+  'opposite variances in different currencies do not cancel'
+);
+SELECT is(
+  current_setting('pgtap.eor_mixed_saved')::jsonb->'cash_by_currency',
+  '[{"currency":"AED","declared":40.25,"counted":35.25},{"currency":"SAR","declared":125.50,"counted":130.50}]'::jsonb,
+  'EOR saved reconciliation reads back both currencies with their counted amounts'
+);
+SELECT is(
+  current_setting('pgtap.eor_mixed_replay')::jsonb->>'decision_log_id',
+  current_setting('pgtap.eor_mixed_submit')::jsonb->>'decision_log_id',
+  'currency reconciliation replays the same decision id'
 );
 
 SELECT * FROM finish();

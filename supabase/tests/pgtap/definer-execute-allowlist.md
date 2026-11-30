@@ -101,6 +101,7 @@ grant rows labeled `unreviewed: pending audit L-secdef-misses`.
 | `public.st_estimatedextent(text, text, text)` | anon, authenticated | Extension member, excluded |
 | `public.st_estimatedextent(text, text, text, boolean)` | anon, authenticated | Extension member, excluded |
 | `public.submit_fieldops_eod_recon_v1(integer, integer, numeric, numeric, text, uuid, uuid)` | authenticated | FieldOps reconciliation through its SECURITY INVOKER API wrapper |
+| `public.submit_fieldops_eod_recon_v2(integer, integer, jsonb, text, uuid, uuid)` | authenticated | FieldOps reconciliation by currency with a caller-owned route check |
 | `public.submit_fieldops_reschedule_v1(uuid, timestamp with time zone, timestamp with time zone, text, uuid)` | authenticated | Corrected signature, original reason retained |
 | `public.touch_recipient_channel_session(uuid, text, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
 | `public.ui_execute_shipment_update_geocode_v1_base(text, text, text[], text, integer, jsonb)` | authenticated | Authenticated EXECUTE revoked from the superseded implementation |

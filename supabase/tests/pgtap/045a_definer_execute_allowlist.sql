@@ -868,6 +868,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.submit_fieldops_auth_otp_v1(text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_damage_hold_v1(uuid,text,text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_eod_recon_v1(integer, integer, numeric, numeric, text, uuid, uuid)', '{authenticated}', 'reviewed: FieldOps reconciliation via apps/fieldops/src/mobile-v2-rpc-hooks.ts and its SECURITY INVOKER api wrapper', 'unverified'),
+  ('public.submit_fieldops_eod_recon_v2(integer,integer,jsonb,text,uuid,uuid)', '{authenticated}', 'FieldOps reconciliation by currency with caller-owned route check', 'postgres'),
   ('public.submit_fieldops_hold_decision_v1(uuid,text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_incident_v1(text,uuid,text,text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_kyc_doc_v1(text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

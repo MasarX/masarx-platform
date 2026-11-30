@@ -4958,6 +4958,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 locale={ctx.locale}
                 summary={liveEor.summary}
                 checklist={liveEor.checklist}
+                cashByCurrency={liveEor.recon?.cashByCurrency}
                 checked={eorChecked}
                 lastRecon={liveEor.lastRecon}
                 currency={profile.currency}
@@ -5005,15 +5006,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     });
                     return;
                   }
+                  const routeRunId = recon.routeRunId ?? activeRouteRunId;
                   submitEodReconMutation.mutate(
-                    {
-                      p_parcels_count: recon.parcelsCount,
-                      p_mismatch_count: recon.mismatchCount,
-                      p_cash_declared: recon.cashDeclared,
-                      p_cash_counted: recon.cashCounted,
-                      p_wallet_status: recon.walletStatus,
-                      p_route_run_id: recon.routeRunId ?? activeRouteRunId,
-                    },
+                    routeRunId == null ? recon : { ...recon, routeRunId },
                     {
                       onSuccess: () => {
                         setToast({

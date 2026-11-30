@@ -34,6 +34,8 @@ FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.jso
   npm run test:e2e:fieldops -- --reporter=json
 ```
 
+For end-of-route cash, use a synthetic route with collections in two currencies. Open the hand-back checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance.
+
 Gap: the runners use separate configurations and fixtures, with no single launcher or combined JSON report; tracked in [#1148](https://github.com/MasarX/masarx-platform/issues/1148).
 
 ## Core journeys
