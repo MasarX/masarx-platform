@@ -15,9 +15,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
-
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -79,58 +76,75 @@ jobs:
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           printf 'kind=%s\n' "$kind" >> "$GITHUB_OUTPUT"
 
-  build:
+  publish:
     needs: verify
+    if: needs.verify.outputs.kind == 'version'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
+      actions: read
+      attestations: read
       contents: write
-      id-token: write
-      attestations: write
     env:
-      CI: 'true'
-      ENV_FILE: /dev/null
-      ENV_FILE_APPEND: '0'
-      ENV_FILE_OVERRIDE: '0'
+      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_SHA: ${{ needs.verify.outputs.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
-        with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-      - name: Install locked dependencies
-        run: node scripts/ci-hosted/tasks.cjs install
-      - name: Build and package the static landing site
-        env:
-          LANDING_CONTACT_ENDPOINT: /functions/v1/marketing-lead-intake
-          LANDING_TENANT_SIGNUP_ENDPOINT: /functions/v1/tenant-signup-intake
-        run: |
-          node scripts/ci-hosted/tasks.cjs build landing
-          test -s dist/landing/index.html
-          mkdir release
-          commit_time="$(git show -s --format=%ct HEAD)"
-          tar --sort=name --mtime="@$commit_time" --owner=0 --group=0 --numeric-owner -cf - -C dist/landing . \
-            | gzip -n > release/landing.tar.gz
-          (cd release && sha256sum landing.tar.gz > SHA256SUMS)
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-checksums: release/SHA256SUMS
-      - name: Retain the staging candidate
-        if: needs.verify.outputs.kind == 'rc'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
-        with:
-          name: landing-${{ github.ref_name }}
-          path: release/
-          if-no-files-found: error
-      - name: Publish GitHub release
-        if: needs.verify.outputs.kind == 'version'
+      - name: Select the staging run for the exact release commit
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          if ! candidate="$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-stg.yml/runs?head_sha=$RELEASE_SHA&per_page=100" \
+            | jq -er --arg sha "$RELEASE_SHA" --arg tag "$RELEASE_TAG" --arg repo "$GITHUB_REPOSITORY_ID" '
+              [.[].workflow_runs[]
+                | select(.head_sha == $sha and (.head_repository.id | tostring) == $repo)
+                | select(.event == "push" or .event == "workflow_dispatch")
+                | select((.head_branch // "") | startswith($tag + "-rc.") and (ltrimstr($tag + "-rc.") | test("^[1-9][0-9]*$")))]
+              | max_by(.run_number)
+              | select(.status == "completed" and .conclusion == "success")
+              | select((.id | tostring | test("^[1-9][0-9]*$")) and (.run_attempt | tostring | test("^[1-9][0-9]*$")))
+              | [.id, .run_attempt, .head_branch] | @tsv')"; then
+            echo '::error::The latest matching staging run must succeed on the exact release SHA.'
+            exit 1
+          fi
+          IFS=$'\t' read -r run attempt tag <<< "$candidate"
+          printf 'run=%s\nattempt=%s\ntag=%s\n' "$run" "$attempt" "$tag" >> "$GITHUB_OUTPUT"
+      - name: Download the archive from that staging attempt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.candidate.outputs.run }}
+          name: landing-candidate-${{ steps.candidate.outputs.attempt }}
+          path: release
+      - name: Verify the staging checksum and provenance
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ steps.candidate.outputs.tag }}
+          ATTESTED_RUNNER_ENVIRONMENT: github-hosted
+        run: |
+          cd release
+          test -s landing.tar.gz
+          checksum="$(sha256sum landing.tar.gz)"
+          if ! cmp -s SHA256SUMS <(printf '%s\n' "$checksum"); then
+            echo '::error::Landing archive does not match the recorded staging checksum.'
+            exit 1
+          fi
+          gh attestation verify landing.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/deploy-stg.yml" \
+            --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
+            --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
+            | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
+              'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+          printf 'digest=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ steps.candidate.outputs.tag }}
+          STAGING_RUN: ${{ steps.candidate.outputs.run }}
+          STAGING_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
+          LANDING_DIGEST: ${{ steps.archive.outputs.digest }}
         run: |
           ref="$(jq -rn --arg ref "refs/tags/$RELEASE_TAG" '$ref | @uri')"
           if ! current_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)" ||
@@ -140,4 +154,4 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" release/landing.tar.gz release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" \
-            --notes "Static landing build from $RELEASE_SHA. Intake routes require a compatible backend."
+            --notes "Staging-qualified Landing archive from $CANDIDATE_TAG ($RELEASE_SHA), staging run $STAGING_RUN attempt $STAGING_ATTEMPT, SHA-256 $LANDING_DIGEST. The archive contains staging settings."

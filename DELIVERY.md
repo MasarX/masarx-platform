@@ -40,7 +40,7 @@ Follows engineering standard v1.29.18.
 | [DEV outbound probe](.github/workflows/dev-outbound-probe.yml) | Measures synthetic outbound dispatch and counts failures by fixed reason. |
 | [DEV design sweep users](.github/workflows/dev-sweep-users.yml) | Refreshes the synthetic sign-in accounts and delivers the encrypted credential artifact described under [Signed-in DEV sweep](#signed-in-dev-sweep). |
 | [Guarded egress probe](.github/workflows/guarded-egress-probe.yml) | Manual DEV and staging diagnostic that currently reports `not_configured`. |
-| [Release on tag](.github/workflows/release-on-tag.yml) | Verifies the tagged commit and builds, attests and publishes the static Landing archive. |
+| [Release on tag](.github/workflows/release-on-tag.yml) | Verifies the tagged commit and promotes the staging-qualified Landing archive for version tags. |
 | [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) | Manual from `main` after `ci-gate` passes on the exact commit. `build` (30 minutes) builds the embedded-bundle APK and its Detox instrumentation APK; `sign` (10 minutes) signs and verifies both in the signing environment. See [FieldOps Android CI build](#fieldops-android-ci-build). |
 | [FieldOps Android Detox](.github/workflows/fieldops-android-detox.yml) | The CI workflow calls both emulator jobs on affected pull requests and every merge group. Both results count toward `ci-gate`. A successful manual signed build on `main` also triggers the installation smoke for that build. See the [native Android coverage](docs/guides/TESTING_GUIDE.md#fieldops-native-android). |
 
@@ -137,11 +137,32 @@ Use the synthetic tenant's read-only `dispatcher` account for Console `/operatio
 
 ## Releases
 
-- The [tag workflow](.github/workflows/release-on-tag.yml) checks annotation, tag syntax, first-parent history on `main` and qualifying exact-SHA `ci-gate` evidence before building and attesting the static Landing archive. A release-candidate tag retains the archive and checksums as a workflow artifact for staging qualification. A version tag publishes them to the GitHub Release with static artifact notes. The Delivery Lead updates those notes from the milestone's closed issues and then closes the milestone.
+- The [tag workflow](.github/workflows/release-on-tag.yml) checks annotation, tag syntax, first-parent history on `main` and qualifying exact-SHA `ci-gate` evidence. [Deploy staging](.github/workflows/deploy-stg.yml) deploys files extracted from the Landing archive, checks the served index against those files and retains the archive and `SHA256SUMS` for that run and attempt. After the deploy succeeds, the staging workflow verifies the checksum and attests the archive. Its summary records the candidate tag, source SHA, run, attempt and archive digest.
+- A version tag uses the newest staging run for a numbered candidate of that version at the exact release SHA. The run must succeed and the artifact from its current attempt must remain available. The [tag workflow](.github/workflows/release-on-tag.yml) verifies the recorded digest and the staging workflow's attestation for that SHA and candidate tag, then publishes the archive and checksums unchanged. A failed run, missing or expired artifact, or verification failure stops publication. The archive contains staging settings. The Delivery Lead preserves the candidate and digest in the release notes when adding the milestone's closed issues, then closes the milestone.
 - GitHub's active `release-tags-create` and `release-tags-immutable` rulesets restrict tag creation and protect `v*` tags from updates and deletion.
 - Release tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) are annotated and are created with the owner's login, the organization admin that `release-tags-create` allows, as the engineering standard permits for tag creation. The App never creates release tags.
 - Before creating a tag, fetch `origin/main` and set `RELEASE_SHA` to the full target commit SHA. Run `git merge-base --is-ancestor "$RELEASE_SHA" origin/main` and `git cat-file -e "$RELEASE_SHA:.github/workflows/release-on-tag.yml"`. Stop if either command fails. Verify against GitHub that the commit is in the first-parent history of `main` and that a `ci-gate` check run succeeded on that exact SHA. After creating the tag, read back the tag ref, the annotated tag object's name and the commit the tag object points to.
 - For a hotfix, cut from the deployed tag, test the fix, get the owner's explicit approval before a production deploy, and merge the deployed fix forward through the protected PR path.
+
+### Landing archive retention and rollback
+
+Promote within the [staging artifact retention window](.github/workflows/deploy.yml) and confirm the artifact is still available before creating the version tag. If it expires before promotion, qualify a new numbered candidate for the same version and SHA. Keep the archive and checksums attached to the published GitHub Release for rollback after Actions retention expires.
+
+For a Landing-only staging rollback, use the last known good release's two assets, or the exact qualified staging attempt's artifact if the candidate was never released. Use a fresh directory. Set `ATTESTED_RUNNER_ENVIRONMENT` to the value declared in the [release workflow](.github/workflows/release-on-tag.yml). Record the candidate tag (`CANDIDATE_TAG`), full commit (`RELEASE_SHA`) and bare SHA-256 (`LANDING_DIGEST`) from the release notes or staging run summary. For a published release, download the assets with `gh release download "$LAST_GOOD_TAG" --repo "$REPO" --pattern landing.tar.gz --pattern SHA256SUMS` in that directory.
+
+```bash
+set -euo pipefail
+printf '%s  landing.tar.gz\n' "$LANDING_DIGEST" | cmp SHA256SUMS -
+sha256sum --check --strict SHA256SUMS
+gh attestation verify landing.tar.gz --repo "$REPO" \
+  --signer-workflow "$REPO/.github/workflows/deploy-stg.yml" \
+  --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
+  --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
+  | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
+    'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+```
+
+After verification, extract the archive into a fresh directory and use the staging Pages deploy command from the [Landing job](.github/workflows/deploy.yml), pointing it at that directory and the approved staging project. Confirm the restored deployment serves the archived index, then record the digest and read-back in the rollback audit. If verification or read-back fails, stop and record the failure. The full staging rollback rehearsal is tracked in [#200](https://github.com/MasarX/masarx-platform/issues/200).
 
 ### FieldOps Android CI build
 
@@ -242,7 +263,7 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 | --- | --- | --- |
 | Environments / Security and privacy · Staging rollback rehearsal | GitHub lists zero `stg` deploy runs. The staging deploy audit uses the workflow run summary. [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the staging rollback rehearsal. The deviation applies while production stays paused. Rehearse staging rollback and qualify the production rollback command before the first production deploy. | 2026-12-16 |
 | Environments / Security and privacy · Production deployment and rollback | GitHub lists zero `prod` deploy runs. The production deploy gate and audit recording still need implementation, and [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the production rollback command. The deviation applies while production stays paused. Qualify the production rollback command and rehearse staging rollback before the first production deploy. | 2026-12-16 |
-| Environments · Build and attest once on `main`, verify and record the same digest at each deployment | [Deploy DEV](.github/workflows/deploy.yml) still needs to consume, verify and record main-build artifacts. The separate [tag workflow](.github/workflows/release-on-tag.yml) supplies an attested archive for Landing only. [#483](https://github.com/MasarX/masarx-platform/issues/483) tracks promoting the qualified Landing archive and retaining it for the promotion and rollback window. The full change is tracked in [#285](https://github.com/MasarX/masarx-platform/issues/285) and depends on [#236](https://github.com/MasarX/masarx-platform/issues/236) and the staging deploy path ([#243](https://github.com/MasarX/masarx-platform/issues/243)). | 2026-12-15 |
+| Environments · Build and attest once on `main`, verify and record the same digest at each deployment | [Deploy DEV](.github/workflows/deploy.yml) still needs to consume, verify and record main-build artifacts. [Landing promotion](#releases) uses a staging build. Moving builds to `main` and promoting the other surfaces remains in [#285](https://github.com/MasarX/masarx-platform/issues/285), which depends on [#236](https://github.com/MasarX/masarx-platform/issues/236) and the staging deploy path ([#243](https://github.com/MasarX/masarx-platform/issues/243)). | 2026-12-15 |
 | Branches, merging and releases · Zero required human approvals | The ruleset still needs to turn off `require_extra_approval_for_unattributed_changes: true`. | 2026-12-15 |
 | Branches, merging and releases · Annotated version and release-candidate tags | A tag push runs the tagged commit's workflow. Earlier commits can run the old publication path. The [pre-tag check](#releases) requires a target on `main` that contains the release tag workflow. Tracked in [#284](https://github.com/MasarX/masarx-platform/issues/284). | 2026-12-02 |
 | Environments / CI/CD · Full CI on pushes to `main` | [Public CI](.github/workflows/public-ci.yml) exercises the full graph on the queue's combined tree before merge. A full suite after merge would repeat that coverage. | 2026-12-15 |
