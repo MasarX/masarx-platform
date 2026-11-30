@@ -92,7 +92,7 @@ describe('public CI workflow contract', () => {
     expect(landing).toMatch(/^  retries: 0,$/m);
   });
 
-  test('keeps at least two of the 20 CI job slots free on pull request and merge group graphs', () => {
+  test('fits the 20-job cap on pull request and merge group graphs with both Detox jobs', () => {
     const jobs = Object.entries(workflow.jobs)
       .filter(([name]) => name !== 'visual-baselines' && name !== 'dependency-review')
       .flatMap(([, job]) => job.uses
@@ -101,10 +101,10 @@ describe('public CI workflow contract', () => {
     const count = jobs.reduce((total, job) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
     // The largest PR also runs the single PR-only dependency review job.
     const largestGraphs = { pull_request: count + 1, merge_group: count };
-    expect(largestGraphs).toEqual({ pull_request: 18, merge_group: 17 });
+    expect(largestGraphs).toEqual({ pull_request: 20, merge_group: 19 });
     const jobLimit = 20;
-    expect(jobLimit - largestGraphs.pull_request).toBe(2);
-    expect(jobLimit - largestGraphs.merge_group).toBe(3);
+    expect(jobLimit - largestGraphs.pull_request).toBe(0);
+    expect(jobLimit - largestGraphs.merge_group).toBe(1);
   });
 
   test('runs six independent from-zero pgTAP shards whenever database is affected', () => {
@@ -138,6 +138,7 @@ describe('public CI workflow contract', () => {
       'build-portal-landing': ['build_portal', 'build_landing'],
       e2e: ['e2e'],
       'signed-in-browser': ['signed_in_browser'],
+      'fieldops-android-detox': ['fieldops_android_detox'],
     };
     expect(jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
     for (const [name, gates] of Object.entries(affected)) {
@@ -146,6 +147,22 @@ describe('public CI workflow contract', () => {
       expect(jobs[name].if).toBe(`\${{ !cancelled() && (needs.append-only.result != 'success' || ${outputs}) }}`);
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+  });
+
+  test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
+    const call = workflow.jobs['fieldops-android-detox'];
+    expect(call.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
+    expect(call.permissions).toEqual({ actions: 'read', contents: 'read' });
+    const detox = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', call.uses), 'utf8'));
+    expect(detox.on).toEqual({
+      workflow_call: null,
+      workflow_run: { workflows: ['FieldOps Android CI'], branches: ['main'], types: ['completed'] },
+    });
+    expect(Object.keys(detox.jobs)).toEqual(['detox', 'fixture-detox']);
+    expect(detox.jobs.detox.permissions).toEqual(call.permissions);
+    expect(detox.jobs.detox.if).toContain("github.event_name != 'workflow_run' ||");
+    expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run'");
+    for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
   });
 
   test('shares the locked workspace setup and keeps visual prerequisites first', () => {
@@ -180,6 +197,7 @@ describe('public CI workflow contract', () => {
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("'signed-in-browser': ('signed_in_browser',)");
+    expect(command).toContain("'fieldops-android-detox': ('fieldops_android_detox',)");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
     const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';

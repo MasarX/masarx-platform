@@ -196,6 +196,7 @@ jobs:
       build_landing: ${{ steps.changes.outputs.build_landing }}
       e2e: ${{ steps.changes.outputs.e2e }}
       signed_in_browser: ${{ steps.changes.outputs.signed_in_browser }}
+      fieldops_android_detox: ${{ steps.changes.outputs.fieldops_android_detox }}
       preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -774,6 +775,15 @@ jobs:
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.signed_in_browser != 'false') }}
     uses: ./.github/workflows/signed-in-browser.yml
 
+  fieldops-android-detox:
+    name: FieldOps Android Detox
+    needs: append-only
+    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/fieldops-android-detox.yml
+
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
     if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines
@@ -826,7 +836,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, visual-baselines, dependency-review]
+    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines, dependency-review]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -847,7 +857,7 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          expected = {'database-build', 'database-pgtap', 'append-only', 'lint', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'signed-in-browser', 'visual-baselines', 'dependency-review'}
+          expected = {'database-build', 'database-pgtap', 'append-only', 'lint', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'visual-baselines', 'dependency-review'}
           good = set(needs) == expected
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
@@ -860,6 +870,7 @@ jobs:
               'build-portal-landing': ('build_portal', 'build_landing'),
               'e2e': ('e2e',),
               'signed-in-browser': ('signed_in_browser',),
+              'fieldops-android-detox': ('fieldops_android_detox',),
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')

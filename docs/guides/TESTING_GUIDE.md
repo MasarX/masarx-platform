@@ -54,6 +54,43 @@ For a suite that needs unavailable infrastructure, record its scope, owning lead
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
 
+### FieldOps native Android
+
+The [CI workflow](../../.github/workflows/public-ci.yml) calls
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on affected pull requests
+and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+workspace Detox and Jest dependencies. A successful manual signed build on `main`
+also runs the smoke against that build's artifact.
+The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
+then installs both APKs and checks that a clean launch using the system theme opens
+the native sign-in screen. Its record includes the stored theme mode or its absence
+and the emulator's night-mode setting.
+
+The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
+before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The APKs embed the generated public fixture config. The job checks that both APKs
+have matching test signatures and forwards the job-local API port with `adb reverse`.
+The test APKs and the fixture connection and credential files stay in the job.
+
+Each fixture case starts at native sign-in after a fresh app install and uses its own database baseline.
+The shared fixture uses the versioned onboarding RPCs to submit synthetic document,
+vehicle, photo, cleaning, and pre-shift records. It verifies both drivers' readiness
+through the authenticated onboarding readback.
+Detox signs in as generated drivers. It checks persisted registration, shift, location,
+and parcel scan writes with enforcement off. The location case accepts the Android foreground
+permission prompt and supplies a generated fix through a separate fixture APK using the same
+Google Play services location client as Expo. It verifies the visible confirmation, one successful
+location write request, and the persisted route-stop row. The fixture APK stays in the emulator job.
+The suite then enables enforcement for the generated
+tenant, starts a fresh app install and checks that the emulator receives the native-device
+refusal and leaves the second driver's writes unchanged. The backend helper verifies the
+effective policy. The workflow uploads the case outcomes and redacted failure messages,
+Detox logs, and captured Android view hierarchies. The native and browser journeys
+share the case record format. Native records identify the first failing stage and
+matcher and can report RPC status codes from the disposable gateway. The smoke job includes failure
+screenshots. The fixture job renders a redacted layout from the captured hierarchy
+without exposing input or keyboard pixels. The disposable backend stops after the run.
+
 ## Test Suites
 
 ### 1) Unit Tests (no DB)
