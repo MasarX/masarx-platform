@@ -240,6 +240,12 @@ values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
 replayed catalog's resolver chain and display field sources.
 
+The desktop-light delivery proof cases use the second generated driver's
+assigned stop. They capture parcel confirmation, a photo from Chromium's
+synthetic camera, and a signature through the wizard. One case verifies the
+server's stale handover mode refusal and unchanged closeout. The other verifies
+the completion receipt and persisted proof after reloading the stop.
+
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 on affected pull requests and every merge group. `ci-gate` requires the journey
 to pass whenever CI schedules it. The strict mobile verifier and the default
