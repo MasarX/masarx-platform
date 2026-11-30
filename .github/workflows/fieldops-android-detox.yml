@@ -176,6 +176,7 @@ jobs:
           node scripts/ci-hosted/disposable-backend.cjs start
           node scripts/ci-hosted/fieldops-fixture.cjs seed
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
+          node scripts/ci-hosted/fieldops-fixture.cjs onboard
       - name: Build and verify the test-only APK pair
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
       - *boot_emulator

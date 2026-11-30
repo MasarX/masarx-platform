@@ -143,6 +143,59 @@ async function seed(db, values, stage) {
   return { organizationId, branchId, operatorUserId, drivers, policies };
 }
 
+async function onboardDrivers(db, { organizationId, drivers }, stage) {
+  const { setAuthContext } = require('../../tests/integration/helpers/tenant-utils');
+  const docKeys = { national_id: 'idDoc', iqama: 'iqamaDoc', driving_licence: 'licenseDoc' };
+  for (const driver of drivers) {
+    await setAuthContext(db, driver.id, { organization_id: organizationId });
+    const readback = async () => {
+      const { rows: [{ value }] } = await db.query(
+        'SELECT api.resolve_fieldops_onboarding_readback_v1($1, $2) AS value',
+        ['driver', { shift_id: driver.routeRunId }],
+      );
+      assert.equal(value.organization_id, organizationId);
+      assert.equal(value.user_id, driver.id);
+      return value;
+    };
+    const write = async (sql, params) => {
+      const { rows: [{ value }] } = await db.query(sql, [...params, randomUUID()]);
+      assert.equal(value.ok, true);
+    };
+    const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
+
+    stage('read generated driver onboarding requirements');
+    const { policy, requirements } = await readback();
+    stage('submit generated driver documents');
+    for (const key of policy.required_documents.map(kind => docKeys[kind]).filter(Boolean)) {
+      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, proof()]);
+    }
+
+    stage('submit generated vehicle registration');
+    const vehicleRef = randomBytes(8).toString('hex').toUpperCase();
+    await write('SELECT api.submit_fieldops_kyc_vehicle_v1($1, $2, $3, $4, $5, $6) AS value',
+      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', proof()]);
+
+    stage('submit generated vehicle angle photos');
+    const photos = Object.fromEntries(policy.vehicle_photo_angles.map(angle => [angle, proof()]));
+    await write('SELECT api.submit_fieldops_vehicle_photos_v1($1, $2) AS value', [photos]);
+
+    if (requirements.cleaning_required) {
+      stage('attest the configured cleaning items');
+      const cleaningItems = policy.cleaning_items.map(item => typeof item === 'string' ? item : item.id);
+      await write('SELECT api.record_fieldops_cleaning_check_v1($1, $2, $3) AS value', [cleaningItems, proof()]);
+    }
+
+    stage('clear the generated driver pre-shift gate');
+    await write('SELECT api.pass_fieldops_pre_shift_gate_v1($1, $2, $3) AS value', [driver.routeRunId, true]);
+
+    stage('verify generated driver onboarding readback');
+    const { requirements: ready } = await readback();
+    for (const key of ['docs_complete', 'vehicle_submitted', 'vehicle_photos_submitted', 'cleaning_attested', 'pre_shift_cleared']) {
+      assert.equal(ready[key], true, key);
+    }
+  }
+}
+
 async function attestation(db, mode, fixture) {
   const { organizationId, branchId, operatorUserId, drivers } = fixture;
   const { setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
@@ -199,6 +252,13 @@ async function main() {
           id, shipmentId, routeRunId, routeStopId, parcelIds: parcels.map(parcel => parcel.id),
         })),
       }));
+    } else if (command === 'onboard' && mode === undefined) {
+      stage = 'load generated drivers for onboarding';
+      const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
+      await onboardDrivers(db, fixture, value => { stage = value; });
+      stage = 'commit generated driver onboarding';
+      await db.query('COMMIT');
+      console.log('FieldOps onboarding readback verified for both generated drivers.');
     } else {
       stage = 'apply and read back tenant attestation policy';
       assert(command === 'attestation' && ['enforce', 'off'].includes(mode));

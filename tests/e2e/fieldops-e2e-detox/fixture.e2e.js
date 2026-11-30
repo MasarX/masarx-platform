@@ -100,6 +100,9 @@ describe('FieldOps Android disposable fixture', () => {
     await signIn(allowed, stage);
     stage('open-more', 'tap');
     await element(more).tap();
+    await scrollTo(startShift, stage, 'registered-device-control', 'mobile-v2-start-driver-shift');
+    stage('registered-device-enabled', 'toBe', 'mobile-v2-start-driver-shift');
+    expect((await element(startShift).getAttributes()).enabled).toBe(true);
     stage('registration-readback', 'toBe');
     expect((await writes(organizationId, allowed)).devices).toBe(1);
   });

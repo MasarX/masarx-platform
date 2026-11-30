@@ -50,6 +50,9 @@ have matching test signatures and forwards the job-local API port with `adb reve
 The test APKs and the fixture connection and credential files stay in the job.
 
 Each fixture case starts at native sign-in after a fresh app install and uses its own database baseline.
+The shared fixture uses the versioned onboarding RPCs to submit synthetic document,
+vehicle, photo, cleaning, and pre-shift records. It verifies both drivers' readiness
+through the authenticated onboarding readback.
 Detox signs in as generated drivers. It checks persisted registration, shift, location,
 and parcel scan writes with enforcement off. It then enables enforcement for the generated
 tenant, starts a fresh app install and checks that the emulator receives the native-device
