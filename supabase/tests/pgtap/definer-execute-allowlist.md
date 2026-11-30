@@ -63,24 +63,24 @@ grant rows labeled `unreviewed: pending audit L-secdef-misses`.
 
 | Catalog signature | Roles | Disposition |
 | --- | --- | --- |
-| `api.add_support_tag_v1(jsonb)` | authenticated | Unreviewed |
-| `api.assign_support_case_v1(jsonb)` | authenticated | Unreviewed |
-| `api.bulk_assign_support_cases_v1(jsonb)` | authenticated | Unreviewed |
-| `api.bulk_resolve_support_cases_v1(jsonb)` | authenticated | Unreviewed |
+| `api.add_support_tag_v1(jsonb)` | authenticated | Console V2 tag editor (support.write) |
+| `api.assign_support_case_v1(jsonb)` | authenticated | Console V2 case assignment (support.write) |
+| `api.bulk_assign_support_cases_v1(jsonb)` | authenticated | Console V2 bulk assignment (support.write) |
+| `api.bulk_resolve_support_cases_v1(jsonb)` | authenticated | Console V2 bulk resolution (support.write) |
 | `api.bulk_toggle_feature_flags_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
 | `api.create_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.create_support_case_v1(jsonb)` | authenticated | Unreviewed |
+| `api.create_support_case_v1(jsonb)` | authenticated | Console V2 new case form (support.write) |
 | `api.engage_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | Unreviewed |
+| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | Typed API contract exercised as authenticated by pgTAP |
 | `api.release_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.reopen_support_case_v1(jsonb)` | authenticated | Unreviewed |
-| `api.resolve_support_case_v1(jsonb)` | authenticated | Unreviewed |
-| `api.send_support_message_v1(jsonb)` | authenticated | Unreviewed |
+| `api.reopen_support_case_v1(jsonb)` | authenticated | Console V2 reopen action (support.write) |
+| `api.resolve_support_case_v1(jsonb)` | authenticated | Console V2 resolve action (support.write) |
+| `api.send_support_message_v1(jsonb)` | authenticated | Console V2 case message composer (support.write) |
 | `api.set_rollout_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.toggle_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.update_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.update_support_case_v1(jsonb)` | authenticated | Unreviewed |
+| `api.update_support_case_v1(jsonb)` | authenticated | Console V2 case edit (support.write) |
 | `public.build_workflow_schedule_trigger_context_v1(workflow_schedule_triggers, text, uuid, timestamp with time zone, uuid)` | anon, authenticated | Corrected signature, original reason retained |
 | `public.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
 | `public.compute_delivery_attempt_projection_v1(uuid, uuid, uuid, uuid, text, text, jsonb, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
@@ -100,10 +100,10 @@ grant rows labeled `unreviewed: pending audit L-secdef-misses`.
 | `public.st_estimatedextent(text, text)` | anon, authenticated | Extension member, excluded |
 | `public.st_estimatedextent(text, text, text)` | anon, authenticated | Extension member, excluded |
 | `public.st_estimatedextent(text, text, text, boolean)` | anon, authenticated | Extension member, excluded |
-| `public.submit_fieldops_eod_recon_v1(integer, integer, numeric, numeric, text, uuid, uuid)` | authenticated | Unreviewed |
+| `public.submit_fieldops_eod_recon_v1(integer, integer, numeric, numeric, text, uuid, uuid)` | authenticated | FieldOps reconciliation through its SECURITY INVOKER API wrapper |
 | `public.submit_fieldops_reschedule_v1(uuid, timestamp with time zone, timestamp with time zone, text, uuid)` | authenticated | Corrected signature, original reason retained |
 | `public.touch_recipient_channel_session(uuid, text, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.ui_execute_shipment_update_geocode_v1_base(text, text, text[], text, integer, jsonb)` | authenticated | Unreviewed |
+| `public.ui_execute_shipment_update_geocode_v1_base(text, text, text[], text, integer, jsonb)` | authenticated | Authenticated EXECUTE revoked from the superseded implementation |
 | `public.ui_request_access_policy_change_v1(jsonb, text, uuid, text, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
 | `public.upsert_provider_usage_tracking(uuid, uuid, uuid, uuid, text, timestamp with time zone, integer, numeric)` | anon, authenticated | Corrected signature, original reason retained |
 
