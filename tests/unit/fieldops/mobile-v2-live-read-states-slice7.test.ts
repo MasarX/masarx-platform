@@ -95,6 +95,18 @@ function collectText(node: React.ReactNode): string {
   return "";
 }
 
+function findByTestId(node: React.ReactNode, testID: string): ShallowElement | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = findByTestId(child, testID);
+      if (match) return match;
+    }
+    return undefined;
+  }
+  if (!isElement(node)) return undefined;
+  return node.props.testID === testID ? node : findByTestId(node.props.children, testID);
+}
+
 function routeStop(overrides: Partial<MobileV2RouteStop> & Pick<MobileV2RouteStop, "id" | "seq" | "status">): MobileV2RouteStop {
   return {
     customer: `Test Recipient ${overrides.seq}`,
@@ -230,20 +242,39 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     expect(text).not.toContain(formatMobileV2CurrencyCompact(40, "SAR"));
   });
 
-  test("the ledger with one currency keeps a single total in that currency", () => {
+  test.each([
+    ["English", "en", EN_STRINGS],
+    ["Arabic", "ar", AR_STRINGS],
+  ] as const)("the mixed-currency ledger shows the %s recovery notice before handover", (_language, locale, strings) => {
+    const { MobileV2CodLedgerScreen, projectMobileV2CodLedgerTotals } = loadLedger();
+    const screen = MobileV2CodLedgerScreen({
+      theme: THEME,
+      locale,
+      collected: 0,
+      expected: 0,
+      codTotals: projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR"),
+      stops: MIXED_LEDGER,
+    });
+    const notice = findByTestId(screen, "mobile-v2-cod-ledger-mixed-currency-notice");
+    expect(notice?.props.accessibilityRole).toBe("alert");
+    expect(notice?.props.accessibilityLiveRegion).toBe("assertive");
+    expect(collectText(notice?.props.children)).toContain(strings.liveReads.codMixedCurrencyHandover);
+  });
+
+  test("the ledger with one currency keeps a single total and shows no handover notice", () => {
     const { MobileV2CodLedgerScreen, projectMobileV2CodLedgerTotals } = loadLedger();
     const stops = MIXED_LEDGER.filter((s) => s.currency === "AED");
     const total = projectMobileV2CodLedgerTotals(stops, "SAR")[0]!;
-    const text = collectText(
-      MobileV2CodLedgerScreen({
-        theme: THEME,
-        collected: total.collected,
-        expected: total.expected,
-        armedExpected: total.armedExpected,
-        stops,
-        currency: total.currency,
-      }),
-    );
+    const screen = MobileV2CodLedgerScreen({
+      theme: THEME,
+      collected: total.collected,
+      expected: total.expected,
+      armedExpected: total.armedExpected,
+      stops,
+      currency: total.currency,
+    });
+    const text = collectText(screen);
+    expect(findByTestId(screen, "mobile-v2-cod-ledger-mixed-currency-notice")).toBeUndefined();
     expect(text).toContain(`${total.expected.toLocaleString()}|`);
     expect(text).toContain(formatMobileV2CurrencyCompact(40, "AED"));
     expect(text).not.toContain(formatMobileV2CurrencyCompact(40, "SAR"));
@@ -271,21 +302,19 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     expect(ledgerText).toContain(ledger.stops[0]!.customer);
     expect(ledgerText).toContain(formatMobileV2CurrencyCompact(ledger.stops[0]!.amount, ledger.currency));
   });
-});
 
-// The toast the screen shows has no action slot and FieldOps has no
-// supervisor-contact action, so the warning names the next step (#1064
-// removes the block).
-test.each([
-  ["English", EN_STRINGS, "supervisor"],
-  ["Arabic", AR_STRINGS, "مشرفك"],
-] as const)("a mixed-currency route submits nothing and its %s warning tells the driver to hand the cash over with their supervisor", (_locale, strings, supervisor) => {
-  const totals = loadLedger().projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR");
-  expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" })).toBeNull();
-  expect(strings.liveReads.codMixedCurrencyHandover).toContain(supervisor);
-});
+  // The recovery text names the next step until #1064 removes the block.
+  test.each([
+    ["English", EN_STRINGS, "supervisor"],
+    ["Arabic", AR_STRINGS, "مشرفك"],
+  ] as const)("a mixed-currency route submits nothing and its %s warning tells the driver to hand the cash over with their supervisor", (_locale, strings, supervisor) => {
+    const totals = loadLedger().projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR");
+    expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" })).toBeNull();
+    expect(strings.liveReads.codMixedCurrencyHandover).toContain(supervisor);
+  });
 
-test("the Arabic mixed-currency warning is translated, not the English text", () => {
-  expect(AR_STRINGS.liveReads.codMixedCurrencyHandover).not.toBe(EN_STRINGS.liveReads.codMixedCurrencyHandover);
-  expect(AR_STRINGS.liveReads.codMixedCurrencyHandover).toMatch(/[\u0600-\u06FF]/);
+  test("the Arabic mixed-currency warning is translated, not the English text", () => {
+    expect(AR_STRINGS.liveReads.codMixedCurrencyHandover).not.toBe(EN_STRINGS.liveReads.codMixedCurrencyHandover);
+    expect(AR_STRINGS.liveReads.codMixedCurrencyHandover).toMatch(/[\u0600-\u06FF]/);
+  });
 });

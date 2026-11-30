@@ -5072,6 +5072,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
           <MobileV2CodLedgerScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             collected={liveCodLedgerCollected}
             expected={liveCodLedgerExpected}
             armedExpected={liveCodLedgerArmedExpected}

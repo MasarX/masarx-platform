@@ -8,6 +8,8 @@
 import * as React from "react";
 import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 
+import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
 import { formatMobileV2CurrencyCompact, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
@@ -15,6 +17,7 @@ import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -62,6 +65,7 @@ export function projectMobileV2CodLedgerTotals(
 
 export interface MobileV2CodLedgerScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   /** Cash actually collected so far (sum of paid stops). */
   readonly collected: number;
   /**
@@ -123,6 +127,7 @@ export function MobileV2CodLedgerScreen(
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
   const currency = props.currency ?? "SAR";
+  const locale = resolveLocaleCode(props.locale);
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
@@ -396,6 +401,36 @@ export function MobileV2CodLedgerScreen(
           backgroundColor: theme.bg,
         }}
       >
+        {mixed ? (
+          <FxCard
+            theme={theme}
+            padding={MOBILE_V2_SPACING.xl}
+            style={{
+              backgroundColor: theme.warningSoft,
+              borderColor: theme.warning,
+              marginBottom: MOBILE_V2_SPACING.lg,
+            }}
+          >
+            <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
+              <FxIcon name="alert" size={16} color={theme.warning} />
+              <Text
+                testID="mobile-v2-cod-ledger-mixed-currency-notice"
+                accessibilityRole="alert"
+                accessibilityLiveRegion="assertive"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  color: theme.ink,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  fontSize: MOBILE_V2_TYPE_SIZES.body,
+                  writingDirection: resolveDirectionForLocale(locale),
+                }}
+              >
+                {getStrings(locale).liveReads.codMixedCurrencyHandover}
+              </Text>
+            </FxRow>
+          </FxCard>
+        ) : null}
         <FxButton
           theme={theme}
           variant="success"
