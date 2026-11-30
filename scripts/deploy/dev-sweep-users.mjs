@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import supabase from '../ops/workspace/supabase-api.js';
 import preview from '../ops/workspace/preview-project.js';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
+import { insertSyntheticShipment } from './dev-synthetic-fixture.cjs';
 
 const config = new URL('../../config/dev/', import.meta.url);
 const recipientPins = [
@@ -66,7 +67,7 @@ async function request(url, headers, reason, method = 'GET', body) {
   requireSweep(false, reason);
 }
 
-function ensureFixture(query, suffix, organizationId, senderId) {
+function ensureFixture(query, suffix, organizationId, senderId, shipmentId) {
   // The regular organization insert trigger bootstraps tenant settings.
   return query(`
     WITH inserted_org AS (
@@ -91,9 +92,26 @@ function ensureFixture(query, suffix, organizationId, senderId) {
       SELECT id FROM inserted_sender
       UNION ALL SELECT s.id FROM public.senders s JOIN client c ON s.client_id = c.id
         WHERE s.id = $4::uuid AND s.name = $2
+    ), shipment_fixture AS (
+      SELECT $5::uuid AS id, org.id AS organization_id, client.id AS client_id, $6::text AS tracking_number
+      FROM org CROSS JOIN client CROSS JOIN sender
+    ), existing_shipment AS (
+      SELECT id, organization_id, client_id, tracking_number FROM public.shipments WHERE id = $5::uuid
+    ), inserted_shipment AS (
+      ${insertSyntheticShipment}
+      WHERE NOT EXISTS (SELECT 1 FROM existing_shipment)
+      ON CONFLICT (id, client_id) DO NOTHING RETURNING id
+    ), shipment AS (
+      SELECT id FROM inserted_shipment
+      UNION ALL
+      SELECT existing.id FROM existing_shipment existing
+      JOIN shipment_fixture USING (id, organization_id, client_id, tracking_number)
+      WHERE (SELECT count(*) FROM existing_shipment) = 1
     )
-    SELECT org.id AS organization_id, sender.id AS sender_id FROM org CROSS JOIN sender`,
-  [`design-sweep-${suffix}`, `Design sweep ${suffix}`, organizationId, senderId], 'fixture_write');
+    SELECT org.id AS organization_id, sender.id AS sender_id, shipment.id AS shipment_id
+    FROM org CROSS JOIN sender CROSS JOIN shipment`,
+  [`design-sweep-${suffix}`, `Design sweep ${suffix}`, organizationId, senderId, shipmentId, shipmentId.toUpperCase()],
+  'fixture_write');
 }
 
 async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId, required, optional }) {
@@ -178,14 +196,24 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
   );
   const digest = createHash('sha256').update(`dev-design-sweep:${projectRef}`).digest('hex');
   const suffix = digest.slice(0, 16);
-  const fixture = await ensureFixture(query, suffix, digest.slice(0, 32), digest.slice(32));
-  requireSweep(fixture.length === 1 && uuid.test(fixture[0].organization_id) &&
-    uuid.test(fixture[0].sender_id), 'fixture_conflict');
+  const organizationKey = digest.slice(0, 32);
+  const senderKey = digest.slice(32);
+  const shipmentKey = createHash('sha256').update(`dev-design-sweep-shipment:${projectRef}`).digest('hex').slice(0, 32);
+  const fixture = await ensureFixture(query, suffix, organizationKey, senderKey, shipmentKey);
+  requireSweep(fixture.length === 1 && [
+    [fixture[0].organization_id, organizationKey],
+    [fixture[0].sender_id, senderKey],
+    [fixture[0].shipment_id, shipmentKey],
+  ].every(([id, key]) => uuid.test(id) && id.replaceAll('-', '') === key), 'fixture_conflict');
   const { organization_id: organizationId, sender_id: senderId } = fixture[0];
 
   const credentials = {};
   for (const [key, role] of Object.entries(roles)) {
-    if (role.provisionTenantRole) await ensureTenantRole(query, organizationId, key, role.required);
+    if (role.provisionTenantRole) {
+      // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
+      const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
+      await ensureTenantRole(query, organizationId, key, role.required, previous);
+    }
     const email = `${key}-${suffix}@${['sweep', 'invalid'].join('.')}`;
     const password = `${randomBytes(32).toString('base64url')}aA0!`;
     mask(email);

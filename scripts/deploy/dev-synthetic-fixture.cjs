@@ -1,10 +1,13 @@
 const { randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { Client } = require('pg');
 const supabase = require('../ops/workspace/supabase-api');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
+
+const insertSyntheticShipment = `INSERT INTO public.shipments
+  (id, organization_id, client_id, tracking_number, service_type, status)
+  SELECT id, organization_id, client_id, tracking_number, 'delivery', 'pending' FROM shipment_fixture`;
 
 const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -67,8 +70,9 @@ async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
     await db.query('INSERT INTO public.clients (id, organization_id, name, slug) VALUES ($1, $2, $3, $3)',
       [clientId, organizationId, tag]);
     await seedUser(db, fixture, userId);
-    await db.query(`INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
-      VALUES ($1, $2, $3, $4, 'delivery', 'pending')`, [shipmentId, organizationId, clientId, tracking]);
+    await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number) AS (
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text)
+    ) ${insertSyntheticShipment}`, [shipmentId, organizationId, clientId, tracking]);
     await seedExtra?.(db, fixture, userId);
   });
 }
@@ -185,6 +189,7 @@ async function withDevFixture(env, options, use) {
   requireFixture(Array.isArray(poolers), exit.database);
   const primary = poolers.filter((pooler) => pooler?.database_type === 'PRIMARY');
   requireFixture(primary.length === 1 && supabase.isCanonicalSupabasePoolerHost(primary[0].db_host), exit.database);
+  const { Client } = require('pg');
   const db = new Client({
     host: primary[0].db_host, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
     password: env.SUPABASE_DB_PASSWORD, connectionTimeoutMillis: 8000, query_timeout: 25_000,
@@ -260,4 +265,4 @@ async function withDevFixture(env, options, use) {
   return { result, error, cleanupErrors, cleaned: createAttempted && cleanupErrors.length === 0 };
 }
 
-module.exports = { FixtureError, requireFixture, request, withDevFixture };
+module.exports = { FixtureError, insertSyntheticShipment, requireFixture, request, withDevFixture };

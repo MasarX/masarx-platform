@@ -60,13 +60,12 @@ import {
   MOBILE_V2_DEVICE_ID_STORAGE_KEY,
   MOBILE_V2_DRIVER_SHIFT_CLOSE_READBACK_FAILED_MESSAGE,
   MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
-  MOBILE_V2_DRIVER_SHIFT_START_READBACK_FAILED_MESSAGE,
   buildMobileV2OpsSessionReadbackInput,
   buildMobileV2EndDriverShiftInput,
   buildMobileV2StartDriverShiftInput,
+  confirmMobileV2DriverShiftStart,
   mobileV2DriverShiftCloseMatchesReadback,
   mobileV2DriverShiftReadinessAllowsStart,
-  mobileV2DriverShiftStartMatchesReadback,
   parseMobileV2OpsSessionReadback,
   readMobileV2ActiveDriverShift,
   type MobileV2ActiveDriverShift,
@@ -8150,18 +8149,10 @@ function MobileV2NativeShellBody(props: {
       if (opsSessionId === null || opsSessionId.trim() === "") {
         throw new Error("Driver shift did not return an ops_session_id.");
       }
-      const { data: readbackData, error: readbackError } = await client.rpc(
-        "ui_get_resource_v1",
-        buildMobileV2OpsSessionReadbackInput(opsSessionId),
-      );
-      if (readbackError !== null && readbackError !== undefined) throw readbackError;
-      const readback = parseMobileV2OpsSessionReadback(readbackData);
-      if (!mobileV2DriverShiftStartMatchesReadback(readback, { opsSessionId, deviceId })) {
-        throw new Error(MOBILE_V2_DRIVER_SHIFT_START_READBACK_FAILED_MESSAGE);
-      }
+      const confirmedOpenedAt = await confirmMobileV2DriverShiftStart(client, { opsSessionId, deviceId });
       const nextShift: MobileV2ActiveDriverShift = {
         opsSessionId,
-        openedAt: readback?.openedAt ?? openedAt,
+        openedAt: confirmedOpenedAt ?? openedAt,
       };
       await storage.setItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY, JSON.stringify(nextShift));
       setActiveDriverShift(nextShift);

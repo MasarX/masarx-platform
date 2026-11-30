@@ -59,6 +59,7 @@ Native tool routes (mobile `href`)
     - Settlement detail extension supports counted-amount entry with double-confirm behavior driven by `ux_safety_policy.require_double_tap_for`.
     - Settlement list cards are surface-aware (status/expected/counted) using dynamic key extraction.
   - `/mobile/more` (policy controls for visibility, route view, diagnostics, and safety summaries)
+    - After opening a driver shift, the app confirms it through `api.read_driver_shift_session_v1` before storing and displaying the active shift. The RPC returns the caller's own open shift only when the requested device matches the recorded binding. Shift closure still uses the generic session readback.
     - Diagnostics mode may apply a temporary platform override (`android`/`ios`/`scanner`) for QA parity checks; runtime platform remains the default when override is off.
     - Includes connectivity + outbox summary with explicit sync action (`Sync now`) for offline-first operational clarity.
     - Diagnostics mode also shows recent outbox RPC entries so queued/failed actions remain observable without switching screens.
