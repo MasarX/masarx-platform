@@ -26,6 +26,8 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   await page.setViewportSize({ width: variant.width, height: variant.height });
   await page.addInitScript(
     ([theme, locale]) => {
+      // Fresh storage per variant: the app copies the legacy theme key into its shared key only once.
+      localStorage.clear();
       localStorage.setItem('console-v2.theme', theme);
       localStorage.setItem('console-v2.locale', locale);
     },

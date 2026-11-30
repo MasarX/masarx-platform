@@ -10,8 +10,20 @@ import { CORE_SCREENS, VARIANTS, openScreen, type Variant } from './core-screens
 // breaks the test until the record changes.
 const RECORDS = JSON.parse(readFileSync(new URL('../../../../docs/product/ux/wcag22-conformance.json', import.meta.url), 'utf8'));
 const EVIDENCE_DIR = process.env.A11Y_EVIDENCE_DIR || join('test-results', 'a11y-evidence');
-const WIDE = VARIANTS.filter((v) => v.width === 1440);
+// Light theme only: theme changes colour, not focus order, layout or spacing; axe keeps both themes.
+const RUNTIME: Variant[] = VARIANTS.filter((v) => v.theme === 'light');
+const WIDE = RUNTIME.filter((v) => v.width === 1440);
 const REFLOW: Variant[] = WIDE.map((v) => ({ ...v, id: v.id.replace('1440', '320'), width: 320, height: 800 }));
+
+// One JSON timing line per variant, written as it ends, so the job log keeps them if the job hits its limit (#1305).
+async function timed(at: string, run: () => Promise<void>) {
+  const started = Date.now();
+  try {
+    await run();
+  } finally {
+    console.log(JSON.stringify({ timing: at, seconds: (Date.now() - started) / 1000 }));
+  }
+}
 
 function expectRecorded(screenId: string, criterion: string, failures: string[], evidence: unknown) {
   const record = RECORDS.screens[screenId].records[criterion];
@@ -67,7 +79,7 @@ async function open(page: Page, variant: Variant, route: string) {
   await installProbe(page);
 }
 
-type Stop = { path: string; order: number; tabIndex: number; indicator: boolean; hidden: boolean };
+type Stop = { path: string; order: number; tabIndex: number; indicator: boolean; hidden: boolean; skip: string | null };
 
 // Reads the focused element: its focus indicator (2.4.7) and whether author content hides it entirely (2.4.11).
 const readStop = (page: Page) => page.evaluate(() => {
@@ -89,20 +101,25 @@ const readStop = (page: Page) => page.evaluate(() => {
       const hit = document.elementFromPoint(x, y);
       return !!hit && (hit === el || el.contains(hit) || hit.contains(el) || (!!label && label.contains(hit)));
     });
-  return { path: cf.describe(el), order: cf.order(el), tabIndex: (el as HTMLElement).tabIndex, indicator, hidden: !visible };
+  const skip = el.matches('.skip-link') ? (el.textContent ?? '').trim() : null;
+  return { path: cf.describe(el), order: cf.order(el), tabIndex: (el as HTMLElement).tabIndex, indicator, hidden: !visible, skip };
 });
 
-// Starts at the skip link, the shell's first control, then presses Tab until focus wraps to it or leaves
-// the document. Focusing a known first element avoids Chromium's kept starting point after blur() (#1275).
+// Presses Tab from the top of the page until focus wraps to the first stop or leaves the document, so the
+// walk meets every control a keyboard user meets, skip links included. Focusing the body sets Chromium's
+// sequential focus starting point, which blur() alone keeps (#1275).
 async function tabWalk(page: Page, limit = 400): Promise<Stop[]> {
-  await page.locator('.skip-link').focus();
-  const first = await readStop(page);
-  if (!first) return [];
-  const stops: Stop[] = [first];
+  await page.evaluate(() => {
+    scrollTo(0, 0);
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+  const stops: Stop[] = [];
   for (let i = 0; i < limit; i += 1) {
     await page.keyboard.press('Tab');
     const stop = await readStop(page);
-    if (!stop || stop.order === first.order) break;
+    if (!stop || (stops.length > 0 && stop.order === stops[0].order)) break;
     stops.push(stop);
   }
   return stops;
@@ -131,8 +148,11 @@ async function expectedControls(page: Page) {
 
 function keyboardFailures(where: string, stops: Stop[], expected: Array<{ path: string; order: number }>) {
   const failures: string[] = [];
-  if (stops.length < 2) return [`${where}: Tab reaches nothing after the skip link`];
-  if (expected.length && expected[0].order !== stops[0].order) failures.push(`${where}: the skip link is not the first control`);
+  if (stops.length < 2) return [`${where}: Tab reaches fewer than two controls`];
+  if (!stops[0].skip) failures.push(`${where}: the first Tab stop is ${stops[0].path}, not a skip link`);
+  if (expected.length && expected[0].order !== stops[0].order) failures.push(`${where}: Tab skips the first control ${expected[0].path}`);
+  const skips = stops.filter((s) => s.skip !== null);
+  if (skips.length > 1) failures.push(`${where}: Tab meets ${skips.length} skip links (${skips.map((s) => s.skip).join(' | ')})`);
   stops.filter((s) => s.tabIndex > 0).forEach((s) => failures.push(`${where}: positive tabindex on ${s.path}`));
   stops.filter((s) => !s.indicator).forEach((s) => failures.push(`${where}: no visible focus indicator on ${s.path}`));
   const reached = new Set(stops.map((s) => s.order));
@@ -211,11 +231,13 @@ for (const [name, route] of CORE_SCREENS) {
       const failures: string[] = [];
       const evidence: Record<string, unknown> = {};
       for (const variant of WIDE) {
-        await open(page, variant, route);
-        const expected = await expectedControls(page);
-        const stops = await tabWalk(page);
-        evidence[variant.id] = { stops: stops.length, expected: expected.length, first: stops[0]?.path };
-        failures.push(...keyboardFailures(variant.id, stops, expected));
+        await timed(`${screenId}/keyboard-focus-order/${variant.id}`, async () => {
+          await open(page, variant, route);
+          const expected = await expectedControls(page);
+          const stops = await tabWalk(page);
+          evidence[variant.id] = { stops: stops.length, expected: expected.length, first: stops[0]?.path, skipLinks: stops.filter((s) => s.skip !== null).map((s) => s.skip) };
+          failures.push(...keyboardFailures(variant.id, stops, expected));
+        });
       }
       expectRecorded(screenId, 'keyboard-focus-order', failures, evidence);
     });
@@ -223,11 +245,13 @@ for (const [name, route] of CORE_SCREENS) {
     test(`conformance ${screenId}: focus-not-obscured (2.4.11)`, async ({ page }) => {
       const failures: string[] = [];
       const evidence: Record<string, number> = {};
-      for (const variant of VARIANTS) {
-        await open(page, variant, route);
-        const stops = await tabWalk(page);
-        evidence[variant.id] = stops.length;
-        stops.filter((s) => s.hidden).forEach((s) => failures.push(`${variant.id}: focused ${s.path} is entirely hidden`));
+      for (const variant of RUNTIME) {
+        await timed(`${screenId}/focus-not-obscured/${variant.id}`, async () => {
+          await open(page, variant, route);
+          const stops = await tabWalk(page);
+          evidence[variant.id] = stops.length;
+          stops.filter((s) => s.hidden).forEach((s) => failures.push(`${variant.id}: focused ${s.path} is entirely hidden`));
+        });
       }
       expectRecorded(screenId, 'focus-not-obscured', failures, evidence);
     });
@@ -235,19 +259,23 @@ for (const [name, route] of CORE_SCREENS) {
     test(`conformance ${screenId}: reflow-320 (1.4.10)`, async ({ page }) => {
       const failures: string[] = [];
       for (const variant of REFLOW) {
-        await open(page, variant, route);
-        (await reflowFailures(page)).forEach((f) => failures.push(`${variant.id}: ${f}`));
+        await timed(`${screenId}/reflow-320/${variant.id}`, async () => {
+          await open(page, variant, route);
+          (await reflowFailures(page)).forEach((f) => failures.push(`${variant.id}: ${f}`));
+        });
       }
       expectRecorded(screenId, 'reflow-320', failures, { variants: REFLOW.map((v) => v.id) });
     });
 
     test(`conformance ${screenId}: text-spacing (1.4.12)`, async ({ page }) => {
       const failures: string[] = [];
-      for (const variant of VARIANTS) {
-        await open(page, variant, route);
-        (await newlyClippedBySpacing(page)).forEach((p) => failures.push(`${variant.id}: text clipped with 1.4.12 spacing at ${p}`));
+      for (const variant of RUNTIME) {
+        await timed(`${screenId}/text-spacing/${variant.id}`, async () => {
+          await open(page, variant, route);
+          (await newlyClippedBySpacing(page)).forEach((p) => failures.push(`${variant.id}: text clipped with 1.4.12 spacing at ${p}`));
+        });
       }
-      expectRecorded(screenId, 'text-spacing', failures, { variants: VARIANTS.map((v) => v.id) });
+      expectRecorded(screenId, 'text-spacing', failures, { variants: RUNTIME.map((v) => v.id) });
     });
   });
 }
