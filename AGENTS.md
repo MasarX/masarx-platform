@@ -31,7 +31,7 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 - **State, reason and next action.** Operators see the current state, the decision that produced it and the actions their role allows. Integration staff see the mapping, the workflow run and its retries. Customers see only their own shipment's status and delivery options.
 - **Arabic and English everywhere.** Every screen, message and document supports both, including right-to-left layouts.
 
-**Current goal.** Prove the core jobs end to end on DEV, then ship the first staging release ([v0.2.0](https://github.com/MasarX/masarx-platform/milestone/1)) once the owner is satisfied with DEV:
+**Current goal.** Prove the core jobs end to end on DEV and staging, and ship [v0.2.0](https://github.com/MasarX/masarx-platform/milestone/1) (first staging release, due 2 Dec) and [v0.3.0](https://github.com/MasarX/masarx-platform/milestone/3) (production readiness proven on staging, due 4 Dec):
 
 - operators create and dispatch shipments;
 - drivers run an attested shift in FieldOps;
@@ -65,7 +65,7 @@ Read affected code and callers first. Give each PR one purpose and update docs w
 
 Keep each rule or value in one source. See [configuration, contracts and runtime](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime) and [UI design rules](DESIGN.md#9-rules).
 
-The owner's approval is required only for production deploys, spending money or using paid services, access only the owner can grant, destructive operations on real data, and making private things public.
+The owner's approval is required only for production deploys, moving a release date later, spending money or using paid services, access only the owner can grant, destructive operations on real data, making private things public, and closing the project.
 
 ## Critical changes (the only changes that get a review)
 
