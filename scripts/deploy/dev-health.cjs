@@ -1,6 +1,6 @@
 'use strict';
 
-const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('node:crypto');
+const { createCipheriv, createDecipheriv, randomBytes, scryptSync } = require('node:crypto');
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { join } = require('node:path');
@@ -9,19 +9,22 @@ const { retry } = require('../ci-hosted/process.cjs');
 const { restoreDevAlias, validatePublicKey } = require('../ops/vercel/validate-build');
 
 const workerVersion = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const saltBytes = 16;
+const headerBytes = saltBytes + 12;
+const tagBytes = 16;
 
-function receiptCipher(surface, token, env, iv, create) {
+function receiptCipher(surface, token, env, header, create) {
   if (!token) throw new Error('Missing deployment credential');
-  const key = createHash('sha256').update(token).digest();
-  return create('aes-256-gcm', key, iv)
+  const key = scryptSync(token, header.subarray(0, saltBytes), 32);
+  return create('aes-256-gcm', key, header.subarray(saltBytes))
     .setAAD(Buffer.from(`dev-health:${surface}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`));
 }
 
 function recordPublication(surface, publication, token, env = process.env) {
-  const iv = randomBytes(12);
-  const cipher = receiptCipher(surface, token, env, iv, createCipheriv);
+  const header = randomBytes(headerBytes);
+  const cipher = receiptCipher(surface, token, env, header, createCipheriv);
   const data = Buffer.concat([cipher.update(JSON.stringify(publication)), cipher.final()]);
-  const sealed = Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64url');
+  const sealed = Buffer.concat([header, cipher.getAuthTag(), data]).toString('base64url');
   // Actions logs step inputs. Only authenticated ciphertext leaves the publishing job.
   appendFileSync(env.GITHUB_OUTPUT, `publication=${env.GITHUB_RUN_ATTEMPT}.${sealed}\n`);
 }
@@ -31,9 +34,10 @@ function readPublication(surface, receipt, token, env) {
   // A failed-job rerun can inherit outputs from jobs that did not run in this attempt.
   if (attempt !== env.GITHUB_RUN_ATTEMPT) return null;
   const data = Buffer.from(sealed, 'base64url');
-  const decipher = receiptCipher(surface, token, env, data.subarray(0, 12), createDecipheriv)
-    .setAuthTag(data.subarray(12, 28));
-  return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]));
+  const ciphertextOffset = headerBytes + tagBytes;
+  const decipher = receiptCipher(surface, token, env, data.subarray(0, headerBytes), createDecipheriv)
+    .setAuthTag(data.subarray(headerBytes, ciphertextOffset));
+  return JSON.parse(Buffer.concat([decipher.update(data.subarray(ciphertextOffset)), decipher.final()]));
 }
 
 async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait) {
