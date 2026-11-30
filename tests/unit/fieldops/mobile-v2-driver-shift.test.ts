@@ -2,6 +2,7 @@ import {
   buildMobileV2OpsSessionReadbackInput,
   buildMobileV2EndDriverShiftInput,
   buildMobileV2StartDriverShiftInput,
+  confirmMobileV2DriverShiftStart,
   mobileV2DriverShiftCloseMatchesReadback,
   mobileV2DriverShiftReadinessAllowsStart,
   mobileV2DriverShiftStartMatchesReadback,
@@ -130,6 +131,36 @@ describe("Mobile V2 driver-shift backend readback", () => {
         deviceId: "0cde837d-9238-44cd-ae1a-7cb5ca3d2a1b",
       }),
     ).toBe(false);
+  });
+
+  test("confirms start through the scoped RPC and rejects a missing or mismatched binding", async () => {
+    const expected = { opsSessionId: openRow.id, deviceId: openRow.device_id };
+    const scopedRow = {
+      ops_session_id: openRow.id,
+      session_type: openRow.session_type,
+      status: openRow.status,
+      device_id: openRow.device_id,
+      opened_at: openRow.opened_at,
+      closed_at: openRow.closed_at,
+    };
+    const rpc = jest.fn().mockResolvedValue({ data: [scopedRow], error: null });
+
+    await expect(confirmMobileV2DriverShiftStart({ rpc }, expected)).resolves.toBe(openRow.opened_at);
+    expect(rpc).toHaveBeenCalledWith("read_driver_shift_session_v1", {
+      p_ops_session_id: expected.opsSessionId,
+      p_device_id: expected.deviceId,
+    });
+
+    for (const deviceId of [null, "0cde837d-9238-44cd-ae1a-7cb5ca3d2a1b"]) {
+      rpc.mockResolvedValueOnce({ data: [{ ...scopedRow, device_id: deviceId }], error: null });
+      await expect(confirmMobileV2DriverShiftStart({ rpc }, expected)).rejects.toThrow(
+        "Driver shift did not confirm the open session",
+      );
+    }
+    rpc.mockResolvedValueOnce({ data: [], error: null });
+    await expect(confirmMobileV2DriverShiftStart({ rpc }, expected)).rejects.toThrow(
+      "Driver shift did not confirm the open session",
+    );
   });
 
   test("accepts close success only after closed backend readback with closed_at", () => {
