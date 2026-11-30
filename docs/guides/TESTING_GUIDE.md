@@ -40,7 +40,8 @@ The [Android Detox workflow](../../.github/workflows/fieldops-android-detox.yml)
 uses KVM-backed emulators and the root workspace Detox and Jest dependencies.
 The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
 then installs both APKs and checks that a clean launch using the system theme opens
-the native sign-in screen.
+the native sign-in screen. Its record includes the stored theme mode or its absence
+and the emulator's night-mode setting.
 
 The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
 before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
@@ -48,6 +49,7 @@ The APKs embed the generated public fixture config. The job checks that both APK
 have matching test signatures and forwards the job-local API port with `adb reverse`.
 The test APKs and the fixture connection and credential files stay in the job.
 
+Each fixture case starts at native sign-in after a fresh app install and uses its own database baseline.
 Detox signs in as generated drivers. It checks persisted registration, shift, location,
 and parcel scan writes with enforcement off. It then enables enforcement for the generated
 tenant, starts a fresh app install and checks that the emulator receives the native-device

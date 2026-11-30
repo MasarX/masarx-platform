@@ -35,7 +35,7 @@ async function nativeCase(project, name, action, { driver, drivers = [] } = {}) 
   const raw = process.env.FIELDOPS_DETOX_RAW;
   const since = new Date().toISOString();
   let checkpoint = { stage: 'setup' };
-  const stage = (name, matcher, testId) => { checkpoint = { stage: name, matcher, testId }; };
+  const stage = (name, matcher, testId, theme) => { checkpoint = { stage: name, matcher, testId, theme }; };
   try {
     await action(stage);
   } catch (error) {

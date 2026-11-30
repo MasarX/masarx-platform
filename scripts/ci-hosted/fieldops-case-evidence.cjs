@@ -6,6 +6,7 @@ const { reason } = require('./fieldops-fixture.cjs');
 const policyScopes = new Set(['tenant', 'global', 'client', 'sender', 'source', 'resource']);
 const safeValues = new Set([
   'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
+  'absent', 'system', 'light', 'dark', 'unexpected', 'unknown',
   'stop_parcel', 'scanner', 'manual_entry', '23514', '42501', reason, ...policyScopes,
 ]);
 const safeKeys = [
@@ -39,7 +40,7 @@ function failureEvidence(error, drivers, checkpoint = {}) {
   const { code, matcherResult } = error;
   const details = { ...checkpoint, line, code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
   if (matcherResult) {
-    const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText|MatchObject)$/
+    const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText|Match|MatchObject)$/
       .test(matcherResult.name ?? '') ? matcherResult.name : 'expect';
     return { ...details, kind: 'assertion', matcher, expected: assertionValue(matcherResult.expected, drivers),
       received: assertionValue(matcherResult.actual, drivers) };

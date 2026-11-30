@@ -21,8 +21,6 @@ const more = tab('More');
 const route = tab('Route');
 
 async function signIn(driver, stage) {
-  stage('launch');
-  await device.launchApp({ newInstance: true, delete: true });
   const email = by.id('mobile-signin-email');
   stage('password-form', 'toBeVisible', 'mobile-signin-email');
   await visible(email);
@@ -75,9 +73,19 @@ describe('FieldOps Android disposable fixture', () => {
   let organizationId;
   let allowed;
   let denied;
-  let baseline;
   const fixtureCase = (name, title, action, driver = 'a') => it(title,
-    () => nativeCase('fixture', name, action, { driver, drivers: [allowed, denied] }));
+    () => nativeCase('fixture', name, async stage => {
+      if (driver === 'b') {
+        stage('enforce-attestation');
+        await device.terminateApp();
+        execFileSync(process.execPath, ['scripts/ci-hosted/fieldops-fixture.cjs', 'attestation', 'enforce']);
+      }
+      stage('reset-app');
+      await device.launchApp({ newInstance: true, delete: true });
+      stage('fresh-sign-in-screen', 'toBeVisible', 'mobile-signin-screen');
+      await visible(by.id('mobile-signin-screen'));
+      await action(stage);
+    }, { driver, drivers: [allowed, denied] }));
 
   beforeAll(() => {
     const fixture = JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
@@ -87,7 +95,7 @@ describe('FieldOps Android disposable fixture', () => {
 
   fixtureCase('register-device', 'registers the Android device with enforcement off', async stage => {
     stage('registration-baseline', 'toBe');
-    baseline = await writes(organizationId, allowed);
+    const baseline = await writes(organizationId, allowed);
     expect(baseline.devices).toBe(0);
     await signIn(allowed, stage);
     stage('open-more', 'tap');
@@ -98,6 +106,9 @@ describe('FieldOps Android disposable fixture', () => {
   });
 
   fixtureCase('driver-shift', 'persists the driver shift with enforcement off', async stage => {
+    await signIn(allowed, stage);
+    stage('shift-baseline');
+    const baseline = await writes(organizationId, allowed);
     stage('open-more', 'tap');
     await element(more).tap();
     await scrollTo(startShift, stage, 'start-shift-control', 'mobile-v2-start-driver-shift');
@@ -110,6 +121,9 @@ describe('FieldOps Android disposable fixture', () => {
   });
 
   fixtureCase('route-location', 'persists the assigned route location with enforcement off', async stage => {
+    await signIn(allowed, stage);
+    stage('location-baseline');
+    const baseline = await writes(organizationId, allowed);
     stage('location-permissions');
     const app = process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS;
     for (const permission of ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION']) {
@@ -135,8 +149,9 @@ describe('FieldOps Android disposable fixture', () => {
   });
 
   fixtureCase('parcel-scan', 'persists a manual parcel scan with enforcement off', async stage => {
-    stage('relaunch');
-    await device.launchApp({ newInstance: true });
+    await signIn(allowed, stage);
+    stage('scan-baseline');
+    const baseline = await writes(organizationId, allowed);
     stage('route-control', 'toBeVisible');
     await visible(route);
     stage('open-route', 'tap');
@@ -169,9 +184,6 @@ describe('FieldOps Android disposable fixture', () => {
   });
 
   fixtureCase('enforcement-refusal', 'refuses emulator device registration under enforcement and persists no writes', async stage => {
-    stage('enforce-attestation');
-    await device.terminateApp();
-    execFileSync(process.execPath, ['scripts/ci-hosted/fieldops-fixture.cjs', 'attestation', 'enforce']);
     stage('refusal-baseline', 'toMatchObject');
     const before = await writes(organizationId, denied);
     expect(before).toMatchObject({ devices: 0, sessions: 0, locations: 0, scans: 0 });
