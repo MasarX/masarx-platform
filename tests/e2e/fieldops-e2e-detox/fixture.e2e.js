@@ -122,6 +122,28 @@ describe('FieldOps Android disposable fixture', () => {
     expect((await writes(organizationId, allowed)).parcel_scan).toBe(baseline.parcel_scan + 1);
   });
 
+  it('returns from Dark to System in V2 Display and signs out after relaunch', async () => {
+    await signIn(allowed);
+    const more = by.label('More');
+    for (const theme of ['dark', 'system']) {
+      await element(more).tap();
+      const option = by.label(`Theme ${theme}`);
+      await scrollTo(option);
+      await element(option).tap();
+      await device.launchApp({ newInstance: true });
+      await visible(more);
+    }
+
+    await element(more).tap();
+    const signOut = by.label('Sign out');
+    await scrollTo(signOut);
+    await element(signOut).tap();
+    const confirm = by.type('android.widget.Button').and(by.text('Sign out'));
+    await visible(confirm);
+    await element(confirm).tap();
+    await visible(by.id('mobile-signin-screen'));
+  });
+
   it('refuses emulator device registration under enforcement and persists no writes', async () => {
     await device.terminateApp();
     execFileSync(process.execPath, ['scripts/ci-hosted/fieldops-fixture.cjs', 'attestation', 'enforce']);
