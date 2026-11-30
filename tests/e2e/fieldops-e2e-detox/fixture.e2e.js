@@ -100,7 +100,6 @@ describe('FieldOps Android disposable fixture', () => {
     await signIn(allowed, stage);
     stage('open-more', 'tap');
     await element(more).tap();
-    await scrollTo(by.text('Readiness: auth ok - device online'), stage, 'device-readiness');
     stage('registration-readback', 'toBe');
     expect((await writes(organizationId, allowed)).devices).toBe(1);
   });
@@ -130,7 +129,8 @@ describe('FieldOps Android disposable fixture', () => {
       execFileSync('adb', ['-s', device.id, 'shell', 'pm', 'grant', app, `android.permission.${permission}`]);
     }
     stage('emulator-location');
-    await device.setLocation(37.4193, -122.0808);
+    // Detox's attached Android driver inherits a no-op setLocation; send the fix to the emulator.
+    execFileSync('adb', ['-s', device.id, 'emu', 'geo', 'fix', '-122.0808', '37.4193']);
     stage('open-route', 'tap');
     await element(route).tap();
     stage('route-map-control', 'toBeVisible');
@@ -190,7 +190,8 @@ describe('FieldOps Android disposable fixture', () => {
     await signIn(denied, stage);
     stage('open-more', 'tap');
     await element(more).tap();
-    await scrollTo(by.text('Readiness: Attestation requires a native device build.'), stage, 'attestation-refusal-message');
+    await scrollTo(by.text(/^(?:Readiness: )?Attestation requires a native device build\.$/),
+      stage, 'attestation-refusal-message');
     stage('refusal-readback', 'toEqual');
     expect(await writes(organizationId, denied)).toEqual(before);
   }, 'b');

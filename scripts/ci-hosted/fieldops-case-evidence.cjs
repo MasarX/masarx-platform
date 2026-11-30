@@ -35,9 +35,10 @@ function assertionValue(value, drivers, depth = 0) {
 }
 
 function failureEvidence(error, drivers, checkpoint = {}) {
-  if (!(error instanceof Error)) return { kind: 'error', ...checkpoint };
-  const line = /(?:fieldops-driver-smoke\.spec\.ts|(?:smoke|fixture)\.e2e\.js):(\d+):\d+/.exec(error.stack ?? '')?.[1];
-  const { code, matcherResult } = error;
+  const { code, matcherResult, name, stack, message } = Object(error);
+  const detailText = typeof error === 'string' ? error : typeof message === 'string' ? message : '';
+  const source = typeof stack === 'string' ? stack : detailText;
+  const line = /(?:fieldops-driver-smoke\.spec\.ts|(?:smoke|fixture)\.e2e\.js):(\d+):\d+/.exec(source)?.[1];
   const details = { ...checkpoint, line, code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
   if (matcherResult) {
     const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText|Match|MatchObject)$/
@@ -45,11 +46,11 @@ function failureEvidence(error, drivers, checkpoint = {}) {
     return { ...details, kind: 'assertion', matcher, expected: assertionValue(matcherResult.expected, drivers),
       received: assertionValue(matcherResult.actual, drivers) };
   }
-  const timeout = /(\d+(?:\.\d+)?)sec timeout expired/.exec(error.message);
-  if (timeout || error.name === 'TimeoutError') {
+  const timeout = /(\d+(?:\.\d+)?)sec timeout expired/.exec(detailText);
+  if (timeout || name === 'TimeoutError') {
     return { ...details, kind: 'timeout', ...(timeout && { timeoutSeconds: Number(timeout[1]) }) };
   }
-  const duplicate = /matches (\d+) views in the hierarchy/.exec(error.message);
+  const duplicate = /matches (\d+) views in the hierarchy/.exec(detailText);
   if (duplicate) return { ...details, kind: 'assertion', expected: 1, received: Number(duplicate[1]) };
   return { ...details, kind: 'error' };
 }
