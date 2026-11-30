@@ -565,6 +565,7 @@ jobs:
       database_apply: ${{ steps.record_apply_completion.outcome == 'success' && 'success' || steps.deploy.outputs.attempted == 'true' && 'incomplete' || 'unrecorded' }}
       edge_publication: ${{ steps.deploy.outputs.apply_completed == 'true' && steps.deploy.outcome || 'skipped' }}
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
+      api_caller_publication: ${{ steps.deploy.outputs.api_caller_publication }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
       - name: Guard configuration
@@ -806,6 +807,9 @@ jobs:
               exit "$status"
             }
           done < <(printf '%s\n' "${edge_deploy[@]}")
+          if [[ "$DEPLOY_ENV" == dev ]] && grep -q $'^api-caller\t' edge-deploy.tsv; then
+            printf 'api_caller_publication=%s:%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
       - name: Record database apply completion
         id: record_apply_completion
         if: ${{ always() && steps.deploy.outputs.apply_completed == 'true' }}
@@ -1496,8 +1500,47 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/deploy/dev-health.cjs check
 
+  api-caller-proof:
+    needs: [database, dev-health]
+    if: >-
+      (inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
+      needs.dev-health.result == 'success' && needs.database.result == 'success' &&
+      needs.database.outputs.edge_deployed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: dev
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the deployed API caller
+        env:
+          API_CALLER_PUBLICATION: ${{ needs.database.outputs.api_caller_publication }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/deploy/dev-api-caller-proof.cjs
+      - name: Upload the API caller proof receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: dev-api-caller-egress-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/api-caller-egress-receipt.json
+          if-no-files-found: error
+
   summary:
-    needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
+    needs: [database, label-render-probe, console, console-v2, portal, landing, ingress, api-caller-proof]
     if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}

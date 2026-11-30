@@ -14,7 +14,7 @@ case "${1:-}" in
     failures="$(jq -r '
       .[].jobs[]
       | select(.conclusion == "failure" or .conclusion == "timed_out")
-      | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","summary"))
+      | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","api-caller-proof","summary"))
       | .name as $job
       | [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out")] as $steps
       | if ($steps | length) == 0 then "- `\($job)` / step unavailable"
