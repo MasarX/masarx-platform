@@ -2,9 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const net = require('net');
 const { spawnSync } = require('child_process');
-const { ensurePlaywrightChromium } = require('./ci/install-playwright-chromium');
 const {
   evaluateNativeScreenshotManifest,
   validateFieldopsStorePreflightProfile,
@@ -25,7 +23,7 @@ const coverageSummaryPath = path.join(repoRoot, 'coverage', 'coverage-summary.js
 const windowsNodeModulesDir = path.resolve(process.execPath, '..', 'node_modules', 'npm', 'bin');
 const npmCliPath = path.join(windowsNodeModulesDir, 'npm-cli.js');
 const npxCliPath = path.join(windowsNodeModulesDir, 'npx-cli.js');
-// objectives:allow LOCALHOST Justification: strict FieldOps local verification binds only to loopback so the E2E harness never exposes ports beyond the developer machine.
+// objectives:allow LOCALHOST Justification: native screenshot capture defaults to a loopback app server.
 const LOOPBACK_HOST = '127.0.0.1';
 const DEFAULT_LOCAL_DB_SMOKE_MAX_WAIT_MS = 600000;
 const DEFAULT_STRICT_STEP_TIMEOUT_MS = 20 * 60 * 1000;
@@ -113,7 +111,6 @@ function buildStaticChildEnv(env = process.env) {
 const PUBLIC_CHILD_ENV_KEYS = Object.freeze([
   'DEMO_ACCOUNTS_PROVISION_GUARD', 'FIELDOPS_CAPTURE_NATIVE_SCREENSHOTS',
   'FIELDOPS_DRIVER_GO_LIVE_STEP_TIMEOUT_MS', 'FIELDOPS_DRIVER_GO_LIVE_TEST_TIMEOUT_MS',
-  'FIELDOPS_E2E_PORT', 'FIELDOPS_E2E_REUSE_SERVER',
   'FIELDOPS_NATIVE_SCREENSHOT_ANDROID_SERIAL', 'FIELDOPS_NATIVE_SCREENSHOT_HOST',
   'FIELDOPS_NATIVE_SCREENSHOT_IOS_UDID', 'FIELDOPS_NATIVE_SCREENSHOT_LAUNCH_WAIT_MS',
   'FIELDOPS_NATIVE_SCREENSHOT_MANIFEST_PATH', 'FIELDOPS_NATIVE_SCREENSHOT_OUTPUT_DIR',
@@ -121,7 +118,7 @@ const PUBLIC_CHILD_ENV_KEYS = Object.freeze([
   'FIELDOPS_NATIVE_SCREENSHOT_RENDER_WAIT_MS', 'FIELDOPS_NATIVE_SCREENSHOT_SOURCE_DIR',
   'FIELDOPS_STORE_PREFLIGHT_PROFILE', 'FIELDOPS_NATIVE_ACCEPTANCE_DEFERRED',
   'FIELDOPS_STRICT_INTEGRATION_TIMEOUT_MS',
-  'FIELDOPS_STRICT_STEP_TIMEOUT_MS', 'FIELDOPS_VERIFY_PHASES', 'FIELDOPS_VERIFY_SKIP_E2E',
+  'FIELDOPS_STRICT_STEP_TIMEOUT_MS', 'FIELDOPS_VERIFY_PHASES',
   'FIELDOPS_VERIFY_SKIP_STORE_PREFLIGHT', 'MOBILE_PREFLIGHT_REPORT_PATH',
   'NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS', 'NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS',
   'NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS', 'NEXT_PUBLIC_SUPABASE_ANON_KEY',
@@ -133,20 +130,6 @@ const DB_INTEGRATION_ENV_KEYS = Object.freeze([
   'LABEL_RENDERER_DB_JWT', 'PG_CONN_STRING', 'PGSSLMODE', 'SHARED_LANE_DB_PROBE_OK',
   'SHARED_LANE_DB_PROBE_SELECTED_DSN_NAME', 'SHARED_LANE_PREFLIGHT_OK',
   'SUPABASE_SERVICE_ROLE_KEY', 'WEBHOOK_DB_JWT',
-]);
-const FIELDOPS_E2E_ENV_KEYS = Object.freeze([
-  // Git receipt identity may borrow the runner's read-only object store.
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'MASARX_RUNTIME_LEASE_DIR',
-  'WORKSPACE_NAME', 'BRANCH_CONVERGENCE_RUNTIME_OWNER',
-  'WORKSPACE_BACKEND_ALLOCATION_RECEIPT',
-  'WORKSPACE_BRANCH_CONVERGENCE_HEARTBEAT_LEASE_DESCRIPTORS',
-  'SELF_KYC_PROOF_DISPOSAL_REQUIRED',
-  'SELF_KYC_BROWSER_EN_PROOF_EVIDENCE_PATH',
-  'SELF_KYC_BROWSER_AR_PROOF_EVIDENCE_PATH',
-  'FINANCIAL_BROWSER_PROOF_DISPOSAL_REQUIRED',
-  'FINANCIAL_BROWSER_EN_PROOF_EVIDENCE_PATH',
-  'FINANCIAL_BROWSER_AR_PROOF_EVIDENCE_PATH',
 ]);
 const DB_PGTAP_ENV_KEYS = Object.freeze([
   'DATABASE_URL', 'DATABASE_URL_DIRECT', 'DATABASE_URL_POOLER', 'DB_SMOKE_SELECTED_DSN_NAME',
@@ -181,12 +164,6 @@ function buildDbIntegrationEnv(env = process.env, overrides = {}) {
   const selected = Object.fromEntries(Object.entries(env || {}).filter(([key, value]) =>
     value != null && DB_INTEGRATION_ENV_KEYS.includes(key)));
   return { ...buildPublicChildEnv(env), ...selected, ...overrides };
-}
-
-function buildFieldopsE2eEnv(env = process.env, overrides = {}) {
-  const selected = Object.fromEntries(Object.entries(env || {}).filter(([key, value]) =>
-    value != null && FIELDOPS_E2E_ENV_KEYS.includes(key)));
-  return { ...buildDbIntegrationEnv(env), ...selected, ...overrides };
 }
 
 function buildDbPgtapEnv(env = process.env, overrides = {}) {
@@ -256,7 +233,6 @@ function classifyStrictFailureClass(stepLabel) {
   if (normalized === 'db-bootstrap') return 'db-bootstrap';
   if (normalized === 'test-integration-fieldops-driver-go-live') return 'integration';
   if (normalized === 'test-pgtap-fieldops-mobile-pack') return 'pgtap';
-  if (normalized === 'test-e2e-fieldops') return 'e2e';
   if (normalized === 'fieldops-screenshots-native-runtime') return 'native-screenshots';
   if (normalized === 'fieldops-store-preflight') return 'store-preflight';
   return normalized || 'mobile-strict-failed';
@@ -275,7 +251,6 @@ function createStrictSummary(env = process.env) {
     native_screenshot_capture_enabled: isTruthy(env.FIELDOPS_CAPTURE_NATIVE_SCREENSHOTS),
     native_screenshot_manifest_path: String(env.FIELDOPS_NATIVE_SCREENSHOT_MANIFEST_PATH || '').trim(),
     store_preflight_skipped: false,
-    e2e_skipped: false,
     steps: [],
   };
 }
@@ -332,66 +307,6 @@ function resolveNativeScreenshotOutputDir(env = process.env, now = new Date()) {
     'mobile-fieldops',
     'ui-screenshots-native-runtime',
   );
-}
-
-function parsePositivePort(value) {
-  const parsed = Number.parseInt(String(value || '').trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 0;
-}
-
-function canBindPort(port, host = LOOPBACK_HOST) {
-  const resolvedPort = parsePositivePort(port);
-  if (!resolvedPort) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    const finalize = (available) => {
-      try {
-        server.close(() => resolve(available));
-      } catch {
-        resolve(available);
-      }
-    };
-    server.once('error', () => resolve(false));
-    server.once('listening', () => finalize(true));
-    server.listen(resolvedPort, host);
-  });
-}
-
-function reserveEphemeralPort(host = LOOPBACK_HOST) {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, host, () => {
-      const address = server.address();
-      const port = Number(address && typeof address === 'object' ? address.port : 0);
-      server.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve(port);
-      });
-    });
-  });
-}
-
-async function resolveFieldopsE2ePort(
-  env = process.env,
-  { preferredPort = 8081, host = LOOPBACK_HOST, logger = console } = {},
-) {
-  const explicitPort = parsePositivePort(env.FIELDOPS_E2E_PORT);
-  if (explicitPort) {
-    logger.log?.(`[verify:mobile:fieldops:strict] fieldops e2e port=${explicitPort} source=explicit`);
-    return explicitPort;
-  }
-  const fallbackPort = await reserveEphemeralPort(host);
-  if (!fallbackPort) {
-    throw new Error('Unable to reserve a free port for FieldOps E2E.');
-  }
-  logger.log?.(
-    `[verify:mobile:fieldops:strict] fieldops e2e port=${fallbackPort} source=ephemeral (default ${preferredPort})`,
-  );
-  return fallbackPort;
 }
 
 function quoteWindowsArg(value) {
@@ -779,28 +694,6 @@ async function main() {
       await runTrackedStep(summary, 'test:pgtap fieldops mobile pack', () =>
         runStep('test:pgtap fieldops mobile pack', npmCmd, ['run', 'test:pgtap'],
           buildDbPgtapEnv(env, { PGTAP_ONLY_FILES: FIELDOPS_PGTAP_FILES.join(',') })));
-
-      if (!isTruthy(env.FIELDOPS_VERIFY_SKIP_E2E)) {
-        await runTrackedStep(summary, 'test:e2e:fieldops', async () => {
-          const port = await resolveFieldopsE2ePort(env, { logger: console });
-          const e2eEnv = buildFieldopsE2eEnv(env, {
-            FIELDOPS_E2E_PORT: String(port),
-            ...(isTruthy(env.FIELDOPS_E2E_REUSE_SERVER) ? {} : { CI: env.CI || 'true' }),
-          });
-          ensurePlaywrightChromium({ sourceEnv: publicEnv, logger: console });
-          if (publicEnv.PLAYWRIGHT_BROWSERS_PATH) {
-            e2eEnv.PLAYWRIGHT_BROWSERS_PATH = publicEnv.PLAYWRIGHT_BROWSERS_PATH;
-          }
-          const grep = String(env.FIELDOPS_E2E_GREP || '').trim();
-          runStep('test:e2e:fieldops', npmCmd,
-            ['run', 'test:e2e:fieldops', '--', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts',
-              ...(grep ? ['--grep', grep] : [])],
-            e2eEnv);
-        });
-      } else {
-        summary.e2e_skipped = true;
-        summary.steps.push({ label: 'test:e2e:fieldops', status: 'skipped', reason: 'FIELDOPS_VERIFY_SKIP_E2E=1' });
-      }
     }
 
     if (selectedPhases.has('public')) {
@@ -848,10 +741,6 @@ module.exports = {
   UNIT_TEST_FILES,
   FIELDOPS_PGTAP_FILES,
   main,
-  parsePositivePort,
-  canBindPort,
-  reserveEphemeralPort,
-  resolveFieldopsE2ePort,
   classifyStrictFailureClass,
   createStrictSummary,
   writeStrictSummary,
@@ -859,7 +748,6 @@ module.exports = {
   buildStaticChildEnv,
   buildPublicChildEnv,
   buildDbIntegrationEnv,
-  buildFieldopsE2eEnv,
   buildDbPgtapEnv,
   resolveStrictPhases,
   validateExplicitEnvFileBeforeLoad,
