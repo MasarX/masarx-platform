@@ -1,3 +1,6 @@
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+const { parse } = require('yaml');
 const { verifySmoke } = require('../../../scripts/qa/verify-dev-edge-smoke.cjs');
 const registry = require('../../../config/edge/functions.json');
 const { functionsForDeploy } = require('../../../scripts/edge/functions-registry');
@@ -54,4 +57,13 @@ test('fails before making any requests if an enabled function lacks a smoke decl
   await expect(verifySmoke(ref, anonKey, origins, probe, { ...registry, functions }))
     .rejects.toThrow('missing-smoke: declare a DEV smoke request or exclusion');
   expect(probe).not.toHaveBeenCalled();
+});
+
+test('runs the smoke only after successful DEV Edge publication and keeps mismatches fatal', () => {
+  const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const steps = workflow.jobs.database.steps;
+  const smoke = steps.find(step => step.run?.includes('node scripts/qa/verify-dev-edge-smoke.cjs'));
+  expect(smoke.if).toBe("env.DEPLOY_ENV == 'dev' && steps.deploy.outcome == 'success'");
+  expect(steps.indexOf(smoke)).toBeGreaterThan(steps.findIndex(step => step.id === 'deploy'));
+  expect(smoke['continue-on-error']).toBeUndefined();
 });
