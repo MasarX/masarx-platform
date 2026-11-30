@@ -73,7 +73,7 @@ test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
       '  esac',
       '}',
     ].join('\n');
-    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\n${reporter.jobs.report.steps[0].run}`], {
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
       encoding: 'utf8',
       env: {
         ...process.env,

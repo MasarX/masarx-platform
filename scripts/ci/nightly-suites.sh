@@ -4,6 +4,7 @@ umask 077
 
 cd "$(git rev-parse --show-toplevel)"
 sha=$(git rev-parse HEAD)
+hosted=${NIGHTLY_HOSTED_EXTENDED:-0}
 if [[ -e result.json || -L result.json || -e nightly.log || -L nightly.log ]]; then
   echo 'Nightly evidence already exists in this checkout.' >&2
   exit 1
@@ -72,7 +73,9 @@ create_fixture_network() {
   local name="${NIGHTLY_JOB##*/}"
   name=${name#.}
   command -v supabase >/dev/null && command -v docker >/dev/null || return 1
-  docker info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless' || return 1
+  if [[ $hosted != 1 ]]; then
+    docker info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless' || return 1
+  fi
   docker network create --driver bridge -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$name" || return 1
   network=$name
   export NIGHTLY_DOCKER_NETWORK="$network"
@@ -110,7 +113,12 @@ console_v2() (
 )
 
 # Keep the log inside the job folder until the clean-checkout check completes.
-if ! node scripts/ci/nightly-local.cjs fresh-main "$sha" >> "$journal.preflight" 2>&1; then
+if [[ $hosted == 1 ]]; then
+  if [[ $sha != "$NIGHTLY_EXPECTED_SHA" ]]; then
+    echo 'Extended tests checked out a different commit from the scheduled run.' >&2
+    exit 1
+  fi
+elif ! node scripts/ci/nightly-local.cjs fresh-main "$sha" >> "$journal.preflight" 2>&1; then
   node scripts/ci/nightly-result.cjs record "$journal" 'Fresh public main checkout' error >/dev/null
   printf '[nightly] error Fresh public main checkout\n' > nightly.log
   cat "$journal.preflight" >> nightly.log
@@ -126,6 +134,14 @@ if ! run_suite 'Available local fixture ports' error '' node scripts/ci/nightly-
 if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
 mkdir -p ci-reports
 
+if [[ $hosted == 1 ]]; then
+  seed=${sha:0:8}
+  cases=4096
+  run_suite "Calendar properties (seed $seed, $cases cases)" red '' env NIGHTLY_PROPERTY_SEED="$seed" \
+    NIGHTLY_PROPERTY_CASES="$cases" npm run test:unit -- --runInBand --reporters=default \
+    --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js || :
+  if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
+else
 # nightly-covers: test:unit test:ui test:ui:fieldops
 run_suite 'Jest unit' red ci-reports/jest-results.unit.json node scripts/ci-hosted/jest.cjs unit || :
 run_suite 'Jest UI' red ci-reports/jest-results.ui.json node scripts/ci-hosted/jest.cjs ui || :
@@ -161,20 +177,24 @@ if run_suite 'Disposable loopback fixture network' error '' create_fixture_netwo
 else
   exit 1
 fi
+fi
 
 stack_ready=0
 # nightly-covers: test:integration test:bootstrap:integration-fixtures test:edge-smoke
 if run_suite 'Start local Supabase' error '' start_local_stack &&
   run_suite 'Seed synthetic integration fixtures' error '' npm run test:bootstrap:integration-fixtures; then
   stack_ready=1
-  run_suite 'Jest integration' red ci-reports/jest-results.integration.json env RUN_LOCAL_EDGE_TESTS=true RUN_EDGE_E2E=true \
-    RUN_RLS_INTEGRATION_TESTS=true RUN_MATRIX_E2E=true RUN_LABELS_WEBHOOK_TESTS=true \
-    RUN_WEBHOOK_HTTP_TESTS=true RUN_API_GATEWAY_HTTP_TESTS=true \
-    node scripts/ci-hosted/jest.cjs integration || :
+  if [[ $hosted != 1 ]]; then
+    run_suite 'Jest integration' red ci-reports/jest-results.integration.json env RUN_LOCAL_EDGE_TESTS=true RUN_EDGE_E2E=true \
+      RUN_RLS_INTEGRATION_TESTS=true RUN_MATRIX_E2E=true RUN_LABELS_WEBHOOK_TESTS=true \
+      RUN_WEBHOOK_HTTP_TESTS=true RUN_API_GATEWAY_HTTP_TESTS=true \
+      node scripts/ci-hosted/jest.cjs integration || :
+  fi
   run_suite 'Edge smoke' red '' env RUN_LOCAL_EDGE_TESTS=true EDGE_SMOKE_REQUIRED=1 npm run test:edge-smoke || :
 fi
 
 browser=(node -e 'require("node:child_process").execFileSync(process.execPath, [require.resolve("@playwright/test/cli"), "install", "chromium"], { stdio: "inherit" })')
+if [[ $hosted == 1 ]]; then browser=(node scripts/ci-hosted/tasks.cjs browser-install); fi
 if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   # nightly-covers: test:e2e playwright.config.ts test:e2e:fieldops playwright.fieldops.config.ts
   # nightly-covers: test:e2e:fieldops-mobile tests/e2e/fieldops-mobile/playwright.config.ts
@@ -193,11 +213,15 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
     fi
     E2E_CONSOLE_LIVE=1 run_browser 'Console V2 backend E2E' console-v2-backend console_v2 false test:e2e:console:live -- || :
   fi
-  run_browser 'Console V2 seed E2E' console-v2-seed console_v2 true test:e2e:console:seed -- || :
-  run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
+  if [[ $hosted != 1 ]]; then
+    run_browser 'Console V2 seed E2E' console-v2-seed console_v2 true test:e2e:console:seed -- || :
+    run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
+  fi
   run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
-  if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
-    run_browser 'Landing E2E' landing npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs || :
+  if [[ $hosted != 1 ]]; then
+    if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
+      run_browser 'Landing E2E' landing npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs || :
+    fi
   fi
 fi
 exit "$result"

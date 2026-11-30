@@ -3,12 +3,25 @@ set -euo pipefail
 umask 077
 
 cd -- "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+hosted=0
+docker_host="unix:///run/user/$(id -u)/docker.sock"
+expected_sha=
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 1 || $1 != --hosted-extended || ${GITHUB_ACTIONS:-} != true ||
+        ${RUNNER_ENVIRONMENT:-} != github-hosted || ${GITHUB_REF:-} != refs/heads/main ||
+        ! ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Extended tests require a commit-bound GitHub-hosted main run.' >&2
+    exit 1
+  fi
+  hosted=1
+  docker_host=unix:///var/run/docker.sock
+  expected_sha=$GITHUB_SHA
+fi
 job=$(mktemp -d "$PWD/.nightly-XXXXXXXX")
 mkdir -p "$job/home" "$job/tmp" "$job/cache" "$job/config" "$job/data" "$job/npm/bin"
-uid=$(id -u)
 exec env -i PATH="$job/npm/bin:$PATH" LANG="${LANG:-C.UTF-8}" TZ=UTC HOME="$job/home" \
   TMPDIR="$job/tmp" XDG_CACHE_HOME="$job/cache" XDG_CONFIG_HOME="$job/config" XDG_DATA_HOME="$job/data" \
   NPM_CONFIG_CACHE="$job/cache/npm" NPM_CONFIG_PREFIX="$job/npm" PLAYWRIGHT_BROWSERS_PATH="$job/cache/playwright" \
   GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-  DOCKER_HOST="unix:///run/user/$uid/docker.sock" NIGHTLY_JOB="$job" \
+  DOCKER_HOST="$docker_host" NIGHTLY_JOB="$job" NIGHTLY_HOSTED_EXTENDED="$hosted" NIGHTLY_EXPECTED_SHA="$expected_sha" \
   bash --noprofile --norc scripts/ci/nightly-suites.sh

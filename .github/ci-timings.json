@@ -83,6 +83,26 @@
       "current_decision": "https://github.com/MasarX/masarx-platform/issues/297#issuecomment-7228169275"
     }
   ],
+  "nightly": {
+    "workflow": ".github/workflows/nightly.yml",
+    "jobs": {
+      "extended-tests": {
+        "runs": 0,
+        "status": "unsampled",
+        "reason": "Initial deadline for the previously unscheduled browser and Edge suite. Measure after hosted runs exist."
+      }
+    }
+  },
+  "nightly_report": {
+    "workflow": ".github/workflows/nightly-bug.yml",
+    "jobs": {
+      "report": {
+        "runs": 0,
+        "status": "unsampled",
+        "reason": "Initial deadline inherited from the DEV Bug writer. Measure after hosted failure reports exist."
+      }
+    }
+  },
   "deploy": {
     "workflow": ".github/workflows/deploy.yml",
     "runs": 10,
