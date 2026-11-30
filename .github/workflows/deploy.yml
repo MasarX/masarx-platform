@@ -746,7 +746,9 @@ jobs:
           fi
           rm -f "$deploy_temp/db-push.log"; rmdir "$deploy_temp"' EXIT
           preapply_mode=executor
-          if [[ "$DEPLOY_ENV" == stg ]]; then
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            preapply_mode=screen
+          elif [[ "$DEPLOY_ENV" == stg ]]; then
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
