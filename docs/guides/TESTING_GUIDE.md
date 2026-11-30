@@ -231,7 +231,16 @@ The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
 and parcel scans in the exported FieldOps web app. Its run artifact contains
 commit-bound case records and desktop and phone screenshots in light and
-dark. The handheld case exercises the scanner's keyboard input.
+dark. Journey diagnostics record allowlisted RPC names, HTTP statuses and
+database error codes. Failed assertions record their matcher and sanitized
+values. Fixture references use opaque IDs. The handheld case exercises the
+scanner's keyboard input.
+
+The policy cases observe the V2 shell's real RPC requests in each driver's
+signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+loader, incident, pickup, damage severity and delivery slot. Each case
+requires HTTP 200 and the seeded tenant's policy and version IDs. The
+artifact keeps the RPC outcome and opaque IDs without the policy values.
 
 #### Console V2 readiness
 

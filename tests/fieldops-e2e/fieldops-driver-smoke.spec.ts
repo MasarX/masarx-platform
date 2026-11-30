@@ -1,11 +1,12 @@
-import { expect, test, type Page, type Response, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request, type Response, type TestInfo } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
 import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
 
-const { connection, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const hosted = '@disposable-backend';
+const policyCategories: readonly string[] = fieldopsPolicyCategories;
 
 type Driver = {
   id: string;
@@ -17,6 +18,26 @@ type Driver = {
 };
 type ParcelStatus = { code: string; status: string };
 type DriverTask = { task_id: string };
+type PolicyIds = { settings_id: string; settings_version_id: string };
+type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
+type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
+  policyIdentity?: Partial<PolicyIdentity> };
+type CaseEvidence = { drivers: [Driver, Driver]; rpcs: RpcResult[] };
+
+const observedRpcs = new Set([
+  'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
+  'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1',
+]);
+const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
+const policyScopes = new Set(['tenant', 'global', 'client', 'sender', 'source', 'resource']);
+const safeValues = new Set([
+  'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
+  'stop_parcel', 'scanner', 'manual_entry', '23514', reason, ...policyScopes,
+]);
+const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'code', 'status', 'barcode', 'mode', 'reason', 'sample',
+  'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
+const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
+const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const tasksTab = (page: Page) => page.getByRole('tab', { name: 'Tasks', exact: true });
 const routeTab = (page: Page) => page.getByRole('tab', { name: 'Route', exact: true });
@@ -27,15 +48,85 @@ const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evide
 const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
 const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
-function fixture(): [Driver, Driver] {
-  const { drivers } = JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
-  return drivers;
+function fixture(): { drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds> } {
+  return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
 
 function rpc(name: string) {
   const url = `${apiOrigin()}/rest/v1/rpc/${name}`;
   return (response: Response) => response.url() === url
     && response.request().method() === 'POST';
+}
+
+function rpcName(request: Request, origin: string) {
+  const url = new URL(request.url());
+  if (url.origin !== origin || request.method() !== 'POST') return undefined;
+  return /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(url.pathname)?.[1];
+}
+
+function requestPolicy(request: Request, name: string) {
+  if (!name.startsWith('resolve_')) return undefined;
+  const category = request.postDataJSON()?.p_category;
+  if (typeof category === 'string' && observedPolicies.has(category)) return category;
+  const scoped = name.slice('resolve_'.length).replace(/_v\d+$/, '');
+  return observedPolicies.has(scoped) ? scoped : undefined;
+}
+
+function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a') {
+  const origin = apiOrigin();
+  const requests = new WeakMap<Request, RpcResult>();
+  page.on('request', request => {
+    const name = rpcName(request, origin);
+    if (!name) return;
+    const policy = requestPolicy(request, name);
+    if (!policy && !observedRpcs.has(name)) return;
+    const result: RpcResult = { name, driver, status: null, policy };
+    requests.set(request, result);
+    evidence.rpcs.push(result);
+  });
+  page.on('response', response => {
+    const result = requests.get(response.request());
+    if (!result) return;
+    result.status = response.status();
+    if (response.ok()) return;
+    void response.json().then(data => {
+      if (typeof data?.code === 'string' && sqlCode.test(data.code)) result.code = data.code;
+    }).catch(() => {});
+  });
+}
+
+function assertionValue(value: unknown, drivers: [Driver, Driver], depth = 0): unknown {
+  if (value === undefined) return '[unavailable]';
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    for (const driver of drivers) {
+      if (value === driver.trackingNumber) return driver.routeStopId;
+      const parcel = driver.parcels.find(item => item.barcode === value);
+      if (parcel) return parcel.id;
+    }
+    return safeValues.has(value) || opaqueId.test(value) ? value : '[redacted]';
+  }
+  // Keep the structure of the tested values without serializing arbitrary error objects or DOM text.
+  if (depth >= 4 || typeof value !== 'object') return '[redacted]';
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => assertionValue(item, drivers, depth + 1));
+  const fields = value as Record<string, unknown>;
+  return Object.fromEntries(safeKeys.filter(key => Object.hasOwn(fields, key))
+    .map(key => [key, assertionValue(fields[key], drivers, depth + 1)]));
+}
+
+function failureEvidence(error: unknown, drivers: [Driver, Driver]) {
+  if (!(error instanceof Error)) return { kind: 'error' };
+  const line = /fieldops-driver-smoke\.spec\.ts:(\d+):\d+/.exec(error.stack ?? '')?.[1];
+  const { code, matcherResult: result } = error as Error & {
+    code?: string;
+    matcherResult?: { name?: string; expected?: unknown; actual?: unknown };
+  };
+  if (!result) return { kind: error.name === 'TimeoutError' ? 'timeout' : 'error', line,
+    code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
+  const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
+    ? result.name : 'expect';
+  return { kind: 'assertion', line, matcher,
+    expected: assertionValue(result.expected, drivers), received: assertionValue(result.actual, drivers) };
 }
 
 async function allowFixtureOrigins(page: Page, baseURL: string) {
@@ -118,12 +209,13 @@ async function readTasks(page: Page): Promise<DriverTask[]> {
   return response.json();
 }
 
-async function openStop(page: Page, driver: Driver, open: () => Promise<void>): Promise<ParcelStatus[]> {
+async function openStop(page: Page, driver: Driver, row: Locator): Promise<ParcelStatus[]> {
+  await expect(row).toBeVisible();
   const stopDetail = rpc('resolve_fieldops_stop_detail_v1');
   const [response] = await Promise.all([
     page.waitForResponse(result => stopDetail(result)
       && result.request().postDataJSON().p_stop_id === driver.routeStopId),
-    open(),
+    row.click(),
   ]);
   expect(response.ok(), 'assigned stop resolved').toBe(true);
   const detail = await response.json();
@@ -140,29 +232,31 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
   }
 }
 
-function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string) {
+function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
+  diagnostics?: { rpcs: RpcResult[]; failure?: ReturnType<typeof failureEvidence> }) {
   mkdirSync(artifactDir(), { recursive: true });
   const commit = process.env.GITHUB_SHA || '';
   const prHead = process.env.FIELDOPS_PR_HEAD || commit;
   expect(commit).toMatch(/^[a-f0-9]{40}$/);
   expect(prHead).toMatch(/^[a-f0-9]{40}$/);
   writeFileSync(join(artifactDir(), `${project}-${name}.json`),
-    JSON.stringify({ commit, prHead, project, role: 'driver', case: name, result, blockedBy }) + '\n');
+    JSON.stringify({ commit, prHead, project, role: 'driver', case: name, result, blockedBy, diagnostics }) + '\n');
   console.log(`FIELDOPS_CASE ${project} ${name} ${result}`);
 }
 
-async function phase(info: TestInfo, name: string, action: () => Promise<void>) {
+async function phase(info: TestInfo, name: string, action: () => Promise<void>, evidence?: CaseEvidence) {
   try {
     await test.step(name, action);
   } catch (error) {
-    recordCase(info.project.name, name, 'FAIL');
+    const diagnostics = evidence && { rpcs: evidence.rpcs, failure: failureEvidence(error, evidence.drivers) };
+    recordCase(info.project.name, name, 'FAIL', undefined, diagnostics);
     throw error;
   }
-  recordCase(info.project.name, name, 'PASS');
+  recordCase(info.project.name, name, 'PASS', undefined, evidence && { rpcs: evidence.rpcs });
 }
 
 test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
-  const [driver, other] = fixture();
+  const { drivers: [driver, other] } = fixture();
   try {
     await phase(info, 'sign-in', async () => {
       await signIn(page, baseURL!, driver, 'a');
@@ -178,6 +272,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       const cases = ['route-isolation', 'stop-readback', 'design-capture'];
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan');
+        for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
     }
@@ -189,6 +284,63 @@ test.beforeEach(async ({ page, baseURL }, info) => {
   if (info.project.name !== 'auth') await allowFixtureOrigins(page, baseURL!);
 });
 
+function policyCaseName(category: string, driver: 'a' | 'b') {
+  return `policy-${category.replaceAll('_', '-')}-${driver}`;
+}
+
+async function responseRow(response: Response) {
+  const body = await response.json().catch(() => null);
+  return Array.isArray(body) ? body[0] : body;
+}
+
+async function assertTenantPolicy(page: Page, category: string, driver: 'a' | 'b', expected: PolicyIdentity,
+  evidence: CaseEvidence) {
+  const origin = apiOrigin();
+  const [response] = await Promise.all([
+    page.waitForResponse(async response => {
+      const request = response.request();
+      const name = rpcName(request, origin);
+      if (!name?.startsWith('resolve_')) return false;
+      const policy = requestPolicy(request, name);
+      if (policy) return policy === category;
+      // A scoped resolver may use a different RPC name. Bind it to the seeded policy row.
+      return response.ok() && (await responseRow(response))?.settings_id === expected.settings_id;
+    }, { timeout: 15_000 }),
+    page.goto('/'),
+  ]);
+  const row = await responseRow(response);
+  const id = (value: unknown) => typeof value === 'string' && opaqueId.test(value) ? value : undefined;
+  const identity = {
+    scope_type: policyScopes.has(row?.scope_type) ? row.scope_type : undefined,
+    scope_id: id(row?.scope_id), settings_id: id(row?.settings_id), settings_version_id: id(row?.settings_version_id),
+  };
+  evidence.rpcs.push({
+    name: rpcName(response.request(), origin)!, driver, status: response.status(), policy: category,
+    code: !response.ok() && typeof row?.code === 'string' && sqlCode.test(row.code) ? row.code : undefined,
+    policyIdentity: response.ok() ? identity : undefined,
+  });
+  expect(response.status()).toBe(200);
+  expect(identity).toEqual(expected);
+  expect(Boolean(row?.value && typeof row.value === 'object')).toBe(true);
+}
+
+for (const driver of ['a', 'b'] as const) {
+  test.describe(`tenant policy reads for driver ${driver.toUpperCase()}`, () => {
+    test.use({ storageState: async ({}, use) => { await use(sessionFile(driver)); } });
+    for (const category of policyCategories) {
+      const name = policyCaseName(category, driver);
+      test(name, { tag: [hosted, '@policy'] }, async ({ page }, info) => {
+        const { drivers, organizationId, policies } = fixture();
+        const evidence: CaseEvidence = { drivers, rpcs: [] };
+        const { settings_id, settings_version_id } = policies[category];
+        await phase(info, name, async () => assertTenantPolicy(page, category, driver, {
+          scope_type: 'tenant', scope_id: organizationId, settings_id, settings_version_id,
+        }, evidence), evidence);
+      });
+    }
+  });
+}
+
 async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { task_id: string }[]) {
   const ids = tasks.map(row => row.task_id).filter(id => id.startsWith('stop:'));
   expect(ids).toEqual([`stop:${driver.routeStopId}`]);
@@ -199,37 +351,48 @@ async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { t
 }
 
 test('each signed-in driver sees only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
-  const [driver, other] = fixture();
-  await phase(info, 'route-isolation', async () => {
-    await assertRoute(page, driver, other, await readTasks(page));
-    const { viewport, hasTouch, colorScheme } = info.project.use;
-    const otherContext = await browser.newContext({
-      baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: sessionFile('b'),
-    });
-    try {
-      const otherPage = await otherContext.newPage();
-      await allowFixtureOrigins(otherPage, baseURL!);
-      await assertRoute(otherPage, other, driver, await readTasks(otherPage));
-    } finally {
-      await otherContext.close();
-    }
-  });
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+  const [driver, other] = evidence.drivers;
+  observeRpcs(page, evidence);
+  try {
+    await phase(info, 'route-isolation', async () => {
+      await assertRoute(page, driver, other, await readTasks(page));
+      const { viewport, hasTouch, colorScheme } = info.project.use;
+      const otherContext = await browser.newContext({
+        baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: sessionFile('b'),
+      });
+      try {
+        const otherPage = await otherContext.newPage();
+        observeRpcs(otherPage, evidence, 'b');
+        await allowFixtureOrigins(otherPage, baseURL!);
+        await assertRoute(otherPage, other, driver, await readTasks(otherPage));
+      } finally {
+        await otherContext.close();
+      }
+    }, evidence);
+  } catch (error) {
+    recordCase(info.project.name, 'stop-readback', 'BLOCKED', 'route-isolation');
+    throw error;
+  }
   await phase(info, 'stop-readback', async () => {
-    const parcels = await openStop(page, driver, () => routeStop(page, driver).click());
+    const parcels = await openStop(page, driver, routeStop(page, driver));
     await visibleParcels(page, parcels);
-  });
+  }, evidence);
 });
 
 test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page }, info) => {
-  const [driver, other] = fixture();
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+  const [driver, other] = evidence.drivers;
+  observeRpcs(page, evidence);
   try {
     await phase(info, 'today-navigation', async () => {
       await readTasks(page);
       await page.getByRole('button', { name: 'Open menu', exact: true }).click();
-      const today = page.getByRole('button', { name: 'Today', exact: true });
+      const today = page.getByRole('link', { name: 'Today', exact: true });
       await expect(today).toBeVisible();
       await today.click();
-    });
+      await expect(page.getByText("Today's route", { exact: true })).toBeVisible();
+    }, evidence);
   } catch (error) {
     recordCase(info.project.name, 'today-isolation', 'BLOCKED', 'today-navigation');
     throw error;
@@ -238,11 +401,11 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
     const card = page.getByRole('button', { name: 'Continue to stop 1' });
     await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
     await expect(page.getByText(other.trackingNumber, { exact: true })).toHaveCount(0);
-  });
+  }, evidence);
 });
 
 test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
-  const [driver] = fixture();
+  const { drivers: [driver] } = fixture();
   await phase(info, 'design-capture', async () => {
     await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
@@ -277,8 +440,10 @@ async function ledger(driver: Driver, other: Driver) {
 }
 
 async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual_entry') {
-  await page.getByRole('button', { name: EN_STRINGS.detail.scanParcel, exact: true })
-    .and(page.getByTestId('mobile-v2-stop-scan-parcel')).click();
+  const scan = page.getByRole('button', { name: EN_STRINGS.detail.scanParcel, exact: true })
+    .and(page.getByTestId('mobile-v2-stop-scan-parcel'));
+  await expect(scan).toBeVisible();
+  await scan.click();
   await expect(scanSheet(page)).toBeVisible();
   if (mode === 'manual_entry') {
     await page.getByRole('button', { name: 'Type code', exact: true }).click();
@@ -302,7 +467,7 @@ async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual
 async function reloadStop(page: Page, driver: Driver) {
   await page.reload();
   await routeTab(page).click();
-  return openStop(page, driver, () => routeStop(page, driver).click());
+  return openStop(page, driver, routeStop(page, driver));
 }
 
 for (const [name, mode, index] of [
@@ -310,12 +475,14 @@ for (const [name, mode, index] of [
   ['handheld-scan', 'scanner', 1],
 ] as const) {
   test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page }, info) => {
-    const [driver, other] = fixture();
+    const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+    const [driver, other] = evidence.drivers;
+    observeRpcs(page, evidence);
     const barcode = driver.parcels[index].barcode;
     await phase(info, name, async () => {
       await readTasks(page);
       await routeTab(page).click();
-      const before = await openStop(page, driver, () => routeStop(page, driver).click());
+      const before = await openStop(page, driver, routeStop(page, driver));
       expect(before).toContainEqual({ code: barcode, status: 'pending' });
       const result = await submitScan(page, barcode, mode);
       expect(result.ok()).toBe(true);
@@ -329,16 +496,18 @@ for (const [name, mode, index] of [
         actor_user_id: driver.id, route_stop_id: driver.routeStopId,
         mode, reason: mode === 'manual_entry' ? reason : null,
       })]);
-    });
+    }, evidence);
   });
 }
 
 test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
-  const [driver, other] = fixture();
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+  const [driver, other] = evidence.drivers;
+  observeRpcs(page, evidence);
   await phase(info, 'denied-scan', async () => {
     await readTasks(page);
     await routeTab(page).click();
-    const before = await openStop(page, driver, () => routeStop(page, driver).click());
+    const before = await openStop(page, driver, routeStop(page, driver));
     const priorLedger = await ledger(driver, other);
     const response = await submitScan(page, other.parcels[0].barcode, 'scanner');
     expect(response.ok()).toBe(false);
@@ -352,5 +521,5 @@ test('a denied parcel leaves the UI and persisted state unchanged', { tag: [host
     expect(after).toEqual(before);
     await visibleParcels(page, after);
     expect(await ledger(driver, other)).toEqual(priorLedger);
-  });
+  }, evidence);
 });

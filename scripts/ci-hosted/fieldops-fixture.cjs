@@ -7,6 +7,11 @@ const path = require('node:path');
 const { parseEnv } = require('node:util');
 
 const reason = 'scanner_unavailable';
+// The V2 shell uses the policy hook and the incident-types hook for these categories.
+const fieldopsPolicyCategories = [
+  'map_policy', 'scan_policy', 'mobile_pod_policy', 'mobile_loader_policy',
+  'mobile_incident_policy', 'pickup_policy', 'mobile_damage_severity_policy', 'delivery_slot_policy',
+];
 const ingestRpcs = [
   'register_user_device_v1', 'record_location_ping_v1', 'record_scan_event_v1', 'open_ops_session_v1',
 ];
@@ -31,11 +36,12 @@ function connection() {
 }
 
 async function upsertPolicy(db, category, scope, id, value, version) {
-  const { rowCount } = await db.query(
+  const { rowCount, rows } = await db.query(
     'SELECT * FROM public.upsert_settings_value_v1($1, $2, $3, $4, $5, $6)',
     [category, scope, id, value, version, 'Generated FieldOps CI fixture'],
   );
   assert.equal(rowCount, 1);
+  return rows[0];
 }
 
 async function seed(db, values, stage) {
@@ -68,6 +74,7 @@ async function seed(db, values, stage) {
   });
   await setServiceContext(db, operatorUserId, organizationId);
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
+  stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
     "SELECT cached_value FROM public.settings WHERE category = 'scan_policy' AND scope_type = 'client' AND scope_id = $1",
     [clientId],
@@ -80,8 +87,23 @@ async function seed(db, values, stage) {
     scan_input_modes: ['scanner'],
     manual_entry: { enabled: true, reason_codes: [reason] },
   };
-  await upsertPolicy(db, 'scan_policy', 'tenant', organizationId, scanPolicy, 3);
+  const policies = { scan_policy: await upsertPolicy(db, 'scan_policy', 'tenant', organizationId, scanPolicy, 3) };
   await upsertPolicy(db, 'scan_policy', 'client', clientId, scanPolicy, 3);
+  const otherPolicies = fieldopsPolicyCategories.filter(category => category !== 'scan_policy');
+  const { rows: policyDefaults } = await db.query(
+    `SELECT s.category, s.cached_value, sv.schema_version
+       FROM public.settings s
+       JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+      WHERE s.scope_type = 'global' AND s.category = ANY($1::text[])`,
+    [otherPolicies],
+  );
+  for (const category of otherPolicies) {
+    const defaults = policyDefaults.filter(row => row.category === category);
+    assert.equal(defaults.length, 1);
+    const [{ cached_value: value, schema_version: version }] = defaults;
+    stage('seed generated tenant policy ' + category);
+    policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, value, version);
+  }
 
   for (const [index, driver] of drivers.entries()) {
     stage('create generated shipment and parcels');
@@ -105,7 +127,7 @@ async function seed(db, values, stage) {
       routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
     });
   }
-  return { organizationId, branchId, operatorUserId, drivers };
+  return { organizationId, branchId, operatorUserId, drivers, policies };
 }
 
 async function attestation(db, mode, fixture) {
@@ -185,4 +207,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { connection, fixtureDirectory, reason };
+module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };
