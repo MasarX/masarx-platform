@@ -53,10 +53,10 @@ export function resolveDirectionMode(input: {
   return input.locale === "ar" ? "rtl" : "ltr";
 }
 
-export function toAppearanceColorScheme(mode: MobileThemeMode): "light" | "dark" | null {
+export function toAppearanceColorScheme(mode: MobileThemeMode): "light" | "dark" | "unspecified" {
   if (mode === "light") return "light";
   if (mode === "dark") return "dark";
-  return null;
+  return "unspecified";
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
