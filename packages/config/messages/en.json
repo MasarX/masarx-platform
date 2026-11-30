@@ -661,7 +661,9 @@
       },
       "confirm": {
         "title": "Confirm {action}",
-        "description": "Submit {action} for {count} records."
+        "description": "Submit {action} for {count} records.",
+        "selectOption": "Select an option",
+        "lookupLoading": "Loading lookup options..."
       },
       "feedback": {
         "pending": "{action} is running for {count} selected records.",
