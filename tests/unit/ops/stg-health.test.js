@@ -40,7 +40,11 @@ test('the staging caller inherits the required health checks from the deploy wor
   const { jobs } = work('deploy');
   for (const name of ['database', 'console', 'portal', 'landing', 'ingress']) {
     const step = jobs[name].steps.find(candidate => candidate.run?.includes(`scripts/deploy/stg-health.cjs ${name}`));
-    expect(step.if).toContain("env.DEPLOY_ENV == 'stg'");
+    if (name === 'console' || name === 'portal') {
+      expect(step.run).toContain(`if [[ "$DEPLOY_ENV" == stg ]]; then\n  STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs ${name}`);
+    } else {
+      expect(step.if).toContain("env.DEPLOY_ENV == 'stg'");
+    }
     expect(step['continue-on-error']).toBeUndefined();
   }
   expect(jobs.database.steps.find(step => step.name === 'Check staging database and Edge health').run)

@@ -1098,6 +1098,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
           DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_CONSOLE_HEALTH_BYPASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1109,13 +1110,9 @@ jobs:
             node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
           fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
-
-      - name: Check staging Console health
-        if: env.DEPLOY_ENV == 'stg'
-        env:
-          STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.preview_origin }}
-          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_CONSOLE_HEALTH_BYPASS }}
-        run: node scripts/deploy/stg-health.cjs console
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs console
+          fi
 
   console-v2:
     needs: database
@@ -1259,6 +1256,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
           DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_PORTAL_HEALTH_BYPASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1270,13 +1268,9 @@ jobs:
             node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
           fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
-
-      - name: Check staging Portal health
-        if: env.DEPLOY_ENV == 'stg'
-        env:
-          STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.preview_origin }}
-          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_PORTAL_HEALTH_BYPASS }}
-        run: node scripts/deploy/stg-health.cjs portal
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs portal
+          fi
 
   e2e-report:
     needs: [console, portal]

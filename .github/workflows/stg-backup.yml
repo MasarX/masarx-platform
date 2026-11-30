@@ -11,6 +11,9 @@ name: Staging backup and restore rehearsal
 permissions:
   contents: read
 
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
 concurrency:
   group: stg-backup
   cancel-in-progress: false

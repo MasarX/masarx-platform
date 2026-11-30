@@ -38,6 +38,7 @@ esac
 test('uploads only the encrypted archive after a successful, manually dispatched staging rehearsal', () => {
   const workflow = parse(readFileSync(join(root, '.github/workflows/stg-backup.yml'), 'utf8'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+  expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const job = workflow.jobs['backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
   expect(job.if).toBe("github.ref_type == 'tag'");
