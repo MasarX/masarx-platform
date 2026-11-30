@@ -12,7 +12,7 @@
 // shell.
 
 import * as React from "react";
-import { I18nManager } from "react-native";
+import { I18nManager, Platform, View } from "react-native";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
 import {
@@ -110,11 +110,22 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
         I18nManager.allowRTL(true);
         I18nManager.forceRTL(wantRtl);
       } catch {
-        // Best-effort; some platforms (notably web) don't expose RTL flips
-        // through I18nManager — the CSS direction attribute below covers them.
+        // Best-effort; react-native-web's I18nManager is a no-op, so web
+        // takes its direction from the root `dir` below instead.
       }
     }
   }, [state.prefs.direction]);
+
+  // #1119: on web, the document element carries the direction and language
+  // too, so Modal portals under <body> mirror and the page language is right.
+  const { direction, locale } = state.prefs;
+  React.useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const root = globalThis.document?.documentElement;
+    if (!root) return;
+    root.dir = direction;
+    root.lang = locale;
+  }, [direction, locale]);
 
   const setTheme = React.useCallback(
     (theme: MobileV2ThemeKey) => {
@@ -157,8 +168,22 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     [state.isHydrated, state.prefs, setTheme, setLocale, setDensity, loadFromStorage],
   );
 
-  return <MobileV2ThemeContext.Provider value={value}>{props.children}</MobileV2ThemeContext.Provider>;
+  // #1119: react-native-web flips a subtree from a View's `dir` and `lang`:
+  // it sets the DOM attributes and the locale context its logical styles
+  // read. React Native's View types omit both props, hence the spread.
+  const children =
+    Platform.OS === "web" ? (
+      <View {...({ dir: direction, lang: locale } as object)} style={WEB_DIRECTION_ROOT_STYLE}>
+        {props.children}
+      </View>
+    ) : (
+      props.children
+    );
+
+  return <MobileV2ThemeContext.Provider value={value}>{children}</MobileV2ThemeContext.Provider>;
 }
+
+const WEB_DIRECTION_ROOT_STYLE = { flex: 1 } as const;
 
 /**
  * Read the current Mobile V2 theme context. Throws when called outside the

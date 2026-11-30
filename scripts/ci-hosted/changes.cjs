@@ -2,7 +2,10 @@
 const { execFileSync } = require('node:child_process');
 
 const gates = ['database', 'typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'e2e'];
-const state = value => Object.fromEntries(gates.map(gate => [gate, value]));
+const state = (value, signedInBrowser = value) => ({
+  ...Object.fromEntries(gates.map(gate => [gate, value])),
+  signed_in_browser: signedInBrowser,
+});
 const cdPaths = new Set([
   '.github/workflows/deploy.yml',
   '.github/workflows/release-on-tag.yml',
@@ -16,15 +19,39 @@ const sharedInputs = [
   /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,
   /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.[^/]+)?|\.pnpmfile\.[^/]+|\.gitattributes|cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|gemfile|go\.(?:mod|sum))$/i,
 ];
+const signedInBrowserInputs = [
+  '.github/actions/ci-workspace-dependencies/',
+  '.github/workflows/signed-in-browser.yml',
+  '.nvmrc',
+  'apps/fieldops/',
+  'config/ci/',
+  'package.json',
+  'package-lock.json',
+  'packages/',
+  'playwright.fieldops.config.ts',
+  'scripts/ci-hosted/',
+  'scripts/ci/nightly-local.cjs',
+  'scripts/frontend/',
+  'scripts/ops/ci/',
+  'scripts/ops/mobile/',
+  'scripts/ops/workspace/edge-db-jwt.js',
+  'supabase/config.toml',
+  'supabase/migrations/',
+  'tests/fieldops-e2e/',
+  'tests/integration/helpers/',
+  'tests/utils/',
+];
 
 function select(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return state(true);
+  const signedInBrowser = files.some(file => signedInBrowserInputs.some(input =>
+    input.endsWith('/') ? file.startsWith(input) : file === input));
   const cdFiles = files.filter(file => cdPaths.has(file)).length;
   const cdOnly = cdFiles > 0 && cdFiles === files.length;
-  const affected = state(false);
+  const affected = state(false, signedInBrowser);
   affected.database = cdFiles > 0 && !cdOnly;
   for (const file of files) {
-    if (sharedInputs.some(pattern => pattern.test(file))) return { ...state(true), database: !cdOnly };
+    if (sharedInputs.some(pattern => pattern.test(file))) return { ...state(true, signedInBrowser), database: !cdOnly };
     if (file.startsWith('supabase/')) affected.database = affected.unit = true;
     else if (file.startsWith('apps/')) {
       const [, app] = file.split('/');
@@ -34,7 +61,7 @@ function select(files, event = 'pull_request') {
       else if (app === 'fieldops') {
         // FieldOps has no hosted build target.
         affected.build_console = affected.build_portal = affected.build_landing = true;
-      } else return state(true);
+      } else return state(true, signedInBrowser);
     } else if (file === 'scripts/frontend/design-speed-budgets.cjs') {
       affected.unit = affected.build_console = affected.build_portal = affected.e2e = true;
     } else if (file.startsWith('tests/speed-e2e/')) {
@@ -46,7 +73,7 @@ function select(files, event = 'pull_request') {
     else if (file.startsWith('tests/ui/')) affected.unit = affected.ui = true;
     else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
     else if (/^tests\/landing-e2e\/|^playwright\.landing\.config\.ts$/.test(file)) affected.unit = affected.e2e = true;
-    else return state(true);
+    else return state(true, signedInBrowser);
   }
   return affected;
 }
