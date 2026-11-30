@@ -24,12 +24,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/edge/driver-signup-intake-e2e.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/edge/public-shipment-tracking-e2e.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
