@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(24);
+SELECT plan(36);
 
 SELECT ok(NOT has_function_privilege('anon', 'api.public_tracking_live_session_v1(jsonb)', 'EXECUTE'),
   'anon cannot access the live session RPC directly');
@@ -12,6 +12,20 @@ SELECT ok(NOT has_table_privilege('anon', 'public.public_tracking_live_cells', '
   'anon cannot read stored cells');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.public_tracking_live_cells', 'SELECT'),
   'authenticated cannot read stored cells');
+SELECT ok(has_function_privilege('service_role', 'public.cleanup_expired_public_tracking_live_cells_v1(integer)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.cleanup_expired_public_tracking_live_cells_v1(integer)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.cleanup_expired_public_tracking_live_cells_v1(integer)', 'EXECUTE'),
+  'only the service role can call the cleanup routine');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.public_tracking_live_cell_cooldowns'::regclass)
+  AND NOT has_table_privilege('anon', 'public.public_tracking_live_cell_cooldowns', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'public.public_tracking_live_cell_cooldowns', 'SELECT')
+  AND NOT has_table_privilege('service_role', 'public.public_tracking_live_cell_cooldowns', 'SELECT'),
+  'publication timestamps are private to the database');
+SELECT ok(EXISTS (SELECT 1 FROM cron.job
+  WHERE jobname = 'public_tracking_live_cells_cleanup'
+    AND schedule = '* * * * *'
+    AND command = 'SELECT public.cleanup_expired_public_tracking_live_cells_v1()'),
+  'the bounded cleanup is scheduled every minute');
 
 CREATE FUNCTION pg_temp.check_public_tracking_live_session()
 RETURNS SETOF text
@@ -35,6 +49,7 @@ DECLARE
   v_token text := gen_random_uuid()::text;
   v_other_token text := gen_random_uuid()::text;
   v_expired_token text := gen_random_uuid()::text;
+  v_expiry_shipment uuid := gen_random_uuid();
   v_input jsonb := jsonb_build_object('session_token', v_token, 'ip_hash', gen_random_uuid());
   v_live jsonb;
   v_other_tracking jsonb;
@@ -222,6 +237,57 @@ BEGIN
   RETURN NEXT is(api.public_tracking_live_session_v1(v_input) #> '{tracking,live_delivery}',
     'null'::jsonb, 'delivery immediately removes live tracking');
   RESET ROLE;
+
+  UPDATE public.shipments SET status = 'out_for_delivery'
+  WHERE id = v_shipment AND client_id = v_client;
+  PERFORM public.upsert_settings_value_v1('public_tracking_policy', 'tenant', v_org,
+    v_policy, 1, 'pgtap restore the live area policy');
+  v_input := v_input || jsonb_build_object('ip_hash', gen_random_uuid());
+
+  EXECUTE 'SET LOCAL ROLE service_role';
+  RETURN NEXT is(api.public_tracking_live_session_v1(v_input) #> '{tracking,live_delivery,area}',
+    'null'::jsonb, 'reactivation cannot publish a new area within the previous cell refresh interval');
+  PERFORM set_config('platform.now_override', (v_time + interval '60 seconds')::text, true);
+  v_live := api.public_tracking_live_session_v1(v_input) #> '{tracking,live_delivery}';
+  RETURN NEXT ok(v_live->>'status' = 'live' AND v_live->'area' <> v_cell,
+    'reactivation can publish a new area once the refresh interval has elapsed');
+  RESET ROLE;
+
+  INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
+  VALUES (v_expiry_shipment, v_org, v_client, 'EXP-' || left(v_expiry_shipment::text, 8), 'delivery', 'pending');
+  INSERT INTO public.public_tracking_live_cells
+    (client_id, shipment_id, route_run_id, actor_user_id, captured_at, sampled_at, bounds)
+  VALUES
+    (v_client, v_earlier_shipment, v_run, v_driver, v_time - interval '242 seconds', v_time, v_cell),
+    (v_client, v_extra_shipment, v_run, v_driver, v_time - interval '241 seconds', v_time, v_cell),
+    (v_client, v_expiry_shipment, v_run, v_driver,
+      v_time - interval '241 seconds', v_time + interval '59 seconds', v_cell);
+
+  EXECUTE 'SET LOCAL ROLE service_role';
+  RETURN NEXT is(public.cleanup_expired_public_tracking_live_cells_v1(1), 1,
+    'the bounded sweep deletes at most one expired cell per batch when the limit is one');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.public_tracking_live_cells
+    WHERE client_id = v_client AND shipment_id = v_earlier_shipment)
+    AND EXISTS (SELECT 1 FROM public.public_tracking_live_cells
+    WHERE client_id = v_client AND shipment_id = v_extra_shipment),
+    'the oldest expired cell is removed first');
+  RETURN NEXT is(public.cleanup_expired_public_tracking_live_cells_v1(), 1,
+    'the next sweep removes the remaining expired cell outside the refresh interval');
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM public.public_tracking_live_cells
+    WHERE client_id = v_client AND shipment_id = v_shipment AND bounds = v_live->'area')
+    AND EXISTS (SELECT 1 FROM public.public_tracking_live_cells
+    WHERE client_id = v_client AND shipment_id = v_expiry_shipment),
+    'cleanup preserves the fresh active cell and the cell inside its refresh interval');
+  PERFORM set_config('platform.now_override', (v_time + interval '119 seconds')::text, true);
+  RETURN NEXT is(public.cleanup_expired_public_tracking_live_cells_v1(), 1,
+    'the expired cell can be removed as soon as its refresh interval has elapsed');
+  RETURN NEXT is(public.cleanup_expired_public_tracking_live_cells_v1(), 0,
+    'another sweep has no expired cells left to delete');
+  RESET ROLE;
+
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.public_tracking_live_cell_cooldowns
+    WHERE client_id = v_client AND shipment_id = v_shipment),
+    'the sweep deletes expired publication timestamps');
 END;
 $$;
 
