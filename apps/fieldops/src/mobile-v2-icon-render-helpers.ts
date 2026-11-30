@@ -25,14 +25,16 @@ export interface FxIconRenderProps {
   readonly color: string;
   readonly strokeLinecap: "round" | "butt" | "square";
   readonly strokeLinejoin: "round" | "miter" | "bevel";
-  readonly accessibilityLabel: string;
+  readonly accessibilityLabel: string | undefined;
 }
 
 /**
  * Apply design defaults to FxIcon props. Invalid (non-positive) numeric inputs
  * fall back to source defaults (size=20, stroke=1.7); empty color strings fall
  * back to a safe high-contrast white. Extracted so corruption from runtime
- * theme overrides cannot crash the renderer.
+ * theme overrides cannot crash the renderer. A missing or empty label stays
+ * undefined: the icon is then decorative and never names its control with
+ * its internal name (#1131).
  */
 export function resolveFxIconRenderProps(input: FxIconRenderInput): FxIconRenderProps {
   return {
@@ -45,7 +47,10 @@ export function resolveFxIconRenderProps(input: FxIconRenderInput): FxIconRender
     color: typeof input.color === "string" && input.color.length > 0 ? input.color : "#FFFFFF",
     strokeLinecap: input.strokeLinecap ?? "round",
     strokeLinejoin: input.strokeLinejoin ?? "round",
-    accessibilityLabel: input.accessibilityLabel ?? input.name,
+    accessibilityLabel:
+      typeof input.accessibilityLabel === "string" && input.accessibilityLabel.length > 0
+        ? input.accessibilityLabel
+        : undefined,
   };
 }
 

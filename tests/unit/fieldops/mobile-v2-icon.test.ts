@@ -20,7 +20,7 @@ describe("FxIcon — resolveFxIconRenderProps", () => {
     expect(out.color).toBe("#FFFFFF");
     expect(out.strokeLinecap).toBe("round");
     expect(out.strokeLinejoin).toBe("round");
-    expect(out.accessibilityLabel).toBe("menu");
+    expect(out.accessibilityLabel).toBeUndefined();
   });
 
   test("respects positive size and stroke overrides", () => {
