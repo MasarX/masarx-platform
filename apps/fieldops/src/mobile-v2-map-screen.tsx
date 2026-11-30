@@ -19,6 +19,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
@@ -99,6 +100,8 @@ export interface MobileV2MapScreenProps {
   readonly trafficEnabled: boolean;
   readonly locationReadback?: MobileV2MapLocationReadback | null;
   readonly currency?: string;
+  /** Display locale for control names; defaults to English. */
+  readonly locale?: string;
   readonly onToggleFollow?: () => void;
   readonly onToggleTraffic?: () => void;
   readonly onRecordLocation?: () => void;
@@ -171,6 +174,7 @@ function formatMobileMapStackLabel(policy: MobileMapPolicy): string {
 
 export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactElement {
   const { theme, alerts, upcoming, active } = props;
+  const a11y = getStrings(resolveLocaleCode(props.locale)).actionAccessibility;
   const mapStops = props.mapStops ?? upcoming;
   const mapPolicy = props.mapPolicy ?? DEFAULT_MOBILE_MAP_POLICY;
   const providerLabel = formatMobileMapProviderLabel(mapPolicy);
@@ -296,27 +300,27 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
             icon="locate"
             active={props.followEnabled}
             onPress={props.onToggleFollow}
-            accessibilityLabel="Follow my location"
+            accessibilityLabel={a11y.followLocation}
           />
           <MapBtn
             theme={theme}
             icon="layers"
             active={props.trafficEnabled}
             onPress={props.onToggleTraffic}
-            accessibilityLabel="Toggle traffic layer"
+            accessibilityLabel={a11y.toggleTraffic}
           />
           <MapBtn
             theme={theme}
             icon="route"
             onPress={props.onOptimize}
-            accessibilityLabel="Re-optimize route"
+            accessibilityLabel={a11y.reoptimizeRoute}
           />
           <MapBtn
             theme={theme}
             icon="pin"
             active={location?.status === "saved"}
             onPress={props.onRecordLocation}
-            accessibilityLabel="Save current location"
+            accessibilityLabel={a11y.saveCurrentLocation}
           />
         </View>
 
