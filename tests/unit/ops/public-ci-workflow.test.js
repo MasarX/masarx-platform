@@ -202,6 +202,8 @@ describe('public CI workflow contract', () => {
 
   test('requires selected database coverage inside ci-gate after the trusted review verdict', () => {
     const gate = workflow.jobs['ci-gate'];
+    const base = gate.steps.find(step => step.id === 'verdict-base');
+    const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     const verdict = gate.steps.find(step => step.run === 'node scripts/ci-hosted/review-verdict.cjs');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
@@ -213,7 +215,16 @@ describe('public CI workflow contract', () => {
       'supabase/tests/pgtap',
       'tests/integration',
     ]));
+    expect(baseCheckout.with).toMatchObject({
+      ref: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}',
+      'persist-credentials': false,
+    });
+    expect(baseCheckout.with.ref).toBe(base.env.VERDICT_BASE);
     expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
+    expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);
+    const setupNode = gate.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+    expect(setupNode.with['package-manager-cache']).toBe(false);
+    expect(setupNode.with.cache).toBeUndefined();
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
     expect(downloads.map(step => step.with.pattern)).toEqual([
       'backend-summary-${{ github.run_id }}-*',
