@@ -27,6 +27,10 @@ test('release candidate pushes and exact-SHA dispatches share the serialized sta
       uses: './.github/workflows/deploy.yml',
       with: { environment: 'stg', mode: 'deploy', expected_sha: '${{ inputs.expected_sha }}' },
     },
+    'qualify-landing': expect.objectContaining({
+      needs: 'deploy',
+      permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
+    }),
   });
 });
 
