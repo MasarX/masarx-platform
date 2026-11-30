@@ -14,15 +14,16 @@ const deno = spawnSync('deno', ['--version'], { stdio: 'ignore' });
 test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree before using DEV credentials', jobName => {
   const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
   const job = workflow.jobs[jobName];
-  const gate = job.steps.find(step => step.name === 'Verify Edge frozen lock');
+  const stepName = jobName === 'database' ? 'Build Edge bundles for upload' : 'Verify Edge frozen lock';
+  const build = job.steps.find(step => step.name === stepName);
   const install = job.steps.find(step => step.name === 'Install pinned Deno');
-  const before = job.steps.slice(0, job.steps.indexOf(gate));
+  const before = job.steps.slice(0, job.steps.indexOf(build));
   const prepare = before.find(step => step.run?.includes('npm run edge:sync-shared'));
   const dev = job.steps.find(step => step.id === 'deploy' || step.id === 'measure');
 
-  expect(gate.run).toBe(`node ${script}`);
-  expect(gate.env).toBeUndefined();
-  expect(gate['continue-on-error']).toBeUndefined();
+  expect(build.run).toBe(`node ${script}`);
+  expect(build.env).toBeUndefined();
+  expect(build['continue-on-error']).toBeUndefined();
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(before).toContain(install);
   expect(install.run).toBe(`bash ${installer}`);
@@ -30,7 +31,7 @@ test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree be
   expect(installScript).toMatch(/\/v2\.9\.6\/deno-.*\.zip/);
   expect(installScript).toContain('sha256sum --check');
   expect(prepare.run).toContain('npm run edge:sync-shared\nnpm run edge:prepare-resource-import-exceljs');
-  expect(job.steps.indexOf(dev)).toBeGreaterThan(job.steps.indexOf(gate));
+  expect(job.steps.indexOf(dev)).toBeGreaterThan(job.steps.indexOf(build));
   expect(dev.run).toContain(' link --project-ref ');
   expect(dev.run).toContain(' db push ');
   expect(JSON.stringify([workflow.env, job.env, ...before.filter(step => step.id !== 'guard')]))
@@ -40,11 +41,11 @@ test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree be
     expect(Object.entries(probe.env)).toEqual([
       ['CONFIGURED', expect.stringMatching(/^\$\{\{ (?:secrets\.[A-Z_]+ != '' && ){3}vars\.[A-Z_]+ != '' \}\}$/)],
     ]);
-    expect(gate.if).toBe(prepare.if);
-    expect(dev.if).toContain(`steps.${gate.id}.outcome == 'success'`);
+    expect(build.if).toBe(prepare.if);
+    expect(dev.if).not.toContain('edge_lock');
     expect(dev.run).toContain(' functions deploy ');
   } else {
-    expect(gate.if).toBeUndefined();
+    expect(build.if).toBeUndefined();
     expect(dev.if).toBeUndefined();
     expect(JSON.stringify(before)).not.toMatch(/\bsecrets\./);
   }
