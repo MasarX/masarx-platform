@@ -84,7 +84,7 @@ function SpinnerIcon({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent",
+        "inline-block h-4 w-4 motion-safe:animate-spin rounded-full border-2 border-current border-r-transparent",
         className
       )}
     />
@@ -318,11 +318,11 @@ function ProgressBar({
     >
       {determinate && typeof percent === "number" ? (
         <div
-          className={cn("h-full rounded-full transition-[width] duration-300", fillClass)}
+          className={cn("h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300", fillClass)}
           style={{ width: `${percent}%` }}
         />
       ) : (
-        <div className={cn("h-full w-2/5 animate-pulse rounded-full", fillClass)} />
+        <div className={cn("h-full w-2/5 motion-safe:animate-pulse rounded-full", fillClass)} />
       )}
     </div>
   );

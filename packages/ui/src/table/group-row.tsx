@@ -6,6 +6,7 @@ import { resolveColumnLabelByKey, type ResourceColumn } from "./columns";
 import { formatMetricValue, formatPercentValue, type ResourceMetrics } from "./metrics";
 import type { GroupRow } from "./grouping";
 import type { TranslateFn } from "./types";
+import { focusRingClasses } from "../form-classes";
 
 type GroupHeaderRow = Extract<GroupRow, { type: "group" }>;
 
@@ -88,7 +89,7 @@ export function TableGroupRow({
               type="button"
               onClick={() => onToggleCollapse(row.groupId)}
               aria-label={`${toggleLabel}: ${toggleDescription}`}
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+              className={`inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
             >
               <span
                 className={cn(
@@ -142,7 +143,7 @@ export function TableGroupRow({
                   type="button"
                   onClick={() => onToggleCollapse(row.groupId)}
                   aria-label={`${toggleLabel}: ${toggleDescription}`}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                  className={`inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
                 >
                   <span
                     className={cn(

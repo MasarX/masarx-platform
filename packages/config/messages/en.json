@@ -661,7 +661,9 @@
       },
       "confirm": {
         "title": "Confirm {action}",
-        "description": "Submit {action} for {count} records."
+        "description": "Submit {action} for {count} records.",
+        "selectOption": "Select an option",
+        "lookupLoading": "Loading lookup options..."
       },
       "feedback": {
         "pending": "{action} is running for {count} selected records.",
@@ -2653,6 +2655,24 @@
         "submit": "Search shipments",
         "clear": "Clear search",
         "empty": "Enter an identifier before searching shipments."
+      },
+      "unknown": "Unknown",
+      "timelineSource": {
+        "shipmentAction": "Shipment action",
+        "decision": "Decision",
+        "domainEvent": "Domain event",
+        "outboundCommunication": "Outbound communication"
+      },
+      "pod": {
+        "title": "Proof of delivery",
+        "description": "Authorized proof artifacts captured for this shipment handover.",
+        "unavailable": "Proof-of-delivery assets are unavailable right now.",
+        "empty": "No POD assets recorded yet.",
+        "download": "Download asset",
+        "loadFailed": "Proof-of-delivery assets could not be loaded.",
+        "signature": "Recipient signature",
+        "photo": "Proof photo",
+        "attachment": "Proof attachment"
       }
     },
     "trackingMap": {
