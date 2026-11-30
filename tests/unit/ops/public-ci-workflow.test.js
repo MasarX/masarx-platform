@@ -93,7 +93,7 @@ describe('public CI workflow contract', () => {
       .filter(([name]) => name !== 'dependency-review' && name !== 'visual-baselines')
       .flatMap(([name, job]) => name === 'signed-in-browser' ? Object.values(journey.jobs) : [job]);
     const sharedCount = sharedJobs.reduce((total, job) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
-    expect(sharedCount + 1).toBe(20);
+    expect(sharedCount).toBe(19);
     for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
