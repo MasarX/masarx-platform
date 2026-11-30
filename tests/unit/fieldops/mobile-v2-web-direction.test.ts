@@ -1,13 +1,20 @@
+/** @jest-environment jsdom */
 // #1119: on web, the FieldOps V2 theme provider applies the display locale's
 // direction at the root. react-native-web ignores I18nManager.forceRTL, so the
 // provider's root element and the document element carry `dir` and `lang`,
 // and both follow a locale change without a reload. Checked on the rendered DOM.
-import type * as React from "react";
+// react-native-web's StyleSheet reads browser globals such as ShadowRoot when it
+// loads, so the file runs in the jsdom environment rather than a hand-built window.
+import * as React from "react";
+import { act, render } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
+import { MobileV2ThemeProvider, useMobileV2Theme } from "../../../apps/fieldops/src/mobile-v2-theme-context";
+import { MOBILE_V2_DEFAULT_DISPLAY_PREFS, localeDirectionDefault } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 
-type ThemeContextModule = typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
-type PrefsModule = typeof import("../../../apps/fieldops/src/mobile-v2-display-prefs");
+jest.mock("react-native", () => jest.requireActual("react-native-web"));
+// The provider must share the renderer's React instance.
+jest.mock(require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }), () => jest.requireActual("react"));
 
 const storage: MobileStorageAdapter = {
   getItem: async () => null,
@@ -15,80 +22,53 @@ const storage: MobileStorageAdapter = {
   removeItem: async () => undefined,
 };
 
-function withWebRender(
-  run: (tools: {
-    ReactRuntime: typeof React;
-    testing: typeof import("@testing-library/react");
-    themeContext: ThemeContextModule;
-    prefs: PrefsModule;
-  }) => void,
-): void {
-  const { installJsdomForHooks } = require("./jsdom-hook-env") as typeof import("./jsdom-hook-env");
-  const restoreGlobals = installJsdomForHooks();
-  try {
-    jest.doMock("react-native", () => jest.requireActual("react-native-web"));
-    run({
-      ReactRuntime: require("react") as typeof React,
-      testing: require("@testing-library/react") as typeof import("@testing-library/react"),
-      themeContext: require("../../../apps/fieldops/src/mobile-v2-theme-context") as ThemeContextModule,
-      prefs: require("../../../apps/fieldops/src/mobile-v2-display-prefs") as PrefsModule,
-    });
-  } finally {
-    restoreGlobals();
-  }
-}
-
 describe("FieldOps V2 web layout direction", () => {
   test.each([
     ["ar-SA", "rtl"],
     ["en-SA", "ltr"],
   ] as const)("locale %s gives the web root dir=%s", (locale, dir) => {
-    withWebRender(({ ReactRuntime, testing, themeContext, prefs }) => {
-      const view = testing.render(
-        ReactRuntime.createElement(themeContext.MobileV2ThemeProvider, {
-          storage,
-          initialPrefs: { ...prefs.MOBILE_V2_DEFAULT_DISPLAY_PREFS, locale, direction: prefs.localeDirectionDefault(locale) },
-          children: ReactRuntime.createElement("span", { "data-testid": "probe" }),
-        }),
-      );
-      const root = view.getByTestId("probe").closest("[dir]");
-      expect(root?.getAttribute("dir")).toBe(dir);
-      expect(root?.getAttribute("lang")).toBe(locale);
-      expect(document.documentElement.dir).toBe(dir);
-      expect(document.documentElement.lang).toBe(locale);
-      view.unmount();
-    });
+    const view = render(
+      React.createElement(MobileV2ThemeProvider, {
+        storage,
+        initialPrefs: { ...MOBILE_V2_DEFAULT_DISPLAY_PREFS, locale, direction: localeDirectionDefault(locale) },
+        children: React.createElement("span", { "data-testid": "probe" }),
+      }),
+    );
+    const root = view.getByTestId("probe").closest("[dir]");
+    expect(root?.getAttribute("dir")).toBe(dir);
+    expect(root?.getAttribute("lang")).toBe(locale);
+    expect(document.documentElement.dir).toBe(dir);
+    expect(document.documentElement.lang).toBe(locale);
+    view.unmount();
   });
 
   test("changing the locale updates dir and lang without a reload", () => {
-    withWebRender(({ ReactRuntime, testing, themeContext, prefs }) => {
-      const handle: { setLocale?: (locale: "en-SA" | "ar-SA") => void } = {};
-      function Probe(): React.ReactElement {
-        handle.setLocale = themeContext.useMobileV2Theme().setLocale;
-        return ReactRuntime.createElement("span", { "data-testid": "probe" });
-      }
-      const view = testing.render(
-        ReactRuntime.createElement(themeContext.MobileV2ThemeProvider, {
-          storage,
-          initialPrefs: prefs.MOBILE_V2_DEFAULT_DISPLAY_PREFS,
-          children: ReactRuntime.createElement(Probe),
-        }),
-      );
-      const rootDir = () => view.getByTestId("probe").closest("[dir]");
-      expect(rootDir()?.getAttribute("dir")).toBe("ltr");
+    const handle: { setLocale?: (locale: "en-SA" | "ar-SA") => void } = {};
+    function Probe(): React.ReactElement {
+      handle.setLocale = useMobileV2Theme().setLocale;
+      return React.createElement("span", { "data-testid": "probe" });
+    }
+    const view = render(
+      React.createElement(MobileV2ThemeProvider, {
+        storage,
+        initialPrefs: MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+        children: React.createElement(Probe),
+      }),
+    );
+    const rootDir = () => view.getByTestId("probe").closest("[dir]");
+    expect(rootDir()?.getAttribute("dir")).toBe("ltr");
 
-      testing.act(() => handle.setLocale?.("ar-SA"));
-      expect(rootDir()?.getAttribute("dir")).toBe("rtl");
-      expect(rootDir()?.getAttribute("lang")).toBe("ar-SA");
-      expect(document.documentElement.dir).toBe("rtl");
-      expect(document.documentElement.lang).toBe("ar-SA");
+    act(() => handle.setLocale?.("ar-SA"));
+    expect(rootDir()?.getAttribute("dir")).toBe("rtl");
+    expect(rootDir()?.getAttribute("lang")).toBe("ar-SA");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(document.documentElement.lang).toBe("ar-SA");
 
-      testing.act(() => handle.setLocale?.("en-SA"));
-      expect(rootDir()?.getAttribute("dir")).toBe("ltr");
-      expect(rootDir()?.getAttribute("lang")).toBe("en-SA");
-      expect(document.documentElement.dir).toBe("ltr");
-      expect(document.documentElement.lang).toBe("en-SA");
-      view.unmount();
-    });
+    act(() => handle.setLocale?.("en-SA"));
+    expect(rootDir()?.getAttribute("dir")).toBe("ltr");
+    expect(rootDir()?.getAttribute("lang")).toBe("en-SA");
+    expect(document.documentElement.dir).toBe("ltr");
+    expect(document.documentElement.lang).toBe("en-SA");
+    view.unmount();
   });
 });
