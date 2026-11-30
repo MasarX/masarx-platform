@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(54);
+SELECT plan(56);
 
 SELECT ok(
   NOT has_function_privilege('anon', 'api.record_scan_event_v1(jsonb)', 'EXECUTE')
@@ -294,10 +294,20 @@ BEGIN
     'manual pickup scan records the second parcel and replays the original event');
   RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
     WHERE p.meta->>'route_stop_id' = pickup_stop::text), '2', 'pickup readback confirms both parcels after manual entry');
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = boxless_pickup::text), '0', 'a scan on another stop for the shipment does not count');
   PERFORM api.record_scan_event_v1(pickup_payload || jsonb_build_object(
     'idempotency_key', gen_random_uuid(), 'route_stop_id', boxless_pickup, 'barcode', boxless_tracking));
   RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
     WHERE p.meta->>'route_stop_id' = boxless_pickup::text), '1', 'pickup readback includes the shipment-level barcode fallback');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.shipments SET box_count = 2 WHERE id = boxless_shipment AND organization_id = org_id;
+  PERFORM public.ensure_shipment_boxes(boxless_shipment, 2);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM api.record_scan_event_v1(pickup_payload || jsonb_build_object(
+    'idempotency_key', gen_random_uuid(), 'route_stop_id', boxless_pickup, 'barcode', boxless_tracking || ':1'));
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = boxless_pickup::text), '1', 'once boxes exist the shipment barcode no longer counts as an extra parcel');
 
   PERFORM set_config('request.jwt.claim.sub', other_driver::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', other_driver, 'role', 'authenticated')::text, true);
