@@ -1143,6 +1143,11 @@ export const AR_STRINGS: FieldOpsStrings = {
   cashDrop: {
     countedEmpty: "عُدّ النقد وأدخل المبلغ للإرسال",
   },
+  codLedger: {
+    collected: "المحصّل",
+    expected: "المتوقع",
+    variance: "الفرق",
+  },
   loaderToday: {
     quickActionsErrorTitle: "الإجراءات السريعة غير متاحة",
     quickActionsErrorMessage: "تعذّر تحميل الإجراءات السريعة. حاول مرة أخرى.",

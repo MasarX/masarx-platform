@@ -80,7 +80,7 @@
     "fieldops-pod": {
       "name": "FieldOps proof of delivery (apps/fieldops/src/mobile-v2-pod-screen.tsx), manual: axe does not run on React Native",
       "records": {
-        "keyboard-focus-order": { "status": "fail", "issue": "https://github.com/MasarX/masarx-platform/issues/492", "evidence": "manual code review at aa89ab81a: 'Enter OTP code' moves focus to a TextInput placed off screen at opacity 0 with no accessibilityLabel, so the focused field is neither visible nor named" },
+        "keyboard-focus-order": { "status": "pass", "evidence": "ci: tests/ui/fieldops-pod-otp-input.test.tsx › the POD OTP field is a named, on-screen input with a visible focus ring (en-SA, ar-SA): the OTP TextInput covers the digit boxes with no opacity, has a translated accessibilityLabel and hint, shows the pod-otp-focus-ring indicator only while focused, and the boxes show the typed digits. Fixed in #587 (bce41c3b8); the merge-group Ui Jest job at that commit passed (https://github.com/MasarX/masarx-platform/actions/runs/45485256907/job/138770044473), and its Jest report recorded both locales passing (#492 checkpoint, 27 Nov). Screen reader and external keyboard on a physical device are not yet checked" },
         "focus-not-obscured": { "status": "pass", "evidence": "manual code review at aa89ab81a: steps render in a ScrollView under a static app bar; the camera overlay holds no focusable control" },
         "reflow-320": { "status": "pass", "evidence": "manual code review at aa89ab81a: the 200dp scan frame and 4 x 54dp OTP cells fit 320dp; other rows are flex and wrap" },
         "text-spacing": { "status": "na", "evidence": "Native app: the platform gives users no way to override line, letter or word spacing (WCAG2ICT note for 1.4.12)" },

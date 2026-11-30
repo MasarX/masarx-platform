@@ -4,6 +4,9 @@ import * as React from "react";
 import { Combobox } from "./combobox";
 import type { ComboboxOption } from "./use-combobox";
 import { cn } from "./utils";
+import { createUiTranslator } from "./i18n";
+
+const MIN_QUERY_LENGTH = 3;
 
 type AddressSuggestion = {
   id: string;
@@ -53,12 +56,13 @@ export function AddressAutocomplete({
   onChange,
   onAddressSelect,
   fetchSuggestions,
-  placeholder = "Start typing an address...",
+  placeholder,
   disabled,
   invalid,
   errorMessage,
   className,
 }: AddressAutocompleteProps) {
+  const t = createUiTranslator("ui.addressAutocomplete");
   const [suggestions, setSuggestions] = React.useState<ComboboxOption[]>([]);
   const [loading, setLoading] = React.useState(false);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -66,7 +70,7 @@ export function AddressAutocomplete({
 
   const handleSearch = React.useCallback(
     async (query: string) => {
-      if (!fetchSuggestions || query.length < 3) {
+      if (!fetchSuggestions || query.length < MIN_QUERY_LENGTH) {
         setSuggestions([]);
         return;
       }
@@ -139,9 +143,9 @@ export function AddressAutocomplete({
         onSearch={handleInputChange}
         options={suggestions}
         loading={loading}
-        loadingMessage="Searching addresses..."
-        emptyMessage={value.length >= 3 ? "No addresses found" : "Type at least 3 characters"}
-        placeholder={placeholder}
+        loadingMessage={t("searching")}
+        emptyMessage={value.length >= MIN_QUERY_LENGTH ? t("empty") : t("minChars", { min: MIN_QUERY_LENGTH })}
+        placeholder={placeholder ?? t("placeholder")}
         disabled={disabled}
       />
       {invalid && errorMessage ? (
@@ -151,7 +155,7 @@ export function AddressAutocomplete({
       ) : null}
       {!fetchSuggestions ? (
         <p className="text-[10px] text-ui-muted/50">
-          Manual entry — address autocomplete not configured
+          {t("manualEntry")}
         </p>
       ) : null}
     </div>
