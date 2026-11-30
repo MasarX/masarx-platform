@@ -32,18 +32,15 @@ test('no workflow references a guarded egress proxy input', () => {
   }
 });
 
-test('function upload is gated on the existing project secret read-back', () => {
+test('function upload follows both credential digest read-backs', () => {
   const { run } = deploy.jobs.database.steps.find(step => step.id === 'deploy');
   expect(run).toContain('set -euo pipefail');
-  const capture = 'secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null | tee "$deploy_temp/edge-secret-metadata.json" |';
-  const gate = 'node scripts/deploy/guarded-egress.cjs < "$deploy_temp/edge-secret-metadata.json" | tee -a "$GITHUB_STEP_SUMMARY"';
+  const capture = 'secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null |';
   expect(run).toContain(capture);
-  expect(run).toContain(gate);
   expect(run).toContain('"$cli" functions deploy');
-  expect(run.indexOf(capture)).toBeLessThan(run.indexOf(gate));
-  expect(run.indexOf(gate)).toBeLessThan(run.indexOf('"$cli" functions deploy'));
+  expect(run.lastIndexOf(capture)).toBeLessThan(run.indexOf('"$cli" functions deploy'));
   expect(run.match(/\bsecrets list\b/g)).toHaveLength(2);
-  expect(run.match(/guarded-egress\.cjs/g)).toHaveLength(1);
+  expect(run).not.toContain('guarded-egress.cjs');
 });
 
 test.each(['dev', 'stg', 'prod'])('complete project proxy metadata reports only proxy mode in %s', environment => {
