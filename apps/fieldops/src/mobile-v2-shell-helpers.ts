@@ -6,6 +6,7 @@
 // matches the source's resolution rules (lead icon, drawer trigger, sync
 // banner, tab budget, etc.) so the port reproduces shell behaviour exactly.
 
+import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import {
   filterMobileV2Navigation,
   findMobileV2DefaultHome,
@@ -45,11 +46,14 @@ export interface SyncBannerState {
   readonly label: string;
 }
 
-export function resolveSyncBannerState(input: {
-  readonly online: boolean;
-  readonly syncing: boolean;
-  readonly queueCount: number;
-}): SyncBannerState {
+export function resolveSyncBannerState(
+  input: {
+    readonly online: boolean;
+    readonly syncing: boolean;
+    readonly queueCount: number;
+  },
+  strings: FieldOpsStrings["shell"] = EN_STRINGS.shell,
+): SyncBannerState {
   const count = Math.max(0, Math.floor(input.queueCount));
   if (count === 0) {
     return { visible: false, kind: "offline", count: 0, label: "" };
@@ -59,7 +63,7 @@ export function resolveSyncBannerState(input: {
       visible: true,
       kind: "syncing",
       count,
-      label: count === 1 ? "Syncing 1…" : `Syncing ${count}…`,
+      label: strings.syncingCount.replace("{count}", String(count)),
     };
   }
   if (!input.online) {
@@ -67,7 +71,7 @@ export function resolveSyncBannerState(input: {
       visible: true,
       kind: "offline",
       count,
-      label: count === 1 ? "1 pending · offline" : `${count} pending · offline`,
+      label: strings.pendingOffline.replace("{count}", String(count)),
     };
   }
   // Online, queue exists, not actively syncing — show warning so the user
@@ -76,7 +80,7 @@ export function resolveSyncBannerState(input: {
     visible: true,
     kind: "offline",
     count,
-    label: count === 1 ? "1 pending · sync" : `${count} pending · sync`,
+    label: strings.pendingSync.replace("{count}", String(count)),
   };
 }
 

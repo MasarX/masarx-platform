@@ -4764,6 +4764,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -5729,6 +5730,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           {routeRpc.data !== undefined ? (
           <MobileV2TodayScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -7722,6 +7724,7 @@ function PreviewLoginGate({ children }: { readonly children: React.ReactNode }):
   return (
     <MobileV2LoginScreen
       theme={ctx.theme}
+      locale={ctx.locale}
       brandGlyph="M"
       step={step}
       employeeId={employeeId}
