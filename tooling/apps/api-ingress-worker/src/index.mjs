@@ -526,10 +526,12 @@ export const resolveIngress = (request, env) => {
     url.pathname = tokenFromPath.strippedPath;
   }
 
+  const matched = resolveBestRule(url.pathname, rules);
   const tokenFromHeaders = tokenFromPath
     ? null
     : extractTokenFromHeaders(request, { allowApiKeyHeader, allowBasicToken });
-  const tokenFromQuery = (tokenFromPath || tokenFromHeaders || !allowQueryToken)
+  // Public upstream routes can use the token query parameter for their own authorization.
+  const tokenFromQuery = (tokenFromPath || tokenFromHeaders || !allowQueryToken || matched?.requireToken === false)
     ? null
     : extractTokenFromQuery(url);
 
@@ -537,7 +539,6 @@ export const resolveIngress = (request, env) => {
   const token = tokenInfo ? tokenInfo.token : null;
   const authSource = tokenInfo ? tokenInfo.source : null;
 
-  const matched = resolveBestRule(url.pathname, rules);
   if (!matched) {
     return {
       response: jsonError({

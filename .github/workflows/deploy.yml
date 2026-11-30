@@ -1316,8 +1316,11 @@ jobs:
           retention-days: 1
 
   landing:
-    needs: database
-    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
+    needs: [database, ingress]
+    if: >-
+      ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
+      (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') &&
+      (inputs.environment != 'stg' || (needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 20 || 2 }}
     environment: ${{ inputs.environment || 'dev' }}
@@ -1356,11 +1359,12 @@ jobs:
         env:
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          LANDING_CONTACT_ENDPOINT: ${{ vars.LANDING_CONTACT_ENDPOINT }}
-          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ vars.LANDING_TENANT_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ vars.LANDING_DRIVER_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
+          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_CONTACT_ENDPOINT }}
+          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
         run: |
           LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
@@ -1410,6 +1414,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       url: ${{ steps.deploy.outputs.url }}
+      landing_endpoints: ${{ steps.deploy.outputs.landing_endpoints }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1429,6 +1434,7 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Prepare environment-specific worker configuration
+        id: prepare
         if: steps.guard.outputs.configured == 'true'
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -1440,13 +1446,24 @@ jobs:
           root = Path('tooling/apps/api-ingress-worker')
           source = tomllib.loads((root / 'wrangler.toml').read_text())
           assert (root / source['main']).is_file()
-          # Scrubbed custom routes are not deployment targets; use workers.dev.
+          deploy_env = os.environ['DEPLOY_ENV']
+          environment = source['env'][deploy_env]
           config = {key: source[key] for key in ['name', 'main', 'compatibility_date']}
-          config['name'] += '-' + os.environ['DEPLOY_ENV']
-          config['workers_dev'] = True
-          config['vars'] = {**source.get('vars', {}), **source.get('env', {}).get(os.environ['DEPLOY_ENV'], {}).get('vars', {})}
+          config['name'] += '-' + deploy_env
+          config['workers_dev'] = environment.get('workers_dev', True)
+          config['vars'] = {**source['vars'], **environment['vars']}
           config['vars']['CORS_ALLOW_ORIGIN'] = os.environ['CORS_ALLOW_ORIGIN']
           config['vars']['UPSTREAM_ORIGIN'] = 'https://' + os.environ['SUPABASE_PROJECT_REF'] + '.supabase.co'
+          if deploy_env == 'stg':
+              config['preview_urls'] = environment['preview_urls']
+              endpoints = json.loads(config['vars'].pop('LANDING_ENDPOINTS_JSON'))
+              paths = {*endpoints.values(), endpoints['LANDING_CONTACT_ENDPOINT'] + '/clients'}
+              rules = json.loads(config['vars']['REWRITE_RULES_JSON'])
+              rules.extend({'from': path, 'to': path, 'match': 'exact', 'requireToken': False} for path in sorted(paths))
+              config['vars']['REWRITE_RULES_JSON'] = json.dumps(rules)
+              endpoints['LANDING_DRIVER_STATUS_ENDPOINT'] = endpoints['LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT']
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                  output.write(f'landing_paths={json.dumps(endpoints)}\n')
           (root / 'deploy.json').write_text(json.dumps(config))
           PY
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
@@ -1457,21 +1474,36 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LANDING_ENDPOINT_PATHS: ${{ steps.prepare.outputs.landing_paths }}
         run: |
           set -euo pipefail
           if [[ "$DEPLOY_ENV" == dev ]]; then
             node scripts/deploy/dev-health.cjs ingress
             exit
           fi
-          tooling/apps/deploy/node_modules/.bin/wrangler deploy \
-            --config tooling/apps/api-ingress-worker/deploy.json | tee "$RUNNER_TEMP/worker-deploy.log"
+          if ! WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/ingress-deploy.ndjson" \
+            tooling/apps/deploy/node_modules/.bin/wrangler deploy \
+            --config tooling/apps/api-ingress-worker/deploy.json >/dev/null 2>&1; then
+            echo '::error::Staging ingress Worker publication failed.'
+            exit 1
+          fi
           python3 - <<'PY'
-          import os, re
+          import json, os, re
           from pathlib import Path
-          urls = re.findall(r'https://[a-zA-Z0-9.-]+\.workers\.dev', Path(os.environ['RUNNER_TEMP'], 'worker-deploy.log').read_text())
-          assert urls, 'Worker did not return a deployment URL'
+          name = json.loads(Path('tooling/apps/api-ingress-worker/deploy.json').read_text())['name']
+          records = Path(os.environ['RUNNER_TEMP'], 'ingress-deploy.ndjson').read_text().splitlines()
+          targets = [
+              target for entry in map(json.loads, records)
+              if entry.get('type') == 'deploy' and entry.get('worker_name') == name
+              for target in entry.get('targets', [])
+          ]
+          if len(targets) != 1 or not re.fullmatch(rf'https://{re.escape(name)}\.[a-z0-9-]+\.workers\.dev', targets[0]):
+              raise SystemExit('::error::Wrangler staging targets must contain only the Worker workers.dev URL.')
+          url, = targets
+          paths = json.loads(os.environ['LANDING_ENDPOINT_PATHS'])
+          endpoints = {key: url + path for key, path in paths.items()}
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'url={urls[0]}\n')
+              output.write(f'url={url}\nlanding_endpoints={json.dumps(endpoints)}\n')
           PY
 
   dev-health:

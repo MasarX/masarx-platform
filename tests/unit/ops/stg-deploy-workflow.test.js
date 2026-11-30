@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -172,4 +172,100 @@ test.each([undefined, ''])('a tag dispatch with expected_sha=%j refuses before r
   await expect(evaluate(get, env, record)).resolves.toBe('refused');
   expect(record).toHaveBeenLastCalledWith('G3: expected_sha is required for a tag dispatch');
   expect(get.mock.calls.flat()).toEqual(['/git/ref/heads/main', tagPath, annotationPath]);
+});
+
+test('staging ingress shares DEV protected routes and binds Landing to the published workers.dev target', () => {
+  const { ingress, landing } = workflow.jobs;
+  const prepare = ingress.steps.find(step => step.id === 'prepare');
+  const publish = ingress.steps.find(step => step.id === 'deploy');
+  const build = landing.steps.find(step => step.name === 'Build landing and install locked CLIs');
+  const directory = mkdtempSync(join(tmpdir(), 'stg-ingress-'));
+  try {
+    const worker = 'tooling/apps/api-ingress-worker';
+    mkdirSync(join(directory, worker, 'src'), { recursive: true });
+    for (const file of ['wrangler.toml', 'src/index.mjs']) {
+      copyFileSync(join(root, worker, file), join(directory, worker, file));
+    }
+    const stgConfig = readFileSync(join(directory, worker, 'wrangler.toml'), 'utf8')
+      .split('[env.stg]')[1].split('[env.stg.vars]')[0];
+    expect(stgConfig).not.toMatch(/\b(?:route|routes)\s*=/);
+
+    const runPython = (step, env) => {
+      const [, script] = step.run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/);
+      return spawnSync('python3', ['-c', script], {
+        cwd: directory,
+        env: { ...process.env, RUNNER_TEMP: directory, ...env },
+        encoding: 'utf8',
+      });
+    };
+    const render = target => {
+      const result = runPython(prepare, {
+        DEPLOY_ENV: target,
+        SUPABASE_PROJECT_REF: target,
+        CORS_ALLOW_ORIGIN: `https://${target}.example.test`,
+        GITHUB_OUTPUT: join(directory, `${target}-prepare`),
+      });
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      return JSON.parse(readFileSync(join(directory, worker, 'deploy.json'), 'utf8'));
+    };
+    const dev = render('dev');
+    const stg = render('stg');
+    expect(stg).toMatchObject({ name: `${dev.name.slice(0, -4)}-stg`, workers_dev: true, preview_urls: false });
+    expect(stg).not.toHaveProperty('routes');
+    expect(stg).not.toHaveProperty('route');
+    expect(stg.vars).toEqual({
+      ...dev.vars,
+      CORS_ALLOW_ORIGIN: 'https://stg.example.test',
+      UPSTREAM_ORIGIN: 'https://stg.supabase.co',
+      REWRITE_RULES_JSON: expect.any(String),
+    });
+    const endpoints = {
+      LANDING_CONTACT_ENDPOINT: '/functions/v1/marketing-lead-intake',
+      LANDING_TENANT_SIGNUP_ENDPOINT: '/functions/v1/tenant-signup-intake',
+      LANDING_DRIVER_SIGNUP_ENDPOINT: '/functions/v1/driver-signup-intake',
+      LANDING_DRIVER_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
+      LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
+      LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: '/functions/v1/driver-application-documents',
+    };
+    const rules = JSON.parse(stg.vars.REWRITE_RULES_JSON);
+    expect(rules.filter(rule => rule.requireToken)).toEqual(JSON.parse(dev.vars.REWRITE_RULES_JSON));
+    const publicPaths = new Set([...Object.values(endpoints), `${endpoints.LANDING_CONTACT_ENDPOINT}/clients`]);
+    expect(rules.filter(rule => !rule.requireToken)).toEqual([...publicPaths].sort().map(path => ({
+      from: path, to: path, match: 'exact', requireToken: false,
+    })));
+
+    const origin = `https://${stg.name}.account.workers.dev`;
+    const record = { type: 'deploy', worker_name: stg.name };
+    const receipt = join(directory, 'ingress-deploy.ndjson');
+    const output = join(directory, 'publish');
+    const paths = readFileSync(join(directory, 'stg-prepare'), 'utf8').trim().slice('landing_paths='.length);
+    const publishEnv = { LANDING_ENDPOINT_PATHS: paths, GITHUB_OUTPUT: output };
+    for (const targets of [
+      [`https://abc-${stg.name}.account.workers.dev`],
+      [origin, 'https://ingress.example.test'],
+    ]) {
+      writeFileSync(receipt, JSON.stringify({ ...record, targets }));
+      const refused = runPython(publish, publishEnv);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('Wrangler staging targets must contain only the Worker workers.dev URL.');
+    }
+
+    writeFileSync(receipt, JSON.stringify({ ...record, targets: [origin] }));
+    const published = runPython(publish, publishEnv);
+    expect(published.stderr).toBe('');
+    expect(published.status).toBe(0);
+    const [urlLine, endpointLine] = readFileSync(output, 'utf8').trim().split('\n');
+    expect(urlLine).toBe(`url=${origin}`);
+    expect(JSON.parse(endpointLine.slice('landing_endpoints='.length))).toEqual(
+      Object.fromEntries(Object.entries(endpoints).map(([key, path]) => [key, origin + path])),
+    );
+    expect(landing.needs).toContain('ingress');
+    expect(landing.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != ''");
+    for (const key of Object.keys(endpoints)) {
+      expect(build.env[key]).toContain(`fromJSON(needs.ingress.outputs.landing_endpoints || '{}').${key}`);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
