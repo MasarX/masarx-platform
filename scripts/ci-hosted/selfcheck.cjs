@@ -241,6 +241,60 @@ for (const [files, expected] of [
 }
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
+
+const hostedJobLimit = 20;
+const publicCiWorkflow = './.github/workflows/public-ci.yml';
+
+function countHostedJobs(jobs, event, readJobs) {
+  let count = 0;
+  for (const [id, job] of Object.entries(jobs)) {
+    const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+    // Only exclude jobs when a literal event guard proves they cannot run.
+    const eventGuard = /^github\.event_name == '([a-z_]+)'(?: && inputs\.[a-z_]+)?$/.exec(condition);
+    if (eventGuard && eventGuard[1] !== event) continue;
+
+    const matrix = job.strategy?.matrix;
+    let legs = 1;
+    if (matrix !== undefined) {
+      const axes = Object.entries(matrix ?? {});
+      if (!axes.length || axes.some(([axis, values]) =>
+        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
+        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
+      }
+      legs = axes.reduce((product, [, values]) => product * values.length, 1);
+    }
+
+    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
+      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+    }
+    count += legs * (job.uses ? countHostedJobs(readJobs(job.uses), event, readJobs) : 1);
+  }
+  return count;
+}
+
+function checkHostedJobLimit(jobs, event, readJobs) {
+  const count = countHostedJobs(jobs, event, readJobs);
+  assert.ok(count <= hostedJobLimit, `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})`);
+}
+
+// The hosted runner has Ruby before the workspace dependencies are installed.
+const readHostedJobs = file => JSON.parse(require('node:child_process').execFileSync('ruby', [
+  '-rjson', '-ryaml', '-e', 'print JSON.generate(YAML.safe_load_file(ARGV.fetch(0), aliases: true).fetch("jobs"))', file,
+], { cwd: root, encoding: 'utf8', timeout: 5000 }));
+const publicCiJobs = readHostedJobs(publicCiWorkflow);
+for (const event of new Set(['pull_request', 'merge_group', 'workflow_dispatch', process.env.GITHUB_EVENT_NAME])) {
+  if (event) checkHostedJobLimit(publicCiJobs, event, readHostedJobs);
+}
+
+const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
+const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };
+const syntheticReadJobs = length => () => ({
+  shard: { strategy: { matrix: { index: Array.from({ length }, (_, index) => index + 1) } } },
+});
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit)));
+assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit + 1)),
+  /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
+
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
   assert.deepEqual(args, ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--']);
