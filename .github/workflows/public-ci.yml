@@ -838,7 +838,7 @@ jobs:
     needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines, dependency-review]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
