@@ -46,6 +46,7 @@ import {
   collectMobileV2Capabilities,
   filterMobileV2Navigation,
   hasMobileV2Capability,
+  localizeMobileV2Navigation,
   resolveMobileV2GatedTabAccess,
   parseMobileV2NavigationPayload,
   type MobileV2NavigationItem,
@@ -418,6 +419,7 @@ import {
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
+  type MobileV2LookupCache,
   useFieldopsRecordStopParcelScanMutation,
   isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
@@ -794,7 +796,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // fails closed on backend nav errors or malformed payloads.
   const navigationFallback = isShowcase ? SAMPLE_NAV : EMPTY_MOBILE_V2_NAVIGATION;
   const navigationRpc = useFieldopsNavigationRpc({ fallback: navigationFallback });
-  const resolvedNav = navigationRpc.data ?? navigationFallback;
+  const navigationLocale = resolveLocaleCode(ctx.locale);
+  const resolvedNav = React.useMemo(
+    () => localizeMobileV2Navigation(navigationRpc.data ?? navigationFallback, navigationLocale),
+    [navigationRpc.data, navigationFallback, navigationLocale],
+  );
   // F5 fix: capabilities that gate the drawer + bottom tabs are derived
   // from the resolved `ui_navigation` payload (the canonical access
   // surface) - `collectMobileV2Capabilities` unions every item's
@@ -4114,14 +4120,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     (item: MobileV2NavigationItem) => {
       const nextTabId = resolveMobileV2NavigationTargetId(item);
       if (nextTabId === activeTabId) return;
-      startTabTransition(() => {
-        setActiveTabId(nextTabId);
-        setToast({
-          id: `${item.id}-${Date.now()}`,
-          message: `Opened ${item.label}`,
-          kind: "info",
-        });
-      });
+      // #1093: the shell heading announces the destination; navigation raises no toast.
+      startTabTransition(() => setActiveTabId(nextTabId));
     },
     [activeTabId, startTabTransition],
   );
@@ -4764,6 +4764,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -4886,6 +4887,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2TripNavScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 trip={{
                   id: tr.id,
                   vehicle: tr.vehicle,
@@ -5729,6 +5731,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           {routeRpc.data !== undefined ? (
           <MobileV2TodayScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -6503,6 +6506,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             handoverModes={handoverModeRows.data}
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
+            handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
@@ -6732,6 +6736,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RouteScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               // F8: the saved-view list + active view are the real
               // design SSOT route views (app-store.jsx DEFAULT_VIEWS).
               activeView={
@@ -7722,6 +7727,7 @@ function PreviewLoginGate({ children }: { readonly children: React.ReactNode }):
   return (
     <MobileV2LoginScreen
       theme={ctx.theme}
+      locale={ctx.locale}
       brandGlyph="M"
       step={step}
       employeeId={employeeId}
@@ -7836,6 +7842,8 @@ export interface MobileV2NativeShellProps {
   readonly appliedTheme?: AppliedTheme;
   /** App-owned outbox, cache and query stores that sign-out clears (#986). */
   readonly localStores: MobileV2LocalStores;
+  /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
+  readonly lookupCache?: MobileV2LookupCache;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8324,8 +8332,9 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
