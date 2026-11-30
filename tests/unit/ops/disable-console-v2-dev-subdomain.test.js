@@ -8,7 +8,7 @@ const yaml = require('yaml');
 const root = path.resolve(__dirname, '../../..');
 const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/disable-console-v2-dev-subdomain.yml'), 'utf8'));
 const job = workflow.jobs['disable-subdomain'];
-const run = job.steps.find(step => step.run).run;
+const { env: subdomainEnv, run } = job.steps.find(step => step.run);
 
 const stubs = String.raw`
 curl() {
@@ -82,6 +82,8 @@ test('admits only manual runs on main and verifies both flags with an independen
   expect(workflow.on.workflow_dispatch).toBeNull();
   expect(job.if).toBe("github.ref == 'refs/heads/main'");
   expect(job.environment).toBe('dev');
+  expect(subdomainEnv.CLOUDFLARE_ACCOUNT_ID).toBe('${{ secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID }}');
+  expect(subdomainEnv.CLOUDFLARE_API_TOKEN).toBe('${{ secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN }}');
   expect(execute([[200, { success: true }], [200, ok]])).toEqual({
     status: 0,
     stdout: '',
