@@ -111,7 +111,7 @@ test('backs off and stops after three failures without exposing the address or f
     .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: `${origin.replace('console', 'other')}/` } }));
   const wait = jest.fn();
-  await expect(checkHealth({ origin }, request, wait)).rejects.toThrow(/^Unexpected health redirect$/);
+  await expect(checkHealth({ origin }, request, wait)).rejects.toThrow(/^cross-origin-redirect$/);
   expect(wait.mock.calls).toEqual([[5000], [15000]]);
   expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls.every(([url]) => url.origin === origin)).toBe(true);
@@ -146,17 +146,24 @@ test('logs only surface outcomes and skips publication receipts from other attem
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-test('a failed status fails health and records the rollback gap without printing an address', async () => {
+test.each([
+  ['http-503', () => new Response('private response body', { status: 503 })],
+  ['timeout', () => { throw new DOMException(origin, 'TimeoutError'); }],
+  ['request-failed', () => { throw new Error(`Could not reach ${origin}`); }],
+  ['cross-origin-redirect', () => new Response(null, {
+    status: 302, headers: { location: `${origin.replace('console', 'other')}/` },
+  })],
+])('logs a failed probe as %s and records the rollback gap without printing request data', async (reason, respond) => {
   jest.useFakeTimers();
   const key = 'fixture-key';
   const { env, receipt } = publicationFixture('landing', { origin }, key);
-  const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error(`Could not reach ${origin}`));
+  const request = jest.spyOn(global, 'fetch').mockImplementation(async () => respond());
   const log = { log: jest.fn(), error: jest.fn() };
   const outcome = runHealth({ ...env, LANDING_PUBLICATION: receipt, CLOUDFLARE_API_TOKEN: key }, log);
   await jest.advanceTimersByTimeAsync(20_000);
   await expect(outcome).resolves.toBe(false);
   expect(request).toHaveBeenCalledTimes(3);
-  expect(log.error.mock.calls).toEqual([['landing health=failed']]);
+  expect(log.error.mock.calls).toEqual([[`landing health=failed reason=${reason}`]]);
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 

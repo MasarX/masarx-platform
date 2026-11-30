@@ -166,6 +166,8 @@ Today the [deploy workflow](.github/workflows/deploy.yml), also called by [stagi
 
 After a dev publication, the deploy workflow checks the main page of each published web app, ingress health, and the backend health endpoint when the database job publishes. The backend check uses the public application key without a user session. Each probe has a five-second attempt limit and at most three attempts with backoff. The existing renderer and Console V2 checks still run. Dev runs serialize through health and recovery.
 
+Failed probes log the surface and a safe reason such as an HTTP status, timeout or rejected redirect.
+
 A failed database gate blocks the dependent publishers. On a deploy or health failure after publication begins, the workflow uses the recorded previous deployment to restore the Console and Portal aliases and the Console V2 and ingress Worker versions. It checks which version is serving before writing and confirms the restored version afterward. The run remains failed. A failed first publication has no previous version to restore. Landing preview aliases lack a provider rollback, and the database, Edge secrets and Edge Functions apply in separate steps that can persist after failure. The follow-ups are to qualify redeploying the retained Landing artifact and to rehearse recovery for interrupted backend publication. [Landing artifact #483](https://github.com/MasarX/masarx-platform/issues/483) · [Edge rehearsal #935](https://github.com/MasarX/masarx-platform/issues/935)
 
 A failed dev deployment from a push to `main` triggers the [failure reporter](.github/workflows/dev-deploy-bug.yml). It opens a `bug` issue owned by MasarX Delivery or adds the run and failed steps to the open issue.
