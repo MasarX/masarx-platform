@@ -565,6 +565,7 @@ jobs:
       database_apply: ${{ steps.record_apply_completion.outcome == 'success' && 'success' || steps.deploy.outputs.attempted == 'true' && 'incomplete' || 'unrecorded' }}
       edge_publication: ${{ steps.deploy.outputs.apply_completed == 'true' && steps.deploy.outcome || 'skipped' }}
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
+      api_caller_publication: ${{ steps.deploy.outputs.api_caller_publication }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
       - name: Guard configuration
@@ -808,6 +809,9 @@ jobs:
               exit "$status"
             }
           done < <(printf '%s\n' "${edge_deploy[@]}")
+          if [[ "$DEPLOY_ENV" == dev ]] && grep -q $'^api-caller\t' edge-deploy.tsv; then
+            printf 'api_caller_publication=%s:%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
       - name: Record database apply completion
         id: record_apply_completion
         if: ${{ always() && steps.deploy.outputs.apply_completed == 'true' }}
@@ -831,6 +835,15 @@ jobs:
             printf '```\n'
             exit "$smoke_status"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check staging database and Edge health
+        if: env.DEPLOY_ENV == 'stg' && steps.deploy.outcome == 'success'
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          node scripts/deploy/stg-health.cjs database
+          node scripts/qa/verify-dev-edge-startup.cjs stg | tee -a "$GITHUB_STEP_SUMMARY"
 
   label-render-probe:
     needs: database
@@ -1089,6 +1102,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
           DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_CONSOLE_HEALTH_BYPASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1100,6 +1114,9 @@ jobs:
             node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
           fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs console
+          fi
 
   console-v2:
     needs: database
@@ -1243,6 +1260,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
           DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_PORTAL_HEALTH_BYPASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1254,6 +1272,9 @@ jobs:
             node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
           fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs portal
+          fi
 
   e2e-report:
     needs: [console, portal]
@@ -1367,6 +1388,16 @@ jobs:
           LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+      - name: Package the exact Landing files for staging
+        if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
+        run: |
+          test -s dist/landing/index.html
+          mkdir release "$RUNNER_TEMP/landing-pages"
+          commit_time="$(git show -s --format=%ct HEAD)"
+          tar --sort=name --mtime="@$commit_time" --owner=0 --group=0 --numeric-owner -cf - -C dist/landing . \
+            | gzip -n > release/landing.tar.gz
+          (cd release && sha256sum landing.tar.gz > SHA256SUMS)
+          tar -xzf release/landing.tar.gz -C "$RUNNER_TEMP/landing-pages"
       - name: Deploy landing to Pages
         id: deploy
         if: steps.guard.outputs.configured == 'true'
@@ -1388,7 +1419,7 @@ jobs:
             exit
           fi
           WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/pages-deploy.ndjson" \
-          tooling/apps/deploy/node_modules/.bin/wrangler pages deploy dist/landing \
+          tooling/apps/deploy/node_modules/.bin/wrangler pages deploy "$RUNNER_TEMP/landing-pages" \
             --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true | tee "$RUNNER_TEMP/pages-deploy.log"
           python3 - <<'PY'
           import os, re
@@ -1398,6 +1429,34 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'url={urls[0]}\n')
           PY
+      - name: Verify that staging serves the archived Landing index
+        if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
+        env:
+          LANDING_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail --silent --show-error --max-time 15 --output "$RUNNER_TEMP/landing-index.html" -- "$LANDING_URL/"
+          if ! cmp -s "$RUNNER_TEMP/landing-pages/index.html" "$RUNNER_TEMP/landing-index.html"; then
+            echo '::error::Staging Landing index does not match the archived index.'
+            exit 1
+          fi
+      - name: Retain the staging Landing archive
+        if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: landing-candidate-${{ github.run_attempt }}
+          path: |
+            release/landing.tar.gz
+            release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
+          include-hidden-files: false
+          compression-level: 0
+
+      - name: Check staging Landing health
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
+        run: node scripts/deploy/stg-health.cjs landing
 
   ingress:
     needs: database
@@ -1476,6 +1535,12 @@ jobs:
               output.write(f'url={urls[0]}\n')
           PY
 
+      - name: Check staging ingress health
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
+        run: node scripts/deploy/stg-health.cjs ingress
+
   dev-health:
     needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
     if: >-
@@ -1514,8 +1579,47 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/deploy/dev-health.cjs check
 
+  api-caller-proof:
+    needs: [database, dev-health]
+    if: >-
+      (inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
+      needs.dev-health.result == 'success' && needs.database.result == 'success' &&
+      needs.database.outputs.edge_deployed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: dev
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the deployed API caller
+        env:
+          API_CALLER_PUBLICATION: ${{ needs.database.outputs.api_caller_publication }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/deploy/dev-api-caller-proof.cjs
+      - name: Upload the API caller proof receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: dev-api-caller-egress-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/api-caller-egress-receipt.json
+          if-no-files-found: error
+
   summary:
-    needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
+    needs: [database, label-render-probe, console, console-v2, portal, landing, ingress, api-caller-proof]
     if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}
@@ -1553,3 +1657,13 @@ jobs:
                       for phase, key in (('Database apply', 'database_apply'), ('Edge publication', 'edge_publication')):
                           summary.write(f"| {phase} | {outputs.get(key) or 'unrecorded'} | |\n")
           PY
+      - name: Require staging publishers and their health checks
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
+          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs.landing.result == 'success' && needs.ingress.result == 'success' }}
+        run: |
+          if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
+            echo '::error::A required staging publisher or health check did not succeed.'
+            exit 1
+          fi

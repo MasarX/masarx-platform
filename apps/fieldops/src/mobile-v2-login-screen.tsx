@@ -20,6 +20,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import {
@@ -34,6 +35,8 @@ export type MobileV2LoginStep = "emp" | "otp";
 
 export interface MobileV2LoginScreenProps {
   readonly theme: MobileV2Theme;
+  /** Display locale; picks the catalog for every label (English by default). */
+  readonly locale?: string;
   /** Single-character glyph rendered in the brand mark tile (e.g. "M"). */
   readonly brandGlyph: string;
   /** Current step in the login flow (employee-id vs OTP entry). */
@@ -66,6 +69,8 @@ export function MobileV2LoginScreen(
   props: MobileV2LoginScreenProps,
 ): React.ReactElement {
   const { theme, step } = props;
+  const strings = getStrings(resolveLocaleCode(props.locale));
+  const t = strings.login;
   const isEmpStep = step === "emp";
   const valid = isEmpStep ? props.employeeId.trim().length >= 4 : props.otp.length === 6;
   const handleSubmit = (): void => {
@@ -107,7 +112,7 @@ export function MobileV2LoginScreen(
               justifyContent: "center",
             }}
             accessibilityRole="image"
-            accessibilityLabel="MasarX brand mark"
+            accessibilityLabel={t.brandMark}
           >
             <Text
               style={{
@@ -132,7 +137,7 @@ export function MobileV2LoginScreen(
               marginTop: MOBILE_V2_SPACING["6xl"],
             }}
           >
-            Welcome back.
+            {t.welcome}
           </Text>
           <Text
             style={{
@@ -143,8 +148,8 @@ export function MobileV2LoginScreen(
             }}
           >
             {isEmpStep
-              ? "Sign in to start your shift."
-              : `Enter the 6-digit code we sent to ${props.otpMaskedPhone}.`}
+              ? t.employeeSubtitle
+              : t.otpSubtitle.replace("{phone}", () => props.otpMaskedPhone)}
           </Text>
 
           {/* Input */}
@@ -160,18 +165,18 @@ export function MobileV2LoginScreen(
                 marginBottom: MOBILE_V2_SPACING.md,
               }}
             >
-              {isEmpStep ? "Employee ID" : "One-time code"}
+              {isEmpStep ? t.employeeId : t.otpLabel}
             </Text>
             {isEmpStep ? (
               <TextInput
                 value={props.employeeId}
                 onChangeText={handleEmpChange}
-                placeholder="DRV-…"
+                placeholder={t.employeeIdPlaceholder}
                 placeholderTextColor={theme.muted}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 returnKeyType="next"
-                accessibilityLabel="Employee ID"
+                accessibilityLabel={t.employeeId}
                 style={{
                   width: "100%",
                   paddingHorizontal: 16,
@@ -196,7 +201,7 @@ export function MobileV2LoginScreen(
                 autoFocus
                 returnKeyType="done"
                 maxLength={6}
-                accessibilityLabel="One-time code"
+                accessibilityLabel={t.otpLabel}
                 style={{
                   width: "100%",
                   paddingHorizontal: 16,
@@ -248,7 +253,7 @@ export function MobileV2LoginScreen(
                 <Pressable
                   onPress={props.onResend}
                   accessibilityRole="button"
-                  accessibilityLabel="Resend code"
+                  accessibilityLabel={t.resendCode}
                 >
                   <Text
                     style={{
@@ -258,7 +263,7 @@ export function MobileV2LoginScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     }}
                   >
-                    Resend
+                    {t.resend}
                   </Text>
                 </Pressable>
               ) : null}
@@ -268,10 +273,10 @@ export function MobileV2LoginScreen(
           {/* Trust chips */}
           <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING["5xl"] }}>
             <FxChip theme={theme} icon="shield" tone="info" dense>
-              Device verified
+              {t.deviceVerified}
             </FxChip>
             <FxChip theme={theme} icon="globe" tone="neutral" dense>
-              EN · العربية
+              {t.languages}
             </FxChip>
           </FxRow>
         </View>
@@ -292,14 +297,14 @@ export function MobileV2LoginScreen(
             iconRight="arrow-right"
             disabled={!valid}
             onPress={handleSubmit}
-            accessibilityLabel={isEmpStep ? "Send code" : "Verify and continue"}
+            accessibilityLabel={isEmpStep ? strings.auth.sendCode : t.verifyContinueA11y}
           >
-            {isEmpStep ? "Send code" : "Verify & continue"}
+            {isEmpStep ? strings.auth.sendCode : t.verifyContinue}
           </FxButton>
           <Pressable
             onPress={props.onGoToSignup}
             accessibilityRole="button"
-            accessibilityLabel="Go to sign up"
+            accessibilityLabel={t.goToSignUp}
             style={{ alignItems: "center", marginTop: 14 }}
           >
             <Text
@@ -310,14 +315,14 @@ export function MobileV2LoginScreen(
                 textAlign: "center",
               }}
             >
-              New driver or loader?{" "}
+              {t.newUser}{" "}
               <Text
                 style={{
                   ...SANS_SEMIBOLD,
                   color: theme.accent,
                 }}
               >
-                Sign up
+                {t.signUp}
               </Text>
             </Text>
           </Pressable>

@@ -244,7 +244,7 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
             <Pressable
               onPress={props.onTitlePress}
               accessibilityRole="button"
-              accessibilityLabel={`${props.title} — change view`}
+              accessibilityLabel={shellStrings.changeView.replace("{title}", () => props.title)}
               hitSlop={6}
               style={{ alignSelf: "flex-start" }}
             >
@@ -291,11 +291,12 @@ export interface SyncBannerProps {
 export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;
   const state = resolveSyncBannerState({
     online: props.online,
     syncing: props.syncing,
     queueCount: props.queueCount,
-  });
+  }, shellStrings);
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
@@ -336,7 +337,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {String(state.count)} POSTs queued
+        {shellStrings.queuedRequests.replace("{count}", String(state.count))}
       </Text>
     </Pressable>
   );
@@ -366,6 +367,7 @@ export interface BottomTabsProps {
 export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;
   const { tabs } = resolveBottomTabs({
     visibleSections: props.visibleSections,
     activeRole: props.activeRole,
@@ -396,7 +398,9 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             onPress={() => props.onPressTab(tab)}
             accessibilityRole="tab"
             accessibilityLabel={
-              badgeCount > 0 ? `${tab.label}, ${badgeCount} pending` : tab.label
+              badgeCount > 0
+                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", String(badgeCount))
+                : tab.label
             }
             accessibilityState={{ selected: active }}
             style={{
@@ -497,6 +501,7 @@ export interface AppDrawerProps {
 export function AppDrawer(props: AppDrawerProps): React.ReactElement {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const strings = getStrings(resolveLocaleCode(ctx.locale));
   const composition = composeDrawer({
     allSections: props.allSections,
     context: { activeRole: props.activeRole, capabilities: props.capabilities },
@@ -533,7 +538,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
               }}
             >
-              {props.identity.name ?? "Field Ops"}
+              {props.identity.name ?? strings.shell.appName}
             </Text>
             {props.identity.employeeId !== undefined ? (
               <Text
@@ -570,7 +575,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                     textTransform: "uppercase",
                   }}
                 >
-                  Active Role
+                  {strings.shell.activeRole}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap>
                   {props.availableRoles.map((role) => (
@@ -658,7 +663,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                 }}
               >
                 <FxButton theme={theme} variant="ghost" full onPress={props.onSignOut} icon="logout">
-                  Sign out
+                  {strings.more.signOut}
                 </FxButton>
               </View>
             ) : null}
@@ -669,7 +674,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
         <Pressable
           style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)" }}
           onPress={props.onClose}
-          accessibilityLabel="Close menu"
+          accessibilityLabel={strings.shell.closeMenu}
         />
       </View>
     </Modal>

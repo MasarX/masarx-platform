@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public,pgtap,extensions,pg_temp;
-SELECT plan(352);
+SELECT plan(353);
 SELECT is(public.plugin_studio_redact_json_v1('{"key":{"rows":[{"public_key":"synthetic-private","count":3,"enabled":true}]}}'::jsonb,'data'),'{"key":{"rows":[{"public_key":"REDACTED","count":3,"enabled":true}]}}'::jsonb,'inherited key redacts string leaves and preserves numbers and booleans');
 SELECT throws_ok($case$SELECT api.integration_plugin_validate_config_v1('{"request_config":{"body_template":{"key":{"rows":[{"public_key":"synthetic-private","count":3,"enabled":true}]}}}}'::jsonb)$case$,'23514',NULL::text,'preview validator blocks nested key');
 SELECT throws_ok($case$SELECT api.integration_plugin_validate_config_v1('{"request_config":{"key":"$.literalSecret"}}'::jsonb)$case$,'23514',NULL::text,'unknown reference is a value under key');
@@ -769,8 +769,12 @@ BEGIN
  RETURN NEXT is(jsonb_build_array(
   (SELECT mapping_config FROM public.mapping_configs WHERE id=fixture_source_mapping),
   (SELECT mapping_config FROM public.mapping_configs WHERE id=fixture_response_mapping)),
-  jsonb_build_array(public.normalize_shipment_webhook_mapping_config_v1('webhook_inbound','{}'::jsonb),'{}'::jsonb),
+  '[{},{}]'::jsonb,
   'owned source and response mapping conflicts update the existing rows');
+ RETURN NEXT is((SELECT public.shipment_webhook_mapping_readback_v1(mapping_config)->'effective_mapping_config'
+  FROM public.mapping_configs WHERE id=fixture_source_mapping),
+  public.normalize_shipment_webhook_mapping_config_v1('webhook_inbound','{}'::jsonb),
+  'effective readback inherits the default source mapping after the sparse update');
  RETURN NEXT is((SELECT jsonb_build_object('id',ot.id,'handler_key',ot.handler_key,'handler_version',ot.handler_version,
   'method',ot.method,'url_template',ot.url_template,'headers_template',ot.headers_template,'body_template',ot.body_template,
   'request_mappings',ot.request_mappings,'mapping_config_id',ot.mapping_config_id,'timeout_seconds',ot.timeout_seconds,
