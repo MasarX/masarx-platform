@@ -3,6 +3,7 @@ const { randomBytes, randomUUID } = require('crypto');
 
 const { loadEnv } = require('../../scripts/utils/load-env');
 const { requireEnv } = require('../utils/test-env');
+const { createUser } = require('./helpers/tenant-utils');
 const {
   assignRouteRunToDriver,
   completeRouteStopTask,
@@ -697,12 +698,22 @@ describe('cross-surface delivery flow', () => {
 
     const actors = await createCrossSurfaceActors(client, 'Cross Surface Import Delivery');
     const isolationActors = await createCrossSurfaceActors(client, 'Cross Surface Import Isolation');
+    const provisionSenderReader = (owner) => createUser(
+      client,
+      owner.organizationId,
+      `import-reader-${randomUUID()}@example.com`,
+      { accessScopeType: 'sender', accessScopeId: owner.senderId, userType: 'sender_user' },
+    );
+    const portalUserId = await provisionSenderReader(actors);
+    const foreignPortalUserId = await provisionSenderReader(isolationActors);
+    const recipientPhone = '+12025550123';
 
     const shipment = await createShipmentViaTabularImport(client, {
       organizationId: actors.organizationId,
       clientId: actors.clientId,
       senderId: actors.senderId,
       userId: actors.operatorUserId,
+      recipientPhone,
       metadata: {
         source: 'integration.cross-surface-delivery',
         source_origin: 'tabular_import',
@@ -738,6 +749,20 @@ describe('cross-surface delivery flow', () => {
         source: 'integration.cross-surface-delivery',
         source_origin: 'tabular_import',
       },
+    });
+    const { rows: [driverReadback] } = await client.query(
+      'SELECT api.ui_route_run_execution_manifest_v1($1::uuid) AS manifest',
+      [routeExecution.routeRunId],
+    );
+    expect(driverReadback.manifest).toMatchObject({
+      route_run_id: routeExecution.routeRunId,
+      route_assignment: { driver_user_id: actors.driverUserId },
+      stops: expect.arrayContaining([
+        expect.objectContaining({
+          route_stop_id: routeExecution.routeStopId,
+          shipment_id: shipment.shipmentId,
+        }),
+      ]),
     });
 
     const routeStart = await markRouteRunInProgress(client, {
@@ -873,19 +898,31 @@ describe('cross-surface delivery flow', () => {
       shipmentActionRows[0]?.action_data?.delivery_completion?.completion_kind,
     ).toBe(fullCompletionKind.value);
 
-    const portalShipmentList = await listUiResource(client, {
-      organizationId: actors.organizationId,
-      userId: actors.portalUserId,
+    const shipmentListInput = {
       resourceKey: 'shipments',
       filters: { identifier: shipment.trackingNumber },
       limit: 10,
+    };
+    const consoleShipmentList = await listUiResource(client, {
+      ...shipmentListInput,
+      organizationId: actors.organizationId,
+      userId: actors.operatorUserId,
+    });
+    expect(consoleShipmentList?.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: shipment.shipmentId, status: deliveredOutcome.value }),
+    ]));
+
+    const portalShipmentList = await listUiResource(client, {
+      ...shipmentListInput,
+      organizationId: actors.organizationId,
+      userId: portalUserId,
     });
     const portalItems = Array.isArray(portalShipmentList?.items) ? portalShipmentList.items : [];
     expect(portalItems.some((item) => item?.id === shipment.shipmentId)).toBe(true);
 
     const timeline = await getShipmentTimeline(client, {
       organizationId: actors.organizationId,
-      userId: actors.portalUserId,
+      userId: portalUserId,
       shipmentId: shipment.shipmentId,
     });
     const timelineEvents = Array.isArray(timeline?.timeline_events) ? timeline.timeline_events : [];
@@ -901,12 +938,31 @@ describe('cross-surface delivery flow', () => {
 
     const isolationList = await listUiResource(client, {
       organizationId: isolationActors.organizationId,
-      userId: isolationActors.portalUserId,
-      resourceKey: 'shipments',
-      filters: { identifier: shipment.trackingNumber },
-      limit: 10,
+      userId: foreignPortalUserId,
+      ...shipmentListInput,
     });
     expect(Number(isolationList?.total || 0)).toBe(0);
+    expect(isolationList?.items).toEqual([]);
+
+    await setServiceContext(client, actors.organizationId, actors.operatorUserId);
+    const ipHash = randomBytes(32).toString('hex');
+    const { rows: [verification] } = await client.query(
+      'SELECT api.public_tracking_verify_v1($1::jsonb) AS result',
+      [JSON.stringify({
+        reference: shipment.trackingNumber,
+        phone_last3: recipientPhone.slice(-3),
+        ip_hash: ipHash,
+      })],
+    );
+    expect(verification.result).toMatchObject({ ok: true, session_token: expect.any(String) });
+    const { rows: [publicReadback] } = await client.query(
+      'SELECT api.public_tracking_session_v1($1::jsonb) AS result',
+      [JSON.stringify({ session_token: verification.result.session_token, ip_hash: ipHash })],
+    );
+    expect(publicReadback.result).toMatchObject({
+      ok: true,
+      tracking: { shipment: { tracking_number: shipment.trackingNumber, status: deliveredOutcome.value } },
+    });
   });
 
   test('webhook-created shipment can use the same delivery completion and visibility path', async () => {
