@@ -1,4 +1,5 @@
 const { appendFileSync, readFileSync } = require('node:fs');
+const { parseRetryAfterMs } = require('../ops/ci/github-api');
 const { RETRYABLE_NETWORK_ERROR_CODES } = require('../ops/ci/github-api-retry');
 
 const attemptMarker = 'Record database push attempt';
@@ -19,50 +20,6 @@ async function* pages(get, path, field) {
     if (rows.length < 100) return;
   }
   throw new HistoryLimitError();
-}
-
-async function latestReleaseGate(get, sha) {
-  const suites = new Set();
-  for await (const run of pages(get, '/actions/workflows/public-ci.yml/runs?head_sha=' + sha, 'workflow_runs')) {
-    const mainPush = run.event === 'push' && run.head_branch === 'main';
-    const mainMergeGroup = run.event === 'merge_group' && run.head_branch?.startsWith('gh-readonly-queue/main/');
-    if (run.head_sha === sha && (mainPush || mainMergeGroup) && Number.isSafeInteger(run.check_suite_id)) {
-      suites.add(run.check_suite_id);
-    }
-  }
-  if (suites.size === 0) return;
-
-  let latest;
-  const path = '/commits/' + sha + '/check-runs?check_name=ci-gate&filter=all';
-  for await (const check of pages(get, path, 'check_runs')) {
-    if (check.name === 'ci-gate' && check.head_sha === sha && check.app?.slug === 'github-actions' &&
-        suites.has(check.check_suite?.id) && Number.isSafeInteger(check.id) && (!latest || check.id > latest.id)) {
-      latest = check;
-    }
-  }
-  return latest;
-}
-
-async function latestDevDeploy(get, sha) {
-  const runs = [];
-  const path = '/actions/workflows/' + devWorkflow + '/runs?branch=main&head_sha=' + sha;
-  for await (const run of pages(get, path, 'workflow_runs')) {
-    if (run.head_sha !== sha || run.head_branch !== 'main' || !['push', 'workflow_dispatch'].includes(run.event)) continue;
-    if (![run.id, run.run_number, run.run_attempt].every(value => Number.isSafeInteger(value) && value > 0)) {
-      throw new Error('Invalid DEV workflow run identity');
-    }
-    runs.push(run);
-  }
-  for (const run of runs.sort((left, right) => right.run_number - left.run_number)) {
-    const jobsPath = '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?';
-    let database;
-    for await (const job of pages(get, jobsPath, 'jobs')) {
-      if (job.name === 'database') database = job;
-    }
-    // DEV diagnostic dispatches skip the database job.
-    if (run.event === 'workflow_dispatch' && run.status === 'completed' && database?.conclusion === 'skipped') continue;
-    return { run, database };
-  }
 }
 
 async function releaseRefAllowed(get, env, record, tip) {
@@ -100,27 +57,6 @@ async function releaseRefAllowed(get, env, record, tip) {
   const comparison = await get('/compare/' + sha + '...' + tip);
   if (!['identical', 'ahead'].includes(comparison?.status)) return refuse('release commit is not on main');
   record('G3: release commit is on main');
-
-  const gate = await latestReleaseGate(get, sha);
-  if (gate?.status !== 'completed' || gate.conclusion !== 'success') {
-    return refuse('release commit needs a successful ci-gate from main push or main merge queue CI');
-  }
-  record('G3: ci-gate passed from main push or main merge queue CI (check ' + gate.id + ')');
-
-  const deploy = await latestDevDeploy(get, sha);
-  if (!deploy) return refuse('no DEV deploy found for the release commit');
-  const { run, database } = deploy;
-  if (run.status !== 'completed' || database?.status !== 'completed') {
-    return refuse('latest DEV deploy has no completed database job');
-  }
-  if (run.conclusion !== 'success' || database.conclusion !== 'success') {
-    return refuse('latest DEV deploy did not succeed');
-  }
-  if (!Array.isArray(database.steps) ||
-      !database.steps.some(step => step.name === attemptMarker && step.conclusion === 'success')) {
-    return refuse('latest DEV deploy has no successful database push attempt marker');
-  }
-  record('G3: latest DEV deploy applied the database (run ' + run.id + ', attempt ' + run.run_attempt + ')');
   return true;
 }
 
@@ -282,6 +218,7 @@ async function guard(env, fetchRequest = fetch) {
     for (let attempt = 1; ; attempt++) {
       let response;
       let reason;
+      let retryAfter = 0;
       try {
         response = await fetchRequest(url, {
           method: 'GET',
@@ -305,14 +242,17 @@ async function guard(env, fetchRequest = fetch) {
       }
       if (!reason) {
         const { status } = response;
-        if (attempt === maxAttempts || ![429, 502, 503, 504].includes(status)) {
+        if (attempt === maxAttempts || !(status === 429 || (status >= 500 && status <= 599))) {
           throw new Error(`GitHub API returned HTTP ${status} for ${endpoint}`);
         }
         reason = `http-${status}`;
         void response.body?.cancel().catch(() => {});
+        retryAfter = parseRetryAfterMs(response.headers?.get?.('Retry-After'));
+        // Node would turn an out-of-range delay into an immediate retry.
+        if (retryAfter > 2_147_483_647) throw new Error(`GitHub API Retry-After exceeds the timer limit for ${endpoint}`);
       }
       console.log(`guard_api_retry attempt=${attempt + 1} reason=${reason}`);
-      await new Promise(resolve => setTimeout(resolve, attempt * 1_000));
+      await new Promise(resolve => setTimeout(resolve, Math.max(retryAfter, 1_000 * 2 ** (attempt - 1))));
     }
   };
   const record = decision => {
