@@ -1,7 +1,6 @@
 const { execFileSync, spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { DOMParser } = require('@xmldom/xmldom');
 const { Client } = require('pg');
 const { by, device, element, waitFor } = require('detox');
 const { connection, fixtureDirectory, reason } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
@@ -53,16 +52,14 @@ function tapScreenCenter({ x, y, width, height }) {
     String(Math.round(x + width / 2)), String(Math.round(y + height / 2))]);
 }
 
-function allowForegroundLocation() {
-  // The pinned Detox system matchers cover iOS dialogs. Read Android's permission window with UI Automator.
-  const dump = execFileSync('adb', ['-s', device.id, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], { encoding: 'utf8' });
-  const xml = dump.match(/<hierarchy\b[\s\S]*<\/hierarchy>/)?.[0];
-  expect(Boolean(xml)).toBe(true);
-  const dialog = new DOMParser().parseFromString(xml, 'application/xml');
-  const button = Array.from(dialog.getElementsByTagName('node')).find(node =>
-    /^(?:com\.android|com\.google\.android)\.permissioncontroller:id\/permission_allow_foreground_only_button$/
-      .test(node.getAttribute('resource-id')));
-  const bounds = button?.getAttribute('bounds').match(/\d+/g)?.map(Number) ?? [];
+function allowForegroundLocation(instrument, helper, locationEvidence) {
+  const output = execFileSync('adb', [...instrument, '-e', 'mode', 'permission-bounds', helper],
+    { encoding: 'utf8' });
+  locationEvidence.permissionPrompt = /^INSTRUMENTATION_RESULT: fieldops_location=(permission-visible|permission-button)\r?$/m
+    .exec(output)?.[1] ?? 'unavailable';
+  expect(locationEvidence.permissionPrompt === 'permission-visible').toBe(true);
+  const bounds = /^INSTRUMENTATION_RESULT: fieldops_permission_bounds=(-?\d+(?:,-?\d+){3})\r?$/m
+    .exec(output)?.[1].split(',').map(Number) ?? [];
   expect(bounds.length).toBe(4);
   const [left, top, right, bottom] = bounds;
   tapScreenCenter({ x: left, y: top, width: right - left, height: bottom - top });
@@ -210,10 +207,10 @@ describe('FieldOps Android disposable fixture', () => {
     expect(enabled).toBe(true);
     expect(frame).toBeDefined();
     tapScreenCenter(frame);
-    stage('allow-foreground-location', 'toBe');
-    allowForegroundLocation();
     const instrument = ['-s', device.id, 'shell', 'am', 'instrument', '-w'];
     const helper = `${process.env.FIELDOPS_LOCATION_FIXTURE_PACKAGE}/.LocationFixture`;
+    stage('allow-foreground-location', 'toBe');
+    allowForegroundLocation(instrument, helper, diagnostics.location);
     try {
       stage('fused-location-fix', 'toBe');
       const fix = execFileSync('adb', [...instrument,
