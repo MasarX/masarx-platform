@@ -9,19 +9,26 @@ jest.mock("next/navigation", () => ({ usePathname: () => "/ops/shipments/SHP-100
 const sections = [{ id: "ops", label: "Shipments", items: [{ id: "shipments", label: "Shipments", href: "/ops/shipments" }] }];
 const renderTrail = () => render(<Breadcrumbs appBasePath="" navigationSections={sections} />);
 const separators = (nav: HTMLElement) => Array.from(nav.querySelectorAll('[aria-hidden="true"]'));
+const expectHiddenUnmirroredSlashes = (nav: HTMLElement) => {
+  const slashes = Array.from(nav.querySelectorAll("li > span")).filter((span) => span.textContent?.trim() === "/");
+  expect(slashes).toHaveLength(2);
+  for (const slash of slashes) {
+    expect(slash).toHaveAttribute("aria-hidden", "true");
+    expect(slash.className).not.toMatch(/scale-x/);
+  }
+};
 
 describe("Breadcrumbs copy and direction", () => {
   afterEach(() => {
     mockLocale = "en";
   });
 
-  test("names the trail and its home link in Arabic, mirrors the separator and keeps record ids in their own direction", () => {
+  test("names the trail and its home link in Arabic, keeps the separator an unmirrored hidden slash and keeps record ids in their own direction", () => {
     mockLocale = "ar";
     renderTrail();
     const nav = screen.getByRole("navigation", { name: "مسار التنقل" });
     expect(screen.getByRole("link", { name: "الرئيسية" })).toBeInTheDocument();
-    expect(separators(nav).length).toBeGreaterThan(0);
-    for (const separator of separators(nav)) expect(separator).toHaveClass("rtl:-scale-x-100");
+    expectHiddenUnmirroredSlashes(nav);
     expect(screen.getByText("SHP-1001")).toHaveAttribute("dir", "auto");
   });
 
@@ -30,5 +37,6 @@ describe("Breadcrumbs copy and direction", () => {
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(screen.getByRole("link", { name: "Home" })).toBeInTheDocument();
     expect(separators(nav).map((separator) => separator.textContent?.trim())).toEqual(["/", "/"]);
+    expectHiddenUnmirroredSlashes(nav);
   });
 });

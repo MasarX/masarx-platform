@@ -114,8 +114,8 @@ export function Breadcrumbs({
           return (
             <li key={index} className="flex items-center gap-1">
               {index > 0 && (
-                // rtl: mirrors the separator so it leans with the reading direction.
-                <span aria-hidden="true" className="select-none rtl:-scale-x-100">
+                // The slash is not directional, so it stays unmirrored in RTL, as in the app shell.
+                <span aria-hidden="true" className="select-none">
                   /
                 </span>
               )}
