@@ -430,20 +430,24 @@ CROSS JOIN (VALUES
 WHERE key = 'sibling';
 
 SELECT is(
-  (SELECT count(*) FROM identity_responses duplicate
-   CROSS JOIN identity_responses winner
-   WHERE duplicate.label IN ('claim-external-id-replay', 'claim-idempotency-key-replay')
-     AND winner.label = 'claim-winner'
-     AND duplicate.response->>'response_outcome' = 'response_replayed'
-     AND duplicate.response->>'webhook_id' = winner.response->>'webhook_id'
-     AND duplicate.response->>'correlation_id' = winner.response->>'correlation_id'
-     AND duplicate.response->'status' = winner.response->'status'
-     AND duplicate.response->'headers' = winner.response->'headers'
-     AND duplicate.response->'body' = winner.response->'body'
-     AND duplicate.response->>'workflow_run_id' = winner.response->>'workflow_run_id'
-     AND duplicate.response->>'followup_workflow_run_id' IS NULL),
+  ARRAY(
+    SELECT field
+    FROM unnest(ARRAY['webhook_id', 'correlation_id', 'status', 'headers', 'body', 'workflow_run_id']) AS compared(field)
+    WHERE duplicate.response->field IS DISTINCT FROM winner.response->field
+  ),
+  ARRAY[]::TEXT[],
+  duplicate.label || ' returns the winning response fields'
+)
+FROM identity_responses duplicate CROSS JOIN identity_responses winner
+WHERE duplicate.label IN ('claim-external-id-replay', 'claim-idempotency-key-replay')
+  AND winner.label = 'claim-winner';
+SELECT is(
+  (SELECT count(*) FROM identity_responses
+   WHERE label IN ('claim-external-id-replay', 'claim-idempotency-key-replay')
+     AND response->>'response_outcome' = 'response_replayed'
+     AND response->>'followup_workflow_run_id' IS NULL),
   2::BIGINT,
-  'both inbox uniqueness conflicts replay the winning response'
+  'both claim conflicts report replay without a new follow-up'
 );
 SELECT is(
   (SELECT count(*) FROM public.workflow_runs
