@@ -6,6 +6,47 @@ import { loadEnv } from "./scripts/utils/load-env.js";
 loadEnv();
 
 const isCi = Boolean(process.env.CI);
+const hostedJourney = process.env.FIELDOPS_HOSTED_JOURNEY === "1";
+
+function hostedJourneyConfig() {
+  const temp = process.env.RUNNER_TEMP;
+  if (!temp) throw new Error("FieldOps journey requires a runner temporary directory");
+  const loopback = "127.0.0.1";
+  const port = 8081;
+  const baseURL = `http://${loopback}:${port}`;
+  const backend = path.join(temp, "disposable-backend");
+  const web = path.join(backend, "fieldops-web");
+  const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
+  return defineConfig({
+    testDir: "./tests/fieldops-e2e",
+    testMatch: "**/fieldops-driver-smoke.spec.ts",
+    forbidOnly: true,
+    retries: 0,
+    workers: 1,
+    timeout: 90_000,
+    expect: { timeout: 15_000 },
+    reporter: "dot",
+    outputDir: path.join(temp, "fieldops-journey-results"),
+    projects: [{ name: "auth", grep: /@auth\b/ }, ...Object.entries(viewports).flatMap(([size, viewport]) =>
+      (["light", "dark"] as const).map(colorScheme => ({
+        name: `${size}-${colorScheme}`,
+        dependencies: ["auth"],
+        grepInvert: size === "desktop" && colorScheme === "light" ? /@auth\b/ : /@(auth|scan|today|policy)\b/,
+        use: { viewport, colorScheme, hasTouch: size === "phone", storageState: path.join(backend, "driver-a.json") },
+      })))],
+    use: { baseURL, browserName: "chromium", serviceWorkers: "block", trace: "off", video: "off", screenshot: "off" },
+    webServer: {
+      command: `node scripts/frontend/serve-landing.js --skip-build --out ${JSON.stringify(web)} --port ${port}`,
+      cwd: __dirname,
+      env: { LANDING_HOST: loopback },
+      url: baseURL,
+      reuseExistingServer: false,
+      timeout: 30_000,
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  });
+}
 
 const portRaw = Number.parseInt(String(process.env.FIELDOPS_E2E_PORT ?? ""), 10);
 const port = Number.isFinite(portRaw) && portRaw > 0 ? portRaw : 8081;
@@ -78,12 +119,17 @@ function positiveTimeout(value: string | undefined, fallback: number): number {
 const globalTimeout = positiveTimeout(process.env.FIELDOPS_E2E_GLOBAL_TIMEOUT_MS, 0);
 const jsonReport = process.env.FIELDOPS_E2E_JSON_REPORT?.trim();
 
-export default defineConfig({
+export default hostedJourney ? hostedJourneyConfig() : defineConfig({
   testDir: "./tests/fieldops-e2e",
   projects: runPwaSmoke ? [
     { name: "fieldops-android-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["Pixel 7"] } },
     { name: "fieldops-iphone-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["iPhone 13"] } },
-  ] : [{ name: "fieldops", testIgnore: /pwa\.spec\.ts/, use: { browserName: "chromium" } }],
+  ] : [{
+    name: "fieldops",
+    testIgnore: /pwa\.spec\.ts/,
+    grepInvert: /@disposable-backend/,
+    use: { browserName: "chromium" },
+  }],
   timeout: positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000),
   ...(globalTimeout ? { globalTimeout } : {}),
   // Same-renderer visual baselines (mobile-v2-visual-baseline.spec.ts) live

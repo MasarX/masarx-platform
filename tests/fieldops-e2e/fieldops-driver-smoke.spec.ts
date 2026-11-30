@@ -1,1 +1,594 @@
-test.skip('Product integration provisioning adapter is not yet available in the hosted lane', async () => {});
+import { expect, test, type Locator, type Page, type Request, type Response, type TestInfo } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from 'pg';
+import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
+
+const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const hosted = '@disposable-backend';
+const policyCategories: readonly string[] = fieldopsPolicyCategories;
+
+type Driver = {
+  id: string;
+  email: string;
+  password: string;
+  routeStopId: string;
+  routeRunId: string;
+  shipmentId: string;
+  trackingNumber: string;
+  parcels: { id: string; barcode: string }[];
+};
+type ParcelStatus = { code: string; status: string };
+type DriverTask = { task_id: string };
+type PolicyIds = { settings_id: string; settings_version_id: string };
+type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
+type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
+  policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
+  scanRejection?: string };
+type CaseEvidence = { drivers: [Driver, Driver]; rpcs: RpcResult[] };
+
+const observedRpcs = new Set([
+  'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
+  'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
+]);
+const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
+const policyScopes = new Set(['tenant', 'global', 'client', 'sender', 'source', 'resource']);
+const safeValues = new Set([
+  'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
+  'stop_parcel', 'scanner', 'manual_entry', '23514', '42501', reason, ...policyScopes,
+]);
+const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
+  'code', 'status', 'barcode', 'mode', 'reason', 'sample',
+  'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
+const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
+const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const scanRejections = new Map([
+  ['api.record_scan_event_v1 requires tasks.complete permission', 'tasks-complete-denied'],
+  ['record_scan_event_v1 requires tenant scope', 'tenant-scope-denied'],
+  ['record_scan_event_v1 blocked by mobile_ingest_policy.enabled=false', 'ingest-disabled'],
+  ['record_scan_event_v1 blocked by mobile_ingest_policy.accepted_event_types', 'ingest-event-type-denied'],
+  ['record_scan_event_v1 blocked by scan_policy.enabled=false', 'scan-disabled'],
+  ['record_scan_event_v1 blocked by scan_policy.accepted_scan_types', 'scan-type-denied'],
+  ['Stop parcel scan requires a matching route stop and branch', 'stop-branch-mismatch'],
+  ['Stop parcel scan requires access to the assigned stop', 'stop-access-denied'],
+  ['Barcode does not match a parcel at this stop', 'parcel-mismatch'],
+  ['Manual entry is unavailable for this scan under the resolved scan policy', 'manual-entry-denied'],
+]);
+
+const tasksTab = (page: Page) => page.getByRole('tab', { name: 'Tasks', exact: true });
+const routeTab = (page: Page) => page.getByRole('tab', { name: 'Route', exact: true });
+const routeStop = (page: Page, driver: Driver) =>
+  page.getByRole('button', { name: `Stop 1, ${driver.trackingNumber}`, exact: true });
+const scanSheet = (page: Page) => page.getByTestId('mobile-v2-stop-scan-done');
+const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evidence');
+const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
+const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
+
+function fixture(): { drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds> } {
+  return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
+}
+
+function rpc(name: string) {
+  const url = `${apiOrigin()}/rest/v1/rpc/${name}`;
+  return (response: Response) => response.url() === url
+    && response.request().method() === 'POST';
+}
+
+function rpcName(request: Request, origin: string) {
+  const url = new URL(request.url());
+  if (url.origin !== origin || request.method() !== 'POST') return undefined;
+  return /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(url.pathname)?.[1];
+}
+
+function requestPolicy(request: Request, name: string) {
+  if (!name.startsWith('resolve_')) return undefined;
+  const category = request.postDataJSON()?.p_category;
+  if (typeof category === 'string' && observedPolicies.has(category)) return category;
+  const scoped = name.slice('resolve_'.length).replace(/_v\d+$/, '');
+  return observedPolicies.has(scoped) ? scoped : undefined;
+}
+
+function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a') {
+  const origin = apiOrigin();
+  const requests = new WeakMap<Request, { result: RpcResult; navigation: number }>();
+  let navigation = 0;
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation++;
+    const name = rpcName(request, origin);
+    if (!name) return;
+    const policy = requestPolicy(request, name);
+    if (!policy && !observedRpcs.has(name)) return;
+    const result: RpcResult = { name, driver, status: null, policy };
+    requests.set(request, { result, navigation });
+    evidence.rpcs.push(result);
+  });
+  page.on('response', response => {
+    const result = requests.get(response.request())?.result;
+    if (!result) return;
+    result.status = response.status();
+    if (response.ok()) return;
+    void response.json().then(data => {
+      if (typeof data?.code === 'string' && sqlCode.test(data.code)) result.code = data.code;
+    }).catch(() => {});
+  });
+  page.on('requestfailed', request => {
+    const attempt = requests.get(request);
+    if (!attempt) return;
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') attempt.result.failure = 'network-error';
+    else attempt.result.failure = navigation > attempt.navigation ? 'navigation-abort' : 'aborted';
+  });
+}
+
+function assertionValue(value: unknown, drivers: [Driver, Driver], depth = 0): unknown {
+  if (value === undefined) return '[unavailable]';
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    for (const driver of drivers) {
+      if (value === driver.trackingNumber) return { kind: 'tracking-number', driverId: driver.id };
+      const parcel = driver.parcels.find(item => item.barcode === value);
+      if (parcel) return parcel.id;
+    }
+    return safeValues.has(value) || opaqueId.test(value) ? value : '[redacted]';
+  }
+  // Keep the structure of the tested values without serializing arbitrary error objects or DOM text.
+  if (depth >= 4 || typeof value !== 'object') return '[redacted]';
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => assertionValue(item, drivers, depth + 1));
+  const fields = value as Record<string, unknown>;
+  return Object.fromEntries(safeKeys.filter(key => Object.hasOwn(fields, key))
+    .map(key => [key, assertionValue(fields[key], drivers, depth + 1)]));
+}
+
+function failureEvidence(error: unknown, drivers: [Driver, Driver]) {
+  if (!(error instanceof Error)) return { kind: 'error' };
+  const line = /fieldops-driver-smoke\.spec\.ts:(\d+):\d+/.exec(error.stack ?? '')?.[1];
+  const { code, matcherResult: result } = error as Error & {
+    code?: string;
+    matcherResult?: { name?: string; expected?: unknown; actual?: unknown };
+  };
+  if (!result) return { kind: error.name === 'TimeoutError' ? 'timeout' : 'error', line,
+    code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
+  const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
+    ? result.name : 'expect';
+  return { kind: 'assertion', line, matcher,
+    expected: assertionValue(result.expected, drivers), received: assertionValue(result.actual, drivers) };
+}
+
+async function allowFixtureOrigins(page: Page, baseURL: string) {
+  const allowed = [new URL(baseURL).origin, apiOrigin()];
+  await page.context().route('**/*', async (route) => {
+    const origin = new URL(route.request().url()).origin;
+    if (allowed.includes(origin)) await route.continue();
+    else await route.abort();
+  });
+}
+
+async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 'b') {
+  await allowFixtureOrigins(page, baseURL);
+  const api = apiOrigin();
+  const endpoints = new Map([
+    ['/auth/v1/token', 'auth'], ['/rest/v1/rpc/ui_context_v1', 'context'],
+    ['/rest/v1/rpc/resolve_mobile_shell_policy', 'shellPolicy'],
+    ['/rest/v1/rpc/ui_navigation_v1', 'navigation'], ['/rest/v1/rpc/resolve_fieldops_tasks_v1', 'tasks'],
+  ]);
+  const statuses: Record<string, number | string> = {};
+  page.on('response', response => {
+    const url = new URL(response.url());
+    const endpoint = url.origin === api ? endpoints.get(url.pathname) : undefined;
+    if (endpoint && response.request().method() === 'POST') statuses[endpoint] = response.status();
+    if (!response.ok() && response.request().resourceType() === 'script') statuses.scriptFailure = response.status();
+  });
+  page.on('pageerror', error => {
+    statuses.pageError = /SharedArrayBuffer/.test(error.message) ? 'shared-array-buffer'
+      : /Minified React error #\d+/.exec(error.message)?.[0].match(/\d+$/)?.[0] ?? 'uncaught';
+  });
+  let stage = 'document';
+  try {
+    const document = await page.goto('/');
+    statuses.document = document?.status() ?? 'missing';
+    expect(document?.ok()).toBe(true);
+    stage = 'password-form';
+    const email = page.getByTestId('mobile-signin-email');
+    const password = page.getByTestId('mobile-signin-password');
+    await expect(email).toBeVisible();
+    await expect(password).toBeVisible();
+    await email.fill(driver.email);
+    await password.fill(driver.password);
+    const submit = page.getByTestId('mobile-signin-submit');
+    await expect(submit).toBeEnabled();
+    stage = 'password-response';
+    const [auth] = await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.origin === api && url.pathname === '/auth/v1/token'
+          && url.searchParams.get('grant_type') === 'password' && response.request().method() === 'POST';
+      }), submit.click(),
+    ]);
+    expect(auth.ok(), 'password sign-in succeeded').toBe(true);
+    stage = 'driver-shell';
+    await expect(tasksTab(page)).toBeVisible();
+    await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
+    expect(statuses.tasks, 'authenticated tasks read succeeded').toBe(200);
+    writeFileSync(sessionFile(label), JSON.stringify(await page.context().storageState()), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    const hints = [
+      ['Missing public configuration.', 'missing-public-configuration'],
+      ['Failed to load app context.', 'context-failed'],
+      ['FieldOps V2 is not enabled for this workspace.', 'shell-policy-disabled'],
+    ] as const;
+    const hint = (await Promise.all(hints.map(async ([text, hint]) =>
+      await page.getByText(text, { exact: true }).count().catch(() => 0) ? hint : null))).find(Boolean) ?? null;
+    mkdirSync(artifactDir(), { recursive: true });
+    writeFileSync(join(artifactDir(), `auth-driver-${label}.json`),
+      JSON.stringify({ stage, statuses, hint }) + '\n');
+    throw error;
+  }
+}
+
+async function readTasks(page: Page): Promise<DriverTask[]> {
+  const [response] = await Promise.all([
+    page.waitForResponse(rpc('resolve_fieldops_tasks_v1')),
+    page.goto('/').then(async () => expect(tasksTab(page)).toBeVisible()),
+  ]);
+  expect(response.ok(), 'authenticated tasks read succeeded').toBe(true);
+  return response.json();
+}
+
+async function openStop(page: Page, driver: Driver, row: Locator): Promise<ParcelStatus[]> {
+  await expect(row).toBeVisible();
+  const stopDetail = rpc('resolve_fieldops_stop_detail_v1');
+  const [response] = await Promise.all([
+    page.waitForResponse(result => stopDetail(result)
+      && result.request().postDataJSON().p_stop_id === driver.routeStopId),
+    row.click(),
+  ]);
+  expect(response.ok(), 'assigned stop resolved').toBe(true);
+  const detail = await response.json();
+  expect(detail.id).toBe(driver.trackingNumber);
+  expect(detail.trackingCode).toBe(driver.trackingNumber);
+  expect(detail.meta).toEqual(expect.objectContaining({
+    route_run_id: driver.routeRunId,
+    shipment_id: driver.shipmentId,
+    driver_user_id: driver.id,
+  }));
+  expect(detail.parcels.map((parcel: ParcelStatus) => parcel.code).sort())
+    .toEqual(driver.parcels.map(parcel => parcel.barcode).sort());
+  return detail.parcels.map(({ code, status }: ParcelStatus) => ({ code, status }));
+}
+
+async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
+  for (const { code, status } of parcels) {
+    await expect(page.getByRole('button', { name: `Parcel ${code} ${status}`, exact: true })).toBeVisible();
+  }
+}
+
+function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
+  diagnostics?: { rpcs: RpcResult[]; failure?: ReturnType<typeof failureEvidence> }) {
+  mkdirSync(artifactDir(), { recursive: true });
+  const commit = process.env.GITHUB_SHA || '';
+  const prHead = process.env.FIELDOPS_PR_HEAD || commit;
+  expect(commit).toMatch(/^[a-f0-9]{40}$/);
+  expect(prHead).toMatch(/^[a-f0-9]{40}$/);
+  writeFileSync(join(artifactDir(), `${project}-${name}.json`),
+    JSON.stringify({ commit, prHead, project, role: 'driver', case: name, result, blockedBy, diagnostics }) + '\n');
+  console.log(`FIELDOPS_CASE ${project} ${name} ${result}`);
+}
+
+async function phase(info: TestInfo, name: string, action: () => Promise<void>, evidence?: CaseEvidence) {
+  try {
+    await test.step(name, action);
+  } catch (error) {
+    const diagnostics = evidence && { rpcs: evidence.rpcs, failure: failureEvidence(error, evidence.drivers) };
+    recordCase(info.project.name, name, 'FAIL', undefined, diagnostics);
+    throw error;
+  }
+  recordCase(info.project.name, name, 'PASS', undefined, evidence && { rpcs: evidence.rpcs });
+}
+
+test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
+  const { drivers: [driver, other] } = fixture();
+  try {
+    await phase(info, 'sign-in', async () => {
+      await signIn(page, baseURL!, driver, 'a');
+      const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+      try {
+        await signIn(await context.newPage(), baseURL!, other, 'b');
+      } finally {
+        await context.close();
+      }
+    });
+  } catch (error) {
+    for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
+      const cases = ['route-isolation', 'stop-readback', 'design-capture'];
+      if (project.name === 'desktop-light') {
+        cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan');
+        for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
+      }
+      for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
+    }
+    throw error;
+  }
+});
+
+test.beforeEach(async ({ page, baseURL }, info) => {
+  if (info.project.name !== 'auth') await allowFixtureOrigins(page, baseURL!);
+});
+
+function policyCaseName(category: string, driver: 'a' | 'b') {
+  return `policy-${category.replaceAll('_', '-')}-${driver}`;
+}
+
+async function responseRow(response: Response) {
+  const body = await response.json().catch(() => null);
+  return Array.isArray(body) ? body[0] : body;
+}
+
+async function assertTenantPolicy(page: Page, category: string, driver: 'a' | 'b', expected: PolicyIdentity,
+  evidence: CaseEvidence) {
+  const origin = apiOrigin();
+  const [response] = await Promise.all([
+    page.waitForResponse(async response => {
+      const request = response.request();
+      const name = rpcName(request, origin);
+      if (!name?.startsWith('resolve_')) return false;
+      const policy = requestPolicy(request, name);
+      if (policy) return policy === category;
+      // A scoped resolver may use a different RPC name. Bind it to the seeded policy row.
+      return response.ok() && (await responseRow(response))?.settings_id === expected.settings_id;
+    }, { timeout: 15_000 }),
+    page.goto('/'),
+  ]);
+  const row = await responseRow(response);
+  const id = (value: unknown) => typeof value === 'string' && opaqueId.test(value) ? value : undefined;
+  const identity = {
+    scope_type: policyScopes.has(row?.scope_type) ? row.scope_type : undefined,
+    scope_id: id(row?.scope_id), settings_id: id(row?.settings_id), settings_version_id: id(row?.settings_version_id),
+  };
+  evidence.rpcs.push({
+    name: rpcName(response.request(), origin)!, driver, status: response.status(), policy: category,
+    code: !response.ok() && typeof row?.code === 'string' && sqlCode.test(row.code) ? row.code : undefined,
+    policyIdentity: response.ok() ? identity : undefined,
+  });
+  expect(response.status()).toBe(200);
+  expect(identity).toEqual(expected);
+  expect(Boolean(row?.value && typeof row.value === 'object')).toBe(true);
+}
+
+for (const driver of ['a', 'b'] as const) {
+  test.describe(`tenant policy reads for driver ${driver.toUpperCase()}`, () => {
+    test.use({ storageState: async ({}, use) => { await use(sessionFile(driver)); } });
+    for (const category of policyCategories) {
+      const name = policyCaseName(category, driver);
+      test(name, { tag: [hosted, '@policy'] }, async ({ page }, info) => {
+        const { drivers, organizationId, policies } = fixture();
+        const evidence: CaseEvidence = { drivers, rpcs: [] };
+        const { settings_id, settings_version_id } = policies[category];
+        await phase(info, name, async () => assertTenantPolicy(page, category, driver, {
+          scope_type: 'tenant', scope_id: organizationId, settings_id, settings_version_id,
+        }, evidence), evidence);
+      });
+    }
+  });
+}
+
+async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { task_id: string }[]) {
+  const ids = tasks.map(row => row.task_id).filter(id => id.startsWith('stop:'));
+  expect(ids).toEqual([`stop:${driver.routeStopId}`]);
+  await routeTab(page).click();
+  await expect(routeStop(page, driver)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Stop \d+, / })).toHaveCount(1);
+  await expect(routeStop(page, other)).toHaveCount(0);
+}
+
+test('each signed-in driver sees only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+  const [driver, other] = evidence.drivers;
+  observeRpcs(page, evidence);
+  try {
+    await phase(info, 'route-isolation', async () => {
+      await assertRoute(page, driver, other, await readTasks(page));
+      const { viewport, hasTouch, colorScheme } = info.project.use;
+      const otherContext = await browser.newContext({
+        baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: sessionFile('b'),
+      });
+      try {
+        const otherPage = await otherContext.newPage();
+        observeRpcs(otherPage, evidence, 'b');
+        await allowFixtureOrigins(otherPage, baseURL!);
+        await assertRoute(otherPage, other, driver, await readTasks(otherPage));
+      } finally {
+        await otherContext.close();
+      }
+    }, evidence);
+  } catch (error) {
+    recordCase(info.project.name, 'stop-readback', 'BLOCKED', 'route-isolation');
+    throw error;
+  }
+  await phase(info, 'stop-readback', async () => {
+    if (info.project.name === 'desktop-light') await recordStopDetailCatalog();
+    const parcels = await openStop(page, driver, routeStop(page, driver));
+    await visibleParcels(page, parcels);
+  }, evidence);
+});
+
+test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page }, info) => {
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+  const [driver, other] = evidence.drivers;
+  observeRpcs(page, evidence);
+  try {
+    await phase(info, 'today-navigation', async () => {
+      await readTasks(page);
+      await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+      const today = page.getByRole('link', { name: 'Today', exact: true });
+      await expect(today).toBeVisible();
+      await today.click();
+      await expect(page.getByText("Today's route", { exact: true })).toBeVisible();
+    }, evidence);
+  } catch (error) {
+    recordCase(info.project.name, 'today-isolation', 'BLOCKED', 'today-navigation');
+    throw error;
+  }
+  await phase(info, 'today-isolation', async () => {
+    const card = page.getByRole('button', { name: 'Continue to stop 1' });
+    await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
+    await expect(page.getByText(other.trackingNumber, { exact: true })).toHaveCount(0);
+  }, evidence);
+});
+
+test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
+  const { drivers: [driver] } = fixture();
+  await phase(info, 'design-capture', async () => {
+    await readTasks(page);
+    const dark = info.project.name.endsWith('-dark');
+    await page.getByRole('tab', { name: 'More', exact: true }).click();
+    await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
+    await tasksTab(page).click();
+    await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+    await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
+    mkdirSync(artifactDir(), { recursive: true });
+    await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
+  });
+});
+
+function disposableDatabase() {
+  return new Client({
+    connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
+  });
+}
+
+async function recordStopDetailCatalog() {
+  const db = disposableDatabase();
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT n.nspname || '.' || p.proname AS name, pg_get_functiondef(p.oid) AS definition
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname IN ('api', 'public') AND p.proname LIKE 'resolve_fieldops_stop_detail%'
+          AND p.prokind = 'f' AND p.pronargs = 3
+        ORDER BY name`,
+    );
+    const functions = rows.map(({ name, definition }) => ({
+      name,
+      sha256: createHash('sha256').update(definition).digest('hex'),
+      delegatesTo: [...new Set(Array.from(definition.matchAll(/\b(?:api|public)\.resolve_fieldops_stop_detail_[a-z0-9_]+(?=\()/g),
+        (match: RegExpMatchArray) => match[0]).filter(target => target !== name))],
+      trackingFields: ['id', 'trackingCode'].filter(field =>
+        new RegExp(`'${field}',\\s*COALESCE\\(v_ship\\.tracking_number`).test(definition)),
+    }));
+    mkdirSync(artifactDir(), { recursive: true });
+    writeFileSync(join(artifactDir(), 'stop-detail-catalog.json'), JSON.stringify({
+      commit: process.env.GITHUB_SHA, prHead: process.env.FIELDOPS_PR_HEAD, functions,
+    }) + '\n');
+  } finally {
+    await db.end();
+  }
+}
+
+async function ledger(driver: Driver, other: Driver) {
+  const db = disposableDatabase();
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT id, route_stop_id, actor_user_id, barcode,
+              metadata->>'scan_input_mode' AS mode, metadata->>'scan_reason_code' AS reason
+         FROM public.scan_events
+        WHERE scan_type = 'stop_parcel' AND (route_stop_id IN ($1, $2) OR actor_user_id = $3)
+        ORDER BY id`,
+      [driver.routeStopId, other.routeStopId, driver.id],
+    );
+    return rows;
+  } finally {
+    await db.end();
+  }
+}
+
+async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual_entry', evidence: CaseEvidence) {
+  const scan = page.getByRole('button', { name: EN_STRINGS.detail.scanParcel, exact: true })
+    .and(page.getByTestId('mobile-v2-stop-scan-parcel'));
+  await expect(scan).toBeVisible();
+  await scan.click();
+  await expect(scanSheet(page)).toBeVisible();
+  if (mode === 'manual_entry') {
+    await page.getByRole('button', { name: 'Type code', exact: true }).click();
+    await page.getByTestId('mobile-v2-stop-scan-manual-code').fill(barcode);
+    await page.getByTestId(`mobile-v2-stop-scan-reason-${reason}`).click();
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(rpc('record_scan_event_v1')),
+    mode === 'manual_entry' ? page.getByTestId('mobile-v2-stop-scan-manual-submit').click()
+      : page.getByTestId('mobile-v2-stop-scan-scanner-input').fill(barcode)
+        .then(() => page.getByTestId('mobile-v2-stop-scan-scanner-input').press('Enter')),
+  ]);
+  const detail = await responseRow(response);
+  const receipt = evidence.rpcs.filter(entry => entry.name === 'record_scan_event_v1').at(-1);
+  if (receipt && !response.ok()) {
+    if (typeof detail?.code === 'string' && sqlCode.test(detail.code)) receipt.code = detail.code;
+    receipt.scanRejection = scanRejections.get(detail?.message) ?? 'unclassified';
+  }
+  const { p_scan } = response.request().postDataJSON();
+  expect(p_scan.scan_type).toBe('stop_parcel');
+  expect(p_scan.barcode).toBe(barcode);
+  expect(p_scan.metadata.scan_input_mode).toBe(mode);
+  if (mode === 'manual_entry') expect(p_scan.metadata.scan_reason_code).toBe(reason);
+  return { ok: response.ok(), code: detail?.code };
+}
+
+async function reloadStop(page: Page, driver: Driver) {
+  await page.reload();
+  await routeTab(page).click();
+  return openStop(page, driver, routeStop(page, driver));
+}
+
+for (const [name, mode, index] of [
+  ['manual-scan', 'manual_entry', 0],
+  ['handheld-scan', 'scanner', 1],
+] as const) {
+  test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page }, info) => {
+    const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+    const [driver, other] = evidence.drivers;
+    observeRpcs(page, evidence);
+    const barcode = driver.parcels[index].barcode;
+    await phase(info, name, async () => {
+      await readTasks(page);
+      await routeTab(page).click();
+      const before = await openStop(page, driver, routeStop(page, driver));
+      expect(before).toContainEqual({ code: barcode, status: 'pending' });
+      const result = await submitScan(page, barcode, mode, evidence);
+      expect(result.ok).toBe(true);
+      await expect(page.getByTestId('mobile-v2-stop-scan-status')).toContainText(barcode);
+      await scanSheet(page).click();
+      const after = await reloadStop(page, driver);
+      expect(after).toEqual(before.map(parcel => parcel.code === barcode ? { ...parcel, status: 'scanned' } : parcel));
+      await visibleParcels(page, after);
+      const rows = (await ledger(driver, other)).filter(row => row.barcode === barcode);
+      expect(rows).toEqual([expect.objectContaining({
+        actor_user_id: driver.id, route_stop_id: driver.routeStopId,
+        mode, reason: mode === 'manual_entry' ? reason : null,
+      })]);
+    }, evidence);
+  });
+}
+
+test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
+  const [driver, other] = evidence.drivers;
+  observeRpcs(page, evidence);
+  await phase(info, 'denied-scan', async () => {
+    await readTasks(page);
+    await routeTab(page).click();
+    const before = await openStop(page, driver, routeStop(page, driver));
+    const priorLedger = await ledger(driver, other);
+    const response = await submitScan(page, other.parcels[0].barcode, 'scanner', evidence);
+    expect(response.ok).toBe(false);
+    expect(response.code).toBe('23514');
+    await expect(page.getByTestId('mobile-v2-stop-scan-status')).toHaveText(
+      'The scan was not recorded. Check the parcel label and try again.',
+    );
+    await scanSheet(page).click();
+    await visibleParcels(page, before);
+    const after = await reloadStop(page, driver);
+    expect(after).toEqual(before);
+    await visibleParcels(page, after);
+    expect(await ledger(driver, other)).toEqual(priorLedger);
+  }, evidence);
+});

@@ -164,6 +164,64 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
+#### Disposable backend for signed-in journeys
+
+On a Linux GitHub-hosted job, check out the tested commit, use Node from
+`.nvmrc`, and install the locked workspace dependencies. Run
+`node scripts/ci-hosted/disposable-backend.cjs start` once in that job.
+The command starts a loopback-only Supabase stack from pinned images,
+replays and verifies the checkout's migrations, and starts PostgREST
+against the migrated database. It writes
+`$RUNNER_TEMP/disposable-backend/connection.env` with mode `0600`.
+
+Source that file with `set -a; source "$RUNNER_TEMP/disposable-backend/connection.env"; set +a`
+inside fixture steps. It exports `DATABASE_URL`, `DATABASE_URL_DIRECT`,
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
+Create generated users with the Auth Admin API and seed generated domain
+data through the existing fixture helpers and RPCs. Pass only the endpoint,
+anon key and the role's generated sign-in inputs to the test app or test
+process as needed. Keep the connection file and credentials out of logs
+and artifacts.
+
+Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
+once after startup. It creates a synthetic tenant, drivers A and B with
+separate assigned stops, and their parcels. Its standard output contains
+only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
+from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
+The seed also verifies the effective stop scan policy as both drivers in
+the generated shipment's sender, client and branch context.
+
+Set the generated tenant's attestation mode with
+`node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
+`node scripts/ci-hosted/fieldops-fixture.cjs attestation off`. The command
+uses the fixture's tenant and verifies the resolved value as both drivers,
+with and without the generated branch, for device registration, location
+pings, scan recording and session opening. The browser lane selects
+`off` for its web fixture. Native test jobs can select the mode required by
+their case.
+
+Run `node scripts/ci-hosted/disposable-backend.cjs stop` in an always-run
+cleanup step in the same job. It removes the stack, volumes, network and
+connection file, including the seeded accounts and records.
+[Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
+[Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
+The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
+tests password sign-in, same-tenant assignment isolation, stop read-back
+and parcel scans in the exported FieldOps web app. Its run artifact contains
+commit-bound case records and desktop and phone screenshots in light and
+dark. Journey diagnostics record allowlisted RPC names, HTTP statuses and
+database error codes. Failed assertions record their matcher and sanitized
+values. Fixture references use opaque IDs. The handheld case exercises the
+scanner's keyboard input. The desktop stop read-back also records the
+replayed catalog's resolver chain and display field sources.
+
+The policy cases observe the V2 shell's real RPC requests in each driver's
+signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+loader, incident, pickup, damage severity and delivery slot. Each case
+requires HTTP 200 and the seeded tenant's policy and version IDs. The
+artifact keeps the RPC outcome and opaque IDs without the policy values.
+
 #### Console V2 readiness
 
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
