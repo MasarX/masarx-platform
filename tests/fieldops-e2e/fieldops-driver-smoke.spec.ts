@@ -438,6 +438,7 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
 test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
   const { drivers: [driver] } = fixture();
   await phase(info, 'design-capture', async () => {
+    expect(false, 'Gate proof for #1118: deliberate failure').toBe(true);
     await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
     await page.getByRole('tab', { name: 'More', exact: true }).click();
