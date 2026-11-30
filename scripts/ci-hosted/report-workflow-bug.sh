@@ -24,7 +24,7 @@ case "${1:-}" in
     ' <<< "$jobs")"
     ;;
   nightly)
-    case "${RUN_WORKFLOW_PATH:-}" in
+    case "${WORKFLOW_RUN_PATH:-}" in
       .github/workflows/nightly.yml)
         title='Nightly full suite failed'
         marker='<!-- masarx-nightly-full-suite-failure -->'

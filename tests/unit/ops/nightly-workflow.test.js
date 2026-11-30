@@ -124,7 +124,7 @@ function reportScheduledFailure(file, jobs, issues) {
       ...process.env,
       GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'example/repo',
       RUN_ID: '17', RUN_ATTEMPT: '2', RUN_CREATED_AT: '2026-01-01T02:17:00Z',
-      RUN_WORKFLOW_PATH: file,
+      WORKFLOW_RUN_PATH: file,
       JOBS: JSON.stringify([jobs]), ISSUES: JSON.stringify([issues]),
     },
   });
@@ -156,7 +156,7 @@ test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a boun
 
 test.each([[false, '/issues'], [true, '/issues/91/comments']])('reports a scheduled renderer rehearsal failure (existing: %s)', (exists, endpoint) => {
   const file = '.github/workflows/renderer-upgrade-rehearsal.yml';
-  expect(reporter.jobs.report.steps.at(-1).env.RUN_WORKFLOW_PATH).toBe('${{ github.event.workflow_run.path }}');
+  expect(reporter.jobs.report.steps.at(-1).env.WORKFLOW_RUN_PATH).toBe('${{ github.event.workflow_run.path }}');
   const marker = '<!-- masarx-renderer-upgrade-rehearsal-failure -->';
   const user = { login: 'github-actions[bot]' };
   const issues = [{ number: 90, user, body: '<!-- masarx-nightly-full-suite-failure -->' }];

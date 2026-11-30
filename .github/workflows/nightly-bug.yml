@@ -44,5 +44,5 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
-          RUN_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          WORKFLOW_RUN_PATH: ${{ github.event.workflow_run.path }}
         run: bash scripts/ci-hosted/report-workflow-bug.sh nightly
