@@ -334,7 +334,6 @@ try {
   fs.writeFileSync(registry, JSON.stringify({ docs }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [
     'missing_required_link_check "AGENTS.md"',
-    'missing_required_link_check "docs/product/mission.md"',
     'missing_required_link_check "docs/guides/TESTING_GUIDE.md"',
     'missing_required_link_check "docs/guides/LOCAL_SETUP.md"',
   ]);

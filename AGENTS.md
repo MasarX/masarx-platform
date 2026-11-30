@@ -11,9 +11,29 @@
 - Other repos: none
 - Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md), the portfolio engineering standard and the portfolio orchestration skill.
 
-## Product and current goal
+## Product, vision and current goal
 
-MasarX helps delivery teams manage shipments and coordinate integrations, warehouse activity, field execution and customer communication. The first staging release serves delivery operators, field teams and customers who need shipment status and delivery options. See `docs/product/mission.md` for the product mission.
+MasarX is a last-mile delivery platform. Delivery operators, third-party logistics providers and last-mile platforms connect their client systems to it, then run shipments, warehouse activity, field execution and customer communication in one place. Operators and integration staff work in the console, drivers and field teams in the FieldOps app, tenant users in the portal, and recipients use public tracking.
+
+**Vision (one to three years).** Any last-mile delivery business runs its whole operation on MasarX. Each [milestone](https://github.com/MasarX/masarx-platform/milestones) names the step it advances:
+
+1. **Connect:** any client system sends deliveries through configuration, with no code.
+2. **Run:** operators, warehouses, drivers and customers work from one shared shipment record in Arabic and English, and every decision can be traced.
+3. **Scale:** many organisations share one platform. Each has its own clients and fleet, and all can use a vetted marketplace driver network.
+
+**Built for the long run.** Every feature follows these constraints, so parallel work fits the vision:
+
+- **Works for many organisations.** Tenant data stays isolated, and each role gets only the access it needs. A difference between tenants or clients is configuration, never code.
+- **Configured, not coded.** Mappings, workflows, policies, SLAs and templates are versioned records shared by every app. Policy resolves from the applicable scopes, and the winning definition is recorded with each operational decision.
+- **One shipment record.** The console, portal, FieldOps and public tracking read and change the same server-side contracts. No app keeps its own copy of the truth.
+- **State, reason and next action.** Operators see the current state, the decision that produced it and the actions their role allows. Integration staff see the mapping, the workflow run and its retries. Customers see only their own shipment's status and delivery options.
+- **Arabic and English everywhere.** Every screen, message and document supports both, including right-to-left layouts.
+
+**Current goal.** Prove the core jobs end to end on DEV, then ship the first staging release ([v0.2.0](https://github.com/MasarX/masarx-platform/milestone/1)) once the owner is satisfied with DEV:
+
+- operators create and dispatch shipments;
+- drivers run an attested shift in FieldOps;
+- customers track shipments and request changes.
 
 ## Architecture and single sources
 
