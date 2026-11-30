@@ -18,6 +18,12 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each(['console', 'portal'])('sets the %s dev job limit from its timed deploy sample', (name) => {
+  const { deploy: { web_deploy_sample: sample } } = require('../../../.github/ci-timings.json');
+  const minutes = Math.ceil(sample.jobs[name].p95_minutes * 1.25);
+  expect(deploy.jobs[name]['timeout-minutes']).toContain(` || ${minutes} }}`);
+});
+
 test('checks only dev deployments from main, after every deploy job and the renderer check', () => {
   const job = deploy.jobs['dev-health'];
   expect(job.environment).toEqual({ name: 'dev', deployment: false });

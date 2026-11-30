@@ -1015,7 +1015,7 @@ jobs:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 3 }}
+    timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 5 }}
     environment: ${{ inputs.environment || 'dev' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
@@ -1169,7 +1169,7 @@ jobs:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 3 }}
+    timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 5 }}
     environment: ${{ inputs.environment || 'dev' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
