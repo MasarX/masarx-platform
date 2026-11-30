@@ -7,7 +7,10 @@ import * as React from "react";
 import { projectMobileV2RouteMap } from "../../../apps/fieldops/src/mobile-v2-tasks-views";
 import type { MobileV2RouteStop } from "../../../apps/fieldops/src/mobile-v2-route-screen";
 import type { MobileV2CodLedgerStop } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
-import { formatMobileV2CurrencyCompact } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
+import {
+  formatMobileV2CurrencyCompact,
+  resolveMobileV2CodHandover,
+} from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 import { EN_STRINGS } from "../../../apps/fieldops/src/i18n/strings-en";
 import { AR_STRINGS } from "../../../apps/fieldops/src/i18n/strings-ar";
@@ -180,6 +183,28 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     // A stop without its own currency uses the screen currency.
     const bare = single.map((s) => ({ id: s.id, seq: s.seq, customer: s.customer, amount: s.amount, state: s.state }));
     expect(loadLedger().projectMobileV2CodLedgerTotals(bare, "AED").map((t) => t.currency)).toEqual(["AED"]);
+  });
+
+  test("a mixed-currency route has no cash handover to submit", () => {
+    const totals = loadLedger().projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR");
+    expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" })).toBeNull();
+  });
+
+  test("a single-currency handover keeps the currency and rounds down its expected amount", () => {
+    const stops = [ledgerStop(1, 60.75, "AED", "paid")];
+    const totals = loadLedger().projectMobileV2CodLedgerTotals(stops, "SAR");
+    expect(resolveMobileV2CodHandover(totals, { amount: 90, currency: "SAR" })).toEqual({
+      amount: 60,
+      currency: "AED",
+    });
+  });
+
+  test("a handover with no COD stops uses the cash-drop fallback", () => {
+    const totals = loadLedger().projectMobileV2CodLedgerTotals([], "SAR");
+    expect(resolveMobileV2CodHandover(totals, { amount: 90.75, currency: "SAR" })).toEqual({
+      amount: 90,
+      currency: "SAR",
+    });
   });
 
   test("the ledger shows each currency's totals and each stop in its own currency, never a sum", () => {

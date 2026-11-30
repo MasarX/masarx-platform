@@ -98,6 +98,20 @@ export function totalMobileV2CodByCurrency(
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }
 
+/** Resolve the amount for a handover, which can record only one currency. */
+export function resolveMobileV2CodHandover(
+  totals: ReadonlyArray<{ readonly currency: string; readonly expected: number }>,
+  fallback: MobileV2CodTotal,
+): MobileV2CodTotal | null {
+  if (totals.length > 1) return null;
+
+  const total = totals[0];
+  return {
+    amount: Math.max(0, Math.floor(total?.expected ?? fallback.amount)),
+    currency: total?.currency ?? fallback.currency,
+  };
+}
+
 /**
  * Unit-system aware short formatting for distance/speed values.
  * Centralizes the kph/km/mph/mi suffix so screens never embed unit

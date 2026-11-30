@@ -280,6 +280,7 @@ import {
   projectMobileV2CodLedgerTotals,
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
+import { resolveMobileV2CodHandover } from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
 import {
   MobileV2EorScreen,
@@ -5079,8 +5080,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             lastHandoff={liveCashDrop.lastDrop ?? null}
             currency={liveCodLedgerCurrency}
             onHandOver={() => {
-              // #600: a handoff records one amount, so never submit a sum of different currencies.
-              if (liveCodLedgerMixed) {
+              const handover = resolveMobileV2CodHandover(liveCodLedgerTotals, {
+                amount: liveCodLedgerExpected,
+                currency: liveCodLedgerCurrency,
+              });
+              if (handover === null) {
                 setToast({
                   id: `cod-handoff-mixed-${Date.now()}`,
                   message: strings.liveReads.codMixedCurrencyHandover,
@@ -5088,7 +5092,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 });
                 return;
               }
-              const handoffAmount = Math.max(0, Math.floor(liveCodLedgerExpected));
+              const handoffAmount = handover.amount;
               signCashDropMutation.mutate(
                 {
                   p_expected_sar: handoffAmount,
