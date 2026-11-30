@@ -4659,6 +4659,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-more" ? (
           <MobileV2MoreScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             activeThemeKey={ctx.themeKey}
             availableThemeKeys={MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
@@ -7889,7 +7890,7 @@ function MobileV2NativeShellBody(props: {
   const storage = React.useMemo(() => createFieldOpsStorage(), []);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
-  const [deviceRegistrationError, setDeviceRegistrationError] = React.useState<string | null>(null);
+  const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
   const [shiftMutating, setShiftMutating] = React.useState(false);
@@ -7995,7 +7996,7 @@ function MobileV2NativeShellBody(props: {
       return;
     }
     if (deviceId !== null) {
-      setDeviceRegistrationError(null);
+      setDeviceRegistrationFailed(false);
       return;
     }
     if (deviceRegistrationAttemptedRef.current) return;
@@ -8058,11 +8059,11 @@ function MobileV2NativeShellBody(props: {
       await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
       if (mounted) {
         setStoredDeviceId(nextDeviceId);
-        setDeviceRegistrationError(null);
+        setDeviceRegistrationFailed(false);
       }
-    })().catch((error) => {
+    })().catch(() => {
       deviceRegistrationAttemptedRef.current = false;
-      if (mounted) setDeviceRegistrationError(formatMobileV2RouteMapLocationError(error));
+      if (mounted) setDeviceRegistrationFailed(true);
     });
 
     return () => {
@@ -8237,8 +8238,8 @@ function MobileV2NativeShellBody(props: {
       openedAt: activeDriverShift?.openedAt ?? null,
       canStart: connectivity.online && deviceId !== null,
       isMutating: shiftMutating,
+      deviceRegistrationFailed,
       readinessLabel:
-        deviceRegistrationError ??
         shiftError ??
         (connectivity.online && deviceId !== null ? "auth ok - device online" : "connect online and register device"),
       onStartShift: handleStartDriverShift,
@@ -8249,7 +8250,7 @@ function MobileV2NativeShellBody(props: {
       activeDriverShift?.opsSessionId,
       connectivity.online,
       deviceId,
-      deviceRegistrationError,
+      deviceRegistrationFailed,
       handleEndDriverShift,
       handleStartDriverShift,
       shiftError,
