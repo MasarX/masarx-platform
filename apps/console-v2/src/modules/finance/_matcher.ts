@@ -213,9 +213,16 @@ export interface AgingResult {
  * `slaHours` MUST be supplied by the caller from the resolved policy
  * (e.g. cod_policy.handover.window_hours, dispute SLA), with sane fallbacks.
  *
- * The label is human-friendly ("3h", "2d") to keep table cells dense.
+ * The label is a narrow unit ("3h", "2d") to keep table cells dense. Pass the
+ * app's `fmtNumber` (useI18n) so it follows the app language; without it the
+ * label is English.
  */
-export function agingBucket(asOf: string | Date, now: Date, slaHours: number): AgingResult {
+export function agingBucket(
+  asOf: string | Date,
+  now: Date,
+  slaHours: number,
+  fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string = (n, opts) => new Intl.NumberFormat('en', opts).format(n),
+): AgingResult {
   if (!Number.isFinite(slaHours) || slaHours <= 0) {
     throw new Error('agingBucket: slaHours must be a positive finite number');
   }
@@ -231,15 +238,13 @@ export function agingBucket(asOf: string | Date, now: Date, slaHours: number): A
   else if (hours < slaHours) tone = 'warn';
   else tone = 'danger';
 
-  let label: string;
-  if (hours < 1) {
-    const mins = Math.max(0, Math.round((diffMs / (60 * 1000))));
-    label = `${mins}m`;
-  } else if (hours < 24) {
-    label = `${Math.round(hours)}h`;
-  } else {
-    label = `${Math.round(hours / 24)}d`;
-  }
+  const [value, unit]: [number, 'minute' | 'hour' | 'day'] =
+    hours < 1
+      ? [Math.max(0, Math.round(diffMs / (60 * 1000))), 'minute']
+      : hours < 24
+        ? [Math.round(hours), 'hour']
+        : [Math.round(hours / 24), 'day'];
+  const label = fmtNumber(value, { style: 'unit', unit, unitDisplay: 'narrow' });
 
   return { hours, tone, label };
 }

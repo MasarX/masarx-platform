@@ -44,7 +44,7 @@ import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { readUrlParam } from '@/lib/url-params';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 4):
 // FE TaskRow annotated against canonical `public.tasks` (registry projection
@@ -238,6 +238,7 @@ function RecommendedChip({ task }: { task: TaskRow }) {
 
 export function ExceptionsModule() {
   const t = useT();
+  const { fmtDateTime, fmtTime } = useI18n();
   const { scope } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
   const canWriteTasks = useCapability(CAP.TASKS_WRITE);
@@ -279,7 +280,7 @@ export function ExceptionsModule() {
           return (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                {new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {fmtTime(iso, HOUR_MINUTE)}
               </span>
               <Chip size="xs" kind={tone} label={label} />
             </span>
@@ -299,7 +300,7 @@ export function ExceptionsModule() {
       },
       { key: 'status', label: t('exceptions.columns.status'), lookup: 'task_status', sortable: true, filterable: true, editable: true },
     ],
-    [slaWarnMinutes, t],
+    [fmtTime, slaWarnMinutes, t],
   );
 
   function openShipmentContext(shipmentId: string) {
@@ -618,7 +619,7 @@ export function ExceptionsModule() {
       { key: 'task_type', label: t('exceptions.detail.type'), value: task.task_type, lookup: 'task_type' },
       { key: 'shipment_id', label: t('exceptions.detail.shipment'), value: task.shipment_id ?? '—', mono: true },
       { key: 'attempt_count', label: t('exceptions.detail.attempt'), value: String(task.attempt_count ?? 0), mono: true },
-      { key: 'sla_due_at', label: t('exceptions.detail.slaDue'), value: new Date(task.sla_due_at).toLocaleString() },
+      { key: 'sla_due_at', label: t('exceptions.detail.slaDue'), value: fmtDateTime(task.sla_due_at, NUMERIC_DATE_TIME) },
       { key: 'status', label: t('exceptions.detail.status'), value: task.status, lookup: 'task_status' },
     ];
 
@@ -1036,6 +1037,7 @@ function ShipmentSnapshotTab({ task }: { task: TaskRow }): ReactNode {
 // __audit__/CROSSWALK/OPERATIONS.md).
 function AttemptsTab({ task }: { task: TaskRow }) {
   const t = useT();
+  const { fmtDateTime } = useI18n();
   const { data, isLoading } = useCompleteResourceList<Record<string, unknown>>('task_events', {
     filter: { task_id: task.id },
     sort: { key: 'occurred_at', dir: 'asc' },
@@ -1055,7 +1057,7 @@ function AttemptsTab({ task }: { task: TaskRow }) {
         <div key={String((e as { id?: string }).id ?? i)} className="timeline__row">
           <span className="timeline__node" />
           <span className="timeline__time mono">
-            {new Date(String((e as { occurred_at?: string }).occurred_at ?? '')).toLocaleString()}
+            {fmtDateTime(String((e as { occurred_at?: string }).occurred_at ?? ''), NUMERIC_DATE_TIME)}
           </span>
           <div className="timeline__body">
             <div className="timeline__action">{`${String((e as { event?: string }).event ?? '')} · ${String((e as { actor?: string }).actor ?? '')}`}</div>
