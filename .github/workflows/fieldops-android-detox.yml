@@ -120,6 +120,15 @@ jobs:
           if command -v adb >/dev/null && adb devices | grep -q '^emulator-'; then
             adb -e emu kill
           fi
+      - &upload_emulator_log
+        name: Upload boot-only emulator log after failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.job }}-emulator-boot-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fieldops-emulator.log
+          retention-days: 1
+          if-no-files-found: ignore
 
   fixture-detox:
     name: FieldOps Android persisted writes
@@ -164,3 +173,4 @@ jobs:
       - name: Stop the shared disposable backend
         if: always() && steps.backend.outcome != 'skipped'
         run: node scripts/ci-hosted/disposable-backend.cjs stop
+      - *upload_emulator_log
