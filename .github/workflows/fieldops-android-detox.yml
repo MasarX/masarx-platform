@@ -79,6 +79,27 @@ jobs:
             printf 'Verified and installed Android SDK package %s.\n' "$package"
           }
           install_package emulator "$EMULATOR_URL" "$EMULATOR_SHA1" emulator
+          # avdmanager requires an SDK registration for the standalone Emulator archive.
+          revision=$(sed -n 's/^Pkg\.Revision=//p' "$sdk/emulator/source.properties")
+          if [[ ! "$revision" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            printf '::error::Invalid revision for Android SDK package emulator.\n'
+            exit 1
+          fi
+          cat > "$sdk/emulator/package.xml" <<XML
+          <repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/01"
+                           xmlns:generic="http://schemas.android.com/repository/android/generic/01"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+            <localPackage path="emulator">
+              <type-details xsi:type="generic:genericDetailsType"/>
+              <revision>
+                <major>${BASH_REMATCH[1]}</major>
+                <minor>${BASH_REMATCH[2]}</minor>
+                <micro>${BASH_REMATCH[3]}</micro>
+              </revision>
+              <display-name>Android Emulator</display-name>
+            </localPackage>
+          </repo:repository>
+          XML
           install_package "$FIELDOPS_ANDROID_SYSTEM_IMAGE" "$SYSTEM_IMAGE_URL" "$SYSTEM_IMAGE_SHA1" "${FIELDOPS_ANDROID_SYSTEM_IMAGE##*;}"
       - &setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

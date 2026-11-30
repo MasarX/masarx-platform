@@ -29,8 +29,9 @@ function installWithFixtures(badPackage) {
       cwd: sdk,
       input: String.raw`
 curl() {
-  local file="${@: -2:1}" package="${!#}"
-  package="${package##*/}"
+  while (( $# > 2 )); do shift; done
+  local file="$1" package
+  package=$(basename "$2")
   printf 'downloaded %s\n' "$package"
   if [[ "$package" == "$BAD_PACKAGE" ]]; then
     printf 'truncated' > "$file"
@@ -39,11 +40,11 @@ curl() {
   fi
 }
 unzip() {
-  local folder="${2##*/}"
-  folder="${folder%.zip}"
+  local folder
+  folder=$(basename "$2" .zip)
   printf 'unpacked %s\n' "$folder"
   mkdir -p "$4/$folder"
-  touch "$4/$folder/source.properties"
+  printf 'Pkg.Revision=1.2.3\n' > "$4/$folder/source.properties"
 }
 ` + install.run,
       env: {
@@ -63,10 +64,11 @@ unzip() {
     });
     expect(result.error).toBeUndefined();
     expect(fs.readdirSync(sdk).filter(name => name.startsWith('.fieldops-sdk.'))).toEqual([]);
+    const emulatorPackage = path.join(sdk, 'emulator/package.xml');
     return {
       status: result.status,
       output: result.stdout,
-      installedEmulator: fs.existsSync(path.join(sdk, 'emulator/source.properties')),
+      emulatorPackage: fs.existsSync(emulatorPackage) ? fs.readFileSync(emulatorPackage, 'utf8') : null,
       installedImage: fs.existsSync(path.join(sdk, ...image.split(';'), 'source.properties')),
     };
   } finally {
@@ -75,18 +77,21 @@ unzip() {
 }
 
 test.each([
-  ['emulator', 'emulator', 'emulator', false],
-  ['image', image, 'x86_64', true],
-])('rejects a truncated %s archive before unpacking it', (fixture, packageId, folder, installedEmulator) => {
+  ['emulator', 'emulator', 'emulator'],
+  ['image', image, image.split(';').at(-1)],
+])('rejects a truncated %s archive before unpacking it', (fixture, packageId, folder) => {
   const result = installWithFixtures(fixture);
   expect(result.status).toBe(1);
   expect(result.output).toContain('Checksum mismatch for Android SDK package ' + packageId + '.');
   expect(result.output.match(new RegExp('downloaded ' + fixture, 'g'))).toHaveLength(1);
   expect(result.output).not.toContain('unpacked ' + folder);
-  expect(result.installedEmulator).toBe(installedEmulator);
+  expect(Boolean(result.emulatorPackage)).toBe(fixture === 'image');
   expect(result.installedImage).toBe(false);
 });
 
 test('installs both archives in the SDK after their checksums match', () => {
-  expect(installWithFixtures('')).toMatchObject({ status: 0, installedEmulator: true, installedImage: true });
+  const result = installWithFixtures('');
+  expect(result).toMatchObject({ status: 0, installedImage: true });
+  expect(result.emulatorPackage).toContain('<localPackage path="emulator">');
+  expect(result.emulatorPackage).toMatch(/<major>1<\/major>\s+<minor>2<\/minor>\s+<micro>3<\/micro>/);
 });
