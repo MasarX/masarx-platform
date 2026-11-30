@@ -657,6 +657,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     account: "الحساب",
     driverShift: "وردية السائق",
     deviceRegistrationFailed: "تعذّر تسجيل هذا الجهاز. تواصل مع مسؤول الإرسال.",
+    readiness: "الجاهزية: {status}",
     noActiveShift: "لا توجد وردية سائق نشطة على هذا الجهاز.",
     activeShift: "الوردية نشطة",
     shiftOpenedAt: "بدأت في",

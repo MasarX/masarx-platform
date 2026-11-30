@@ -110,6 +110,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const t = strings.more;
+  const readinessText = (status: string): string => t.readiness.replace("{status}", () => status);
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
@@ -319,7 +320,6 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                           : t.activeShift
                         : t.noActiveShift}
                     </Text>
-                    {/* shortcut: English prefix pinned under Arabic by mobile-v2-more-device-registration.test.ts (#1286); translate it with #912 once #1286 lands. */}
                     <Text
                       style={{
                         fontSize: 11,
@@ -327,7 +327,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.driverShift.readinessLabel}
+                      {readinessText(props.driverShift.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -428,7 +428,6 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         ? t.loaderSessionActive
                         : t.loaderSessionNone}
                     </Text>
-                    {/* shortcut: English prefix pinned under Arabic by mobile-v2-more-device-registration.test.ts (#1286); translate it with #912 once #1286 lands. */}
                     <Text
                       style={{
                         fontSize: 11,
@@ -436,7 +435,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.loaderSession.readinessLabel}
+                      {readinessText(props.loaderSession.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
