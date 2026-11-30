@@ -8,6 +8,7 @@ name: FieldOps Android Detox
       - 'tests/e2e/fieldops-e2e-detox/**'
       - 'apps/fieldops/**'
       - 'scripts/ci-hosted/disposable-backend.cjs'
+      - 'scripts/ci-hosted/fieldops-case-evidence.cjs'
       - 'scripts/ci-hosted/fieldops-fixture.cjs'
   workflow_run:
     workflows: [FieldOps Android CI]
@@ -19,6 +20,7 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
 
 concurrency:
   group: fieldops-android-detox-${{ github.event.pull_request.number || github.run_id }}

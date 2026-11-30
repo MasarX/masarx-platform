@@ -82,6 +82,14 @@ async function publish() {
       .map(suite => redacted(suite.message || suite.failureMessage)),
   }, null, 2));
   fs.writeFileSync(path.join(destination, 'detox.log'), redacted(fs.readFileSync(path.join(raw, 'detox.log'), 'utf8')));
+  const caseEvidence = path.join(raw, 'case-evidence');
+  if (fs.existsSync(caseEvidence)) {
+    for (const name of fs.readdirSync(caseEvidence)) {
+      if (/^(?:smoke|fixture)-[a-z-]+\.json$/.test(name)) {
+        fs.copyFileSync(path.join(caseEvidence, name), path.join(destination, name));
+      }
+    }
+  }
   const artifactRoot = path.join(raw, 'artifacts');
   if (!fs.existsSync(artifactRoot)) return;
   let logNumber = 0;

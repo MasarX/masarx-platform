@@ -53,7 +53,9 @@ and parcel scan writes with enforcement off. It then enables enforcement for the
 tenant, starts a fresh app install and checks that the emulator receives the native-device
 refusal and leaves the second driver's writes unchanged. The backend helper verifies the
 effective policy. The workflow uploads the case outcomes and redacted failure messages,
-Detox logs, and captured Android view hierarchies. The smoke job includes failure
+Detox logs, and captured Android view hierarchies. The native and browser journeys
+share the case record format. Native records identify the first failing stage and
+matcher and can report RPC status codes from the disposable gateway. The smoke job includes failure
 screenshots. The fixture job renders a redacted layout from the captured hierarchy
 without exposing input or keyboard pixels. The disposable backend stops after the run.
 

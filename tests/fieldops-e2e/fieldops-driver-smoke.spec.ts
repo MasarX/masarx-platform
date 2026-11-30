@@ -6,6 +6,7 @@ import { Client } from 'pg';
 import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { failureEvidence, opaqueId, policyScopes, recordCase: writeCase, sqlCode } = require('../../scripts/ci-hosted/fieldops-case-evidence.cjs');
 const hosted = '@disposable-backend';
 const policyCategories: readonly string[] = fieldopsPolicyCategories;
 
@@ -33,16 +34,6 @@ const observedRpcs = new Set([
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
-const policyScopes = new Set(['tenant', 'global', 'client', 'sender', 'source', 'resource']);
-const safeValues = new Set([
-  'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
-  'stop_parcel', 'scanner', 'manual_entry', '23514', '42501', reason, ...policyScopes,
-]);
-const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
-  'code', 'status', 'barcode', 'mode', 'reason', 'sample',
-  'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
-const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
-const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const scanRejections = new Map([
   ['api.record_scan_event_v1 requires tasks.complete permission', 'tasks-complete-denied'],
   ['record_scan_event_v1 requires tenant scope', 'tenant-scope-denied'],
@@ -118,40 +109,6 @@ function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a'
     if (request.failure()?.errorText !== 'net::ERR_ABORTED') attempt.result.failure = 'network-error';
     else attempt.result.failure = navigation > attempt.navigation ? 'navigation-abort' : 'aborted';
   });
-}
-
-function assertionValue(value: unknown, drivers: [Driver, Driver], depth = 0): unknown {
-  if (value === undefined) return '[unavailable]';
-  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
-  if (typeof value === 'string') {
-    for (const driver of drivers) {
-      if (value === driver.trackingNumber) return { kind: 'tracking-number', driverId: driver.id };
-      const parcel = driver.parcels.find(item => item.barcode === value);
-      if (parcel) return parcel.id;
-    }
-    return safeValues.has(value) || opaqueId.test(value) ? value : '[redacted]';
-  }
-  // Keep the structure of the tested values without serializing arbitrary error objects or DOM text.
-  if (depth >= 4 || typeof value !== 'object') return '[redacted]';
-  if (Array.isArray(value)) return value.slice(0, 20).map(item => assertionValue(item, drivers, depth + 1));
-  const fields = value as Record<string, unknown>;
-  return Object.fromEntries(safeKeys.filter(key => Object.hasOwn(fields, key))
-    .map(key => [key, assertionValue(fields[key], drivers, depth + 1)]));
-}
-
-function failureEvidence(error: unknown, drivers: [Driver, Driver]) {
-  if (!(error instanceof Error)) return { kind: 'error' };
-  const line = /fieldops-driver-smoke\.spec\.ts:(\d+):\d+/.exec(error.stack ?? '')?.[1];
-  const { code, matcherResult: result } = error as Error & {
-    code?: string;
-    matcherResult?: { name?: string; expected?: unknown; actual?: unknown };
-  };
-  if (!result) return { kind: error.name === 'TimeoutError' ? 'timeout' : 'error', line,
-    code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
-  const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
-    ? result.name : 'expect';
-  return { kind: 'assertion', line, matcher,
-    expected: assertionValue(result.expected, drivers), received: assertionValue(result.actual, drivers) };
 }
 
 async function allowFixtureOrigins(page: Page, baseURL: string) {
@@ -264,14 +221,7 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
 
 function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
   diagnostics?: { rpcs: RpcResult[]; failure?: ReturnType<typeof failureEvidence> }) {
-  mkdirSync(artifactDir(), { recursive: true });
-  const commit = process.env.GITHUB_SHA || '';
-  const prHead = process.env.FIELDOPS_PR_HEAD || commit;
-  expect(commit).toMatch(/^[a-f0-9]{40}$/);
-  expect(prHead).toMatch(/^[a-f0-9]{40}$/);
-  writeFileSync(join(artifactDir(), `${project}-${name}.json`),
-    JSON.stringify({ commit, prHead, project, role: 'driver', case: name, result, blockedBy, diagnostics }) + '\n');
-  console.log(`FIELDOPS_CASE ${project} ${name} ${result}`);
+  writeCase(artifactDir(), project, name, result, blockedBy, diagnostics);
 }
 
 async function phase(info: TestInfo, name: string, action: () => Promise<void>, evidence?: CaseEvidence) {

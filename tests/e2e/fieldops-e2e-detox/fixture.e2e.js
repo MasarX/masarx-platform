@@ -4,23 +4,36 @@ const { join } = require('node:path');
 const { Client } = require('pg');
 const { by, device, element, waitFor } = require('detox');
 const { connection, fixtureDirectory, reason } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { nativeCase } = require('./native-case-evidence.cjs');
 
 const visible = matcher => waitFor(element(matcher)).toBeVisible().withTimeout(15_000);
-async function scrollTo(matcher) {
+async function scrollTo(matcher, stage, name, testId) {
+  stage(name, 'toExist', testId);
   await waitFor(element(matcher)).toExist().withTimeout(15_000);
+  stage(name, 'toBeVisible', testId);
   await waitFor(element(matcher)).toBeVisible()
     .whileElement(by.type('android.widget.ScrollView').withDescendant(matcher)).scroll(200, 'down');
 }
 const startShift = by.id('mobile-v2-start-driver-shift');
+// Android's label matcher also finds the TextView inside each navigation tab.
+const tab = label => by.label(label).and(by.type('com.facebook.react.views.view.ReactViewGroup'));
+const more = tab('More');
+const route = tab('Route');
 
-async function signIn(driver) {
+async function signIn(driver, stage) {
+  stage('launch');
   await device.launchApp({ newInstance: true, delete: true });
   const email = by.id('mobile-signin-email');
+  stage('password-form', 'toBeVisible', 'mobile-signin-email');
   await visible(email);
+  stage('enter-email', 'replaceText', 'mobile-signin-email');
   await element(email).replaceText(driver.email);
+  stage('enter-password', 'replaceText', 'mobile-signin-password');
   await element(by.id('mobile-signin-password')).replaceText(driver.password);
+  stage('submit-sign-in', 'tap', 'mobile-signin-submit');
   await element(by.id('mobile-signin-submit')).tap();
-  await visible(by.label('More'));
+  stage('driver-shell-more', 'toBeVisible');
+  await visible(more);
 }
 
 async function writes(organizationId, driver) {
@@ -63,6 +76,8 @@ describe('FieldOps Android disposable fixture', () => {
   let allowed;
   let denied;
   let baseline;
+  const fixtureCase = (name, title, action, driver = 'a') => it(title,
+    () => nativeCase('fixture', name, action, { driver, drivers: [allowed, denied] }));
 
   beforeAll(() => {
     const fixture = JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
@@ -70,66 +85,101 @@ describe('FieldOps Android disposable fixture', () => {
     [allowed, denied] = fixture.drivers;
   });
 
-  it('registers the Android device with enforcement off', async () => {
+  fixtureCase('register-device', 'registers the Android device with enforcement off', async stage => {
+    stage('registration-baseline', 'toBe');
     baseline = await writes(organizationId, allowed);
     expect(baseline.devices).toBe(0);
-    await signIn(allowed);
-    await element(by.label('More')).tap();
-    await scrollTo(by.text('Readiness: auth ok - device online'));
+    await signIn(allowed, stage);
+    stage('open-more', 'tap');
+    await element(more).tap();
+    await scrollTo(by.text('Readiness: auth ok - device online'), stage, 'device-readiness');
+    stage('registration-readback', 'toBe');
     expect((await writes(organizationId, allowed)).devices).toBe(1);
   });
 
-  it('persists the driver shift with enforcement off', async () => {
-    await scrollTo(startShift);
+  fixtureCase('driver-shift', 'persists the driver shift with enforcement off', async stage => {
+    stage('open-more', 'tap');
+    await element(more).tap();
+    await scrollTo(startShift, stage, 'start-shift-control', 'mobile-v2-start-driver-shift');
+    stage('start-shift', 'tap', 'mobile-v2-start-driver-shift');
     await element(startShift).tap();
+    stage('active-shift', 'toBeVisible');
     await visible(by.text(/^Shift active since /));
+    stage('shift-readback', 'toBe');
     expect((await writes(organizationId, allowed)).active_shift).toBe(baseline.active_shift + 1);
   });
 
-  it('persists the assigned route location with enforcement off', async () => {
+  fixtureCase('route-location', 'persists the assigned route location with enforcement off', async stage => {
+    stage('location-permissions');
     const app = process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS;
     for (const permission of ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION']) {
       execFileSync('adb', ['-s', device.id, 'shell', 'pm', 'grant', app, `android.permission.${permission}`]);
     }
+    stage('emulator-location');
     await device.setLocation(37.4193, -122.0808);
-    await element(by.label('Route')).tap();
+    stage('open-route', 'tap');
+    await element(route).tap();
+    stage('route-map-control', 'toBeVisible');
     await visible(by.label('Open route map'));
+    stage('open-route-map', 'tap');
     await element(by.label('Open route map')).tap();
     const saveLocation = element(by.label('Save current location')).atIndex(0);
+    stage('save-location-control', 'toBeVisible');
     await waitFor(saveLocation).toBeVisible().withTimeout(15_000);
+    stage('save-location', 'tap');
     await saveLocation.tap();
+    stage('location-confirmation', 'toBeVisible');
     await visible(by.text('Location saved'));
+    stage('location-readback', 'toBe');
     expect((await writes(organizationId, allowed)).route_location).toBe(baseline.route_location + 1);
   });
 
-  it('persists a manual parcel scan with enforcement off', async () => {
+  fixtureCase('parcel-scan', 'persists a manual parcel scan with enforcement off', async stage => {
+    stage('relaunch');
     await device.launchApp({ newInstance: true });
-    await visible(by.label('Route'));
-    await element(by.label('Route')).tap();
+    stage('route-control', 'toBeVisible');
+    await visible(route);
+    stage('open-route', 'tap');
+    await element(route).tap();
     const stop = by.label(`Stop 1, ${allowed.trackingNumber}`);
+    stage('assigned-stop-control', 'toBeVisible');
     await visible(stop);
+    stage('assigned-stop', 'tap');
     await element(stop).tap();
     const { barcode } = allowed.parcels[0];
     const scan = by.id('mobile-v2-stop-scan-parcel').and(by.label('Scan parcel'));
-    await scrollTo(scan);
+    await scrollTo(scan, stage, 'scan-control', 'mobile-v2-stop-scan-parcel');
+    stage('open-scan-sheet', 'tap', 'mobile-v2-stop-scan-parcel');
     await element(scan).tap();
+    stage('manual-code-control', 'toBeVisible');
     await visible(by.label('Type code'));
+    stage('open-manual-code', 'tap');
     await element(by.label('Type code')).tap();
+    stage('enter-manual-code', 'replaceText', 'mobile-v2-stop-scan-manual-code');
     await element(by.id('mobile-v2-stop-scan-manual-code')).replaceText(barcode);
-    await element(by.id(`mobile-v2-stop-scan-reason-${reason}`)).tap();
+    const reasonId = `mobile-v2-stop-scan-reason-${reason}`;
+    stage('choose-scan-reason', 'tap', reasonId);
+    await element(by.id(reasonId)).tap();
+    stage('submit-scan', 'tap', 'mobile-v2-stop-scan-manual-submit');
     await element(by.id('mobile-v2-stop-scan-manual-submit')).tap();
+    stage('scan-confirmation', 'toBeVisible', 'mobile-v2-stop-scan-status');
     await visible(by.id('mobile-v2-stop-scan-status').and(by.text(`Parcel ${barcode} is confirmed at this stop.`)));
+    stage('scan-readback', 'toBe');
     expect((await writes(organizationId, allowed)).parcel_scan).toBe(baseline.parcel_scan + 1);
   });
 
-  it('refuses emulator device registration under enforcement and persists no writes', async () => {
+  fixtureCase('enforcement-refusal', 'refuses emulator device registration under enforcement and persists no writes', async stage => {
+    stage('enforce-attestation');
     await device.terminateApp();
     execFileSync(process.execPath, ['scripts/ci-hosted/fieldops-fixture.cjs', 'attestation', 'enforce']);
+    stage('refusal-baseline', 'toMatchObject');
     const before = await writes(organizationId, denied);
     expect(before).toMatchObject({ devices: 0, sessions: 0, locations: 0, scans: 0 });
-    await signIn(denied);
-    await element(by.label('More')).tap();
-    await scrollTo(by.text('Readiness: Attestation requires a native device build.'));
+    await signIn(denied, stage);
+    stage('open-more', 'tap');
+    await element(more).tap();
+    await scrollTo(by.text('Readiness: Attestation requires a native device build.'), stage, 'attestation-refusal-message');
+    stage('refusal-readback', 'toEqual');
     expect(await writes(organizationId, denied)).toEqual(before);
-  });
+  }, 'b');
 });
