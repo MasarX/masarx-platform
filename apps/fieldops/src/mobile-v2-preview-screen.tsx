@@ -4887,6 +4887,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2TripNavScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 trip={{
                   id: tr.id,
                   vehicle: tr.vehicle,
@@ -6735,6 +6736,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RouteScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               // F8: the saved-view list + active view are the real
               // design SSOT route views (app-store.jsx DEFAULT_VIEWS).
               activeView={

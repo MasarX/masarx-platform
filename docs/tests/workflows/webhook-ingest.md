@@ -26,6 +26,7 @@ This workflow covers the path from an inbound webhook hitting the edge function 
 - The current core RPC still returns `correlation_id` in the ACK body payload rather than as a top-level response field, so the wrappers keep the payload-compatible fallback for cases where the direct row read is unavailable.
 - `shipment_return` currently reserves identifiers and returns a `resource` payload in the ACK body.
 - Per-client ACK mapping coverage is currently exercised with `accepted_async`/`202` semantics.
+- A Mapping Studio follow-up requires a workflow template from the webhook source's own policy. The sender onboarding default and global policy can still acknowledge intake with HTTP 202. The standard acknowledgement workflow remains available for that response.
 - Webhook source selection orders matching sources by creation time, then by source ID, both descending. This keeps the acknowledgement replay scoped to the same source when creation times tie.
 
 ## Manual SQL Verification

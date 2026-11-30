@@ -57,7 +57,7 @@ case "${1:-}" in
       failures="$(jq -r --arg timeout_job_id "$timeout_job_id" '
         .[].jobs[]
         | select(.conclusion == "failure" or .conclusion == "timed_out" or (.id | tostring) == $timeout_job_id)
-        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","summary"))
+        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","api-caller-proof","summary"))
         | .name as $job
         | [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out")] as $steps
         | if (.id | tostring) == $timeout_job_id then "- `\($job)` / job timed out"

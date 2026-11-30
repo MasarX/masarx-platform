@@ -227,8 +227,8 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}
               >
                 {props.codExpected === null
-                  ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency)).join(" · ")
-                  : formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency)}
+                  ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency, { locale: props.locale })).join(" · ")
+                  : formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency, { locale: props.locale })}
               </Text>
             </FxCol>
           </FxRow>
@@ -313,7 +313,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 </FxChip>
                 {props.activeStop.cod > 0 ? (
                   <FxChip theme={theme} tone="accent" icon="cash" dense mono>
-                    {formatMobileV2CurrencyCompact(props.activeStop.cod, props.activeStop.codCurrency ?? props.codCurrency)}
+                    {formatMobileV2CurrencyCompact(props.activeStop.cod, props.activeStop.codCurrency ?? props.codCurrency, { locale: props.locale })}
                   </FxChip>
                 ) : null}
                 {props.activeStop.fragile ? (
