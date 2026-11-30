@@ -73,9 +73,17 @@ test('sweep role configuration only grants reviewed read capabilities to nonpriv
   expect(Object.keys(roles)).toEqual(['finance_viewer', 'sender_user', 'dispatcher']);
   expect(roles.dispatcher).toEqual({
     scope: 'tenant',
-    required: ['shipments.read', 'route_plans.read', 'routes.read', 'warehouse_transfers.read'],
+    required: ['shipments.read', 'route_plans.read', 'routes.read', 'warehouse_transfers.read', 'console_metadata.read'],
     optional: [],
     provisionTenantRole: true,
+  });
+  expect(roles.finance_viewer).toEqual({
+    scope: 'tenant', required: ['console_metadata.read', 'finance.read', 'cod.read', 'settlements.read'],
+    optional: [],
+  });
+  expect(roles.sender_user).toEqual({
+    scope: 'sender', required: ['shipments.read', 'senders.read'],
+    optional: ['recipients.read', 'addresses.read', 'labels.read', 'labels.download', 'label_design.read', 'console_metadata.read'],
   });
   for (const [key, role] of Object.entries(roles)) {
     expect(key).not.toMatch(/admin|owner|service|platform/);
@@ -162,8 +170,11 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
   const projectRef = 'a'.repeat(20);
   const projectUrl = buildSupabaseProjectUrl(projectRef);
   const token = randomBytes(24).toString('hex');
-  const orgId = '10000000-0000-4000-8000-000000000000';
-  const senderId = '20000000-0000-4000-8000-000000000000';
+  let orgId;
+  let senderId;
+  let shipment;
+  const shipmentWrites = jest.fn();
+  const toUuid = key => key.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
   const serviceKey = ['synthetic', Buffer.from(JSON.stringify({ role: 'service_role', ref: projectRef })).toString('base64url'), 'synthetic'].join('.');
   const masked = new Set();
   const labels = [];
@@ -171,7 +182,8 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
   const profiles = new Set();
   const passwords = [];
   const deletedRoles = [];
-  const tenantRoles = new Map();
+  const priorDispatcher = ['shipments.read', 'route_plans.read', 'routes.read', 'warehouse_transfers.read'];
+  const tenantRoles = new Map([['dispatcher', priorDispatcher]]);
   let nextUserNumber = 0;
   let emailEnabled = false;
   let driftRole = null;
@@ -194,13 +206,29 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         return response(user ? [{ id: user.id, role: user.role, sweep: user.app_metadata.dev_design_sweep }] : []);
       }
       if (query.includes('INSERT INTO public.organizations') && !readOnly) {
-        return response([{ organization_id: orgId, sender_id: senderId }]);
+        const [, , orgKey, senderKey, shipmentKey, tracking] = parameters;
+        orgId = toUuid(orgKey);
+        senderId = toUuid(senderKey);
+        const expected = { id: toUuid(shipmentKey), organizationId: orgId, tracking };
+        expect(query).toContain('INSERT INTO public.shipments');
+        expect(query).toContain('ON CONFLICT (id, client_id) DO NOTHING RETURNING id');
+        expect(query).toContain('JOIN shipment_fixture USING (id, organization_id, client_id, tracking_number)');
+        expect(tracking).toMatch(/^[A-F0-9]{32}$/);
+        if (!shipment) {
+          shipment = expected;
+          shipmentWrites(shipment);
+        }
+        expect(shipment).toEqual(expected);
+        return response([{ organization_id: orgId, sender_id: senderId, shipment_id: shipment.id }]);
       }
       if (query.includes('public.upsert_settings_value_v1') && !readOnly) {
-        const [tenantId, patch, roleKey] = parameters;
+        const [tenantId, patch, roleKey, previous] = parameters;
         const [role] = JSON.parse(patch);
         if (tenantId !== orgId || roleKey !== 'dispatcher' || role.key !== roleKey) throw new Error('incorrect tenant role patch');
-        if (tenantRoles.has(roleKey)) return response([]);
+        expect(JSON.parse(previous)).toEqual({ key: roleKey, capability_keys: priorDispatcher });
+        expect(query).toContain('bool_and(entry = $4::jsonb)');
+        expect(query).toContain('scope_type = \'tenant\' AND scoped.scope_id = $1::uuid');
+        if (tenantRoles.get(roleKey) !== priorDispatcher) return response([]);
         tenantRoles.set(roleKey, role.capability_keys);
         return response([{ settings_id: orgId }]);
       }
@@ -306,6 +334,8 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
     expect(users.size).toBe(3);
     expect(profiles.size).toBe(3);
     expect(new Set(passwords).size).toBe(9);
+    expect(shipmentWrites).toHaveBeenCalledTimes(1);
+    expect(tenantRoles.get('dispatcher')).toContain('console_metadata.read');
 
     driftRole = 'finance_viewer';
     await expect(provisionSweep(env)).rejects.toBeDefined();
@@ -315,6 +345,8 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
     expect(users.size).toBe(3);
     expect(readdirSync(directory)).toEqual([]);
 
+    expect(request.mock.calls.filter(([url, { body }]) =>
+      url.endsWith('/database/query') && JSON.parse(body).query.includes('INSERT INTO public.shipments'))).toHaveLength(4);
     for (const [url, { body }] of request.mock.calls) {
       if (!url.endsWith('/database/query')) continue;
       expect(Object.keys(JSON.parse(body)).sort()).toEqual(['parameters', 'query', 'read_only']);
