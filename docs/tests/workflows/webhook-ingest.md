@@ -21,6 +21,8 @@ This workflow covers the path from an inbound webhook hitting the edge function 
 
 ## Current Contract Notes
 
+- A shipment-create webhook mapping stores the submitted JSON in `mapping_configs.mapping_config`. Existing rows keep their stored values. The scoped `ui_get_resource_v1` API readback returns the saved `mapping_config` alongside `effective_mapping_config` and `inherited_mapping_paths`. Each inherited path is an array of JSON object keys and covers the value or subtree supplied by the default mapping.
+- Mapping execution resolves the current defaults and then applies the saved overrides. Unmatched inherited transforms produce no output field. An unmatched transform supplied explicitly keeps its null output.
 - `x-correlation-id` is the persisted intake correlation SSOT surfaced back by the edge wrappers. The HTTP tests assert it matches `webhook_inbox.correlation_id` for the same intake.
 - The edge wrappers normalize both the response header and ACK body from the persisted `webhook_inbox.correlation_id` so downstream logs, retries, and body assertions stay in lockstep with the stored intake row.
 - The current core RPC still returns `correlation_id` in the ACK body payload rather than as a top-level response field, so the wrappers keep the payload-compatible fallback for cases where the direct row read is unavailable.

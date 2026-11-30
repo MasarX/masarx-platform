@@ -29,6 +29,7 @@ async function releaseRefAllowed(get, env, record, tip) {
   };
   record('G1: not applicable to tag refs');
 
+  if (!env.GITHUB_REF?.startsWith('refs/tags/')) return refuse('release ref must be a tag');
   const tag = env.GITHUB_REF.slice('refs/tags/'.length);
   if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-rc\.[1-9]\d*$/.test(tag)) {
     return refuse('tag must be a numbered release candidate (vX.Y.Z-rc.N)');
@@ -60,6 +61,12 @@ async function releaseRefAllowed(get, env, record, tip) {
   return true;
 }
 
+async function mainTip(get) {
+  const tip = (await get('/git/ref/heads/main'))?.object?.sha;
+  if (typeof tip !== 'string' || !shaPattern.test(tip)) throw new Error('Invalid main tip');
+  return tip;
+}
+
 async function evaluate(get, env, record) {
   const workflowRef = env.GITHUB_WORKFLOW_REF;
   const workflowFile = workflowRef
@@ -69,8 +76,7 @@ async function evaluate(get, env, record) {
   const workflow = '/actions/workflows/' + encodeURIComponent(workflowFile) + '/runs';
   const isTag = env.GITHUB_REF?.startsWith('refs/tags/');
 
-  const tip = (await get('/git/ref/heads/main'))?.object?.sha;
-  if (typeof tip !== 'string' || !shaPattern.test(tip)) throw new Error('Invalid main tip');
+  const tip = await mainTip(get);
 
   if (!isTag && env.GITHUB_EVENT_NAME === 'push') {
     let replacement;
@@ -218,7 +224,7 @@ function summarize(log, status, elapsed, env) {
   ].join('\n');
 }
 
-async function guard(env, fetchRequest = fetch) {
+async function guard(env, fetchRequest = fetch, releaseRefOnly = false) {
   const get = async path => {
     const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}${path}`;
     const endpoint = path.split('?')[0];
@@ -267,6 +273,7 @@ async function guard(env, fetchRequest = fetch) {
   };
   appendFileSync(env.GITHUB_STEP_SUMMARY, databaseHeader(env, 'guard') + '\n\n');
   try {
+    if (releaseRefOnly) return await releaseRefAllowed(get, env, record, await mainTip(get)) ? 0 : 1;
     const result = await evaluate(get, env, record);
     if (result === 'refused') return 1;
     appendFileSync(env.GITHUB_OUTPUT, `superseded=${result === 'superseded'}\n`);
@@ -286,7 +293,7 @@ if (require.main === module) {
   if (mode === 'summarize') {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summarize(readFileSync(log, 'utf8'), status, elapsed, process.env));
   } else {
-    guard(process.env).then(status => { process.exitCode = status; });
+    guard(process.env, fetch, mode === 'release-ref').then(status => { process.exitCode = status; });
   }
 }
 
