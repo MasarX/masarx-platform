@@ -299,6 +299,7 @@ export const EN_STRINGS = {
     syncing: "Syncing...",
     syncNow: "Sync now",
     back: "Back",
+    openMenu: "Open menu",
     menuToggle: "Menu",
     outbox_label: "Outbox",
     sync_now: "Sync now",

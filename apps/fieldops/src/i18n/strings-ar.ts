@@ -300,6 +300,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     syncing: "جارٍ المزامنة...",
     syncNow: "مزامنة الآن",
     back: "رجوع",
+    openMenu: "فتح القائمة",
     menuToggle: "القائمة",
     outbox_label: "صندوق الصادر",
     sync_now: "مزامنة الآن",

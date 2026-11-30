@@ -53,7 +53,7 @@ import {
 // FxButton
 // ---------------------------------------------------------------------------
 
-export interface FxButtonProps {
+interface FxButtonBaseProps {
   readonly theme: MobileV2Theme;
   readonly variant?: FxButtonVariant;
   readonly size?: FxButtonSize;
@@ -63,13 +63,20 @@ export interface FxButtonProps {
   readonly full?: boolean;
   readonly disabled?: boolean;
   readonly onPress?: PressableProps["onPress"];
-  readonly children?: React.ReactNode;
-  readonly accessibilityLabel?: string;
   /** Optional test handle — forwarded to the underlying Pressable so E2E /
    *  capture harnesses can locate the button by an exact element handle. */
   readonly testID?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
+
+// Icons are decorative (#1131), so a button without visible text must carry a
+// translated accessibilityLabel; the type makes an unnamed icon-only button a
+// compile error.
+export type FxButtonProps = FxButtonBaseProps &
+  (
+    | { readonly children: React.ReactNode; readonly accessibilityLabel?: string }
+    | { readonly children?: undefined; readonly accessibilityLabel: string }
+  );
 
 export function FxButton(props: FxButtonProps): React.ReactElement {
   const variant: FxButtonVariant = props.variant ?? "primary";
