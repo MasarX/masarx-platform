@@ -804,12 +804,13 @@ function TasksDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
   );
 }
 
-function RouteDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactElement {
+function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = MOBILE_V2_PREVIEW_ROUTE;
   const [search, setSearch] = React.useState(seed.searchValue);
   return (
     <MobileV2RouteScreen
       theme={theme}
+      locale={locale}
       activeView={seed.activeView}
       views={seed.views}
       rows={seed.rows}
@@ -1569,7 +1570,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // subtitle reads "<rows> of <tasks> for <role> · <sort>" and a `scan`
   // icon sits top-right.
   { id: "tasks", section: "Driver", label: "Tasks", title: "Smart inbox", sub: "11 of 11 for Driver · smart", menu: true, tabRoot: true, activeTabId: "mobile-tasks", role: "driver", titleEmoji: "⚡", titleDropdown: true, rightAction: { icon: "scan", label: (s) => s.tasksScreen.scanBarcode }, render: (t) => <TasksDemo theme={t} /> },
-  { id: "route", section: "Driver", label: "Route", title: "My route", sub: "12 of 12 · route sequence", menu: true, tabRoot: true, activeTabId: "mobile-route", role: "driver", rightAction: { icon: "map", label: (s) => s.actionAccessibility.openRouteMap }, titleEmoji: "🛣", titleDropdown: true, render: (t) => <RouteDemo theme={t} /> },
+  { id: "route", section: "Driver", label: "Route", title: "My route", sub: "12 of 12 · route sequence", menu: true, tabRoot: true, activeTabId: "mobile-route", role: "driver", rightAction: { icon: "map", label: (s) => s.actionAccessibility.openRouteMap }, titleEmoji: "🛣", titleDropdown: true, render: (t, l) => <RouteDemo theme={t} locale={l} /> },
   // POD is a multi-step wizard (design flow-pod.jsx ScrPOD): it owns its
   // own app-bar because the title changes per step ("Scan parcel barcode"
   // → "Parcel photo" → …). `bare` so the gallery does not double-wrap a

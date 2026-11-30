@@ -8,6 +8,7 @@ const { test } = require('node:test');
 const { integrationCoverage, integrationFunctionConfig, integrationInventory, integrationShards,
   restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
+const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
 
 test('the required database workflow checks integration coverage by default', () => {
@@ -81,8 +82,32 @@ test('assigns all discovered files once using stable duration-weighted shards', 
 
   const files = ['slow.test.js', 'quick.test.js', 'new.test.js'];
   const sample = { ...timing, seconds: { 'slow.test.js': 100, 'quick.test.js': 1 },
-    jobs: [{ baseSeconds: 90, startSeconds: 0 }, { baseSeconds: 10, startSeconds: 0 }] };
+    jobs: [{ baseSeconds: 90, overheadSeconds: 0 }, { baseSeconds: 10, overheadSeconds: 0 }] };
   assert.deepEqual(integrationShards(files, sample), [['new.test.js', 'quick.test.js'], ['slow.test.js']]);
+});
+
+test('reserves at least 15% of the remaining deadline on every integration shard', () => {
+  const jobStart = 1800000000;
+  const shards = integrationShards(integrationInventory());
+  for (const [index, files] of shards.entries()) {
+    const { baseSeconds, overheadSeconds } = timing.jobs[index];
+    const projected = files.reduce((total, file) => total + (timing.seconds[file] ?? timing.fallbackSeconds), overheadSeconds);
+    const stageStart = (jobStart + baseSeconds) * 1000;
+    const remaining = (pgtapDeadline(stageStart, jobStart) - stageStart) / 1000;
+    assert.ok(projected <= remaining * 0.85, `shard ${index + 1}: projected ${projected}s of ${remaining}s`);
+  }
+});
+
+test('fails closed when the remaining shard time cannot leave 15% headroom', () => {
+  const sample = { ...timing, jobs: [{ baseSeconds: 980, overheadSeconds: 10 }] };
+  const files = ['slow.test.js', 'quick.test.js'];
+  assert.deepEqual(integrationShards(files, { ...sample, seconds: { 'slow.test.js': 74, 'quick.test.js': 1 } }), [
+    ['quick.test.js', 'slow.test.js'],
+  ]);
+  assert.throws(
+    () => integrationShards(files, { ...sample, seconds: { 'slow.test.js': 75, 'quick.test.js': 1 } }),
+    /Cannot place quick\.test\.js with 15% integration shard headroom/,
+  );
 });
 
 test('accepts only current, numbered known failures and rejects stale entries', () => {

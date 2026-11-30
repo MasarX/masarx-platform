@@ -22,6 +22,9 @@ const REQUIRED = {
   "fieldops-trips": CRITERIA,
   "fieldops-stop": CRITERIA,
   "fieldops-pod": CRITERIA,
+  "fieldops-signin": CRITERIA,
+  "fieldops-today": CRITERIA,
+  "fieldops-route": CRITERIA,
   "print-progress-widget": ["reduced-motion"],
 };
 const ISSUE_URL = /^https:\/\/github\.com\/MasarX\/masarx-platform\/issues\/\d+$/;
