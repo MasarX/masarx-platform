@@ -11,11 +11,12 @@ let worker;
 let jsonRequest;
 let verifyDispatcher;
 let runDispatcherReadout;
+let customDomainFailures;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
-  ({ jsonRequest, verifyDispatcher, runDispatcherReadout } = await import('../../../scripts/deploy/console-v2-dev.mjs'));
+  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, customDomainFailures } = await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
 beforeEach(() => {
@@ -29,6 +30,19 @@ beforeEach(() => {
     FONT_STYLESHEET_ORIGINS: 'https://styles.example.test',
     FONT_ASSET_ORIGINS: 'https://fonts.example.test',
   };
+});
+
+test('names each failed custom-domain condition without printing the host or Worker name', () => {
+  const ok = { hostname: 'console.example.test', service: 'console-dev', enabled: true, previews_enabled: false };
+  expect(customDomainFailures([ok], ok.hostname, ok.service)).toEqual([]);
+  expect(customDomainFailures(null, ok.hostname, ok.service)).toEqual(['result is not a list']);
+  expect(customDomainFailures([], ok.hostname, ok.service)).toEqual(['expected 1 domain, got 0']);
+  const withoutPreviews = { ...ok };
+  delete withoutPreviews.previews_enabled;
+  expect(customDomainFailures([{ ...withoutPreviews, service: 'other', enabled: false }], ok.hostname, ok.service))
+    .toEqual(['service differs', 'enabled=false', 'previews_enabled=undefined']);
+  expect(customDomainFailures([{ ...ok, hostname: 'other.example.test' }], ok.hostname, ok.service).join(' '))
+    .not.toContain('example.test');
 });
 
 test('rejects requests from a different origin before fetching assets', async () => {

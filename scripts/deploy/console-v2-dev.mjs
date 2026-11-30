@@ -153,6 +153,20 @@ function prepare() {
   }));
 }
 
+// Names each failed condition without printing the host or Worker name, so public logs show which one to fix.
+export function customDomainFailures(domains, hostname, name) {
+  if (!Array.isArray(domains)) return ['result is not a list'];
+  if (domains.length !== 1) return [`expected 1 domain, got ${domains.length}`];
+  const [domain] = domains;
+  const flag = value => (typeof value === 'boolean' ? value : typeof value);
+  return [
+    domain.hostname !== hostname && 'hostname differs',
+    domain.service !== name && 'service differs',
+    domain.enabled !== true && `enabled=${flag(domain.enabled)}`,
+    domain.previews_enabled !== false && `previews_enabled=${flag(domain.previews_enabled)}`,
+  ].filter(Boolean);
+}
+
 export function jsonRequest(url, options, operation, wait = delay) {
   return retry(operation, async () => {
     const response = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(20_000) });
@@ -198,9 +212,9 @@ async function deploy() {
   const hostname = new URL(origin).hostname;
   const checkDomain = async () => {
     const domains = await cf(`/domains?hostname=${encodeURIComponent(hostname)}`, 'DEV custom-domain readback');
-    requireValue(Array.isArray(domains) && domains.length === 1 && domains[0].hostname === hostname
-      && domains[0].service === name && domains[0].enabled === true && domains[0].previews_enabled === false,
-    'The approved custom domain must route to the DEV Worker with previews disabled.');
+    const failed = customDomainFailures(domains, hostname, name);
+    requireValue(failed.length === 0,
+      `The approved custom domain must route to the DEV Worker with previews disabled. Failed: ${failed.join(', ')}.`);
     const subdomain = await cf(`${script}/subdomain`, 'DEV Worker subdomain readback');
     requireValue(subdomain.enabled === false && subdomain.previews_enabled === false,
       'Disable the DEV Worker provider subdomain and preview URLs before deploying.');
