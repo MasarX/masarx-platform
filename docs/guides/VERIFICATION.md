@@ -2,6 +2,8 @@
 
 MasarX QA keeps this guide and the journey map current. A UI change is done when its effect has been observed in the running app. Choose a journey that exercises the affected role and behavior. Check the resulting state, such as a scoped shipment list or a scan that persists after reload, and link the tested commit and run evidence on the issue.
 
+Once the change is on DEV, repeat the journey with the [signed-in DEV sweep](../../DELIVERY.md#signed-in-dev-sweep) under the [live verification policy](../../DELIVERY.md#test-policy).
+
 ## Run a journey
 
 Run these Bash commands from the repository root on an authorized Linux runner, with the locked workspace and Chromium installed as described in the [testing guide](TESTING_GUIDE.md#hosted-suite-coverage) and [browser job](../../.github/workflows/public-ci.yml). Keep JSON reports from signed-in runs with the restricted test evidence. `PLAYWRIGHT_JSON_OUTPUT_FILE` sets the destination for the [Playwright JSON reporter](https://playwright.dev/docs/test-reporters#json-reporter).
