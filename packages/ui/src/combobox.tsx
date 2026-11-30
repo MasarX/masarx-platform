@@ -255,8 +255,9 @@ export function Combobox({
               </span>
             );
           })}
+        {/* dir="auto" keeps user data, such as an address, in its own direction. */}
         {mode === "single" && displayLabel && !open ? (
-          <span className="truncate">{displayLabel}</span>
+          <span className="truncate" dir="auto">{displayLabel}</span>
         ) : null}
         {!hasValue && !open ? (
           <span className="text-ui-muted">{placeholder}</span>
@@ -405,7 +406,7 @@ export function Combobox({
                     ) : null}
                   </span>
                 ) : null}
-                <span className="truncate">{option.label}</span>
+                <span className="truncate" dir="auto">{option.label}</span>
               </div>
             );
           })}
