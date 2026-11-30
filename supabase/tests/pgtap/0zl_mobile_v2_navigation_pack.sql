@@ -391,7 +391,7 @@ SELECT ok(
   'tools.mobile-route preserved'
 );
 
--- Total V2 items registered: 4 + 12 + 5 = 21
+-- Total V2 items registered: 5 + 12 + 5 = 22
 SELECT ok(
   (
     SELECT count(*)
@@ -403,8 +403,8 @@ SELECT ok(
        AND s.scope_type = 'global'
        AND s.scope_id IS NULL
        AND section->>'id' IN ('v2-home', 'v2-network-ops', 'v2-onboarding')
-  ) = 21,
-  'exactly 21 V2 items registered across the three new sections (4 + 12 + 5)'
+  ) = 22,
+  'exactly 22 V2 items registered across the three new sections (5 + 12 + 5)'
 );
 
 -- ----------------------------------------------------------------------------
@@ -424,8 +424,8 @@ SELECT ok(
        AND s.scope_id IS NULL
        AND section->>'id' IN ('v2-home', 'v2-network-ops', 'v2-onboarding')
        AND length(COALESCE(item->>'icon', '')) > 0
-  ) = 21,
-  'every V2 item carries an icon name (no missing icons)'
+  ) = 22,
+  'all 22 V2 items carry an icon name (no missing icons)'
 );
 
 -- Spot-check icon values land on canonical names
@@ -548,8 +548,8 @@ SELECT ok(
        AND s.scope_type = 'global'
        AND s.scope_id IS NULL
        AND section->>'id' = 'v2-home'
-  ) = 4,
-  'v2-home contains exactly 4 items (tasks + 3 role homes)'
+  ) = 5,
+  'v2-home contains exactly 5 items (tasks + driver Today + 3 role homes)'
 );
 
 SELECT ok(
