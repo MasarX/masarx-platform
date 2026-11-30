@@ -47,6 +47,7 @@ Follows engineering standard v1.29.18.
 - Run merge-blocking journey workflows only through [`public-ci.yml`](.github/workflows/public-ci.yml) and `ci-gate`. A standalone path-filtered workflow never reports a check outside its paths, so requiring that check would leave unrelated pull requests waiting.
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
 - Root Markdown changes select Unit Jest, which runs the public-source boundary test.
+- Each Unit Jest shard lists per-file results and test counts in the run summary and in its `Report per-file Unit Jest results` step log.
 - Manual branch CI uses the merge base of the dispatched commit and the protected default branch for Lint. Pull requests and merge groups use the base supplied by their event.
 - Append-only migrations checks the PR opener on `pull_request`. On `merge_group` it follows the squash commits back to the event base, fetching missing commits by SHA, and checks each author and committer. Both steps use the [identity allowlist](config/ci/commit-identities.json). A commit rejection reports its short SHA. Guard errors give a fixed reason without identity values.
 - CI runs only on free GitHub-hosted runners. Get the owner's approval before spending money or using a paid service. Use at most 20 jobs per CI run. CI runs Landing E2E. Full Console, Portal and FieldOps journeys need separate qualification.

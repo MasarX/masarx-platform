@@ -449,6 +449,9 @@ jobs:
         env:
           JEST_ARTIFACT_URL: ${{ steps.jest_report.outputs.artifact-url }}
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"
+      - name: Report per-file Unit Jest results
+        if: always()
+        run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
     strategy:
       fail-fast: false
       matrix:
