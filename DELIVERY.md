@@ -2,26 +2,28 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard v1.29.10.
+Follows engineering standard v1.29.16.
 
 ## Branching and merging
 
 - The `main` queue permits four concurrent builds. Parallel builds let GitHub check later queue entries while earlier entries run. With `ALLGREEN` grouping, removing an earlier entry can change later combined trees and require fresh checks even after CI has passed. [#673](https://github.com/MasarX/masarx-platform/issues/673) records the observed build overlap and rebuild cost. Use the queue without admission caps, drains or bypasses. Keep one migration item and one non-migration item in progress at a time. Serializing migration items keeps timestamp assignment in landing order and reduces re-stamps as `main` advances.
 - The manual merge hold is retired. The DEV apply guard (G1–G3) protects DEV database applies.
-- The thread that made the change pushes its topic branch and opens its own PR ready under the project's agent identity. Each PR names its issue (`Closes #n` or `Refs #n`).
+- Open one issue per root cause before fixing a finding. The thread that made the change pushes its topic branch and opens its own PR ready under the project's agent identity. Each PR names its issue (`Closes #n` or `Refs #n`).
 - Bulk-close issues by their content, never by title prefix. Have an independent reviewer spot-check a sample.
 - Use the approved tree-publisher App helper for authenticated GitHub work. If the helper fails, stop and report it to Delivery. Keep installation tokens and signing material out of output and shared artifacts. The owner login is reserved for approved settings changes and release tags.
 - Never force-push, rewrite public history or push directly to `main`. Change repository or organization settings only through an approved packet naming the exact setting and target value. Record the before and after values.
 - For a non-critical change, the thread that made it enables auto-merge as soon as it opens the PR. Use `enablePullRequestAutoMerge` with `SQUASH` and set `expectedHeadOid` to the PR head. GitHub merges it on green required CI.
-- For a [critical change](AGENTS.md#critical-changes-the-only-changes-that-get-a-review), get one independent review of the full diff in parallel with CI. The deciding reviewer posts a PR comment with `VERDICT: GO <40-char sha>` or `VERDICT: NO_GO <40-char sha>` on line 1 and `Reviewer: <model>, effort <level>` on line 2, followed by a public-safe summary of findings.
+- For a [critical change](AGENTS.md#critical-changes-the-only-changes-that-get-a-review), get one independent review of the full diff in parallel with CI. Until the [reviewer App cutover](#checks), the deciding reviewer posts a PR comment with `VERDICT: GO <40-char sha>` or `VERDICT: NO_GO <40-char sha>` on line 1 and `Reviewer: <model>, effort <level>` on line 2, followed by a public-safe summary of findings.
 - Reassess the classification before each push. Disable auto-merge or remove the PR from the merge queue before pushing again. If a non-critical PR becomes critical, follow the critical-change process. For a PR that remains non-critical, re-enable auto-merge with the new `expectedHeadOid` after the push. A push after a GO that leaves every listed critical file as reviewed needs no new verdict, subject to the manual admission check below. A push that changes a listed critical file, and any fix after a NO_GO, gets a re-check of that push only by the same reviewer, ending in a new verdict.
 - The **Require the critical-change review verdict** step in `ci-gate` is the admission record on pull request and merge queue runs. The step uses the event base's helper and policy. It checks the newest verdict from a listed account and the reviewed contents of changed critical paths. After posting a verdict, the reviewer re-runs the failed `ci-gate` job so it reads the new comment.
-- Until the reviewer has an identity separate from the PR author, open critical PRs with auto-merge off. The merging thread checks for a GO naming the current head before enabling squash auto-merge with that `expectedHeadOid` or entering the merge queue. When a push leaves the reviewed critical files unchanged, the reviewer posts a GO naming the current head for manual admission without repeating the review. PRs that edit `.github/workflows/**` always require the manual check because GitHub runs the workflow from the PR.
-- Changes to `main` merge only through the merge queue, using `SQUASH`. A squash commit takes its title and message from the PR title and body, never from the branch's commit messages (repository settings `squash_merge_commit_title` `PR_TITLE` and `squash_merge_commit_message` `PR_BODY`), so only screened PR text reaches `main`. The required checks are `ci-gate` and CodeQL code scanning. CodeQL alerts of high severity or above block merging. The Delivery Lead owns the merge queue, merge gates, pipeline faults, CI health and speed, releases, deploys, rollback and alerts.
+- Until the [reviewer App cutover](#checks), open critical PRs with auto-merge off. The merging thread checks for a GO naming the current head before enabling squash auto-merge with that `expectedHeadOid` or entering the merge queue. When a push leaves the reviewed critical files unchanged, the reviewer posts a GO naming the current head for manual admission without repeating the review. This manual check also covers `.github/workflows/**` because GitHub runs the workflow from the PR.
+- Changes to `main` merge only through the merge queue, using `SQUASH`. A squash commit takes its title and message from the PR title and body, never from the branch's commit messages (repository settings `squash_merge_commit_title` `PR_TITLE` and `squash_merge_commit_message` `PR_BODY`), so only screened PR text reaches `main`. Require the [merge checks](#checks). The Delivery Lead owns the merge queue, merge gates, pipeline faults, CI health and speed, releases, deploys, rollback and alerts.
 - Before enabling auto-merge or entering the merge queue, read the PR's comments and those of each issue or PR it names for a hold on that PR, such as a lead's comment that it must not merge until a condition is met. A hold comment names the role that placed it and its lift condition. The role placing a hold on a PR that already has auto-merge on or is in the queue turns auto-merge off or removes it from the queue. A held PR stays out of the queue until that role records the lift on the same issue or PR, linking the hold comment. A verdict or green checks do not lift a hold.
 - At push time, assign a fresh migration timestamp block above the newest migration on `main` and keep its files in landing order. For a rename-only re-stamp, compare the pre-stamp and re-stamped commits. Verify every migration is `R100` in `git diff -M --name-status` and has zero content lines in `git diff -M --numstat`. The append-only and ordering gate is in [migrations.cjs](scripts/ci-hosted/migrations.cjs).
 
 ## Checks
+
+`main` requires `ci-gate` and the CodeQL code-scanning rule, which blocks high-severity or higher security alerts. At MasarX's reviewer cutover, require `review-verdict` in the ruleset and bind it to the shared portfolio reviewer App. The App posts the status on PR heads and merge groups, and `ci-gate` reads the trusted status. The [comment-based process](#branching-and-merging) remains in effect until then.
 
 | Workflow | Work |
 | --- | --- |
@@ -74,7 +76,7 @@ QA supplies `scripts/ci-hosted/console-v2-auth-qa-fixture.cjs` and `scripts/ci-h
 ## Test policy
 
 - MasarX QA owns tests, the pre-release sweep and nightly test triage.
-- Test each changed behavior with a regression that fails before the fix. Use unit tests for logic, integration tests for affected database, queue and API boundaries, and end-to-end tests for core user jobs. Freeze clocks and wait for observable state. Preserve product guards when fixing tests. Trunk test edits need a recorded Master exception. A replacement preserves the existing assertions or identifies the design decision that retired them. Removal also requires two weeks of evidence that the test only detects change. Keep authorization, privacy, migration and concurrency tests.
+- Add regression coverage for each changed behavior. Reproduce a bug before editing. Show the same reproduction failing before the fix and passing after it. Run it again on `main` after merge and link the three results on the issue. Use unit tests for logic, integration tests for affected database, queue and API boundaries, and end-to-end tests for core user jobs. Freeze clocks and wait for observable state. Preserve product guards when fixing tests. Trunk test edits need a recorded Master exception. A replacement preserves the existing assertions or identifies the design decision that retired them. Removal also requires two weeks of evidence that the test only detects change. Keep authorization, privacy, migration and concurrency tests.
 - Add property and edge-case tests for code that accepts untrusted or varied input. Exercise parsers, limits, boundaries, time zones and daylight saving transitions where they apply.
 - For every bug that reached `main`, add its failing case as a regression test or a row in the project's golden cases.
 - Fix failures at their source. New failures block landing. Never rerun an unchanged failure or use retries, skips or longer timeouts to turn a failing check green. The existing exceptions are listed under [Deviations](#deviations).
@@ -99,10 +101,10 @@ Servers delivers each run's private `result.json` and `nightly.log` under its UT
 
 - `ci` runs per change and creates an isolated database with generated fixtures when the database lane runs.
 - `dev` hosts the integration database and receives deployments on merges to `main`. Use generated fixtures for validation.
-- `stg` is the GitHub environment for production-like qualification with approved test data. The first deployment is pending the owner's go and the staging configuration checks below.
+- `stg` is the GitHub environment for production-like qualification with generated test data. The first deployment is pending the owner's go and the staging configuration checks below.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
 - DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
-- Follow the [environment data isolation rules](AGENTS.md#data-safety).
+- Follow the [environment data isolation rules](docs/guides/DATA_SAFETY.md#handling-and-test-data) and the [non-production deploy gate policy](#deploys).
 
 Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.
 
@@ -157,6 +159,10 @@ Configure the `play-internal` GitHub environment to allow deployments only from 
 | Variable | `FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY` | Browser-public DEV anon or publishable key. |
 
 ## Deploys
+
+The DEV and staging admission policy is limited to verifying build provenance and checking for destructive migrations among revisions newer than the target's applied revision. Backup verification belongs to production.
+
+The [current deploy workflow](.github/workflows/deploy.yml), also called by [staging](.github/workflows/deploy-stg.yml), has no backup step for either environment. It currently checks run identity, apply history and Edge bundles, with guarded egress required for staging. Attested build promotion and destructive-migration screening for pending revisions remain open gaps. See [Deviations](#deviations) for provenance tracking.
 
 Hosted Lint builds minified, frozen Edge bundles on affected PRs with the pinned Deno toolchain and root lock. It resolves the bundles offline and verifies their checksums. The shared builder logs the generated byte size and limit for each enabled function and writes the measurements as JSON in the job summary, including on size failures. It rejects any file over `use_api_bundle_limit_bytes`. The limit uses decimal bytes for the documented 5 MB limit for Supabase server-side bundling via `--use-api`. [Lint workflow](.github/workflows/public-ci.yml) · [Frozen bundle builder](scripts/edge/verify-frozen-lock.cjs) · [Function registry](config/edge/functions.json) · [Supabase Edge Function limits](https://supabase.com/docs/guides/functions/limits)
 

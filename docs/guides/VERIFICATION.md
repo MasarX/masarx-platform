@@ -1,0 +1,53 @@
+# Verify the running apps
+
+MasarX QA keeps this guide and the journey map current. A UI change is done when its effect has been observed in the running app. Choose a journey that exercises the affected role and behavior. Check the resulting state, such as a scoped shipment list or a scan that persists after reload, and link the tested commit and run evidence on the issue.
+
+## Run a journey
+
+Run these Bash commands from the repository root on an authorized Linux runner, with the locked workspace and Chromium installed as described in the [testing guide](TESTING_GUIDE.md#hosted-suite-coverage) and [browser job](../../.github/workflows/public-ci.yml). Keep JSON reports from signed-in runs with the restricted test evidence. `PLAYWRIGHT_JSON_OUTPUT_FILE` sets the destination for the [Playwright JSON reporter](https://playwright.dev/docs/test-reporters#json-reporter).
+
+### Console V2
+
+The [seed configuration](../../scripts/ci-hosted/playwright.console-seed.config.cjs) starts Vite and a loopback egress guard, runs the seed journeys, and writes a report. Use the [live readiness procedure](TESTING_GUIDE.md#console-v2-readiness) for changes that depend on the real backend.
+
+```bash
+PLAYWRIGHT_JSON_OUTPUT_FILE="$PWD/test-results/console-v2.json" \
+  npm run test:e2e -- --config scripts/ci-hosted/playwright.console-seed.config.cjs --reporter=json
+```
+
+### Console and Portal
+
+Run in the GitHub-hosted PR job, with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
+
+```bash
+SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
+  PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/console-portal.json" \
+  npm run test:e2e -- --config scripts/ci-hosted/preview-sweep.config.cjs --reporter=json
+```
+
+### FieldOps
+
+Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable backend, seed the generated driver accounts and export the web app. Run this in its journey step after that setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
+
+```bash
+FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \
+  npm run test:e2e:fieldops -- --reporter=json
+```
+
+Gap. The existing runners use separate configurations and fixtures. They produce per-run reports and currently have no single launcher or combined JSON report across all four apps.
+
+## Core journeys
+
+The [sweep roles](../../config/dev/sweep-roles.json) define the finance viewer, dispatcher and sender scopes used in the signed-in web checks.
+
+| App and role | Journey and coverage |
+| --- | --- |
+| Console V2 · operator | Open the KPI dashboard, assign a driver, and reschedule a shipment with seed data. The same spec covers shipment creation in its separate `@live-readiness` run. [Console V2 stories](../../apps/console-v2/tests/e2e/console.e2e.spec.ts) |
+| Console · finance viewer | Sign in and see the finance settlements module on the dashboard. [Signed-in dashboard](../../tests/e2e/console-signed-in-coverage.spec.ts) |
+| Console · dispatcher | Open dispatch and review pickup wave and request ledgers. [Dispatch and pickups](../../tests/e2e/console-pickup-batch2.spec.ts) |
+| Portal · sender | Sign in and see the assigned shipment or the empty state in the correct sender scope. [Signed-in shipments](../../tests/e2e/portal-signed-in-coverage.spec.ts) |
+| Portal · tenant reviewer | Inspect shipment-change diffs and resolve the request. This separate spec needs provisioned demo accounts and a synthetic backend. [Shipment change requests](../../tests/e2e/portal-customer-shipment-changes.spec.ts) |
+| FieldOps · driver | Sign in, see only the assigned stop, verify policy resolution, and scan a parcel with persistence after reload. [Driver journey](../../tests/fieldops-e2e/fieldops-driver-smoke.spec.ts) |
+| FieldOps · driver and warehouse roles | Exercise pre-shift and warehouse screens with gallery fixtures using the default FieldOps configuration. [Onboarding and role flows](../../tests/fieldops-e2e/mobile-v2-driver-onboarding-chain.spec.ts) |
+
+Gap. Console and Portal manual shipment creation and Portal tracking have [quarantined specs](../../config/ci/test-suite-quarantine.json) pending a provisioning adapter. The hosted FieldOps browser fixture runs with device attestation off. Use the [attestation fixture instructions](TESTING_GUIDE.md#disposable-backend-for-signed-in-journeys) for native verification.
