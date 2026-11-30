@@ -861,6 +861,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     },
     etaNow: "الآن",
     etaDuration: "{hours} س {minutes} د",
+    etaMinutes: "{minutes} د",
     etaLate: "متأخر {minutes} د",
     openTrip: "فتح الرحلة {id}",
     eta: "وقت الوصول",

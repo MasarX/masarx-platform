@@ -109,7 +109,7 @@ export function MobileV2TripNavScreen(
                   color: theme.onChrome,
                 }}
               >
-                {formatMobileV2Eta(trip.etaMin)}
+                {formatMobileV2Eta(trip.etaMin, props.locale)}
               </Text>
               <Text
                 style={{
