@@ -112,16 +112,32 @@ test.each([
     }
   });
 
-test('staging uses the renderer pre-apply before migration push', () => {
-  const preapply = [
-    'preapply_mode=executor',
-    'if [[ "$DEPLOY_ENV" == stg ]]; then',
+test.each([
+  ['staging', deploy.run, [
+    'elif [[ "$DEPLOY_ENV" == stg ]]; then',
     '  preapply_mode=renderer',
     'fi',
     'bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"',
-  ].join('\n');
-  expect(deploy.run).toContain(preapply);
-  expect(deploy.run.indexOf(preapply)).toBeLessThan(deploy.run.indexOf('"$cli" db push --linked'));
+  ].join('\n'), '"$cli" db push --linked --yes'],
+  ['production', readFileSync(resolve(root, 'docs/ops/production-release.md'), 'utf8'),
+    'DEPLOY_ENV=prod bash scripts/deploy/prepare-executor-plan.sh renderer', '"$SUPABASE_CLI" db push --linked --yes'],
+])('%s uses the renderer pre-apply before migration push', (_environment, run, preapply, push) => {
+  expect(run).toContain(preapply);
+  expect(run.indexOf(preapply)).toBeLessThan(run.indexOf(push));
+});
+
+test('dev screens pending migrations without running an executor or renderer pre-apply', () => {
+  const [dispatch] = deploy.run.match(/^preapply_mode=executor\n[\s\S]+?(?=^apply_status=1$)/m);
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-eu', '-c', `bash() { printf '%s\\n' "$*"; }\n${dispatch}`], {
+    env: { ...process.env, DEPLOY_ENV: 'dev' },
+    encoding: 'utf8',
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('scripts/deploy/prepare-executor-plan.sh screen\n');
+  const helper = readFileSync(resolve(root, 'scripts/deploy/prepare-executor-plan.sh'), 'utf8');
+  expect(helper).toContain('-v "screen_only=$([[ $mode == screen ]] && echo true || echo false)"');
+  expect(helper).toMatch(/\\if :screen_only\n\\echo screened\n\\elif :fresh/);
 });
 
 test.each(['console', 'portal'])('staging %s publishes its preview with stable alias assignment confined to DEV', surface => {
