@@ -80,9 +80,26 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
-          node -e 'require("./scripts/ops/mobile/run-fieldops-expo").prepareFieldopsMapWorker()'
-          npm exec --offline --yes=false --workspace @masarx/fieldops -- expo export --platform web \
-            --output-dir "$RUNNER_TEMP/disposable-backend/fieldops-web" --max-workers 1
+          node - <<'NODE'
+          const { spawnSync } = require('node:child_process');
+          const { readdirSync, readFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const { buildFieldopsExpoEnv, prepareFieldopsMapWorker } = require('./scripts/ops/mobile/run-fieldops-expo');
+          const output = join(process.env.RUNNER_TEMP, 'disposable-backend', 'fieldops-web');
+          const env = buildFieldopsExpoEnv();
+          prepareFieldopsMapWorker();
+          const exported = spawnSync('npm', ['exec', '--offline', '--yes=false', '--workspace', '@masarx/fieldops', '--',
+            'expo', 'export', '--platform', 'web', '--output-dir', output, '--max-workers', '1'], { env, stdio: 'inherit' });
+          if (exported.status !== 0) process.exit(exported.status || 1);
+          const web = join(output, '_expo', 'static', 'js', 'web');
+          const bundles = readdirSync(web).filter(name => name.endsWith('.js')).map(name => readFileSync(join(web, name)));
+          for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
+            if (!env[name] || !bundles.some(bundle => bundle.includes(env[name]))) {
+              throw new Error(`FieldOps export did not bind ${name}`);
+            }
+          }
+          console.log('FieldOps export bound the disposable public backend configuration');
+          NODE
       - name: Install lockfile-selected Chromium
         run: node scripts/ci-hosted/tasks.cjs browser-install
       - name: Run the FieldOps driver journey
@@ -92,7 +109,7 @@ jobs:
           FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
-            sed -u -nE 's/^.*(FIELDOPS_CASE (desktop|phone)-(light|dark) [a-z-]+ (PASS|FAIL))$/\1/p'
+            sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop

@@ -14,7 +14,8 @@ function hostedJourneyConfig() {
   const loopback = "127.0.0.1";
   const port = 8081;
   const baseURL = `http://${loopback}:${port}`;
-  const web = path.join(temp, "disposable-backend", "fieldops-web");
+  const backend = path.join(temp, "disposable-backend");
+  const web = path.join(backend, "fieldops-web");
   const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
   return defineConfig({
     testDir: "./tests/fieldops-e2e",
@@ -26,12 +27,13 @@ function hostedJourneyConfig() {
     expect: { timeout: 15_000 },
     reporter: "dot",
     outputDir: path.join(temp, "fieldops-journey-results"),
-    projects: Object.entries(viewports).flatMap(([size, viewport]) =>
+    projects: [{ name: "auth", grep: /@auth\b/ }, ...Object.entries(viewports).flatMap(([size, viewport]) =>
       (["light", "dark"] as const).map(colorScheme => ({
         name: `${size}-${colorScheme}`,
-        ...(size !== "desktop" || colorScheme !== "light" ? { grepInvert: /@(scan|today)\b/ } : {}),
-        use: { viewport, colorScheme, hasTouch: size === "phone" },
-      }))),
+        dependencies: ["auth"],
+        grepInvert: size === "desktop" && colorScheme === "light" ? /@auth\b/ : /@(auth|scan|today)\b/,
+        use: { viewport, colorScheme, hasTouch: size === "phone", storageState: path.join(backend, "driver-a.json") },
+      })))],
     use: { baseURL, browserName: "chromium", serviceWorkers: "block", trace: "off", video: "off", screenshot: "off" },
     webServer: {
       command: `node scripts/frontend/serve-landing.js --skip-build --out ${JSON.stringify(web)} --port ${port}`,

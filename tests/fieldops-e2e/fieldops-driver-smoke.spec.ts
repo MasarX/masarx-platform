@@ -15,6 +15,7 @@ type Driver = {
   parcels: { id: string; barcode: string }[];
 };
 type ParcelStatus = { code: string; status: string };
+type DriverTask = { task_id: string };
 
 const tasksTab = (page: Page) => page.getByRole('tab', { name: 'Tasks', exact: true });
 const routeTab = (page: Page) => page.getByRole('tab', { name: 'Route', exact: true });
@@ -22,43 +23,104 @@ const routeStop = (page: Page, driver: Driver) =>
   page.getByRole('button', { name: `Stop 1, ${driver.trackingNumber}`, exact: true });
 const scanSheet = (page: Page) => page.getByTestId('mobile-v2-stop-scan-done');
 const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evidence');
+const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
+const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): [Driver, Driver] {
   const { drivers } = JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
   return drivers;
 }
 
-function rpc(api: string, name: string) {
-  return (response: Response) => response.url() === `${api}/rest/v1/rpc/${name}`
+function rpc(name: string) {
+  const url = `${apiOrigin()}/rest/v1/rpc/${name}`;
+  return (response: Response) => response.url() === url
     && response.request().method() === 'POST';
 }
 
-async function signIn(page: Page, baseURL: string, driver: Driver) {
-  const { SUPABASE_URL: api } = connection();
+async function allowFixtureOrigins(page: Page, baseURL: string) {
+  const allowed = [new URL(baseURL).origin, apiOrigin()];
   await page.context().route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
-    if (origin === baseURL || origin === api) await route.continue();
+    if (allowed.includes(origin)) await route.continue();
     else await route.abort();
   });
-  await page.goto('/');
-  await page.getByTestId('mobile-signin-email').fill(driver.email);
-  await page.getByTestId('mobile-signin-password').fill(driver.password);
-  const [auth, tasks] = await Promise.all([
-    page.waitForResponse(response => response.url() === `${api}/auth/v1/token?grant_type=password`
-      && response.request().method() === 'POST'),
-    page.waitForResponse(rpc(api, 'resolve_fieldops_tasks_v1')),
-    page.getByTestId('mobile-signin-submit').click(),
+}
+
+async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 'b') {
+  await allowFixtureOrigins(page, baseURL);
+  const api = apiOrigin();
+  const endpoints = new Map([
+    ['/auth/v1/token', 'auth'], ['/rest/v1/rpc/ui_context_v1', 'context'],
+    ['/rest/v1/rpc/resolve_mobile_shell_policy', 'shellPolicy'],
+    ['/rest/v1/rpc/ui_navigation_v1', 'navigation'], ['/rest/v1/rpc/resolve_fieldops_tasks_v1', 'tasks'],
   ]);
-  expect(auth.ok(), 'password sign-in succeeded').toBe(true);
-  expect(tasks.ok(), 'authenticated tasks read succeeded').toBe(true);
-  await expect(tasksTab(page)).toBeVisible();
-  return tasks.json();
+  const statuses: Record<string, number | string> = {};
+  page.on('response', response => {
+    const url = new URL(response.url());
+    const endpoint = url.origin === api ? endpoints.get(url.pathname) : undefined;
+    if (endpoint && response.request().method() === 'POST') statuses[endpoint] = response.status();
+    if (!response.ok() && response.request().resourceType() === 'script') statuses.scriptFailure = response.status();
+  });
+  page.on('pageerror', error => {
+    statuses.pageError = /SharedArrayBuffer/.test(error.message) ? 'shared-array-buffer'
+      : /Minified React error #\d+/.exec(error.message)?.[0].match(/\d+$/)?.[0] ?? 'uncaught';
+  });
+  let stage = 'document';
+  try {
+    const document = await page.goto('/');
+    statuses.document = document?.status() ?? 'missing';
+    expect(document?.ok()).toBe(true);
+    stage = 'password-form';
+    const email = page.getByTestId('mobile-signin-email');
+    const password = page.getByTestId('mobile-signin-password');
+    await expect(email).toBeVisible();
+    await expect(password).toBeVisible();
+    await email.fill(driver.email);
+    await password.fill(driver.password);
+    const submit = page.getByTestId('mobile-signin-submit');
+    await expect(submit).toBeEnabled();
+    stage = 'password-response';
+    const [auth] = await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.origin === api && url.pathname === '/auth/v1/token'
+          && url.searchParams.get('grant_type') === 'password' && response.request().method() === 'POST';
+      }), submit.click(),
+    ]);
+    expect(auth.ok(), 'password sign-in succeeded').toBe(true);
+    stage = 'driver-shell';
+    await expect(tasksTab(page)).toBeVisible();
+    await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
+    expect(statuses.tasks, 'authenticated tasks read succeeded').toBe(200);
+    writeFileSync(sessionFile(label), JSON.stringify(await page.context().storageState()), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    const hints = [
+      ['Missing public configuration.', 'missing-public-configuration'],
+      ['Failed to load app context.', 'context-failed'],
+      ['FieldOps V2 is not enabled for this workspace.', 'shell-policy-disabled'],
+    ] as const;
+    const hint = (await Promise.all(hints.map(async ([text, hint]) =>
+      await page.getByText(text, { exact: true }).count().catch(() => 0) ? hint : null))).find(Boolean) ?? null;
+    mkdirSync(artifactDir(), { recursive: true });
+    writeFileSync(join(artifactDir(), `auth-driver-${label}.json`),
+      JSON.stringify({ stage, statuses, hint }) + '\n');
+    throw error;
+  }
+}
+
+async function readTasks(page: Page): Promise<DriverTask[]> {
+  const [response] = await Promise.all([
+    page.waitForResponse(rpc('resolve_fieldops_tasks_v1')),
+    page.goto('/').then(async () => expect(tasksTab(page)).toBeVisible()),
+  ]);
+  expect(response.ok(), 'authenticated tasks read succeeded').toBe(true);
+  return response.json();
 }
 
 async function openStop(page: Page, driver: Driver, open: () => Promise<void>): Promise<ParcelStatus[]> {
-  const { SUPABASE_URL: api } = connection();
+  const stopDetail = rpc('resolve_fieldops_stop_detail_v1');
   const [response] = await Promise.all([
-    page.waitForResponse(result => rpc(api, 'resolve_fieldops_stop_detail_v1')(result)
+    page.waitForResponse(result => stopDetail(result)
       && result.request().postDataJSON().p_stop_id === driver.routeStopId),
     open(),
   ]);
@@ -77,21 +139,54 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
   }
 }
 
-async function phase(info: TestInfo, name: string, action: () => Promise<void>) {
-  try {
-    await test.step(name, action);
-  } catch (error) {
-    console.error(`FIELDOPS_CASE ${info.project.name} ${name} FAIL`);
-    throw error;
-  }
+function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string) {
   mkdirSync(artifactDir(), { recursive: true });
   const commit = process.env.GITHUB_SHA || '';
   const prHead = process.env.FIELDOPS_PR_HEAD || commit;
   expect(commit).toMatch(/^[a-f0-9]{40}$/);
   expect(prHead).toMatch(/^[a-f0-9]{40}$/);
-  writeFileSync(join(artifactDir(), `${info.project.name}-${name}.json`),
-    JSON.stringify({ commit, prHead, project: info.project.name, role: 'driver', case: name, result: 'PASS' }) + '\n');
-  console.log(`FIELDOPS_CASE ${info.project.name} ${name} PASS`);
+  writeFileSync(join(artifactDir(), `${project}-${name}.json`),
+    JSON.stringify({ commit, prHead, project, role: 'driver', case: name, result, blockedBy }) + '\n');
+  console.log(`FIELDOPS_CASE ${project} ${name} ${result}`);
+}
+
+async function phase(info: TestInfo, name: string, action: () => Promise<void>) {
+  try {
+    await test.step(name, action);
+  } catch (error) {
+    recordCase(info.project.name, name, 'FAIL');
+    throw error;
+  }
+  recordCase(info.project.name, name, 'PASS');
+}
+
+test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
+  const [driver, other] = fixture();
+  try {
+    await phase(info, 'sign-in', async () => {
+      await signIn(page, baseURL!, driver, 'a');
+      const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+      try {
+        await signIn(await context.newPage(), baseURL!, other, 'b');
+      } finally {
+        await context.close();
+      }
+    });
+  } catch (error) {
+    for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
+      const cases = ['route-isolation', 'stop-readback', 'design-capture'];
+      if (project.name === 'desktop-light') {
+        cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan');
+      }
+      for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
+    }
+    throw error;
+  }
+});
+
+test.beforeEach(async ({ page, baseURL }, info) => {
+  if (info.project.name !== 'auth') await allowFixtureOrigins(page, baseURL!);
+});
 }
 
 async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { task_id: string }[]) {
@@ -103,20 +198,18 @@ async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { t
   await expect(routeStop(page, other)).toHaveCount(0);
 }
 
-test('password sign-in shows each driver only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
+test('each signed-in driver sees only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
   const [driver, other] = fixture();
-  let tasks: { task_id: string }[] = [];
-  await phase(info, 'sign-in', async () => {
-    tasks = await signIn(page, baseURL!, driver);
-  });
   await phase(info, 'route-isolation', async () => {
-    await assertRoute(page, driver, other, tasks);
+    await assertRoute(page, driver, other, await readTasks(page));
     const { viewport, hasTouch, colorScheme } = info.project.use;
-    const otherContext = await browser.newContext({ baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block' });
+    const otherContext = await browser.newContext({
+      baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: sessionFile('b'),
+    });
     try {
       const otherPage = await otherContext.newPage();
-      const otherTasks = await signIn(otherPage, baseURL!, other);
-      await assertRoute(otherPage, other, driver, otherTasks);
+      await allowFixtureOrigins(otherPage, baseURL!);
+      await assertRoute(otherPage, other, driver, await readTasks(otherPage));
     } finally {
       await otherContext.close();
     }
@@ -127,13 +220,20 @@ test('password sign-in shows each driver only their assigned stop', { tag: hoste
   });
 });
 
-test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page, baseURL }, info) => {
+test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page }, info) => {
   const [driver, other] = fixture();
-  await signIn(page, baseURL!, driver);
-  await phase(info, 'today-navigation', async () => {
-    await page.getByRole('button', { name: 'Open menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
-  });
+  try {
+    await phase(info, 'today-navigation', async () => {
+      await readTasks(page);
+      await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+      const today = page.getByRole('button', { name: 'Today', exact: true });
+      await expect(today).toBeVisible();
+      await today.click();
+    });
+  } catch (error) {
+    recordCase(info.project.name, 'today-isolation', 'BLOCKED', 'today-navigation');
+    throw error;
+  }
   await phase(info, 'today-isolation', async () => {
     const card = page.getByRole('button', { name: 'Continue to stop 1' });
     await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
@@ -141,10 +241,10 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
   });
 });
 
-test('capture the signed-in driver shell', { tag: hosted }, async ({ page, baseURL }, info) => {
+test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
   const [driver] = fixture();
   await phase(info, 'design-capture', async () => {
-    await signIn(page, baseURL!, driver);
+    await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
     await page.getByRole('tab', { name: 'More', exact: true }).click();
     await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
@@ -177,7 +277,6 @@ async function ledger(driver: Driver, other: Driver) {
 }
 
 async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual_entry') {
-  const { SUPABASE_URL: api } = connection();
   await page.getByText('Parcels', { exact: true }).locator('..').getByRole('button').click();
   await expect(scanSheet(page)).toBeVisible();
   if (mode === 'manual_entry') {
@@ -186,7 +285,7 @@ async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual
     await page.getByTestId(`mobile-v2-stop-scan-reason-${reason}`).click();
   }
   const [response] = await Promise.all([
-    page.waitForResponse(rpc(api, 'record_scan_event_v1')),
+    page.waitForResponse(rpc('record_scan_event_v1')),
     mode === 'manual_entry' ? page.getByTestId('mobile-v2-stop-scan-manual-submit').click()
       : page.getByTestId('mobile-v2-stop-scan-scanner-input').fill(barcode)
         .then(() => page.getByTestId('mobile-v2-stop-scan-scanner-input').press('Enter')),
@@ -209,11 +308,11 @@ for (const [name, mode, index] of [
   ['manual-scan', 'manual_entry', 0],
   ['handheld-scan', 'scanner', 1],
 ] as const) {
-  test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page, baseURL }, info) => {
+  test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page }, info) => {
     const [driver, other] = fixture();
     const barcode = driver.parcels[index].barcode;
     await phase(info, name, async () => {
-      await signIn(page, baseURL!, driver);
+      await readTasks(page);
       await routeTab(page).click();
       const before = await openStop(page, driver, () => routeStop(page, driver).click());
       expect(before).toContainEqual({ code: barcode, status: 'pending' });
@@ -233,10 +332,10 @@ for (const [name, mode, index] of [
   });
 }
 
-test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page, baseURL }, info) => {
+test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
   const [driver, other] = fixture();
   await phase(info, 'denied-scan', async () => {
-    await signIn(page, baseURL!, driver);
+    await readTasks(page);
     await routeTab(page).click();
     const before = await openStop(page, driver, () => routeStop(page, driver).click());
     const priorLedger = await ledger(driver, other);
