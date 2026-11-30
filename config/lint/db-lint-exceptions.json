@@ -1,5 +1,96 @@
 [
   {
+    "extension": "pgtap",
+    "function": "extensions._currtest",
+    "sqlState": "42P01",
+    "message": "relation \"__tresults___numb_seq\" does not exist",
+    "reason": "pgTAP plan creates the temporary result sequence for the test session."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions._def_is",
+    "sqlState": "42883",
+    "message": "function is(text, integer, text) does not exist",
+    "reason": "Static analysis instantiates the polymorphic expected value as integer."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions._prokind",
+    "sqlState": "42703",
+    "message": "column \"proisagg\" does not exist",
+    "reason": "The removed catalog column appears only in the pre-PostgreSQL 11 branch."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions.add_result",
+    "sqlState": "42P01",
+    "message": "relation \"__tresults___numb_seq\" does not exist",
+    "reason": "pgTAP plan creates the temporary result sequence for the test session."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions.check_test",
+    "sqlState": "42P01",
+    "message": "relation \"__tresults___numb_seq\" does not exist",
+    "reason": "pgTAP plan creates the temporary result sequence for the test session."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions.has_tablespace",
+    "sqlState": "42703",
+    "message": "column \"spclocation\" does not exist",
+    "reason": "The removed catalog column appears only in the pre-PostgreSQL 9.2 branch."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions.plan",
+    "sqlState": "42P01",
+    "message": "relation \"__tcache__\" does not exist",
+    "reason": "The function creates its temporary cache table with dynamic SQL."
+  },
+  {
+    "extension": "pgtap",
+    "function": "extensions.row_eq",
+    "sqlState": "42883",
+    "message": "operator does not exist: record = integer",
+    "reason": "Static analysis instantiates the polymorphic expected row as integer."
+  },
+  {
+    "extension": "postgis",
+    "function": "public.addauth",
+    "sqlState": "42P01",
+    "message": "relation \"temp_lock_have_table\" does not exist",
+    "reason": "The function creates the temporary lock table in the session before use."
+  },
+  {
+    "extension": "postgis",
+    "function": "public.lockrow",
+    "sqlState": "42P01",
+    "message": "relation \"authorization_table\" does not exist",
+    "reason": "The authorization table is created when PostGIS long transactions are enabled."
+  },
+  {
+    "extension": "postgis",
+    "function": "public.populate_geometry_columns",
+    "sqlState": "55000",
+    "message": "record \"gc\" is not assigned yet",
+    "reason": "The record is assigned by a dynamic SQL loop before use."
+  },
+  {
+    "extension": "postgis",
+    "function": "public.postgis_full_version",
+    "sqlState": "42883",
+    "message": "function public.postgis_gdal_version() does not exist",
+    "reason": "The function probes optional raster support and catches undefined_function."
+  },
+  {
+    "extension": "postgis",
+    "function": "public.st_findextent",
+    "sqlState": "55000",
+    "message": "record \"myrec\" is not assigned yet",
+    "reason": "Both overloads assign the record in a dynamic SQL loop before use."
+  },
+  {
     "migration_duplicate_timestamp": "202604280010",
     "migration_duplicate_files": [
       "supabase/migrations/202604280010_assign_driver_to_vehicle_v1.sql",
