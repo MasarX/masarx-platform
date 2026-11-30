@@ -1316,24 +1316,24 @@ jobs:
           retention-days: 1
 
   landing:
-    needs: [database, ingress]
+    needs: database
     if: >-
-      ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
-      (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') &&
-      (inputs.environment != 'stg' || (needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != '')) }}
+      ${{ !cancelled() && inputs.environment != 'stg' &&
+      needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
+      (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.environment == 'stg' && 20 || 2 }}
+    timeout-minutes: 2
     environment: ${{ inputs.environment || 'dev' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
-    concurrency:
+    concurrency: &landing-concurrency
       group: deploy-${{ inputs.environment || 'dev' }}-landing
       cancel-in-progress: false
-    outputs:
+    outputs: &landing-outputs
       url: ${{ steps.deploy.outputs.url }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
-    steps:
+    steps: &landing-steps
       - name: Guard configuration
         id: guard
         env:
@@ -1359,12 +1359,12 @@ jobs:
         env:
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_CONTACT_ENDPOINT }}
-          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(needs.ingress.outputs.landing_endpoints || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
+          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_CONTACT_ENDPOINT }}
+          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
         run: |
           LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
@@ -1400,6 +1400,23 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'url={urls[0]}\n')
           PY
+
+  landing-stg:
+    needs: [database, ingress]
+    if: >-
+      ${{ !cancelled() && inputs.environment == 'stg' &&
+      needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
+      (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') &&
+      needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      DEPLOY_TARGET_ENV: *deploy-target-env
+      LANDING_ENDPOINTS: ${{ needs.ingress.outputs.landing_endpoints }}
+    concurrency: *landing-concurrency
+    outputs: *landing-outputs
+    steps: *landing-steps
 
   ingress:
     needs: database
@@ -1545,7 +1562,7 @@ jobs:
         run: node scripts/deploy/dev-health.cjs check
 
   summary:
-    needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
+    needs: [database, label-render-probe, console, console-v2, portal, landing, landing-stg, ingress]
     if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}

@@ -175,10 +175,10 @@ test.each([undefined, ''])('a tag dispatch with expected_sha=%j refuses before r
 });
 
 test('staging ingress shares DEV protected routes and binds Landing to the published workers.dev target', () => {
-  const { ingress, landing } = workflow.jobs;
+  const { ingress, landing, 'landing-stg': stagingLanding } = workflow.jobs;
   const prepare = ingress.steps.find(step => step.id === 'prepare');
   const publish = ingress.steps.find(step => step.id === 'deploy');
-  const build = landing.steps.find(step => step.name === 'Build landing and install locked CLIs');
+  const build = stagingLanding.steps.find(step => step.name === 'Build landing and install locked CLIs');
   const directory = mkdtempSync(join(tmpdir(), 'stg-ingress-'));
   try {
     const worker = 'tooling/apps/api-ingress-worker';
@@ -260,10 +260,19 @@ test('staging ingress shares DEV protected routes and binds Landing to the publi
     expect(JSON.parse(endpointLine.slice('landing_endpoints='.length))).toEqual(
       Object.fromEntries(Object.entries(endpoints).map(([key, path]) => [key, origin + path])),
     );
-    expect(landing.needs).toContain('ingress');
-    expect(landing.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != ''");
+    expect(landing.needs).toBe('database');
+    expect(landing.if).toContain("inputs.environment != 'stg'");
+    expect(stagingLanding.needs).toEqual(['database', 'ingress']);
+    expect(stagingLanding.if).toContain("inputs.environment == 'stg'");
+    expect(stagingLanding.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != ''");
+    expect(stagingLanding.env.LANDING_ENDPOINTS).toBe('${{ needs.ingress.outputs.landing_endpoints }}');
+    expect(stagingLanding.env.DEPLOY_TARGET_ENV).toBe(landing.env.DEPLOY_TARGET_ENV);
+    expect(stagingLanding.environment).toBe(landing.environment);
+    expect(stagingLanding.concurrency).toEqual(landing.concurrency);
+    expect(stagingLanding.steps).toEqual(landing.steps);
+    expect(summary.needs).toContain('landing-stg');
     for (const key of Object.keys(endpoints)) {
-      expect(build.env[key]).toContain(`fromJSON(needs.ingress.outputs.landing_endpoints || '{}').${key}`);
+      expect(build.env[key]).toContain(`fromJSON(env.LANDING_ENDPOINTS || '{}').${key}`);
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
