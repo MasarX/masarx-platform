@@ -49,7 +49,13 @@ test('reports only failed, timed-out or cancelled scheduled runs from the same r
     ref: '${{ github.sha }}', 'persist-credentials': false,
     'sparse-checkout': 'scripts/ci-hosted/report-workflow-bug.sh', 'sparse-checkout-cone-mode': false,
   });
-  expect(reporter.jobs.report.steps.at(-1).run).toBe('bash scripts/ci-hosted/report-workflow-bug.sh nightly');
+});
+
+test('uses the same Bug writer for nightly and dev deployment reports', () => {
+  const devReporter = workflow('dev-deploy-bug.yml');
+  const writer = 'bash scripts/ci-hosted/report-workflow-bug.sh';
+  expect(reporter.jobs.report.steps.at(-1).run).toBe(writer + ' nightly');
+  expect(devReporter.jobs.report.steps.at(-1).run).toBe(writer + ' dev-deploy');
 });
 
 test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a bounded nightly Bug (existing: %s)', (exists, endpoint) => {

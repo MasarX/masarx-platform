@@ -27,15 +27,17 @@ jobs:
       queue: max
     permissions:
       actions: read
-      contents: read
       issues: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: scripts/ci-hosted/report-workflow-bug.sh
-          sparse-checkout-cone-mode: false
+      - name: Load the shared writer from the workflow commit
+        shell: bash
+        run: |
+          # The public contents endpoint keeps this job's token scoped to Actions and Issues.
+          writer=scripts/ci-hosted/report-workflow-bug.sh
+          mkdir -p "$(dirname "$writer")"
+          curl --fail --silent --show-error --max-time 30 \
+            --header 'Accept: application/vnd.github.raw+json' --output "$writer" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/${writer}?ref=${GITHUB_SHA}"
       - name: File or update the dev deployment Bug
         shell: bash
         env:
