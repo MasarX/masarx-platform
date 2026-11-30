@@ -48,12 +48,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/fixture-geocoding-canonical-upsert.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/geocoding.webhook-intake.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
