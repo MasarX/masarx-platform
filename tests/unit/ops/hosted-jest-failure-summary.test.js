@@ -8,9 +8,24 @@ const yaml = require('yaml');
 const root = path.resolve(__dirname, '../../..');
 const scripts = path.join(root, 'scripts/ci-hosted');
 const { identity } = require(path.join(scripts, 'jest.cjs'));
+const { perFileResults } = require(path.join(scripts, 'jest-failure-summary.cjs'));
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+
+test('Unit Jest lists file outcomes and counts with literal paths', () => {
+  expect(perFileResults([
+    { file: 'tests/unit/example.test.js', status: 'passed', tests: [{ status: 'passed' }] },
+    { file: 'tests/unit/[a]_`b`&<c>.test.js', status: 'failed', failureMessage: 'fixture body',
+      tests: [{ status: 'failed' }, { status: 'pending' }] },
+    { file: 'tests/unit/load-error.test.js', status: 'failed', tests: [] },
+  ])).toEqual([
+    'PASS tests/unit/example.test.js (1 passed, 0 failed, 0 not run)',
+    'FAIL tests/unit/&#91;a]_`b`&amp;&lt;c&gt;.test.js (0 passed, 1 failed, 1 not run)',
+    'FAIL tests/unit/load-error.test.js (0 passed, 0 failed, 0 not run)',
+  ]);
+  expect(perFileResults([])).toEqual([]);
+});
 
 test('the unit and UI jobs bind the reporter to the uploaded Jest result', () => {
-  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
   for (const lane of ['unit', 'ui']) {
     const job = workflow.jobs[lane];
     const upload = job.steps.findIndex(step => step.id === 'jest_report');
@@ -22,6 +37,16 @@ test('the unit and UI jobs bind the reporter to the uploaded Jest result', () =>
     expect(report.env.JEST_ARTIFACT_URL).toBe('${{ steps.jest_report.outputs.artifact-url }}');
     expect(report.run).toBe('node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"');
   }
+});
+
+test('the unit job reports per-file results after Jest even on failure', () => {
+  const unit = workflow.jobs.unit.steps;
+  const report = unit.find(step => step.name === 'Report per-file Unit Jest results');
+  expect(unit.indexOf(report)).toBeGreaterThan(unit.findIndex(step => step.name === 'Run subject'));
+  expect(report).toMatchObject({
+    if: 'always()',
+    run: 'node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file',
+  });
 });
 
 test('a controlled Jest failure retains its verdict and complete artifact while the summary is bounded', () => {
@@ -128,6 +153,13 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     for (const value of [secret, temp, 'end of long title', 'already expected', 'passed assertion', 'assertion fixture message']) {
       expect(summary).not.toContain(value);
     }
+    const perFile = spawnSync(process.execPath, [path.join(scripts, 'jest-failure-summary.cjs'), 'unit', '--per-file'], options);
+    expect(perFile.error).toBeUndefined();
+    expect(perFile.status).toBe(0);
+    const row = 'FAIL ' + file + ' (1 passed, 13 failed, 0 not run)';
+    expect(perFile.stdout.trim()).toBe(row);
+    expect(fs.readFileSync(options.env.GITHUB_STEP_SUMMARY, 'utf8').slice(summary.length))
+      .toBe('### Unit Jest per-file results\n\n<pre>\n' + row + '\n</pre>\n');
     expect(fs.readFileSync(result, 'utf8')).toBe(artifact);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
