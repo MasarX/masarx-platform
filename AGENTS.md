@@ -1,12 +1,12 @@
 # MasarX: rules for agents
 
-When this file disagrees with the code or configuration, the code or configuration wins. Fix this file in the same PR.
+Where this file and the code or configuration disagree, the code wins; fix this file in the same PR.
 
 ## Project facts
 
 - Repository: https://github.com/MasarX/masarx-platform · main branch: main
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Project brief: the board README
-- Environments: `ci` and `dev` are active. See [delivery environments](DELIVERY.md#environments) for `stg`, `prod` and the deploy target.
+- Environments: `ci` and `dev` are active; `stg`, `prod` and the deploy target: [DELIVERY.md](DELIVERY.md#environments).
 - Release plan: [repository milestones](https://github.com/MasarX/masarx-platform/milestones).
 - Leads (thread titles): "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - UI project: yes
@@ -15,7 +15,7 @@ When this file disagrees with the code or configuration, the code or configurati
 
 ## Product, vision and current goal
 
-MasarX is a last-mile delivery platform. Delivery operators, third-party logistics providers and last-mile platforms connect their client systems to it, then run shipments, warehouse activity, field execution and customer communication in one place. Operators and integration staff work in the console, drivers and field teams in the FieldOps app, tenant users in the portal, and recipients use public tracking.
+MasarX is a last-mile delivery platform. Delivery operators, third-party logistics providers and last-mile platforms connect their client systems to it, then run shipments, warehouse activity, field execution and customer communication in one place.
 
 **Vision (one to three years).** Any last-mile delivery business runs its whole operation on MasarX. Each [milestone](https://github.com/MasarX/masarx-platform/milestones) names the step it advances:
 
@@ -45,22 +45,21 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 
 ## Commands
 
-On the shared workstation, use hosted CI for tests, lint, typecheck and builds.
+On the shared workstation, push and let hosted CI run tests, lint, typecheck and builds.
 
-- [Setup and local app commands](docs/guides/LOCAL_SETUP.md)
-- [Lint, format, typecheck and build commands](docs/guides/LOCAL_SETUP.md#command-reference)
-- [Affected and full verification commands](docs/guides/TESTING_GUIDE.md#hosted-suite-coverage) and [pgTAP requirements](docs/guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification)
-- [Single-file Jest and Playwright commands](docs/guides/TESTING_GUIDE.md#run-one-test-file) and [running-app verification](docs/guides/VERIFICATION.md)
+- Set up: `npm ci --ignore-scripts` with the Node version in `.nvmrc`; lint, format, typecheck, build and run: [LOCAL_SETUP.md](docs/guides/LOCAL_SETUP.md#command-reference).
+- One test file: `npm run test:unit -- --runTestsByPath <file>` or `npm run test:e2e -- --project=<app> <spec>` ([details](docs/guides/TESTING_GUIDE.md#run-one-test-file)).
+- Affected and full suites: `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`; [pgTAP](docs/guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification); running app: [VERIFICATION.md](docs/guides/VERIFICATION.md).
 
 ## Must-follow coding rules
 
-1. Never copy one environment's data into another, so real customer and staff records stay where they are protected. Use an isolated test database and generated synthetic data instead. No automated check covers this yet; the critical-change review checks it under database-target selection.
+1. Never copy one environment's data into another, so real records stay protected. Use an isolated test database and generated data. No automated check yet: the critical-change review checks database-target selection.
 2. Check access on the server to protect each tenant's records; the client is never the boundary. Deny by default and test each role. `Database pgTAP` checks database grants and row access.
-3. Keep each release's schema usable by the previous release's code, so a rollback never breaks. Add schema first and ship drops, renames and narrowing only after an earlier release stops using the old shape. `Database pgTAP` checks replayed contracts. Details: [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules).
+3. Keep each release's schema usable by the previous release's code, so rollback works. Add schema first; ship drops, renames and narrowing only after an earlier release stops using the old shape. `Database pgTAP` checks replayed contracts; see the [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules).
 4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) to catch risks to data and release controls. `ci-gate` checks the verdict. Use the standard queue checks for other changes.
 5. Keep credentials and private information in approved storage to prevent exposure. Use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
 
-Search the repo, accessible portfolio sources and the board before adding anything. Prefer removal, existing code, built-ins and installed tools. Add an extension point only when it has a second real consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite current primary documentation for additions, without exposing private sources.
+Before adding anything, search the repo, accessible portfolio sources and the board; prefer removal, existing code, built-ins and installed tools. Add an extension point only when it has a second real consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite current primary documentation for additions, without exposing private sources.
 
 Read affected code and callers first. Give each PR one purpose and update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for temporary workarounds. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks).
 
@@ -83,8 +82,6 @@ The owner's approval is required only for production deploys, spending money or 
 Documentation changes that alter a manual or automated merge or deploy gate, or who must review or approve a change, are critical.
 
 **Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests that preserve existing checks. Spending money still requires the owner's approval.
-
-Follow the [review and merge process](DELIVERY.md#branching-and-merging).
 
 ## Data safety
 
