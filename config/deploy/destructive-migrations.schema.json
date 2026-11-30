@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["file", "sha256", "issue", "actor", "approvedAt", "reason"],
+    "properties": {
+      "file": { "type": "string", "pattern": "^(\\d{10,14})_[a-zA-Z0-9_.-]+\\.[sS][qQ][lL]$" },
+      "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+      "issue": { "type": "integer", "minimum": 1 },
+      "actor": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]*(?:\\[bot\\])?$" },
+      "approvedAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+      "reason": { "type": "string", "pattern": "\\S" }
+    }
+  }
+}

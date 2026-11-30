@@ -18,6 +18,12 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each(['console', 'portal'])('sets the %s dev job limit from its timed deploy sample', (name) => {
+  const { deploy: { web_deploy_sample: sample } } = require('../../../.github/ci-timings.json');
+  const minutes = Math.ceil(sample.jobs[name].p95_minutes * 1.25);
+  expect(deploy.jobs[name]['timeout-minutes']).toContain(` || ${minutes} }}`);
+});
+
 test('checks only dev deployments from main, after every deploy job and the renderer check', () => {
   const job = deploy.jobs['dev-health'];
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
@@ -73,7 +79,7 @@ test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
       '  esac',
       '}',
     ].join('\n');
-    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\n${reporter.jobs.report.steps[0].run}`], {
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
       encoding: 'utf8',
       env: {
         ...process.env,
@@ -105,16 +111,32 @@ test('accepts a main page after a same-origin redirect and an API health respons
   expect(request.mock.calls[2][1]).toMatchObject({ redirect: 'manual', signal: expect.any(AbortSignal) });
 });
 
+test('requests the web root as a document so the Console V2 SPA fallback can serve it', async () => {
+  const request = jest.fn(async (_url, { headers }) =>
+    new Response(null, { status: headers?.Accept === 'text/html' ? 200 : 404 }));
+  await expect(checkHealth({ origin }, request, jest.fn())).resolves.toBeUndefined();
+  expect(request.mock.calls.map(([url]) => url.pathname)).toEqual(['/']);
+});
+
 test('backs off and stops after three failures without exposing the address or following an external redirect', async () => {
   const request = jest.fn()
     .mockRejectedValueOnce(new Error(`Could not reach ${origin}`))
     .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: `${origin.replace('console', 'other')}/` } }));
   const wait = jest.fn();
-  await expect(checkHealth({ origin }, request, wait)).rejects.toThrow(/^Unexpected health redirect$/);
+  await expect(checkHealth({ origin }, request, wait)).rejects.toThrow(/^cross-origin-redirect$/);
   expect(wait.mock.calls).toEqual([[5000], [15000]]);
   expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls.every(([url]) => url.origin === origin)).toBe(true);
+});
+
+test.each([
+  ['invalid-redirect', 'https://['],
+  ['credentialed-redirect', origin.replace('://', '://fixture-user@')],
+  ['redirect-limit', '/sign-in'],
+])('reports %s for a rejected redirect', async (reason, location) => {
+  const request = jest.fn(async () => new Response(null, { status: 302, headers: { location } }));
+  await expect(checkHealth({ origin }, request, jest.fn())).rejects.toHaveProperty('message', reason);
 });
 
 function publicationFixture(surface, publication, key = 'fixture-key') {
@@ -146,17 +168,26 @@ test('logs only surface outcomes and skips publication receipts from other attem
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-test('a failed status fails health and records the rollback gap without printing an address', async () => {
+const responseBody = 'private response body';
+test.each([
+  ['http-503', () => new Response(responseBody, { status: 503 })],
+  ['timeout', () => { throw new DOMException(origin, 'TimeoutError'); }],
+  ['request-failed', () => { throw new Error(`Could not reach ${origin}`); }],
+  ['cross-origin-redirect', () => new Response(null, {
+    status: 302, headers: { location: `${origin.replace('console', 'other')}/` },
+  })],
+])('logs a failed probe as %s and records the rollback gap without printing request data', async (reason, respond) => {
   jest.useFakeTimers();
   const key = 'fixture-key';
   const { env, receipt } = publicationFixture('landing', { origin }, key);
-  const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error(`Could not reach ${origin}`));
+  const request = jest.spyOn(global, 'fetch').mockImplementation(async () => respond());
   const log = { log: jest.fn(), error: jest.fn() };
   const outcome = runHealth({ ...env, LANDING_PUBLICATION: receipt, CLOUDFLARE_API_TOKEN: key }, log);
   await jest.advanceTimersByTimeAsync(20_000);
   await expect(outcome).resolves.toBe(false);
   expect(request).toHaveBeenCalledTimes(3);
-  expect(log.error.mock.calls).toEqual([['landing health=failed']]);
+  expect(log.error.mock.calls).toEqual([[`landing health=failed reason=${reason}`]]);
+  expect(log.error.mock.calls.flat().some(line => line.includes(responseBody) || line.includes('://'))).toBe(false);
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 

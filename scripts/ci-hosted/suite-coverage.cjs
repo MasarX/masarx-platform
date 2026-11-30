@@ -187,6 +187,19 @@ function ciCoverage(files) {
   for (const shard of shards) addFiles(covered, shardFiles(fs.readdirSync(tapDir), shard + '/' + shards.length).map(file => path.join(tapDir, file)));
   addScripts('package.json', ['test:pgtap', 'test:pgtap:local']);
 
+  const detox = 'tests/e2e/fieldops-e2e-detox';
+  const detoxWorkflow = workflow('fieldops-android-detox');
+  const detoxJest = `${detox}/jest.detox.config.js`;
+  const { rootDir, testMatch } = require(path.resolve(detoxJest));
+  for (const [job, mode] of [['detox', 'smoke'], ['fixture-detox', 'fixture']]) {
+    ciStep(detoxWorkflow, job, `bash ${detox}/run-hosted-detox.sh ${mode}`);
+    addFiles(covered, listJson(process.execPath, [require.resolve('jest/bin/jest'),
+      '--config', JSON.stringify({ rootDir, testMatch }), '--listTests', '--json', '--runInBand',
+      '--runTestsByPath', `${detox}/${mode}.e2e.js`]));
+  }
+  covered.add(detoxJest);
+  covered.add(`${detox}/.detoxrc.js`);
+
   for (const { run } of ci.jobs['append-only'].steps) {
     for (const line of (run || '').split('\n')) {
       const match = line.trim().match(/^(?:node --test |bash )(.+)$/);

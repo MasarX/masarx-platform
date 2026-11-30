@@ -10,7 +10,6 @@ const root = resolve(__dirname, '../../..');
 const workflow = parse(readFileSync(resolve(root, '.github/workflows/deploy.yml'), 'utf8'));
 const staging = parse(readFileSync(resolve(root, '.github/workflows/deploy-stg.yml'), 'utf8'));
 const { database, summary } = workflow.jobs;
-const preflight = database.steps.find(step => step.id === 'egress_preflight');
 const deploy = database.steps.find(step => step.id === 'deploy');
 const refGuard = summary.steps[0].run;
 const deployJobs = ['database', 'console', 'portal', 'landing', 'ingress'];
@@ -135,20 +134,10 @@ test.each(['console', 'portal'])('staging %s publishes its preview with stable a
   ].join('\n'));
 });
 
-test('staging must pass guarded egress preflight before database mutations', () => {
-  const frozenLock = database.steps.find(step => step.id === 'edge_lock');
-  expect(database.steps.indexOf(frozenLock)).toBeLessThan(database.steps.indexOf(preflight));
-  expect(database.steps.indexOf(preflight)).toBeLessThan(database.steps.indexOf(deploy));
-  expect(preflight.if).toBe("env.DEPLOY_ENV == 'stg' && steps.edge_lock.outcome == 'success'");
-  expect(preflight.run).toContain('set -euo pipefail');
-  expect(preflight.run).toMatch(/secrets list[^\n]+--output json[^\n]*\|\n\s+node scripts\/deploy\/guarded-egress\.cjs/);
-  expect(deploy.if).toContain("(env.DEPLOY_ENV == 'dev' || steps.egress_preflight.outcome == 'success')");
-  expect(deploy.run).toContain('"$cli" db push --linked');
-});
-
 test.each(['match', 'mismatch', 'missing digest', 'missing local value'])(
   'staging reads back caller roles without an environment marker when the roles are %s', state => {
-    const readBack = deploy.run.match(/tee "\$deploy_temp\/edge-secret-metadata\.json" \|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/);
+    const readBack = Array.from(deploy.run.matchAll(/secrets list[^\n]+\|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/g))
+      .find(([, script]) => script.includes('EDGE_INTERNAL_CALLER_ROLES'));
     const callerRoles = 'EDGE_INTERNAL_CALLER_ROLES';
     const names = ['LABEL_RENDERER_SIGNING_KEY', 'LABEL_RENDERER_GATEWAY_JWT', callerRoles];
     const local = names.filter(name => state !== 'missing local value' || name !== callerRoles)

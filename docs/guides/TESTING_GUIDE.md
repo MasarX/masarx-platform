@@ -54,6 +54,43 @@ For a suite that needs unavailable infrastructure, record its scope, owning lead
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
 
+### FieldOps native Android
+
+The [CI workflow](../../.github/workflows/public-ci.yml) calls
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on affected pull requests
+and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+workspace Detox and Jest dependencies. A successful manual signed build on `main`
+also runs the smoke against that build's artifact.
+The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
+then installs both APKs and checks that a clean launch using the system theme opens
+the native sign-in screen. Its record includes the stored theme mode or its absence
+and the emulator's night-mode setting.
+
+The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
+before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The APKs embed the generated public fixture config. The job checks that both APKs
+have matching test signatures and forwards the job-local API port with `adb reverse`.
+The test APKs and the fixture connection and credential files stay in the job.
+
+Each fixture case starts at native sign-in after a fresh app install and uses its own database baseline.
+The shared fixture uses the versioned onboarding RPCs to submit synthetic document,
+vehicle, photo, cleaning, and pre-shift records. It verifies both drivers' readiness
+through the authenticated onboarding readback.
+Detox signs in as generated drivers. It checks persisted registration, shift, location,
+and parcel scan writes with enforcement off. The location case accepts the Android foreground
+permission prompt and supplies a generated fix through a separate fixture APK using the same
+Google Play services location client as Expo. It verifies the visible confirmation, one successful
+location write request, and the persisted route-stop row. The fixture APK stays in the emulator job.
+The suite then enables enforcement for the generated
+tenant, starts a fresh app install and checks that the emulator receives the native-device
+refusal and leaves the second driver's writes unchanged. The backend helper verifies the
+effective policy. The workflow uploads the case outcomes and redacted failure messages,
+Detox logs, and captured Android view hierarchies. The native and browser journeys
+share the case record format. Native records identify the first failing stage and
+matcher and can report RPC status codes from the disposable gateway. The smoke job includes failure
+screenshots. The fixture job renders a redacted layout from the captured hierarchy
+without exposing input or keyboard pixels. The disposable backend stops after the run.
+
 ## Test Suites
 
 ### 1) Unit Tests (no DB)
@@ -110,7 +147,9 @@ Missing settings fail the affected suite. The hosted integration shards supply t
 
 ### 4) Edge Smoke Tests (cloud)
 
-Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected response and a Supabase runtime execution marker for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. These checks exercise startup and the handler's initial response. The label renderer deploy probe and the cloud smoke suite below exercise application behavior.
+Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it.
+
+After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
 Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 (secrets, auth, routing, basic RPC behavior).
@@ -180,6 +219,10 @@ Use the [E2E utilities](../../tests/e2e/utils/) for sign-in and sessions (`auth.
 
 After the asserted route is ready, call `captureRouteEvidence(page, assertedLocator, { role, route, ledgerState })`. Pass `rows` or `empty` for the pickup ledgers and Portal shipment list. Omit the field for Dashboard and Dispatch. [Evidence helper](../../tests/e2e/utils/evidence.ts)
 Tag identity and record fields with `data-evidence-mask`. The helper requires `context-identity` on every route, `dashboard-identity` on Dashboard and `record-id` for populated pickup ledgers. For populated Portal shipments, pass the asserted reference locator, which the helper masks. It attaches a masked viewport PNG as `route-evidence-image` and its JSON entry as `route-evidence-record`.
+
+For the protected DEV journeys, pass the verified Console and Portal build SHAs as `E2E_CONSOLE_SERVED_SHA` and `E2E_PORTAL_SERVED_SHA`. The route records keep `servedSha` and `checkoutSha` as separate fields. The pull-request preview fixture runs from the checked-out source and supplies no deployed SHA. [Protected journey binding](https://github.com/MasarX/masarx-platform/issues/1183#issuecomment-7284078239)
+
+Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
 Use a sweep configuration with automatic screenshots, traces and video disabled.
 
 #### Landing E2E

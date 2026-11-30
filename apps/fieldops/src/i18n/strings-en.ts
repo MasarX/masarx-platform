@@ -359,8 +359,15 @@ export const EN_STRINGS = {
     latestLocationSaved: "Latest location saved",
     savingLocation: "Saving location",
     locationSaved: "Location saved",
+    locationSavedForStop: "Location saved for {stop}",
+    routeLocationSaved: "Route location saved",
     locationFailed: "Location failed",
     unableToSaveLocation: "Unable to save location",
+    saveNeedsRoute: "Location update needs an active route",
+    saveNeedsStop: "Location update needs an active stop",
+    locationPermissionRequired: "Location permission is required to record a route-map ping",
+    invalidCoordinates: "Device did not return valid location coordinates",
+    currentLocationUnavailable: "Current location is unavailable. Make sure that location services are enabled",
     savedStop: "Stop {seq} · {name}",
     accuracyRange: "+/-{m} m",
     accuracyMeters: "{m}m",
@@ -1140,6 +1147,11 @@ export const EN_STRINGS = {
   },
   cashDrop: {
     countedEmpty: "Count the cash and enter the amount to submit",
+  },
+  codLedger: {
+    collected: "Collected",
+    expected: "Expected",
+    variance: "Variance",
   },
   loaderToday: {
     quickActionsErrorTitle: "Quick actions unavailable",

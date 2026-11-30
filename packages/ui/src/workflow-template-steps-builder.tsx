@@ -68,6 +68,7 @@ import {
 import { WorkflowCanvas } from "./workflow-canvas/workflow-canvas";
 import { OperationPalette } from "./workflow-canvas/palette/operation-palette";
 import { CopyFieldButton } from "./detail/copy-field-button";
+import { focusRingClasses } from "./form-classes";
 
 type WorkflowTemplateStepsBuilderProps = {
   workflowTemplateId: string;
@@ -3729,7 +3730,7 @@ export function WorkflowTemplateStepsBuilder({
                         >
                           <button
                             type="button"
-                            className="min-w-0 flex-1 space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                            className={`min-w-0 flex-1 space-y-1 text-left ${focusRingClasses}`}
                             onMouseEnter={() => setAddStepOperationActiveIndex(index)}
                             onFocus={() => setAddStepOperationActiveIndex(index)}
                             onClick={() =>
@@ -3755,7 +3756,7 @@ export function WorkflowTemplateStepsBuilder({
                           <div className="shrink-0 space-y-2 pt-0.5 text-right">
                             {match.docUrl ? (
                               <a
-                                className="inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                                className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
                                 href={match.docUrl}
                                 target="_blank"
                                 rel="noreferrer noopener"
@@ -4838,7 +4839,7 @@ export function WorkflowTemplateStepsBuilder({
                       >
                         <button
                           type="button"
-                          className="min-w-0 flex-1 space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                          className={`min-w-0 flex-1 space-y-1 text-left ${focusRingClasses}`}
                           onClick={() => {
                             setOperationName(match.handlerKey);
                             setAddStepInsertIndex(null);
@@ -4866,7 +4867,7 @@ export function WorkflowTemplateStepsBuilder({
                         <div className="shrink-0 space-y-2 pt-0.5 text-right">
                           {match.docUrl ? (
                             <a
-                              className="inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                              className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
                               href={match.docUrl}
                               target="_blank"
                               rel="noreferrer noopener"
@@ -5136,7 +5137,7 @@ export function WorkflowTemplateStepsBuilder({
             <div
               ref={flowContainerRef}
               className={cn(
-                "overflow-x-auto rounded-2xl pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/30 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper",
+                `overflow-x-auto rounded-2xl pb-2 ${focusRingClasses}`,
                 flowPanning ? "cursor-grabbing" : "cursor-grab"
               )}
               tabIndex={0}
@@ -5582,7 +5583,7 @@ export function WorkflowTemplateStepsBuilder({
                   <React.Fragment key={normalizedRowId}>
                     <div
                       className={cn(
-                        "relative w-64 shrink-0 cursor-pointer rounded-2xl border border-ui-border bg-ui-surface/80 p-4 shadow-soft transition hover:bg-ui-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper",
+                        `relative w-64 shrink-0 cursor-pointer rounded-2xl border border-ui-border bg-ui-surface/80 p-4 shadow-soft transition hover:bg-ui-surface ${focusRingClasses}`,
                         isDragOver ? "ring-2 ring-ui-border" : null,
                         isConnectTarget ? "ring-2 ring-ui-accent/30" : null,
                         flowHighlightedNodeId === normalizedRowId
@@ -5640,7 +5641,7 @@ export function WorkflowTemplateStepsBuilder({
                             flowConnectSourceId
                               ? "transition hover:bg-ui-highlight/70"
                               : null,
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper",
+                            focusRingClasses,
                             isConnectTarget ? "bg-ui-accent/25 ring-2 ring-ui-accent/40" : null
                           )}
                           onClick={(event) => {
@@ -5682,7 +5683,7 @@ export function WorkflowTemplateStepsBuilder({
                           className={cn(
                             "h-4 w-4 rounded-full border border-ui-border bg-ui-paper shadow-sm",
                             writeAllowed ? "cursor-grab" : "cursor-default opacity-70",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper",
+                            focusRingClasses,
                             isConnectSource ? "bg-ui-accent/25 ring-2 ring-ui-accent/40" : null
                           )}
                           draggable={writeAllowed}
@@ -5768,7 +5769,7 @@ export function WorkflowTemplateStepsBuilder({
                             {nextOperationTargetId ? (
                               <button
                                 type="button"
-                                className="text-left text-xs text-ui-muted underline decoration-dotted underline-offset-2 hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                                className={`text-left text-xs text-ui-muted underline decoration-dotted underline-offset-2 hover:text-ui-ink ${focusRingClasses}`}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   scrollToFlowNode(nextOperationTargetId);
@@ -5791,7 +5792,7 @@ export function WorkflowTemplateStepsBuilder({
                             {writeAllowed ? (
                               <button
                                 type="button"
-                                className="shrink-0 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                                className={`shrink-0 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted hover:text-ui-ink ${focusRingClasses}`}
                                 onClick={handleClearNextOperation(normalizedRowId)}
                                 aria-label={t("steps.flow.connect.clear")}
                                 data-testid={clearNextTestId}
@@ -5961,7 +5962,7 @@ export function WorkflowTemplateStepsBuilder({
               <div className="absolute left-4 top-0 h-full w-px bg-ui-border" />
               <div
                 className={cn(
-                  "relative ml-0 flex cursor-pointer items-start gap-4 rounded-2xl border border-ui-border bg-ui-surface/80 p-4 shadow-soft transition hover:bg-ui-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper",
+                  `relative ml-0 flex cursor-pointer items-start gap-4 rounded-2xl border border-ui-border bg-ui-surface/80 p-4 shadow-soft transition hover:bg-ui-surface ${focusRingClasses}`,
                   isDragOver ? "ring-2 ring-ui-border" : null,
                   isDragging ? "opacity-70" : null
                 )}

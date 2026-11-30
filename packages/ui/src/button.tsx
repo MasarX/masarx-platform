@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cn } from "./utils";
+import { focusRingClasses } from "./form-classes";
 
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   asChild?: boolean;
@@ -47,7 +48,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <Comp
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper",
+          "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition",
+          focusRingClasses,
           sizeClasses[size],
           variant === "solid"
             ? "bg-ui-accent text-ui-accent-ink shadow-sm hover:bg-ui-accent-hover"

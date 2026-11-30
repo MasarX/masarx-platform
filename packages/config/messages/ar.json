@@ -511,6 +511,10 @@
         "focusTableSearch": "التركيز على بحث الجدول"
       }
     },
+    "breadcrumbs": {
+      "home": "الرئيسية",
+      "ariaLabel": "مسار التنقل"
+    },
     "theme": {
       "label": "‏Theme",
       "active": "‏Active: {theme}",
@@ -547,6 +551,13 @@
       "empty": "‏لا توجد نتائج",
       "loading": "‏جاري التحميل…",
       "listAria": "‏الخيارات"
+    },
+    "addressAutocomplete": {
+      "placeholder": "ابدأ بكتابة العنوان...",
+      "searching": "جارٍ البحث عن العناوين...",
+      "empty": "لم يتم العثور على عناوين",
+      "minChars": "اكتب {min} أحرف على الأقل",
+      "manualEntry": "إدخال يدوي — الإكمال التلقائي للعناوين غير مهيأ"
     },
     "timePicker": {
       "ariaLabel": "‏اختر الوقت"

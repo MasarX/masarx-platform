@@ -40,12 +40,16 @@ function readPublication(surface, receipt, token, env) {
   return JSON.parse(Buffer.concat([decipher.update(data.subarray(ciphertextOffset)), decipher.final()]));
 }
 
+class HealthCheckFailure extends Error {}
+
 async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait) {
   const start = URL.canParse(origin) && new URL(origin);
   if (!start || start.protocol !== 'https:' || start.origin !== origin || start.port ||
       !['/', '/healthz', '/auth/v1/health'].includes(path)) {
-    throw new Error('Invalid health check origin');
+    throw new HealthCheckFailure('invalid-target');
   }
+  const headers = apiKey ? { apikey: apiKey } : {};
+  if (path === '/') headers.Accept = 'text/html';
   return retry('dev health check', async () => {
     let url = new URL(path, start);
     const signal = AbortSignal.timeout(5_000);
@@ -56,22 +60,25 @@ async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait
           cache: 'no-store',
           redirect: 'manual',
           signal,
-          headers: apiKey ? { apikey: apiKey } : undefined,
+          headers,
         });
-      } catch {
-        throw new Error('Health request failed');
+      } catch (error) {
+        throw new HealthCheckFailure(signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'request-failed');
       }
       const { status } = response;
       await response.body?.cancel().catch(() => {});
       if (path === '/' ? response.ok : status === 200) return;
-      const location = response.headers.get('location');
-      if (path !== '/' || ![301, 302, 303, 307, 308].includes(status) || !location || !URL.canParse(location, url)) {
-        throw new Error(`Unexpected HTTP status ${status}`);
+      if (path !== '/' || ![301, 302, 303, 307, 308].includes(status)) {
+        throw new HealthCheckFailure(Number.isInteger(status) && status >= 100 && status <= 599
+          ? `http-${status}` : 'invalid-http-status');
       }
+      const location = response.headers.get('location');
+      if (!location || !URL.canParse(location, url)) throw new HealthCheckFailure('invalid-redirect');
       url = new URL(location, url);
-      if (url.origin !== start.origin || url.username || url.password) break;
+      if (url.username || url.password) throw new HealthCheckFailure('credentialed-redirect');
+      if (url.origin !== start.origin) throw new HealthCheckFailure('cross-origin-redirect');
     }
-    throw new Error('Unexpected health redirect');
+    throw new HealthCheckFailure('redirect-limit');
   }, wait, { attempts: 3, quiet: true });
 }
 
@@ -182,9 +189,10 @@ async function runHealth(env = process.env, log = console) {
     try {
       await checkHealth(publication);
       log.log(`${surface} health=passed`);
-    } catch {
+    } catch (error) {
       failed = true;
-      log.error(`${surface} health=failed`);
+      const reason = error instanceof HealthCheckFailure ? error.message : 'unexpected-error';
+      log.error(`${surface} health=failed reason=${reason}`);
     }
   }));
   if (!failed) return true;
