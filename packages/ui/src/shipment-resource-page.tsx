@@ -55,25 +55,27 @@ function recordValue(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function humanizeLabel(value: string | null) {
-  if (!value) return "Unknown";
+type ResourceTranslator = ReturnType<typeof createUiTranslator>;
+
+function humanizeLabel(value: string | null, tResource: ResourceTranslator) {
+  if (!value) return tResource("unknown");
   return value
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function resolveTimelineSourceLabel(source: string | null) {
+function resolveTimelineSourceLabel(source: string | null, tResource: ResourceTranslator) {
   switch (source) {
     case "shipment_action":
-      return "Shipment action";
+      return tResource("timelineSource.shipmentAction");
     case "decision_log":
-      return "Decision";
+      return tResource("timelineSource.decision");
     case "domain_event":
-      return "Domain event";
+      return tResource("timelineSource.domainEvent");
     case "outbound_communication":
-      return "Outbound communication";
+      return tResource("timelineSource.outboundCommunication");
     default:
-      return humanizeLabel(source);
+      return humanizeLabel(source, tResource);
   }
 }
 
@@ -156,6 +158,7 @@ function renderShipmentTimelineSection(params: {
   const { appBasePath, canViewTrace, locale, timeline, timelineError, timeZone, testIdPrefix } =
     params;
   const t = createUiTranslator("ui.shipmentPresentation");
+  const tResource = createUiTranslator("ui.shipmentResource");
   const events = Array.isArray(timeline?.timeline_events) ? timeline.timeline_events : [];
 
   return (
@@ -178,14 +181,14 @@ function renderShipmentTimelineSection(params: {
       ) : (
         <ol className="space-y-3">
           {events.map((event, index) => {
-            const sourceLabel = resolveTimelineSourceLabel(stringValue(event.event_source));
+            const sourceLabel = resolveTimelineSourceLabel(stringValue(event.event_source), tResource);
             const correlationId = stringValue(event.correlation_id);
             const traceHref = correlationId
               ? `${appBasePath}/observability/trace/${encodeURIComponent(correlationId)}`
               : null;
             const facts = buildTimelineFacts(event, t);
             const summary = stringValue(event.summary);
-            const eventType = humanizeLabel(stringValue(event.event_type));
+            const eventType = humanizeLabel(stringValue(event.event_type), tResource);
             const eventTimeLabel =
               formatDateTime(event.event_time, locale, timeZone) ?? stringValue(event.event_time);
 
@@ -202,12 +205,12 @@ function renderShipmentTimelineSection(params: {
                       <Badge tone="accent">{eventType}</Badge>
                       {stringValue(event.status) ? (
                         <Badge tone={resolveTimelineTone(stringValue(event.status))}>
-                          {humanizeLabel(stringValue(event.status))}
+                          {humanizeLabel(stringValue(event.status), tResource)}
                         </Badge>
                       ) : null}
                     </div>
                     {summary ? (
-                      <p className="text-sm text-ui-ink">{summary}</p>
+                      <p className="text-sm text-ui-ink" dir="auto">{summary}</p>
                     ) : null}
                     {facts.length > 0 ? (
                       <dl className="grid gap-2 text-xs text-ui-muted sm:grid-cols-2">
@@ -216,13 +219,13 @@ function renderShipmentTimelineSection(params: {
                             <dt className="uppercase tracking-wide text-ui-muted/70">
                               {fact.label}
                             </dt>
-                            <dd className="text-ui-ink">{fact.value}</dd>
+                            <dd className="text-ui-ink" dir="auto">{fact.value}</dd>
                           </div>
                         ))}
                       </dl>
                     ) : null}
                   </div>
-                  <div className="space-y-2 text-right text-xs text-ui-muted">
+                  <div className="space-y-2 text-end text-xs text-ui-muted">
                     {eventTimeLabel ? <div>{eventTimeLabel}</div> : null}
                     {canViewTrace && correlationId && traceHref ? (
                       <a
@@ -245,16 +248,16 @@ function renderShipmentTimelineSection(params: {
   );
 }
 
-function resolvePodAssetLabel(asset: UiShipmentPodAsset) {
+function resolvePodAssetLabel(asset: UiShipmentPodAsset, tResource: ResourceTranslator) {
   if (stringValue(asset.label)) return stringValue(asset.label) as string;
   const assetKind = stringValue(asset.asset_kind);
   switch (assetKind) {
     case "signature":
-      return "Recipient signature";
+      return tResource("pod.signature");
     case "photo":
-      return "Proof photo";
+      return tResource("pod.photo");
     default:
-      return "Proof attachment";
+      return tResource("pod.attachment");
   }
 }
 
@@ -275,22 +278,23 @@ function renderShipmentPodAssetSection(params: {
   testIdPrefix: string;
 }) {
   const { appBasePath, assets, assetsError, locale, timeZone, testIdPrefix } = params;
+  const tResource = createUiTranslator("ui.shipmentResource");
 
   return (
     <Section
-      title="Proof of delivery"
-      description="Authorized proof artifacts captured for this shipment handover."
+      title={tResource("pod.title")}
+      description={tResource("pod.description")}
       collapsible
       collapseKey="shipments.pod_assets"
       testId={`${testIdPrefix}-shipment-pod-assets`}
     >
       {assetsError ? (
         <div className="space-y-2 text-sm text-ui-muted">
-          <p>Proof-of-delivery assets are unavailable right now.</p>
+          <p>{tResource("pod.unavailable")}</p>
           <p className="text-xs text-ui-muted/70">{assetsError}</p>
         </div>
       ) : assets.length === 0 ? (
-        <p className="text-sm text-ui-muted">No POD assets recorded yet.</p>
+        <p className="text-sm text-ui-muted">{tResource("pod.empty")}</p>
       ) : (
         <ol className="space-y-3">
           {assets.map((asset, index) => {
@@ -314,26 +318,26 @@ function renderShipmentPodAssetSection(params: {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="neutral">{resolvePodAssetLabel(asset)}</Badge>
+                      <Badge tone="neutral">{resolvePodAssetLabel(asset, tResource)}</Badge>
                       {stringValue(asset.asset_kind) ? (
-                        <Badge tone="accent">{humanizeLabel(stringValue(asset.asset_kind))}</Badge>
+                        <Badge tone="accent">{humanizeLabel(stringValue(asset.asset_kind), tResource)}</Badge>
                       ) : null}
                     </div>
                     {stringValue(asset.file_name) ? (
-                      <p className="text-sm text-ui-ink">{stringValue(asset.file_name)}</p>
+                      <p className="text-sm text-ui-ink" dir="auto">{stringValue(asset.file_name)}</p>
                     ) : null}
                     {stringValue(asset.mime_type) ? (
                       <p className="text-xs text-ui-muted">{stringValue(asset.mime_type)}</p>
                     ) : null}
                   </div>
-                  <div className="space-y-2 text-right text-xs text-ui-muted">
+                  <div className="space-y-2 text-end text-xs text-ui-muted">
                     {createdAtLabel ? <div>{createdAtLabel}</div> : null}
                     <a
                       className="inline-flex text-ui-ink underline underline-offset-4"
                       href={href}
                       data-testid={`${testIdPrefix}-shipment-pod-asset-link-${index}`}
                     >
-                      Download asset
+                      {tResource("pod.download")}
                     </a>
                   </div>
                 </div>
@@ -407,6 +411,7 @@ export async function ShipmentResourcePage({
   const handoffT = createUiTranslator("ui.tracking.operatorHandoff");
   const tSearch = createUiTranslator("ui.shipmentResource.search");
   const t = createUiTranslator("ui.shipmentPresentation");
+  const tResource = createUiTranslator("ui.shipmentResource");
   const registry = registryResult.status === "fulfilled" ? registryResult.value : null;
   const timeline = timelineResult.status === "fulfilled" ? timelineResult.value : null;
   const podAssets = podAssetsResult.status === "fulfilled" ? podAssetsResult.value : [];
@@ -421,7 +426,7 @@ export async function ShipmentResourcePage({
     detailId && podAssetsResult.status === "rejected"
       ? formatUiError(
           podAssetsResult.reason,
-          "Proof-of-delivery assets could not be loaded."
+          tResource("pod.loadFailed")
         )
       : null;
   const shipmentsResource = findRegistryResource(registry, "shipments");
