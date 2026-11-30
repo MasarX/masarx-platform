@@ -162,7 +162,7 @@ export function MobileV2BottomSheet(
         <Pressable
           onPress={dismissBackdrop ? props.onClose : undefined}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss sheet"
+          accessibilityLabel={a11y.dismissSheet}
           style={{ flex: 1 }}
         />
       </Animated.View>
