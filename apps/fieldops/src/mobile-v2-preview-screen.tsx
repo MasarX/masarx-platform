@@ -277,6 +277,7 @@ import {
 } from "./mobile-v2-cash-drop-screen";
 import {
   MobileV2CodLedgerScreen,
+  projectMobileV2CodLedgerTotals,
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
@@ -671,18 +672,11 @@ function buildMobileV2CodLedgerStops(
         seq: row.seq,
         customer: row.customer,
         amount: row.cod,
+        currency: row.codCurrency,
         state: row.status === "done" ? "paid" : "pending",
       } satisfies MobileV2CodLedgerStop),
     );
   return Object.freeze(stops);
-}
-
-function sumMobileV2CodLedgerAmounts(stops: ReadonlyArray<MobileV2CodLedgerStop>): number {
-  return stops.reduce((total, stop) => total + stop.amount, 0);
-}
-
-function sumMobileV2PaidCodLedgerAmounts(stops: ReadonlyArray<MobileV2CodLedgerStop>): number {
-  return stops.reduce((total, stop) => total + (stop.state === "paid" ? stop.amount : 0), 0);
 }
 
 interface PreviewBodyProps {
@@ -1335,7 +1329,17 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       ? buildMobileV2CodLedgerStops(routeRpc.data.rows)
       : EMPTY_MOBILE_V2_COD_LEDGER_STOPS;
   }, [isShowcase, routeRpc.data?.rows, SAMPLE_COD_LEDGER.stops]);
-  const liveCodLedgerRouteExpected = sumMobileV2CodLedgerAmounts(liveCodLedgerStops);
+  // #600: totals per currency. A mixed route has no single expected or
+  // collected sum; the screen shows one line per currency instead. With no
+  // route data there are no stops, so the empty fallback currency is unused.
+  const liveCodLedgerTotals = projectMobileV2CodLedgerTotals(
+    liveCodLedgerStops,
+    isShowcase ? SAMPLE_COD_LEDGER.currency : (routeRpc.data?.currency ?? ""),
+  );
+  const liveCodLedgerMixed = liveCodLedgerTotals.length > 1;
+  const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
+  const liveCodLedgerRouteExpected = liveCodLedgerSingle?.expected ?? 0;
+  const liveCodLedgerRoutePaid = liveCodLedgerSingle?.collected ?? 0;
   const liveCodLedgerExpected = isShowcase
     ? SAMPLE_COD_LEDGER.expected
     : liveCodLedgerRouteExpected > 0
@@ -1343,10 +1347,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       : liveCashDrop.expectedSar;
   const liveCodLedgerCollected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
-    : liveCashDrop.lastDrop?.actualSar ?? sumMobileV2PaidCodLedgerAmounts(liveCodLedgerStops);
+    : liveCashDrop.lastDrop?.actualSar ?? liveCodLedgerRoutePaid;
   const liveCodLedgerArmedExpected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
-    : liveCashDrop.lastDrop?.expectedSar ?? sumMobileV2PaidCodLedgerAmounts(liveCodLedgerStops);
+    : liveCashDrop.lastDrop?.expectedSar ?? liveCodLedgerRoutePaid;
   const SAMPLE_SETTLEMENTS = MOBILE_V2_PREVIEW_SETTLEMENTS;
   const settlementsRpc = useFieldopsSettlementsRpc({ fallback: SAMPLE_SETTLEMENTS });
   const liveSettlements = resolveFieldopsSettlementsDisplayEnvelope(
@@ -1623,7 +1627,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           onRetry: () => { void profileRpc.refetch(); },
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
-  const liveCodLedgerCurrency = isShowcase ? SAMPLE_COD_LEDGER.currency : profile.currency;
+  const liveCodLedgerCurrency = isShowcase
+    ? SAMPLE_COD_LEDGER.currency
+    : liveCodLedgerSingle?.currency ?? profile.currency;
+  const liveCodLedgerExpectedLabel = liveCodLedgerMixed
+    ? liveCodLedgerTotals.map((t) => `${t.expected} ${t.currency}`).join(" · ")
+    : `${liveCodLedgerExpected} ${liveCodLedgerCurrency}`;
 
   // ---------------------------------------------------------------------
   // Write-side mutations — one hook per RPC shipped in
@@ -4343,7 +4352,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
-                          ? `${liveCodLedgerStops.length} cash stops - ${liveCodLedgerExpected} SAR expected`
+                          ? `${liveCodLedgerStops.length} cash stops - ${liveCodLedgerExpectedLabel} expected`
                         : activeTabId === "mobile-settlements"
                           ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
                         : activeTabId === "mobile-eor"
@@ -4547,7 +4556,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             )
           ) : activeTabId === "mobile-cod-ledger" ? (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {`${liveCodLedgerExpected} SAR expected`}
+              {`${liveCodLedgerExpectedLabel} expected`}
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
@@ -5065,10 +5074,20 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             collected={liveCodLedgerCollected}
             expected={liveCodLedgerExpected}
             armedExpected={liveCodLedgerArmedExpected}
+            codTotals={liveCodLedgerMixed ? liveCodLedgerTotals : undefined}
             stops={liveCodLedgerStops}
             lastHandoff={liveCashDrop.lastDrop ?? null}
             currency={liveCodLedgerCurrency}
             onHandOver={() => {
+              // #600: a handoff records one amount, so never submit a sum of different currencies.
+              if (liveCodLedgerMixed) {
+                setToast({
+                  id: `cod-handoff-mixed-${Date.now()}`,
+                  message: strings.liveReads.codMixedCurrencyHandover,
+                  kind: "warning",
+                });
+                return;
+              }
               const handoffAmount = Math.max(0, Math.floor(liveCodLedgerExpected));
               signCashDropMutation.mutate(
                 {

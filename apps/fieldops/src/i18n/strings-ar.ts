@@ -19,6 +19,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     stopNotSelectedHint: "اختر محطة من مسارك لعرض تفاصيلها.",
     openRoute: "فتح المسار",
     stopRefreshFailed: "تعذّر تحديث هذه المحطة. تُعرض آخر تفاصيل محمّلة.",
+    codMixedCurrencyHandover: "في هذا المسار مبالغ دفع عند الاستلام بأكثر من عملة. سلّم كل عملة في مكتب النقد.",
   },
   listState: {
     loading: "جارٍ التحميل…",

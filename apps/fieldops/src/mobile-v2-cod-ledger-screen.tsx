@@ -6,11 +6,11 @@
 // via formatMobileV2CurrencyCompact so no currency symbol is hardcoded.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -26,9 +26,38 @@ export interface MobileV2CodLedgerStop {
   /** Sequence number within the route (e.g. "stop 17"). */
   readonly seq: number;
   readonly customer: string;
-  /** Amount due in the configured currency. */
+  /** Amount due in `currency`. */
   readonly amount: number;
+  /** #600: the stop's own COD currency; when absent the screen currency applies. */
+  readonly currency?: string;
   readonly state: MobileV2CodStopState;
+}
+
+/** #600: the ledger hero values for one currency. */
+export interface MobileV2CodLedgerCurrencyTotals {
+  readonly currency: string;
+  readonly collected: number;
+  readonly expected: number;
+  readonly armedExpected: number;
+}
+
+/**
+ * #600: ledger totals per currency from the stops (a stop without its own
+ * currency uses `currency`). Collected and armed expected are the paid
+ * stops. Different currencies are never added together.
+ */
+export function projectMobileV2CodLedgerTotals(
+  stops: ReadonlyArray<MobileV2CodLedgerStop>,
+  currency: string,
+): ReadonlyArray<MobileV2CodLedgerCurrencyTotals> {
+  const entry = (s: MobileV2CodLedgerStop) => ({ currency: s.currency ?? currency, amount: s.amount });
+  const paid = totalMobileV2CodByCurrency(stops.filter((s) => s.state === "paid").map(entry));
+  return Object.freeze(
+    totalMobileV2CodByCurrency(stops.map(entry)).map((t) => {
+      const collected = paid.find((p) => p.currency === t.currency)?.amount ?? 0;
+      return Object.freeze({ currency: t.currency, collected, expected: t.amount, armedExpected: collected });
+    }),
+  );
 }
 
 export interface MobileV2CodLedgerScreenProps {
@@ -50,6 +79,12 @@ export interface MobileV2CodLedgerScreenProps {
    * Design canvas equivalent: `state.cod.expected`.
    */
   readonly armedExpected?: number;
+  /**
+   * #600: one entry per currency, set only when the stops mix currencies.
+   * The hero then shows one line per currency instead of `collected`,
+   * `expected` and `armedExpected`.
+   */
+  readonly codTotals?: ReadonlyArray<MobileV2CodLedgerCurrencyTotals>;
   readonly stops: ReadonlyArray<MobileV2CodLedgerStop>;
   readonly lastHandoff?: MobileV2CashDropLastDrop | null;
   /** ISO currency code (defaults to "SAR"). */
@@ -96,6 +131,33 @@ export function MobileV2CodLedgerScreen(
   const armedExpected = props.armedExpected ?? 0;
   const variance = collected - armedExpected;
   const varianceColor = variance === 0 ? theme.success : theme.warning;
+  // #600: mixed currencies get one hero line per currency, never a sum.
+  const mixed = (props.codTotals?.length ?? 0) > 1;
+  const heroLines = mixed
+    ? (props.codTotals ?? []).map((t) => {
+        const v = t.collected - t.armedExpected;
+        return {
+          key: t.currency,
+          collected: formatMobileV2CurrencyCompact(t.collected, t.currency),
+          expected: formatMobileV2CurrencyCompact(t.expected, t.currency),
+          variance: `${v > 0 ? "+" : ""}${formatMobileV2CurrencyCompact(v, t.currency)}`,
+          varianceColor: v === 0 ? theme.success : theme.warning,
+        };
+      })
+    : [{ key: currency, collected: collected.toLocaleString(), expected: expected.toLocaleString(), variance: formatVariance(variance), varianceColor }];
+  type HeroLine = (typeof heroLines)[number];
+  const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle) =>
+    heroLines.map((l) => (
+      <Text
+        key={l.key}
+        // Pin each currency run LTR, as the per-stop amount does.
+        // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+        dir={mixed ? "ltr" : undefined}
+        style={{ fontSize: mixed ? 16 : 24, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, ...style(l) }}
+      >
+        {pick(l)}
+      </Text>
+    ));
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -132,16 +194,7 @@ export function MobileV2CodLedgerScreen(
               >
                 Collected
               </Text>
-              <Text
-                style={{
-                  fontSize: 24,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.onChrome,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {collected.toLocaleString()}
-              </Text>
+              {renderHeroValues((l) => l.collected, () => ({ color: theme.onChrome }))}
             </FxCol>
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
@@ -157,17 +210,7 @@ export function MobileV2CodLedgerScreen(
               >
                 Expected
               </Text>
-              <Text
-                style={{
-                  fontSize: 24,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.onChrome,
-                  opacity: 0.7,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {expected.toLocaleString()}
-              </Text>
+              {renderHeroValues((l) => l.expected, () => ({ color: theme.onChrome, opacity: 0.7 }))}
             </FxCol>
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
@@ -183,16 +226,7 @@ export function MobileV2CodLedgerScreen(
               >
                 Variance
               </Text>
-              <Text
-                style={{
-                  fontSize: 24,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: varianceColor,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {formatVariance(variance)}
-              </Text>
+              {renderHeroValues((l) => l.variance, (l) => ({ color: l.varianceColor }))}
             </FxCol>
           </FxRow>
         </View>
@@ -341,7 +375,7 @@ export function MobileV2CodLedgerScreen(
                   {/* Design ScrCOD (flow-pod.jsx:308) renders the per-stop
                       amount as a grouped value + ﷼
                       (`{s.cod.toLocaleString()} ﷼`). */}
-                  {formatMobileV2CurrencyCompact(s.amount, currency)}
+                  {formatMobileV2CurrencyCompact(s.amount, s.currency ?? currency)}
                 </Text>
               </View>
             );

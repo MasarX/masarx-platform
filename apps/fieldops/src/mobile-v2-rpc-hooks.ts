@@ -326,6 +326,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
+import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -1467,14 +1468,9 @@ export function projectMobileV2TodaySummary(
   const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
   const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
   const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
-  const codByCurrency = new Map<string, number>();
-  for (const r of open) {
-    if (r.cod <= 0) continue;
-    const c = r.codCurrency ?? currency;
-    codByCurrency.set(c, (codByCurrency.get(c) ?? 0) + r.cod);
-  }
-  const mixed = codByCurrency.size > 1;
-  const single = mixed ? undefined : Array.from(codByCurrency)[0];
+  const codTotals = totalMobileV2CodByCurrency(open.map((r) => ({ currency: r.codCurrency ?? currency, amount: r.cod })));
+  const mixed = codTotals.length > 1;
+  const single = mixed ? undefined : codTotals[0];
   return Object.freeze({
     done: rows.filter((r) => r.status === "done").length,
     total: rows.length,
@@ -1483,11 +1479,9 @@ export function projectMobileV2TodaySummary(
     slaRisk: rows.filter((r) => r.status === "sla").length,
     etaFinish: lastEta === "—" ? "" : lastEta,
     distanceKm: null,
-    codExpected: mixed ? null : (single?.[1] ?? 0),
-    codCurrency: single?.[0] ?? currency,
-    ...(mixed
-      ? { codTotals: Object.freeze(Array.from(codByCurrency).map(([c, amount]) => Object.freeze({ currency: c, amount }))) }
-      : {}),
+    codExpected: mixed ? null : (single?.amount ?? 0),
+    codCurrency: single?.currency ?? currency,
+    ...(mixed ? { codTotals } : {}),
     activeStop: active === null
       ? null
       : Object.freeze({
