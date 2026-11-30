@@ -183,6 +183,11 @@ describe('public CI workflow contract', () => {
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
 
+  test('sets the ci-gate timeout from its measured p95', () => {
+    const { jobs } = require('../../../.github/ci-timings.json');
+    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
+  });
+
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
     expect(result.name).toBe('ci-gate');

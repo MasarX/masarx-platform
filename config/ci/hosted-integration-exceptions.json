@@ -24,12 +24,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/edge/driver-signup-intake-e2e.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/edge/public-shipment-tracking-e2e.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
@@ -43,12 +37,6 @@
   },
   {
     "file": "tests/integration/fieldops/fieldops-self-kyc.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/fixture-geocoding-canonical-upsert.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
     "issue": "#486"
