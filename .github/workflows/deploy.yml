@@ -1716,7 +1716,7 @@ jobs:
         if: env.DEPLOY_ENV == 'stg'
         env:
           DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
-          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs.landing.result == 'success' && needs.ingress.result == 'success' }}
+          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs['landing-stg'].result == 'success' && needs.ingress.result == 'success' }}
         run: |
           if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
             echo '::error::A required staging publisher or health check did not succeed.'
