@@ -50,7 +50,6 @@ type Probe = {
 async function installProbe(page: Page) {
   await page.evaluate(() => {
     const all = [...document.querySelectorAll('*')];
-    const index = new WeakMap(all.map((el, i) => [el, i] as [Element, number]));
     const stableId = (node: Element) => /^[a-z][\w-]*$/i.test(node.id) && !/\d{3,}/.test(node.id);
     const part = (node: Element) => {
       if (stableId(node)) return `#${node.id}`;
@@ -70,7 +69,9 @@ async function installProbe(page: Page) {
     const snapshot = (el: Element) => { const s = getComputedStyle(el); return keys.map((k) => s[k]).join('|'); };
     const baseline = new WeakMap<Element, string>();
     all.forEach((el) => baseline.set(el, snapshot(el)));
-    (window as unknown as { __cf: Probe }).__cf = { describe, order: (el) => index.get(el) ?? -1, snapshot, baseline };
+    // Live DOM order, so a control mounted after load (the sidenav flyout opens on focus) gets its real place.
+    const order = (el: Element) => [...document.querySelectorAll('*')].indexOf(el);
+    (window as unknown as { __cf: Probe }).__cf = { describe, order, snapshot, baseline };
   });
 }
 
@@ -82,9 +83,11 @@ async function open(page: Page, variant: Variant, route: string) {
 type Stop = { path: string; order: number; tabIndex: number; indicator: boolean; hidden: boolean; skip: string | null };
 
 // Reads the focused element: its focus indicator (2.4.7) and whether author content hides it entirely (2.4.11).
-const readStop = (page: Page) => page.evaluate(() => {
+const readStop = (page: Page) => page.evaluate(async () => {
   const el = document.activeElement;
   if (!el || el === document.body || el === document.documentElement) return null;
+  // Measure the settled state: the skip link slides in on focus over --dur-base.
+  await Promise.all(el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => undefined)));
   const cf = (window as unknown as { __cf: Probe }).__cf;
   const s = getComputedStyle(el);
   const indicator = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none' ||
