@@ -34,6 +34,26 @@ For a suite that needs unavailable infrastructure, record its scope, owning lead
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
 
+### FieldOps native Android
+
+The [Android Detox workflow](../../.github/workflows/fieldops-android-detox.yml)
+uses KVM-backed emulators and the root workspace Detox and Jest dependencies.
+The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
+then installs both APKs and opens the native sign-in screen.
+
+The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
+before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The APKs embed the generated public fixture config. The job checks that both APKs
+have matching test signatures and forwards the job-local API port with `adb reverse`.
+The test APKs and the fixture connection and credential files stay in the job.
+
+Detox signs in as generated drivers. It checks persisted registration, shift, location,
+and parcel scan writes with enforcement off. It then enables enforcement for the generated
+tenant, starts a fresh app install and checks that the emulator receives the native-device
+refusal and leaves the second driver's writes unchanged. The backend helper verifies the
+effective policy. The workflow reports case names and outcomes and stops the disposable
+backend after the run.
+
 ## Test Suites
 
 ### 1) Unit Tests (no DB)

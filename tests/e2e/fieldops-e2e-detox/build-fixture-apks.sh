@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+# The app embeds the job-local public config during the release bundle build.
+source "$RUNNER_TEMP/disposable-backend/connection.env"
+[[ "$SUPABASE_URL" =~ ^http://127\.0\.0\.1:[0-9]+$ && -n "$SUPABASE_ANON_KEY" ]]
+export ENV_FILE=/dev/null EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1 SENTRY_DISABLE_AUTO_UPLOAD=true
+export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="$SUPABASE_URL" EXPO_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
+export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" EXPO_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+export FIELDOPS_ANDROID_NATIVE_BUILD_ROOT="$RUNNER_TEMP/fieldops-fixture-native"
+export DETOX_PROJECT="$GITHUB_WORKSPACE/tests/e2e/fieldops-e2e-detox"
+export DETOX_MAVEN_DIR="$GITHUB_WORKSPACE/node_modules/detox/Detox-android"
+DETOX_VERSION=$(node -p 'require("./node_modules/detox/package.json").version')
+export DETOX_VERSION
+
+log=$(mktemp "$RUNNER_TEMP/fieldops-fixture-build.XXXXXX")
+trap 'rm -f -- "$log"' EXIT
+cd "$GITHUB_WORKSPACE/apps/fieldops"
+if ! node ../../node_modules/expo/bin/cli prebuild --platform android --no-install \
+  --template ../../node_modules/expo/template.tgz > "$log" 2>&1; then
+  echo '::error::FieldOps Expo Android prebuild failed.'
+  exit 1
+fi
+if ! android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
+  -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
+  :app:assembleRelease :app:assembleAndroidTest > "$log" 2>&1; then
+  echo '::error::FieldOps Android release bundle or Detox instrumentation build failed.'
+  exit 1
+fi
+
+outputs="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/apk"
+app="$outputs/release/app-release.apk"
+test_apk="$outputs/androidTest/release/app-release-androidTest.apk"
+tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+signer() {
+  "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}'
+}
+certificate=$(signer "$app")
+[[ "$certificate" =~ ^[a-f0-9]{64}$ && "$certificate" = "$(signer "$test_apk")" ]]
+test "$("$tools/aapt" dump badging "$app" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")" = "$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS"
+manifest=$("$tools/aapt" dump xmltree "$test_apk" AndroidManifest.xml)
+grep -Fq '="androidx.test.runner.AndroidJUnitRunner"' <<< "$manifest"
+grep -F 'android:targetPackage(' <<< "$manifest" | grep -Fq "=\"$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS\""
+mkdir "$FIELDOPS_DETOX_APK_DIR"
+cp "$app" "$FIELDOPS_DETOX_APK_DIR/fieldops.apk"
+cp "$test_apk" "$FIELDOPS_DETOX_APK_DIR/fieldops-androidTest.apk"
+echo 'FieldOps test-only APK and instrumentation signatures match.'

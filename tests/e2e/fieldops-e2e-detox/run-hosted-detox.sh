@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+suite=tests/e2e/fieldops-e2e-detox
+mode=${1:-}
+case "$mode" in
+  smoke) ;;
+  fixture)
+    source "$RUNNER_TEMP/disposable-backend/connection.env"
+    [[ "$SUPABASE_URL" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]
+    port="${BASH_REMATCH[1]}"
+    adb -e reverse "tcp:$port" "tcp:$port"
+    ;;
+  *) echo 'Expected Detox mode: smoke or fixture' >&2; exit 1 ;;
+esac
+
+results=$(mktemp -d "$RUNNER_TEMP/fieldops-detox.XXXXXX")
+trap 'rm -rf -- "$results"' EXIT
+
+# Detox errors can contain input values. Publish only case names and outcomes.
+status=0
+npm exec -- detox test --config-path "$suite/.detoxrc.js" --configuration android.ci \
+  --json --outputFile "$results/results.json" --runTestsByPath "$suite/$mode.e2e.js" \
+  > "$results/detox.log" 2>&1 || status=$?
+
+if [[ ! -s "$results/results.json" ]]; then
+  echo '::error::Detox did not produce case results. Check runner and instrumentation initialization.'
+  exit 1
+fi
+jq -er '.testResults[].assertionResults[] | "\(.fullName): \(.status)"' "$results/results.json" \
+  | tee -a "$GITHUB_STEP_SUMMARY"
+jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests' "$results/results.json" >/dev/null
+exit "$status"

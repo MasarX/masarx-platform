@@ -75,14 +75,21 @@ function selfCheck() {
   assert.throws(() => ciStep(ci, 'test', 'npm run missing', 'gate'), /Missing CI producer/);
   assert.throws(() => ciStep(ci, 'test', 'npm test', 'unrelatedGate'), /Missing CI producer/);
   assert.throws(() => ciStep(ci, 'test', 'npm test', 'gate'), /continues on error/);
+  const action = { uses: 'example/runner@v1', with: { script: 'npm test' } };
+  ci.jobs.test.steps = [action];
+  assert.equal(ciStep(ci, 'test', 'npm test', 'gate', 'example/runner'), action);
+  assert.throws(() => ciStep(ci, 'test', 'npm test', 'gate', 'example/other'), /Missing CI producer/);
 }
 
 function workflow(name) {
   return parse(fs.readFileSync('.github/workflows/' + name + '.yml', 'utf8'));
 }
 
-function ciStep(workflow, job, command, gate) {
-  const steps = workflow.jobs[job]?.steps?.filter(step => step.run?.split('\n').some(line => line.trim() === command));
+function ciStep(workflow, job, command, gate, action) {
+  const steps = workflow.jobs[job]?.steps?.filter(step => {
+    const script = action ? step.uses?.startsWith(action + '@') && step.with?.script : step.run;
+    return script && script.split('\n').some(line => line.trim() === command);
+  });
   if (steps?.length !== 1 || (gate && ![workflow.jobs[gate]?.needs].flat().includes(job))) {
     throw new Error('Missing CI producer ' + job + ' for ' + command);
   }
@@ -186,6 +193,19 @@ function ciCoverage(files) {
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;
   for (const shard of shards) addFiles(covered, shardFiles(fs.readdirSync(tapDir), shard + '/' + shards.length).map(file => path.join(tapDir, file)));
   addScripts('package.json', ['test:pgtap', 'test:pgtap:local']);
+
+  const detox = 'tests/e2e/fieldops-e2e-detox';
+  const detoxWorkflow = workflow('fieldops-android-detox');
+  const detoxJest = `${detox}/jest.detox.config.js`;
+  const { rootDir, testMatch } = require(path.resolve(detoxJest));
+  for (const [job, mode] of [['detox', 'smoke'], ['fixture-detox', 'fixture']]) {
+    ciStep(detoxWorkflow, job, `bash ${detox}/run-hosted-detox.sh ${mode}`, undefined, 'reactivecircus/android-emulator-runner');
+    addFiles(covered, listJson(process.execPath, [require.resolve('jest/bin/jest'),
+      '--config', JSON.stringify({ rootDir, testMatch }), '--listTests', '--json', '--runInBand',
+      '--runTestsByPath', `${detox}/${mode}.e2e.js`]));
+  }
+  covered.add(detoxJest);
+  covered.add(`${detox}/.detoxrc.js`);
 
   for (const { run } of ci.jobs['append-only'].steps) {
     for (const line of (run || '').split('\n')) {
