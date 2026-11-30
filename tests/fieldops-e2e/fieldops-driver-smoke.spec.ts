@@ -187,7 +187,6 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
 test.beforeEach(async ({ page, baseURL }, info) => {
   if (info.project.name !== 'auth') await allowFixtureOrigins(page, baseURL!);
 });
-}
 
 async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { task_id: string }[]) {
   const ids = tasks.map(row => row.task_id).filter(id => id.startsWith('stop:'));
