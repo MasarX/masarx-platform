@@ -246,6 +246,53 @@ test.each([
   });
 });
 
+test('submits the dispatcher login when the sign-in guard appears after document load', async () => {
+  jest.doMock('@playwright/test', () => ({
+    expect: () => ({ toBeVisible: jest.fn().mockResolvedValue(undefined) }),
+  }));
+  const { gotoSurface } = require('../../../apps/console-v2/tests/e2e/fixtures');
+  const previousLiveMode = process.env.E2E_CONSOLE_LIVE;
+  process.env.E2E_CONSOLE_LIVE = '1';
+  let signedOut = false;
+  const openLogin = jest.fn();
+  const signInRequired = { isVisible: () => signedOut, getByRole: () => ({ click: openLogin }) };
+  const ready = {
+    or: jest.fn().mockReturnThis(),
+    first: jest.fn().mockReturnThis(),
+    waitFor: jest.fn(async () => {
+      signedOut = ready.or.mock.calls.some(([locator]) => locator === signInRequired);
+    }),
+  };
+  const submit = jest.fn();
+  const fill = jest.fn();
+  const hidden = { isVisible: () => false };
+  const page = {
+    goto: jest.fn(),
+    locator: () => ({ ...hidden, or: () => ready }),
+    getByTestId: () => hidden,
+    getByRole: (role, { name }) => {
+      if (role === 'button') return { click: submit };
+      return name === 'Sign in required' ? signInRequired : hidden;
+    },
+    getByLabel: () => ({ fill }),
+    waitForSelector: jest.fn(),
+    waitForLoadState: jest.fn(),
+    waitForTimeout: jest.fn(),
+  };
+  const credentials = { email: 'fixture@example.invalid', password: 'synthetic' };
+
+  try {
+    await gotoSurface(page, '/operate/shipments', credentials);
+    expect(openLogin).toHaveBeenCalledTimes(1);
+    expect(fill.mock.calls).toEqual([[credentials.email], [credentials.password]]);
+    expect(submit).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previousLiveMode === undefined) delete process.env.E2E_CONSOLE_LIVE;
+    else process.env.E2E_CONSOLE_LIVE = previousLiveMode;
+    jest.dontMock('@playwright/test');
+  }
+});
+
 const sweepSession = {
   access_token: 'synthetic-session',
   user: { role: 'authenticated', app_metadata: { dev_design_sweep: 'dispatcher' } },

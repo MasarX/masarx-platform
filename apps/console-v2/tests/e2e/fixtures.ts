@@ -183,11 +183,14 @@ async function signInThroughConsoleUi(page: Page, credentials = resolveLiveAuthC
 
 async function ensureConsoleAuthenticated(page: Page, credentials?: LiveAuthCredentials): Promise<void> {
   if (!isLiveConsoleE2E()) return;
-  if (await maybeVisible(page.locator('header'))) return;
-
+  const header = page.locator('header');
   const loginModule = page.getByTestId('login-module');
   const signInRequired = page.getByRole('region', { name: 'Sign in required' });
   const sessionError = page.getByRole('region', { name: 'Session error' });
+  // The document can finish loading before the Console resolves its auth state.
+  await header.or(loginModule).or(signInRequired).or(sessionError).first().waitFor({ timeout: 30_000 });
+  if (await maybeVisible(header)) return;
+
   if (await maybeVisible(loginModule) || await maybeVisible(signInRequired)) {
     await signInThroughConsoleUi(page, credentials);
   } else if (await maybeVisible(sessionError)) {
