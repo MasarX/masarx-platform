@@ -30,7 +30,7 @@ describe("mobile shell display helpers", () => {
   });
 
   test("toAppearanceColorScheme maps theme mode", () => {
-    expect(toAppearanceColorScheme("system")).toBeNull();
+    expect(toAppearanceColorScheme("system")).toBe("unspecified");
     expect(toAppearanceColorScheme("light")).toBe("light");
     expect(toAppearanceColorScheme("dark")).toBe("dark");
   });
