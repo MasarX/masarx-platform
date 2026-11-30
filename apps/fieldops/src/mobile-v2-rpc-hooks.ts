@@ -124,6 +124,7 @@ export interface MobileV2EorRecon {
   /** COD cash the hub desk counted. */
   readonly cashCounted: number;
   readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
+  readonly legacyCashCounted?: number;
   /** Wallet posting status string for the recon row. */
   readonly walletStatus: string;
   /** Backend route run that supplied these inputs, when available. */
@@ -140,6 +141,7 @@ export interface MobileV2EorLastRecon {
   readonly cashCounted: number;
   readonly cashVariance: number;
   readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
+  readonly legacyCashCounted?: number;
   readonly walletStatus: string;
   readonly submittedAt: string | null;
 }
@@ -2960,6 +2962,7 @@ export function mapFieldopsEorEnvelope(
     typeof reconRaw.wallet_status === "string"
       ? (() => {
           const routeRunId = asNonEmpty(reconRaw.route_run_id);
+          const legacyCashCounted = asJsonNumber(reconRaw.legacy_cash_counted);
           const base = {
             parcelsCount: asJsonNumber(reconRaw.parcels_count) ?? 0,
             mismatchCount: asJsonNumber(reconRaw.mismatch_count) ?? 0,
@@ -2970,7 +2973,11 @@ export function mapFieldopsEorEnvelope(
               ? { cashByCurrency: mapEorCashByCurrency(reconRaw.cash_by_currency) }
               : {}),
           };
-          return Object.freeze(routeRunId === null ? base : { ...base, routeRunId });
+          return Object.freeze({
+            ...base,
+            ...(routeRunId === null ? {} : { routeRunId }),
+            ...(legacyCashCounted === null ? {} : { legacyCashCounted }),
+          });
         })()
       : null;
   const lastRecon: MobileV2EorLastRecon | null =
@@ -2985,6 +2992,7 @@ export function mapFieldopsEorEnvelope(
     asNonEmpty(lastReconRaw.wallet_status) !== null
       ? (() => {
           const routeRunId = asNonEmpty(lastReconRaw.route_run_id);
+          const legacyCashCounted = asJsonNumber(lastReconRaw.legacy_cash_counted);
           const base = {
             decisionLogId: asNonEmpty(lastReconRaw.decision_log_id) ?? "",
             state: asNonEmpty(lastReconRaw.state) ?? "",
@@ -2999,7 +3007,11 @@ export function mapFieldopsEorEnvelope(
               ? { cashByCurrency: mapEorCashByCurrency(lastReconRaw.cash_by_currency) }
               : {}),
           };
-          return Object.freeze(routeRunId === null ? base : { ...base, routeRunId });
+          return Object.freeze({
+            ...base,
+            ...(routeRunId === null ? {} : { routeRunId }),
+            ...(legacyCashCounted === null ? {} : { legacyCashCounted }),
+          });
         })()
       : null;
   return Object.freeze({

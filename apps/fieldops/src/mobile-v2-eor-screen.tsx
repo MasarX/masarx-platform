@@ -53,6 +53,7 @@ export interface MobileV2EorLastReconView {
   readonly cashDeclared: number;
   readonly cashCounted: number;
   readonly cashVariance: number;
+  readonly legacyCashCounted?: number;
   readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
   readonly walletStatus: string;
   readonly submittedAt: string | null;
@@ -63,6 +64,7 @@ export interface MobileV2EorScreenProps {
   readonly summary: MobileV2EorSummary;
   readonly checklist: ReadonlyArray<MobileV2EorChecklistItem>;
   readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null | undefined;
+  readonly legacyCashCounted?: number | undefined;
   readonly checked: ReadonlySet<string>;
   readonly lastRecon?: MobileV2EorLastReconView | null;
   readonly currency?: string;
@@ -100,7 +102,12 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const lastRecon = props.lastRecon ?? null;
   const currency = props.currency ?? "";
   const lastCash = lastRecon?.cashByCurrency;
-  const showLegacyCash = lastCash === undefined && cashByCurrency === undefined;
+  const showLegacyCash = lastCash === undefined;
+  const cashCountIncomplete = props.legacyCashCounted === undefined &&
+    cashByCurrency?.some(({ counted }) => counted === null);
+  const cashRecovery = cashByCurrency === null ? copy.cashCurrencyRecovery
+    : cashCountIncomplete ? copy.cashCountRecovery
+      : undefined;
   const walletStatus = lastRecon?.walletStatus;
   const walletLabel = walletStatus === "synced" ? copy.walletSynced
     : walletStatus === "stale" ? copy.walletStale
@@ -108,6 +115,8 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
         : copy.cashUnavailable;
   const formatCash = (amount: number, code: string) =>
     `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency: code, currencyDisplay: "code" }).format(amount)}\u2069`;
+  const formatLegacyCount = (amount: number) =>
+    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + String(amount) + "\u2069");
   const cashSubtitle = cashByCurrency === null
     ? copy.cashCurrencyUnavailable
     : cashByCurrency?.length === 0
@@ -175,7 +184,13 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
             const on = checked.has(item.id);
             const cash = item.id === "cash";
             const label = cash ? copy.cashHandover : item.label;
-            const subtitle = cash ? cashSubtitle ?? item.sub : item.sub;
+            const subtitle = cash
+              ? [
+                  cashSubtitle ?? item.sub,
+                  props.legacyCashCounted === undefined ? undefined : formatLegacyCount(props.legacyCashCounted),
+                  cashRecovery,
+                ].filter(Boolean).join("\n")
+              : item.sub;
             return (
               <Pressable
                 key={item.id}
@@ -322,10 +337,16 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                     <Text key={currency} style={{ color: theme.ink, writingDirection: direction }}>
                       {copy.cashCurrencyLine
                         .replace("{declared}", () => formatCash(declared, currency))
-                        .replace("{counted}", () => counted === null ? copy.cashUnavailable : formatCash(counted, currency))
+                        .replace("{counted}", () => counted !== null ? formatCash(counted, currency)
+                          : lastRecon.legacyCashCounted === undefined ? copy.cashUnavailable : copy.cashUnassigned)
                         .replace("{variance}", () => counted === null ? copy.cashUnavailable : formatCash(counted - declared, currency))}
                     </Text>
                   ))}
+                  {lastRecon.legacyCashCounted === undefined ? null : (
+                    <Text style={{ color: theme.ink, writingDirection: direction }}>
+                      {formatLegacyCount(lastRecon.legacyCashCounted)}
+                    </Text>
+                  )}
                   <Text style={{ color: theme.ink, writingDirection: direction }}>
                     {lastCash === undefined || lastCash === null ? copy.cashCurrencyUnavailable : lastCash.length === 0 ? copy.noCashCollected : null}
                     {lastCash?.length === 0 || lastCash == null ? "\n" : null}
@@ -375,7 +396,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
           size="lg"
           icon={allDone ? "check-double" : "alert"}
           onPress={props.onComplete}
-          disabled={props.isCompleting === true || cashByCurrency === null}
+          disabled={props.isCompleting === true || cashRecovery !== undefined}
           accessibilityLabel={allDone ? copy.handBackLabel : copy.completeChecklist}
           style={{ marginTop: MOBILE_V2_SPACING.md }}
         >

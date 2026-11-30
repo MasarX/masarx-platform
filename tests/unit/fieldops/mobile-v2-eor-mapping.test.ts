@@ -165,6 +165,36 @@ describe("FieldOps end-of-route cash by currency", () => {
     expect(rendered).toContain(amount("AED", -5));
     expect(rendered).toContain(amount("SAR", 5));
     expect(rendered).not.toContain("165.75");
+
+    const { recon: missingCurrency } = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: null },
+    }), FIXTURE);
+    const blocked = MobileV2EorScreen({
+      theme: MOBILE_V2_THEMES.light, locale, checklist, summary,
+      cashByCurrency: missingCurrency?.cashByCurrency,
+      checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
+    });
+    expect(JSON.stringify(blocked)).toContain('"disabled":true');
+    expect(JSON.stringify(blocked)).toContain(locale === "ar"
+      ? "اطلب من فريق التوزيع تصحيح عملة المبلغ المحصّل"
+      : "Ask dispatch to correct the collection currency");
+
+    const unknownCounts = buckets.map((bucket) => ({ ...bucket, counted: null }));
+    const { recon: historical, lastRecon: historicalReadback } = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: unknownCounts, legacy_cash_counted: 120.75 },
+      last_recon: {
+        ...rawRecon, cash_counted: 120.75, cash_variance: -45,
+        decision_log_id: key, state: "with_variances",
+        cash_by_currency: unknownCounts, legacy_cash_counted: 120.75,
+      },
+    }), FIXTURE);
+    const historicalScreen = MobileV2EorScreen({
+      theme: MOBILE_V2_THEMES.light, locale, checklist, summary, lastRecon: historicalReadback,
+      cashByCurrency: historical?.cashByCurrency, legacyCashCounted: historical?.legacyCashCounted,
+      checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
+    });
+    expect(JSON.stringify(historicalScreen)).toContain('"disabled":false');
+    expect(JSON.stringify(historicalScreen).match(/"children":"[^"]*120\.75/g)).toHaveLength(2);
   });
 });
 

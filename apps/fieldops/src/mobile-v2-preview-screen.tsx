@@ -4954,6 +4954,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 summary={liveEor.summary}
                 checklist={liveEor.checklist}
                 cashByCurrency={liveEor.recon?.cashByCurrency}
+                legacyCashCounted={liveEor.recon?.legacyCashCounted}
                 checked={eorChecked}
                 lastRecon={liveEor.lastRecon}
                 currency={profile.currency}
