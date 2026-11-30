@@ -128,14 +128,14 @@ export function MobileV2CodLedgerScreen(
   const lastHandoff = props.lastHandoff ?? null;
   const currency = props.currency ?? "SAR";
   const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
-  // sees warning color when actual collected diverges from what their
+  // sees a signed value when actual collected diverges from what their
   // completed stops imply. Matches design canvas ScrCOD semantics.
   const armedExpected = props.armedExpected ?? 0;
   const variance = collected - armedExpected;
-  const varianceColor = variance === 0 ? theme.success : theme.warning;
   // #600: mixed currencies get one hero line per currency, never a sum.
   const mixed = (props.codTotals?.length ?? 0) > 1;
   const heroLines = mixed
@@ -146,18 +146,18 @@ export function MobileV2CodLedgerScreen(
           collected: formatMobileV2CurrencyCompact(t.collected, t.currency),
           expected: formatMobileV2CurrencyCompact(t.expected, t.currency),
           variance: `${v > 0 ? "+" : ""}${formatMobileV2CurrencyCompact(v, t.currency)}`,
-          varianceColor: v === 0 ? theme.success : theme.warning,
         };
       })
-    : [{ key: currency, collected: collected.toLocaleString(), expected: expected.toLocaleString(), variance: formatVariance(variance), varianceColor }];
+    : [{ key: currency, collected: collected.toLocaleString(), expected: expected.toLocaleString(), variance: formatVariance(variance) }];
   type HeroLine = (typeof heroLines)[number];
-  const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle) =>
+  const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
     heroLines.map((l) => (
       <Text
         key={l.key}
-        // Pin each currency run LTR, as the per-stop amount does.
+        // Pin each currency run, and every signed variance, LTR as the
+        // per-stop amount does, so RTL cannot move the sign or the code.
         // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-        dir={mixed ? "ltr" : undefined}
+        dir={ltr ? "ltr" : undefined}
         style={{ fontSize: mixed ? 16 : 24, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, ...style(l) }}
       >
         {pick(l)}
@@ -197,7 +197,7 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Collected
+                {strings.codLedger.collected}
               </Text>
               {renderHeroValues((l) => l.collected, () => ({ color: theme.onChrome }))}
             </FxCol>
@@ -213,7 +213,7 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Expected
+                {strings.codLedger.expected}
               </Text>
               {renderHeroValues((l) => l.expected, () => ({ color: theme.onChrome, opacity: 0.7 }))}
             </FxCol>
@@ -229,9 +229,11 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Variance
+                {strings.codLedger.variance}
               </Text>
-              {renderHeroValues((l) => l.variance, (l) => ({ color: l.varianceColor }))}
+              {/* onChrome passes 4.5:1 in every theme; light success and warning
+                  do not (#1110). The sign carries over, short or balanced. */}
+              {renderHeroValues((l) => l.variance, () => ({ color: theme.onChrome }), true)}
             </FxCol>
           </FxRow>
         </View>
