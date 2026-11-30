@@ -18,7 +18,7 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.path == '.github/workflows/deploy.yml' &&
-      github.event.workflow_run.conclusion == 'failure'
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     concurrency:
@@ -35,22 +35,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           repo="repos/$GITHUB_REPOSITORY"
-          failures="$(gh api --paginate --slurp "$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" |
-            jq -r '
+          jobs="$(gh api --paginate --slurp "$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"
+          timeout_job_id=
+          if [[ "$RUN_CONCLUSION" == cancelled ]]; then
+            reportable="$(jq -r '
+              any(.[].jobs[]; .conclusion == "timed_out" or (.name == "dev-health" and .conclusion == "failure"))
+            ' <<< "$jobs")"
+            if [[ "$reportable" == false ]]; then
+              # GitHub can mark a timed-out job cancelled and record the reason on its check run.
+              cancelled_ids="$(jq -r '.[].jobs[] | select(.conclusion == "cancelled") | .id' <<< "$jobs")"
+              while IFS= read -r job_id && [[ -n "$job_id" ]]; do
+                [[ "$job_id" =~ ^[1-9][0-9]*$ ]]
+                timed_out="$(gh api --paginate --slurp "$repo/check-runs/$job_id/annotations?per_page=100" |
+                  jq -r '
+                    any(.[][]; .path == ".github" and .start_line == 1 and .annotation_level == "failure"
+                      and (.message | startswith("The job has exceeded the maximum execution time of ")))
+                  ')"
+                if [[ "$timed_out" == true ]]; then
+                  timeout_job_id="$job_id"
+                  break
+                fi
+              done <<< "$cancelled_ids"
+              [[ -n "$timeout_job_id" ]] || exit 0
+            fi
+          fi
+          failures="$(jq -r --arg timeout_job_id "$timeout_job_id" '
               .[].jobs[]
-              | select(.conclusion == "failure" or .conclusion == "timed_out")
+              | select(.conclusion == "failure" or .conclusion == "timed_out" or (.id | tostring) == $timeout_job_id)
               | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","summary"))
               | .name as $job
               | [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out")] as $steps
-              | if ($steps | length) == 0 then "- `\($job)` / step unavailable"
+              | if (.id | tostring) == $timeout_job_id then "- `\($job)` / job timed out"
+                elif ($steps | length) == 0 then "- `\($job)` / step unavailable"
                 else $steps[] | "- `\($job)` / step \(.number)" +
                   (if (.name | test("^[A-Za-z0-9 ()_-]{1,100}$")) then " (\(.name))" else "" end)
                 end
-            ')"
+            ' <<< "$jobs")"
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
           marker='<!-- masarx-dev-deploy-failure -->'
           body="$(printf 'Owner: MasarX Delivery\n\nRun: %s\n\n%s\n' "$run" "${failures:-Failure details unavailable in Actions}")"
