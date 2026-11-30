@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
 
-const { connection, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const hosted = '@disposable-backend';
+const policyCategories: readonly string[] = fieldopsPolicyCategories;
 
 type Driver = {
   id: string;
@@ -17,19 +18,24 @@ type Driver = {
 };
 type ParcelStatus = { code: string; status: string };
 type DriverTask = { task_id: string };
-type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string };
+type PolicyIds = { settings_id: string; settings_version_id: string };
+type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
+type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
+  policyIdentity?: Partial<PolicyIdentity> };
 type CaseEvidence = { drivers: [Driver, Driver]; rpcs: RpcResult[] };
 
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
-  'resolve_fieldops_stop_detail_v1', 'resolve_settings_row_from_policy_context_v1', 'record_scan_event_v1',
+  'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1',
 ]);
-const observedPolicies = new Set(['map_policy', 'scan_policy', 'mobile_attestation_policy']);
+const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
+const policyScopes = new Set(['tenant', 'global', 'client', 'sender', 'source', 'resource']);
 const safeValues = new Set([
   'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
-  'stop_parcel', 'scanner', 'manual_entry', '23514', reason,
+  'stop_parcel', 'scanner', 'manual_entry', '23514', reason, ...policyScopes,
 ]);
-const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'code', 'status', 'barcode', 'mode', 'reason', 'sample'];
+const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'code', 'status', 'barcode', 'mode', 'reason', 'sample',
+  'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
 const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
 const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -42,9 +48,8 @@ const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evide
 const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
 const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
-function fixture(): [Driver, Driver] {
-  const { drivers } = JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
-  return drivers;
+function fixture(): { drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds> } {
+  return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
 
 function rpc(name: string) {
@@ -53,19 +58,29 @@ function rpc(name: string) {
     && response.request().method() === 'POST';
 }
 
+function rpcName(request: Request, origin: string) {
+  const url = new URL(request.url());
+  if (url.origin !== origin || request.method() !== 'POST') return undefined;
+  return /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(url.pathname)?.[1];
+}
+
+function requestPolicy(request: Request, name: string) {
+  if (!name.startsWith('resolve_')) return undefined;
+  const category = request.postDataJSON()?.p_category;
+  if (typeof category === 'string' && observedPolicies.has(category)) return category;
+  const scoped = name.slice('resolve_'.length).replace(/_v\d+$/, '');
+  return observedPolicies.has(scoped) ? scoped : undefined;
+}
+
 function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a') {
   const origin = apiOrigin();
   const requests = new WeakMap<Request, RpcResult>();
   page.on('request', request => {
-    const url = new URL(request.url());
-    const name = /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(url.pathname)?.[1];
-    if (url.origin !== origin || request.method() !== 'POST' || !name || !observedRpcs.has(name)) return;
-    const result: RpcResult = { name, driver, status: null };
-    if (name === 'resolve_settings_row_from_policy_context_v1') {
-      const policy = request.postDataJSON()?.p_category;
-      if (!observedPolicies.has(policy)) return;
-      result.policy = policy;
-    }
+    const name = rpcName(request, origin);
+    if (!name) return;
+    const policy = requestPolicy(request, name);
+    if (!policy && !observedRpcs.has(name)) return;
+    const result: RpcResult = { name, driver, status: null, policy };
     requests.set(request, result);
     evidence.rpcs.push(result);
   });
@@ -241,7 +256,7 @@ async function phase(info: TestInfo, name: string, action: () => Promise<void>, 
 }
 
 test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
-  const [driver, other] = fixture();
+  const { drivers: [driver, other] } = fixture();
   try {
     await phase(info, 'sign-in', async () => {
       await signIn(page, baseURL!, driver, 'a');
@@ -257,6 +272,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       const cases = ['route-isolation', 'stop-readback', 'design-capture'];
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan');
+        for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
     }
@@ -268,6 +284,63 @@ test.beforeEach(async ({ page, baseURL }, info) => {
   if (info.project.name !== 'auth') await allowFixtureOrigins(page, baseURL!);
 });
 
+function policyCaseName(category: string, driver: 'a' | 'b') {
+  return `policy-${category.replaceAll('_', '-')}-${driver}`;
+}
+
+async function responseRow(response: Response) {
+  const body = await response.json().catch(() => null);
+  return Array.isArray(body) ? body[0] : body;
+}
+
+async function assertTenantPolicy(page: Page, category: string, driver: 'a' | 'b', expected: PolicyIdentity,
+  evidence: CaseEvidence) {
+  const origin = apiOrigin();
+  const [response] = await Promise.all([
+    page.waitForResponse(async response => {
+      const request = response.request();
+      const name = rpcName(request, origin);
+      if (!name?.startsWith('resolve_')) return false;
+      const policy = requestPolicy(request, name);
+      if (policy) return policy === category;
+      // A scoped resolver may use a different RPC name. Bind it to the seeded policy row.
+      return response.ok() && (await responseRow(response))?.settings_id === expected.settings_id;
+    }, { timeout: 15_000 }),
+    page.goto('/'),
+  ]);
+  const row = await responseRow(response);
+  const id = (value: unknown) => typeof value === 'string' && opaqueId.test(value) ? value : undefined;
+  const identity = {
+    scope_type: policyScopes.has(row?.scope_type) ? row.scope_type : undefined,
+    scope_id: id(row?.scope_id), settings_id: id(row?.settings_id), settings_version_id: id(row?.settings_version_id),
+  };
+  evidence.rpcs.push({
+    name: rpcName(response.request(), origin)!, driver, status: response.status(), policy: category,
+    code: !response.ok() && typeof row?.code === 'string' && sqlCode.test(row.code) ? row.code : undefined,
+    policyIdentity: response.ok() ? identity : undefined,
+  });
+  expect(response.status()).toBe(200);
+  expect(identity).toEqual(expected);
+  expect(Boolean(row?.value && typeof row.value === 'object')).toBe(true);
+}
+
+for (const driver of ['a', 'b'] as const) {
+  test.describe(`tenant policy reads for driver ${driver.toUpperCase()}`, () => {
+    test.use({ storageState: async ({}, use) => { await use(sessionFile(driver)); } });
+    for (const category of policyCategories) {
+      const name = policyCaseName(category, driver);
+      test(name, { tag: [hosted, '@policy'] }, async ({ page }, info) => {
+        const { drivers, organizationId, policies } = fixture();
+        const evidence: CaseEvidence = { drivers, rpcs: [] };
+        const { settings_id, settings_version_id } = policies[category];
+        await phase(info, name, async () => assertTenantPolicy(page, category, driver, {
+          scope_type: 'tenant', scope_id: organizationId, settings_id, settings_version_id,
+        }, evidence), evidence);
+      });
+    }
+  });
+}
+
 async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { task_id: string }[]) {
   const ids = tasks.map(row => row.task_id).filter(id => id.startsWith('stop:'));
   expect(ids).toEqual([`stop:${driver.routeStopId}`]);
@@ -278,7 +351,7 @@ async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { t
 }
 
 test('each signed-in driver sees only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
-  const evidence: CaseEvidence = { drivers: fixture(), rpcs: [] };
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;
   observeRpcs(page, evidence);
   try {
@@ -308,7 +381,7 @@ test('each signed-in driver sees only their assigned stop', { tag: hosted }, asy
 });
 
 test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page }, info) => {
-  const evidence: CaseEvidence = { drivers: fixture(), rpcs: [] };
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;
   observeRpcs(page, evidence);
   try {
@@ -332,7 +405,7 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
 });
 
 test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
-  const [driver] = fixture();
+  const { drivers: [driver] } = fixture();
   await phase(info, 'design-capture', async () => {
     await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
@@ -402,7 +475,7 @@ for (const [name, mode, index] of [
   ['handheld-scan', 'scanner', 1],
 ] as const) {
   test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page }, info) => {
-    const evidence: CaseEvidence = { drivers: fixture(), rpcs: [] };
+    const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
     const [driver, other] = evidence.drivers;
     observeRpcs(page, evidence);
     const barcode = driver.parcels[index].barcode;
@@ -428,7 +501,7 @@ for (const [name, mode, index] of [
 }
 
 test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
-  const evidence: CaseEvidence = { drivers: fixture(), rpcs: [] };
+  const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;
   observeRpcs(page, evidence);
   await phase(info, 'denied-scan', async () => {

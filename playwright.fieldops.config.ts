@@ -31,7 +31,7 @@ function hostedJourneyConfig() {
       (["light", "dark"] as const).map(colorScheme => ({
         name: `${size}-${colorScheme}`,
         dependencies: ["auth"],
-        grepInvert: size === "desktop" && colorScheme === "light" ? /@auth\b/ : /@(auth|scan|today)\b/,
+        grepInvert: size === "desktop" && colorScheme === "light" ? /@auth\b/ : /@(auth|scan|today|policy)\b/,
         use: { viewport, colorScheme, hasTouch: size === "phone", storageState: path.join(backend, "driver-a.json") },
       })))],
     use: { baseURL, browserName: "chromium", serviceWorkers: "block", trace: "off", video: "off", screenshot: "off" },

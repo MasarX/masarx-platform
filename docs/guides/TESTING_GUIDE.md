@@ -213,6 +213,12 @@ database error codes. Failed assertions record their matcher and sanitized
 values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input.
 
+The policy cases observe the V2 shell's real RPC requests in each driver's
+signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+loader, incident, pickup, damage severity and delivery slot. Each case
+requires HTTP 200 and the seeded tenant's policy and version IDs. The
+artifact keeps the RPC outcome and opaque IDs without the policy values.
+
 #### Console V2 readiness
 
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
