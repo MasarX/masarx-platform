@@ -30,6 +30,9 @@ runners, the post-DEV browser report and the
 [suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
 uses the runners' file-listing mode.
 
+The UI job shares its locked dependency setup with Typecheck. Each runs for its
+own set of affected inputs, and a failure in either fails the required gate.
+
 Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.
 
@@ -53,6 +56,11 @@ Use this when editing scripts, plan tooling, or small helpers.
 ---
 
 ### 2) pgTAP (schema + RLS verification)
+
+When hosted CI selects database coverage, the from-zero build and six pgTAP
+shards upload their reports. `ci-gate` lists the results in its job summary and
+fails if the build or shard reports do not prove complete pgTAP and integration
+coverage.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
