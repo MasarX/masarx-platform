@@ -299,6 +299,21 @@ describeIfDb("mapping studio runtime save", () => {
     expect(mapped.rows[0].payload).toEqual({ shipment: { tracking_number: "SYNTHETIC-TRACK" },
       recipient: { name: "Synthetic recipient" }, address: { city: "Riyadh" } });
 
+    const { rows: [{ item: readback }] } = await client.query(
+      `SELECT api.ui_get_resource_v1('mapping_configs', $1::uuid) AS item`,
+      [result.mapping_config_id],
+    );
+    expect(readback.mapping_config).toEqual(savedMapping);
+    expect(readback.effective_mapping_config.transforms.shipment.tracking_number)
+      .toEqual(savedMapping.transforms.shipment.tracking_number);
+    expect(readback.effective_mapping_config.transforms.address.sa_short_code)
+      .toContain("shipment.destination.short_national_address");
+    expect(readback.inherited_mapping_paths).toEqual(expect.arrayContaining([
+      ["transforms", "address", "sa_short_code"],
+      ["sample_input"],
+    ]));
+    expect(readback.inherited_mapping_paths).not.toContainEqual(["transforms", "shipment", "tracking_number"]);
+
     const policyRow = await client.query(
       `SELECT policy
          FROM public.resolve_webhook_ingest_policy($1::uuid)
