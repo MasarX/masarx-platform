@@ -78,6 +78,45 @@ export function formatMobileV2CurrencyCompact(
   return `${value} ${sym}`;
 }
 
+/** A COD amount in one currency. */
+export interface MobileV2CodTotal {
+  readonly currency: string;
+  readonly amount: number;
+}
+
+/**
+ * #600: total COD per currency, in first-seen order. Amounts in different
+ * currencies are never added together; non-positive amounts are skipped.
+ */
+export function totalMobileV2CodByCurrency(
+  entries: ReadonlyArray<MobileV2CodTotal>,
+): ReadonlyArray<MobileV2CodTotal> {
+  const byCurrency = new Map<string, number>();
+  for (const e of entries) {
+    if (e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
+  }
+  return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
+}
+
+interface MobileV2CodHandover {
+  readonly amount: number;
+  readonly currency?: string | undefined;
+}
+
+/** Resolve the amount for a handover, which can record only one currency. */
+export function resolveMobileV2CodHandover(
+  totals: ReadonlyArray<{ readonly currency: string; readonly expected: number }>,
+  fallback: MobileV2CodHandover,
+): MobileV2CodHandover | null {
+  if (totals.length > 1) return null;
+
+  const total = totals[0];
+  return {
+    amount: Math.max(0, Math.floor(total?.expected ?? fallback.amount)),
+    currency: total?.currency ?? fallback.currency,
+  };
+}
+
 /**
  * Unit-system aware short formatting for distance/speed values.
  * Centralizes the kph/km/mph/mi suffix so screens never embed unit

@@ -9,7 +9,7 @@ import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -55,7 +55,7 @@ export interface MobileV2TodayScreenProps {
   readonly codExpected: number | null;
   readonly codCurrency: string;
   /** #600: one COD total per currency, present only when open stops mix currencies. */
-  readonly codTotals?: ReadonlyArray<{ readonly currency: string; readonly amount: number }>;
+  readonly codTotals?: ReadonlyArray<MobileV2CodTotal>;
   readonly blockers: ReadonlyArray<MobileV2TodayPreShiftBlocker>;
   readonly activeStop: MobileV2TodayActiveStop | null;
   readonly onOpenPreShift?: () => void;
