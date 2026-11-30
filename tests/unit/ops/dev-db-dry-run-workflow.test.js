@@ -79,10 +79,27 @@ test('runs the API proof only after successful DEV health and Edge publication f
   expect(isPublishedDevCandidate(binding)).toBe(true);
   for (const override of [
     { DEPLOY_ENV: 'stg' }, { DEPLOY_ENV: 'prod' }, { GITHUB_REF: 'refs/heads/topic' },
-    { API_CALLER_PUBLICATION: 'b'.repeat(40) + ':2' }, { GITHUB_RUN_ATTEMPT: '3' },
+    { API_CALLER_PUBLICATION: 'b'.repeat(40) + ':2' }, { GITHUB_RUN_ATTEMPT: '1' },
     { API_CALLER_PUBLICATION: '' },
   ]) {
     expect(isPublishedDevCandidate({ ...binding, ...override })).toBe(false);
+  }
+});
+
+test('accepts the first attempt publication when rerunning the proof on attempt two', () => {
+  const sha = 'a'.repeat(40);
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    DEPLOY_ENV: 'dev',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: sha,
+    GITHUB_RUN_ATTEMPT: '2',
+    API_CALLER_PUBLICATION: sha + ':1',
+  };
+  expect(isPublishedDevCandidate(env)).toBe(true);
+  expect(isPublishedDevCandidate({ ...env, API_CALLER_PUBLICATION: 'b'.repeat(40) + ':1' })).toBe(false);
+  for (const publication of [sha, `${sha}:0`, `${sha}:01`, `${sha}:1:2`]) {
+    expect(isPublishedDevCandidate({ ...env, API_CALLER_PUBLICATION: publication })).toBe(false);
   }
 });
 
