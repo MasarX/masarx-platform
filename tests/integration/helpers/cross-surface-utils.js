@@ -137,7 +137,7 @@ async function progressWorkflowUntilSettled(client, workflowRunId, options = {})
   throw new Error(`workflow run ${workflowRunId} did not settle after ${maxAttempts} progress attempts`);
 }
 
-async function createCrossSurfaceActors(client, label) {
+async function createCrossSurfaceActors(client, label, { driver } = {}) {
   const {
     createClient,
     createOrganization,
@@ -163,8 +163,8 @@ async function createCrossSurfaceActors(client, label) {
   const driverUserId = await createUser(
     client,
     organization.id,
-    `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-driver-${suffix}@example.com`,
-    { accessScopeType: 'tenant', userType: 'driver', rbacTemplateKey: 'driver' },
+    driver?.email || `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-driver-${suffix}@example.com`,
+    { id: driver?.id, fullName: driver?.fullName, accessScopeType: 'tenant', userType: 'driver', rbacTemplateKey: 'driver' },
   );
   const portalUserId = await createUser(
     client,
@@ -643,6 +643,7 @@ async function seedRouteRunWorkflowForShipment(client, input) {
   await setServiceContext(client, input.organizationId, input.userId);
   const { workflowRunId } = await startWorkflowRun(client, 'dispatch_route_run_v1', {
     organization_id: input.organizationId,
+    ...(input.routeBranchId ? { branch_id: input.routeBranchId } : {}),
     stops: [
       {
         client_id: input.clientId,

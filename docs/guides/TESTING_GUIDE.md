@@ -183,11 +183,32 @@ anon key and the role's generated sign-in inputs to the test app or test
 process as needed. Keep the connection file and credentials out of logs
 and artifacts.
 
+Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
+once after startup. It creates a synthetic tenant, drivers A and B with
+separate assigned stops, and their parcels. Its standard output contains
+only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
+from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
+
+Set the generated tenant's attestation mode with
+`node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
+`node scripts/ci-hosted/fieldops-fixture.cjs attestation off`. The command
+uses the fixture's tenant and verifies the resolved value as both drivers,
+with and without the generated branch, for device registration, location
+pings, scan recording and session opening. The browser lane selects
+`off` for its web fixture. Native test jobs can select the mode required by
+their case.
+
 Run `node scripts/ci-hosted/disposable-backend.cjs stop` in an always-run
 cleanup step in the same job. It removes the stack, volumes, network and
 connection file, including the seeded accounts and records.
 [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
 [Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
+The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
+tests password sign-in, same-tenant assignment isolation, stop read-back
+and parcel scans in the exported FieldOps web app. Its run artifact contains
+commit-bound case records and desktop and phone screenshots in light and
+dark. The handheld case exercises the scanner's keyboard input.
 
 #### Console V2 readiness
 

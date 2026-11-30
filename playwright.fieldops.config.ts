@@ -83,7 +83,11 @@ export default defineConfig({
   projects: runPwaSmoke ? [
     { name: "fieldops-android-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["Pixel 7"] } },
     { name: "fieldops-iphone-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["iPhone 13"] } },
-  ] : [{ name: "fieldops", testIgnore: /pwa\.spec\.ts/, use: { browserName: "chromium" } }],
+  ] : [{
+    name: "fieldops",
+    testIgnore: [/pwa\.spec\.ts/, /fieldops-driver-smoke\.spec\.ts/],
+    use: { browserName: "chromium" },
+  }],
   timeout: positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000),
   ...(globalTimeout ? { globalTimeout } : {}),
   // Same-renderer visual baselines (mobile-v2-visual-baseline.spec.ts) live

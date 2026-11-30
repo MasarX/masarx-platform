@@ -1,0 +1,188 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { randomBytes, randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { parseEnv } = require('node:util');
+
+const reason = 'scanner_unavailable';
+const ingestRpcs = [
+  'register_user_device_v1', 'record_location_ping_v1', 'record_scan_event_v1', 'open_ops_session_v1',
+];
+
+function fixtureDirectory() {
+  const { GITHUB_ACTIONS, RUNNER_ENVIRONMENT, RUNNER_TEMP } = process.env;
+  assert(GITHUB_ACTIONS === 'true' && RUNNER_ENVIRONMENT === 'github-hosted'
+    && process.platform === 'linux' && path.isAbsolute(RUNNER_TEMP || ''));
+  return path.join(RUNNER_TEMP, 'disposable-backend');
+}
+
+function connection() {
+  const directory = fixtureDirectory();
+  assert.match(fs.readFileSync(path.join(directory, 'project'), 'utf8'), /^journey-[a-f0-9]{16}$/);
+  const values = parseEnv(fs.readFileSync(path.join(directory, 'connection.env'), 'utf8'));
+  const api = new URL(values.SUPABASE_URL);
+  const db = new URL(values.DATABASE_URL);
+  assert(api.protocol === 'http:' && api.host.startsWith('127.0.0.1:') && api.href === api.origin + '/');
+  assert(db.protocol === 'postgresql:' && db.host.startsWith('127.0.0.1:') && db.pathname === '/postgres'
+    && !db.search && !db.hash);
+  return values;
+}
+
+async function upsertPolicy(db, category, scope, id, value, version) {
+  const { rowCount } = await db.query(
+    'SELECT * FROM public.upsert_settings_value_v1($1, $2, $3, $4, $5, $6)',
+    [category, scope, id, value, version, 'Generated FieldOps CI fixture'],
+  );
+  assert.equal(rowCount, 1);
+}
+
+async function seed(db, values, stage) {
+  const { createClient } = require('@supabase/supabase-js');
+  const {
+    createCrossSurfaceActors, createShipmentViaUi, seedRouteRunWorkflowForShipment, assignRouteRunToDriver,
+  } = require('../../tests/integration/helpers/cross-surface-utils');
+  const { createUser, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (input, init) => fetch(input, {
+      ...init, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    }) },
+  });
+  stage('create generated Auth accounts');
+  const drivers = [];
+  for (const label of ['A', 'B']) {
+    const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
+    const password = randomBytes(24).toString('base64url') + 'A1!';
+    const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
+    assert(!error && data.user?.id);
+    drivers.push({ id: data.user.id, fullName: 'Synthetic Driver ' + label, email, password });
+  }
+  stage('seed generated tenant and driver roles');
+  const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
+  const { organizationId, branchId, clientId, operatorUserId } = actors;
+  assert.equal(actors.driverUserId, drivers[0].id);
+  await createUser(db, organizationId, drivers[1].email, {
+    id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
+  });
+  await setServiceContext(db, operatorUserId, organizationId);
+  await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
+  const { rows: [scan] } = await db.query(
+    "SELECT cached_value FROM public.settings WHERE category = 'scan_policy' AND scope_type = 'client' AND scope_id = $1",
+    [clientId],
+  );
+  const scanPolicy = {
+    ...scan.cached_value,
+    version: 3,
+    enabled: true,
+    accepted_scan_types: [...new Set([...scan.cached_value.accepted_scan_types, 'stop_parcel'])],
+    scan_input_modes: ['scanner'],
+    manual_entry: { enabled: true, reason_codes: [reason] },
+  };
+  await upsertPolicy(db, 'scan_policy', 'tenant', organizationId, scanPolicy, 3);
+  await upsertPolicy(db, 'scan_policy', 'client', clientId, scanPolicy, 3);
+
+  for (const [index, driver] of drivers.entries()) {
+    stage('create generated shipment and parcels');
+    const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
+    const shipment = await createShipmentViaUi(db, input);
+    assert.equal(shipment.result.status, 'shipment_created');
+    await setServiceContext(db, operatorUserId, organizationId);
+    const boxCount = index === 0 ? 2 : 1;
+    await db.query('SELECT * FROM public.ensure_shipment_boxes($1, $2)', [shipment.shipmentId, boxCount]);
+    const { rows: parcels } = await db.query(
+      'SELECT id, barcode FROM public.shipment_boxes WHERE shipment_id = $1 ORDER BY box_number',
+      [shipment.shipmentId],
+    );
+    assert.equal(parcels.length, boxCount);
+    stage('create and assign generated route stop');
+    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId: shipment.shipmentId });
+    const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
+    assert.equal(assignment.status, 'assigned');
+    Object.assign(driver, {
+      shipmentId: shipment.shipmentId, trackingNumber: shipment.trackingNumber,
+      routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
+    });
+  }
+  return { organizationId, branchId, operatorUserId, drivers };
+}
+
+async function attestation(db, mode, fixture) {
+  const { organizationId, branchId, operatorUserId, drivers } = fixture;
+  const { setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const category = 'mobile_attestation_policy';
+  const enabled = mode === 'enforce';
+  await setServiceContext(db, operatorUserId, organizationId);
+  const { rows: [current] } = await db.query(
+    'SELECT value, scope_type FROM public.resolve_mobile_attestation_policy($1)',
+    [{ organization_id: organizationId, user_id: drivers[0].id, resource_id: branchId }],
+  );
+  assert(['global', 'tenant'].includes(current.scope_type));
+  await upsertPolicy(db, category, 'tenant', organizationId, {
+    ...current.value, version: 1, enabled, mode, enforce_rpcs: ingestRpcs,
+    allow_background_without_attestation: false,
+  }, 1);
+  for (const driver of drivers) {
+    await setAuthContext(db, driver.id, { organization_id: organizationId });
+    for (const resourceId of [null, branchId]) {
+      const { rows: [resolved] } = await db.query(
+        'SELECT value, scope_id, scope_type FROM public.resolve_mobile_attestation_policy($1)',
+        [{ organization_id: organizationId, user_id: driver.id, resource_id: resourceId }],
+      );
+      assert.equal(resolved.scope_type, 'tenant');
+      assert.equal(resolved.scope_id, organizationId);
+      assert.equal(resolved.value.enabled, enabled);
+      assert.equal(resolved.value.mode, mode);
+      assert.deepEqual(resolved.value.enforce_rpcs, ingestRpcs);
+      assert.equal(resolved.value.allow_background_without_attestation, false);
+    }
+  }
+}
+
+async function main() {
+  const [command, mode] = process.argv.slice(2);
+  const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
+  const values = connection();
+  process.env.DATABASE_URL = values.DATABASE_URL;
+  const { Client } = require('pg');
+  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+  let stage = 'connect to disposable fixture';
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    if (command === 'seed') {
+      assert(!fs.existsSync(file), 'FieldOps fixture already exists');
+      const fixture = await seed(db, values, value => { stage = value; });
+      stage = 'commit generated fixtures';
+      await db.query('COMMIT');
+      fs.writeFileSync(file, JSON.stringify(fixture), { mode: 0o600, flag: 'wx' });
+      console.log(JSON.stringify({
+        organizationId: fixture.organizationId,
+        branchId: fixture.branchId,
+        drivers: fixture.drivers.map(({ id, shipmentId, routeRunId, routeStopId, parcels }) => ({
+          id, shipmentId, routeRunId, routeStopId, parcelIds: parcels.map(parcel => parcel.id),
+        })),
+      }));
+    } else {
+      stage = 'apply and read back tenant attestation policy';
+      assert(command === 'attestation' && ['enforce', 'off'].includes(mode));
+      await attestation(db, mode, JSON.parse(fs.readFileSync(file, 'utf8')));
+      await db.query('COMMIT');
+      console.log(`FieldOps tenant attestation: ${mode} for ${ingestRpcs.join(', ')}`);
+    }
+  } catch (error) {
+    const code = /^[A-Z0-9]{5}$/.test(error.code) ? ` (${error.code})` : '';
+    throw new Error(stage + ' failed' + code);
+  } finally {
+    await db.end();
+  }
+}
+
+if (require.main === module) main().catch(error => {
+  console.error('FieldOps fixture: ' + (error.message.endsWith(' failed') || / failed \([A-Z0-9]{5}\)$/.test(error.message)
+    ? error.message : 'invalid disposable connection or fixture command'));
+  process.exitCode = 1;
+});
+
+module.exports = { connection, fixtureDirectory, reason };

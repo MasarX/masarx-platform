@@ -31,6 +31,10 @@ permissions:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: signed-in-browser-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -54,7 +58,46 @@ jobs:
         id: backend
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'Tested commit: %s\n' "$GITHUB_SHA"
           node scripts/ci-hosted/disposable-backend.cjs start
+      - name: Seed generated drivers and read back the tenant attestation policy
+        run: |
+          node scripts/ci-hosted/fieldops-fixture.cjs seed
+          node scripts/ci-hosted/fieldops-fixture.cjs attestation off
+      - name: Export the FieldOps web app
+        env:
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+          NEXT_PUBLIC_AUTH_METHODS: password
+          NEXT_PUBLIC_LOCALE: en
+        run: |
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
+          export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
+          node scripts/ops/mobile/run-fieldops-expo.js export --platform web \
+            --output-dir "$RUNNER_TEMP/disposable-backend/fieldops-web" --max-workers 1
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Run the FieldOps driver journey
+        id: journey
+        env:
+          FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/playwright.fieldops-driver.config.cjs 2>&1 |
+            sed -u -nE '/FIELDOPS_CASE (desktop|phone)-(light|dark) [a-z-]+ (PASS|FAIL)$/p'
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
+      - name: Upload FieldOps driver evidence
+        if: ${{ !cancelled() && steps.journey.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: fieldops-driver-journey-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fieldops-journey-evidence/*.png
+            ${{ runner.temp }}/fieldops-journey-evidence/*.json
+          if-no-files-found: ${{ steps.journey.outcome == 'success' && 'error' || 'warn' }}
+          retention-days: 1
+          include-hidden-files: false
