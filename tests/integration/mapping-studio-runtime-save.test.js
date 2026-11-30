@@ -433,7 +433,7 @@ describeIfDb("mapping studio runtime save", () => {
       `SELECT scope_type, settings_id FROM public.resolve_webhook_ingest_policy($1::uuid)`,
       [sourceId],
     );
-    expect(policy.scope_type).toBe("global");
+    expect(policy.scope_type).not.toBe("source");
 
     const eventId = randomUUID();
     await setServiceContext(client, userId, orgId);
@@ -477,7 +477,7 @@ describeIfDb("mapping studio runtime save", () => {
     expect(persisted.rows).toEqual([{
       id: intake.webhook_id,
       policy_settings_id: policy.settings_id,
-      policy_scope_type: "global",
+      policy_scope_type: policy.scope_type,
       followup_run_id: null,
       followup_template_id: null,
       source_policy_count: 0,

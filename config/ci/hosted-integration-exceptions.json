@@ -214,7 +214,7 @@
     "file": "tests/integration/mapping-studio-runtime-save.test.js",
     "kind": "known-failure",
     "runner": "Hosted integration",
-      "reason": "Webhook mapping persistence differs from the saved mapping contract (#927)",
+    "reason": "The verbatim webhook mapping save test fails because persistence adds inherited defaults (#927)",
     "issue": "#575",
     "expires": "2026-12-08"
   }
