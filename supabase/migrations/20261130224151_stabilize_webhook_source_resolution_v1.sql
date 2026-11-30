@@ -330,7 +330,11 @@ BEGIN
         RETURN jsonb_build_object(
           'correlation_id', v_correlation_id,
           'status', COALESCE(v_existing_ack.status_code, v_ack_status),
-          'headers', COALESCE(v_existing_ack.ack_headers, '{}'::jsonb),
+          -- Redacted history is a scalar. The receiver expects a header object.
+          'headers', CASE
+            WHEN jsonb_typeof(v_existing_ack.ack_headers) = 'object' THEN v_existing_ack.ack_headers
+            ELSE jsonb_build_object('content-type', 'application/json')
+          END,
           'body', COALESCE(v_existing_ack.ack_body, jsonb_build_object()),
           'ack_outcome', 'ack_replayed',
           'response_outcome', v_response_outcome,

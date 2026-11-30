@@ -408,6 +408,7 @@ SELECT ok(
     JOIN public.webhook_ack_history ah ON ah.webhook_inbox_id = (r.response->>'webhook_id')::UUID
     WHERE r.label = 'claim-winner' AND r.response->>'workflow_run_id' IS NOT NULL
       AND ah.ack_outcome = 'ack_sent' AND ah.idempotency_key IS NULL
+      AND ah.ack_headers = to_jsonb('REDACTED'::TEXT)
   ) AND NOT EXISTS (
     SELECT 1 FROM public.webhook_ack_history ah JOIN identity_sources s ON s.source_id = ah.webhook_source_id
     WHERE s.key = 'sibling' AND ah.idempotency_key = 'claim-race-key'
