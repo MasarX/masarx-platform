@@ -11,6 +11,7 @@ let worker;
 let jsonRequest;
 let verifyDispatcher;
 let runDispatcherReadout;
+let targetOrigin;
 let customDomainFailures;
 let checkDomain;
 let checkDispatcherStage;
@@ -19,7 +20,7 @@ let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
-  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, customDomainFailures, checkDomain, checkDispatcherStage,
+  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
     verifyServedRoutes } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
@@ -494,4 +495,66 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   });
   expect(job.steps.filter(step => step !== readout).every(step =>
     !/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/.test(JSON.stringify(step)))).toBe(true);
+});
+
+const stagingWorkflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+const stagingReadoutEnv = {
+  ...readoutEnv,
+  DEPLOY_ENV: 'stg',
+  DEPLOY_TARGET_ENV: 'stg',
+  GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
+  STG_RELEASE_REF_PATTERN: stagingWorkflow.env.STG_RELEASE_REF_PATTERN,
+};
+
+test('staging uses only the configured staging Console V2 origin and allowlist', () => {
+  const staging = {
+    DEPLOY_ENV: 'stg',
+    CONSOLE_V2_DEV_ORIGIN: origin,
+    CORS_ALLOW_ORIGIN: origin,
+  };
+  const stagingOrigin = 'https://staging-console.example.test';
+  expect(() => targetOrigin(staging)).toThrow('CONSOLE_V2_STG_ORIGIN');
+  expect(() => targetOrigin({ ...staging, CONSOLE_V2_STG_ORIGIN: stagingOrigin })).toThrow('allowlist');
+  expect(targetOrigin({ ...staging, CONSOLE_V2_STG_ORIGIN: stagingOrigin, CORS_ALLOW_ORIGIN: stagingOrigin }))
+    .toBe(stagingOrigin);
+});
+
+test('staging runs the same live read with a staging-scoped synthetic dispatcher', async () => {
+  const runFixture = jest.fn().mockResolvedValue({ cleanupErrors: [], cleaned: true });
+  const readShipment = jest.fn();
+  await expect(runDispatcherReadout(stagingReadoutEnv, readShipment, runFixture)).resolves.toBeUndefined();
+  expect(runFixture).toHaveBeenCalledWith(stagingReadoutEnv, expect.objectContaining({
+    allowStaging: true,
+    marker: 'stg_console_v2_probe',
+    appMetadata: { dev_design_sweep: 'dispatcher' },
+  }), readShipment);
+});
+
+test.each([
+  { DEPLOY_TARGET_ENV: '' },
+  { DEPLOY_TARGET_ENV: 'dev' },
+  { GITHUB_REF: 'refs/heads/main' },
+  { GITHUB_REF: 'refs/tags/v1.2.3' },
+  { GITHUB_REF: 'refs/tags/v1.2.3-rc.01' },
+  { GITHUB_EVENT_NAME: 'pull_request' },
+])('a staging readout with mismatched binding never starts the fixture (%j)', async overrides => {
+  const runFixture = jest.fn();
+  await expect(runDispatcherReadout({ ...stagingReadoutEnv, ...overrides }, jest.fn(), runFixture))
+    .rejects.toThrow('DEV_DISPATCHER_UNVERIFIED');
+  expect(runFixture).not.toHaveBeenCalled();
+});
+
+test('the staging job runs the verified DEV publishing and readout steps with staging environment bindings', () => {
+  const { jobs } = stagingWorkflow;
+  const stage = jobs['console-v2-stg'];
+  expect(stage.environment).toBe('stg');
+  expect(stage.needs).toBe('database');
+  expect(stage.if).toContain("inputs.environment == 'stg'");
+  expect(stage.if).toContain("needs.database.outputs.edge_deployed == 'true'");
+  expect(stage.steps[0].run).toBe(jobs.database.steps[0].run);
+  expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
+  expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
+  expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
+  expect(stage.steps.slice(1)).toEqual(jobs['console-v2'].steps.slice(1));
+  expect(jobs.summary.needs).toContain('console-v2-stg');
 });

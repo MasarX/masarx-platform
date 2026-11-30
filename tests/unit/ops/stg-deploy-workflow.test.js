@@ -117,6 +117,39 @@ test.each([
   });
 
 test.each([
+  ['stg', 'true', 0],
+  ['dev', 'true', 1],
+  ['stg', 'false', 1],
+])('Console V2 staging guard with target %s and required settings %s exits %i',
+  (target, configured, status) => {
+    const guard = workflow.jobs['console-v2-stg'].steps[0];
+    expect(guard.env.CONFIGURED).toMatch(/\bvars\.CONSOLE_V2_STG_ORIGIN != ''\s*&&/);
+    expect(guard.env.CONFIGURED).not.toContain('CONSOLE_V2_DEV_ORIGIN');
+    const directory = mkdtempSync(join(tmpdir(), 'stg-console-v2-guard-'));
+    try {
+      const output = join(directory, 'guard');
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
+        env: {
+          ...process.env,
+          CONFIGURED: configured,
+          DEPLOY_ENV: 'stg',
+          DEPLOY_TARGET_ENV: target,
+          GITHUB_JOB: 'console-v2-stg',
+          GITHUB_OUTPUT: output,
+          GITHUB_REF: 'refs/tags/v0.2.0-rc.1',
+          STG_RELEASE_REF_PATTERN: workflow.env.STG_RELEASE_REF_PATTERN,
+        },
+        encoding: 'utf8',
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(status);
+      expect(readFileSync(output, 'utf8')).toBe(`configured=${status === 0}\n`);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+test.each([
   ['staging', deploy.run, [
     'elif [[ "$DEPLOY_ENV" == stg ]]; then',
     '  preapply_mode=renderer',

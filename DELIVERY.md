@@ -113,9 +113,8 @@ The nightly also runs extended calendar property cases with a recorded seed, Edg
 
 - `ci` runs per change and creates an isolated database with generated fixtures when the database lane runs.
 - `dev` hosts the integration database and receives deployments on merges to `main`. Use generated fixtures for validation.
-- `stg` is the GitHub environment for production-like qualification with generated test data. The first deployment is pending the owner's go and the staging configuration checks below.
+- `stg` is the GitHub environment for production-like qualification with generated test data. The owner gave the go for staging on 30 Nov. The first deployment requires the staging configuration checks below.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
-- DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
 - Follow the [environment data isolation rules](docs/guides/DATA_SAFETY.md#handling-and-test-data) and the [non-production deploy gate policy](#deploys).
 
 Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.
@@ -244,6 +243,28 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 - Staging tracks its own database apply history. Before re-arming a failed apply, review its migration history and any committed effects. Set the staging environment variable `DB_REARMED_AT` to a valid timestamp later than the failed attempt's completion and no later than the current time. The optional `DB_APPLY_HISTORY_DAYS` sets the staging lookback.
 - The staging run summary is the deploy audit row. It records the release and apply decisions, outbound wake read-back and per-surface results. Link the run from the release candidate's record before Actions retention expires.
 - For the first run, confirm that each staging job's configuration guard passed with `DEPLOY_TARGET_ENV` set only at environment level. This verifies that the environment variable reached job-level `env`. Record the tagged SHA, run, apply and Edge publication outcomes and approved staging smoke results on [#243](https://github.com/MasarX/masarx-platform/issues/243).
+- The staging deploy fails if a required publisher or health check fails. The checks cover Supabase Auth, read-only startup of the staging Edge inventory, Console and Portal at their generated preview origins, Landing at the published Pages origin, and ingress at `/healthz`. Supply the staging project's legacy anon JWT as `NEXT_PUBLIC_SUPABASE_ANON_KEY` for the Edge checks. Console V2's staging publisher verifies its active Worker and served assets in the same deploy. If Vercel protects the previews, provide the project-specific `STG_CONSOLE_HEALTH_BYPASS` and `STG_PORTAL_HEALTH_BYPASS` as `stg` secrets. [Vercel automation bypass](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)
+
+### Staging backup and restore rehearsal
+
+Delivery dispatches [Staging backup and restore rehearsal](.github/workflows/stg-backup.yml) after the first authorized staging deploy and repeats it each quarter. Select the annotated release candidate tag containing the workflow and supply its full commit as `expected_sha`. Use a staging database containing only generated data. Scope the `DEPLOY_TARGET_ENV=stg` and `SUPABASE_PROJECT_REF` variables to the `stg` environment. In that environment, set `STG_BACKUP_POOLER_HOST` to the project's IPv4 Supavisor session hostname and supply `SUPABASE_DB_PASSWORD` as secrets. Set the `STG_BACKUP_PASSPHRASE` secret to 32 random bytes encoded as 64 hex characters and retain the key in approved secret storage for the archive's lifetime. [Supabase session pooler](https://supabase.com/docs/guides/database/connecting-to-postgres#supavisor-session-mode)
+
+Before the first rehearsal, Delivery provisions this synthetic fixture in staging with the database administrator. Use the same fixture each quarter so changes in the restored rows fail the proof.
+
+```sql
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS qa;
+CREATE TABLE IF NOT EXISTS qa.staging_restore_probe (id integer PRIMARY KEY, payload text NOT NULL);
+REVOKE ALL ON qa.staging_restore_probe FROM PUBLIC, anon, authenticated, service_role;
+ALTER TABLE qa.staging_restore_probe ENABLE ROW LEVEL SECURITY;
+INSERT INTO qa.staging_restore_probe (id, payload) VALUES (1, 'restore-alpha'), (2, 'restore-beta')
+ON CONFLICT (id) DO NOTHING;
+COMMIT;
+```
+
+The job takes a TLS-verified logical dump, encrypts it, then restores the encrypted archive into disposable Postgres with no container network and cron launches disabled. The proof checks two synthetic rows and their SHA-256. Copy the run link, commit, attempt, row count and checksums to the staging evidence on [#298](https://github.com/MasarX/masarx-platform/issues/298) before retention expires. The rehearsal restores database objects and data with ownership and ACL replay disabled. Supabase file contents, platform configuration, cluster role credentials and unlogged data require their own recovery path.
+
+Supabase Free includes 500 MB of database size and 5 GB of uncached egress, pauses inactive projects after one week and excludes managed backups and point-in-time recovery. The job uses a standard GitHub-hosted runner and retains one encrypted archive per successful rehearsal for one day. Readers of this public repository can download artifacts, so only ciphertext is uploaded. Delivery checks available Actions storage and Supabase egress before running. [Supabase Free limits](https://supabase.com/pricing) · [Supabase database backups](https://supabase.com/docs/guides/platform/backups) · [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) · [GitHub artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 ## Security
 

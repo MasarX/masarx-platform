@@ -68,6 +68,8 @@ and the emulator's night-mode setting.
 
 The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
 before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The job reports available disk blocks, inodes and memory before Gradle and again on failure.
+Gradle failures include a bounded, redacted diagnostic with the exception causes.
 The APKs embed the generated public fixture config. The job checks that both APKs
 have matching test signatures and forwards the job-local API port with `adb reverse`.
 The test APKs and the fixture connection and credential files stay in the job.
