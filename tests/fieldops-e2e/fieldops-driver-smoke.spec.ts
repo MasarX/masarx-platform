@@ -27,7 +27,11 @@ type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
 type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
-type CaseEvidence = { drivers: [Driver, Driver]; rpcs: RpcResult[] };
+type CaseEvidence = {
+  drivers: [Driver, Driver];
+  rpcs: RpcResult[];
+  taskRows?: Partial<Record<LocaleCode, unknown[]>>;
+};
 
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
@@ -41,7 +45,8 @@ const safeValues = new Set([
 ]);
 const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
   'code', 'status', 'barcode', 'mode', 'reason', 'sample',
-  'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
+  'scope_type', 'scope_id', 'settings_id', 'settings_version_id',
+  'titleWidth', 'codeWidth', 'codeFullyVisible', 'leadingIconOnRight', 'codeDirection'];
 const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
 const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const scanRejections = new Map([
@@ -264,7 +269,7 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
 }
 
 function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
-  diagnostics?: { rpcs: RpcResult[]; failure?: ReturnType<typeof failureEvidence> }) {
+  diagnostics?: Pick<CaseEvidence, 'rpcs' | 'taskRows'> & { failure?: ReturnType<typeof failureEvidence> }) {
   mkdirSync(artifactDir(), { recursive: true });
   const commit = process.env.GITHUB_SHA || '';
   const prHead = process.env.FIELDOPS_PR_HEAD || commit;
@@ -279,11 +284,12 @@ async function phase(info: TestInfo, name: string, action: () => Promise<void>, 
   try {
     await test.step(name, action);
   } catch (error) {
-    const diagnostics = evidence && { rpcs: evidence.rpcs, failure: failureEvidence(error, evidence.drivers) };
+    const diagnostics = evidence && { rpcs: evidence.rpcs, taskRows: evidence.taskRows,
+      failure: failureEvidence(error, evidence.drivers) };
     recordCase(info.project.name, name, 'FAIL', undefined, diagnostics);
     throw error;
   }
-  recordCase(info.project.name, name, 'PASS', undefined, evidence && { rpcs: evidence.rpcs });
+  recordCase(info.project.name, name, 'PASS', undefined, evidence && { rpcs: evidence.rpcs, taskRows: evidence.taskRows });
 }
 
 test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
@@ -468,6 +474,7 @@ async function measureTaskRows(page: Page, driver: Driver, locale: LocaleCode) {
 test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
   const { drivers } = fixture();
   const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
   await phase(info, 'design-capture', async () => {
     await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
@@ -480,11 +487,24 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
 
     if (info.project.name.startsWith('phone-')) {
-      const en = await measureTaskRows(page, driver, 'en');
+      const taskRows: NonNullable<CaseEvidence['taskRows']> = {};
+      evidence.taskRows = taskRows;
+      const measureRows = async (locale: LocaleCode) => {
+        const rows = await measureTaskRows(page, driver, locale);
+        taskRows[locale] = rows.map(row => assertionValue({
+          titleWidth: row.titleWidth,
+          codeWidth: row.codeWidth,
+          codeFullyVisible: Number(row.codeFullyVisible),
+          leadingIconOnRight: Number(row.leadingIconOnRight),
+          codeDirection: Number(row.codeDirection === 'ltr'), // 1 for LTR, 0 for RTL.
+        }, drivers));
+        return rows;
+      };
+      const en = await measureRows('en');
       // The signed-in V2 shell hydrates locale from its saved display preference.
       await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
       await page.reload();
-      const ar = await measureTaskRows(page, driver, 'ar');
+      const ar = await measureRows('ar');
       for (const [locale, rows] of Object.entries({ en, ar })) {
         expect(rows.length, `${locale} task rows to measure`).toBeGreaterThan(0);
         for (const [index, row] of rows.entries()) {
@@ -498,7 +518,7 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
         }
       }
     }
-  }, { drivers, rpcs: [] });
+  }, evidence);
 });
 
 function disposableDatabase() {
