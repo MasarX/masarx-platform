@@ -7,6 +7,8 @@
 import * as React from "react";
 import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_MORE_SUPPORT_ACTIONS,
@@ -16,6 +18,7 @@ import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
   type MobileV2ThemeKey,
@@ -34,6 +37,7 @@ export interface MobileV2DriverShiftPanel {
   readonly canStart: boolean;
   readonly isMutating: boolean;
   readonly readinessLabel: string;
+  readonly deviceRegistrationFailed?: boolean;
   readonly onStartShift?: () => void;
   readonly onEndShift?: () => void;
 }
@@ -52,6 +56,7 @@ export interface MobileV2LoaderSessionPanel {
 
 export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
   readonly onSelectTheme: (key: MobileV2ThemeKey) => void;
@@ -101,6 +106,7 @@ const SECTION_HEAD_STYLE = {
 
 export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactElement {
   const { theme } = props;
+  const locale = resolveLocaleCode(props.locale);
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
@@ -323,6 +329,32 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     size={10}
                   />
                 </FxRow>
+                {props.driverShift.deviceRegistrationFailed ? (
+                  <FxCard
+                    theme={theme}
+                    padding={MOBILE_V2_SPACING.md}
+                    style={{ backgroundColor: theme.dangerSoft, borderColor: theme.danger }}
+                  >
+                    <FxRow gap={MOBILE_V2_SPACING.md} align="center">
+                      <FxIcon name="alert" size={16} color={theme.danger} />
+                      <Text
+                        testID="mobile-v2-more-device-registration-refusal"
+                        accessibilityRole="alert"
+                        accessibilityLiveRegion="assertive"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          color: theme.ink,
+                          fontFamily: MOBILE_V2_FONT_SANS,
+                          fontSize: MOBILE_V2_TYPE_SIZES.body,
+                          writingDirection: resolveDirectionForLocale(locale),
+                        }}
+                      >
+                        {getStrings(locale).more.deviceRegistrationFailed}
+                      </Text>
+                    </FxRow>
+                  </FxCard>
+                ) : null}
                 {props.driverShift.activeOpsSessionId !== null ? (
                   <FxChip theme={theme} tone="success" dense mono>
                     {props.driverShift.activeOpsSessionId}
