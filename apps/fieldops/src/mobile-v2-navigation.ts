@@ -15,6 +15,7 @@
 
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MOBILE_V2_ICON_NAMES } from "./mobile-v2-icon-specs";
+import type { LocaleCode } from "./i18n";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -25,6 +26,8 @@ export interface MobileV2NavigationItem {
   readonly id: string;
   /** Human-readable label. */
   readonly label: string;
+  /** Arabic label (`label_ar`); null when the registry has none. */
+  readonly labelAr?: string | null;
   /** Route href (e.g. /mobile/tasks). */
   readonly href: string;
   /** Capability key required to access this route. */
@@ -42,6 +45,7 @@ export interface MobileV2NavigationItem {
 export interface MobileV2NavigationSection {
   readonly id: string;
   readonly label: string;
+  readonly labelAr?: string | null;
   readonly items: ReadonlyArray<MobileV2NavigationItem>;
 }
 
@@ -110,6 +114,7 @@ export function parseMobileV2NavigationItem(value: unknown): MobileV2NavigationI
   return Object.freeze({
     id,
     label,
+    labelAr: parseString(record.label_ar),
     href,
     capability,
     icon: parseIcon(record.icon),
@@ -129,7 +134,7 @@ export function parseMobileV2NavigationSection(value: unknown): MobileV2Navigati
   const items = parseArrayOfRecords(record.items)
     .map((entry) => parseMobileV2NavigationItem(entry))
     .filter((entry): entry is MobileV2NavigationItem => entry !== null);
-  return Object.freeze({ id, label, items: Object.freeze(items) });
+  return Object.freeze({ id, label, labelAr: parseString(record.label_ar), items: Object.freeze(items) });
 }
 
 /**
@@ -155,6 +160,29 @@ export function parseMobileV2NavigationPayload(
     .map((entry) => parseMobileV2NavigationSection(entry))
     .filter((entry): entry is MobileV2NavigationSection => entry !== null);
   return Object.freeze(sections);
+}
+
+/**
+ * #1072: the one place that picks the display label. Arabic shows
+ * `label_ar`, falling back to `label` when the registry has no Arabic
+ * label; English shows `label`. The drawer and bottom tabs render `label`.
+ */
+export function localizeMobileV2Navigation(
+  sections: ReadonlyArray<MobileV2NavigationSection>,
+  locale: LocaleCode,
+): ReadonlyArray<MobileV2NavigationSection> {
+  if (locale !== "ar") return sections;
+  return Object.freeze(
+    sections.map((section) =>
+      Object.freeze({
+        ...section,
+        label: section.labelAr ?? section.label,
+        items: Object.freeze(
+          section.items.map((item) => Object.freeze({ ...item, label: item.labelAr ?? item.label })),
+        ),
+      }),
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------

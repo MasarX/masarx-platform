@@ -73,6 +73,8 @@ and the emulator's night-mode setting.
 
 The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
 before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The job reports available disk blocks, inodes and memory before Gradle and again on failure.
+Gradle failures include a bounded, redacted diagnostic with the exception causes.
 The APKs embed the generated public fixture config. The job checks that both APKs
 have matching test signatures and forwards the job-local API port with `adb reverse`.
 The test APKs and the fixture connection and credential files stay in the job.
@@ -152,7 +154,9 @@ Missing settings fail the affected suite. The hosted integration shards supply t
 
 ### 4) Edge Smoke Tests (cloud)
 
-Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected response and a Supabase runtime execution marker for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. These checks exercise startup and the handler's initial response. The label renderer deploy probe and the cloud smoke suite below exercise application behavior.
+Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it.
+
+After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
 Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 (secrets, auth, routing, basic RPC behavior).

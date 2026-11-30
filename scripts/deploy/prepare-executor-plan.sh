@@ -14,7 +14,7 @@ shopt -s nullglob
 planner_fix=(supabase/migrations/*_executor_partition_write_plan_v1.sql)
 mode="${1:-executor}"
 case "$mode:${DEPLOY_ENV:-}" in
-  executor:dev|renderer:dev|renderer:stg) screen_pending=true ;;
+  screen:dev|executor:dev|renderer:dev|renderer:stg) screen_pending=true ;;
   renderer:prod) screen_pending=false ;;
   *) refuse ;;
 esac
@@ -51,6 +51,7 @@ state="$(
     PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 PGOPTIONS='-c search_path=pg_catalog -c statement_timeout=15000' \
     timeout 30s psql -X -w -A -q -t -v ON_ERROR_STOP=1 -v "planner_fix=${planner_fix[0]}" \
       -v "renderer_only=$([[ $mode == renderer ]] && echo true || echo false)" \
+      -v "screen_only=$([[ $mode == screen ]] && echo true || echo false)" \
       -v "screen_pending=$screen_pending" -v "managed_schemas=$managed_schemas" 2>/dev/null <<'SQL'
 SELECT to_regclass('supabase_migrations.schema_migrations') IS NOT NULL AS has_history,
        to_regclass('public.outbound_calls') IS NOT NULL AS has_outbound \gset
@@ -101,7 +102,9 @@ SELECT NOT EXISTS (
 \quit
 \endif
 \endif
-\if :fresh
+\if :screen_only
+\echo screened
+\elif :fresh
 \if :renderer_only
 SELECT CASE WHEN :'has_outbound'::boolean THEN 'renderer_history_unprotected' ELSE 'renderer_fresh' END;
 \else
@@ -142,6 +145,7 @@ SQL
 )" || refuse
 
 case "$state" in
+  screened) printf 'pending_migration_screen=passed\n' ;;
   fresh|closure_applied|ready) printf 'executor_plan_preapply=%s\n' "$state" ;;
   renderer_fresh) printf 'renderer_upgrade_preapply=fresh\n' ;;
   renderer_gate_applied|renderer_jobs_held) printf 'renderer_upgrade_preapply=%s\n' "$state" ;;

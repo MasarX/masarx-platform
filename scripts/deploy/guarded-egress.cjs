@@ -4,13 +4,7 @@ const { createHash } = require('node:crypto');
 const proxyNames = ['URL', 'USERNAME', 'PASSWORD'].map(suffix => `API_CALLER_GUARDED_EGRESS_PROXY_${suffix}`);
 const emptyDigest = createHash('sha256').digest('hex');
 
-function readEgressMode(environment) {
-  let listed;
-  try {
-    listed = JSON.parse(readFileSync(0, 'utf8'));
-  } catch {
-    return null;
-  }
+function readEgressMode(listed, environment) {
   if (!Array.isArray(listed)) return null;
 
   const digests = new Map();
@@ -27,14 +21,24 @@ function readEgressMode(environment) {
     const digest = digests.get(name);
     if (typeof digest !== 'string') return false;
     const normalized = digest.trim().toLowerCase();
-    return normalized !== '' && normalized !== emptyDigest;
+    return /^[a-f0-9]{64}$/.test(normalized) && normalized !== emptyDigest;
   }) ? 'proxy' : null;
 }
 
-const mode = readEgressMode(process.env.DEPLOY_ENV);
-if (mode) {
-  console.log(`egress_mode=${mode}`);
-} else {
-  console.error('::error::Guarded egress secret read-back failed.');
-  process.exitCode = 1;
+if (require.main === module) {
+  let listed;
+  try {
+    listed = JSON.parse(readFileSync(0, 'utf8'));
+  } catch {
+    // A malformed listing is an unreadable configuration.
+  }
+  const mode = readEgressMode(listed, process.env.DEPLOY_ENV);
+  if (mode) {
+    console.log(`egress_mode=${mode}`);
+  } else {
+    console.error('::error::Guarded egress secret read-back failed.');
+    process.exitCode = 1;
+  }
 }
+
+module.exports = { readEgressMode };

@@ -1,0 +1,57 @@
+name: Staging backup and restore rehearsal
+
+'on':
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full release candidate commit SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+concurrency:
+  group: stg-backup
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  backup-restore:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: stg
+      deployment: false
+    env:
+      DEPLOY_ENV: stg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the staging release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: node scripts/deploy/apply-guard.cjs release-ref
+      - name: Back up staging and restore the encrypted archive in isolation
+        env:
+          DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          STG_BACKUP_POOLER_HOST: ${{ secrets.STG_BACKUP_POOLER_HOST }}
+          STG_BACKUP_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          STG_BACKUP_PASSPHRASE: ${{ secrets.STG_BACKUP_PASSPHRASE }}
+        run: bash scripts/deploy/stg-backup-restore.sh
+      - name: Retain the encrypted staging backup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stg-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stg-backup.tar.gpg
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
