@@ -690,11 +690,14 @@ export interface ToastHostProps {
   readonly theme?: MobileV2Theme;
   readonly toast: ToastDescriptor | null;
   readonly onDismiss: () => void;
+  /** Laid-out height of the bottom tab bar under the toast; 0 when none is shown. */
+  readonly tabBarHeight?: number;
 }
 
 export function ToastHost(props: ToastHostProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const insets = useSafeAreaInsets();
   React.useEffect(() => {
     if (props.toast === null) return;
     const duration = resolveToastDuration({
@@ -724,9 +727,11 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
       pointerEvents="none"
       style={{
         position: "absolute",
-        bottom: MOBILE_V2_SPACING["6xl"],
-        left: MOBILE_V2_SPACING["4xl"],
-        right: MOBILE_V2_SPACING["4xl"],
+        // The frame's absolute children start at its outer edge, below the
+        // safe-area padding and the tab bar, so the toast clears both (#1091).
+        bottom: insets.bottom + (props.tabBarHeight ?? 0) + MOBILE_V2_SPACING["6xl"],
+        insetInlineStart: MOBILE_V2_SPACING["4xl"],
+        insetInlineEnd: MOBILE_V2_SPACING["4xl"],
       }}
     >
       <View
@@ -809,6 +814,8 @@ export interface ScreenShellProps {
 
 export function ScreenShell(props: ScreenShellProps): React.ReactElement {
   const ctx = useMobileV2ThemeOrFallback();
+  // Measured rather than summed from tab styles: the label's line height is the platform's.
+  const [tabBarHeight, setTabBarHeight] = React.useState(0);
   return (
     <FxFrame theme={ctx.theme}>
       {props.hideAppBar === true ? null : (
@@ -835,21 +842,24 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
       />
       <View style={{ flex: 1, backgroundColor: ctx.theme.bg }}>{props.children}</View>
       {props.tabs !== undefined ? (
-        <BottomTabs
-          theme={ctx.theme}
-          visibleSections={props.tabs.visibleSections}
-          activeRole={props.tabs.activeRole}
-          activeItemId={props.tabs.activeItemId}
-          onPressTab={props.tabs.onPressTab}
-          maxTabs={props.tabs.maxTabs}
-          badges={props.tabs.badges}
-        />
+        <View onLayout={(event) => setTabBarHeight(event.nativeEvent.layout.height)}>
+          <BottomTabs
+            theme={ctx.theme}
+            visibleSections={props.tabs.visibleSections}
+            activeRole={props.tabs.activeRole}
+            activeItemId={props.tabs.activeItemId}
+            onPressTab={props.tabs.onPressTab}
+            maxTabs={props.tabs.maxTabs}
+            badges={props.tabs.badges}
+          />
+        </View>
       ) : null}
       {props.toast !== undefined && props.onDismissToast !== undefined ? (
         <ToastHost
           theme={ctx.theme}
           toast={props.toast}
           onDismiss={props.onDismissToast}
+          tabBarHeight={props.tabs !== undefined ? tabBarHeight : 0}
         />
       ) : null}
     </FxFrame>
