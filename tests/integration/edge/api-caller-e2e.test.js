@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const { loadEnv } = require('../../../scripts/utils/load-env');
-const { createWorkflowContext } = require('../helpers/tenant-utils');
+const { createWorkflowContext, createWorkflowTemplate } = require('../helpers/tenant-utils');
 
 loadEnv();
 
@@ -404,22 +404,29 @@ if (!deployedProofEnabled && process.env.DATABASE_URL) {
   test('ignores untagged workflow rows added between proof snapshots', async () => {
     const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, connectionTimeoutMillis: 8000 });
     const db = await pool.connect();
+    let templateId;
     let unrelatedRunId;
     try {
+      await db.query('BEGIN');
+      ({ templateId } = await createWorkflowTemplate(db, { scopeType: 'global' }));
+      await db.query('COMMIT');
       await db.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       const proofRunId = crypto.randomUUID();
-      const options = { templateName: 'outbound_wrapper_v1' };
       const { counts: before } = await readProofRowCounts(db, proofRunId);
       const { runId } = await createWorkflowContext(db, {
-        ...options, context: { proof_run_id: proofRunId },
+        templateId, context: { proof_run_id: proofRunId },
       });
       const { counts: tagged } = await readProofRowCounts(db, proofRunId);
       expect(tagged).toEqual({ jobs: 0, runs: 1, steps: 1 });
 
-      const { rows } = await pool.query(`
-        SELECT public.start_workflow_run(id) AS run_id
-          FROM public.workflow_templates WHERE name = $1`, [options.templateName]);
+      const { rows } = await pool.query(
+        'SELECT public.start_workflow_run($1::uuid) AS run_id', [templateId],
+      );
       unrelatedRunId = rows[0].run_id;
+      const { rowCount } = await db.query(
+        'SELECT id FROM public.workflow_run_steps WHERE workflow_run_id = $1', [unrelatedRunId],
+      );
+      expect(rowCount).toBe(1);
       expect((await readProofRowCounts(db, proofRunId, [runId])).counts).toEqual(tagged);
       await db.query('DELETE FROM public.workflow_runs WHERE id = $1', [runId]);
       expect((await readProofRowCounts(db, proofRunId, [runId])).counts).toEqual(before);
@@ -427,6 +434,10 @@ if (!deployedProofEnabled && process.env.DATABASE_URL) {
       try {
         await db.query('ROLLBACK');
         if (unrelatedRunId) await db.query('DELETE FROM public.workflow_runs WHERE id = $1', [unrelatedRunId]);
+        if (templateId) {
+          await db.query('DELETE FROM public.workflow_template_steps WHERE workflow_template_id = $1', [templateId]);
+          await db.query('DELETE FROM public.workflow_templates WHERE id = $1', [templateId]);
+        }
       } finally {
         db.release();
         await pool.end();
