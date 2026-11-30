@@ -9,6 +9,7 @@ import { retry } from '../ci-hosted/process.cjs';
 import { RETRYABLE_NETWORK_ERROR_CODES } from '../ops/ci/github-api-retry.js';
 import vercelValidation from '../ops/vercel/validate-build.js';
 import preview from '../ops/workspace/preview-project.js';
+import devHealth from './dev-health.cjs';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import { FixtureError, requireFixture, withDevFixture } from './dev-synthetic-fixture.cjs';
 
@@ -16,10 +17,10 @@ const env = process.env;
 const assets = resolve('apps/console-v2/dist');
 const worker = resolve('tooling/apps/console-v2-worker/index.mjs');
 const wrangler = resolve('tooling/apps/deploy/node_modules/.bin/wrangler');
+const { cloudflareApi } = JSON.parse(readFileSync(new URL('../../config/ci/managed-hosting.json', import.meta.url), 'utf8'));
 const sha = env.GITHUB_SHA;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runNumberPattern = /^\d+$/;
-const versionPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const { buildStaticSecurityHeaders, normalizeTrustedOrigin } = securityHeaders;
 const sweepRoles = JSON.parse(readFileSync(new URL('../../config/dev/sweep-roles.json', import.meta.url), 'utf8'));
 const { additionalReadCapabilities } = JSON.parse(
@@ -250,7 +251,7 @@ async function deploy() {
     'The prepared Worker does not match the configured DEV target.');
 
   const cf = async (path, operation) => {
-    const body = await providerRead(`https://api.cloudflare.com/client/v4/accounts/${account}/workers${path}`,
+    const body = await providerRead(`${cloudflareApi}/accounts/${account}/workers${path}`,
       env.CLOUDFLARE_API_TOKEN, operation);
     if (body?.success !== true || body.result == null) {
       const error = new DeployError(`${operation} returned no result.`);
@@ -265,18 +266,13 @@ async function deploy() {
     env.GH_TOKEN, operation);
   const hostname = new URL(origin).hostname;
   const activeVersion = async () => {
-    const { deployments } = await cf(`${script}/deployments`, 'DEV Worker deployment readback');
-    requireValue(Array.isArray(deployments), 'Cloudflare did not return a deployment list.');
-    if (deployments.length === 0) return null;
-    const { versions } = deployments[0];
-    requireValue(versions?.length === 1 && versions[0].percentage === 100
-      && versionPattern.test(versions[0].version_id), 'DEV Worker must route all traffic to one known version.');
-    const version = await cf(`${script}/versions/${versions[0].version_id}`, 'DEV Worker version readback');
-    requireValue(version.id === versions[0].version_id, 'Cloudflare returned a different Worker version.');
+    const id = await devHealth.activeWorkerVersion(path => cf(`${script}${path}`, 'DEV Worker deployment readback'));
+    if (!id) return null;
+    const version = await cf(`${script}/versions/${id}`, 'DEV Worker version readback');
+    requireValue(version.id === id, 'Cloudflare returned a different Worker version.');
     return version;
   };
-  const deploymentAllowed = async () => {
-    const current = await activeVersion();
+  const deploymentAllowed = async current => {
     const currentTag = current?.annotations?.['workers/tag'];
     const deployedSha = /^(?<sha>[a-f0-9]{40})-\d+-\d+$/.exec(currentTag)?.groups.sha;
     if (!deployedSha) {
@@ -295,7 +291,7 @@ async function deploy() {
   const superseded = () => appendFileSync(env.GITHUB_OUTPUT, 'superseded=true\n');
 
   await checkDomain(cf, hostname, name);
-  if (!await deploymentAllowed()) return superseded();
+  if (!await deploymentAllowed(await activeVersion())) return superseded();
   const digest = createHash('sha256');
   for (const file of globSync('**/*', { cwd: assets }).sort()) {
     const path = join(assets, file);
@@ -309,7 +305,10 @@ async function deploy() {
     'Cloudflare rejected the Console V2 Worker version upload.');
 
   await checkDomain(cf, hostname, name);
-  if (!await deploymentAllowed()) return superseded();
+  const previous = await activeVersion();
+  if (!await deploymentAllowed(previous)) return superseded();
+  devHealth.recordPublication('console-v2', { origin, name, previous: previous?.id ?? null, tag },
+    env.CLOUDFLARE_API_TOKEN);
   workerCommand(['versions', 'deploy', '--version-tag', `${tag}@100%`, '--yes'],
     'Cloudflare rejected the Console V2 Worker version deployment.');
   const uploaded = await activeVersion();

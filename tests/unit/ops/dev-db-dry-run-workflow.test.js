@@ -25,6 +25,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
     'console-v2',
     'database',
     'database-dry-run',
+    'dev-health',
     'e2e-report',
     'ingress',
     'label-render-probe',
