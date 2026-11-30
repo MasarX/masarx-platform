@@ -1,15 +1,7 @@
-/**
- * Detox configuration for FieldOps mobile E2E (P3.9).
- *
- * This scaffold is opt-in: Detox binaries are not installed in CI and no
- * workflow invokes this configuration yet. See `./README.md` for the full
- * install + run flow. Device matrix mirrors the Maestro smoke targets so
- * flows translate cleanly from smoke to native E2E.
- */
-
 const path = require('path');
 
 const FIELDOPS_ROOT = path.resolve(__dirname, '..', '..', '..', 'apps', 'fieldops');
+const ciApkDir = process.env.FIELDOPS_DETOX_APK_DIR;
 const IOS_APP_PATH = path.join(
   FIELDOPS_ROOT,
   'ios',
@@ -35,7 +27,6 @@ module.exports = {
   testRunner: {
     args: {
       config: path.join(__dirname, 'jest.detox.config.js'),
-      _: ['**/*.e2e.ts', '**/*.e2e.js'],
     },
     jest: {
       setupTimeout: 180_000,
@@ -76,6 +67,19 @@ module.exports = {
       device: 'android.emulator',
       app: 'android.debug',
     },
+    ...(ciApkDir && {
+      'android.ci': {
+        device: { type: 'android.attached', device: { adbName: '^emulator-[0-9]+$' } },
+        app: {
+          type: 'android.apk',
+          binaryPath: path.join(ciApkDir, 'fieldops.apk'),
+          testBinaryPath: path.join(ciApkDir, 'fieldops-androidTest.apk'),
+        },
+        artifacts: {
+          plugins: { log: 'failing', screenshot: 'failing', video: 'none', timeline: 'none' },
+        },
+      },
+    }),
   },
   logger: {
     level: 'info',

@@ -42,11 +42,13 @@ Follows engineering standard v1.29.18.
 | [Guarded egress probe](.github/workflows/guarded-egress-probe.yml) | Manual DEV and staging diagnostic that currently reports `not_configured`. |
 | [Release on tag](.github/workflows/release-on-tag.yml) | Verifies the tagged commit and builds, attests and publishes the static Landing archive. |
 | [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) | Manual from `main` after `ci-gate` passes on the exact commit. `build` (30 minutes) builds the embedded-bundle APK and its Detox instrumentation APK; `sign` (10 minutes) signs and verifies both in the signing environment. See [FieldOps Android CI build](#fieldops-android-ci-build). |
+| [FieldOps Android Detox](.github/workflows/fieldops-android-detox.yml) | The CI workflow calls both emulator jobs on affected pull requests and every merge group. Both results count toward `ci-gate`. A successful manual signed build on `main` also triggers the installation smoke for that build. See the [native Android coverage](docs/guides/TESTING_GUIDE.md#fieldops-native-android). |
 
 - Use the [job timing samples](.github/ci-timings.json) for measured CI and DEV deploy jobs. Set job and step limits in the workflow files from measured timings, plus a margin.
 - Run merge-blocking journey workflows only through [`public-ci.yml`](.github/workflows/public-ci.yml) and `ci-gate`. A standalone path-filtered workflow never reports a check outside its paths, so requiring that check would leave unrelated pull requests waiting.
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
 - Root Markdown changes select Unit Jest, which runs the public-source boundary test.
+- Each Unit Jest shard lists per-file results and test counts in the run summary and in its `Report per-file Unit Jest results` step log.
 - Manual branch CI uses the merge base of the dispatched commit and the protected default branch for Lint. Pull requests and merge groups use the base supplied by their event.
 - Append-only migrations checks the PR opener on `pull_request`. On `merge_group` it follows the squash commits back to the event base, fetching missing commits by SHA, and checks each author and committer. Both steps use the [identity allowlist](config/ci/commit-identities.json). A commit rejection reports its short SHA. Guard errors give a fixed reason without identity values.
 - CI runs only on free GitHub-hosted runners. Get the owner's approval before spending money or using a paid service. Use at most 20 jobs per CI run. CI runs Landing E2E. Full Console, Portal and FieldOps journeys need separate qualification.
@@ -138,7 +140,7 @@ Use the synthetic tenant's read-only `dispatcher` account for Console `/operatio
 
 Run [FieldOps Android CI](.github/workflows/fieldops-android-ci.yml) from `main` after the exact commit passes `ci-gate`. The build starts a disposable local Supabase stack, reads its public anon or publishable key and stops the stack before building the APKs. The app connects to device loopback on the [local Supabase API port](supabase/config.toml). Forward that port to the fixture with `adb reverse` when running the tests.
 
-The successful attempt's `fieldops-android-ci-<attempt>` artifact contains the embedded-bundle APK, its same-signed Detox instrumentation APK and a JSON receipt with the source commit, tree, signing certificate and APK hashes. Use the Detox version in the receipt. The [workflow](.github/workflows/fieldops-android-ci.yml) sets retention. This build verifies packaging and signatures. [#679](https://github.com/MasarX/masarx-platform/issues/679) covers installation and the emulator journey, and [#989](https://github.com/MasarX/masarx-platform/issues/989) requires an attestation run on a supported physical device.
+The successful attempt's `fieldops-android-ci-<attempt>` artifact contains the embedded-bundle APK, its same-signed Detox instrumentation APK and a JSON receipt with the source commit, tree, signing certificate and APK hashes. The [workflow](.github/workflows/fieldops-android-ci.yml) sets retention. The Detox smoke job verifies the receipt against the locked Detox version before installing the pair. The [disposable fixture job](docs/guides/TESTING_GUIDE.md#fieldops-native-android) builds a separate pair using the fixture's generated public key. Successful attested writes require the supported physical-device journey tracked in [#1062](https://github.com/MasarX/masarx-platform/issues/1062).
 
 The signing environment allows only the `main` branch, so a workflow dispatched from any other branch cannot read its secrets. Only an authorized repository operator may change it, using a MasarX Master-approved settings packet.
 
@@ -164,7 +166,7 @@ Target for DEV and staging (engineering standard): the deploy gate checks build 
 
 Today the [deploy workflow](.github/workflows/deploy.yml), also called by [staging](.github/workflows/deploy-stg.yml), has no backup step for either environment. It still checks run identity, apply history (the DEV apply guard) and Edge bundles, with guarded egress required for staging, and those checks stay in force until [#1147](https://github.com/MasarX/masarx-platform/issues/1147) replaces them. See [Deviations](#deviations).
 
-After a dev publication, the deploy workflow checks the main page of each published web app, ingress health, and the backend health endpoint when the database job publishes. The backend check uses the public application key without a user session. Each probe has a five-second attempt limit and at most three attempts with backoff. The existing renderer and Console V2 checks still run. Dev runs serialize through health and recovery.
+After a dev publication, the deploy workflow requests the main page of each published web app as an HTML document and checks ingress health and the backend health endpoint when the database job publishes. The backend check uses the public application key without a user session. Each probe has a five-second attempt limit and at most three attempts with backoff. The existing renderer and Console V2 checks still run. Dev runs serialize through health and recovery.
 
 Failed probes log the surface and a safe reason such as an HTTP status, timeout or rejected redirect.
 

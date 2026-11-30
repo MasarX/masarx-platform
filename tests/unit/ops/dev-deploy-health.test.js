@@ -105,6 +105,13 @@ test('accepts a main page after a same-origin redirect and an API health respons
   expect(request.mock.calls[2][1]).toMatchObject({ redirect: 'manual', signal: expect.any(AbortSignal) });
 });
 
+test('requests the web root as a document so the Console V2 SPA fallback can serve it', async () => {
+  const request = jest.fn(async (_url, { headers }) =>
+    new Response(null, { status: headers?.Accept === 'text/html' ? 200 : 404 }));
+  await expect(checkHealth({ origin }, request, jest.fn())).resolves.toBeUndefined();
+  expect(request.mock.calls.map(([url]) => url.pathname)).toEqual(['/']);
+});
+
 test('backs off and stops after three failures without exposing the address or following an external redirect', async () => {
   const request = jest.fn()
     .mockRejectedValueOnce(new Error(`Could not reach ${origin}`))

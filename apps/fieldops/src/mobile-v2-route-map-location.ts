@@ -38,16 +38,30 @@ export const MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS = Object.freeze({
   requiredAccuracy: 100,
 });
 
-export function formatMobileV2RouteMapLocationError(error: unknown): string {
+export function formatMobileV2RouteMapLocationError(
+  error: unknown,
+  strings: FieldOpsStrings = EN_STRINGS,
+): string {
   return redactDisplayErrorText(
     error instanceof Error && error.message.trim() !== "" ? error.message : undefined,
-    "Unable to save location",
+    strings.routeMap.unableToSaveLocation,
   );
 }
 
+// #1153: stored in location_pings.metadata.route_stop_label. It must stay
+// byte-stable and independent of the display language; never show it.
+export function buildMobileV2RouteStopStoredLabel(
+  stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+): string | null {
+  return stop !== null ? `Stop ${stop.seq} · ${stop.customer}` : null;
+}
+
+// #1153: routeStopLabel is the stored value; the map shows routeStop
+// through the display catalog instead.
 export function buildMobileV2RouteMapReadback(
   readback: MobileV2LocationPingReadback,
   routeStopLabel: string | null,
+  routeStop?: Pick<MobileV2MapStop, "seq" | "customer"> | null,
 ): MobileV2MapLocationReadback {
   return Object.freeze({
     status: "saved",
@@ -57,6 +71,7 @@ export function buildMobileV2RouteMapReadback(
     longitude: readback.longitude,
     accuracyM: readback.accuracyM,
     routeStopLabel,
+    ...(routeStop ? { routeStop: { seq: routeStop.seq, customer: routeStop.customer } } : {}),
     message: "Location saved",
   });
 }
@@ -327,6 +342,12 @@ export function formatMobileV2MapLocationIdentityLine(
   fallbackStopSeq: number,
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
+  const stop = location.routeStop;
+  if (stop) {
+    return strings.routeMap.savedStop
+      .replace("{seq}", () => String(stop.seq))
+      .replace("{name}", () => stop.customer);
+  }
   return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
 }
 
