@@ -2,7 +2,7 @@ name: Report nightly test failure
 
 'on':
   workflow_run:
-    workflows: ['Nightly full suite']
+    workflows: ['Nightly full suite', 'Renderer upgrade rehearsal']
     branches: [main]
     types: [completed]
 
@@ -17,7 +17,8 @@ jobs:
       github.event.workflow_run.event == 'schedule' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/nightly.yml' &&
+      (github.event.workflow_run.path == '.github/workflows/nightly.yml' ||
+      github.event.workflow_run.path == '.github/workflows/renderer-upgrade-rehearsal.yml') &&
       contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -43,4 +44,5 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
+          RUN_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
         run: bash scripts/ci-hosted/report-workflow-bug.sh nightly
