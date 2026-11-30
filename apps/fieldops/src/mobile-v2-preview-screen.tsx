@@ -46,6 +46,7 @@ import {
   collectMobileV2Capabilities,
   filterMobileV2Navigation,
   hasMobileV2Capability,
+  localizeMobileV2Navigation,
   resolveMobileV2GatedTabAccess,
   parseMobileV2NavigationPayload,
   type MobileV2NavigationItem,
@@ -791,7 +792,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // fails closed on backend nav errors or malformed payloads.
   const navigationFallback = isShowcase ? SAMPLE_NAV : EMPTY_MOBILE_V2_NAVIGATION;
   const navigationRpc = useFieldopsNavigationRpc({ fallback: navigationFallback });
-  const resolvedNav = navigationRpc.data ?? navigationFallback;
+  const navigationLocale = resolveLocaleCode(ctx.locale);
+  const resolvedNav = React.useMemo(
+    () => localizeMobileV2Navigation(navigationRpc.data ?? navigationFallback, navigationLocale),
+    [navigationRpc.data, navigationFallback, navigationLocale],
+  );
   // F5 fix: capabilities that gate the drawer + bottom tabs are derived
   // from the resolved `ui_navigation` payload (the canonical access
   // surface) - `collectMobileV2Capabilities` unions every item's
