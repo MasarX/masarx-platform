@@ -737,6 +737,19 @@ async function qualify(diagnostic) {
           if (!migrationError && JSON.stringify(applied.rows.map(row => row.version)) !== JSON.stringify(versions)) throw new Error('Applied migration stamps do not match the complete source inventory');
         }
       }
+      if (!shard) {
+        diagnostic.stage = 'webhook-catalog-capture';
+        const catalog = await db.query(
+          'SELECT signature, pg_get_functiondef(signature::regprocedure) AS definition '
+          + 'FROM unnest($1::text[]) AS functions(signature)',
+          [[
+            'public.get_webhook_source_by_token(text)',
+            'public.workflow_intake_webhook_core_v1(text,jsonb,text,jsonb)',
+          ]],
+        );
+        diagnostic.webhookFunctionCatalog = catalog.rows;
+        throw new Error('Webhook catalog capture complete. Replace this diagnostic before applying.');
+      }
       console.log(`Fresh migration replay: ${versions.length} files`);
       summary.currentMigration = null;
       diagnostic.stage = 'cron-pause-proof';
