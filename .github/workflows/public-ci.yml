@@ -5,6 +5,7 @@ name: ci
     types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
+  workflow_call:
   workflow_dispatch:
     inputs:
       regenerate_visual_baselines:
