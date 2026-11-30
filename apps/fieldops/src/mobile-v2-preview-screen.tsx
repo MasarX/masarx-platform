@@ -415,6 +415,7 @@ import {
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
+  type MobileV2LookupCache,
   useFieldopsRecordStopParcelScanMutation,
   isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
@@ -6500,6 +6501,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             handoverModes={handoverModeRows.data}
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
+            handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
@@ -7833,6 +7835,8 @@ export interface MobileV2NativeShellProps {
   readonly appliedTheme?: AppliedTheme;
   /** App-owned outbox, cache and query stores that sign-out clears (#986). */
   readonly localStores: MobileV2LocalStores;
+  /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
+  readonly lookupCache?: MobileV2LookupCache;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8321,8 +8325,9 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>

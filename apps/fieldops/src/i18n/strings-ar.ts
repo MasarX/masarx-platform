@@ -942,6 +942,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     handoverRequires: "الأدلة المطلوبة: {list}",
     handoverLoading: "جارٍ تحميل طرق التسليم...",
     handoverUnavailable: "تعذّر تحميل طرق التسليم. أعد تحميلها لإتمام التسليم.",
+    handoverOffline: "طرق التسليم غير محفوظة على هذا الجهاز بعد. اتصل بالإنترنت مرة واحدة، ثم أعد تحميلها لإتمام التسليم.",
     handoverRetry: "إعادة تحميل الطرق",
     handoverGate: "اختر طريقة التسليم للمتابعة.",
     handoverModeRefused: "طريقة التسليم هذه لم تعد متاحة. تم تحديث الطرق؛ اختر طريقة مرة أخرى ثم اعتمد.",

@@ -168,6 +168,8 @@ export interface MobileV2PodScreenProps {
   readonly handoverModes?: ReadonlyArray<MobileV2LookupValue>;
   readonly handoverModesLoading?: boolean;
   readonly handoverModesFailed?: boolean;
+  /** #1030: offline with no stored mode list, so a reload cannot help until the device connects. */
+  readonly handoverModesOffline?: boolean;
   readonly onRetryHandoverModes?: () => void;
   /**
    * The resolver's raw `stop_kind`. Only `delivery` requires a handover mode,
@@ -622,6 +624,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
               steps={steps}
               loading={handoverModesLoading}
               failed={props.handoverModesFailed === true}
+              offline={props.handoverModesOffline === true}
               onSelect={setPickedHandoverMode}
               onRetry={props.onRetryHandoverModes}
             />
@@ -900,6 +903,7 @@ function PodHandoverCard(props: {
   readonly steps: ReadonlyArray<MobileV2PodMethod>;
   readonly loading: boolean;
   readonly failed: boolean;
+  readonly offline: boolean;
   readonly onSelect: (value: string) => void;
   readonly onRetry?: () => void;
 }): React.ReactElement {
@@ -914,7 +918,7 @@ function PodHandoverCard(props: {
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {/* One status line that stays mounted from loading to failed, so the change is announced once. */}
             <Text style={textStyle} accessibilityLiveRegion="polite">
-              {props.loading ? pod.handoverLoading : pod.handoverUnavailable}
+              {props.loading ? pod.handoverLoading : props.offline ? pod.handoverOffline : pod.handoverUnavailable}
             </Text>
             {!props.loading && props.onRetry !== undefined ? (
               <FxButton theme={props.theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetry}>
