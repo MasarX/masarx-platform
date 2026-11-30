@@ -209,6 +209,7 @@ function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactEl
       accessibilityRole="button"
       accessibilityLabel={`${task.title} · ${task.cta} · ${task.urgency}`}
       style={containerStyle}
+      testID="mobile-v2-task-row"
     >
       {/* Toned icon disk — design ScrTasks TaskRow leading element. */}
       <View
@@ -236,11 +237,11 @@ function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactEl
             columnGap: MOBILE_V2_SPACING.lg,
           }}
         >
-          <Text style={[titleStyle, { flex: 1, minWidth: 0 }]} numberOfLines={1}>
+          <Text style={[titleStyle, { flex: 1, minWidth: 0 }]} numberOfLines={1} testID="mobile-v2-task-title">
             {task.title}
           </Text>
           {task.code !== null ? (
-            <Text style={codeStyle} numberOfLines={1}>
+            <Text style={codeStyle} numberOfLines={1} testID="mobile-v2-task-tracking-code">
               {task.code}
             </Text>
           ) : null}
