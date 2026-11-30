@@ -1,37 +1,11 @@
 # Testing Playbook
 
-
-- Start from a clean environment before executing scenarios:
-  - Cloud (recommended for destructive testing): `npm run cloud:provision` (project-per-workspace)
-  - Local (optional): `npm run local:start` then `npx supabase@2 db reset --yes`
-- Seed the deterministic baseline: `ENV_FILE=path/to/cloud-config node scripts/data/seed-test-data.js <volume>` (or `ENV_FILE=path/to/local-config ...` for local).
-- When the product blueprint changes, update this document and the automation backlog in the same commit.
-
 ## Execution Overview
 
-1. Environment check:
-   - Cloud: `path/to/cloud-config` present (and org tokens available if provisioning).
-   - Local: Docker Desktop, Supabase CLI, Node.js 18+, psql.
-2. Reset/provision and seed: provision an isolated cloud project (preferred) or reset a local stack, then run `node scripts/data/seed-test-data.js <volume>` (see `docs/tests/SEED_BASELINES.md`).
-3. Automation wave: run the canonical gate (`npm test` -> `npm run verify:cloud:core`) and any targeted commands listed per scenario.
-4. Manual validation: execute the SQL or API checks noted per scenario, confirm UI dashboards where relevant.
-5. Log verification: confirm that `decision_log`, `settings_resolution_log`, `workflow_execution_log`, and other audit tables contain the expected entries.
-6. Evidence capture: archive logs, SQL exports, and screenshots using the scenario IDs.
-
-### Cloud Supabase Runs
-
-- Ensure `path/to/cloud-config` is present (or set `ENV_FILE=path/to/cloud-config` in your shell).
-- Prefer a fresh isolated project when you need a clean slate: `npm run cloud:provision -- "<workspace-name>"`.
-- Apply migrations (included in the gate): `npm run db:push`.
-- Deploy edge functions + secrets (included in the gate): `npm run deploy:edge`.
-- Run the hosted automation wave (canonical gate):
-  ```bash
-  npm test # alias for npm run verify:cloud:core
-  ```
-  Note: `verify:cloud:core` deploys edge functions before running integration suites that hit `/functions/v1/*` so tests always run against the repo's deployed code.
-- Seed additional fixtures when a scenario needs it: `node scripts/data/seed-test-data.js 100` (or `10000` for larger flows).
-- When debugging, prefer the RPC helpers added on 2025-10-15 (`count_api_call_log()`, `get_recent_outbound_calls(p_limit)`, `get_webhook_source_by_token(p_token)`) instead of ad-hoc SQL.
-- If duplicate webhook tests fail, confirm the `webhook_ingest_policy` ladder has either a per-source idempotency override or that the client sends `Idempotency-Key` headers (global policy uses headers by default).
+1. Use an isolated test environment. For scenarios that need generated records, see [seed baselines](SEED_BASELINES.md).
+2. Follow the [hosted suite guidance](../guides/TESTING_GUIDE.md#hosted-suite-coverage) for automated checks and the [verification guide](../guides/VERIFICATION.md#run-a-journey) for running-app checks.
+3. Use the scenario's SQL or API checks to confirm the resulting state. Check the expected entries in decision, settings resolution and workflow logs.
+4. Save the logs, SQL exports and screenshots under the scenario ID.
 
 ## Combined workflow scenarios
 
@@ -60,7 +34,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 
 #### SETUP-001 - Baseline migrations and deterministic seed
 - Use case: Replay migrations within SLA and hydrate canonical orgs, clients, and webhook infrastructure.
-- Automation: Provision/reset a clean environment, then run `node scripts/data/seed-test-data.js 10000` and `npm run test:pgtap` (Existing).
+- Automation: Replay migrations and run the [pgTAP suite](../guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification) (Existing). Use the [seed baseline](SEED_BASELINES.md) for the manual checks.
 - Manual validation:
   - `SELECT COUNT(*) FROM organizations;`
   - `SELECT scope_type, scope_id FROM settings WHERE category = 'webhook_ingest_policy';`
@@ -70,7 +44,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 #### SETUP-002 - Settings ladder and overrides per tenant or sender
 - Use case: Confirm the registry-driven override ladder (default order `Global < Tenant < Client < Sender < Source/Resource`) resolves policies correctly.
 - Preconditions: Clear cache via `TRUNCATE settings_cache`.
-- Automation: `npm test -- --testNamePattern="settings resolution"` (`tests/integration/settings-resolution.test.js`, Existing).
+- Automation: [Settings resolution tests](../../tests/integration/settings-resolution.test.js) in the [integration suite](../guides/TESTING_GUIDE.md#3-integration-tests-jest-cloud-db) (Existing).
 - Manual validation: Inspect `settings_cache` and `settings_resolution_log` for each sender.
 - Coverage status: Existing.
 
@@ -94,7 +68,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 #### WH-001 - Provider A synchronous 200 ACK
 - Use case: Shopify-style webhook (`test-basic-source`) returns HTTP 200 and persists an inbox row.
 - Preconditions: Bearer token `EXAMPLE_PASSWORD`, mapping `test-basic-source::shipment.created`.
-- Automation: `npm test -- --testNamePattern="basic webhook"` (Existing).
+- Automation: [Related dynamic webhook intake contracts](../../supabase/tests/pgtap/024_webhook_intake_dynamic.sql) in the [pgTAP suite](../guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification) (Existing).
 - Manual validation:
   - `SELECT processing_status FROM webhook_inbox WHERE webhook_source_id = (SELECT id FROM webhook_sources WHERE organization_id = :organization_id AND source_identifier = 'test-basic-source') ORDER BY created_at DESC LIMIT 1;`
 - Coverage status: Existing.
@@ -103,7 +77,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 - Use case: Replay with identical idempotency key is ignored after the first success.
 - Config references: `docs/tests/workflows/webhook-ingest.md:16`, `docs/tests/providers/shopify.md:36`.
 - Preconditions: Execute WH-001 first.
-- Automation: `npm test -- --testNamePattern="duplicate replay"` (Existing).
+- Automation: [Webhook replay contracts](../../supabase/tests/pgtap/0zz_webhook_api_hardening_v1.sql) in the [pgTAP suite](../guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification) (Existing).
 - Manual validation:
   - `SELECT response_outcome FROM webhook_response_events WHERE idempotency_key = '<event-id>' ORDER BY response_created_at;`
 - Log expectations: `decision_log` entry `decision_outcome='duplicate_ignored'`, no `alert_events` triggered.
@@ -293,7 +267,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 #### WRK-001 - Worker registry integrity
 - Use case: Registry matches the seven core workers and active flags follow spec.
 - Preconditions: Seed executed.
-- Automation: `npm run test:pgtap` (Existing).
+- Automation: [pgTAP suite](../guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification) (Existing).
 - Manual validation: `SELECT handler_key, is_active FROM worker_action_handlers ORDER BY handler_key;`.
 - Log expectations: `decision_log` entry `decision_category='worker_registry'` whenever activation changes.
 - Coverage status: Existing.
@@ -378,7 +352,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 - Use case: Webhook ingestion meets SLA under standard load.
 - Config references: `docs/tests/workflows/load-performance.md:11`, `docs/tests/workflows/webhook-ingest.md:20`.
 - Preconditions: Seed 10k shipments, Docker available.
-- Automation: `npm run test:load` (Existing).
+- Automation: [Load tests](../guides/TESTING_GUIDE.md#5-load-tests-k6) (Existing).
 - Manual validation: Review k6 summary; `SELECT COUNT(*) FROM webhook_inbox WHERE created_at > NOW() - INTERVAL '5 minutes';`.
 - Log expectations: k6 output saved, optional `load_test_log` entry if script writes to DB.
 - Coverage status: Existing.
