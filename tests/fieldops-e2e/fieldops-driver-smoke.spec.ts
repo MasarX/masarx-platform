@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 
 const { connection, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const hosted = '@disposable-backend';
 
 type Driver = {
   id: string;
@@ -15,7 +16,7 @@ type Driver = {
 };
 type ParcelStatus = { code: string; status: string };
 
-const todayTab = (page: Page) => page.getByRole('tab', { name: /^(Today|Home)$/ });
+const tasksTab = (page: Page) => page.getByRole('tab', { name: 'Tasks', exact: true });
 const routeTab = (page: Page) => page.getByRole('tab', { name: 'Route', exact: true });
 const routeStop = (page: Page, driver: Driver) =>
   page.getByRole('button', { name: `Stop 1, ${driver.trackingNumber}`, exact: true });
@@ -50,7 +51,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver) {
   ]);
   expect(auth.ok(), 'password sign-in succeeded').toBe(true);
   expect(tasks.ok(), 'authenticated tasks read succeeded').toBe(true);
-  await expect(todayTab(page)).toBeVisible();
+  await expect(tasksTab(page)).toBeVisible();
   return tasks.json();
 }
 
@@ -93,38 +94,65 @@ async function phase(info: TestInfo, name: string, action: () => Promise<void>) 
   console.log(`FIELDOPS_CASE ${info.project.name} ${name} PASS`);
 }
 
-test('password sign-in shows only the assigned stop and its live detail', async ({ page, baseURL }, info) => {
+async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { task_id: string }[]) {
+  const ids = tasks.map(row => row.task_id).filter(id => id.startsWith('stop:'));
+  expect(ids).toEqual([`stop:${driver.routeStopId}`]);
+  await routeTab(page).click();
+  await expect(routeStop(page, driver)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Stop \d+, / })).toHaveCount(1);
+  await expect(routeStop(page, other)).toHaveCount(0);
+}
+
+test('password sign-in shows each driver only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
   const [driver, other] = fixture();
   let tasks: { task_id: string }[] = [];
   await phase(info, 'sign-in', async () => {
     tasks = await signIn(page, baseURL!, driver);
   });
-  await phase(info, 'today-isolation', async () => {
-    await todayTab(page).click();
-    const ids = tasks.map(row => row.task_id).filter(id => id.startsWith('stop:'));
-    expect(ids).toEqual([`stop:${driver.routeStopId}`]);
-    const card = page.getByRole('button', { name: 'Continue to stop 1' });
-    await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
-    await expect(page.getByText(other.trackingNumber, { exact: true })).toHaveCount(0);
-  });
-  await phase(info, 'design-capture', async () => {
-    const dark = info.project.name.endsWith('-dark');
-    await page.getByRole('tab', { name: 'More', exact: true }).click();
-    await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
-    await todayTab(page).click();
-    await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
-    await expect(page.getByRole('button', { name: 'Continue to stop 1' })).toBeVisible();
-    await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
-  });
   await phase(info, 'route-isolation', async () => {
-    await routeTab(page).click();
-    await expect(routeStop(page, driver)).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Stop \d+, / })).toHaveCount(1);
-    await expect(routeStop(page, other)).toHaveCount(0);
+    await assertRoute(page, driver, other, tasks);
+    const { viewport, hasTouch, colorScheme } = info.project.use;
+    const otherContext = await browser.newContext({ baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block' });
+    try {
+      const otherPage = await otherContext.newPage();
+      const otherTasks = await signIn(otherPage, baseURL!, other);
+      await assertRoute(otherPage, other, driver, otherTasks);
+    } finally {
+      await otherContext.close();
+    }
   });
   await phase(info, 'stop-readback', async () => {
     const parcels = await openStop(page, driver, () => routeStop(page, driver).click());
     await visibleParcels(page, parcels);
+  });
+});
+
+test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page, baseURL }, info) => {
+  const [driver, other] = fixture();
+  await signIn(page, baseURL!, driver);
+  await phase(info, 'today-navigation', async () => {
+    await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+  });
+  await phase(info, 'today-isolation', async () => {
+    const card = page.getByRole('button', { name: 'Continue to stop 1' });
+    await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
+    await expect(page.getByText(other.trackingNumber, { exact: true })).toHaveCount(0);
+  });
+});
+
+test('capture the signed-in driver shell', { tag: hosted }, async ({ page, baseURL }, info) => {
+  const [driver] = fixture();
+  await phase(info, 'design-capture', async () => {
+    await signIn(page, baseURL!, driver);
+    const dark = info.project.name.endsWith('-dark');
+    await page.getByRole('tab', { name: 'More', exact: true }).click();
+    await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
+    await tasksTab(page).click();
+    await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+    await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
+    mkdirSync(artifactDir(), { recursive: true });
+    await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
   });
 });
 
@@ -181,7 +209,7 @@ for (const [name, mode, index] of [
   ['manual-scan', 'manual_entry', 0],
   ['handheld-scan', 'scanner', 1],
 ] as const) {
-  test(`${name} persists after reload`, { tag: '@scan' }, async ({ page, baseURL }, info) => {
+  test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page, baseURL }, info) => {
     const [driver, other] = fixture();
     const barcode = driver.parcels[index].barcode;
     await phase(info, name, async () => {
@@ -205,7 +233,7 @@ for (const [name, mode, index] of [
   });
 }
 
-test('a denied parcel leaves the UI and persisted state unchanged', { tag: '@scan' }, async ({ page, baseURL }, info) => {
+test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page, baseURL }, info) => {
   const [driver, other] = fixture();
   await phase(info, 'denied-scan', async () => {
     await signIn(page, baseURL!, driver);

@@ -11,6 +11,7 @@ name: Signed-in browser journeys
       - 'package.json'
       - 'package-lock.json'
       - 'packages/**'
+      - 'playwright.fieldops.config.ts'
       - 'scripts/ci-hosted/**'
       - 'scripts/ci/nightly-local.cjs'
       - 'scripts/frontend/**'
@@ -30,6 +31,8 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  ENV_FILE: /dev/null
+  ENV_FILE_APPEND: '0'
 
 defaults:
   run:
@@ -63,6 +66,7 @@ jobs:
       - name: Seed generated drivers and read back the tenant attestation policy
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
+          node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
       - name: Export the FieldOps web app
         env:
@@ -76,17 +80,19 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
-          node scripts/ops/mobile/run-fieldops-expo.js export --platform web \
+          node -e 'require("./scripts/ops/mobile/run-fieldops-expo").prepareFieldopsMapWorker()'
+          npm exec --offline --yes=false --workspace @masarx/fieldops -- expo export --platform web \
             --output-dir "$RUNNER_TEMP/disposable-backend/fieldops-web" --max-workers 1
       - name: Install lockfile-selected Chromium
         run: node scripts/ci-hosted/tasks.cjs browser-install
       - name: Run the FieldOps driver journey
         id: journey
         env:
+          FIELDOPS_HOSTED_JOURNEY: '1'
           FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/playwright.fieldops-driver.config.cjs 2>&1 |
-            sed -u -nE '/FIELDOPS_CASE (desktop|phone)-(light|dark) [a-z-]+ (PASS|FAIL)$/p'
+          node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
+            sed -u -nE 's/^.*(FIELDOPS_CASE (desktop|phone)-(light|dark) [a-z-]+ (PASS|FAIL))$/\1/p'
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
