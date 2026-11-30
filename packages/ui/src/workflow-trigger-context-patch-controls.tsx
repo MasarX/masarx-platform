@@ -4,6 +4,7 @@ import * as React from "react";
 import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
 import { Select } from "./select";
+import { focusRingClasses } from "./form-classes";
 
 export type WorkflowTriggerContextLookupOption = {
   value: string;
@@ -240,7 +241,7 @@ export function WorkflowTriggerContextPatchControls({
   const textareaId = React.useId();
   const resolvedTextareaClassName =
     textareaClassName ??
-    "min-h-[120px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft focus:outline-none focus:ring-2 focus:ring-ui-border";
+    `min-h-[120px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft ${focusRingClasses}`;
 
   return (
     <div className="space-y-2">

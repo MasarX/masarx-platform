@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { resolveBaseRef } = require('./changed-migrations-regex');
-const { listChangedActiveMigrations } = require('./migration-fixture-guard');
+const { listAllActiveMigrations, listChangedActiveMigrations } = require('./migration-fixture-guard');
 const policy = require('../../../config/ci/supabase-managed-grants.json');
 
 function withoutComments(source) {
@@ -90,20 +90,27 @@ function eventBaseSha(event) {
 
 function main(argv = process.argv.slice(2)) {
   const index = argv.indexOf('--base');
-  const event = index < 0 && process.env.GITHUB_EVENT_PATH
-    ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
-  const eventBase = eventBaseSha(event);
-  const baseRef = index >= 0 ? argv[index + 1] : resolveBaseRef(eventBase ? { baseArg: eventBase } : {});
-  if (!baseRef) throw new Error('A proven PR/base ref is required; pass --base for a local check.');
+  const full = index < 0 && process.env.MANAGED_GRANTS_LINT_MODE === 'full';
   const root = path.resolve(__dirname, '../../..');
-  const files = listChangedActiveMigrations({ baseRef });
+  let files;
+  if (full) {
+    files = listAllActiveMigrations({ rootDir: path.join(root, 'supabase', 'migrations') });
+  } else {
+    const event = index < 0 && process.env.GITHUB_EVENT_PATH
+      ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
+    const eventBase = eventBaseSha(event);
+    const baseRef = index >= 0 ? argv[index + 1] : resolveBaseRef(eventBase ? { baseArg: eventBase } : {});
+    if (!baseRef) throw new Error('A proven PR/base ref is required; pass --base for a local check.');
+    files = listChangedActiveMigrations({ baseRef });
+  }
   const failures = [];
   for (const file of files) {
     const result = scanFile(file, fs.readFileSync(path.join(root, file), 'utf8'));
     if (!result.allowed) for (const finding of result.findings) failures.push(`${file}:${finding.line}: ${finding.kind}: ${finding.statement}`);
   }
   if (failures.length) throw new Error(failures.join('\n'));
-  console.log(`[supabase-managed-grants] OK: ${files.length} changed migrations; historical baseline and hash-bound reviewed exceptions only.`);
+  const scope = full ? 'active' : 'changed';
+  console.log(`[supabase-managed-grants] OK: ${files.length} ${scope} migrations; historical baseline and hash-bound reviewed exceptions only.`);
 }
 if (require.main === module) {
   try { main(); } catch (error) { console.error(`[supabase-managed-grants] ${error.message}`); process.exitCode = 1; }

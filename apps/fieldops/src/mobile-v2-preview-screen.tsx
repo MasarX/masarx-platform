@@ -302,8 +302,11 @@ import {
   buildMobileV2RouteMapLocationError,
   buildMobileV2RouteMapReadback,
   buildMobileV2RouteStopStoredLabel,
+  createMobileV2SaveLocationError,
   buildMobileV2NativeDeviceRegistrationPayload,
   formatMobileV2RouteMapLocationError,
+  formatMobileV2SaveLocationMessage,
+  formatMobileV2SaveLocationToast,
   MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS,
   normalizeMobileV2DeviceId,
   normalizeMobileV2LocationAccuracy,
@@ -1967,15 +1970,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     const routeStopLabel = buildMobileV2RouteStopStoredLabel(selectedStop);
 
     if (!isShowcase && registeredDeviceId === null) {
-      setLocationError("Register this device before recording location");
+      setLocationError(formatMobileV2SaveLocationMessage("deviceMissing", strings));
       return;
     }
     if (!isShowcase && (routeRunId === null || !isMobileV2PersistedUuid(routeRunId))) {
-      setLocationError("Location update needs an active route");
+      setLocationError(formatMobileV2SaveLocationMessage("routeMissing", strings));
       return;
     }
     if (!isShowcase && (routeStopId === null || !isMobileV2PersistedUuid(routeStopId))) {
-      setLocationError("Location update needs an active stop");
+      setLocationError(formatMobileV2SaveLocationMessage("stopMissing", strings));
       return;
     }
 
@@ -1983,7 +1986,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setMapLocationReadback((prev) => ({
         ...prev,
         status: "saving",
-        message: "Saving location",
+        message: formatMobileV2SaveLocationMessage("saving", strings),
       }));
       try {
         let permission = await Location.getForegroundPermissionsAsync();
@@ -1991,7 +1994,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           permission = await Location.requestForegroundPermissionsAsync();
         }
         if (permission.status !== "granted") {
-          throw new Error("Location permission is required to record a route-map ping");
+          throw createMobileV2SaveLocationError("permissionRequired");
         }
 
         const position = await resolveMobileV2RouteMapPosition({
@@ -2005,7 +2008,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         const lat = normalizeMobileV2LocationNumber(position.coords.latitude);
         const lng = normalizeMobileV2LocationNumber(position.coords.longitude);
         if (lat === null || lng === null) {
-          throw new Error("Device did not return valid location coordinates");
+          throw createMobileV2SaveLocationError("invalidCoordinates");
         }
         const capturedAt = new Date(
           typeof position.timestamp === "number" && Number.isFinite(position.timestamp)
@@ -2031,11 +2034,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             },
           },
         });
-        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop);
+        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop, strings);
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
-          message: `Location saved ${saved.pingId?.slice(0, 8) ?? ""}`.trim(),
+          message: formatMobileV2SaveLocationToast(selectedStop, strings),
           kind: "success",
         });
       } catch (err) {
