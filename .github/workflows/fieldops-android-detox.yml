@@ -49,6 +49,14 @@ jobs:
           # https://dl.google.com/android/repository/repository2-1.xml
           EMULATOR_URL: https://dl.google.com/android/repository/emulator-linux_x64-16970787.zip
           EMULATOR_SHA1: 5f7314368fc6c05c937f6991bb4106214dc389e7
+          PLATFORM_URL: https://dl.google.com/android/repository/platform-36_r02.zip
+          PLATFORM_SHA1: 2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576
+          BUILD_TOOLS_URL: https://dl.google.com/android/repository/build-tools_r36_linux.zip
+          BUILD_TOOLS_SHA1: b0b6376977657e8ad9b969bacf4093601da2c6fb
+          NDK_URL: https://dl.google.com/android/repository/android-ndk-r27b-linux.zip
+          NDK_SHA1: 6fc476b2e57d7c01ac0c95817746b927035b9749
+          CMAKE_URL: https://dl.google.com/android/repository/cmake-3.22.1-linux.zip
+          CMAKE_SHA1: fd0a48b4a758310df8c7aa51f59840ed48fe7ed8
           # https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-1.xml
           SYSTEM_IMAGE_URL: https://dl.google.com/android/repository/sys-img/google_apis/x86_64-35_r09.zip
           SYSTEM_IMAGE_SHA1: 0103e6dab21290c4b9d16550a3ce99476f884eef
@@ -57,8 +65,10 @@ jobs:
           stage=$(mktemp -d "$sdk/.fieldops-sdk.XXXXXX")
           trap 'rm -rf -- "$stage"' EXIT
           install_package() {
-            local package="$1" url="$2" checksum="$3" archive_root="$4"
-            local archive="$stage/$archive_root.zip" target="$sdk/${package//;/\/}"
+            local package="$1" url="$2" checksum="$3" archive_root="${4-}"
+            local archive="$stage/${archive_root:-package}.zip"
+            local unpacked="$stage/${archive_root:-package}.unpacked" target="$sdk/${package//;/\/}"
+            local source="$unpacked${archive_root:+/$archive_root}"
             printf 'Downloading Android SDK package %s (%s)\n' "$package" "${url##*/}"
             if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
               --connect-timeout 20 --max-time 300 --output "$archive" "$url"; then
@@ -70,8 +80,9 @@ jobs:
               printf '::error::Checksum mismatch for Android SDK package %s.\n' "$package"
               return 1
             fi
-            if ! unzip -q "$archive" -d "$stage" || [[ ! -f "$stage/$archive_root/source.properties" ]] ||
-              ! mkdir -p -- "${target%/*}" || ! mv -T -- "$stage/$archive_root" "$target"; then
+            # Replace runner-provided copies only after validating the download and its layout.
+            if ! unzip -q "$archive" -d "$unpacked" || [[ ! -f "$source/source.properties" ]] ||
+              ! mkdir -p -- "${target%/*}" || ! rm -rf -- "$target" || ! mv -T -- "$source" "$target"; then
               printf '::error::Failed to unpack or install Android SDK package %s.\n' "$package"
               return 1
             fi
@@ -101,6 +112,12 @@ jobs:
           </repo:repository>
           XML
           install_package "$FIELDOPS_ANDROID_SYSTEM_IMAGE" "$SYSTEM_IMAGE_URL" "$SYSTEM_IMAGE_SHA1" "${FIELDOPS_ANDROID_SYSTEM_IMAGE##*;}"
+          if [[ "$GITHUB_JOB" == fixture-detox ]]; then
+            install_package 'platforms;android-36' "$PLATFORM_URL" "$PLATFORM_SHA1" android-36
+            install_package "build-tools;$ANDROID_BUILD_TOOLS" "$BUILD_TOOLS_URL" "$BUILD_TOOLS_SHA1" android-16
+            install_package 'ndk;27.1.12297006' "$NDK_URL" "$NDK_SHA1" android-ndk-r27b
+            install_package 'cmake;3.22.1' "$CMAKE_URL" "$CMAKE_SHA1"
+          fi
       - &setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -213,11 +230,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.21+9'
-      - name: Install locked dependencies and Android toolchain
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          "${ANDROID_HOME:?Missing Android SDK}/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Start and seed the shared disposable backend
         id: backend
         run: |
