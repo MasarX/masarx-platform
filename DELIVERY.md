@@ -183,6 +183,7 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 
 - The Delivery Lead acts on Dependabot, code scanning and secret scanning alerts from both default and generic patterns. Record new high or critical findings the same day. Report vulnerabilities through the repository's private reporting channel. [dependabot.yml](.github/dependabot.yml) configures weekly grouped npm and Actions updates.
 - Follow the [privacy screening rules](AGENTS.md#privacy) before pushing or posting public text.
+- On pull requests and merge groups, the privacy check accepts a GitHub squash footer when GitHub web flow is the committer and the final message line exactly repeats the commit author's name and GitHub no-reply address. Stacked pull requests can include those squash commits from `main`.
 - Treat a privacy hit on pushed material as an exposure. Revoke and rotate exposed credentials immediately through the authorized owner. Escalate exposed personal data, customer data, hosts or internal names to the owner as a private blocker and propose a remedy. Leave any history rewrite or cache purge to the authorized incident response.
 
 ## Deviations

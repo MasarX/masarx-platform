@@ -52,7 +52,7 @@ function scanPatch(base, parent, sha, report) {
   }
 }
 
-function scanCommit(sha, event, report) {
+function scanCommit(sha, report) {
   const location = `commit/${sha}`;
   const fields = git(['show', '-s', '--no-show-signature', '--format=%an%x00%ae%x00%cn%x00%ce%x00%B', sha, '--']).split('\0');
   if (fields.length !== 5) throw new Error('Invalid commit metadata');
@@ -62,8 +62,8 @@ function scanCommit(sha, event, report) {
   for (const rule of contentRules(`${author} <${authorEmail}>`)) report(rule, location, 1);
   for (const rule of contentRules(`${committer} <${committerEmail}>`)) report(rule, location, 2);
 
-  // GitHub appends the squash author's attribution when creating the queue commit.
-  const queueFooter = event === 'merge_group' && webFlowEmail.test(committerEmail) && githubNoReply.test(authorEmail)
+  // Stacked pull requests can contain GitHub squash footers that repeat the screened author.
+  const queueFooter = webFlowEmail.test(committerEmail) && githubNoReply.test(authorEmail)
     ? `Co-authored-by: ${author} <${authorEmail}>` : null;
   const lines = message.trimEnd().split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
@@ -94,7 +94,7 @@ function main() {
     console.error(`${rule} ${path}:${line}`);
   };
   for (const [sha, ...parents] of rows) {
-    scanCommit(sha, event, report);
+    scanCommit(sha, report);
     // Prefer a base-side parent when a merge brings the target branch into the PR.
     const parent = parents.find(parentSha => !candidateShas.has(parentSha)) || parents[0];
     if (!parent) throw new Error('Candidate commit has no parent');
