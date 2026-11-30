@@ -46,7 +46,7 @@
     "print-progress-widget": {
       "name": "Shared print progress widget (packages/ui/src/print-progress-widget.tsx), reduced motion only",
       "records": {
-        "reduced-motion": { "status": "fail", "issue": "https://github.com/MasarX/masarx-platform/issues/489", "evidence": "ci: tests/ui/conformance-wcag22.test.tsx › print-progress-widget reduced-motion (spinner, indeterminate bar and width transition carry a motion-safe or motion-reduce guard). The spinner uses a bare animate-spin, the indeterminate bar animate-pulse and the fill transition-[width], and styles.css stops only .ui-shimmer under reduced motion" }
+        "reduced-motion": { "status": "pass", "evidence": "ci: tests/ui/print-progress-widget-reduced-motion.test.tsx › print progress <status> (<counts>) animates only under motion-safe and keeps its progress text (in every state the spinner, indeterminate bar and fill transition carry only motion-safe: animation classes, and the state label and progress text stay shown). tests/ui/conformance-wcag22.test.tsx › print-progress-widget reduced-motion finds no unguarded motion" }
       }
     },
     "fieldops-trips": {
