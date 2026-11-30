@@ -360,6 +360,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     latestLocationSaved: "تم حفظ آخر موقع",
     savingLocation: "جارٍ حفظ الموقع",
     locationSaved: "تم حفظ الموقع",
+    locationSavedForStop: "تم حفظ موقع {stop}",
+    routeLocationSaved: "تم حفظ موقع المسار",
     locationFailed: "تعذّر حفظ الموقع",
     unableToSaveLocation: "تعذّر حفظ الموقع",
     saveNeedsRoute: "يحتاج تحديث الموقع إلى مسار نشط",

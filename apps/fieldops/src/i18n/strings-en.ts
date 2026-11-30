@@ -359,6 +359,8 @@ export const EN_STRINGS = {
     latestLocationSaved: "Latest location saved",
     savingLocation: "Saving location",
     locationSaved: "Location saved",
+    locationSavedForStop: "Location saved for {stop}",
+    routeLocationSaved: "Route location saved",
     locationFailed: "Location failed",
     unableToSaveLocation: "Unable to save location",
     saveNeedsRoute: "Location update needs an active route",

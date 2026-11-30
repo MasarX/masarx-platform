@@ -1,11 +1,13 @@
 // #1171: every driver-facing message of the save-location flow comes from the
 // display catalog (WCAG 2.2 SC 3.1.2), and the success toast shows no record id.
+// #1182: the toast names the saved stop, so it never repeats the map status line.
 import { getStrings, resolveLocaleCode } from "../../../apps/fieldops/src/i18n";
 import {
   buildMobileV2RouteMapReadback,
   createMobileV2SaveLocationError,
   formatMobileV2RouteMapLocationError,
   formatMobileV2SaveLocationMessage,
+  formatMobileV2SaveLocationToast,
   resolveMobileV2RouteMapPosition,
   type MobileV2SaveLocationMessageKind,
 } from "../../../apps/fieldops/src/mobile-v2-route-map-location";
@@ -67,19 +69,41 @@ const ENGLISH: Record<MobileV2SaveLocationMessageKind, string> = {
 
 const KINDS = Object.keys(ARABIC) as MobileV2SaveLocationMessageKind[];
 
+// Synthetic stop.
+const STOP = { seq: 3, customer: "Synthetic Customer" };
+
 describe("save-location messages follow the display language (#1171)", () => {
-  test("the success toast in Arabic is the plain confirmation with no record id", () => {
-    const toast = formatMobileV2SaveLocationMessage("saved", catalog("ar-SA"));
-    expect(toast).toBe("تم حفظ الموقع");
-    expect(toast).not.toContain(PING_ID.slice(0, 8));
-    expect(toast).not.toMatch(/[0-9a-f]{8}/i);
+  test("the map status line in Arabic is the plain confirmation with no record id", () => {
+    const status = formatMobileV2SaveLocationMessage("saved", catalog("ar-SA"));
+    expect(status).toBe("تم حفظ الموقع");
+    expect(status).not.toContain(PING_ID.slice(0, 8));
+    expect(status).not.toMatch(/[0-9a-f]{8}/i);
     expect(buildMobileV2RouteMapReadback(PING, null, null, catalog("ar-SA")).message).toBe("تم حفظ الموقع");
   });
 
-  test("the success toast in English has no record id either", () => {
-    const toast = formatMobileV2SaveLocationMessage("saved", catalog("en-SA"));
-    expect(toast).toBe("Location saved");
-    expect(toast).not.toContain(PING_ID.slice(0, 8));
+  test("the map status line in English has no record id either", () => {
+    const status = formatMobileV2SaveLocationMessage("saved", catalog("en-SA"));
+    expect(status).toBe("Location saved");
+    expect(status).not.toContain(PING_ID.slice(0, 8));
+  });
+
+  test.each<[Locale, string, string]>([
+    ["en-SA", "Location saved for Stop 3 · Synthetic Customer", "Route location saved"],
+    ["ar-SA", "تم حفظ موقع المحطة 3 · Synthetic Customer", "تم حفظ موقع المسار"],
+  ])("the %s success toast names the saved stop, or the route without one", (locale, withStop, withoutStop) => {
+    const strings = catalog(locale);
+    expect(formatMobileV2SaveLocationToast(STOP, strings)).toBe(withStop);
+    expect(formatMobileV2SaveLocationToast(null, strings)).toBe(withoutStop);
+    for (const toast of [withStop, withoutStop]) {
+      expect(toast).not.toContain(PING_ID.slice(0, 8));
+    }
+  });
+
+  test.each<Locale>(["en-SA", "ar-SA"])("the %s success toast never repeats the map status line", (locale) => {
+    const strings = catalog(locale);
+    const status = buildMobileV2RouteMapReadback(PING, null, STOP, strings).message;
+    expect(formatMobileV2SaveLocationToast(STOP, strings)).not.toBe(status);
+    expect(formatMobileV2SaveLocationToast(null, strings)).not.toBe(status);
   });
 
   test.each(KINDS)("the %s message is the exact Arabic text", (kind) => {

@@ -65,7 +65,7 @@ export function formatMobileV2SaveLocationMessage(
     case "saving":
       return routeMap.savingLocation;
     case "saved":
-      // The driver needs the result only, never the saved record id.
+      // The map status line. The driver needs the result only, never the saved record id.
       return routeMap.locationSaved;
     case "permissionRequired":
       return routeMap.locationPermissionRequired;
@@ -74,6 +74,18 @@ export function formatMobileV2SaveLocationMessage(
     case "currentLocationUnavailable":
       return routeMap.currentLocationUnavailable;
   }
+}
+
+// #1182: the success toast names the saved stop, so it never repeats the map's
+// "Location saved" status line. No record id here either.
+export function formatMobileV2SaveLocationToast(
+  stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  strings: FieldOpsStrings,
+): string {
+  if (stop === null) return strings.routeMap.routeLocationSaved;
+  // shortcut: the stop label has no bidi isolation because FieldOps has no isolation helper yet; add one when a second caller needs it.
+  const label = formatMobileV2SavedStopLabel(stop, strings);
+  return strings.routeMap.locationSavedForStop.replace("{stop}", () => label);
 }
 
 interface MobileV2SaveLocationError extends Error {
@@ -398,17 +410,22 @@ export function formatMobileV2MapLocationChipLabel(
   return strings.routeMap.locationSaved;
 }
 
+function formatMobileV2SavedStopLabel(
+  stop: Pick<MobileV2MapStop, "seq" | "customer">,
+  strings: FieldOpsStrings,
+): string {
+  return strings.routeMap.savedStop
+    .replace("{seq}", () => String(stop.seq))
+    .replace("{name}", () => stop.customer);
+}
+
 export function formatMobileV2MapLocationIdentityLine(
   location: MobileV2MapLocationReadback,
   fallbackStopSeq: number,
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
   const stop = location.routeStop;
-  if (stop) {
-    return strings.routeMap.savedStop
-      .replace("{seq}", () => String(stop.seq))
-      .replace("{name}", () => stop.customer);
-  }
+  if (stop) return formatMobileV2SavedStopLabel(stop, strings);
   return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
 }
 

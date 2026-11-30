@@ -306,6 +306,7 @@ import {
   buildMobileV2NativeDeviceRegistrationPayload,
   formatMobileV2RouteMapLocationError,
   formatMobileV2SaveLocationMessage,
+  formatMobileV2SaveLocationToast,
   MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS,
   normalizeMobileV2DeviceId,
   normalizeMobileV2LocationAccuracy,
@@ -2037,7 +2038,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
-          message: formatMobileV2SaveLocationMessage("saved", strings),
+          message: formatMobileV2SaveLocationToast(selectedStop, strings),
           kind: "success",
         });
       } catch (err) {
