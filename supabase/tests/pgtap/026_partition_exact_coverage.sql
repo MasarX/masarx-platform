@@ -6,7 +6,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(3);
+SELECT plan(4);
 
 -- Seed the leaves that were in the window before each rollover.
 DO $$
@@ -35,12 +35,30 @@ BEGIN
 END $$;
 
 -- Maintenance and the inventory checks share this transaction's now().
+CREATE TEMP TABLE pgtap_026_maintenance AS
+SELECT * FROM public.create_next_partitions();
+
 SELECT is(
   (SELECT COUNT(DISTINCT table_name)
-   FROM public.create_next_partitions()
+   FROM pgtap_026_maintenance
    WHERE created AND table_name IN ('pgtap_week_rollover', 'pgtap_month_rollover')),
   2::bigint,
   'Maintenance creates a partition after both weekly and monthly rollover'
+);
+
+-- One rollover after the build leaves only each parent's final window leaf missing.
+-- Limit: a same-period build missing only its newest leaf looks like one rollover.
+SELECT ok(
+  NOT EXISTS (
+    SELECT 1
+    FROM pgtap_026_maintenance m
+    WHERE m.created
+      AND m.table_name NOT IN ('pgtap_week_rollover', 'pgtap_month_rollover')
+      AND m.partition_end < (SELECT MAX(m2.partition_end)
+                             FROM pgtap_026_maintenance m2
+                             WHERE m2.table_name = m.table_name)
+  ),
+  'Migrations leave every configured parent short of at most its newest window leaf'
 );
 
 -- Weekly exact coverage per parent
