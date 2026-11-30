@@ -115,18 +115,20 @@ describe("control accessible names exclude icon names (#1131)", () => {
 // Runs last: it swaps the react-native mock for a native platform.
 describe("FxIcon accessibility on native (#1131)", () => {
   test("an unlabelled icon uses the native hiding props; a labelled one keeps its label", () => {
-    jest.isolateModules(() => {
-      jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
-      const native = require("../../../apps/fieldops/src/mobile-v2-icon") as typeof import("../../../apps/fieldops/src/mobile-v2-icon");
-      const hidden = native.FxIcon({ name: "menu" });
-      expect(hidden?.props).toMatchObject({
-        accessibilityElementsHidden: true,
-        importantForAccessibility: "no-hide-descendants",
-      });
-      expect(hidden?.props).not.toHaveProperty("accessibilityLabel");
-      const labelled = native.FxIcon({ name: "scan", accessibilityLabel: "Scan a parcel" });
-      expect(labelled?.props).toMatchObject({ accessibilityLabel: "Scan a parcel" });
-      expect(labelled?.props).not.toHaveProperty("accessibilityElementsHidden");
+    // jest.isolateModules is not enough: the web mock above stays cached in the
+    // shared mock registry, which wins over a doMock inside it. Reset first, as
+    // tests/unit/fieldops/mobile-storage.test.ts does.
+    jest.resetModules();
+    jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }), { virtual: true });
+    const native = require("../../../apps/fieldops/src/mobile-v2-icon") as typeof import("../../../apps/fieldops/src/mobile-v2-icon");
+    const hidden = native.FxIcon({ name: "menu" });
+    expect(hidden?.props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: "no-hide-descendants",
     });
+    expect(hidden?.props).not.toHaveProperty("accessibilityLabel");
+    const labelled = native.FxIcon({ name: "scan", accessibilityLabel: "Scan a parcel" });
+    expect(labelled?.props).toMatchObject({ accessibilityLabel: "Scan a parcel" });
+    expect(labelled?.props).not.toHaveProperty("accessibilityElementsHidden");
   });
 });
