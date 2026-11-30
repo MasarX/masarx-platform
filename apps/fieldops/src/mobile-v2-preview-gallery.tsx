@@ -15,6 +15,8 @@ import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+
 // Side-effect import — registers the Geist / Geist Mono web fonts so the
 // gallery renders typography identically to the design SSOT canvas.
 import "./mobile-v2-web-fonts";
@@ -192,13 +194,17 @@ interface GalleryEntry {
    * the screen owns its own header chrome (e.g. login renders the
    * brand "M" logo at the top instead of an FxAppBar). */
   readonly bare?: boolean;
-  /** Optional right-side AppBar icon name (e.g. "map" for the route
-   * screen's map switcher per design ScrRoute right slot). */
-  readonly rightIcon?: import("./mobile-v2-icon-specs").MobileV2IconName;
+  /** Optional right-side AppBar icon action (e.g. the "map" switcher per
+   * design ScrRoute right slot). Its accessible name comes from the
+   * catalog, never from the icon name (#1139). */
+  readonly rightAction?: {
+    readonly icon: import("./mobile-v2-icon-specs").MobileV2IconName;
+    readonly label: (strings: FieldOpsStrings) => string;
+  };
   /** Optional right-side AppBar count chip (e.g. "6/8" for the
    * manifest-detail progress indicator per design ScrManifestDetail
    * right slot). Rendered as a small FxChip when set, mutually
-   * exclusive with rightIcon (icon takes precedence if both set). */
+   * exclusive with rightAction (icon takes precedence if both set). */
   readonly rightChip?: string;
   /** Optional tone for `rightChip`. Defaults to `neutral` (mono-numeric
    * for progress chips). Use `success` for status chips like Rider Today's
@@ -850,7 +856,10 @@ function RouteDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
   );
 }
 
-function MapDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactElement {
+function MapDemo({
+  theme,
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = MOBILE_V2_PREVIEW_ROUTE;
   const [follow, setFollow] = React.useState(true);
   const [traffic, setTraffic] = React.useState(true);
@@ -866,6 +875,7 @@ function MapDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEleme
       followEnabled={follow}
       trafficEnabled={traffic}
       currency={seed.currency}
+      locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical
       // FieldOps Mobile V2 design symbol (`flow-route.jsx` renders
@@ -1558,18 +1568,18 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // → `bolt` icon) with a chevron-down that opens the views sheet; the
   // subtitle reads "<rows> of <tasks> for <role> · <sort>" and a `scan`
   // icon sits top-right.
-  { id: "tasks", section: "Driver", label: "Tasks", title: "Smart inbox", sub: "11 of 11 for Driver · smart", menu: true, tabRoot: true, activeTabId: "mobile-tasks", role: "driver", titleEmoji: "⚡", titleDropdown: true, rightIcon: "scan", render: (t) => <TasksDemo theme={t} /> },
-  { id: "route", section: "Driver", label: "Route", title: "My route", sub: "12 of 12 · route sequence", menu: true, tabRoot: true, activeTabId: "mobile-route", role: "driver", rightIcon: "map", titleEmoji: "🛣", titleDropdown: true, render: (t) => <RouteDemo theme={t} /> },
+  { id: "tasks", section: "Driver", label: "Tasks", title: "Smart inbox", sub: "11 of 11 for Driver · smart", menu: true, tabRoot: true, activeTabId: "mobile-tasks", role: "driver", titleEmoji: "⚡", titleDropdown: true, rightAction: { icon: "scan", label: (s) => s.tasksScreen.scanBarcode }, render: (t) => <TasksDemo theme={t} /> },
+  { id: "route", section: "Driver", label: "Route", title: "My route", sub: "12 of 12 · route sequence", menu: true, tabRoot: true, activeTabId: "mobile-route", role: "driver", rightAction: { icon: "map", label: (s) => s.actionAccessibility.openRouteMap }, titleEmoji: "🛣", titleDropdown: true, render: (t) => <RouteDemo theme={t} /> },
   // POD is a multi-step wizard (design flow-pod.jsx ScrPOD): it owns its
   // own app-bar because the title changes per step ("Scan parcel barcode"
   // → "Parcel photo" → …). `bare` so the gallery does not double-wrap a
   // static FxAppBar over the wizard's own dynamic header.
   { id: "pod", section: "Driver", label: "POD composer", title: "Proof of delivery", sub: "Method · Scan · Photo · Signature", back: true, bare: true, render: (t) => <PodDemo theme={t} /> },
-  { id: "stop-detail", section: "Driver", label: "Stop detail", title: "Stop 3 of 12", sub: "SLA 11:30 · arriving now", back: true, rightIcon: "map", render: (t) => <StopDetailDemo theme={t} /> },
+  { id: "stop-detail", section: "Driver", label: "Stop detail", title: "Stop 3 of 12", sub: "SLA 11:30 · arriving now", back: true, rightAction: { icon: "map", label: (s) => s.actionAccessibility.openRouteMap }, render: (t) => <StopDetailDemo theme={t} /> },
   { id: "pickups", section: "Driver", label: "Pickups", title: "Pickups", sub: "3 pending · 3/47 parcels", menu: true, tabRoot: true, activeTabId: "mobile-pickups", role: "driver", rightChip: "First-mile", rightChipTone: "info", rightChipIcon: "package", render: (t) => <PickupsDemo theme={t} /> },
   { id: "pickup-detail", section: "Driver", label: "Pickup detail", title: "Layla Boutique", sub: "PCK-7741 · 10:00–12:00", back: true, rightChip: "8 parcels", rightChipTone: "warning", rightChipIcon: "package", render: (t) => <PickupDetailDemo theme={t} /> },
   { id: "trips", section: "Driver", label: "Trips", title: "Trips", sub: "Line-haul · inter-hub", menu: true, tabRoot: true, activeTabId: "mobile-trips", role: "driver", rightChip: "Line-haul", rightChipTone: "info", rightChipIcon: "truck", render: (t) => <TripsDemo theme={t} /> },
-  { id: "map", section: "Driver", label: "Map", title: "Live route", sub: "RT-2026-0502-A · 7 pending · 38.4 km left", menu: true, tabRoot: true, activeTabId: "mobile-trip-nav", role: "driver", rightIcon: "list", render: (t) => <MapDemo theme={t} /> },
+  { id: "map", section: "Driver", label: "Map", title: "Live route", sub: "RT-2026-0502-A · 7 pending · 38.4 km left", menu: true, tabRoot: true, activeTabId: "mobile-trip-nav", role: "driver", rightAction: { icon: "list", label: (s) => s.actionAccessibility.openRouteList }, render: (t, l) => <MapDemo theme={t} locale={l} /> },
   { id: "cod-ledger", section: "Driver", label: "COD ledger", title: "COD ledger", sub: "7 cash stops · 4,300 ﷼ expected", back: true, tabRoot: true, activeTabId: "mobile-cash-drop", role: "driver", render: (t) => <CodLedgerDemo theme={t} /> },
   { id: "wallet", section: "Driver", label: "Wallet", title: "Wallet", sub: "Pay & earnings", back: true, rightChip: "184 SAR", rightChipTone: "success", rightChipIcon: "cash", render: (t) => <WalletDemo theme={t} /> },
   // Loader tab-roots.
@@ -1611,7 +1621,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   { id: "more", section: "System", label: "More", title: "More", sub: "Theme · roles · support tools · sign out", back: true, render: (t) => <MoreDemo theme={t} /> },
   // Sub omitted to match design canvas s-settings artboard (no AppBar sub).
   { id: "settings", section: "System", label: "Settings", title: "Settings", back: true, render: (t) => <SettingsDemo theme={t} /> },
-  { id: "profile", section: "System", label: "Profile", title: "Me", sub: "DRV-2041 · Driver · RYD-4421", back: true, rightIcon: "settings", render: (t) => <ProfileDemo theme={t} /> },
+  { id: "profile", section: "System", label: "Profile", title: "Me", sub: "DRV-2041 · Driver · RYD-4421", back: true, rightAction: { icon: "settings", label: (s) => s.actionAccessibility.openSettings }, render: (t) => <ProfileDemo theme={t} /> },
 ]);
 
 const SHEET_IDS = Object.freeze([
@@ -1692,6 +1702,7 @@ function GalleryBody(): React.ReactElement {
   });
   const entry = GALLERY_ENTRIES.find((g) => g.id === screenId) ?? GALLERY_ENTRIES[0]!;
   const theme = ctx.theme;
+  const strings = getStrings(resolveLocaleCode(ctx.locale));
 
   const selectScreen = (id: string): void => {
     setScreenId(id);
@@ -1946,13 +1957,13 @@ function GalleryBody(): React.ReactElement {
                 titleEmoji={entry.titleEmoji}
                 titleDropdown={entry.titleDropdown}
                 right={
-                  entry.rightIcon !== undefined ? (
+                  entry.rightAction !== undefined ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${entry.rightIcon} action`}
+                      accessibilityLabel={entry.rightAction.label(strings)}
                       style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
                     >
-                      <FxIcon name={entry.rightIcon} size={20} color={theme.ink} />
+                      <FxIcon name={entry.rightAction.icon} size={20} color={theme.ink} />
                     </Pressable>
                   ) : entry.rightChip !== undefined ? (
                     <FxChip

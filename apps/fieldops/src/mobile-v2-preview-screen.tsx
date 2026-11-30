@@ -4478,7 +4478,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-map")}
               accessibilityRole="button"
-              accessibilityLabel="Open route map"
+              accessibilityLabel={strings.actionAccessibility.openRouteMap}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -4490,7 +4490,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-map")}
               accessibilityRole="button"
-              accessibilityLabel="Open route map"
+              accessibilityLabel={strings.actionAccessibility.openRouteMap}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -4502,7 +4502,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-route")}
               accessibilityRole="button"
-              accessibilityLabel="Open route list"
+              accessibilityLabel={strings.actionAccessibility.openRouteList}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -4573,7 +4573,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-scan")}
               accessibilityRole="button"
-              accessibilityLabel="Scan a barcode"
+              accessibilityLabel={strings.tasksScreen.scanBarcode}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -6839,6 +6839,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             trafficEnabled={mapTraffic}
             locationReadback={mapLocationReadback}
             currency={routeRpc.data?.currency}
+            locale={ctx.locale}
             onToggleFollow={() => setMapFollow((f) => !f)}
             onToggleTraffic={() => setMapTraffic((t) => !t)}
             onRecordLocation={handleRecordMapLocation}
