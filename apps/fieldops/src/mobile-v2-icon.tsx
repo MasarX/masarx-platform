@@ -7,10 +7,11 @@
 // dragging in react-native-svg's native module surface.
 
 import * as React from "react";
-import { Platform } from "react-native";
-import Svg, { Circle, Path, Rect } from "react-native-svg";
+import { Platform, type ViewStyle } from "react-native";
+import Svg, { Circle, Path, Rect, type SvgProps } from "react-native-svg";
 
 import {
+  MOBILE_V2_ICON_MIRRORS_RTL,
   MOBILE_V2_ICON_VIEWBOX,
   type MobileV2IconName,
   getMobileV2IconSpec,
@@ -20,6 +21,7 @@ import {
   resolveFxIconRenderProps,
   resolveFxIconShapeRender,
 } from "./mobile-v2-icon-render-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 
 export type FxIconProps = FxIconRenderInput;
 export type { MobileV2IconName };
@@ -33,6 +35,16 @@ const NATIVE_DECORATIVE_PROPS = {
   accessibilityElementsHidden: true,
   importantForAccessibility: "no-hide-descendants",
 } as const;
+
+// #1116: one icon set; a horizontal flip points forward and back icons along the reading direction.
+const RTL_MIRROR_STYLE: ViewStyle = { transform: [{ scaleX: -1 }] };
+
+// Reads the V2 display direction, so FxIcon itself stays a hook-free function.
+// Outside the V2 provider the icon stays as drawn.
+function FxIconSvg({ mirrorInRtl, ...svgProps }: SvgProps & { readonly mirrorInRtl: boolean }): React.ReactElement {
+  const rtl = useOptionalMobileV2Theme()?.direction === "rtl";
+  return <Svg {...svgProps} style={mirrorInRtl && rtl ? RTL_MIRROR_STYLE : undefined} />;
+}
 
 export function FxIcon(props: FxIconProps): React.ReactElement | null {
   const spec = getMobileV2IconSpec(props.name);
@@ -48,7 +60,8 @@ export function FxIcon(props: FxIconProps): React.ReactElement | null {
         ? WEB_DECORATIVE_PROPS
         : NATIVE_DECORATIVE_PROPS;
   return (
-    <Svg
+    <FxIconSvg
+      mirrorInRtl={MOBILE_V2_ICON_MIRRORS_RTL.has(props.name)}
       width={size}
       height={size}
       viewBox={MOBILE_V2_ICON_VIEWBOX}
@@ -102,6 +115,6 @@ export function FxIcon(props: FxIconProps): React.ReactElement | null {
             return null;
         }
       })}
-    </Svg>
+    </FxIconSvg>
   );
 }

@@ -168,15 +168,15 @@ function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactEl
   const metaLabel = deriveMobileV2TaskMetaLabel(task);
   const showChipRow = highPriority || metaLabel !== null;
   // Urgent rows ("now" urgency + danger tone) get a danger-tinted full-row
-  // fill and a 3px danger left border — design ScrTasks TaskRow.
+  // fill and a 3px danger start border — design ScrTasks TaskRow.
   const urgent = task.urgency === "now" && task.tone === "danger";
 
   const containerStyle: ViewStyle = {
     backgroundColor: urgent ? theme.dangerSoft : theme.surface,
     paddingVertical: 14,
     paddingHorizontal: 16,
-    borderLeftWidth: 3,
-    borderLeftColor: urgent ? theme.danger : "transparent",
+    borderStartWidth: 3,
+    borderStartColor: urgent ? theme.danger : "transparent",
     flexDirection: "row",
     alignItems: "flex-start",
     columnGap: 12,

@@ -19,12 +19,6 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/public-ci.yml
 
-  renderer-upgrade:
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/renderer-upgrade-rehearsal.yml
-
   extended-tests:
     name: Extended local browser and Edge tests
     if: github.ref == 'refs/heads/main'

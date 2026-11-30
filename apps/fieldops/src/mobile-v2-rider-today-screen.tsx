@@ -7,6 +7,7 @@
 import * as React from "react";
 import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -36,6 +37,8 @@ export interface MobileV2RiderTicket {
 
 export interface MobileV2RiderTodayScreenProps {
   readonly theme: MobileV2Theme;
+  /** Display locale; picks the catalog for every label (English by default). */
+  readonly locale?: string;
   readonly greetingName: string;
   readonly employeeId: string;
   readonly online: boolean;
@@ -84,6 +87,7 @@ export function MobileV2RiderTodayScreen(
   props: MobileV2RiderTodayScreenProps,
 ): React.ReactElement {
   const { theme, active, upcoming } = props;
+  const t = getStrings(resolveLocaleCode(props.locale)).riderToday;
   const currency = props.currency ?? "SAR";
   // Currency symbol resolved through the centralized formatter (SAR → ﷼)
   // — the canonical FieldOps Mobile V2 design symbol. No per-screen
@@ -139,7 +143,7 @@ export function MobileV2RiderTodayScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Earnings today
+                {t.earningsToday}
               </Text>
               {/* Single LTR-pinned run: value then currency symbol. A
                   two-Text FxRow whose trailing child is the strong-RTL
@@ -175,7 +179,7 @@ export function MobileV2RiderTodayScreen(
               </Text>
               <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
                 <FxChip theme={theme} dense mono>
-                  {props.tripsCompleted} trips
+                  {t.trips.replace("{count}", String(props.tripsCompleted))}
                 </FxChip>
                 <FxChip theme={theme} tone="info" dense mono icon="star">
                   {`${props.rating.toFixed(1)}★`}
@@ -204,11 +208,11 @@ export function MobileV2RiderTodayScreen(
             `bolt` added 2026-05-13 in `mobile-v2-icon-specs.ts`. */}
         <FxSectionHead
           theme={theme}
-          label="Active ticket"
+          label={t.activeTicket}
           style={SECTION_HEAD_INSET}
           right={
             <FxChip theme={theme} tone="accent" icon="bolt" dense>
-              Express
+              {t.express}
             </FxChip>
           }
         />
@@ -226,7 +230,7 @@ export function MobileV2RiderTodayScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {active.id} · {active.kind}
+                  {active.id} · {t.kind[active.kind] ?? active.kind}
                 </Text>
                 <Text
                   style={{
@@ -298,7 +302,7 @@ export function MobileV2RiderTodayScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    Pickup · 4 min
+                    {t.pickupEta}
                   </Text>
                   <Text
                     style={{
@@ -322,7 +326,7 @@ export function MobileV2RiderTodayScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    Drop · {active.etaMin} min total
+                    {t.dropEta.replace("{minutes}", String(active.etaMin))}
                   </Text>
                   <Text
                     style={{
@@ -336,7 +340,7 @@ export function MobileV2RiderTodayScreen(
                   </Text>
                   {active.cod > 0 ? (
                     <FxChip theme={theme} tone="accent" dense icon="cash" mono>
-                      Collect {formatMobileV2CurrencyCompact(active.cod, currency)}
+                      {t.collect.replace("{amount}", () => formatMobileV2CurrencyCompact(active.cod, currency))}
                     </FxChip>
                   ) : null}
                 </FxCol>
@@ -351,10 +355,10 @@ export function MobileV2RiderTodayScreen(
                 full
                 icon="navigate"
                 onPress={props.onNavigatePickup}
-                accessibilityLabel="Navigate to pickup"
+                accessibilityLabel={t.navigatePickup}
                 style={{ flex: 1 }}
               >
-                Navigate to pickup
+                {t.navigatePickup}
               </FxButton>
               <FxButton
                 theme={theme}
@@ -362,7 +366,7 @@ export function MobileV2RiderTodayScreen(
                 size="md"
                 icon="phone"
                 onPress={props.onCallVendor}
-                accessibilityLabel="Call vendor"
+                accessibilityLabel={t.callVendor}
               >
                 {""}
               </FxButton>
@@ -372,7 +376,7 @@ export function MobileV2RiderTodayScreen(
                 size="md"
                 icon="message"
                 onPress={props.onMessageVendor}
-                accessibilityLabel="Message vendor"
+                accessibilityLabel={t.messageVendor}
               >
                 {""}
               </FxButton>
@@ -388,7 +392,7 @@ export function MobileV2RiderTodayScreen(
                 textAlign: "center",
               }}
             >
-              No active ticket. Stand by — dispatch will assign the next one.
+              {t.noActive}
             </Text>
           </FxCard>
         )}
@@ -396,7 +400,7 @@ export function MobileV2RiderTodayScreen(
         {/* Up next */}
         <FxSectionHead
           theme={theme}
-          label="Up next"
+          label={t.upNext}
           style={SECTION_HEAD_INSET}
           right={
             <Text
@@ -409,9 +413,9 @@ export function MobileV2RiderTodayScreen(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
               accessibilityRole="button"
-              accessibilityLabel="Pause queue"
+              accessibilityLabel={t.pauseQueue}
             >
-              Pause queue
+              {t.pauseQueue}
             </Text>
           }
         />
@@ -482,7 +486,7 @@ export function MobileV2RiderTodayScreen(
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    ~{tk.etaMin}m
+                    {t.etaApprox.replace("{minutes}", String(tk.etaMin))}
                   </Text>
                 </FxCol>
               </FxRow>
