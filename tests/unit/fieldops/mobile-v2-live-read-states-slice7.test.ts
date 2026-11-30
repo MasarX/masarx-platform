@@ -273,8 +273,19 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
   });
 });
 
-test("the mixed-currency handover message exists in English and Arabic", () => {
-  expect(EN_STRINGS.liveReads.codMixedCurrencyHandover.length).toBeGreaterThan(0);
-  expect(AR_STRINGS.liveReads.codMixedCurrencyHandover.length).toBeGreaterThan(0);
+// The toast the screen shows has no action slot and FieldOps has no
+// supervisor-contact action, so the warning names the next step (#1064
+// removes the block).
+test.each([
+  ["English", EN_STRINGS, "supervisor"],
+  ["Arabic", AR_STRINGS, "مشرفك"],
+] as const)("a mixed-currency route submits nothing and its %s warning tells the driver to hand the cash over with their supervisor", (_locale, strings, supervisor) => {
+  const totals = loadLedger().projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR");
+  expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" })).toBeNull();
+  expect(strings.liveReads.codMixedCurrencyHandover).toContain(supervisor);
+});
+
+test("the Arabic mixed-currency warning is translated, not the English text", () => {
   expect(AR_STRINGS.liveReads.codMixedCurrencyHandover).not.toBe(EN_STRINGS.liveReads.codMixedCurrencyHandover);
+  expect(AR_STRINGS.liveReads.codMixedCurrencyHandover).toMatch(/[\u0600-\u06FF]/);
 });

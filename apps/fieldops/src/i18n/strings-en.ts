@@ -18,7 +18,7 @@ export const EN_STRINGS = {
     stopNotSelectedHint: "Choose a stop from your route to see its details.",
     openRoute: "Open route",
     stopRefreshFailed: "Couldn't refresh this stop. Showing the last loaded details.",
-    codMixedCurrencyHandover: "This route has COD in more than one currency. Hand each currency over at the cash desk.",
+    codMixedCurrencyHandover: "This route has COD in more than one currency, so the app cannot record this handover yet. Hand the cash over with your supervisor at the cash desk.",
   },
   listState: {
     loading: "Loading…",
