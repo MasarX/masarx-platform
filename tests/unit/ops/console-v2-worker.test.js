@@ -317,7 +317,7 @@ test.each([
   ['a missing role claim', { role_keys: undefined }],
   ['a wider scope', { scope_type: 'global' }],
   ['a wider permission', { granted_capabilities: [...dispatcherPolicy.granted_capabilities, 'shipments.update'] }],
-  ['missing shell metadata access', { granted_capabilities: dispatcher.required }],
+  ['missing shell metadata access', { granted_capabilities: dispatcher.required.filter(key => key !== 'console_metadata.read') }],
 ])('rejects a dispatcher session with %s', async (_label, overrides) => {
   const readPolicy = jest.fn().mockResolvedValue({ ok: true, eval: { ...dispatcherPolicy, ...overrides } });
   await expect(verifyDispatcher(sweepSession, readPolicy, dispatcherPolicy.scope_id)).rejects.toThrow('DEV_DISPATCHER_UNVERIFIED');
