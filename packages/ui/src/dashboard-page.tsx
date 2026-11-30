@@ -44,6 +44,7 @@ import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
+import { focusRingClasses } from "./form-classes";
 
 type DashboardPageProps = {
   appLabel: string;
@@ -1042,7 +1043,7 @@ export async function DashboardPage({
                         return (
                           <a
                             key={item.id}
-                            className="block px-4 py-3 text-sm text-ui-ink transition hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-surface"
+                            className={`block px-4 py-3 text-sm text-ui-ink transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
                             href={itemHref}
                             data-testid={`${testIdPrefix}-module-${item.id}`}
                           >

@@ -19,6 +19,7 @@ import { resolveWorkflowRunDestination } from "./workflow-run-navigation";
 import { useToast } from "./use-toast";
 import { formatUiError } from "./utils";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
+import { focusRingClasses } from "./form-classes";
 
 type WorkflowTemplateStudioActionsProps = {
   templateId: string;
@@ -314,7 +315,7 @@ export function WorkflowTemplateStudioActions({
                 {t("actions.testRunModal.payloadLabel")}
               </label>
               <textarea
-                className="min-h-[140px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft focus:outline-none focus:ring-2 focus:ring-ui-border"
+                className={`min-h-[140px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft ${focusRingClasses}`}
                 value={payload}
                 onChange={(event) => setPayload(event.target.value)}
                 placeholder={t("actions.testRunModal.payloadPlaceholder")}

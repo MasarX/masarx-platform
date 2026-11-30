@@ -1,11 +1,5 @@
 [
   {
-    "file": "tests/integration/000_settings-global-defaults-schema.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/command-dashboard-kpi-backfill.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
@@ -24,12 +18,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/edge/driver-signup-intake-e2e.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/edge/public-shipment-tracking-e2e.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
@@ -43,12 +31,6 @@
   },
   {
     "file": "tests/integration/fieldops/fieldops-self-kyc.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/fixture-geocoding-canonical-upsert.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
     "issue": "#486"
@@ -107,12 +89,6 @@
     "reason": "Existing provisioning placeholder pending restoration",
     "issue": "#486",
     "maxSkipped": 1
-  },
-  {
-    "file": "tests/integration/workflows/recurring-shipment-template-convergence.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
   },
   {
     "file": "tests/integration/workspace/landing-intake-readback.test.js",
@@ -193,14 +169,6 @@
     "reason": "DEV checks queue denial after deploy. The controlled public probe also requires a guarded proxy deployment.",
     "issue": "#578",
     "maxSkipped": 2
-  },
-  {
-    "file": "tests/integration/comms-notification-dispatch.test.js",
-    "kind": "known-failure",
-    "runner": "Hosted integration",
-    "reason": "Fixture SQL or data does not match the migrated schema and settings",
-    "issue": "#574",
-    "expires": "2026-12-08"
   },
   {
     "file": "tests/integration/cross-surface-delivery.test.js",

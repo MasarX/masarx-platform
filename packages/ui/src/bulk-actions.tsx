@@ -2828,7 +2828,7 @@ export function BulkActions({
                                 : undefined
                             }
                           >
-                            <div className="flex flex-col text-left">
+                            <div className="flex flex-col text-start">
                               <span>{action.label}</span>
                               {description ? (
                                 <span className="text-xs text-ui-muted">
@@ -3028,7 +3028,7 @@ export function BulkActions({
                     aria-busy={confirmLookupState.loading || undefined}
                     data-testid={sharedProps["data-testid"]}
                   >
-                    <option value="">{field.placeholder ?? "Select an option"}</option>
+                    <option value="">{field.placeholder ?? t("confirm.selectOption")}</option>
                     {lookupOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -3043,7 +3043,7 @@ export function BulkActions({
                   />
                 )}
                 {isLookupField && confirmLookupState.loading ? (
-                  <p className="text-xs text-ui-muted">Loading lookup options...</p>
+                  <p className="text-xs text-ui-muted">{t("confirm.lookupLoading")}</p>
                 ) : null}
                 {error ? (
                   <p className="text-xs text-ui-danger" role="alert">

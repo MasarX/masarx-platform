@@ -1379,11 +1379,16 @@ function PodCameraCapturePanel(props: {
           >
             {props.strings.confirm.cancelButton}
           </FxButton>
-          {props.busy ? <ActivityIndicator color={t.accent} /> : null}
+          {props.busy ? <PodBusyIndicator theme={t} label={props.strings.pod.registering} /> : null}
         </FxRow>
       </View>
     </FxCard>
   );
+}
+
+/** Busy spinner with a translated name, so screen readers say what is running (WCAG 4.1.3). */
+function PodBusyIndicator(props: { readonly theme: MobileV2Theme; readonly label: string }): React.ReactElement {
+  return <ActivityIndicator color={props.theme.accent} accessibilityLabel={props.label} accessibilityState={{ busy: true }} />;
 }
 
 function PodCaptureError(props: {
@@ -1392,6 +1397,8 @@ function PodCaptureError(props: {
 }): React.ReactElement {
   return (
     <Text
+      accessibilityRole="alert"
+      accessibilityLiveRegion="assertive"
       style={{
         color: props.theme.danger,
         fontSize: MOBILE_V2_TYPE_SIZES.body,
@@ -1551,7 +1558,7 @@ function PodSigBody(props: {
         >
           {props.busy ? props.strings.pod.registering : props.captured ? props.strings.pod.signatureRegistered : props.strings.pod.registerSignature}
         </FxButton>
-        {props.busy ? <ActivityIndicator color={t.accent} /> : null}
+        {props.busy ? <PodBusyIndicator theme={t} label={props.strings.pod.registering} /> : null}
       </FxRow>
       {props.captureError !== null ? <PodCaptureError theme={t} message={props.captureError} /> : null}
     </View>

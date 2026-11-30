@@ -1,14 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence } from "./utils/evidence";
+import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const route = "/resources/shipments";
 
-for (const state of ["rows", "empty"] as const) {
+for (const state of ["rows", "other-rows", "empty"] as const) {
   test(`Portal sender sees the loaded shipment list (${state})`, async ({ context }) => {
-    const { page, scopeId, reference } = await strictPortalSenderSignIn(context, state);
+    const servedSha = readServedAppSha("portal");
+    const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
     const scope = page.getByTestId("ui-context-strip-scope").getByText(`sender ${scopeId}`, { exact: true });
     const ready = page.getByRole("main").getByTestId("portal-resource-ready");
     const references = ready.locator('[data-column-key="tracking_number"]');
@@ -25,6 +26,9 @@ for (const state of ["rows", "empty"] as const) {
       await expect(ready).toBeVisible();
       await expect(content).toBeVisible();
       await expect(references).toHaveCount(reference ? 1 : 0);
+      if (excludedReference) {
+        await expect(references.getByText(excludedReference, { exact: true })).toHaveCount(0);
+      }
       const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
       await expect(blocker.filter({ visible: true })).toHaveCount(0);
       await expect(page.getByTestId("portal-resource-create-action")).toHaveCount(0);
@@ -32,6 +36,8 @@ for (const state of ["rows", "empty"] as const) {
       throw new Error("ROUTE_ASSERTION_FAILED/portal-shipments-" + state);
     }
 
-    await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state });
+    if (state !== "other-rows") {
+      await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state, servedSha });
+    }
   });
 }
