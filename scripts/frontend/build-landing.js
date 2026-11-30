@@ -361,13 +361,6 @@ function patchHtml(html, patch) {
   const brandBase = `${joinUrlPath(patch.assetBasePath, "brand")}/`;
   out = out.replace(/\.\.\/brand\//g, brandBase);
 
-
-  // Runtime-configured docs link.
-  out = out.replace(
-    /href="\.\.\/\.\.\/README\.md"/g,
-    'href="#" data-runtime-href="docsUrl"'
-  );
-
   const cssHref = joinUrlPath(patch.assetBasePath, patch.cssFile);
   const extraCssTags = [];
   if (patch.leafletCssFile) {

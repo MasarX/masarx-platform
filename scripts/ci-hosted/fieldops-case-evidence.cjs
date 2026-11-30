@@ -13,6 +13,7 @@ const safeKeys = [
   'id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
   'code', 'status', 'barcode', 'mode', 'reason', 'sample', 'scope_type', 'scope_id', 'settings_id', 'settings_version_id',
   'devices', 'sessions', 'active_shift', 'locations', 'route_location', 'scans', 'parcel_scan',
+  'titleWidth', 'codeWidth', 'codeFullyVisible', 'leadingIconOnRight', 'codeDirection',
 ];
 const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
 const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -41,7 +42,7 @@ function failureEvidence(error, drivers, checkpoint = {}) {
   const line = /(?:fieldops-driver-smoke\.spec\.ts|(?:smoke|fixture)\.e2e\.js):(\d+):\d+/.exec(source)?.[1];
   const details = { ...checkpoint, line, code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
   if (matcherResult) {
-    const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText|Match|MatchObject)$/
+    const matcher = /^to(?:Be|BeVisible|BeEnabled|BeGreaterThanOrEqual|ContainEqual|ContainText|Equal|HaveCount|HaveText|Match|MatchObject)$/
       .test(matcherResult.name ?? '') ? matcherResult.name : 'expect';
     return { ...details, kind: 'assertion', matcher, expected: assertionValue(matcherResult.expected, drivers),
       received: assertionValue(matcherResult.actual, drivers) };
@@ -66,4 +67,4 @@ function recordCase(directory, project, name, result, blockedBy, diagnostics) {
   console.log('FIELDOPS_CASE ' + project + ' ' + name + ' ' + result);
 }
 
-module.exports = { failureEvidence, opaqueId, policyScopes, recordCase, sqlCode };
+module.exports = { assertionValue, failureEvidence, opaqueId, policyScopes, recordCase, sqlCode };
