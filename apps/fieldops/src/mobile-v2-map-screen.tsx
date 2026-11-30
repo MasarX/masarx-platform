@@ -436,7 +436,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       {/* Design ScrMap (flow-route.jsx:267) renders the
                           active-stop COD chip as the raw value + ﷼
                           (`{active.cod} ﷼`) — no thousands separator. */}
-                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false })}
+                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}
                   <FxChip theme={theme} dense mono>

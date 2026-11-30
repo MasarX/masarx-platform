@@ -165,7 +165,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
   const formatAmount = (n: number): string =>
     currencyDisplay === "code"
       ? `${n} ${currency}`
-      : formatMobileV2CurrencyCompact(n, currency);
+      : formatMobileV2CurrencyCompact(n, currency, { locale: props.locale });
   const maxSar = React.useMemo(() => {
     let m = 1;
     for (const w of week) {
