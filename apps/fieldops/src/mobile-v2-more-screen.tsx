@@ -7,6 +7,7 @@
 import * as React from "react";
 import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
@@ -163,12 +164,12 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
             </View>
             {props.identityState !== undefined ? (
               <FxCol gap={MOBILE_V2_SPACING.md} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-                <Text
-                  accessibilityLiveRegion="polite"
+                <StatusText
+                  politeness={props.identityState.kind === "error" ? "assertive" : "polite"}
                   style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, textAlign: "auto" }}
                 >
                   {props.identityState.kind === "loading" ? props.identityState.label : props.identityState.message}
-                </Text>
+                </StatusText>
                 {props.identityState.kind === "error" ? (
                   <FxButton
                     theme={theme}
@@ -345,8 +346,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       <FxIcon name="alert" size={16} color={theme.danger} />
                       <Text
                         testID="mobile-v2-more-device-registration-refusal"
-                        accessibilityRole="alert"
-                        accessibilityLiveRegion="assertive"
+                        {...statusAnnouncementProps("assertive")}
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -358,6 +358,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       >
                         {getStrings(locale).more.deviceRegistrationFailed}
                       </Text>
+                      <StatusAnnouncer message={getStrings(locale).more.deviceRegistrationFailed} />
                     </FxRow>
                   </FxCard>
                 ) : null}

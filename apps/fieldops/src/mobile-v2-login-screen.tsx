@@ -21,6 +21,7 @@ import {
 } from "react-native";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_FONT_MONO,
@@ -222,17 +223,17 @@ export function MobileV2LoginScreen(
 
           {/* Inline error */}
           {props.errorMessage !== null && props.errorMessage !== undefined && props.errorMessage.length > 0 ? (
-            <Text
+            <StatusText
               style={{
                 fontSize: 12,
                 color: theme.danger,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 marginTop: MOBILE_V2_SPACING.xl,
               }}
-              accessibilityLiveRegion="polite"
+              politeness="assertive"
             >
               {props.errorMessage}
-            </Text>
+            </StatusText>
           ) : null}
 
           {/* Resend hint */}
