@@ -62,6 +62,7 @@ jobs:
           python3 -I - <<'PY'
           import json
           import os
+          import re
           import subprocess
           from datetime import datetime
 
@@ -93,8 +94,12 @@ jobs:
               elif ref == "refs/heads/main" and key.startswith("label-renderer-runtime-"):
                   prefix = "label-renderer-runtime-"
               elif ref == "refs/heads/main":
-                  # Require an exact-key replacement for unfamiliar main caches.
-                  prefix = key
+                  trap = re.fullmatch(
+                      r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
+                      key,
+                  )
+                  # Keep TRAP family tuples distinct from exact keys on main.
+                  prefix = trap.groups() if trap else key
               else:
                   continue
               created_at = datetime.fromisoformat(cache["created_at"])

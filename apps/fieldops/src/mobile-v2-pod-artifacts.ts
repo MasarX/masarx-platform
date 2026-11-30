@@ -1,3 +1,4 @@
+import { decodeBase64ToArrayBuffer } from "./mobile-base64";
 import type { MobileV2PodMethod } from "./mobile-v2-pod-policy";
 
 export type MobileV2PodArtifactKind = "photo" | "signature" | "identity" | "cod_receipt";
@@ -211,27 +212,15 @@ export function buildMobileV2VehiclePhotoStorageKey(input: {
   ].join("/");
 }
 
-export function decodeMobileV2Base64ToArrayBuffer(value: string): ArrayBuffer {
-  const Buffer = (
-    globalThis as {
-      Buffer?: { from: (input: string, encoding: "base64") => { toString: (encoding: "binary") => string } };
-    }
-  ).Buffer;
-  const binary =
-    typeof atob === "function"
-      ? atob(value)
-      : Buffer && Buffer.from(value, "base64").toString("binary");
-  if (binary === undefined) {
-    throw new Error("Base64 decoding is unavailable in this runtime.");
-  }
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes.buffer;
+export function buildMobileV2PodArtifactBytes(
+  input: Pick<MobileV2PodArtifactCaptureInput, "base64" | "text">,
+): ArrayBuffer {
+  return input.base64 !== undefined && input.base64 !== null
+    ? decodeBase64ToArrayBuffer(input.base64)
+    : encodeMobileV2TextToArrayBuffer(input.text ?? "");
 }
 
-export function encodeMobileV2TextToArrayBuffer(value: string): ArrayBuffer {
+function encodeMobileV2TextToArrayBuffer(value: string): ArrayBuffer {
   if (typeof TextEncoder !== "undefined") {
     return new TextEncoder().encode(value).buffer;
   }

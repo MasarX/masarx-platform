@@ -1,0 +1,147 @@
+name: FieldOps Play internal testing
+
+'on':
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reject-non-main:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main dispatch
+        run: |
+          echo '::error::Dispatch FieldOps Play internal testing from refs/heads/main.'
+          exit 1
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: play-internal
+    concurrency:
+      group: fieldops-play-internal
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    env:
+      ANDROID_BUILD_TOOLS: '36.0.0'
+    steps:
+      - name: Require Play internal configuration
+        id: config
+        env:
+          FIELDOPS_PLAY_DEV_SUPABASE_URL: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_URL }}
+          FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY }}
+          FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64 }}
+          FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          FIELDOPS_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.FIELDOPS_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          missing=()
+          for name in FIELDOPS_PLAY_DEV_SUPABASE_URL FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY \
+            FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64 FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD FIELDOPS_PLAY_SERVICE_ACCOUNT_JSON; do
+            if [[ ! "${!name}" =~ [^[:space:]] ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Configure the missing play-internal environment inputs: ${missing[*]}"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require successful CI on the checked-out commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Validate the browser-public DEV configuration
+        env:
+          FIELDOPS_PLAY_DEV_SUPABASE_URL: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_URL }}
+          FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY }}
+        run: node scripts/ops/mobile/fieldops-play-internal.cjs validate-dev
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17.0.21+9'
+      - name: Install locked dependencies and Android toolchain
+        run: bash scripts/ops/mobile/fieldops-android-ci.sh install
+      - name: Build the unsigned FieldOps release bundle
+        working-directory: apps/fieldops
+        env:
+          CI: 'true'
+          ENV_FILE: /dev/null
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY }}
+          FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
+        run: |
+          export NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS
+          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS=$(jq -er .package_name ../../config/ci/fieldops-android.json)
+          export EXPO_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL"
+          export EXPO_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          bash ../../scripts/ops/mobile/fieldops-android-ci.sh prebuild
+
+          # Expo's generated release uses the debug key. Keep the upload key out of Gradle.
+          init="$RUNNER_TEMP/fieldops-play.init.gradle"
+          cat > "$init" <<'GRADLE'
+          gradle.beforeProject { project ->
+              if (project.path == ':app') {
+                  project.pluginManager.withPlugin('com.android.application') {
+                      project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                          if (android.defaultConfig.applicationId != System.getenv('NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS')) {
+                              throw new GradleException('Unexpected FieldOps Android application ID.')
+                          }
+                          android.defaultConfig.versionCode = System.getenv('GITHUB_RUN_NUMBER').toInteger() + 1
+                          android.buildTypes.getByName('release').signingConfig = null
+                      }
+                  }
+              }
+          }
+          GRADLE
+          android/gradlew -p android --no-daemon --init-script "$init" \
+            -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 :app:bundleRelease
+          bundle="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/bundle/release/app-release.aab"
+          entries=$(unzip -Z1 "$bundle")
+          grep -Fxq 'base/assets/index.android.bundle' <<< "$entries"
+          if grep -Eiq '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$' <<< "$entries"; then
+            echo '::error::The release bundle already carries a JAR signature.'
+            exit 1
+          fi
+          mv "$bundle" "$RUNNER_TEMP/fieldops-play.aab"
+      - name: Sign the AAB with the Play upload key
+        env:
+          FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64 }}
+          FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/fieldops-play-key.XXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$FIELDOPS_PLAY_UPLOAD_KEYSTORE_B64" | base64 --decode > "$keystore"
+          options=(-keystore "$keystore" -storetype PKCS12 -storepass:env FIELDOPS_PLAY_UPLOAD_KEYSTORE_PASSWORD)
+          bundle="$RUNNER_TEMP/fieldops-play.aab"
+          jarsigner "${options[@]}" "$bundle" fieldops-play-upload
+          jarsigner -verify -strict "${options[@]}" "$bundle" fieldops-play-upload
+      - name: Upload a draft to Play internal testing
+        env:
+          FIELDOPS_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.FIELDOPS_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/ops/mobile/fieldops-play-internal.cjs publish "$RUNNER_TEMP/fieldops-play.aab"

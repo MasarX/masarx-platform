@@ -28,6 +28,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import {
   MOBILE_V2_BOTTOM_SHEET_BACKDROP_ELEVATION,
@@ -47,6 +48,7 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 
 export interface MobileV2BottomSheetProps {
   readonly theme: MobileV2Theme;
@@ -90,6 +92,9 @@ export function MobileV2BottomSheet(
   props: MobileV2BottomSheetProps,
 ): React.ReactElement | null {
   const { theme } = props;
+  // #1139: names follow the display locale from the theme context; outside
+  // a provider the English catalog applies.
+  const a11y = getStrings(resolveLocaleCode(useOptionalMobileV2Theme()?.locale)).actionAccessibility;
   const dismissBackdrop = props.dismissOnBackdrop !== false;
   // Design FxSheet (app-shell.jsx:285) caps the panel at 82% of the host.
   const maxHeight = props.maxHeightFraction ?? MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION;
@@ -260,7 +265,7 @@ export function MobileV2BottomSheet(
               <Pressable
                 onPress={props.onClose}
                 accessibilityRole="button"
-                accessibilityLabel="Close sheet"
+                accessibilityLabel={a11y.closeSheet}
                 hitSlop={MOBILE_V2_SPACING.lg}
                 style={{
                   width: MOBILE_V2_DIMENSIONS.sheetCloseTile,

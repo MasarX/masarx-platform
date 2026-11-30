@@ -160,6 +160,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ### Screen coverage
 
+- Use translation catalogs for user-facing text.
 - Cover English and Arabic, including RTL mirroring and isolation of mixed-direction values.
 - Cover light and dark themes, and desktop and phone widths.
 - Cover loading, empty, error and permission-denied states, with text and a recovery action where one is available.
@@ -174,6 +175,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ### Accessibility
 
+- Meet WCAG 2.2 AA.
 - Keep keyboard focus visible and provide a skip link to main content.
 - Give custom radios, checkboxes and choice tiles a visible focus outline, on the label or the tile, with at least 3:1 contrast against its background.
 - Label fields and icon-only controls, associate errors with fields, and announce asynchronous status through an appropriate live region.
