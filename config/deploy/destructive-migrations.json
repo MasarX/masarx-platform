@@ -1,10 +1,10 @@
 [
   {
     "file": "20261130224151_stabilize_webhook_source_resolution_v1.sql",
-    "sha256": "eba73ef6f0e92d2edf0ef110471f9ac2a53d980b4c26bed882e440e619d1440d",
+    "sha256": "cbcd5dc752fd518da4d6c424c98e3791a9f37e2e796c1166a57645ec202fd815",
     "issue": 1326,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2026-11-30T21:58:18Z",
-    "reason": "Replaces the existing webhook source token resolver with a deterministic sort for sources that share a creation time."
+    "approvedAt": "2026-11-30T22:59:15Z",
+    "reason": "Recreates the webhook token resolver and inbox intake core from their catalog definitions to stabilize source selection and replay an existing claim."
   }
 ]

@@ -390,6 +390,86 @@ SELECT ok(EXISTS (
 ), r.label || ' has correlated source-binding rejection decision')
 FROM binding_responses r WHERE r.label IN ('create-missing', 'alias-missing', 'payload-spoof', 'inactive-sender', 'inactive-client', 'foreign-org');
 
+-- Exercise the inbox claim with a stored response that the ordinary replay lookup cannot find.
+INSERT INTO identity_responses
+SELECT 'claim-winner', api.workflow_intake_webhook(token, '{"idempotency-key":"claim-race-key"}',
+  '{"event":{"id":"claim-race-event","type":"comms_reply"}}',
+  '{"event":{"id":"claim-race-event","type":"comms_reply"}}')
+FROM identity_sources WHERE key = 'sibling';
+
+UPDATE public.decision_log
+SET decision_inputs = decision_inputs - 'idempotency_key'
+WHERE resource_id = (SELECT (response->>'webhook_id')::UUID FROM identity_responses WHERE label = 'claim-winner')
+  AND resource_type = 'webhook_inbox' AND decision_category = 'http_response_emitted';
+
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM identity_responses r
+    JOIN public.webhook_ack_history ah ON ah.webhook_inbox_id = (r.response->>'webhook_id')::UUID
+    WHERE r.label = 'claim-winner' AND r.response->>'workflow_run_id' IS NOT NULL
+      AND ah.ack_outcome = 'ack_sent' AND ah.idempotency_key IS NULL
+  ) AND NOT EXISTS (
+    SELECT 1 FROM public.webhook_ack_history ah JOIN identity_sources s ON s.source_id = ah.webhook_source_id
+    WHERE s.key = 'sibling' AND ah.idempotency_key = 'claim-race-key'
+  ),
+  'the winner started a run and stored a response that the first lookup misses'
+);
+
+CREATE TEMP TABLE identity_claim_run_count AS
+SELECT count(*) AS run_count
+FROM public.workflow_runs
+WHERE context->>'organization_id' = (SELECT org_id::TEXT FROM identity_sources WHERE key = 'sibling');
+
+INSERT INTO identity_responses
+SELECT label, api.workflow_intake_webhook(token, '{"idempotency-key":"claim-race-key"}', payload::TEXT, payload)
+FROM identity_sources
+CROSS JOIN (VALUES
+  ('claim-external-id-replay', '{"event":{"id":"claim-race-event","type":"comms_reply"}}'::JSONB),
+  ('claim-idempotency-key-replay', '{"event":{"id":"other-external-event","type":"comms_reply"}}'::JSONB)
+) AS claims(label, payload)
+WHERE key = 'sibling';
+
+SELECT is(
+  (SELECT count(*) FROM identity_responses duplicate
+   CROSS JOIN identity_responses winner
+   WHERE duplicate.label IN ('claim-external-id-replay', 'claim-idempotency-key-replay')
+     AND winner.label = 'claim-winner'
+     AND duplicate.response->>'response_outcome' = 'response_replayed'
+     AND duplicate.response->>'webhook_id' = winner.response->>'webhook_id'
+     AND duplicate.response->>'correlation_id' = winner.response->>'correlation_id'
+     AND duplicate.response->'status' = winner.response->'status'
+     AND duplicate.response->'headers' = winner.response->'headers'
+     AND duplicate.response->'body' = winner.response->'body'
+     AND duplicate.response->>'workflow_run_id' = winner.response->>'workflow_run_id'
+     AND duplicate.response->>'followup_workflow_run_id' IS NULL),
+  2::BIGINT,
+  'both inbox uniqueness conflicts replay the winning response'
+);
+SELECT is(
+  (SELECT count(*) FROM public.workflow_runs
+   WHERE context->>'organization_id' = (SELECT org_id::TEXT FROM identity_sources WHERE key = 'sibling')),
+  (SELECT run_count FROM identity_claim_run_count),
+  'inbox claim replays create no workflow runs'
+);
+SELECT is(
+  (SELECT count(*) FROM public.decision_log
+   WHERE resource_id = (SELECT (response->>'webhook_id')::UUID FROM identity_responses WHERE label = 'claim-winner')
+     AND resource_type = 'webhook_inbox' AND decision_category = 'http_response_emitted'
+     AND decision_outcome = 'response_replayed'),
+  2::BIGINT,
+  'inbox claim replays record their response decisions on the winning inbox'
+);
+
+SELECT is(
+  api.workflow_intake_webhook(s.token, jsonb_build_object('idempotency-key', 'identity-external-' || c.id),
+    '{"event":{"id":"claim-without-response","type":"comms_reply"}}',
+    '{"event":{"id":"claim-without-response","type":"comms_reply"}}')->>'status',
+  '409',
+  'a claimed inbox without a stored response fails safely'
+)
+FROM identity_external_cases c CROSS JOIN identity_sources s
+WHERE c.label = 'absent' AND s.key = 'primary';
+
 UPDATE public.webhook_sources
 SET auth_token = (SELECT token FROM identity_sources WHERE key = 'primary'),
     created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00'

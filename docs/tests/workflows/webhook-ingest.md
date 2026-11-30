@@ -28,6 +28,7 @@ This workflow covers the path from an inbound webhook hitting the edge function 
 - Per-client ACK mapping coverage is currently exercised with `accepted_async`/`202` semantics.
 - A Mapping Studio follow-up requires a workflow template from the webhook source's own policy. The sender onboarding default and global policy can still acknowledge intake with HTTP 202. The standard acknowledgement workflow remains available for that response.
 - Webhook source selection orders matching sources by creation time, then by source ID, both descending. This keeps the acknowledgement replay scoped to the same source when creation times tie.
+- If a duplicate reaches the inbox claim before it sees the original acknowledgement, intake reads the winning inbox's stored response for the same source and idempotency key before starting a workflow.
 
 ## Manual SQL Verification
 
