@@ -2,6 +2,7 @@ const { existsSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { parse } = require('yaml');
+const { select } = require('../../../scripts/ci-hosted/changes.cjs');
 
 jest.mock('../../../scripts/utils/load-env.js', () => ({ loadEnv: jest.fn() }));
 
@@ -10,6 +11,7 @@ const read = (file) => readFileSync(path.join(root, file), 'utf8');
 
 test('the signed-in workflow selects the disposable driver spec', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
   const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
   expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
@@ -31,6 +33,15 @@ test('the signed-in workflow selects the disposable driver spec', () => {
     jest.dontMock('node:path');
     env.restore();
   }
+});
+
+test('selects the signed-in journey for affected PRs and every merge group', () => {
+  expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
+  expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);
+  expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(false);
+  expect(select(['scripts/ops/workspace/edge-db-jwt.js.bak']).signed_in_browser).toBe(false);
+  expect(select([], 'merge_group').signed_in_browser).toBe(true);
+  expect(select().signed_in_browser).toBe(true);
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {

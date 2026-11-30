@@ -216,9 +216,10 @@ values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
 replayed catalog's resolver chain and display field sources.
 
-The signed-in workflow is the entry point for the disposable driver smoke
-spec. The strict mobile verifier and the default FieldOps Playwright project
-run their own coverage independently of this spec.
+[Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
+on affected pull requests and every merge group. `ci-gate` requires the journey
+to pass whenever CI schedules it. The strict mobile verifier and the default
+FieldOps Playwright project run their own coverage independently of this spec.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
