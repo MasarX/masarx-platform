@@ -164,6 +164,31 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
+#### Disposable backend for signed-in journeys
+
+On a Linux GitHub-hosted job, check out the tested commit, use Node from
+`.nvmrc`, and install the locked workspace dependencies. Run
+`node scripts/ci-hosted/disposable-backend.cjs start` once in that job.
+The command starts a loopback-only Supabase stack from pinned images,
+replays and verifies the checkout's migrations, and starts PostgREST
+against the migrated database. It writes
+`$RUNNER_TEMP/disposable-backend/connection.env` with mode `0600`.
+
+Source that file with `set -a; source "$RUNNER_TEMP/disposable-backend/connection.env"; set +a`
+inside fixture steps. It exports `DATABASE_URL`, `DATABASE_URL_DIRECT`,
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
+Create generated users with the Auth Admin API and seed generated domain
+data through the existing fixture helpers and RPCs. Pass only the endpoint,
+anon key and the role's generated sign-in inputs to the test app or test
+process as needed. Keep the connection file and credentials out of logs
+and artifacts.
+
+Run `node scripts/ci-hosted/disposable-backend.cjs stop` in an always-run
+cleanup step in the same job. It removes the stack, volumes, network and
+connection file, including the seeded accounts and records.
+[Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
+[Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
 #### Console V2 readiness
 
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
