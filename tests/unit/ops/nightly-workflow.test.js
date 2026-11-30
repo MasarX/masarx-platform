@@ -52,6 +52,27 @@ test('runs full lint on a schedule without needing an event base SHA', () => {
   expect(result.stdout.trim()).toBe('run edge:sync-shared');
 });
 
+test('checks managed grants across active migrations when the schedule has no diff base', () => {
+  const lint = publicCi.jobs.lint.steps.find(step => step.name === 'Run lint');
+  expect(lint.env.MANAGED_GRANTS_LINT_MODE)
+    .toBe("${{ github.event_name == 'schedule' && 'full' || 'changed' }}");
+  const result = spawnSync(process.execPath, ['scripts/ops/ci/lint-supabase-managed-grants.js'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: 'schedule',
+      GITHUB_EVENT_PATH: '',
+      GITHUB_BASE_REF: '',
+      LOCAL_GATE_BASE_SHA: '',
+      MANAGED_GRANTS_LINT_MODE: 'full',
+    },
+  });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toMatch(/\b[1-9]\d* active migrations\b/);
+});
+
 test('reports only failed, timed-out or cancelled scheduled runs from the same repository', () => {
   expect(reporter.on).toEqual({ workflow_run: { workflows: [nightly.name], branches: ['main'], types: ['completed'] } });
   expect(reporter.permissions).toEqual({});

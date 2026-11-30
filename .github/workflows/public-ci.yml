@@ -390,6 +390,8 @@ jobs:
         run: node scripts/edge/verify-label-renderer-preview.cjs
       - name: Run lint
         if: steps.subject.outputs.present == 'true'
+        env:
+          MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
         run: node scripts/ci-hosted/tasks.cjs lint
 
   unit:
