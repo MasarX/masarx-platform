@@ -47,7 +47,7 @@ async function upsertPolicy(db, category, scope, id, value, version) {
 async function seed(db, values, stage) {
   const { createClient } = require('@supabase/supabase-js');
   const {
-    createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver,
+    createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
   } = require('../../tests/integration/helpers/cross-surface-utils');
   const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
@@ -106,6 +106,16 @@ async function seed(db, values, stage) {
     policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, value, version);
   }
 
+  stage('seed generated proof handover mode');
+  const { rowCount: modeCount, rows: [handoverMode] } = await db.query(
+    `INSERT INTO public.lookup_values (lookup_definition_id, value, label, status, metadata)
+     SELECT id, $1, $2, 'active', '{"requires_signature":true}'::jsonb
+       FROM public.lookup_definitions WHERE category = 'delivery_handover_mode'
+     RETURNING id, value, label`,
+    ['proof-journey-' + randomUUID(), 'Generated signature handover'],
+  );
+  assert.equal(modeCount, 1);
+
   for (const [index, driver] of drivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
@@ -147,8 +157,13 @@ async function seed(db, values, stage) {
     const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
+    if (index === 1) {
+      stage('prepare assigned proof delivery');
+      await markRouteRunInProgress(db, { ...input, ...route, status: 'in_progress' });
+    }
     Object.assign(driver, {
-      shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
+      shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
+      routeStopTaskId: route.routeStopTaskId, parcels,
     });
   }
   stage('verify effective stop parcel scan policy for both drivers');
@@ -163,7 +178,7 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies };
+  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode };
 }
 
 async function attestation(db, mode, fixture) {

@@ -25,6 +25,10 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
       const desktop = config.projects.find(({ name }) => name === 'desktop-light');
       expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
+      expect(config.projects.filter(({ grep, grepInvert }) => {
+        const proof = '@disposable-backend @proof';
+        return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
+      }).map(({ name }) => name)).toEqual(['desktop-light']);
     });
   } finally {
     jest.dontMock('@playwright/test');

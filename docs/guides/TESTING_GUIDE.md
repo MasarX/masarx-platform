@@ -216,6 +216,12 @@ values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
 replayed catalog's resolver chain and display field sources.
 
+The desktop-light delivery proof cases use the second generated driver's
+assigned stop. They capture parcel confirmation, a photo from Chromium's
+synthetic camera, and a signature through the wizard. One case verifies the
+server's stale handover mode refusal and unchanged closeout. The other verifies
+the completion receipt and persisted proof after reloading the stop.
+
 The signed-in workflow is the entry point for the disposable driver smoke
 spec. The strict mobile verifier and the default FieldOps Playwright project
 run their own coverage independently of this spec.
