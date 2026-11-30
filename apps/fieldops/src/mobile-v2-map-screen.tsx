@@ -83,6 +83,7 @@ export interface MobileV2MapLocationReadback {
   readonly longitude: number | null;
   readonly accuracyM: number | null;
   readonly routeStopLabel: string | null;
+  readonly routeStop?: { readonly seq: number; readonly customer: string } | null;
   readonly message: string | null;
 }
 
