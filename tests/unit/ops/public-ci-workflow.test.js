@@ -87,7 +87,13 @@ describe('public CI workflow contract', () => {
       'node scripts/ci-hosted/tasks.cjs build apps/portal',
       'node scripts/ci-hosted/tasks.cjs build landing',
     ]);
-    expect(Object.values(jobs).reduce((total, job) => total + (job.strategy?.matrix.shard.length ?? 1), 0)).toBe(20);
+    // Dependency review is PR-only and visual baselines are manual-only.
+    const journey = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', jobs['signed-in-browser'].uses), 'utf8'));
+    const sharedJobs = Object.entries(jobs)
+      .filter(([name]) => name !== 'dependency-review' && name !== 'visual-baselines')
+      .flatMap(([name, job]) => name === 'signed-in-browser' ? Object.values(journey.jobs) : [job]);
+    const sharedCount = sharedJobs.reduce((total, job) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
+    expect(sharedCount + 1).toBe(20);
     for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
@@ -128,7 +134,9 @@ describe('public CI workflow contract', () => {
       'build-console': ['build_console'],
       'build-portal-landing': ['build_portal', 'build_landing'],
       e2e: ['e2e'],
+      'signed-in-browser': ['signed_in_browser'],
     };
+    expect(jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
     for (const [name, gates] of Object.entries(affected)) {
       const status = name === 'database' ? 'always()' : '!cancelled()';
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
@@ -168,6 +176,7 @@ describe('public CI workflow contract', () => {
     expect(command).toContain("if name == 'dependency-review' and os.environ['DEPENDENCY_REVIEW_REQUESTED'] != 'true':");
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
+    expect(command).toContain("'signed-in-browser': ('signed_in_browser',)");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
     const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';
@@ -177,6 +186,7 @@ describe('public CI workflow contract', () => {
     };
     for (const [name, job] of Object.entries(workflow.jobs)) {
       expect(job['continue-on-error']).not.toBe(true);
+      if (job.uses) continue;
       for (const step of job.steps) {
         if (step['continue-on-error'] === true) {
           expect(step.uses).toBe(optionalTransfers[`${name}/${step.name}`]);

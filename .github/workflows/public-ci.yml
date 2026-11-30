@@ -246,6 +246,7 @@ jobs:
       build_portal: ${{ steps.changes.outputs.build_portal }}
       build_landing: ${{ steps.changes.outputs.build_landing }}
       e2e: ${{ steps.changes.outputs.e2e }}
+      signed_in_browser: ${{ steps.changes.outputs.signed_in_browser }}
       preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -829,6 +830,12 @@ jobs:
           printf '%s\n' 'SKIPPED_BY_DESIGN: full Console/Portal/FieldOps E2E has no proven secret-free local fixture/auth contract.'
           printf '%s\n' 'Landing live edge intake remains excluded by its existing opt-in test flag; synthetic intake is the covered contract.'
 
+  signed-in-browser:
+    name: Signed-in browser journeys
+    needs: append-only
+    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.signed_in_browser != 'false') }}
+    uses: ./.github/workflows/signed-in-browser.yml
+
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
     if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines
@@ -881,7 +888,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [database, database-build, database-pgtap, append-only, lint, typecheck, unit, ui, build-console, build-portal-landing, e2e, visual-baselines, dependency-review]
+    needs: [database, database-build, database-pgtap, append-only, lint, typecheck, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, visual-baselines, dependency-review]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -900,7 +907,7 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          expected = {'database', 'database-build', 'database-pgtap', 'append-only', 'lint', 'typecheck', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines', 'dependency-review'}
+          expected = {'database', 'database-build', 'database-pgtap', 'append-only', 'lint', 'typecheck', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'signed-in-browser', 'visual-baselines', 'dependency-review'}
           good = set(needs) == expected
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
@@ -914,6 +921,7 @@ jobs:
               'build-console': ('build_console',),
               'build-portal-landing': ('build_portal', 'build_landing'),
               'e2e': ('e2e',),
+              'signed-in-browser': ('signed_in_browser',),
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')

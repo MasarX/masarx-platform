@@ -198,37 +198,41 @@ for (const file of ['AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMIN
 for (const file of ['docs/guides/synthetic.md', 'docs/api/openapi.json']) {
   assert.deepEqual(affected([file]), ['unit']);
 }
-assert.deepEqual(affected(['supabase/migrations/synthetic.sql']), ['database', 'unit']);
-for (const file of ['docs/marketing/landing-v2/index.html', 'scripts/frontend/serve-landing.js']) {
-  assert.deepEqual(affected([file]), ['unit', 'build_landing', 'e2e']);
-}
+assert.deepEqual(affected(['supabase/migrations/synthetic.sql']), ['database', 'unit', 'signed_in_browser']);
+assert.deepEqual(affected(['docs/marketing/landing-v2/index.html']), ['unit', 'build_landing', 'e2e']);
+assert.deepEqual(affected(['scripts/frontend/serve-landing.js']), ['unit', 'build_landing', 'e2e', 'signed_in_browser']);
 assert.deepEqual(affected(['tests/landing-e2e/synthetic.spec.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['playwright.landing.config.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['apps/console/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_console']);
 assert.deepEqual(affected(['apps/portal/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_portal']);
 assert.deepEqual(affected(['apps/landing/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_landing', 'e2e']);
-assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing']);
+assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'signed_in_browser']);
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 assert.deepEqual(affected(['tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
+const fullWithoutJourney = { ...select(), signed_in_browser: false };
 for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'apps/shared/synthetic.ts',
-  'apps/portal/package.json', 'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb',
-  'docs/synthetic/manifest.yaml', '.github/workflows/public-ci.yml', 'scripts/ci-hosted/changes.cjs', 'config/synthetic.json']) {
-  assert.deepEqual(select(['README.md', file]), select());
+  'apps/portal/package.json', 'docs/synthetic/manifest.yaml', '.github/workflows/public-ci.yml', 'config/synthetic.json']) {
+  assert.deepEqual(select(['README.md', file]), fullWithoutJourney, file);
 }
-assert.equal(affected().length, 8);
+for (const file of ['packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs']) {
+  assert.deepEqual(select(['README.md', file]), select(), file);
+}
+assert.equal(affected().length, 9);
 const cdWorkflows = ['.github/workflows/deploy.yml', '.github/workflows/release-on-tag.yml'];
 const cdTests = ['tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js'];
 const cdChanges = [...cdWorkflows, ...cdTests];
-assert.deepEqual(select(cdChanges, 'pull_request'), { ...select(), database: false });
+assert.deepEqual(select(cdChanges, 'pull_request'), { ...fullWithoutJourney, database: false });
 assert.deepEqual(select(cdChanges, 'merge_group'), select());
 assert.deepEqual(select(cdTests, 'pull_request'), select(['tests/unit/synthetic.test.js']));
-for (const file of [
-  '.github/workflows/public-ci.yml', '.github/workflows/verify-prebuilt.yml', 'CODEOWNERS',
-  'scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql', 'package-lock.json',
-  'tests/unit/ops/synthetic.test.js', 'docs/guides/synthetic.md', 'apps/console/app/page.tsx',
+for (const [files, expected] of [
+  [['.github/workflows/public-ci.yml', '.github/workflows/verify-prebuilt.yml', 'CODEOWNERS',
+    'tests/unit/ops/synthetic.test.js', 'docs/guides/synthetic.md', 'apps/console/app/page.tsx'], fullWithoutJourney],
+  [['scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql', 'package-lock.json'], select()],
 ]) {
-  assert.deepEqual(select([...cdChanges, file], 'pull_request'), select(), file);
-  assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
+  for (const file of files) {
+    assert.deepEqual(select([...cdChanges, file], 'pull_request'), expected, file);
+    assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
+  }
 }
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
