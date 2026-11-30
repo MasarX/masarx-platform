@@ -64,13 +64,13 @@ function httpOrigin(value) {
   return "";
 }
 
-function validateDevIntakeEndpoints(supabaseUrl, endpoints) {
+function validateIntakeEndpoints(supabaseUrl, endpoints) {
   const origin = httpOrigin(supabaseUrl);
-  if (!origin) throw new Error("NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTP(S) URL for dev landing builds.");
+  if (!origin) throw new Error("NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTP(S) URL for Landing intake.");
 
   for (const [name, value] of Object.entries(endpoints)) {
     if (value?.trim() && httpOrigin(value) !== origin) {
-      throw new Error(`${name} must use the NEXT_PUBLIC_SUPABASE_URL origin for dev landing builds.`);
+      throw new Error(`${name} must use the NEXT_PUBLIC_SUPABASE_URL origin.`);
     }
   }
 }
@@ -668,8 +668,9 @@ function main() {
     LANDING_CLIENTS_ENDPOINT: process.env.LANDING_CLIENTS_ENDPOINT,
   };
   const formsDisabled = isDev && !Object.values(intakeEndpoints).some((value) => value?.trim());
-  if (isDev && !formsDisabled) {
-    validateDevIntakeEndpoints(process.env.NEXT_PUBLIC_SUPABASE_URL, intakeEndpoints);
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!formsDisabled && (isDev || supabaseUrl?.trim())) {
+    validateIntakeEndpoints(supabaseUrl, intakeEndpoints);
   }
 
   const siteUrl = normalizeAbsoluteUrl(process.env.LANDING_SITE_URL);

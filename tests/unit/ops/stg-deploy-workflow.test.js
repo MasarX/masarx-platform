@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -174,7 +174,7 @@ test.each([undefined, ''])('a tag dispatch with expected_sha=%j refuses before r
   expect(get.mock.calls.flat()).toEqual(['/git/ref/heads/main', tagPath, annotationPath]);
 });
 
-test('staging ingress shares DEV protected routes and binds Landing to the published workers.dev target', () => {
+test('staging ingress mirrors DEV routes and Landing endpoints use the staging Supabase origin', () => {
   const { ingress, landing, 'landing-stg': stagingLanding } = workflow.jobs;
   const prepare = ingress.steps.find(step => step.id === 'prepare');
   const publish = ingress.steps.find(step => step.id === 'deploy');
@@ -198,13 +198,32 @@ test('staging ingress shares DEV protected routes and binds Landing to the publi
         encoding: 'utf8',
       });
     };
-    const render = target => {
+    const refs = { dev: 'd'.repeat(20), stg: 's'.repeat(20) };
+    const supabaseOrigin = target => `https://${refs[target]}.supabase.co`;
+    const prepareEnv = target => ({
+      DEPLOY_ENV: target,
+      SUPABASE_PROJECT_REF: refs[target],
+      CORS_ALLOW_ORIGIN: `https://${target}.example.test`,
+      NEXT_PUBLIC_SUPABASE_URL: `${supabaseOrigin(target)}/`,
+      GITHUB_OUTPUT: join(directory, `${target}-prepare`),
+    });
+    const refusedOutput = join(directory, 'refused');
+    for (const url of ['', supabaseOrigin('dev'), `${supabaseOrigin('stg')}/functions/v1`]) {
       const result = runPython(prepare, {
-        DEPLOY_ENV: target,
-        SUPABASE_PROJECT_REF: target,
-        CORS_ALLOW_ORIGIN: `https://${target}.example.test`,
-        GITHUB_OUTPUT: join(directory, `${target}-prepare`),
+        ...prepareEnv('stg'),
+        NEXT_PUBLIC_SUPABASE_URL: url,
+        GITHUB_OUTPUT: refusedOutput,
       });
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim()).toBe(
+        '::error::NEXT_PUBLIC_SUPABASE_URL must match the staging SUPABASE_PROJECT_REF origin.',
+      );
+      expect(existsSync(refusedOutput)).toBe(false);
+      expect(existsSync(join(directory, worker, 'deploy.json'))).toBe(false);
+    }
+
+    const render = target => {
+      const result = runPython(prepare, prepareEnv(target));
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
       return JSON.parse(readFileSync(join(directory, worker, 'deploy.json'), 'utf8'));
@@ -217,7 +236,7 @@ test('staging ingress shares DEV protected routes and binds Landing to the publi
     expect(stg.vars).toEqual({
       ...dev.vars,
       CORS_ALLOW_ORIGIN: 'https://stg.example.test',
-      UPSTREAM_ORIGIN: 'https://stg.supabase.co',
+      UPSTREAM_ORIGIN: supabaseOrigin('stg'),
       REWRITE_RULES_JSON: expect.any(String),
     });
     const endpoints = {
@@ -228,19 +247,20 @@ test('staging ingress shares DEV protected routes and binds Landing to the publi
       LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
       LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: '/functions/v1/driver-application-documents',
     };
-    const rules = JSON.parse(stg.vars.REWRITE_RULES_JSON);
-    expect(rules.filter(rule => rule.requireToken)).toEqual(JSON.parse(dev.vars.REWRITE_RULES_JSON));
-    const publicPaths = new Set([...Object.values(endpoints), `${endpoints.LANDING_CONTACT_ENDPOINT}/clients`]);
-    expect(rules.filter(rule => !rule.requireToken)).toEqual([...publicPaths].sort().map(path => ({
-      from: path, to: path, match: 'exact', requireToken: false,
-    })));
+    expect(JSON.parse(stg.vars.REWRITE_RULES_JSON)).toEqual(JSON.parse(dev.vars.REWRITE_RULES_JSON));
+
+    expect(prepare.env.NEXT_PUBLIC_SUPABASE_URL).toBe('${{ vars.NEXT_PUBLIC_SUPABASE_URL }}');
+    expect(ingress.outputs.landing_endpoints).toBe('${{ steps.prepare.outputs.landing_endpoints }}');
+    const endpointsLine = readFileSync(prepareEnv('stg').GITHUB_OUTPUT, 'utf8').trim();
+    expect(JSON.parse(endpointsLine.slice('landing_endpoints='.length))).toEqual(
+      Object.fromEntries(Object.entries(endpoints).map(([key, path]) => [key, supabaseOrigin('stg') + path])),
+    );
 
     const origin = `https://${stg.name}.account.workers.dev`;
     const record = { type: 'deploy', worker_name: stg.name };
     const receipt = join(directory, 'ingress-deploy.ndjson');
     const output = join(directory, 'publish');
-    const paths = readFileSync(join(directory, 'stg-prepare'), 'utf8').trim().slice('landing_paths='.length);
-    const publishEnv = { LANDING_ENDPOINT_PATHS: paths, GITHUB_OUTPUT: output };
+    const publishEnv = { GITHUB_OUTPUT: output };
     for (const targets of [
       [`https://abc-${stg.name}.account.workers.dev`],
       [origin, 'https://ingress.example.test'],
@@ -255,11 +275,7 @@ test('staging ingress shares DEV protected routes and binds Landing to the publi
     const published = runPython(publish, publishEnv);
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);
-    const [urlLine, endpointLine] = readFileSync(output, 'utf8').trim().split('\n');
-    expect(urlLine).toBe(`url=${origin}`);
-    expect(JSON.parse(endpointLine.slice('landing_endpoints='.length))).toEqual(
-      Object.fromEntries(Object.entries(endpoints).map(([key, path]) => [key, origin + path])),
-    );
+    expect(readFileSync(output, 'utf8').trim()).toBe(`url=${origin}`);
     expect(landing.needs).toBe('database');
     expect(landing.if).toContain("inputs.environment != 'stg'");
     expect(stagingLanding.needs).toEqual(['database', 'ingress']);

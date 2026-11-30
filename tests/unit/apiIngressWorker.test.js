@@ -158,15 +158,6 @@ describe('api-ingress-worker resolveIngress', () => {
     expect(upstreamRequest.headers.get('x-masarx-auth-source')).toBe('query');
   });
 
-  test('preserves the application token query parameter on a public upstream route', () => {
-    const env = { ...baseEnv(), ALLOW_QUERY_TOKEN: '1' };
-    const request = new Request('https://ingress.example.test/v1/driver-application-status?token=fixture&x=1');
-    const { upstreamRequest } = resolveIngress(request, env);
-
-    expect(upstreamRequest.url).toBe('https://upstream.example/functions/v1/driver-application-status?token=fixture&x=1');
-    expect(upstreamRequest.headers.get('x-webhook-token')).toBeNull();
-  });
-
   test('fails closed when no rewrite rule matches', async () => {
     const env = baseEnv();
     const req = new Request('https://vomhkplympywspxymnstltsw.example.invalid/nope', { method: 'GET' });

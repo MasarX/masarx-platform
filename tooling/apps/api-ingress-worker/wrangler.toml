@@ -36,13 +36,6 @@ preview_urls = false
 ALLOW_QUERY_TOKEN = "1"
 CORS_ALLOW_ORIGIN = "https://rzyxrumpgwjnwngjrgkiqkkt.example.invalid"
 CORS_EXPOSE_HEADERS = "x-correlation-id,deprecation,x-masarx-deprecated-auth"
-LANDING_ENDPOINTS_JSON = """{
-  "LANDING_CONTACT_ENDPOINT": "/functions/v1/marketing-lead-intake",
-  "LANDING_TENANT_SIGNUP_ENDPOINT": "/functions/v1/tenant-signup-intake",
-  "LANDING_DRIVER_SIGNUP_ENDPOINT": "/functions/v1/driver-signup-intake",
-  "LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT": "/functions/v1/driver-application-status",
-  "LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT": "/functions/v1/driver-application-documents"
-}"""
 REWRITE_RULES_JSON = """[
   { "from": "/v1/webhook", "to": "/functions/v1/webhook-receiver", "match": "exact", "requireToken": true },
   { "from": "/v1/api-gateway", "to": "/functions/v1/api-gateway", "match": "prefix", "requireToken": true },
