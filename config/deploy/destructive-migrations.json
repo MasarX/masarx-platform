@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "file": "20261130224242_fieldops_cash_drop_currency_v2.sql",
+    "sha256": "e8073d978c054cf8cde90735278ecfe27b5ad27caebf069ea8576ad21d05769d",
+    "issue": 1064,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-11-30T22:42:42Z",
+    "reason": "Recreates the existing cash-drop resolver from its catalog definition after replacing the route COD total logic with currency-grouped totals and adding currency to the latest cash-drop result."
+  }
+]
