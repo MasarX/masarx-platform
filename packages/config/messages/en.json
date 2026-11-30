@@ -543,6 +543,10 @@
         "focusTableSearch": "Focus table search"
       }
     },
+    "breadcrumbs": {
+      "home": "Home",
+      "ariaLabel": "Breadcrumb"
+    },
     "theme": {
       "label": "Theme",
       "active": "Active: {theme}",

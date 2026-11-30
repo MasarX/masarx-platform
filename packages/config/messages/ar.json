@@ -511,6 +511,10 @@
         "focusTableSearch": "التركيز على بحث الجدول"
       }
     },
+    "breadcrumbs": {
+      "home": "الرئيسية",
+      "ariaLabel": "مسار التنقل"
+    },
     "theme": {
       "label": "‏Theme",
       "active": "‏Active: {theme}",
