@@ -803,7 +803,9 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 <Pressable
                   onPress={isTerminal ? undefined : props.onScanParcel}
                   accessibilityRole="button"
+                  accessibilityLabel={strings.detail.scanParcel}
                   accessibilityState={{ disabled: isTerminal }}
+                  testID="mobile-v2-stop-scan-parcel"
                   disabled={isTerminal}
                 >
                   <FxIcon name="scan" size={18} color={theme.accent} />
