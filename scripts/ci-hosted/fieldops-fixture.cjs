@@ -47,7 +47,7 @@ async function upsertPolicy(db, category, scope, id, value, version) {
 async function seed(db, values, stage) {
   const { createClient } = require('@supabase/supabase-js');
   const {
-    createCrossSurfaceActors, createShipmentViaUi, seedRouteRunWorkflowForShipment, assignRouteRunToDriver,
+    createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver,
   } = require('../../tests/integration/helpers/cross-surface-utils');
   const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
@@ -107,25 +107,48 @@ async function seed(db, values, stage) {
   }
 
   for (const [index, driver] of drivers.entries()) {
-    stage('create generated shipment and parcels');
+    stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
-    const shipment = await createShipmentViaUi(db, input);
-    assert.equal(shipment.result.status, 'shipment_created');
-    await setServiceContext(db, operatorUserId, organizationId);
     const boxCount = index === 0 ? 2 : 1;
-    await db.query('SELECT * FROM public.ensure_shipment_boxes($1, $2)', [shipment.shipmentId, boxCount]);
+    await setServiceContext(db, operatorUserId, organizationId);
+    const { rows: [{ shipment }] } = await db.query(
+      'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
+      [{
+        organization_id: organizationId,
+        client_id: clientId,
+        sender_id: senderId,
+        tracking_number: 'CS-' + randomUUID(),
+        client_reference_number: 'CS-REF-' + randomUUID(),
+        service_type: 'delivery',
+        status: 'pending',
+        box_count: boxCount,
+      }],
+    );
+    assert.equal(shipment.workflow_status, 'completed');
+    // The create handler can omit the operation on a fresh insert.
+    assert.equal(shipment.operation ?? 'inserted', 'inserted');
+
+    stage('prepare labels and verify generated parcel counts');
+    const { id: shipmentId, tracking_number: trackingNumber } = shipment;
+    await db.query('SELECT public.resolve_label_print_targets_v1($1, $2)', [
+      organizationId, JSON.stringify([{ shipment_id: shipmentId }]),
+    ]);
     const { rows: parcels } = await db.query(
       'SELECT id, barcode FROM public.shipment_boxes WHERE shipment_id = $1 ORDER BY box_number',
-      [shipment.shipmentId],
+      [shipmentId],
     );
+    const { rows: [stored] } = await db.query(
+      'SELECT box_count FROM public.shipments WHERE id = $1',
+      [shipmentId],
+    );
+    assert.equal(stored.box_count, parcels.length);
     assert.equal(parcels.length, boxCount);
     stage('create and assign generated route stop');
-    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId: shipment.shipmentId });
+    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
     Object.assign(driver, {
-      shipmentId: shipment.shipmentId, trackingNumber: shipment.trackingNumber,
-      routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
+      shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
     });
   }
   stage('verify effective stop parcel scan policy for both drivers');
