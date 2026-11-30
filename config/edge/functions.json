@@ -132,5 +132,33 @@
       "auth_mode": "supabase_jwt",
       "enabled": true
     }
-  ]
+  ],
+  "dev_smoke": {
+    "api-caller": {"method": "POST", "status": 403, "field": "error", "value": "Unauthorized role"},
+    "outbound-wake": {"excluded": "This relay dispatches work on POST. Other methods only return an empty acknowledgement."},
+    "webhook-receiver": {"method": "POST", "status": 401, "field": "error", "value": "Missing Authorization bearer token"},
+    "label-renderer": {"method": "POST", "status": 401, "field": "error", "value": "Missing or invalid Authorization token"},
+    "label-designer-assets": {"method": "POST", "status": 400, "field": "error.code", "value": "mode_required"},
+    "organization-profile": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "ui-resource-download": {"method": "GET", "status": 401, "field": "error", "value": "Missing authorization token."},
+    "metrics-echo-test": {"excluded": "The echo is feature-flagged and requires a privileged internal token. When disabled it returns an empty 404."},
+    "outbound-probe-ack": {"method": "GET", "status": 200, "field": "ok", "value": true},
+    "api-gateway": {"method": "GET", "status": 401, "field": "error", "value": "Missing token"},
+    "marketing-lead-intake": {"method": "POST", "origin": "landing", "status": 415, "field": "error.code", "value": "unsupported_content_type"},
+    "driver-signup-intake": {"method": "POST", "origin": "landing", "status": 415, "field": "error.code", "value": "unsupported_content_type"},
+    "driver-application-documents": {"method": "POST", "origin": "landing", "status": 415, "field": "error.code", "value": "unsupported_content_type"},
+    "driver-application-status": {"method": "GET", "origin": "landing", "status": 400, "field": "error.code", "value": "invalid_status_token"},
+    "marketplace-participant-review": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "public-shipment-tracking": {"method": "POST", "origin": "tracking", "route": "lookup", "status": 415, "field": "error.code", "value": "unsupported_content_type"},
+    "resource-import-studio": {"method": "POST", "status": 401, "field": "code", "value": "missing_authorization"},
+    "tenant-signup-intake": {"method": "POST", "origin": "landing", "status": 415, "field": "error.code", "value": "unsupported_content_type"},
+    "tenant-signup-review": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "fieldops-reassignment-request": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "fieldops-android-integrity-submit": {"method": "POST", "status": 401, "field": "error", "value": "authentication_required"},
+    "fieldops-android-integrity-verify": {"method": "POST", "status": 401, "field": "error", "value": "authentication_required"},
+    "contactless-pod-intake": {"excluded": "A meaningful request needs the configured signing origin and signing authorization. Requests without that origin return an empty 403."},
+    "tenant-signup-console-request": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "tenant-user-invite": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "integration-plugin-studio": {"method": "POST", "body": "{", "status": 400, "field": "code", "value": "edge.request.invalid_json"}
+  }
 }

@@ -210,7 +210,7 @@ export function Combobox({
         aria-activedescendant={open ? activeOptionId : undefined}
         className={cn(
           "flex min-h-[44px] w-full cursor-pointer flex-wrap items-center gap-1 rounded-lg border border-ui-border bg-ui-surface px-3 py-2 text-sm text-ui-ink transition aria-invalid:border-ui-danger aria-invalid:ring-ui-danger/40",
-          "focus-within:ring-2 focus-within:ring-ui-accent/40 focus-within:ring-offset-2 focus-within:ring-offset-ui-paper",
+          "focus-within:ring-2 focus-within:ring-ui-accent focus-within:ring-offset-2 focus-within:ring-offset-ui-paper",
           disabled && "cursor-not-allowed opacity-60",
           className
         )}

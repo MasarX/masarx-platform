@@ -10,7 +10,6 @@ const root = resolve(__dirname, '../../..');
 const workflow = parse(readFileSync(resolve(root, '.github/workflows/deploy.yml'), 'utf8'));
 const staging = parse(readFileSync(resolve(root, '.github/workflows/deploy-stg.yml'), 'utf8'));
 const { database, summary } = workflow.jobs;
-const preflight = database.steps.find(step => step.id === 'egress_preflight');
 const deploy = database.steps.find(step => step.id === 'deploy');
 const refGuard = summary.steps[0].run;
 const deployJobs = ['database', 'console', 'portal', 'landing', 'ingress'];
@@ -113,16 +112,32 @@ test.each([
     }
   });
 
-test('staging uses the renderer pre-apply before migration push', () => {
-  const preapply = [
-    'preapply_mode=executor',
-    'if [[ "$DEPLOY_ENV" == stg ]]; then',
+test.each([
+  ['staging', deploy.run, [
+    'elif [[ "$DEPLOY_ENV" == stg ]]; then',
     '  preapply_mode=renderer',
     'fi',
     'bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"',
-  ].join('\n');
-  expect(deploy.run).toContain(preapply);
-  expect(deploy.run.indexOf(preapply)).toBeLessThan(deploy.run.indexOf('"$cli" db push --linked'));
+  ].join('\n'), '"$cli" db push --linked --yes'],
+  ['production', readFileSync(resolve(root, 'docs/ops/production-release.md'), 'utf8'),
+    'DEPLOY_ENV=prod bash scripts/deploy/prepare-executor-plan.sh renderer', '"$SUPABASE_CLI" db push --linked --yes'],
+])('%s uses the renderer pre-apply before migration push', (_environment, run, preapply, push) => {
+  expect(run).toContain(preapply);
+  expect(run.indexOf(preapply)).toBeLessThan(run.indexOf(push));
+});
+
+test('dev screens pending migrations without running an executor or renderer pre-apply', () => {
+  const [dispatch] = deploy.run.match(/^preapply_mode=executor\n[\s\S]+?(?=^apply_status=1$)/m);
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-eu', '-c', `bash() { printf '%s\\n' "$*"; }\n${dispatch}`], {
+    env: { ...process.env, DEPLOY_ENV: 'dev' },
+    encoding: 'utf8',
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('scripts/deploy/prepare-executor-plan.sh screen\n');
+  const helper = readFileSync(resolve(root, 'scripts/deploy/prepare-executor-plan.sh'), 'utf8');
+  expect(helper).toContain('-v "screen_only=$([[ $mode == screen ]] && echo true || echo false)"');
+  expect(helper).toMatch(/\\if :screen_only\n\\echo screened\n\\elif :fresh/);
 });
 
 test.each(['console', 'portal'])('staging %s publishes its preview with stable alias assignment confined to DEV', surface => {
@@ -135,20 +150,10 @@ test.each(['console', 'portal'])('staging %s publishes its preview with stable a
   ].join('\n'));
 });
 
-test('staging must pass guarded egress preflight before database mutations', () => {
-  const frozenLock = database.steps.find(step => step.id === 'edge_lock');
-  expect(database.steps.indexOf(frozenLock)).toBeLessThan(database.steps.indexOf(preflight));
-  expect(database.steps.indexOf(preflight)).toBeLessThan(database.steps.indexOf(deploy));
-  expect(preflight.if).toBe("env.DEPLOY_ENV == 'stg' && steps.edge_lock.outcome == 'success'");
-  expect(preflight.run).toContain('set -euo pipefail');
-  expect(preflight.run).toMatch(/secrets list[^\n]+--output json[^\n]*\|\n\s+node scripts\/deploy\/guarded-egress\.cjs/);
-  expect(deploy.if).toContain("(env.DEPLOY_ENV == 'dev' || steps.egress_preflight.outcome == 'success')");
-  expect(deploy.run).toContain('"$cli" db push --linked');
-});
-
 test.each(['match', 'mismatch', 'missing digest', 'missing local value'])(
   'staging reads back caller roles without an environment marker when the roles are %s', state => {
-    const readBack = deploy.run.match(/tee "\$deploy_temp\/edge-secret-metadata\.json" \|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/);
+    const readBack = Array.from(deploy.run.matchAll(/secrets list[^\n]+\|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/g))
+      .find(([, script]) => script.includes('EDGE_INTERNAL_CALLER_ROLES'));
     const callerRoles = 'EDGE_INTERNAL_CALLER_ROLES';
     const names = ['LABEL_RENDERER_SIGNING_KEY', 'LABEL_RENDERER_GATEWAY_JWT', callerRoles];
     const local = names.filter(name => state !== 'missing local value' || name !== callerRoles)

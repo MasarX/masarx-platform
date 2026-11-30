@@ -5,6 +5,7 @@ name: ci
     types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
+  workflow_call:
   workflow_dispatch:
     inputs:
       regenerate_visual_baselines:
@@ -294,6 +295,7 @@ jobs:
           fetch-depth: 1
       - *timing_begin
       - name: Fetch lint base
+        if: github.event_name != 'schedule'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
@@ -343,7 +345,8 @@ jobs:
         id: edge_prep
         if: steps.subject.outputs.present == 'true'
         run: |
-          if git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
+          if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
+             git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
             .github/workflows/deploy.yml .github/workflows/public-ci.yml .github/actions/label-renderer-runtime \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
@@ -387,6 +390,8 @@ jobs:
         run: node scripts/edge/verify-label-renderer-preview.cjs
       - name: Run lint
         if: steps.subject.outputs.present == 'true'
+        env:
+          MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
         run: node scripts/ci-hosted/tasks.cjs lint
 
   unit:
@@ -838,7 +843,7 @@ jobs:
     needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines, dependency-review]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
