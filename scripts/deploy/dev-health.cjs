@@ -1,0 +1,226 @@
+'use strict';
+
+const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('node:crypto');
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { join } = require('node:path');
+const { retry } = require('../ci-hosted/process.cjs');
+const { restoreDevAlias, validatePublicKey } = require('../ops/vercel/validate-build');
+
+const workerVersion = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+function receiptCipher(surface, token, env, iv, create) {
+  if (!token) throw new Error('Missing deployment credential');
+  const key = createHash('sha256').update(token).digest();
+  return create('aes-256-gcm', key, iv)
+    .setAAD(Buffer.from(`dev-health:${surface}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`));
+}
+
+function recordPublication(surface, publication, token, env = process.env) {
+  const iv = randomBytes(12);
+  const cipher = receiptCipher(surface, token, env, iv, createCipheriv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(publication)), cipher.final()]);
+  const sealed = Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64url');
+  // Actions logs step inputs. Only authenticated ciphertext leaves the publishing job.
+  appendFileSync(env.GITHUB_OUTPUT, `publication=${env.GITHUB_RUN_ATTEMPT}.${sealed}\n`);
+}
+
+function readPublication(surface, receipt, token, env) {
+  const [attempt, sealed] = receipt.split('.');
+  // A failed-job rerun can inherit outputs from jobs that did not run in this attempt.
+  if (attempt !== env.GITHUB_RUN_ATTEMPT) return null;
+  const data = Buffer.from(sealed, 'base64url');
+  const decipher = receiptCipher(surface, token, env, data.subarray(0, 12), createDecipheriv)
+    .setAuthTag(data.subarray(12, 28));
+  return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]));
+}
+
+async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait) {
+  const start = URL.canParse(origin) && new URL(origin);
+  if (!start || start.protocol !== 'https:' || start.origin !== origin || start.port ||
+      !['/', '/healthz', '/auth/v1/health'].includes(path)) {
+    throw new Error('Invalid health check origin');
+  }
+  return retry('dev health check', async () => {
+    let url = new URL(path, start);
+    const signal = AbortSignal.timeout(5_000);
+    for (let redirects = 0; redirects <= 3; redirects++) {
+      let response;
+      try {
+        response = await request(url, {
+          cache: 'no-store',
+          redirect: 'manual',
+          signal,
+          headers: apiKey ? { apikey: apiKey } : undefined,
+        });
+      } catch {
+        throw new Error('Health request failed');
+      }
+      const { status } = response;
+      await response.body?.cancel().catch(() => {});
+      if (path === '/' ? response.ok : status === 200) return;
+      const location = response.headers.get('location');
+      if (path !== '/' || ![301, 302, 303, 307, 308].includes(status) || !location || !URL.canParse(location, url)) {
+        throw new Error(`Unexpected HTTP status ${status}`);
+      }
+      url = new URL(location, url);
+      if (url.origin !== start.origin || url.username || url.password) break;
+    }
+    throw new Error('Unexpected health redirect');
+  }, wait, { attempts: 3, quiet: true });
+}
+
+function workerApi(name, account, token, request = fetch) {
+  if (!/^[a-z0-9-]+$/.test(name) || !/^[a-f0-9]{32}$/.test(account) || !token) {
+    throw new Error('Invalid Worker deployment configuration');
+  }
+  return async (path, payload) => {
+    try {
+      const response = await request(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${name}${path}`, {
+        method: payload ? 'POST' : 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: payload && JSON.stringify(payload),
+      });
+      if (response.ok) {
+        const body = await response.json();
+        if (body.success === true && body.result != null) return body.result;
+      }
+    } catch {
+      // Provider responses can include identifying configuration.
+    }
+    throw new Error('Worker deployment request failed');
+  };
+}
+
+async function activeWorkerVersion(cf) {
+  const { deployments } = await cf('/deployments');
+  if (Array.isArray(deployments) && deployments.length === 0) return null;
+  const versions = deployments?.[0]?.versions;
+  if (versions?.length === 1 && versions[0].percentage === 100 && workerVersion.test(versions[0].version_id)) {
+    return versions[0].version_id;
+  }
+  throw new Error('Expected one active Worker version');
+}
+
+async function restoreWorker({ previous, candidate, tag }, cf) {
+  const active = await activeWorkerVersion(cf);
+  if (active === previous) return 'unchanged';
+  const matches = active && (candidate
+    ? active === candidate
+    : tag && (await cf(`/versions/${active}`)).annotations?.['workers/tag'] === tag);
+  if (!matches) throw new Error('Active Worker version changed or was not recorded');
+  if (!workerVersion.test(previous)) throw new Error('No previous Worker version to restore');
+  await cf('/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] });
+  if (await activeWorkerVersion(cf) !== previous) throw new Error('Could not confirm the restored Worker version');
+  return 'restored';
+}
+
+async function publishIngress(env) {
+  const config = 'tooling/apps/api-ingress-worker/deploy.json';
+  const { name } = JSON.parse(readFileSync(config, 'utf8'));
+  if (!name.endsWith('-dev')) throw new Error('Expected dev ingress Worker');
+  const token = env.CLOUDFLARE_API_TOKEN;
+  const previous = await activeWorkerVersion(workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token));
+  recordPublication('ingress', { name, previous }, token);
+  const output = join(env.RUNNER_TEMP, 'ingress-deploy.ndjson');
+  const deploy = spawnSync('tooling/apps/deploy/node_modules/.bin/wrangler', ['deploy', '--config', config], {
+    env: { ...env, WRANGLER_OUTPUT_FILE_PATH: output },
+    stdio: 'ignore',
+    timeout: 45_000,
+    killSignal: 'SIGKILL',
+  });
+  const record = existsSync(output) && readFileSync(output, 'utf8').trim().split('\n')
+    .map(line => JSON.parse(line)).find(entry => entry.type === 'deploy' && entry.worker_name === name);
+  const origin = record?.targets?.find(target => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(target));
+  if (workerVersion.test(record?.version_id)) {
+    recordPublication('ingress', { name, previous, candidate: record.version_id, origin, path: '/healthz' }, token);
+  }
+  if (deploy.status !== 0 || !origin || !workerVersion.test(record?.version_id)) {
+    throw new Error('Dev ingress publication failed');
+  }
+}
+
+async function runHealth(env = process.env, log = console) {
+  const vercel = env.VERCEL_TOKEN;
+  const cloudflare = env.CLOUDFLARE_API_TOKEN;
+  const workers = {
+    'console-v2': [env.CLOUDFLARE_CONSOLE_V2_API_TOKEN, env.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID],
+    ingress: [cloudflare, env.CLOUDFLARE_ACCOUNT_ID],
+  };
+  const surfaces = {
+    console: [vercel, publication => restoreDevAlias('console', publication, { ...env, VERCEL_PROJECT_ID: env.VERCEL_PROJECT_ID_CONSOLE })],
+    portal: [vercel, publication => restoreDevAlias('portal', publication, { ...env, VERCEL_PROJECT_ID: env.VERCEL_PROJECT_ID_PORTAL })],
+    'console-v2': [workers['console-v2'][0], publication => restoreWorker(publication, workerApi(publication.name, workers['console-v2'][1], workers['console-v2'][0]))],
+    landing: [cloudflare],
+    ingress: [cloudflare, publication => restoreWorker(publication, workerApi(publication.name, workers.ingress[1], cloudflare))],
+    database: [env.SUPABASE_ACCESS_TOKEN],
+  };
+  const deployFailed = env.DEPLOY_FAILED === 'true';
+  let failed = deployFailed;
+  const rollback = [];
+  await Promise.all(Object.entries(surfaces).map(async ([surface, [token, restore]]) => {
+    const receipt = env[`${surface.toUpperCase().replace('-', '_')}_PUBLICATION`];
+    if (!receipt) return;
+    let publication;
+    try {
+      publication = readPublication(surface, receipt, token, env);
+    } catch {
+      failed = true;
+      log.error(`${surface} health=unreadable-publication`);
+      return;
+    }
+    if (!publication) return;
+    rollback.push({ surface, publication, restore });
+    if (deployFailed) return;
+    try {
+      await checkHealth(publication);
+      log.log(`${surface} health=passed`);
+    } catch {
+      failed = true;
+      log.error(`${surface} health=failed`);
+    }
+  }));
+  if (!failed) return true;
+
+  await Promise.all(rollback.map(async ({ surface, publication, restore }) => {
+    try {
+      const outcome = restore ? await restore(publication) : 'unavailable';
+      log.log(`${surface} rollback=${outcome}`);
+    } catch {
+      log.error(`${surface} rollback=failed`);
+    }
+  }));
+  return false;
+}
+
+async function main() {
+  const env = process.env;
+  if (env.DEPLOY_ENV !== 'dev' || env.GITHUB_REF !== 'refs/heads/main') {
+    throw new Error('Expected dev deployment from main');
+  }
+  if (process.argv[2] === 'landing') {
+    recordPublication('landing', { origin: `https://${env.DEPLOY_ENV}.${env.CLOUDFLARE_PAGES_PROJECT_LANDING}.pages.dev` },
+      env.CLOUDFLARE_API_TOKEN);
+  } else if (process.argv[2] === 'database') {
+    if (!/^[a-z]{20}$/.test(env.SUPABASE_PROJECT_REF)) throw new Error('Invalid dev database project configuration');
+    validatePublicKey(env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+    recordPublication('database', {
+      origin: `https://${env.SUPABASE_PROJECT_REF}.supabase.co`,
+      path: '/auth/v1/health',
+      apiKey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    }, env.SUPABASE_ACCESS_TOKEN);
+  } else if (process.argv[2] === 'ingress') {
+    await publishIngress(env);
+  } else if (process.argv[2] === 'check' && !await runHealth()) {
+    process.exitCode = 1;
+  }
+}
+
+if (require.main === module) main().catch(() => {
+  console.error('Dev deployment health handling failed');
+  process.exitCode = 1;
+});
+
+module.exports = { activeWorkerVersion, checkHealth, readPublication, recordPublication, restoreWorker, runHealth };
