@@ -203,24 +203,31 @@ describe('FieldOps Android disposable fixture', () => {
     await saveLocation.tap();
     stage('allow-foreground-location', 'toBe');
     allowForegroundLocation();
-    stage('fused-location-fix', 'toBe');
-    const fix = execFileSync('adb', ['-s', device.id, 'shell', 'am', 'instrument', '-w',
-      '-e', 'latitude', String(emulatorPosition.latitude), '-e', 'longitude', String(emulatorPosition.longitude),
-      `${process.env.FIELDOPS_LOCATION_FIXTURE_PACKAGE}/.LocationFixture`], { encoding: 'utf8' });
-    diagnostics.location.fusedMockResult = /^INSTRUMENTATION_RESULT: fieldops_location=(fixture|input|mock-mode|mock-location)\r?$/m
-      .exec(fix)?.[1] ?? 'unavailable';
-    expect(diagnostics.location.fusedMockResult).toBe('fixture');
-    diagnostics.location.afterFix = locationProviders();
+    const instrument = ['-s', device.id, 'shell', 'am', 'instrument', '-w'];
+    const helper = `${process.env.FIELDOPS_LOCATION_FIXTURE_PACKAGE}/.LocationFixture`;
     try {
+      stage('fused-location-fix', 'toBe');
+      const fix = execFileSync('adb', [...instrument,
+        '-e', 'latitude', String(emulatorPosition.latitude), '-e', 'longitude', String(emulatorPosition.longitude),
+        helper], { encoding: 'utf8' });
+      diagnostics.location.fusedMockResult = /^INSTRUMENTATION_RESULT: fieldops_location=(fixture|input|mock-mode|mock-location)\r?$/m
+        .exec(fix)?.[1] ?? 'unavailable';
+      expect(diagnostics.location.fusedMockResult).toBe('fixture');
+      diagnostics.location.afterFix = locationProviders();
       stage('location-confirmation', 'toBeVisible');
       await visible(by.text('Location saved'));
     } finally {
       diagnostics.location.afterAppRequest = locationProviders();
+      const cleanup = spawnSync('adb', [...instrument, '-e', 'mode', 'clear', helper], { encoding: 'utf8' });
+      diagnostics.location.fusedMockCleared = cleanup.status === 0
+        && /^INSTRUMENTATION_RESULT: fieldops_location=cleared\r?$/m.test(cleanup.stdout);
     }
     stage('location-readback', 'toBe');
     expect((await writes(organizationId, allowed)).route_location).toBe(baseline.route_location + 1);
     stage('location-write-request', 'toEqual');
     expect(readRpcs().rpcs.filter(rpc => rpc.name === 'record_location_ping_v1').map(rpc => rpc.status)).toEqual([200]);
+    stage('location-mock-cleanup', 'toBe');
+    expect(diagnostics.location.fusedMockCleared).toBe(true);
   });
 
   fixtureCase('parcel-scan', 'persists a manual parcel scan with enforcement off', async stage => {

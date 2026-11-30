@@ -26,6 +26,13 @@ public final class LocationFixture extends Instrumentation {
         String stage = "input";
         try {
             FusedLocationProviderClient provider = LocationServices.getFusedLocationProviderClient(getTargetContext());
+            if ("clear".equals(arguments.getString("mode"))) {
+                stage = "clear-mock-mode";
+                Tasks.await(provider.setMockMode(false));
+                result.putString("fieldops_location", "cleared");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             double latitude = Double.parseDouble(arguments.getString("latitude", "NaN"));
             double longitude = Double.parseDouble(arguments.getString("longitude", "NaN"));
             if (!Double.isFinite(latitude) || !Double.isFinite(longitude)

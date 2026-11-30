@@ -26,6 +26,15 @@ fi
 if ! android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
   -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
   :app:assembleRelease :app:assembleAndroidTest :fieldopsLocationFixture:assembleDebug > "$log" 2>&1; then
+  node - "$log" <<'NODE'
+const { readFileSync } = require('node:fs');
+const { environmentSecrets, outputTail } = require('../../scripts/ci-hosted/diagnostics.cjs');
+const log = readFileSync(process.argv[2], 'utf8');
+const gradleError = /^\* What went wrong:\r?\n([\s\S]*?)(?:\r?\n\* Try:|$)/m.exec(log)?.[1];
+const compilerErrors = log.split(/\r?\n/).filter(line => /(?:\.java:\d+: error:|^e: .*\.kt:)/.test(line));
+const secrets = [...environmentSecrets(), process.env.RUNNER_TEMP, process.env.GITHUB_WORKSPACE, process.env.HOME];
+process.stderr.write(outputTail([...compilerErrors, gradleError ?? 'Gradle did not report a failure section.'].join('\n'), secrets, 24, 4096) + '\n');
+NODE
   echo '::error::FieldOps Android release bundle or Detox instrumentation build failed.'
   exit 1
 fi
