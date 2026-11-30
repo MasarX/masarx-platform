@@ -29,6 +29,7 @@ import {
 } from "react-native";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { useReducedMotion } from "./mobile-reduced-motion";
 import { FxIcon } from "./mobile-v2-icon";
 import {
   MOBILE_V2_BOTTOM_SHEET_BACKDROP_ELEVATION,
@@ -84,7 +85,8 @@ export interface MobileV2BottomSheetProps {
 
 /**
  * Bottom sheet primitive. Slides up from the bottom of its parent
- * container, dims the parent, exposes a drag-handle bar + close
+ * container (or appears at once when the OS asks for reduced
+ * motion), dims the parent, exposes a drag-handle bar + close
  * button. The sheet content scrolls inside the rounded container;
  * callers provide their own ScrollView when needed.
  */
@@ -103,10 +105,20 @@ export function MobileV2BottomSheet(
   // Keep the overlay mounted briefly after `visible: false` so the
   // exit animation can play before unmount.
   const [mounted, setMounted] = React.useState<boolean>(props.visible);
+  const reduceMotion = useReducedMotion();
 
   React.useEffect(() => {
     if (props.visible) {
       setMounted(true);
+    }
+    if (reduceMotion) {
+      // #970, DESIGN.md section 9: with reduced motion the sheet shows and
+      // hides at once, and still unmounts after closing.
+      slide.setValue(props.visible ? 1 : 0);
+      if (!props.visible) {
+        setMounted(false);
+      }
+      return;
     }
     Animated.timing(slide, {
       toValue: props.visible ? 1 : 0,
@@ -118,7 +130,7 @@ export function MobileV2BottomSheet(
         setMounted(false);
       }
     });
-  }, [props.visible, slide]);
+  }, [props.visible, reduceMotion, slide]);
 
   // Android hardware-back support (replaces Modal.onRequestClose).
   React.useEffect(() => {

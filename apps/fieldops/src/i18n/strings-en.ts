@@ -947,6 +947,7 @@ export const EN_STRINGS = {
     handoverRequires: "Required evidence: {list}",
     handoverLoading: "Loading handover modes...",
     handoverUnavailable: "Handover modes did not load. Reload them to complete the delivery.",
+    handoverOffline: "Handover modes are not on this device yet. Connect to the internet once, then reload them to complete the delivery.",
     handoverRetry: "Reload modes",
     handoverGate: "Choose a handover mode to continue.",
     handoverModeRefused: "That handover mode is no longer available. The modes were refreshed; choose one again and commit.",
