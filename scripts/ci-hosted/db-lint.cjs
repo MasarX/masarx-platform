@@ -53,6 +53,12 @@ function invocation(env) {
   return { command: env.SUPABASE_CLI_BIN, args: ['db', 'lint', '--db-url', parsed.toString(), '--level', 'error', '--fail-on', 'error'], env: childEnv };
 }
 
+function isDiagnosticException(exception) {
+  return exception && [exception.extension, exception.function, exception.message]
+    .every(value => typeof value === 'string' && value.trim().length > 0)
+    && typeof exception.sqlState === 'string' && /^[A-Z0-9]{5}$/.test(exception.sqlState);
+}
+
 function lintResult(stdout, exitCode, exceptions, ownership) {
   if (!Number.isInteger(exitCode) || exitCode < 0) throw new Error('Database lint did not exit normally');
   const entries = String(stdout).trim() ? JSON.parse(stdout) : [];
@@ -60,17 +66,23 @@ function lintResult(stdout, exitCode, exceptions, ownership) {
     || !Array.isArray(entry.issues) || entry.issues.some(issue => !issue || typeof issue.level !== 'string'))) {
     throw new Error('Malformed database lint JSON findings');
   }
+  const diagnostics = exceptions.filter(isDiagnosticException);
   const ignored = []; const kept = [];
   for (const entry of entries) {
-    const matches = exceptions.some(exception => (typeof exception.function === 'string' && exception.function === entry.function)
-      || (typeof exception.pattern === 'string' && JSON.stringify(entry).includes(exception.pattern))
-      || (typeof exception.extension === 'string' && ownership.get(entry.function) === exception.extension));
-    (matches ? ignored : kept).push(entry);
+    const extension = ownership.get(entry.function);
+    const ignoredIssues = []; const keptIssues = [];
+    for (const issue of entry.issues) {
+      const matches = diagnostics.some(exception => exception.extension === extension
+        && exception.function === entry.function && exception.sqlState === issue.sqlState
+        && exception.message === issue.message);
+      (matches ? ignoredIssues : keptIssues).push(issue);
+    }
+    if (ignoredIssues.length) ignored.push({ ...entry, issues: ignoredIssues });
+    if (keptIssues.length) kept.push({ ...entry, issues: keptIssues });
   }
   const hasError = entry => entry.issues.some(issue => /error/i.test(issue.level));
-  const triggering = entries.filter(hasError);
-  return { kept, ignored, exitCode: kept.some(hasError) ? 1 : exitCode === 0 ? 0
-    : triggering.length && triggering.every(entry => ignored.includes(entry)) ? 0 : exitCode };
+  return { kept, ignored, exitCode: kept.some(hasError) ? 1
+    : exitCode === 1 && ignored.some(hasError) ? 0 : exitCode };
 }
 
 async function runLint(report) {
@@ -79,6 +91,12 @@ async function runLint(report) {
   const spec = invocation(process.env);
   const exceptions = JSON.parse(fs.readFileSync('config/lint/db-lint-exceptions.json', 'utf8'));
   if (!Array.isArray(exceptions)) throw new Error('Malformed database lint exception registry');
+  for (const [index, exception] of exceptions.entries()) {
+    if (typeof exception?.migration_duplicate_timestamp === 'string') continue;
+    if (!isDiagnosticException(exception) || typeof exception.reason !== 'string' || !exception.reason.trim()) {
+      throw new Error(`Malformed database lint exception registry row ${index + 1}`);
+    }
+  }
   const { Client } = require('pg');
   const client = new Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_DIRECT,
     connectionTimeoutMillis: 15000, query_timeout: 15000 });
@@ -86,7 +104,20 @@ async function runLint(report) {
   let ownership;
   try {
     await client.connect();
-    const result = await client.query("SELECT n.nspname || '.' || p.proname AS function_name, e.extname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_depend d ON d.objid = p.oid AND d.deptype = 'e' JOIN pg_extension e ON e.oid = d.refobjid");
+    // The CLI omits argument types. Every linted overload must belong to the same extension.
+    const result = await client.query(`
+      SELECT n.nspname || '.' || p.proname AS function_name, min(e.extname::text) AS extname
+      FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+      JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+      LEFT JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_proc'::regclass
+        AND d.objid = p.oid AND d.objsubid = 0 AND d.deptype = 'e'
+        AND d.refclassid = 'pg_catalog.pg_extension'::regclass AND d.refobjsubid = 0
+      LEFT JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+      WHERE l.lanname = 'plpgsql' AND p.prorettype <> 'pg_catalog.trigger'::regtype
+      GROUP BY n.nspname, p.proname
+      HAVING count(*) = count(e.oid) AND count(DISTINCT e.oid) = 1
+    `);
     ownership = new Map(result.rows.map(row => [row.function_name, row.extname]));
   } finally { await client.end(); }
   const result = spawnSync(spec.command, spec.args, { env: spec.env, encoding: 'utf8', windowsHide: true,

@@ -778,6 +778,20 @@ describeIfDb("mapping studio runtime save", () => {
     );
     expect(ownedOperation.rows[0].item.method).toBe("PATCH");
 
+    const persistedOperation = await withFixtureAdminContext(client, (admin) => admin.query(
+      `SELECT method FROM public.operation_templates WHERE id = $1::uuid`,
+      [ownedOperationTemplateId],
+    ));
+    expect(ownedOperation.rows[0].item.method).toBe(persistedOperation.rows[0].method);
+    for (const field of ["url_template", "headers_template", "body_template", "request_mappings"]) {
+      expect(ownedOperation.rows[0].item).not.toHaveProperty(field);
+    }
+    const foreignOperation = await client.query(
+      `SELECT public.ui_get_resource_v1('operation_templates', $1::uuid) AS item`,
+      [operationTemplateId],
+    );
+    expect(foreignOperation.rows[0].item).toBeNull();
+
     for (const routeId of [routeIds.get("global:null"), routeIds.get(`tenant:${foreignOrgId}`)]) {
       await expectArtifactFailure(
         client,

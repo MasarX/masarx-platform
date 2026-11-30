@@ -73,7 +73,7 @@
         "accessible-authentication": { "status": "na", "evidence": "No sign-in step on this screen" },
         "consistent-help": { "status": "na", "evidence": "This screen offers no help mechanism" },
         "redundant-entry": { "status": "na", "evidence": "The stop screen collects no input; proof capture happens on the POD screen" },
-        "status-messages": { "status": "fail", "issue": "https://github.com/MasarX/masarx-platform/issues/490", "evidence": "manual code review at aa89ab81a: the 'Action logged' readback appears as plain Text with no accessibilityLiveRegion or announcement" },
+        "status-messages": { "status": "pass", "evidence": "ci: tests/ui/fieldops-status-announce.test.tsx › the stop action readback is a polite live region, announced on iOS when it appears (en-SA, ar-SA), and on Android the stop readback relies on its live region and makes no extra announcement. Fixed in #490. Screen reader on a physical device is not yet checked" },
         "reduced-motion": { "status": "pass", "evidence": "manual code review at aa89ab81a: no Animated, LayoutAnimation or looping animation on the screen" }
       }
     },
@@ -87,7 +87,7 @@
         "accessible-authentication": { "status": "na", "evidence": "The recipient OTP verifies the handover, not the driver's sign-in; driver sign-in is a separate screen" },
         "consistent-help": { "status": "na", "evidence": "This screen offers no help mechanism" },
         "redundant-entry": { "status": "pass", "evidence": "manual code review at aa89ab81a: recipient name and phone come from the stop and are shown, not asked again, across the photo, signature, OTP, cash and ID steps" },
-        "status-messages": { "status": "fail", "issue": "https://github.com/MasarX/masarx-platform/issues/490", "evidence": "manual code review at aa89ab81a: capture errors (PodCaptureError) are plain Text with no live region, and the busy ActivityIndicator has no accessible label" },
+        "status-messages": { "status": "pass", "evidence": "ci: tests/ui/fieldops-status-announce.test.tsx › the POD capture error is an assertive alert (en-SA, ar-SA), and the POD busy spinner has a translated name and a busy state (en-SA, ar-SA). Fixed in #490. Screen reader on a physical device is not yet checked" },
         "reduced-motion": { "status": "pass", "evidence": "manual code review at aa89ab81a: only the platform ActivityIndicator while busy; no Animated, LayoutAnimation or looping animation" }
       }
     }

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useOptionalNavigationState } from "./navigation-preferences";
 import { ChevronDownIcon } from "./icons";
 import { cn } from "./utils";
+import { focusRingClasses } from "./form-classes";
 
 type SectionProps = {
   children: React.ReactNode;
@@ -125,7 +126,7 @@ export function Section({
       >
         <summary
           className={cn(
-            "flex list-none items-center justify-between gap-3 text-left text-sm text-ui-ink transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-surface",
+            `flex list-none items-center justify-between gap-3 text-left text-sm text-ui-ink transition ${focusRingClasses}`,
             variant === "plain"
               ? "rounded-md px-2 py-2 hover:bg-ui-highlight/60 hover:text-ui-ink"
               : "rounded-xl border border-ui-border/60 border-s-2 border-s-ui-accent/30 bg-ui-surface px-4 py-3 shadow-sm hover:bg-ui-highlight/70 hover:text-ui-ink"
