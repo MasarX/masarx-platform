@@ -13,6 +13,7 @@
 // UUID must guard against fixture identifiers (see `isMobileV2PersistedUuid`).
 
 import * as React from "react";
+import { decodeBase64ToArrayBuffer } from "./mobile-base64";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import Constants from "expo-constants";
@@ -114,10 +115,9 @@ import {
   buildMobileV2CashDropEvidenceStorageKey,
   buildMobileV2IstimaraStorageKey,
   buildMobileV2KycDocumentStorageKey,
+  buildMobileV2PodArtifactBytes,
   buildMobileV2PodArtifactStorageKey,
   buildMobileV2VehiclePhotoStorageKey,
-  decodeMobileV2Base64ToArrayBuffer,
-  encodeMobileV2TextToArrayBuffer,
   readMobileV2PolicyContextId,
   type MobileV2PodArtifactCaptureInput,
   type MobileV2PodCapturedArtifact,
@@ -2765,10 +2765,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       throw new Error("Organization context is missing for POD artifact capture.");
     }
 
-    const bytes =
-      input.base64 !== undefined && input.base64 !== null
-        ? decodeMobileV2Base64ToArrayBuffer(input.base64)
-        : encodeMobileV2TextToArrayBuffer(input.text ?? "");
+    const bytes = buildMobileV2PodArtifactBytes(input);
     const storageBucket = MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET;
     const storageKey = buildMobileV2PodArtifactStorageKey({
       organizationId,
@@ -3127,7 +3124,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       throw new Error("Organization context is missing for KYC document capture.");
     }
 
-    const bytes = decodeMobileV2Base64ToArrayBuffer(capture.base64);
+    const bytes = decodeBase64ToArrayBuffer(capture.base64);
     const storageKey = buildMobileV2KycDocumentStorageKey({
       organizationId,
       docKey,
@@ -3192,7 +3189,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       throw new Error("Organization context is missing for Istimara capture.");
     }
 
-    const bytes = decodeMobileV2Base64ToArrayBuffer(capture.base64);
+    const bytes = decodeBase64ToArrayBuffer(capture.base64);
     const storageKey = buildMobileV2IstimaraStorageKey({
       organizationId,
       uniqueId: newIdempotencyKey(),
@@ -3260,7 +3257,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       throw new Error("Organization context is missing for cleaning evidence capture.");
     }
 
-    const bytes = decodeMobileV2Base64ToArrayBuffer(capture.base64);
+    const bytes = decodeBase64ToArrayBuffer(capture.base64);
     const storageKey = buildMobileV2CleaningEvidenceStorageKey({
       organizationId,
       shiftId,
@@ -3340,7 +3337,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       if (organizationId === null) {
         throw new Error("Organization context is missing for cash-drop evidence capture.");
       }
-      const bytes = decodeMobileV2Base64ToArrayBuffer(capture.base64);
+      const bytes = decodeBase64ToArrayBuffer(capture.base64);
       const storageKey = buildMobileV2CashDropEvidenceStorageKey({
         organizationId,
         extension: capture.extension,
@@ -3429,7 +3426,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       throw new Error("Organization context is missing for vehicle photo capture.");
     }
 
-    const bytes = decodeMobileV2Base64ToArrayBuffer(capture.base64);
+    const bytes = decodeBase64ToArrayBuffer(capture.base64);
     const storageKey = buildMobileV2VehiclePhotoStorageKey({
       organizationId,
       angleId,
@@ -4481,7 +4478,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-map")}
               accessibilityRole="button"
-              accessibilityLabel="Open route map"
+              accessibilityLabel={strings.actionAccessibility.openRouteMap}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -4493,7 +4490,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-map")}
               accessibilityRole="button"
-              accessibilityLabel="Open route map"
+              accessibilityLabel={strings.actionAccessibility.openRouteMap}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -4505,7 +4502,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-route")}
               accessibilityRole="button"
-              accessibilityLabel="Open route list"
+              accessibilityLabel={strings.actionAccessibility.openRouteList}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -4576,7 +4573,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <Pressable
               onPress={() => setActiveTabId("mobile-scan")}
               accessibilityRole="button"
-              accessibilityLabel="Scan a barcode"
+              accessibilityLabel={strings.tasksScreen.scanBarcode}
               hitSlop={8}
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
             >
@@ -6842,6 +6839,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             trafficEnabled={mapTraffic}
             locationReadback={mapLocationReadback}
             currency={routeRpc.data?.currency}
+            locale={ctx.locale}
             onToggleFollow={() => setMapFollow((f) => !f)}
             onToggleTraffic={() => setMapTraffic((t) => !t)}
             onRecordLocation={handleRecordMapLocation}

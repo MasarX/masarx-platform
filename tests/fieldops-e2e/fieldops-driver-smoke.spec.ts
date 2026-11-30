@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
+import { AR_STRINGS, EN_STRINGS, type LocaleCode } from '../../apps/fieldops/src/i18n';
+import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const hosted = '@disposable-backend';
@@ -29,7 +30,12 @@ type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
 type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
-type CaseEvidence = { drivers: [Driver, Driver]; rpcs: RpcResult[]; proof?: Record<string, unknown> };
+type CaseEvidence = {
+  drivers: [Driver, Driver];
+  rpcs: RpcResult[];
+  taskRows?: Partial<Record<LocaleCode, unknown[]>>;
+  proof?: Record<string, unknown>;
+};
 
 const proofRpc = 'submit_fieldops_proof_v1';
 const proofRefusal = 'fieldops_handover_mode_invalid';
@@ -51,6 +57,7 @@ const safeValues = new Set([
 const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
   'code', 'status', 'barcode', 'mode', 'reason', 'sample',
   'scope_type', 'scope_id', 'settings_id', 'settings_version_id', 'key',
+  'titleWidth', 'codeWidth', 'codeFullyVisible', 'leadingIconOnRight', 'codeDirection',
   'stop_id', 'decision_log_id', 'task_id', 'task_event_id', 'workflow_run_id', 'shipment_action_id',
   'artifact_ids', 'signature_artifact_id', 'state', 'outcome', 'task_status', 'shipment_status', 'details', 'proof',
   ...proofMethods];
@@ -163,7 +170,7 @@ function failureEvidence(error: unknown, drivers: [Driver, Driver]) {
   };
   if (!result) return { kind: error.name === 'TimeoutError' ? 'timeout' : 'error', line,
     code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
-  const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
+  const matcher = /^to(?:Be|BeVisible|BeEnabled|BeGreaterThanOrEqual|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
     ? result.name : 'expect';
   return { kind: 'assertion', line, matcher,
     expected: assertionValue(result.expected, drivers), received: assertionValue(result.actual, drivers) };
@@ -283,7 +290,7 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
 }
 
 function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
-  diagnostics?: { rpcs: RpcResult[]; proof?: unknown; failure?: ReturnType<typeof failureEvidence> }) {
+  diagnostics?: Pick<CaseEvidence, 'rpcs' | 'taskRows'> & { proof?: unknown; failure?: ReturnType<typeof failureEvidence> }) {
   mkdirSync(artifactDir(), { recursive: true });
   const commit = process.env.GITHUB_SHA || '';
   const prHead = process.env.FIELDOPS_PR_HEAD || commit;
@@ -297,6 +304,7 @@ function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BL
 async function phase(info: TestInfo, name: string, action: () => Promise<void>, evidence?: CaseEvidence) {
   const diagnostics = (error?: unknown) => evidence && {
     rpcs: evidence.rpcs,
+    taskRows: evidence.taskRows,
     proof: evidence.proof && assertionValue(evidence.proof, evidence.drivers),
     failure: error !== undefined ? failureEvidence(error, evidence.drivers) : undefined,
   };
@@ -459,8 +467,39 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
   }, evidence);
 });
 
+async function measureTaskRows(page: Page, driver: Driver, locale: LocaleCode) {
+  const strings = locale === 'ar' ? AR_STRINGS : EN_STRINGS;
+  await expect(page.getByRole('textbox', { name: strings.tasksScreen.searchLabel, exact: true })).toBeVisible();
+  const rows = page.getByTestId('mobile-v2-task-row');
+  await expect(rows.getByTestId('mobile-v2-task-tracking-code')
+    .and(page.getByText(driver.trackingNumber, { exact: true }))).toBeVisible();
+  return rows.evaluateAll(elements => elements.map(row => {
+    const title = row.querySelector('[data-testid="mobile-v2-task-title"]');
+    const code = row.querySelector<HTMLElement>('[data-testid="mobile-v2-task-tracking-code"]');
+    const leading = row.firstElementChild;
+    if (!title || !code || !leading) throw new Error('Expected a task title, tracking code, and leading icon');
+
+    const rowBox = row.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
+    const codeBox = code.getBoundingClientRect();
+    const codeStyle = getComputedStyle(code);
+    return {
+      titleWidth: titleBox.width,
+      codeWidth: codeBox.width,
+      codeFullyVisible: codeStyle.visibility === 'visible' && codeBox.width > 0 && codeBox.height > 0
+        && codeBox.left >= rowBox.left && codeBox.right <= rowBox.right
+        && codeBox.top >= rowBox.top && codeBox.bottom <= rowBox.bottom
+        && code.scrollWidth <= code.clientWidth && code.scrollHeight <= code.clientHeight,
+      leadingIconOnRight: leading.getBoundingClientRect().left >= titleBox.right,
+      codeDirection: codeStyle.direction,
+    };
+  }));
+}
+
 test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
-  const { drivers: [driver] } = fixture();
+  const { drivers } = fixture();
+  const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
   await phase(info, 'design-capture', async () => {
     await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
@@ -474,7 +513,40 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     await expect(task.getByText('2 boxes', { exact: true })).toBeVisible();
     mkdirSync(artifactDir(), { recursive: true });
     await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
-  });
+
+    if (info.project.name.startsWith('phone-')) {
+      const taskRows: NonNullable<CaseEvidence['taskRows']> = {};
+      evidence.taskRows = taskRows;
+      const measureRows = async (locale: LocaleCode) => {
+        const rows = await measureTaskRows(page, driver, locale);
+        taskRows[locale] = rows.map(row => assertionValue({
+          titleWidth: row.titleWidth,
+          codeWidth: row.codeWidth,
+          codeFullyVisible: Number(row.codeFullyVisible),
+          leadingIconOnRight: Number(row.leadingIconOnRight),
+          codeDirection: Number(row.codeDirection === 'ltr'), // 1 for LTR, 0 for RTL.
+        }, drivers));
+        return rows;
+      };
+      const en = await measureRows('en');
+      // The signed-in V2 shell hydrates locale from its saved display preference.
+      await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+      await page.reload();
+      const ar = await measureRows('ar');
+      for (const [locale, rows] of Object.entries({ en, ar })) {
+        expect(rows.length, `${locale} task rows to measure`).toBeGreaterThan(0);
+        for (const [index, row] of rows.entries()) {
+          const label = `${locale} task row ${index + 1}`;
+          expect(row.titleWidth, `${label} title width >= tracking code width`).toBeGreaterThanOrEqual(row.codeWidth);
+          expect(row.codeFullyVisible, `${label} full tracking code inside the row`).toBe(true);
+          if (locale === 'ar') {
+            expect(row.leadingIconOnRight, `${label} leading icon on the right`).toBe(true);
+            expect(row.codeDirection, `${label} tracking code reads left to right`).toBe('ltr');
+          }
+        }
+      }
+    }
+  }, evidence);
 });
 
 function disposableDatabase() {
@@ -629,18 +701,13 @@ async function openProofStop(page: Page, driver: Driver) {
   return proofChecklist;
 }
 
-function proofButton(page: Page, label: string) {
-  // On web, the button's accessible name also includes its icon's label.
-  return page.getByRole('button').filter({ has: page.getByText(label, { exact: true }) });
-}
-
 async function visibleProof(page: Page, checklist: ProofCheckpoint[], complete: boolean) {
   for (const item of checklist) {
     const status = item.status === 'done' ? EN_STRINGS.home.counter_done : EN_STRINGS.home.counter_pending;
     await expect(page.getByRole('button', { name: `${item.label}, ${status}`, exact: true })).toBeVisible();
   }
   const action = complete ? EN_STRINGS.stop.deliveryCompleted : EN_STRINGS.stop.startDelivery;
-  await expect(proofButton(page, action)).toBeVisible();
+  await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible();
 }
 
 async function proofState(driver: Driver) {
@@ -699,7 +766,7 @@ async function registerProofArtifact(page: Page, button: Locator) {
 
 async function captureDeliveryProof(page: Page, mode: HandoverMode) {
   const { pod, stop } = EN_STRINGS;
-  const button = (label: string) => proofButton(page, label);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
   const next = button(pod.captureContinue);
   await button(stop.startDelivery).click();
   await page.getByRole('radio', { name: mode.label, exact: true }).click();
@@ -754,7 +821,7 @@ test.describe('driver B delivery proof', () => {
         try {
           const [response] = await Promise.all([
             page.waitForResponse(rpc(proofRpc)),
-            proofButton(page, EN_STRINGS.pod.commit).click(),
+            page.getByRole('button', { name: EN_STRINGS.pod.commit, exact: true }).click(),
           ]);
           const result = await responseRow(response);
           const { p_stop_id, p_outcome, p_evidence } = response.request().postDataJSON();

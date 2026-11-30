@@ -1,0 +1,8 @@
+{
+  "package_name": "com.masarx.fieldops.ci",
+  "play_internal": {
+    "token_url": "https://oauth2.googleapis.com/token",
+    "publisher_url": "https://androidpublisher.googleapis.com",
+    "scope": "https://www.googleapis.com/auth/androidpublisher"
+  }
+}

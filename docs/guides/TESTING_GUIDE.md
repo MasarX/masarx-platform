@@ -18,13 +18,33 @@ For intake changes, cover request authentication, acknowledgment behavior, dupli
 
 When adding a fixture, generate identifiers at setup and reuse them across requests and assertions. Keep SQL-only tests transactional and explicitly clean up rows created through the API.
 
+For UI changes, use the [verification guide](VERIFICATION.md) to run a journey in the app and capture machine-readable results.
+
+### Run one test file
+
+From the repository root on an authorized test runner, use the configured suite and pass the file after `--`.
+
+```bash
+npm run test:unit -- --runTestsByPath tests/unit/playwright-config-bypass.test.ts
+npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
+```
+
+For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
+
 ## Hosted suite coverage
+
+The [delivery checks](../../DELIVERY.md#checks) describe affected PR runs and the full `merge_group` suite. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
+
+Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
 The required CI lint job inventories tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted
 runners, the post-DEV browser report and the
 [suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
 uses the runners' file-listing mode.
+
+The UI job shares its locked dependency setup with Typecheck. Each runs for its
+own set of affected inputs, and a failure in either fails the required gate.
 
 Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.
@@ -50,8 +70,12 @@ Use this when editing scripts, plan tooling, or small helpers.
 
 ### 2) pgTAP (schema + RLS verification)
 
-Schema validation runs against the cloud database using `psql` (the runner streams and stops
-on first failure).
+When hosted CI selects database coverage, the from-zero build and six pgTAP
+shards upload their reports. `ci-gate` lists the results in its job summary and
+fails if the build or shard reports do not prove complete pgTAP and integration
+coverage.
+
+The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap
