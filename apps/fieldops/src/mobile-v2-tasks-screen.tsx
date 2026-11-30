@@ -155,7 +155,7 @@ interface TaskRowProps {
 }
 
 // Pixel-faithful port of the design ScrTasks `TaskRow` (flow-tasks.jsx:
-// 723-764): toned icon disk | [title + `code` mono at the title baseline]
+// 723-764): toned icon disk | [title, up to two lines] / [`code` mono]
 // / [`sub`] / [chip row: Priority chip + meta chip] | trailing
 // `chevron-right`. Priority/meta inputs are derived from the typed task
 // envelope (priority INT band + structured `meta`); there is no ETA
@@ -201,6 +201,9 @@ function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactEl
     fontSize: MOBILE_V2_TYPE_SIZES.chip,
     fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+    // Codes read left to right in both locales; the box hugs the code at the stack's start edge.
+    writingDirection: "ltr",
+    alignSelf: "flex-start",
   } as const;
 
   return (
@@ -209,6 +212,7 @@ function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactEl
       accessibilityRole="button"
       accessibilityLabel={`${task.title} · ${task.cta} · ${task.urgency}`}
       style={containerStyle}
+      testID="mobile-v2-task-row"
     >
       {/* Toned icon disk — design ScrTasks TaskRow leading element. */}
       <View
@@ -224,27 +228,18 @@ function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactEl
         <FxIcon name={icon} size={18} color={disk.fg} />
       </View>
 
-      {/* Title (+ inline code) / sub / chip-row stack */}
+      {/* Title / code / sub / chip-row stack. The title and the tracking code
+          stack at every width: side by side, the code's natural width left a
+          phone one title character (#1106). */}
       <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
-        {/* Title row — `code` sits mono at the title baseline, right-aligned,
-            matching the design's `FxRow justify="space-between" align="baseline"`. */}
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "baseline",
-            justifyContent: "space-between",
-            columnGap: MOBILE_V2_SPACING.lg,
-          }}
-        >
-          <Text style={[titleStyle, { flex: 1, minWidth: 0 }]} numberOfLines={1}>
-            {task.title}
+        <Text style={titleStyle} numberOfLines={2} testID="mobile-v2-task-title">
+          {task.title}
+        </Text>
+        {task.code !== null ? (
+          <Text style={codeStyle} testID="mobile-v2-task-tracking-code">
+            {task.code}
           </Text>
-          {task.code !== null ? (
-            <Text style={codeStyle} numberOfLines={1}>
-              {task.code}
-            </Text>
-          ) : null}
-        </View>
+        ) : null}
         {task.sub !== null ? (
           <Text style={subStyle} numberOfLines={1}>
             {task.sub}
