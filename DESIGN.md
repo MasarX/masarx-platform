@@ -209,6 +209,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 ### Where UI is verified
 
 - Verify UI changes in CI or from preview artifacts, never by local runs or renders. This covers tests, lint, type checks, builds, screenshots, accessibility scans, speed measurements and sweep captures.
+- Once a UI change reaches DEV, check it there through the [signed-in DEV sweep](DELIVERY.md#signed-in-dev-sweep) before calling it done. A CI pass with a failing DEV check is a Bug in the test.
 - When a check named in this file has no CI job yet, add the job to the workflow in the PR that relies on it.
 - The pull request UI job runs signed-in Next.js Console and Portal specs from `tests/e2e`. See [the delivery checks](DELIVERY.md#checks) for their routes and coverage.
 - These checks named in this file have no CI job yet:
