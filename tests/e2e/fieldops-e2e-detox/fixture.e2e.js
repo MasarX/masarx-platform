@@ -110,7 +110,7 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(stop);
     await element(stop).tap();
     const { barcode } = allowed.parcels[0];
-    const scan = by.label('Scan parcel');
+    const scan = by.id('mobile-v2-stop-scan-parcel').and(by.label('Scan parcel'));
     await scrollTo(scan);
     await element(scan).tap();
     await visible(by.label('Type code'));
