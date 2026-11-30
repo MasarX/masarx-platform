@@ -183,13 +183,16 @@ describe('FieldOps Android disposable fixture', () => {
     expect((await writes(organizationId, allowed)).parcel_scan).toBe(baseline.parcel_scan + 1);
   });
 
-  fixtureCase('enforcement-refusal', 'refuses emulator device registration under enforcement and persists no writes', async stage => {
+  fixtureCase('enforcement-refusal-with-readiness-blockers',
+    'shows the enforced device refusal alongside the pre-shift readiness blockers', async stage => {
     stage('refusal-baseline', 'toMatchObject');
     const before = await writes(organizationId, denied);
     expect(before).toMatchObject({ devices: 0, sessions: 0, locations: 0, scans: 0 });
     await signIn(denied, stage);
     stage('open-more', 'tap');
     await element(more).tap();
+    await scrollTo(by.text('Readiness: Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift'),
+      stage, 'pre-shift-readiness-blockers');
     await scrollTo(by.text(/^(?:Readiness: )?Attestation requires a native device build\.$/),
       stage, 'attestation-refusal-message');
     stage('refusal-readback', 'toEqual');
