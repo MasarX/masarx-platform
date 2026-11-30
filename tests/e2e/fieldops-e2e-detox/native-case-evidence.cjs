@@ -34,18 +34,19 @@ function rpcEvidence(driver, since) {
 async function nativeCase(project, name, action, { driver, drivers = [] } = {}) {
   const raw = process.env.FIELDOPS_DETOX_RAW;
   const since = new Date().toISOString();
+  const diagnostics = {};
   let checkpoint = { stage: 'setup' };
   const stage = (name, matcher, testId, theme) => { checkpoint = { stage: name, matcher, testId, theme }; };
   try {
-    await action(stage);
+    await action(stage, diagnostics);
   } catch (error) {
     if (raw) recordCase(join(raw, 'case-evidence'), project, name, 'FAIL', undefined, {
-      ...rpcEvidence(driver, since), failure: failureEvidence(error, drivers, checkpoint),
+      ...diagnostics, ...rpcEvidence(driver, since), failure: failureEvidence(error, drivers, checkpoint),
     });
     throw error;
   }
   if (raw) recordCase(join(raw, 'case-evidence'), project, name, 'PASS', undefined,
-    { ...rpcEvidence(driver, since), ...checkpoint });
+    { ...diagnostics, ...rpcEvidence(driver, since), ...checkpoint });
 }
 
 module.exports = { nativeCase };

@@ -1,4 +1,4 @@
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Client } = require('pg');
@@ -19,6 +19,32 @@ const startShift = by.id('mobile-v2-start-driver-shift');
 const tab = label => by.label(label).and(by.type('com.facebook.react.views.view.ReactViewGroup'));
 const more = tab('More');
 const route = tab('Route');
+const emulatorPosition = { latitude: 37.4193, longitude: -122.0808 };
+
+function locationProviders() {
+  const dump = spawnSync('adb', ['-s', device.id, 'shell', 'dumpsys', 'location'], { encoding: 'utf8' });
+  if (dump.status !== 0) return { available: false };
+
+  return Object.fromEntries(['gps', 'fused'].map(provider => {
+    // API 35 LocationProviderManager.dump nests last location and target service under each provider.
+    const section = new RegExp(`^([ \\t]*)${provider} provider(?: \\[mock\\])?:\\r?\\n((?:\\1[ \\t]+[^\\r\\n]*\\r?\\n)*)`, 'm');
+    const block = section.exec(dump.stdout)?.[2] ?? '';
+    const last = /^[ \t]*last location=(.+)$/m.exec(block)?.[1].trim();
+    const fix = /^Location\[\S+ (-?\d+\.\d+),(-?\d+\.\d+)(?: hAcc=(\d+(?:\.\d+)?))? /.exec(last ?? '');
+    const targetService = /^[ \t]*target service=(.+)$/m.exec(block)?.[1];
+    const service = targetService?.includes('com.google.android.gms/') ? 'google-play-services'
+      : targetService ? 'other' : 'unreported';
+    if (!fix) return [provider, { service, lastFix: last === 'null' ? 'none' : 'unavailable' }];
+    const isFixture = Math.abs(Number(fix[1]) - emulatorPosition.latitude) <= 0.000001
+      && Math.abs(Number(fix[2]) - emulatorPosition.longitude) <= 0.000001;
+    return [provider, {
+      service,
+      lastFix: isFixture ? 'fixture' : 'other',
+      accuracyM: fix[3] === undefined ? null : Number(fix[3]),
+      ...(isFixture && emulatorPosition),
+    }];
+  }));
+}
 
 async function signIn(driver, stage) {
   const email = by.id('mobile-signin-email');
@@ -74,7 +100,7 @@ describe('FieldOps Android disposable fixture', () => {
   let allowed;
   let denied;
   const fixtureCase = (name, title, action, driver = 'a') => it(title,
-    () => nativeCase('fixture', name, async stage => {
+    () => nativeCase('fixture', name, async (stage, diagnostics) => {
       if (driver === 'b') {
         stage('enforce-attestation');
         await device.terminateApp();
@@ -84,7 +110,7 @@ describe('FieldOps Android disposable fixture', () => {
       await device.launchApp({ newInstance: true, delete: true });
       stage('fresh-sign-in-screen', 'toBeVisible', 'mobile-signin-screen');
       await visible(by.id('mobile-signin-screen'));
-      await action(stage);
+      await action(stage, diagnostics);
     }, { driver, drivers: [allowed, denied] }));
 
   beforeAll(() => {
@@ -122,7 +148,7 @@ describe('FieldOps Android disposable fixture', () => {
     expect((await writes(organizationId, allowed)).active_shift).toBe(baseline.active_shift + 1);
   });
 
-  fixtureCase('route-location', 'persists the assigned route location with enforcement off', async stage => {
+  fixtureCase('route-location', 'persists the assigned route location with enforcement off', async (stage, diagnostics) => {
     await signIn(allowed, stage);
     stage('location-baseline');
     const baseline = await writes(organizationId, allowed);
@@ -144,14 +170,27 @@ describe('FieldOps Android disposable fixture', () => {
     const saveLocation = element(by.label('Save current location')).atIndex(0);
     stage('save-location-control', 'toBeVisible');
     await waitFor(saveLocation).toBeVisible().withTimeout(15_000);
+    const packages = spawnSync('adb', ['-s', device.id, 'shell', 'pm', 'list', 'packages', 'com.google.android.gms'],
+      { encoding: 'utf8' });
+    diagnostics.location = {
+      googlePlayServices: packages.status === 0
+        ? /^package:com\.google\.android\.gms\r?$/m.test(packages.stdout) : 'unavailable',
+      beforeFix: locationProviders(),
+    };
     stage('save-location', 'tap');
     await saveLocation.tap();
     stage('emulator-location', 'toBe');
     // Deliver the emulator GPS fix while the app's foreground location request is active.
-    const fix = execFileSync('adb', ['-s', device.id, 'emu', 'geo', 'fix', '-122.0808', '37.4193'], { encoding: 'utf8' });
+    const fix = execFileSync('adb', ['-s', device.id, 'emu', 'geo', 'fix',
+      String(emulatorPosition.longitude), String(emulatorPosition.latitude)], { encoding: 'utf8' });
     expect(fix.trim()).toBe('OK');
-    stage('location-confirmation', 'toBeVisible');
-    await visible(by.text('Location saved'));
+    diagnostics.location.afterFix = locationProviders();
+    try {
+      stage('location-confirmation', 'toBeVisible');
+      await visible(by.text('Location saved'));
+    } finally {
+      diagnostics.location.afterAppRequest = locationProviders();
+    }
     stage('location-readback', 'toBe');
     expect((await writes(organizationId, allowed)).route_location).toBe(baseline.route_location + 1);
   });
