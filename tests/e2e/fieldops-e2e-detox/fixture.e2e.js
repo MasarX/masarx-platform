@@ -47,6 +47,12 @@ function locationProviders() {
   }));
 }
 
+function tapScreenCenter({ x, y, width, height }) {
+  expect([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0).toBe(true);
+  execFileSync('adb', ['-s', device.id, 'shell', 'input', 'tap',
+    String(Math.round(x + width / 2)), String(Math.round(y + height / 2))]);
+}
+
 function allowForegroundLocation() {
   // The pinned Detox system matchers cover iOS dialogs. Read Android's permission window with UI Automator.
   const dump = execFileSync('adb', ['-s', device.id, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], { encoding: 'utf8' });
@@ -59,8 +65,7 @@ function allowForegroundLocation() {
   const bounds = button?.getAttribute('bounds').match(/\d+/g)?.map(Number) ?? [];
   expect(bounds.length).toBe(4);
   const [left, top, right, bottom] = bounds;
-  execFileSync('adb', ['-s', device.id, 'shell', 'input', 'tap',
-    String(Math.round((left + right) / 2)), String(Math.round((top + bottom) / 2))]);
+  tapScreenCenter({ x: left, y: top, width: right - left, height: bottom - top });
 }
 
 async function signIn(driver, stage) {
@@ -170,7 +175,7 @@ describe('FieldOps Android disposable fixture', () => {
     stage('start-shift', 'tap', 'mobile-v2-start-driver-shift');
     await element(startShift).tap();
     stage('active-shift', 'toBeVisible');
-    await visible(by.text(/^Shift active since /));
+    await visible(by.text(/^Shift active since .+$/));
     stage('shift-readback', 'toBe');
     expect((await writes(organizationId, allowed)).active_shift).toBe(baseline.active_shift + 1);
   });
@@ -200,7 +205,11 @@ describe('FieldOps Android disposable fixture', () => {
       beforeFix: locationProviders(),
     };
     stage('save-location', 'tap');
-    await saveLocation.tap();
+    // Espresso waits for app idleness after tapping, but the permission dialog needs a response first.
+    const { enabled, frame } = await saveLocation.getAttributes();
+    expect(enabled).toBe(true);
+    expect(frame).toBeDefined();
+    tapScreenCenter(frame);
     stage('allow-foreground-location', 'toBe');
     allowForegroundLocation();
     const instrument = ['-s', device.id, 'shell', 'am', 'instrument', '-w'];
