@@ -21,6 +21,7 @@ const { cloudflareApi } = JSON.parse(readFileSync(new URL('../../config/ci/manag
 const sha = env.GITHUB_SHA;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runNumberPattern = /^\d+$/;
+const entryScript = /<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"[^>]*>/;
 const { buildStaticSecurityHeaders, normalizeTrustedOrigin } = securityHeaders;
 const sweepRoles = JSON.parse(readFileSync(new URL('../../config/dev/sweep-roles.json', import.meta.url), 'utf8'));
 const { additionalReadCapabilities } = JSON.parse(
@@ -51,6 +52,8 @@ class DeployError extends Error {
     this.exitCode = exitCode;
   }
 }
+
+class ServedEntryNotReady extends DeployError {}
 
 function requireValue(condition, message) {
   if (!condition) throw new DeployError(message);
@@ -377,31 +380,47 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
   requireValue(!receipt.error && receipt.cleaned, dispatcherError);
 }
 
+export function verifyServedRoutes(origin, entryPath, entryBytes, wait = delay) {
+  // During propagation, the marker, HTML and entry requests can reach different versions.
+  return retry('Console V2 served routes', async () => {
+    const nonces = [];
+    for (const route of ['/', '/auth/callback?code=synthetic', '/operate/shipments']) {
+      const response = await fetchAsset(origin, route, { Accept: 'text/html' });
+      const csp = response.headers.get('content-security-policy');
+      const html = await response.text();
+      const nonce = /(?:^|;\s*)script-src\s+[^;]*'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1];
+      requireValue(response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')
+        && response.headers.get('cache-control') === 'no-store' && csp?.includes("frame-ancestors 'none'")
+        && nonce && !nonces.includes(nonce) && html.includes(`<meta property="csp-nonce" nonce="${nonce}"`)
+        && buildStaticSecurityHeaders().every(({ key, value }) => response.headers.get(key) === value),
+      'Console V2 HTML did not serve a fresh nonce and the shared security headers.');
+      nonces.push(nonce);
+      const script = entryScript.exec(html);
+      requireValue(script?.[0].includes(`nonce="${nonce}"`), 'The hashed Console V2 entry script is missing its CSP nonce.');
+      if (script[1] !== entryPath) {
+        throw new ServedEntryNotReady('Console V2 HTML did not reference the exact checkout entry script.');
+      }
+      const entry = await fetchAsset(origin, entryPath);
+      if (entry.status !== 200) {
+        await entry.body?.cancel().catch(() => {});
+        if (entry.status === 404) throw new ServedEntryNotReady('The exact checkout entry script returned HTTP 404.');
+        throw new DeployError(`The exact checkout entry script returned HTTP ${entry.status}.`);
+      }
+      requireValue(Buffer.from(await entry.arrayBuffer()).equals(entryBytes),
+        'The served entry script differs from the exact checkout build.');
+    }
+  }, wait, { quiet: true, retryable: error => error instanceof ServedEntryNotReady });
+}
+
 async function readout() {
   const origin = targetOrigin();
   for (let attempt = 0; !await markerMatches(origin); attempt += 1) {
     requireValue(attempt < 2, 'The DEV custom domain did not serve the exact commit marker.');
     await delay(60_000);
   }
-
-  const nonces = [];
-  for (const route of ['/', '/auth/callback?code=synthetic', '/operate/shipments']) {
-    const response = await fetchAsset(origin, route, { Accept: 'text/html' });
-    const csp = response.headers.get('content-security-policy');
-    const html = await response.text();
-    const nonce = /(?:^|;\s*)script-src\s+[^;]*'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1];
-    requireValue(response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')
-      && response.headers.get('cache-control') === 'no-store' && csp?.includes("frame-ancestors 'none'")
-      && nonce && !nonces.includes(nonce) && html.includes(`<meta property="csp-nonce" nonce="${nonce}"`)
-      && buildStaticSecurityHeaders().every(({ key, value }) => response.headers.get(key) === value),
-    'Console V2 HTML did not serve a fresh nonce and the shared security headers.');
-    nonces.push(nonce);
-    const script = /<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"[^>]*>/.exec(html);
-    requireValue(script?.[0].includes(`nonce="${nonce}"`), 'The hashed Console V2 entry script is missing its CSP nonce.');
-    const entry = await fetchAsset(origin, script[1]);
-    requireValue(entry.status === 200 && Buffer.from(await entry.arrayBuffer()).equals(readFileSync(join(assets, script[1]))),
-      'The served entry script differs from the exact checkout build.');
-  }
+  const entryPath = entryScript.exec(readFileSync(join(assets, 'index.html'), 'utf8'))?.[1];
+  requireValue(entryPath, 'The exact checkout build is missing its hashed entry script.');
+  await verifyServedRoutes(origin, entryPath, readFileSync(join(assets, entryPath)));
   const missing = await fetchAsset(origin, `/assets/missing-${buildId()}.js`, { Accept: 'text/html' });
   requireValue(missing.status === 404, 'A missing JavaScript asset must return 404.');
 
