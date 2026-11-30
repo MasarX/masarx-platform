@@ -171,6 +171,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Use a 12-hour clock and the Gregorian calendar. Format time ranges with `Intl.DateTimeFormat#formatRange`.
 - Format every date, time and number with the app's i18n formatter. Never use `toLocale*([])` or the browser default.
 - Keep identifiers in Latin characters.
+- In RTL, mirror forward and back arrows and chevrons in the shared icon component, never in callers. Never mirror vertical or non-directional icons. FieldOps V2 lists them in `MOBILE_V2_ICON_MIRRORS_RTL` in `apps/fieldops/src/mobile-v2-icon-specs.ts`.
 - In RTL text, wrap every Latin, masked or mixed-direction value, such as IDs, masked names, times and amounts, in a plain `<bdi>`. Never force `direction: ltr`.
 
 ### Accessibility
