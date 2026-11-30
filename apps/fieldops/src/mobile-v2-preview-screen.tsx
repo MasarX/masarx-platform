@@ -5134,7 +5134,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     }
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
-                      message: strings.codLedger.handoffSaved.replace("{amount}", () =>
+                      message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
                         formatMobileV2CurrencyCompact(handoffAmount, handover.currency)
                       ),
                       kind: "success",
