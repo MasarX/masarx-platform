@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(40);
+SELECT plan(54);
 
 SELECT ok(
   NOT has_function_privilege('anon', 'api.record_scan_event_v1(jsonb)', 'EXECUTE')
@@ -49,14 +49,19 @@ DECLARE
   other_stop uuid := gen_random_uuid();
   boxless_shipment uuid := gen_random_uuid();
   boxless_stop uuid := gen_random_uuid();
+  pickup_shipment uuid := gen_random_uuid();
+  pickup_stop uuid := gen_random_uuid();
+  boxless_pickup uuid := gen_random_uuid();
   tracking text := 'PGTS' || upper(left(shipment_id::text, 8));
   barcode text := tracking || ':1';
   boxless_tracking text := 'PGTS' || upper(left(boxless_shipment::text, 8));
+  pickup_tracking text := 'PGTS' || upper(left(pickup_shipment::text, 8));
   fixture_capture_time timestamptz := now();
   expired_reason text := 'pgt_expired_' || left(org_id::text, 8);
   draft_reason text := 'pgt_draft_' || left(org_id::text, 8);
   reason_codes jsonb := jsonb_build_array('scanner_unavailable', expired_reason, draft_reason);
   payload jsonb;
+  pickup_payload jsonb;
   policy jsonb;
   scan record;
   replay record;
@@ -96,8 +101,10 @@ BEGIN
   VALUES (fixture_branch, org_id, 'Scan Fixture Branch', 'pgt-' || left(fixture_branch::text, 8), 'UTC');
   INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status, box_count)
   VALUES (shipment_id, org_id, client_id, tracking, 'delivery', 'out_for_delivery', 2),
-         (boxless_shipment, org_id, client_id, boxless_tracking, 'delivery', 'out_for_delivery', 1);
+         (boxless_shipment, org_id, client_id, boxless_tracking, 'delivery', 'out_for_delivery', 1),
+         (pickup_shipment, org_id, client_id, pickup_tracking, 'pickup', 'pending', 2);
   PERFORM public.ensure_shipment_boxes(shipment_id, 2);
+  PERFORM public.ensure_shipment_boxes(pickup_shipment, 2);
 
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at)
   VALUES (run_id, org_id, fixture_branch, driver_id, 'in_progress', fixture_capture_time::date, fixture_capture_time),
@@ -106,7 +113,9 @@ BEGIN
   INSERT INTO public.route_stops (id, organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
   VALUES (stop_id, org_id, run_id, client_id, shipment_id, 'delivery', 1),
          (other_stop, org_id, other_run, client_id, shipment_id, 'delivery', 1),
-         (boxless_stop, org_id, run_id, client_id, boxless_shipment, 'delivery', 2);
+         (boxless_stop, org_id, run_id, client_id, boxless_shipment, 'delivery', 2),
+         (pickup_stop, org_id, other_run, client_id, pickup_shipment, 'pickup', 2),
+         (boxless_pickup, org_id, other_run, client_id, boxless_shipment, 'pickup', 3);
 
   INSERT INTO public.lookup_values (lookup_definition_id, value, label, status, effective_from, effective_until)
   SELECT ld.id, r.value, r.label, r.status, r.effective_from, r.effective_until
@@ -142,11 +151,15 @@ BEGIN
       )) d),
     'metadata', jsonb_build_object('scan_input_mode', 'manual_entry', 'scan_reason_code', 'scanner_unavailable',
                                    'scan_reason_note', 'Handheld jammed'));
+  pickup_payload := payload || jsonb_build_object(
+    'idempotency_key', gen_random_uuid(), 'route_stop_id', pickup_stop, 'barcode', pickup_tracking || ':2');
   RETURN NEXT is(api.resolve_fieldops_stop_detail_v1(stop_id)#>>'{parcels,0,status}', 'pending',
     'assigned driver reads the parcel as pending before a stop scan');
 
   RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)', payload), '42501',
     'Manual entry is unavailable for this scan under the resolved scan policy', 'disabled policy rejects manual entry');
+  RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)', pickup_payload), '42501',
+    'Manual entry is unavailable for this scan under the resolved scan policy', 'disabled policy rejects pickup manual entry');
 
   EXECUTE 'SET LOCAL ROLE postgres';
   PERFORM 1 FROM public.upsert_settings_value_v1('scan_policy', 'client', client_id,
@@ -251,6 +264,41 @@ BEGIN
   RETURN NEXT is(api.resolve_fieldops_stop_detail_v1(boxless_stop)#>>'{parcels,0,status}', 'scanned',
     'stop readback confirms the shipment-level parcel');
 
+  RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)',
+    pickup_payload #- '{metadata,scan_reason_code}'), '23514',
+    'Select an active manual-entry reason for the stop parcel scan', 'pickup manual entry requires a scoped reason');
+  RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)',
+    pickup_payload || jsonb_build_object('barcode', barcode)), '23514',
+    'Barcode does not match a parcel at this stop', 'pickup rejects a parcel from a different shipment on the same run');
+  RETURN NEXT ok((SELECT s.created FROM api.record_scan_event_v1(
+    pickup_payload || jsonb_build_object('idempotency_key', gen_random_uuid(), 'scan_type', 'pickup',
+      'metadata', jsonb_build_object('scan_input_mode', 'camera'))) s), 'legacy pickup telemetry still records');
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = pickup_stop::text), '0',
+    'denied writes and legacy telemetry do not confirm pickup parcels');
+
+  RETURN NEXT ok((SELECT s.created FROM api.record_scan_event_v1(
+    pickup_payload || jsonb_build_object('idempotency_key', gen_random_uuid(), 'barcode', pickup_tracking || ':1',
+      'metadata', jsonb_build_object('scan_input_mode', 'camera'))) s), 'assigned driver scans the first pickup parcel');
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = pickup_stop::text), '1', 'pickup readback confirms the first parcel immediately');
+  RETURN NEXT ok((SELECT s.created FROM api.record_scan_event_v1(
+    pickup_payload || jsonb_build_object('idempotency_key', gen_random_uuid(), 'barcode', pickup_tracking || ':1',
+      'metadata', jsonb_build_object('scan_input_mode', 'scanner'))) s), 'scanner can record the same parcel again');
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = pickup_stop::text), '1', 'a second event for one barcode does not increase the picked count');
+
+  SELECT * INTO STRICT scan FROM api.record_scan_event_v1(pickup_payload);
+  SELECT * INTO STRICT replay FROM api.record_scan_event_v1(pickup_payload);
+  RETURN NEXT ok(scan.created AND replay.created IS FALSE AND replay.scan_event_id = scan.scan_event_id,
+    'manual pickup scan records the second parcel and replays the original event');
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = pickup_stop::text), '2', 'pickup readback confirms both parcels after manual entry');
+  PERFORM api.record_scan_event_v1(pickup_payload || jsonb_build_object(
+    'idempotency_key', gen_random_uuid(), 'route_stop_id', boxless_pickup, 'barcode', boxless_tracking));
+  RETURN NEXT is((SELECT p.meta->>'picked' FROM api.resolve_fieldops_pickups_v1('driver') p
+    WHERE p.meta->>'route_stop_id' = boxless_pickup::text), '1', 'pickup readback includes the shipment-level barcode fallback');
+
   PERFORM set_config('request.jwt.claim.sub', other_driver::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', other_driver, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -264,6 +312,12 @@ BEGIN
     'same-tenant unassigned driver cannot write a new stop parcel scan');
   RETURN NEXT throws_ok(format('SELECT api.resolve_fieldops_stop_detail_v1(%L, %L)', stop_id, 'supervisor'), '42501', NULL,
     'an unassigned driver cannot use the requested role to read ledger confirmation');
+  RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)', pickup_payload ||
+    jsonb_build_object('idempotency_key', gen_random_uuid(), 'device_id', (
+      SELECT d.device_id FROM api.register_user_device_v1(jsonb_build_object(
+        'device_platform', 'android', 'device_identifier_sha256', encode(digest(other_driver::text, 'sha256'), 'hex')
+      )) d))), '42501', 'Stop parcel scan requires access to the assigned stop',
+    'same-tenant unassigned driver cannot confirm a pickup parcel');
 
   PERFORM set_config('request.jwt.claim.sub', operator_id::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', operator_id, 'role', 'authenticated')::text, true);
@@ -283,6 +337,9 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)', payload), '23514',
     format('record_scan_event_v1: organization mismatch (event org %s, route_stop org %s)', foreign_org, org_id),
     'cross-tenant driver cannot write a stop parcel scan');
+  RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L)', pickup_payload), '23514',
+    format('record_scan_event_v1: organization mismatch (event org %s, route_stop org %s)', foreign_org, org_id),
+    'cross-tenant driver cannot confirm a pickup parcel');
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
