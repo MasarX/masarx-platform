@@ -484,17 +484,22 @@ SELECT ok(
 );
 
 CREATE TEMP TABLE _unbound_shipment_request AS
-SELECT gen_random_uuid() AS source_id, gen_random_uuid()::text AS token,
-       jsonb_build_object('event', jsonb_build_object('id', 'unbound-shipment', 'type', 'shipment.created')) AS payload;
+SELECT gen_random_uuid() AS source_id, gen_random_uuid() AS mapping_id,
+       organization_id, sender_id, gen_random_uuid()::text AS token,
+       jsonb_build_object('event', jsonb_build_object('id', 'unbound-shipment', 'type', 'shipment.created')) AS payload
+FROM public.webhook_sources
+WHERE id = 'f8a00000-0000-0000-0000-000000000107'::uuid;
+
+INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
+SELECT mapping_id, organization_id, 'webhook_inbound', 'unbound-shipment', '{}'::jsonb, 1
+FROM _unbound_shipment_request;
 
 INSERT INTO public.webhook_sources (
-  id, organization_id, sender_id, source_identifier, name, provider_type, auth_token_hash, enabled
+  id, organization_id, sender_id, mapping_config_id, source_identifier, name, provider_type, auth_token_hash, enabled
 )
-SELECT source_id, organization_id, sender_id, 'unbound-shipment', 'Unbound shipment source',
+SELECT source_id, organization_id, sender_id, mapping_id, 'unbound-shipment', 'Unbound shipment source',
        'provider', extensions.crypt(token, extensions.gen_salt('bf')), TRUE
-FROM _unbound_shipment_request
-CROSS JOIN public.webhook_sources
-WHERE id = 'f8a00000-0000-0000-0000-000000000107'::uuid;
+FROM _unbound_shipment_request;
 
 SELECT ok(
   (SELECT policy.scope_type = 'sender' AND
