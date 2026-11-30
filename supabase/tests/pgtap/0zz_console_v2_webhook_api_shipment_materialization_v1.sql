@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(22);
+SELECT plan(30);
 
 INSERT INTO public.organizations (id, name, slug)
 VALUES (
@@ -202,13 +202,13 @@ SELECT ok(
   'missing sender/client binding does not enqueue an unmaterializable workflow'
 );
 
-CREATE TEMP TABLE _webhook_result AS
-SELECT public.workflow_intake_webhook_core_v1(
-  'console-v2-webhook-api-materialization-token',
+CREATE TEMP TABLE _webhook_materialization_request AS
+SELECT
+  'console-v2-webhook-api-materialization-token'::text AS token,
   jsonb_build_object(
     'idempotency-key', 'console-v2-webhook-api-materialization-idem',
     'x-correlation-id', 'console-v2-webhook-api-materialization-idem'
-  ),
+  ) AS headers,
   jsonb_build_object(
     'event', jsonb_build_object(
       'id', 'console-v2-webhook-api-materialization-idem',
@@ -237,37 +237,11 @@ SELECT public.workflow_intake_webhook_core_v1(
         )
       )
     )
-  )::text,
-  jsonb_build_object(
-    'event', jsonb_build_object(
-      'id', 'console-v2-webhook-api-materialization-idem',
-      'type', 'shipment.created'
-    ),
-    'shipment', jsonb_build_object(
-      'external_id', 'WEBHOOK-API-MATERIALIZE-1',
-      'reference_number', 'WEBHOOK-API-MATERIALIZE-REF-1',
-      'service_type', 'standard',
-      'service_level', 'next_day',
-      'cod_amount', 188.50,
-      'currency', 'SAR',
-      'recipient', jsonb_build_object(
-        'external_id', 'REC-WEBHOOK-API-MATERIALIZE-1',
-        'name', 'Webhook API Materialized Recipient',
-        'phone', '+12025550183',
-        'email', 'webhook.api.materialized@example.com',
-        'address', jsonb_build_object(
-          'line1', 'King Fahd Road',
-          'line2', 'Materialization proof',
-          'district', 'Al Olaya',
-          'city', 'Example Materialization City',
-          'country_code', 'SA',
-          'lat', 24.7136,
-          'lng', 46.6753
-        )
-      )
-    )
-  )
-) AS result;
+  ) AS payload;
+
+CREATE TEMP TABLE _webhook_result AS
+SELECT public.workflow_intake_webhook_core_v1(token, headers, payload::text, payload) AS result
+FROM _webhook_materialization_request;
 
 CREATE TEMP TABLE _webhook_ids AS
 SELECT
@@ -284,6 +258,27 @@ SELECT ok(
 SELECT ok(
   (SELECT followup_run_id IS NOT NULL FROM _webhook_ids),
   'webhook intake returns follow-up workflow id'
+);
+
+SELECT is(
+  (SELECT inbox.policy_scope_type FROM public.webhook_inbox inbox JOIN _webhook_ids ids ON inbox.id = ids.webhook_id),
+  'source',
+  'shipment follow-up uses the resolved source policy'
+);
+
+SELECT is(
+  (SELECT public.workflow_intake_webhook_core_v1(token, headers, payload::text, payload)->>'ack_outcome'
+   FROM _webhook_materialization_request),
+  'ack_replayed',
+  'repeated delivery replays the acknowledgement'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.webhook_inbox
+    WHERE webhook_source_id = 'f8a00000-0000-0000-0000-000000000107'::uuid
+      AND idempotency_key = 'console-v2-webhook-api-materialization-idem'),
+  1::bigint,
+  'repeated delivery creates no second intake'
 );
 
 SELECT public.progress_workflow_run(entry_run_id, '{}'::jsonb) FROM _webhook_ids;
@@ -486,6 +481,68 @@ SELECT ok(
      LIMIT 1
   ),
   'webhook directory links shipment through provider-payload webhook lineage when first-create lineage is absent'
+);
+
+CREATE TEMP TABLE _unbound_shipment_request AS
+SELECT gen_random_uuid() AS source_id, gen_random_uuid()::text AS token,
+       jsonb_build_object('event', jsonb_build_object('id', 'unbound-shipment', 'type', 'shipment.created')) AS payload;
+
+INSERT INTO public.webhook_sources (
+  id, organization_id, sender_id, source_identifier, name, provider_type, auth_token_hash, enabled
+)
+SELECT source_id, organization_id, sender_id, 'unbound-shipment', 'Unbound shipment source',
+       'provider', extensions.crypt(token, extensions.gen_salt('bf')), TRUE
+FROM _unbound_shipment_request
+CROSS JOIN public.webhook_sources
+WHERE id = 'f8a00000-0000-0000-0000-000000000107'::uuid;
+
+SELECT ok(
+  (SELECT policy.scope_type = 'sender' AND
+    public.resolve_webhook_followup_template_id_v1(policy.policy, 'shipment.create') IS NOT NULL
+   FROM _unbound_shipment_request request
+   CROSS JOIN LATERAL public.resolve_webhook_ingest_policy(request.source_id) policy),
+  'sender onboarding supplies a template candidate for the unbound source'
+);
+
+CREATE TEMP TABLE _unbound_shipment_result AS
+SELECT public.workflow_intake_webhook_core_v1(
+  token, jsonb_build_object('idempotency-key', 'unbound-shipment'), payload::text, payload
+) AS result
+FROM _unbound_shipment_request;
+
+SELECT is((SELECT (result->>'status')::int FROM _unbound_shipment_result), 202,
+  'an unbound shipment source is acknowledged');
+
+SELECT is((SELECT result->>'followup_workflow_run_id' FROM _unbound_shipment_result), NULL::text,
+  'the sender default does not return a follow-up run');
+
+SELECT is(
+  (SELECT inbox.policy_scope_type FROM public.webhook_inbox inbox
+    JOIN _unbound_shipment_result r ON inbox.id = (r.result->>'webhook_id')::uuid),
+  'sender',
+  'the inbox records the sender policy used for acknowledgement'
+);
+
+SELECT results_eq(
+  $$WITH intake AS (
+      SELECT inbox.id, inbox.workflow_run_id
+      FROM public.webhook_inbox inbox
+      JOIN _unbound_shipment_result r ON inbox.id = (r.result->>'webhook_id')::uuid
+    ), followups AS (
+      SELECT run.id FROM public.workflow_runs run CROSS JOIN intake
+      WHERE run.id IS DISTINCT FROM intake.workflow_run_id
+        AND (run.context->>'webhook_id' = intake.id::text
+             OR run.metadata->>'started_by_run_id' = intake.workflow_run_id::text)
+    )
+    SELECT entry.context->>'followup_template_id',
+           (SELECT count(*) FROM public.workflow_binding_dispatches binding
+            WHERE (binding.resource_type = 'webhook_inbox' AND binding.resource_id = intake.id)
+               OR binding.workflow_run_id IN (SELECT id FROM followups)),
+           (SELECT count(*) FROM followups),
+           (SELECT count(*) FROM public.workflow_run_steps WHERE workflow_run_id IN (SELECT id FROM followups))
+    FROM intake JOIN public.workflow_runs entry ON entry.id = intake.workflow_run_id$$,
+  $$VALUES (NULL::text, 0::bigint, 0::bigint, 0::bigint)$$,
+  'the acknowledgement entry has no follow-up template, dispatch, run, or step'
 );
 
 SELECT * FROM finish();
