@@ -37,6 +37,12 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 - drivers run an attested shift in FieldOps;
 - customers track shipments and request changes.
 
+## Single sources
+
+- Schema, functions, grants and row-level security: the ordered history in `supabase/migrations/`.
+- Edge Function deployment inventory: `config/edge/functions.json`.
+- Critical paths for the CI verdict check: `config/ci/critical-paths.json`; test impact: `config/ci/test-impact-map.json`.
+
 ## Commands
 
 On the shared workstation, use hosted CI for tests, lint, typecheck and builds.
@@ -48,19 +54,19 @@ On the shared workstation, use hosted CI for tests, lint, typecheck and builds.
 
 ## Must-follow coding rules
 
-1. Keep records in their own environment to protect customers and staff. Generate fixtures on an isolated backend, as `Database pgTAP` and `FieldOps driver journey` do.
-2. Check access on the server to protect each tenant's records. Default to deny and test each role's access. `Database pgTAP` checks database grants and row access.
-3. Keep schema changes compatible so the previous release can run. Add schema first and remove old shapes in a later release. `Database pgTAP` checks replayed contracts. Review compatibility using the [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules).
+1. Never copy one environment's data into another, so real customer and staff records stay where they are protected. Use an isolated test database and generated synthetic data instead. No automated check covers this yet; the critical-change review checks it under database-target selection.
+2. Check access on the server to protect each tenant's records; the client is never the boundary. Deny by default and test each role. `Database pgTAP` checks database grants and row access.
+3. Keep each release's schema usable by the previous release's code, so a rollback never breaks. Add schema first and ship drops, renames and narrowing only after an earlier release stops using the old shape. `Database pgTAP` checks replayed contracts. Details: [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules).
 4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) to catch risks to data and release controls. `ci-gate` checks the verdict. Use the standard queue checks for other changes.
 5. Keep credentials and private information in approved storage to prevent exposure. Use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
 
-Search the repo, accessible portfolio sources and the board before adding anything. Prefer removal, existing code, built-ins and installed tools. Add extension points for a second consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite public primary docs for additions.
+Search the repo, accessible portfolio sources and the board before adding anything. Prefer removal, existing code, built-ins and installed tools. Add an extension point only when it has a second real consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite current primary documentation for additions, without exposing private sources.
 
 Read affected code and callers first. Give each PR one purpose and update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for temporary workarounds. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks).
 
 Keep each rule or value in one source. See [configuration, contracts and runtime](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime) and [UI design rules](DESIGN.md#9-rules).
 
-Ask the owner to approve production deploys, spending or paid services, access only the owner can grant, destructive operations on real data and making private things public.
+The owner's approval is required only for production deploys, spending money or using paid services, access only the owner can grant, destructive operations on real data, and making private things public.
 
 ## Critical changes (the only changes that get a review)
 
@@ -87,5 +93,5 @@ See the [personal data inventory and retention rules](docs/guides/DATA_SAFETY.md
 ## Privacy
 
 - Keep chats, logs and source repositories free of secrets. Research with authorized read-only access and leave discovered credentials unused.
-- Generate credential-shaped fixtures at runtime from synthetic values and keep environment files and credentials in approved storage.
+- Generate credential-shaped fixtures at runtime from synthetic values; never commit literal credential-shaped fixtures. Keep environment files and real credentials out of version control.
 - See [public contribution screening](DELIVERY.md#public-contribution-screening) for public material, branch and commit identity, and [exposure response](DELIVERY.md#security) for pushed material.

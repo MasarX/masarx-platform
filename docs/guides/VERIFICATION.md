@@ -34,7 +34,7 @@ FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.jso
   npm run test:e2e:fieldops -- --reporter=json
 ```
 
-Gap. The existing runners use separate configurations and fixtures. They produce per-run reports and currently have no single launcher or combined JSON report across all four apps.
+Gap: the runners use separate configurations and fixtures, with no single launcher or combined JSON report; tracked in [#1148](https://github.com/MasarX/masarx-platform/issues/1148).
 
 ## Core journeys
 
@@ -50,4 +50,4 @@ The [sweep roles](../../config/dev/sweep-roles.json) define the finance viewer, 
 | FieldOps · driver | Sign in, see only the assigned stop, verify policy resolution, and scan a parcel with persistence after reload. [Driver journey](../../tests/fieldops-e2e/fieldops-driver-smoke.spec.ts) |
 | FieldOps · driver and warehouse roles | Exercise pre-shift and warehouse screens with gallery fixtures using the default FieldOps configuration. [Onboarding and role flows](../../tests/fieldops-e2e/mobile-v2-driver-onboarding-chain.spec.ts) |
 
-Gap. Console and Portal manual shipment creation and Portal tracking have [quarantined specs](../../config/ci/test-suite-quarantine.json) pending a provisioning adapter. The hosted FieldOps browser fixture runs with device attestation off. Use the [attestation fixture instructions](TESTING_GUIDE.md#disposable-backend-for-signed-in-journeys) for native verification.
+Gap: Console and Portal manual shipment creation and Portal tracking are `test.skip` stubs pending a provisioning adapter; tracked in [#693](https://github.com/MasarX/masarx-platform/issues/693) (Console) and [#699](https://github.com/MasarX/masarx-platform/issues/699) (Portal). The hosted FieldOps browser fixture runs with device attestation off. Use the [attestation fixture instructions](TESTING_GUIDE.md#disposable-backend-for-signed-in-journeys) for native verification.
