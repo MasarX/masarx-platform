@@ -1,7 +1,7 @@
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
-const { buildSecurityHeaders } = require('../../../apps/shared/security-headers');
+const { buildSecurityHeaders, buildStaticSecurityHeaders } = require('../../../apps/shared/security-headers');
 const { dispatcher } = require('../../../config/dev/sweep-roles.json');
 const { additionalReadCapabilities } = require('../../../config/dev/console-v2-readout.json');
 
@@ -15,11 +15,13 @@ let targetOrigin;
 let customDomainFailures;
 let checkDomain;
 let checkDispatcherStage;
+let verifyServedRoutes;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
-  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage } =
+  ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
+    verifyServedRoutes } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -151,6 +153,64 @@ test('returns non-HTML assets unchanged', async () => {
   env.ASSETS.fetch.mockResolvedValueOnce(asset);
   expect(await worker.fetch(new Request(`${origin}/__deploy/marker.json`), env)).toBe(asset);
   expect(await asset.json()).toEqual({ ok: true });
+});
+
+const entryPath = '/assets/index-current.js';
+const entryBytes = Buffer.from('export const version = 2;');
+
+function servedDocument(nonce, path = entryPath) {
+  return new Response(`<meta property="csp-nonce" nonce="${nonce}"><script src="${path}" nonce="${nonce}"></script>`, {
+    headers: {
+      ...Object.fromEntries(buildStaticSecurityHeaders().map(({ key, value }) => [key, value])),
+      'Content-Type': 'text/html',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': `script-src 'nonce-${nonce}'; frame-ancestors 'none'`,
+    },
+  });
+}
+
+test('waits for the exact checkout when an older Worker cannot serve the new entry path', async () => {
+  let documents = 0;
+  const fetch = jest.spyOn(global, 'fetch').mockImplementation(async url => url.pathname === entryPath
+    ? new Response(entryBytes) : servedDocument(`nonce${++documents}`));
+  fetch.mockResolvedValueOnce(servedDocument('initial')).mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const wait = jest.fn();
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, wait)).resolves.toBeUndefined();
+    expect(wait.mock.calls).toEqual([[5000]]);
+    expect(fetch.mock.calls.map(([url]) => url.pathname + url.search)).toEqual([
+      '/', entryPath, '/', entryPath, '/auth/callback?code=synthetic', entryPath, '/operate/shipments', entryPath,
+    ]);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('fails after the readiness budget when HTML still references an older entry', async () => {
+  const fetch = jest.spyOn(global, 'fetch').mockImplementation(async () =>
+    servedDocument('nonce', '/assets/index-previous.js'));
+  const wait = jest.fn();
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, wait))
+      .rejects.toThrow('Console V2 HTML did not reference the exact checkout entry script.');
+    expect(wait.mock.calls).toEqual([[5000], [15000]]);
+    expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual(['/', '/', '/']);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('fails immediately when the exact entry path serves different bytes', async () => {
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(servedDocument('nonce'))
+    .mockResolvedValueOnce(new Response('unexpected bytes'));
+  const wait = jest.fn();
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, wait))
+      .rejects.toThrow('The served entry script differs from the exact checkout build.');
+    expect(wait).not.toHaveBeenCalled();
+  } finally {
+    fetch.mockRestore();
+  }
 });
 
 test('rewrites HTML metadata and replaces only placeholder nonces on each response', async () => {

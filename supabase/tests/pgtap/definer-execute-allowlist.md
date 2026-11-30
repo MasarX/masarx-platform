@@ -19,10 +19,10 @@ role. CI also fails on entries for functions that were dropped or are no
 longer SECURITY DEFINER.
 
 Reasons prefixed with `audit-static:` come from the static audit model.
-Entries labeled `unreviewed: pending audit L-secdef-misses` were found in
-the hosted catalog and await per-function review. Their owners are marked
-`unverified` because the grant diagnostics did not include owners. Only
-a later per-function review can promote an entry to `reviewed:`.
+PR #1060 reconciled the entries originally labeled
+`unreviewed: pending audit L-secdef-misses`. The original hosted grant
+diagnostics omitted function owners, so those owner values are marked
+`unverified`. The `reviewed:` prefix identifies per-function caller review.
 Pre-existing entries track grants pending remediation or follow-up review.
 
 ## Limits
