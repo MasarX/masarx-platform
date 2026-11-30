@@ -94,8 +94,8 @@ type Stop = { path: string; id: number; tabIndex: number; indicator: boolean; hi
 const readStop = (page: Page) => page.evaluate(async () => {
   const el = document.activeElement;
   if (!el || el === document.body || el === document.documentElement) return null;
-  // Measure the settled state: the skip link slides in on focus over --dur-base.
-  await Promise.all(el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => undefined)));
+  // Measure the settled state: a skip link slides in on focus and out on blur over --dur-base.
+  await Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => undefined)));
   const cf = (window as unknown as { __cf: Probe }).__cf;
   const s = getComputedStyle(el);
   const indicator = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none' ||
