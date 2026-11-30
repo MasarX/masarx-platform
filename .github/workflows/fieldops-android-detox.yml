@@ -89,6 +89,7 @@ jobs:
           APK_TREE: ${{ steps.build.outputs.tree }}
         run: |
           version=$(node -p 'require("./package.json").devDependencies.detox')
+          test_commit=$(git rev-parse HEAD)
           (
             cd "$FIELDOPS_DETOX_APK_DIR"
             jq -e --arg commit "$APK_COMMIT" --arg tree "$APK_TREE" --arg detox "$version" \
@@ -96,7 +97,7 @@ jobs:
               ([.apk_sha256, .test_apk_sha256] | all(test("^[0-9a-f]{64}$")))' receipt.json >/dev/null
             jq -r '"\(.apk_sha256)  fieldops.apk", "\(.test_apk_sha256)  fieldops-androidTest.apk"' receipt.json | sha256sum --check
             printf 'APK source %s (tree %s)\nTest source %s\n' \
-              "$APK_COMMIT" "$APK_TREE" "$(git rev-parse HEAD)"
+              "$APK_COMMIT" "$APK_TREE" "$test_commit"
           )
           npm ci --ignore-scripts --no-audit --no-fund
       - &enable_kvm

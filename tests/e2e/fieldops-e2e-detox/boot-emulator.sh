@@ -27,7 +27,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 "$sdk_tools/sdkmanager" --install platform-tools emulator "$image"
-printf 'no\n' | "$sdk_tools/avdmanager" create avd --name "$avd" --package "$image"
+# Use the same directory for AVD creation and discovery.
+# https://developer.android.com/tools/variables#android_avd_home
+export ANDROID_AVD_HOME="$RUNNER_TEMP/fieldops-avd"
+mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n' | "$sdk_tools/avdmanager" create avd --name "$avd" --package "$image" \
+  --path "$ANDROID_AVD_HOME/$avd.avd"
+if ! emulator -list-avds | grep -Fx "$avd"; then
+  echo '::error::The Android emulator could not discover the AVD created for this job.'
+  exit 1
+fi
 
 emulator -avd "$avd" -accel on \
   -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
