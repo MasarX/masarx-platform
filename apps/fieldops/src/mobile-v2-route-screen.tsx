@@ -164,8 +164,8 @@ function StopRow(props: {
         backgroundColor: isCurrent ? t.accentSoft : t.surface,
         paddingHorizontal: 16,
         paddingVertical: compact ? 8 : 14,
-        borderLeftWidth: 3,
-        borderLeftColor: isCurrent ? t.accent : "transparent",
+        borderStartWidth: 3,
+        borderStartColor: isCurrent ? t.accent : "transparent",
       }}
     >
       <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
