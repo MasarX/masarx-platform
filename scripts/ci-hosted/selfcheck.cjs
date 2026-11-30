@@ -229,9 +229,9 @@ assert.deepEqual(select(cdChanges, 'pull_request'), { ...fullWithoutJourneys, da
 assert.deepEqual(select(cdChanges, 'merge_group'), select());
 assert.deepEqual(select(cdTests, 'pull_request'), select(['tests/unit/synthetic.test.js']));
 for (const [files, expected] of [
-  [['.github/workflows/public-ci.yml', '.github/workflows/verify-prebuilt.yml', 'CODEOWNERS',
-    'tests/unit/ops/synthetic.test.js', 'docs/guides/synthetic.md', 'apps/console/app/page.tsx'],
-    { ...fullWithoutJourneys, fieldops_android_detox: true }],
+  [['.github/workflows/public-ci.yml'], { ...fullWithoutJourneys, fieldops_android_detox: true }],
+  [['.github/workflows/verify-prebuilt.yml', 'CODEOWNERS', 'tests/unit/ops/synthetic.test.js',
+    'docs/guides/synthetic.md', 'apps/console/app/page.tsx'], fullWithoutJourneys],
   [['scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql', 'package-lock.json'], select()],
 ]) {
   for (const file of files) {
