@@ -40,13 +40,14 @@ function expectRecorded(screenId: string, criterion: string, failures: string[],
 
 type Probe = {
   describe: (el: Element | null) => string;
-  order: (el: Element) => number;
+  id: (el: Element) => number;
   snapshot: (el: Element) => string;
   baseline: WeakMap<Element, string>;
+  prev: Element | null;
 };
 
 // Page helpers: a stable element path by id or class (no row positions, so seed rows do not multiply
-// failures), its DOM order and the unfocused style baseline.
+// failures), a stable element id and the unfocused style baseline.
 async function installProbe(page: Page) {
   await page.evaluate(() => {
     const all = [...document.querySelectorAll('*')];
@@ -69,9 +70,15 @@ async function installProbe(page: Page) {
     const snapshot = (el: Element) => { const s = getComputedStyle(el); return keys.map((k) => s[k]).join('|'); };
     const baseline = new WeakMap<Element, string>();
     all.forEach((el) => baseline.set(el, snapshot(el)));
-    // Live DOM order, so a control mounted after load (the sidenav flyout opens on focus) gets its real place.
-    const order = (el: Element) => [...document.querySelectorAll('*')].indexOf(el);
-    (window as unknown as { __cf: Probe }).__cf = { describe, order, snapshot, baseline };
+    // Ids follow load order and are added for controls mounted later (the sidenav flyout opens on focus).
+    const ids = new WeakMap<Element, number>();
+    all.forEach((el, i) => ids.set(el, i));
+    let next = all.length;
+    const id = (el: Element) => {
+      if (!ids.has(el)) ids.set(el, next++);
+      return ids.get(el) as number;
+    };
+    (window as unknown as { __cf: Probe }).__cf = { describe, id, snapshot, baseline, prev: null };
   });
 }
 
@@ -80,9 +87,10 @@ async function open(page: Page, variant: Variant, route: string) {
   await installProbe(page);
 }
 
-type Stop = { path: string; order: number; tabIndex: number; indicator: boolean; hidden: boolean; skip: string | null };
+type Stop = { path: string; id: number; tabIndex: number; indicator: boolean; hidden: boolean; skip: string | null; back: boolean };
 
-// Reads the focused element: its focus indicator (2.4.7) and whether author content hides it entirely (2.4.11).
+// Reads the focused element: its focus indicator (2.4.7), whether author content hides it entirely (2.4.11)
+// and whether it comes before the previous stop in the live DOM (2.4.3).
 const readStop = (page: Page) => page.evaluate(async () => {
   const el = document.activeElement;
   if (!el || el === document.body || el === document.documentElement) return null;
@@ -105,7 +113,9 @@ const readStop = (page: Page) => page.evaluate(async () => {
       return !!hit && (hit === el || el.contains(hit) || hit.contains(el) || (!!label && label.contains(hit)));
     });
   const skip = el.matches('.skip-link') ? (el.textContent ?? '').trim() : null;
-  return { path: cf.describe(el), order: cf.order(el), tabIndex: (el as HTMLElement).tabIndex, indicator, hidden: !visible, skip };
+  const back = !!cf.prev && cf.prev.isConnected && !!(el.compareDocumentPosition(cf.prev) & Node.DOCUMENT_POSITION_FOLLOWING);
+  cf.prev = el;
+  return { path: cf.describe(el), id: cf.id(el), tabIndex: (el as HTMLElement).tabIndex, indicator, hidden: !visible, skip, back };
 });
 
 // Presses Tab from the top of the page until focus wraps to the first stop or leaves the document, so the
@@ -114,6 +124,7 @@ const readStop = (page: Page) => page.evaluate(async () => {
 async function tabWalk(page: Page, limit = 400): Promise<Stop[]> {
   await page.evaluate(() => {
     scrollTo(0, 0);
+    (window as unknown as { __cf: Probe }).__cf.prev = null;
     document.body.tabIndex = -1;
     document.body.focus();
     document.body.removeAttribute('tabindex');
@@ -122,7 +133,7 @@ async function tabWalk(page: Page, limit = 400): Promise<Stop[]> {
   for (let i = 0; i < limit; i += 1) {
     await page.keyboard.press('Tab');
     const stop = await readStop(page);
-    if (!stop || (stops.length > 0 && stop.order === stops[0].order)) break;
+    if (!stop || (stops.length > 0 && stop.id === stops[0].id)) break;
     stops.push(stop);
   }
   return stops;
@@ -145,24 +156,24 @@ async function expectedControls(page: Page) {
         }
         return true;
       })
-      .map((el) => ({ path: cf.describe(el), order: cf.order(el) }));
+      .map((el) => ({ path: cf.describe(el), id: cf.id(el) }));
   });
 }
 
-function keyboardFailures(where: string, stops: Stop[], expected: Array<{ path: string; order: number }>) {
+function keyboardFailures(where: string, stops: Stop[], expected: Array<{ path: string; id: number }>) {
   const failures: string[] = [];
   if (stops.length < 2) return [`${where}: Tab reaches fewer than two controls`];
   if (!stops[0].skip) failures.push(`${where}: the first Tab stop is ${stops[0].path}, not a skip link`);
-  if (expected.length && expected[0].order !== stops[0].order) failures.push(`${where}: Tab skips the first control ${expected[0].path}`);
+  if (expected.length && expected[0].id !== stops[0].id) failures.push(`${where}: Tab skips the first control ${expected[0].path}`);
   const skips = stops.filter((s) => s.skip !== null);
   if (skips.length > 1) failures.push(`${where}: Tab meets ${skips.length} skip links (${skips.map((s) => s.skip).join(' | ')})`);
   stops.filter((s) => s.tabIndex > 0).forEach((s) => failures.push(`${where}: positive tabindex on ${s.path}`));
   stops.filter((s) => !s.indicator).forEach((s) => failures.push(`${where}: no visible focus indicator on ${s.path}`));
-  const reached = new Set(stops.map((s) => s.order));
-  expected.filter((c) => !reached.has(c.order)).forEach((c) => failures.push(`${where}: Tab never reaches ${c.path}`));
+  const reached = new Set(stops.map((s) => s.id));
+  expected.filter((c) => !reached.has(c.id)).forEach((c) => failures.push(`${where}: Tab never reaches ${c.path}`));
   // 2.4.3: Tab follows DOM order, which is the reading order of the shell and its screens.
   stops.forEach((s, i) => {
-    if (i > 0 && s.order < stops[i - 1].order) failures.push(`${where}: Tab goes back to ${s.path} after ${stops[i - 1].path}`);
+    if (i > 0 && s.back) failures.push(`${where}: Tab goes back to ${s.path} after ${stops[i - 1].path}`);
   });
   return failures;
 }
