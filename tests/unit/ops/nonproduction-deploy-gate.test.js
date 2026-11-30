@@ -1,9 +1,10 @@
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
-const { evaluate } = require('../../../scripts/deploy/apply-guard.cjs');
+const { evaluate, summarize } = require('../../../scripts/deploy/apply-guard.cjs');
 const { pendingRisks, sqlRisk } = require('../../../scripts/deploy/check-pending-migrations.cjs');
 
 const root = resolve(__dirname, '../../..');
@@ -23,6 +24,9 @@ test.each([
   'ALTER TABLE fixture ALTER COLUMN value SET NOT NULL;',
   'ALTER TYPE fixture ALTER ATTRIBUTE value TYPE varchar(8);',
   'ALTER DOMAIN fixture SET NOT NULL;',
+  'ALTER TABLE fixture ADD CONSTRAINT fixture_check CHECK (id > 0);',
+  'ALTER TABLE fixture ADD CHECK (id > 0);',
+  'ALTER TABLE fixture SET SCHEMA archive;',
   'ALTER TABLE fixture RENAME TO new_fixture;',
   'DO $$ BEGIN IF true THEN TRUNCATE TABLE fixture; END IF; END $$;',
   "DO $$ BEGIN EXECUTE format('DROP TABLE %I', 'fixture'); END $$;",
@@ -54,20 +58,51 @@ test('reads only migrations newer than the linked applied revision', () => {
       ['20260101000300_pending.sql', 'DELETE FROM fixture;'],
     ];
     for (const [file, sql] of files) writeFileSync(join(dir, file), sql);
-    expect(pendingRisks(dir, '20260101000100')).toEqual(['20260101000300_pending.sql (unscoped delete)']);
-    expect(pendingRisks(dir, '20260101000300')).toEqual([]);
-    expect(() => pendingRisks(dir, '0')).toThrow('Invalid applied migration revision');
-    expect(() => pendingRisks(dir, '')).toThrow('Invalid applied migration revision');
+    expect(pendingRisks(dir, '20260101000100', [])).toEqual([
+      expect.stringContaining('20260101000300_pending.sql (unscoped delete; no approval row'),
+    ]);
+    expect(pendingRisks(dir, '20260101000300', [])).toEqual([]);
+    expect(() => pendingRisks(dir, '0', [])).toThrow('Invalid applied migration revision');
+    expect(() => pendingRisks(dir, '', [])).toThrow('Invalid applied migration revision');
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('releases a pending DROP IF EXISTS only for a valid approval of its current bytes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pending-approval-'));
+  const file = '20260101000100_pending.sql';
+  const path = join(dir, file);
+  const sql = 'DROP TABLE IF EXISTS fixture;\n';
+  const approval = {
+    file, sha256: createHash('sha256').update(sql).digest('hex'),
+    issue: 1, actor: 'fixture-bot', approvedAt: '2026-01-01T00:00:00Z', reason: 'Fixture retirement',
+  };
+  const screen = approvals => pendingRisks(dir, '20260101000000', approvals);
+  try {
+    writeFileSync(path, sql);
+    expect(screen([])).toEqual([expect.stringContaining(`${file} (destructive schema change; no approval row`)]);
+    expect(screen([approval])).toEqual([]);
+    expect(screen([{ ...approval, file: '20260101000100_other.sql' }])).toEqual([
+      expect.stringContaining(`${file} (destructive schema change; no approval row`),
+    ]);
+    writeFileSync(path, sql + '-- changed bytes\n');
+    expect(screen([approval])).toEqual([expect.stringContaining(`${file} (destructive schema change; SHA-256 mismatch for approval row 1`)]);
+    expect(screen([{ ...approval, approvedAt: '2026-01-01T03:00:00+03:00' }])).toEqual([
+      expect.stringContaining(`${file}: approval row 1 (approvedAt) is invalid`),
+    ]);
+    expect(screen([approval, approval])).toEqual([expect.stringContaining(`${file}: duplicate approval rows 1 and 2`)]);
   } finally {
     rmSync(dir, { recursive: true });
   }
 });
 
 test.each([
-  ['an empty schema', 'fresh', 0, 0, 'executor_plan_preapply=fresh'],
-  ['an existing schema', 'missing_history_on_existing_schema', 0, 1, 'has a schema but no applied migration revision'],
-  ['a failed probe', 'fresh', 3, 1, 'could not verify the linked target'],
-])('handles a target with no applied revision and %s', (_name, state, probeStatus, status, message) => {
+  ['an empty schema', 'fresh', 16, 0, 0, 'executor_plan_preapply=fresh'],
+  ['an existing schema', 'missing_history_on_existing_schema', 16, 0, 1, 'has a schema but no applied migration revision'],
+  ['a failed probe', 'fresh', 16, 3, 1, 'could not verify the linked target'],
+  ['an unsupported psql client', 'fresh', 15, 0, 1, 'requires a PostgreSQL psql client version 16 or later'],
+])('handles a target with no applied revision and %s', (_name, state, psqlMajor, probeStatus, status, message) => {
   const dir = mkdtempSync(join(tmpdir(), 'preapply-probe-'));
   try {
     const summary = join(dir, 'summary');
@@ -76,13 +111,17 @@ test.each([
       node() {
         if (( $# == 0 )); then cat >/dev/null; echo fixture; else command node "$@"; fi
       }
+      psql() {
+        [[ $1 == --version ]] || return 2
+        printf 'psql (PostgreSQL) %s.1\\n' "$FIXTURE_PSQL_MAJOR"
+      }
       timeout() {
         cat >/dev/null
         [[ " $* " == *' ON_ERROR_STOP=1 '* ]] || return 2
         printf '%s\\n' "$FIXTURE_STATE"
         return "$FIXTURE_STATUS"
       }
-      export -f node timeout
+      export -f node psql timeout
       exec bash scripts/deploy/prepare-executor-plan.sh executor
     `], {
       cwd: root,
@@ -91,15 +130,23 @@ test.each([
         ...process.env, DEPLOY_ENV: 'dev',
         SUPABASE_DB_PASSWORD: 'fixture', SUPABASE_PROJECT_REF: 'a'.repeat(20),
         GITHUB_STEP_SUMMARY: summary,
-        FIXTURE_STATE: state, FIXTURE_STATUS: String(probeStatus),
+        FIXTURE_STATE: state, FIXTURE_STATUS: String(probeStatus), FIXTURE_PSQL_MAJOR: String(psqlMajor),
       },
     });
     if (result.error) throw result.error;
     expect(result.status).toBe(status);
-    expect(status === 0 ? result.stdout : readFileSync(summary, 'utf8')).toContain(message);
+    const evidence = psqlMajor < 16 ? result.stderr : status === 0 ? result.stdout : readFileSync(summary, 'utf8');
+    expect(evidence).toContain(message);
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test('records a pre-apply failure before the migration push starts', () => {
+  const { run } = workflow('deploy').jobs.database.steps.find(step => step.id === 'deploy');
+  expect(run).toMatch(/apply_status=preapply-failed\n: > "\$deploy_temp\/db-push\.log"\n[\s\S]+?summarize[\s\S]+?prepare-executor-plan\.sh "\$preapply_mode"\napply_status=1\n/);
+  expect(summarize('', 'preapply-failed', '4', { GITHUB_SHA: 'a'.repeat(40) }))
+    .toContain('Pre-apply failed after 4s before the migration push started.');
 });
 
 test('wires the screen before any linked pre-apply writes and leaves the failure reporter active', () => {

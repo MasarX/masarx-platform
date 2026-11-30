@@ -21,6 +21,11 @@ esac
 [[ ${#planner_fix[@]} == 1 && -n "${SUPABASE_DB_PASSWORD:-}" ]] || refuse
 managed_schemas=''
 if [[ $screen_pending == true ]]; then
+  psql_version="$(LC_ALL=C psql --version 2>/dev/null)" || psql_version=''
+  if ! [[ $psql_version =~ ^psql\ \(PostgreSQL\)\ ([1-9][0-9]*)\. ]] || (( BASH_REMATCH[1] < 16 )); then
+    echo '::error::The pending migration screen requires a PostgreSQL psql client version 16 or later.' >&2
+    refuse
+  fi
   managed_schemas="$(node -p "require('./config/ci/supabase-managed-grants.json').managed_schemas.join(',')")" || refuse
 fi
 

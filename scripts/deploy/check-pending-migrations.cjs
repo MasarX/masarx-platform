@@ -1,9 +1,15 @@
+const { createHash } = require('node:crypto');
 const { appendFileSync, readdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const Ajv = require('ajv/dist/2020').default;
+const addFormats = require('ajv-formats');
 const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../ops/pr-validation-focused-isolation');
+const approvalSchema = require('../../config/deploy/destructive-migrations.schema.json');
 
 const keyword = token => token?.type === 'identifier' ? token.value : '';
-const migrationName = /^(\d{10,14})_[a-z0-9_.-]+\.sql$/i;
+const migrationName = new RegExp(approvalSchema.items.properties.file.pattern);
+const approvalPath = 'config/deploy/destructive-migrations.json';
+const validateApprovals = addFormats(new Ajv()).compile(approvalSchema);
 
 function tokensAtLevel(tokens) {
   const outer = [];
@@ -53,17 +59,19 @@ function obviousTautology(tokens) {
 function destructiveAlter(tokens) {
   const outer = tokensAtLevel(tokens);
   const domain = keyword(outer[1]) === 'domain';
+  const table = keyword(outer[1]) === 'table';
   return outer.some((token, index) => {
     const word = keyword(token);
-    if (outer[index - 1]?.value === '.') return false;
-    if (index > 2 && ['drop', 'rename'].includes(word)) {
+    if (index < 3 || outer[index - 1]?.value === '.') return false;
+    if (['drop', 'rename'].includes(word)) {
       return word !== 'drop' || keyword(outer[index + 1]) !== 'not';
     }
-    if (domain && index > 2) {
-      const action = outer.slice(index, index + 3).map(keyword).join(' ');
-      if (/^(?:set not null\b|add (?:constraint|check)\b)/.test(action)) return true;
-    }
-    if (index < 3 || word !== 'alter') return false;
+    const next = keyword(outer[index + 1]);
+    if (word === 'set' && next === 'schema') return true;
+    if (domain && word === 'set' && next === 'not' && keyword(outer[index + 2]) === 'null') return true;
+    if (word === 'add' && (table || domain) &&
+        ['constraint', 'check', 'foreign', 'primary', 'unique', 'exclude'].includes(next)) return true;
+    if (word !== 'alter') return false;
     const column = index + (['column', 'attribute'].includes(keyword(outer[index + 1])) ? 2 : 1);
     const action = outer.slice(column + 1, column + 4).map(keyword).join(' ');
     // Without the old column definition, a type change cannot be proved to widen it.
@@ -110,8 +118,23 @@ function sqlRisk(sql, inBlock = false) {
   return '';
 }
 
-function pendingRisks(directory, appliedRevision) {
+function pendingRisks(directory, appliedRevision, approvals) {
   if (!/^\d{10,14}$/.test(appliedRevision)) throw new Error('Invalid applied migration revision');
+  if (!validateApprovals(approvals)) {
+    const [, index, field] = validateApprovals.errors[0].instancePath.split('/');
+    if (index === undefined) return [`${approvalPath} must contain an array of approval rows.`];
+    const file = approvals[index]?.file;
+    const row = `approval row ${Number(index) + 1}${field ? ` (${field})` : ''}`;
+    const name = typeof file === 'string' && migrationName.test(file) ? `${file}: ` : '';
+    return [`${name}${row} is invalid in ${approvalPath}.`];
+  }
+  const approvalsByFile = new Map();
+  for (const [index, { file, sha256 }] of approvals.entries()) {
+    const row = index + 1;
+    const previous = approvalsByFile.get(file);
+    if (previous) return [`${file}: duplicate approval rows ${previous.row} and ${row} in ${approvalPath}.`];
+    approvalsByFile.set(file, { sha256, row });
+  }
   const risks = [];
   const versions = new Set();
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -122,17 +145,34 @@ function pendingRisks(directory, appliedRevision) {
     const revision = match[1];
     versions.add(revision);
     if (revision <= appliedRevision) continue;
-    const sql = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(directory, name)));
+    const bytes = readFileSync(join(directory, name));
+    const sql = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const risk = sqlRisk(sql);
-    if (risk) risks.push(`${name} (${risk})`);
+    if (!risk) continue;
+    const approval = approvalsByFile.get(name);
+    if (!approval) {
+      risks.push(`${name} (${risk}; no approval row in ${approvalPath})`);
+    } else if (approval.sha256 !== createHash('sha256').update(bytes).digest('hex')) {
+      risks.push(`${name} (${risk}; SHA-256 mismatch for approval row ${approval.row} in ${approvalPath})`);
+    }
   }
   return risks.sort();
+}
+
+function deployRisks() {
+  let approvals;
+  try {
+    approvals = JSON.parse(readFileSync(join(__dirname, '../..', approvalPath), 'utf8'));
+  } catch {
+    return [`${approvalPath} is missing, unreadable or invalid JSON.`];
+  }
+  return pendingRisks('supabase/migrations', process.env.APPLIED_MIGRATION_REVISION, approvals);
 }
 
 if (require.main === module) {
   let reasons;
   try {
-    reasons = pendingRisks('supabase/migrations', process.env.APPLIED_MIGRATION_REVISION);
+    reasons = deployRisks();
   } catch {
     reasons = ['The linked migration history or local migration inventory could not be verified.'];
   }

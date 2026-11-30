@@ -168,6 +168,14 @@ function databaseHeader(env, section) {
 }
 
 function summarize(log, status, elapsed, env) {
+  if (status === 'preapply-failed') {
+    return [
+      databaseHeader(env, 'apply'), '',
+      `- SHA: ${env.GITHUB_SHA}`,
+      `- Pre-apply failed after ${elapsed}s before the migration push started.`,
+      '',
+    ].join('\n');
+  }
   const applied = new Set();
   let pending;
   let failed = false;
@@ -247,9 +255,7 @@ async function guard(env, fetchRequest = fetch) {
         }
         reason = `http-${status}`;
         void response.body?.cancel().catch(() => {});
-        retryAfter = parseRetryAfterMs(response.headers?.get?.('Retry-After'));
-        // Node would turn an out-of-range delay into an immediate retry.
-        if (retryAfter > 2_147_483_647) throw new Error(`GitHub API Retry-After exceeds the timer limit for ${endpoint}`);
+        retryAfter = Math.min(60_000, parseRetryAfterMs(response.headers?.get?.('Retry-After')));
       }
       console.log(`guard_api_retry attempt=${attempt + 1} reason=${reason}`);
       await new Promise(resolve => setTimeout(resolve, Math.max(retryAfter, 1_000 * 2 ** (attempt - 1))));

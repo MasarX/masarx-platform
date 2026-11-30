@@ -75,3 +75,13 @@ test.each([
   await jest.advanceTimersByTimeAsync(1);
   await expect(result).resolves.toBe(0);
 });
+
+test('caps Retry-After at 60 seconds', async () => {
+  const response = new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
+  const fetchRequest = githubRead().mockResolvedValueOnce(response);
+  const result = guard(env, fetchRequest);
+  await jest.advanceTimersByTimeAsync(59_999);
+  expect(fetchRequest).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toBe(0);
+});
