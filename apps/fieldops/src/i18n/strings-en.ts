@@ -360,6 +360,8 @@ export const EN_STRINGS = {
     savingLocation: "Saving location",
     locationSaved: "Location saved",
     locationFailed: "Location failed",
+    unableToSaveLocation: "Unable to save location",
+    savedStop: "Stop {seq} · {name}",
     accuracyRange: "+/-{m} m",
     accuracyMeters: "{m}m",
     geocodeStatus: {

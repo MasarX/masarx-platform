@@ -301,6 +301,7 @@ import {
   buildMobileV2StopLocationReadback,
   buildMobileV2RouteMapLocationError,
   buildMobileV2RouteMapReadback,
+  buildMobileV2RouteStopStoredLabel,
   buildMobileV2NativeDeviceRegistrationPayload,
   formatMobileV2RouteMapLocationError,
   MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS,
@@ -1188,8 +1189,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   >(() => new Map<string, ReadonlyArray<MobileV2PodCapturedArtifact>>());
   const activeStopLocationReadback: MobileV2StopLocationReadback | null = React.useMemo(() => {
     const routeRow = routeRows.find((row) => row.id === activeStopTaskId) ?? null;
-    return buildMobileV2StopLocationReadback(routeRow);
-  }, [routeRows, activeStopTaskId]);
+    return buildMobileV2StopLocationReadback(routeRow, strings);
+  }, [routeRows, activeStopTaskId, strings]);
   const activeStopTerminalState = mobileV2FindTerminalRouteStopStatus(routeRows, activeStopTaskId);
   const activePodCapturedArtifacts = React.useMemo(
     () => podCapturedArtifactsByStopId.get(activeStopId) ?? EMPTY_MOBILE_V2_POD_ARTIFACTS,
@@ -1963,10 +1964,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     const selectedStop = routeMapView.active ?? routeMapView.upcoming[0] ?? null;
     const routeStopId = normalizeMobileV2RouteMapStopId(selectedStop);
     const routeRunId = activeRouteRunId;
-    const routeStopLabel =
-      selectedStop !== null
-        ? `Stop ${selectedStop.seq} · ${selectedStop.customer}`
-        : null;
+    const routeStopLabel = buildMobileV2RouteStopStoredLabel(selectedStop);
 
     if (!isShowcase && registeredDeviceId === null) {
       setLocationError("Register this device before recording location");
@@ -2033,7 +2031,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             },
           },
         });
-        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel);
+        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop);
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
@@ -2041,7 +2039,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           kind: "success",
         });
       } catch (err) {
-        setLocationError(formatMobileV2RouteMapLocationError(err));
+        setLocationError(formatMobileV2RouteMapLocationError(err, strings));
       }
     })();
   }, [
@@ -2053,6 +2051,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     routeMapView.active,
     routeMapView.routeId,
     routeMapView.upcoming,
+    strings,
   ]);
 
   const pickupFailurePolicyQuery = useFieldopsPolicy({

@@ -361,6 +361,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     savingLocation: "جارٍ حفظ الموقع",
     locationSaved: "تم حفظ الموقع",
     locationFailed: "تعذّر حفظ الموقع",
+    unableToSaveLocation: "تعذّر حفظ الموقع",
+    savedStop: "المحطة {seq} · {name}",
     accuracyRange: "±{m} م",
     accuracyMeters: "{m} م",
     geocodeStatus: {
