@@ -1,0 +1,17 @@
+apply plugin: 'com.android.application'
+
+layout.buildDirectory.set(new File(System.getenv('FIELDOPS_ANDROID_NATIVE_BUILD_ROOT'), 'location-fixture'))
+
+android {
+    namespace 'org.masarx.fieldops.locationfixture'
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        minSdk 35
+        targetSdk 35
+    }
+}
+
+dependencies {
+    implementation System.getenv('FIELDOPS_DETOX_LOCATION_MAVEN')
+}
