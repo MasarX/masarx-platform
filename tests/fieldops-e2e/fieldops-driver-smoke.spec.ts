@@ -629,13 +629,18 @@ async function openProofStop(page: Page, driver: Driver) {
   return proofChecklist;
 }
 
+function proofButton(page: Page, label: string) {
+  // On web, the button's accessible name also includes its icon's label.
+  return page.getByRole('button').filter({ has: page.getByText(label, { exact: true }) });
+}
+
 async function visibleProof(page: Page, checklist: ProofCheckpoint[], complete: boolean) {
   for (const item of checklist) {
     const status = item.status === 'done' ? EN_STRINGS.home.counter_done : EN_STRINGS.home.counter_pending;
     await expect(page.getByRole('button', { name: `${item.label}, ${status}`, exact: true })).toBeVisible();
   }
   const action = complete ? EN_STRINGS.stop.deliveryCompleted : EN_STRINGS.stop.startDelivery;
-  await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible();
+  await expect(proofButton(page, action)).toBeVisible();
 }
 
 async function proofState(driver: Driver) {
@@ -694,14 +699,14 @@ async function registerProofArtifact(page: Page, button: Locator) {
 
 async function captureDeliveryProof(page: Page, mode: HandoverMode) {
   const { pod, stop } = EN_STRINGS;
-  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const button = (label: string) => proofButton(page, label);
   const next = button(pod.captureContinue);
   await button(stop.startDelivery).click();
   await page.getByRole('radio', { name: mode.label, exact: true }).click();
   await button(pod.confirmAllParcels).click();
   await next.click();
 
-  await button(pod.capturePhotoA11y).click();
+  await page.getByRole('button', { name: pod.capturePhotoA11y, exact: true }).click();
   await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
   const photo = await registerProofArtifact(page, button(pod.captureEvidence));
   await next.click();
@@ -749,7 +754,7 @@ test.describe('driver B delivery proof', () => {
         try {
           const [response] = await Promise.all([
             page.waitForResponse(rpc(proofRpc)),
-            page.getByRole('button', { name: EN_STRINGS.pod.commit, exact: true }).click(),
+            proofButton(page, EN_STRINGS.pod.commit).click(),
           ]);
           const result = await responseRow(response);
           const { p_stop_id, p_outcome, p_evidence } = response.request().postDataJSON();
