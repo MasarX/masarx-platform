@@ -333,17 +333,20 @@ test('readout cleanup failure overrides readout success with a fixed job exit co
     .rejects.toMatchObject({ message: 'DEV_DISPATCHER_CLEANUP_FAILED', exitCode: 22 });
 });
 
-test('the workflow passes Supabase fixture secrets only to the main-branch DEV readout step', () => {
+test('the main-branch DEV workflow scopes deploy and readout secrets to their steps', () => {
   const { on, jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
   const job = jobs['console-v2'];
+  const deploy = job.steps.find(step => step.id === 'deploy');
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
   expect(job.if).toContain("github.ref == 'refs/heads/main'");
   expect(job.if).toContain("github.event_name == 'push' || github.event_name == 'workflow_dispatch'");
   expect(job.environment).toBe('dev');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_ACCOUNT_ID');
-  expect(job.steps[0].env.CONFIGURED).toContain("secrets.CLOUDFLARE_ACCOUNT_ID != ''");
-  expect(job.steps.find(step => step.id === 'deploy').env.CLOUDFLARE_ACCOUNT_ID).toBe('${{ secrets.CLOUDFLARE_ACCOUNT_ID }}');
+  expect(job.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
+  expect(job.steps[0].env.CONFIGURED).not.toContain('secrets.');
+  expect(deploy.env.CLOUDFLARE_ACCOUNT_ID).toBe('${{ secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID }}');
+  expect(deploy.env.CLOUDFLARE_API_TOKEN).toBe('${{ secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN }}');
   expect(JSON.stringify(job)).not.toContain('vars.CLOUDFLARE_ACCOUNT_ID');
   expect(job.env).not.toHaveProperty('SUPABASE_ACCESS_TOKEN');
   expect(job.env).not.toHaveProperty('SUPABASE_DB_PASSWORD');
