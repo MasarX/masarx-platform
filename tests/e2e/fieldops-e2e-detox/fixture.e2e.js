@@ -131,9 +131,10 @@ describe('FieldOps Android disposable fixture', () => {
     for (const permission of ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION']) {
       execFileSync('adb', ['-s', device.id, 'shell', 'pm', 'grant', app, `android.permission.${permission}`]);
     }
-    stage('emulator-location');
-    // Detox's attached Android driver inherits a no-op setLocation; send the fix to the emulator.
-    execFileSync('adb', ['-s', device.id, 'emu', 'geo', 'fix', '-122.0808', '37.4193']);
+    stage('emulator-location-services', 'toBe');
+    const locationService = ['-s', device.id, 'shell', 'cmd', 'location'];
+    execFileSync('adb', [...locationService, 'set-location-enabled', 'true']);
+    expect(execFileSync('adb', [...locationService, 'is-location-enabled'], { encoding: 'utf8' }).trim()).toBe('true');
     stage('open-route', 'tap');
     await element(route).tap();
     stage('route-map-control', 'toBeVisible');
@@ -145,6 +146,10 @@ describe('FieldOps Android disposable fixture', () => {
     await waitFor(saveLocation).toBeVisible().withTimeout(15_000);
     stage('save-location', 'tap');
     await saveLocation.tap();
+    stage('emulator-location', 'toBe');
+    // Deliver the emulator GPS fix while the app's foreground location request is active.
+    const fix = execFileSync('adb', ['-s', device.id, 'emu', 'geo', 'fix', '-122.0808', '37.4193'], { encoding: 'utf8' });
+    expect(fix.trim()).toBe('OK');
     stage('location-confirmation', 'toBeVisible');
     await visible(by.text('Location saved'));
     stage('location-readback', 'toBe');
