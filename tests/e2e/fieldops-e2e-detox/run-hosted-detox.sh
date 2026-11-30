@@ -17,6 +17,8 @@ case "$mode" in
     [[ "$FIELDOPS_LOCATION_FIXTURE_PACKAGE" =~ ^[a-z][a-z0-9.]+$ ]]
     export FIELDOPS_LOCATION_FIXTURE_PACKAGE
     adb -e install "$location_fixture"
+    # Play services requires a runtime location grant as well as mock-app selection.
+    adb -e shell pm grant "$FIELDOPS_LOCATION_FIXTURE_PACKAGE" android.permission.ACCESS_COARSE_LOCATION
     adb -e shell appops set "$FIELDOPS_LOCATION_FIXTURE_PACKAGE" android:mock_location allow
     ;;
   *) echo 'Expected Detox mode: smoke or fixture' >&2; exit 1 ;;
