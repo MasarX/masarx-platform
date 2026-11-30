@@ -3,6 +3,8 @@ name: Renderer upgrade rehearsal
 'on':
   workflow_call:
   workflow_dispatch:
+  schedule:
+    - cron: '37 0 * * *'
   pull_request:
     branches: [main]
     paths:
@@ -22,6 +24,7 @@ concurrency:
 
 jobs:
   rehearsal:
+    if: github.event_name != 'schedule' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

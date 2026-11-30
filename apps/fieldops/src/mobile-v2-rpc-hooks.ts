@@ -327,6 +327,7 @@ import {
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
 import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -430,6 +431,18 @@ export interface MobileV2RpcContext {
    * wires it; preview and gallery omit it.
    */
   readonly attestRpc?: MobileV2AttestRpc;
+  /**
+   * #1030: the device store that keeps the last good lookup lists, so a
+   * proof opened offline still offers the handover modes. The native shell
+   * wires the app's cache store; preview and gallery omit it.
+   */
+  readonly lookupCache?: MobileV2LookupCache;
+}
+
+/** The two calls the lookup cache needs from the app's key-value store. */
+export interface MobileV2LookupCache {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
 }
 
 export type MobileV2AttestRpc = (
@@ -1749,20 +1762,69 @@ export function mapMobileV2LookupValues(raw: unknown): ReadonlyArray<MobileV2Loo
 }
 
 /**
+ * #1030: one device cache entry per tenant, user and lookup category, so
+ * another tenant or user never reads it. Null (nothing cached) while either
+ * id is unknown.
+ */
+export function mobileV2LookupCacheKey(
+  policyContext: Readonly<Record<string, unknown>> | undefined,
+  category: string,
+): string | null {
+  const organizationId = readMobileV2PolicyContextId(policyContext, "organization_id");
+  const userId = readMobileV2PolicyContextId(policyContext, "user_id");
+  if (organizationId === null || userId === null) return null;
+  return JSON.stringify(["mobile-v2-lookup-values", 1, organizationId, userId, category]);
+}
+
+/**
+ * #1030: a cached row is offered only while it is active and effective at
+ * the device's time. Rows are stored as the server returned them; the
+ * server still refuses a mode retired after the list was cached.
+ */
+function isMobileV2LookupRowEffective(row: unknown, nowMs: number): boolean {
+  const record = asRecord(row);
+  if (record === null) return false;
+  if (record.status !== undefined && record.status !== null && record.status !== "active") return false;
+  const from = Date.parse(typeof record.effective_from === "string" ? record.effective_from : "");
+  const until = Date.parse(typeof record.effective_until === "string" ? record.effective_until : "");
+  return !(from > nowMs) && !(until <= nowMs);
+}
+
+/**
  * #602: one lookup category through the existing `api.list_lookup_values_v1`
  * reader, which grants a driver the categories their registry commands
  * declare. Exported so tests run the real read without a query client.
+ * #1030: with a cache, a good read is kept on the device and a network
+ * failure falls back to it; a server refusal is never masked.
  */
 export async function readMobileV2LookupValues(
   supabase: SupabaseClient | null,
   category: string,
+  cache?: { readonly store: MobileV2LookupCache; readonly key: string; readonly now?: () => Date },
 ): Promise<ReadonlyArray<MobileV2LookupValue>> {
-  return mapMobileV2LookupValues(await callRpc({
-    supabase,
-    schema: "api",
-    name: "list_lookup_values_v1",
-    params: { p_category: category },
-  }));
+  const now = cache?.now ?? (() => new Date());
+  let raw: unknown;
+  try {
+    raw = await callRpc({
+      supabase,
+      schema: "api",
+      name: "list_lookup_values_v1",
+      params: { p_category: category },
+    });
+  } catch (error) {
+    if (cache === undefined || !isRetryableRpcError(error)) throw error;
+    const cached = asRecord(await cache.store.get(cache.key).catch(() => null));
+    const rows = cached?.rows;
+    if (!Array.isArray(rows)) throw error;
+    const nowMs = now().getTime();
+    return mapMobileV2LookupValues(rows.filter((row) => isMobileV2LookupRowEffective(row, nowMs)));
+  }
+  const values = mapMobileV2LookupValues(raw);
+  // A failed write loses only the offline copy; the read itself succeeded.
+  if (cache !== undefined) {
+    await cache.store.set(cache.key, { fetched_at: now().toISOString(), rows: raw }).catch(() => undefined);
+  }
+  return values;
 }
 
 export function useFieldopsLookupValues(
@@ -1770,13 +1832,19 @@ export function useFieldopsLookupValues(
   options: { readonly enabled: boolean },
 ): UseQueryResult<ReadonlyArray<MobileV2LookupValue>, Error> {
   const ctx = useMobileV2Rpc();
+  const cacheKey = mobileV2LookupCacheKey(ctx.policyContext, category);
+  const cache = ctx.lookupCache !== undefined && cacheKey !== null
+    ? { store: ctx.lookupCache, key: cacheKey }
+    : undefined;
   return useQuery<ReadonlyArray<MobileV2LookupValue>, Error>({
-    queryKey: ["mobile-v2", "lookup-values", category],
+    queryKey: ["mobile-v2", "lookup-values", category, cacheKey],
     enabled: options.enabled,
+    // #1030: run the read offline too, so it can fall back to the device copy.
+    networkMode: "always",
     ...fieldopsSurfaceQuery<ReadonlyArray<MobileV2LookupValue>>(
       ctx.supabase,
       [],
-      (supabase) => readMobileV2LookupValues(supabase, category),
+      (supabase) => readMobileV2LookupValues(supabase, category, cache),
     ),
   });
 }
