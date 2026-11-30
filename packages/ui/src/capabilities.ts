@@ -1,6 +1,14 @@
-export { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet } from "@masarx/api";
+import { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet, type UiReadResource } from "@masarx/api";
 
-import type { UiReadResource } from "@masarx/api";
+export { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet };
+
+export function canCreateResource(
+  capabilities: Set<string>,
+  organizationId?: string | null,
+  writeCapability?: string | null,
+): boolean {
+  return Boolean(organizationId && writeCapability) && hasCapability(capabilities, writeCapability);
+}
 
 /** ui_me identity uses null for tenant; policy reads bind to authenticated org. */
 export function resolveResourceReadScopeId(scopeType?: string | null, scopeId?: string | null, organizationId?: string | null) {
