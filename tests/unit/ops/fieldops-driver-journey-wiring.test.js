@@ -16,13 +16,19 @@ test('the signed-in workflow selects the disposable driver spec', () => {
 
   const env = jest.replaceProperty(process, 'env', { ...journey.env, RUNNER_TEMP: tmpdir() });
   try {
-    const { default: config } = require('../../../playwright.fieldops.config.ts');
-    expect(config.testDir).toBe('./tests/fieldops-e2e');
-    expect(config.testMatch).toBe('**/fieldops-driver-smoke.spec.ts');
-    expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
-    const desktop = config.projects.find(({ name }) => name === 'desktop-light');
-    expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
+    jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
+    jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
+    jest.isolateModules(() => {
+      const { default: config } = require('../../../playwright.fieldops.config.ts');
+      expect(config.testDir).toBe('./tests/fieldops-e2e');
+      expect(config.testMatch).toBe('**/fieldops-driver-smoke.spec.ts');
+      expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
+      const desktop = config.projects.find(({ name }) => name === 'desktop-light');
+      expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
+    });
   } finally {
+    jest.dontMock('@playwright/test');
+    jest.dontMock('node:path');
     env.restore();
   }
 });
