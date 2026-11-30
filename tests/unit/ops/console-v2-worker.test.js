@@ -223,13 +223,25 @@ test.each([
   ['HTTP 403', { status: 403 }, undefined],
   ['check failed', { status: '403' }, undefined],
   ['HTTP 401', {}, () => 401],
-  ['DEV_DISPATCHER_UNVERIFIED', { message: 'DEV_DISPATCHER_UNVERIFIED', status: 403 }, undefined],
 ])('reports the readout stage and %s without forwarding error details', async (reason, details, readStatus) => {
   const privateError = Object.assign(new Error('private origin and request data'), details);
   const check = jest.fn().mockRejectedValue(privateError);
 
   await expect(checkDispatcherStage(() => 'dispatcher check', check, readStatus)).rejects.toMatchObject({
     message: `The DEV dispatcher did not render a shipment from the live API. Stage: dispatcher check (${reason}).`,
+    exitCode: 1,
+  });
+});
+
+test.each([
+  ['HTTP 403', { status: 403 }],
+  ['timeout', { name: 'TimeoutError' }],
+  ['check failed', { message: 'DEV_DISPATCHER_UNVERIFIED' }],
+])('keeps the documented identity code with the readout stage and %s', async (reason, details) => {
+  const check = jest.fn().mockRejectedValue(Object.assign(new Error('private origin and request data'), details));
+
+  await expect(checkDispatcherStage('password sign-in request', check, undefined, 'DEV_DISPATCHER_UNVERIFIED')).rejects.toMatchObject({
+    message: `The DEV dispatcher did not render a shipment from the live API. Stage: password sign-in request (DEV_DISPATCHER_UNVERIFIED, ${reason}).`,
     exitCode: 1,
   });
 });

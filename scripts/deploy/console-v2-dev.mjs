@@ -55,17 +55,17 @@ function requireValue(condition, message) {
   if (!condition) throw new DeployError(message);
 }
 
-export async function checkDispatcherStage(stage, check, readStatus) {
+export async function checkDispatcherStage(stage, check, readStatus, code) {
   try {
     return await check();
   } catch (error) {
     // Browser and provider error messages can include credentials or request data.
     const status = readStatus?.() ?? error?.status;
-    // The fixed identity code is safe to report and keeps DELIVERY.md's documented code in the log.
-    const reason = error?.message === dispatcherError ? dispatcherError
-      : Number.isInteger(status) && status >= 400 && status <= 599
+    const cause = Number.isInteger(status) && status >= 400 && status <= 599
       ? `HTTP ${status}`
       : error?.name === 'TimeoutError' ? 'timeout' : 'check failed';
+    // Identity stages always carry the fixed code DELIVERY.md documents, however the error was wrapped.
+    const reason = code ? `${code}, ${cause}` : cause;
     const label = typeof stage === 'function' ? stage() : stage;
     throw new DeployError(`${dispatcherReadError} Stage: ${label} (${reason}).`);
   }
@@ -440,7 +440,7 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
             requireValue(response.ok(), dispatcherError);
             return response.json();
           });
-        }, () => response?.status());
+        }, () => response?.status(), dispatcherError);
         pendingSignIn = 'dispatcher capability check';
         await checkDispatcherStage('user_capability_eval_v2', () => verifyDispatcher(session, token => jsonRequest(
           new URL('/rest/v1/rpc/user_capability_eval_v2', projectUrl), {
@@ -453,7 +453,7 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
             },
             body: JSON.stringify({ p_args: { capability_key: 'shipments.read' } }),
           }, dispatcherError,
-        ), organizationId));
+        ), organizationId), undefined, dispatcherError);
         pendingSignIn = 'browser session handoff';
         await checkDispatcherStage(pendingSignIn, () => route.fulfill({ response }));
         pendingSignIn = null;
