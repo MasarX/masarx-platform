@@ -302,8 +302,11 @@ import {
   buildMobileV2RouteMapLocationError,
   buildMobileV2RouteMapReadback,
   buildMobileV2RouteStopStoredLabel,
+  createMobileV2SaveLocationError,
   buildMobileV2NativeDeviceRegistrationPayload,
   formatMobileV2RouteMapLocationError,
+  formatMobileV2SaveLocationMessage,
+  formatMobileV2SaveLocationToast,
   MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS,
   normalizeMobileV2DeviceId,
   normalizeMobileV2LocationAccuracy,
@@ -415,6 +418,7 @@ import {
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
+  type MobileV2LookupCache,
   useFieldopsRecordStopParcelScanMutation,
   isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
@@ -1967,15 +1971,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     const routeStopLabel = buildMobileV2RouteStopStoredLabel(selectedStop);
 
     if (!isShowcase && registeredDeviceId === null) {
-      setLocationError("Register this device before recording location");
+      setLocationError(formatMobileV2SaveLocationMessage("deviceMissing", strings));
       return;
     }
     if (!isShowcase && (routeRunId === null || !isMobileV2PersistedUuid(routeRunId))) {
-      setLocationError("Location update needs an active route");
+      setLocationError(formatMobileV2SaveLocationMessage("routeMissing", strings));
       return;
     }
     if (!isShowcase && (routeStopId === null || !isMobileV2PersistedUuid(routeStopId))) {
-      setLocationError("Location update needs an active stop");
+      setLocationError(formatMobileV2SaveLocationMessage("stopMissing", strings));
       return;
     }
 
@@ -1983,7 +1987,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setMapLocationReadback((prev) => ({
         ...prev,
         status: "saving",
-        message: "Saving location",
+        message: formatMobileV2SaveLocationMessage("saving", strings),
       }));
       try {
         let permission = await Location.getForegroundPermissionsAsync();
@@ -1991,7 +1995,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           permission = await Location.requestForegroundPermissionsAsync();
         }
         if (permission.status !== "granted") {
-          throw new Error("Location permission is required to record a route-map ping");
+          throw createMobileV2SaveLocationError("permissionRequired");
         }
 
         const position = await resolveMobileV2RouteMapPosition({
@@ -2005,7 +2009,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         const lat = normalizeMobileV2LocationNumber(position.coords.latitude);
         const lng = normalizeMobileV2LocationNumber(position.coords.longitude);
         if (lat === null || lng === null) {
-          throw new Error("Device did not return valid location coordinates");
+          throw createMobileV2SaveLocationError("invalidCoordinates");
         }
         const capturedAt = new Date(
           typeof position.timestamp === "number" && Number.isFinite(position.timestamp)
@@ -2031,11 +2035,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             },
           },
         });
-        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop);
+        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop, strings);
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
-          message: `Location saved ${saved.pingId?.slice(0, 8) ?? ""}`.trim(),
+          message: formatMobileV2SaveLocationToast(selectedStop, strings),
           kind: "success",
         });
       } catch (err) {
@@ -4111,14 +4115,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     (item: MobileV2NavigationItem) => {
       const nextTabId = resolveMobileV2NavigationTargetId(item);
       if (nextTabId === activeTabId) return;
-      startTabTransition(() => {
-        setActiveTabId(nextTabId);
-        setToast({
-          id: `${item.id}-${Date.now()}`,
-          message: `Opened ${item.label}`,
-          kind: "info",
-        });
-      });
+      // #1093: the shell heading announces the destination; navigation raises no toast.
+      startTabTransition(() => setActiveTabId(nextTabId));
     },
     [activeTabId, startTabTransition],
   );
@@ -6500,6 +6498,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             handoverModes={handoverModeRows.data}
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
+            handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
@@ -7833,6 +7832,8 @@ export interface MobileV2NativeShellProps {
   readonly appliedTheme?: AppliedTheme;
   /** App-owned outbox, cache and query stores that sign-out clears (#986). */
   readonly localStores: MobileV2LocalStores;
+  /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
+  readonly lookupCache?: MobileV2LookupCache;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8321,8 +8322,9 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>

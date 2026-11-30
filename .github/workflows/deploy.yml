@@ -746,7 +746,9 @@ jobs:
           fi
           rm -f "$deploy_temp/db-push.log"; rmdir "$deploy_temp"' EXIT
           preapply_mode=executor
-          if [[ "$DEPLOY_ENV" == stg ]]; then
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            preapply_mode=screen
+          elif [[ "$DEPLOY_ENV" == stg ]]; then
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
@@ -813,6 +815,22 @@ jobs:
       - name: Record database push attempt
         if: ${{ always() && steps.deploy.outputs.attempted == 'true' }}
         run: echo 'Database push started'
+      - name: Verify DEV Edge handler responses
+        if: env.DEPLOY_ENV == 'dev' && steps.deploy.outcome == 'success'
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
+          PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
+        run: |
+          set -euo pipefail
+          {
+            printf '### DEV Edge smoke\n\n```jsonl\n'
+            smoke_status=0
+            node scripts/qa/verify-dev-edge-smoke.cjs || smoke_status=$?
+            printf '```\n'
+            exit "$smoke_status"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   label-render-probe:
     needs: database
