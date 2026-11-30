@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(22);
+SELECT plan(24);
 
 SELECT ok(NOT has_function_privilege('anon', 'api.public_tracking_live_session_v1(jsonb)', 'EXECUTE'),
   'anon cannot access the live session RPC directly');
@@ -211,7 +211,13 @@ BEGIN
     'a zero max_stops_ahead never shows the area, even at the next stop');
   RESET ROLE;
 
+  RETURN NEXT is((SELECT count(*) FROM public.public_tracking_live_cells
+    WHERE client_id = v_client AND shipment_id = v_shipment), 1::bigint,
+    'the active shipment has a stored tracking cell before delivery');
   UPDATE public.shipments SET status = 'delivered' WHERE id = v_shipment AND client_id = v_client;
+  RETURN NEXT is((SELECT count(*) FROM public.public_tracking_live_cells
+    WHERE client_id = v_client AND shipment_id = v_shipment), 0::bigint,
+    'leaving active delivery deletes the stored tracking cell');
   EXECUTE 'SET LOCAL ROLE service_role';
   RETURN NEXT is(api.public_tracking_live_session_v1(v_input) #> '{tracking,live_delivery}',
     'null'::jsonb, 'delivery immediately removes live tracking');
