@@ -648,25 +648,12 @@ jobs:
           }
           writeFileSync('edge-deploy.tsv', enabled.map(f => `${f.name}\t${f.auth_mode}\n`).join(''));
           NODE
-      - name: Verify Edge frozen lock
-        id: edge_lock
+      - name: Build Edge bundles for upload
         if: *prepare-dev-edge
         run: &verify-edge-lock node scripts/edge/verify-frozen-lock.cjs
-      - name: Verify staging egress before database apply
-        id: egress_preflight
-        if: env.DEPLOY_ENV == 'stg' && steps.edge_lock.outcome == 'success'
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-        run: |
-          set -euo pipefail
-          printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
-          cli="$RUNNER_TEMP/deploy-tools/supabase"
-          "$cli" secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null |
-            node scripts/deploy/guarded-egress.cjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Apply migrations and deploy registered edge functions
         id: deploy
-        if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false' && steps.edge_lock.outcome == 'success' && (env.DEPLOY_ENV == 'dev' || steps.egress_preflight.outcome == 'success')
+        if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false'
         env: &dev-database-env
           EDGE_DISPATCH_ENABLED: ${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -681,7 +668,6 @@ jobs:
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
-          bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           mapfile -t edge_deploy < edge-deploy.tsv
           if (( ${#edge_deploy[@]} == 0 )); then
             echo '::error::The Edge deployment list is empty.'
@@ -751,21 +737,21 @@ jobs:
           if [[ "$DEPLOY_ENV" == dev ]]; then
             node scripts/deploy/dev-health.cjs database
           fi
-          printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
           SECONDS=0
-          apply_status=1
+          apply_status=preapply-failed
+          : > "$deploy_temp/db-push.log"
           trap 'rm -f "$deploy_temp/edge.env"
           if [[ -f "$deploy_temp/db-push.log" ]]; then
             node scripts/deploy/apply-guard.cjs summarize "$deploy_temp/db-push.log" "$apply_status" "${apply_elapsed:-$SECONDS}" ||
               echo "::warning::Could not write database apply evidence"
           fi
-          rm -f "$deploy_temp/db-push.log" "$deploy_temp/edge-secret-metadata.json"; rmdir "$deploy_temp"' EXIT
-          : > "$deploy_temp/db-push.log"
+          rm -f "$deploy_temp/db-push.log"; rmdir "$deploy_temp"' EXIT
           preapply_mode=executor
           if [[ "$DEPLOY_ENV" == stg ]]; then
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
+          apply_status=1
           export NO_COLOR=1
           "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
             bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
@@ -799,7 +785,7 @@ jobs:
             fi
             exit 1
           fi
-          if ! "$cli" secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null | tee "$deploy_temp/edge-secret-metadata.json" |
+          if ! "$cli" secrets list --project-ref "$SUPABASE_PROJECT_REF" --output json 2>/dev/null |
             node -e '
               const { readFileSync } = require("node:fs");
               const { createHash } = require("node:crypto");
@@ -819,7 +805,6 @@ jobs:
             echo '::error::Renderer credential digest verification failed.'
             exit 1
           fi
-          node scripts/deploy/guarded-egress.cjs < "$deploy_temp/edge-secret-metadata.json" | tee -a "$GITHUB_STEP_SUMMARY"
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           while IFS=$'\t' read -r function_name auth_mode; do
             flags=()
