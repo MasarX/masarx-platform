@@ -124,6 +124,15 @@ test('backs off and stops after three failures without exposing the address or f
   expect(request.mock.calls.every(([url]) => url.origin === origin)).toBe(true);
 });
 
+test.each([
+  ['invalid-redirect', 'https://['],
+  ['credentialed-redirect', origin.replace('://', '://fixture-user@')],
+  ['redirect-limit', '/sign-in'],
+])('reports %s for a rejected redirect', async (reason, location) => {
+  const request = jest.fn(async () => new Response(null, { status: 302, headers: { location } }));
+  await expect(checkHealth({ origin }, request, jest.fn())).rejects.toHaveProperty('message', reason);
+});
+
 function publicationFixture(surface, publication, key = 'fixture-key') {
   const directory = mkdtempSync(join(tmpdir(), 'dev-health-'));
   const env = { GITHUB_RUN_ID: '17', GITHUB_RUN_ATTEMPT: '2', GITHUB_OUTPUT: join(directory, 'output') };
@@ -153,8 +162,9 @@ test('logs only surface outcomes and skips publication receipts from other attem
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+const responseBody = 'private response body';
 test.each([
-  ['http-503', () => new Response('private response body', { status: 503 })],
+  ['http-503', () => new Response(responseBody, { status: 503 })],
   ['timeout', () => { throw new DOMException(origin, 'TimeoutError'); }],
   ['request-failed', () => { throw new Error(`Could not reach ${origin}`); }],
   ['cross-origin-redirect', () => new Response(null, {
@@ -171,6 +181,7 @@ test.each([
   await expect(outcome).resolves.toBe(false);
   expect(request).toHaveBeenCalledTimes(3);
   expect(log.error.mock.calls).toEqual([[`landing health=failed reason=${reason}`]]);
+  expect(log.error.mock.calls.flat().some(line => line.includes(responseBody) || line.includes('://'))).toBe(false);
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 
