@@ -9,7 +9,7 @@
 // the renderer; it's a pure function of theme + stop.
 
 import * as React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
@@ -401,6 +401,10 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
       : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
           .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
           .replace("{count}", () => String(intentReadback.eventCount));
+  React.useEffect(() => {
+    // accessibilityLiveRegion is Android-only, so iOS needs an explicit announcement (WCAG 4.1.3).
+    if (Platform.OS === "ios" && actionLoggedText !== "") AccessibilityInfo.announceForAccessibility(actionLoggedText);
+  }, [actionLoggedText]);
   const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
     resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);
 
@@ -564,6 +568,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
         {props.intentReadback ? (
           <FxCard theme={theme}>
             <Text
+              accessibilityLiveRegion="polite"
               style={{
                 ...sansSemibold,
                 color: props.intentReadback.status === "synced" ? theme.success : theme.warning,
