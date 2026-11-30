@@ -5,6 +5,9 @@ name: FieldOps Play internal testing
 
 permissions: {}
 
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
 defaults:
   run:
     shell: bash
@@ -23,7 +26,6 @@ jobs:
       checks: read
       actions: read
     env:
-      NPM_CONFIG_IGNORE_SCRIPTS: 'true'
       ANDROID_BUILD_TOOLS: '36.0.0'
     steps:
       - name: Require Play internal configuration
