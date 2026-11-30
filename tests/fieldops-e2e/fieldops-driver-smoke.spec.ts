@@ -470,17 +470,19 @@ async function submitScan(page: Page, barcode: string, mode: 'scanner' | 'manual
         .then(() => page.getByTestId('mobile-v2-stop-scan-scanner-input').press('Enter')),
   ]);
   const detail = await responseRow(response);
+  const ok = response.ok();
+  const scanRejection = ok ? undefined : scanRejections.get(detail?.message) ?? 'unclassified';
   const receipt = evidence.rpcs.filter(entry => entry.name === 'record_scan_event_v1').at(-1);
-  if (receipt && !response.ok()) {
+  if (receipt && !ok) {
     if (typeof detail?.code === 'string' && sqlCode.test(detail.code)) receipt.code = detail.code;
-    receipt.scanRejection = scanRejections.get(detail?.message) ?? 'unclassified';
+    receipt.scanRejection = scanRejection;
   }
   const { p_scan } = response.request().postDataJSON();
   expect(p_scan.scan_type).toBe('stop_parcel');
   expect(p_scan.barcode).toBe(barcode);
   expect(p_scan.metadata.scan_input_mode).toBe(mode);
   if (mode === 'manual_entry') expect(p_scan.metadata.scan_reason_code).toBe(reason);
-  return { ok: response.ok(), code: detail?.code };
+  return { ok, code: detail?.code, scanRejection };
 }
 
 async function reloadStop(page: Page, driver: Driver) {
@@ -531,6 +533,7 @@ test('a denied parcel leaves the UI and persisted state unchanged', { tag: [host
     const response = await submitScan(page, other.parcels[0].barcode, 'scanner', evidence);
     expect(response.ok).toBe(false);
     expect(response.code).toBe('23514');
+    expect(response.scanRejection).toBe('parcel-mismatch');
     await expect(page.getByTestId('mobile-v2-stop-scan-status')).toHaveText(
       'The scan was not recorded. Check the parcel label and try again.',
     );

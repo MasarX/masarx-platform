@@ -567,6 +567,7 @@ export const EN_STRINGS = {
   more: {
     account: "Account",
     driverShift: "Driver shift",
+    deviceRegistrationFailed: "This device could not be registered. Contact your dispatcher.",
     noActiveShift: "No active driver shift on this device.",
     activeShift: "Shift active",
     shiftOpenedAt: "Opened",
