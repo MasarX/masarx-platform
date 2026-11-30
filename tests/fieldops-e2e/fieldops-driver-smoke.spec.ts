@@ -13,6 +13,8 @@ type Driver = {
   email: string;
   password: string;
   routeStopId: string;
+  routeRunId: string;
+  shipmentId: string;
   trackingNumber: string;
   parcels: { id: string; barcode: string }[];
 };
@@ -34,7 +36,8 @@ const safeValues = new Set([
   'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
   'stop_parcel', 'scanner', 'manual_entry', '23514', reason, ...policyScopes,
 ]);
-const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'code', 'status', 'barcode', 'mode', 'reason', 'sample',
+const safeKeys = ['id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
+  'code', 'status', 'barcode', 'mode', 'reason', 'sample',
   'scope_type', 'scope_id', 'settings_id', 'settings_version_id'];
 const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
 const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -100,7 +103,7 @@ function assertionValue(value: unknown, drivers: [Driver, Driver], depth = 0): u
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') {
     for (const driver of drivers) {
-      if (value === driver.trackingNumber) return driver.routeStopId;
+      if (value === driver.trackingNumber) return driver.shipmentId;
       const parcel = driver.parcels.find(item => item.barcode === value);
       if (parcel) return parcel.id;
     }
@@ -219,8 +222,13 @@ async function openStop(page: Page, driver: Driver, row: Locator): Promise<Parce
   ]);
   expect(response.ok(), 'assigned stop resolved').toBe(true);
   const detail = await response.json();
-  expect(detail.id).toBe(driver.routeStopId);
+  expect(detail.id).toBe(driver.trackingNumber);
   expect(detail.trackingCode).toBe(driver.trackingNumber);
+  expect(detail.meta).toEqual(expect.objectContaining({
+    route_run_id: driver.routeRunId,
+    shipment_id: driver.shipmentId,
+    driver_user_id: driver.id,
+  }));
   expect(detail.parcels.map((parcel: ParcelStatus) => parcel.code).sort())
     .toEqual(driver.parcels.map(parcel => parcel.barcode).sort());
   return detail.parcels.map(({ code, status }: ParcelStatus) => ({ code, status }));
