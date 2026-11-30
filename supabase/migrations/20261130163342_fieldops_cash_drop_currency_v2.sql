@@ -54,6 +54,8 @@ AS $$
   GROUP BY stop_base.currency;
 $$;
 
+COMMENT ON FUNCTION public.fieldops_cash_drop_route_totals_v1(UUID, UUID) IS
+  'Groups route COD collections by currency for the cash-drop signer and resolver.';
 REVOKE ALL ON FUNCTION public.fieldops_cash_drop_route_totals_v1(UUID, UUID)
   FROM PUBLIC, anon, authenticated, service_role;
 
@@ -75,8 +77,7 @@ DECLARE
   v_user_id UUID := auth.uid();
   v_org UUID;
   v_currency TEXT := upper(btrim(p_currency));
-  v_route_currency TEXT;
-  v_currency_count INT;
+  v_currency_matches BOOLEAN;
   v_decision_id UUID;
   v_existing_inputs JSONB;
   v_variance INT;
@@ -106,8 +107,8 @@ BEGIN
     IF v_existing_inputs->>'actor_user_id' IS DISTINCT FROM v_user_id::text
        OR v_existing_inputs->>'currency' IS DISTINCT FROM v_currency
        OR v_existing_inputs->>'route_run_id' IS DISTINCT FROM p_route_run_id::text
-       OR v_existing_inputs->>'expected_amount' IS DISTINCT FROM p_expected_amount::text
-       OR v_existing_inputs->>'actual_amount' IS DISTINCT FROM p_actual_amount::text
+       OR v_existing_inputs->>'expected_sar' IS DISTINCT FROM p_expected_amount::text
+       OR v_existing_inputs->>'actual_sar' IS DISTINCT FROM p_actual_amount::text
        OR v_existing_inputs->>'supervisor_name' IS DISTINCT FROM v_supervisor
        OR v_existing_inputs->>'photo_id' IS DISTINCT FROM p_photo_id::text THEN
       RAISE EXCEPTION 'cash_drop_idempotency_conflict' USING ERRCODE = '22023';
@@ -143,18 +144,16 @@ BEGIN
     RAISE EXCEPTION 'cash_drop_route_required' USING ERRCODE = '22023';
   END IF;
 
-  SELECT count(*), min(totals.currency)
-    INTO v_currency_count, v_route_currency
+  SELECT bool_or(totals.currency = v_currency) INTO v_currency_matches
   FROM public.fieldops_cash_drop_route_totals_v1(v_org, p_route_run_id) totals;
 
-  IF v_currency_count = 0 THEN
-    SELECT upper(NULLIF(btrim(policy.value->>'currency'), '')) INTO v_route_currency
+  IF v_currency_matches IS NULL THEN
+    SELECT upper(btrim(policy.value->>'iso_code')) = v_currency INTO v_currency_matches
     FROM public.resolve_settings_row_from_policy_context_v1(
-      'mobile_cash_policy', jsonb_build_object('organization_id', v_org)
+      'tenant_currency', jsonb_build_object('organization_id', v_org)
     ) AS policy;
-    v_route_currency := COALESCE(v_route_currency, 'SAR');
   END IF;
-  IF v_currency_count > 1 OR v_currency IS DISTINCT FROM v_route_currency THEN
+  IF v_currency_matches IS NOT TRUE THEN
     RAISE EXCEPTION 'cash_drop_currency_mismatch' USING ERRCODE = '22023';
   END IF;
 
@@ -188,10 +187,11 @@ BEGIN
     p_decision_outcome := CASE WHEN v_variance = 0 THEN 'balanced' ELSE 'variance' END,
     p_performed_by_system := 'fieldops_mobile_v2',
     p_correlation_id := p_idempotency_key,
+    -- Existing readers use the legacy keys. The row's currency gives their unit.
     p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
-      'expected_amount', p_expected_amount,
-      'actual_amount', p_actual_amount,
-      'variance_amount', v_variance,
+      'expected_sar', p_expected_amount,
+      'actual_sar', p_actual_amount,
+      'variance_sar', v_variance,
       'currency', v_currency,
       'route_run_id', p_route_run_id,
       'supervisor_name', v_supervisor,
@@ -213,6 +213,8 @@ BEGIN
 END;
 $$;
 
+COMMENT ON FUNCTION public.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) IS
+  'Records a currency-bound cash handover for the FieldOps API signer.';
 REVOKE ALL ON FUNCTION public.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) TO authenticated, service_role;
 
@@ -235,6 +237,8 @@ AS $$
   );
 $$;
 
+COMMENT ON FUNCTION api.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) IS
+  'Exposes currency-bound cash handovers to FieldOps and its offline replay.';
 REVOKE ALL ON FUNCTION api.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) TO authenticated, service_role;
 
@@ -292,8 +296,6 @@ DECLARE
     END IF;
   END IF;$new_route$;
   v_old_latest TEXT := $old_latest$           'state', dl.decision_outcome,$old_latest$;
-  v_field TEXT;
-  v_legacy TEXT;
 BEGIN
   IF strpos(v_definition, v_old_route) = 0 OR strpos(v_definition, v_old_latest) = 0 THEN
     RAISE EXCEPTION 'Unexpected cash-drop resolver definition';
@@ -302,16 +304,11 @@ BEGIN
   v_definition := replace(v_definition, v_old_latest, v_old_latest ||
     $currency$
            'currency', COALESCE(dl.decision_inputs->>'currency', 'SAR'),$currency$);
-  FOREACH v_field IN ARRAY ARRAY['expected', 'actual', 'variance'] LOOP
-    v_legacy := format('dl.decision_inputs->>%L', v_field || '_sar');
-    IF strpos(v_definition, v_legacy) = 0 THEN
-      RAISE EXCEPTION 'Missing cash-drop resolver field %', v_field;
-    END IF;
-    v_definition := replace(v_definition, v_legacy,
-      format('COALESCE(dl.decision_inputs->>%L, %s)', v_field || '_amount', v_legacy));
-  END LOOP;
   EXECUTE v_definition;
 END
 $migration$;
+
+REVOKE ALL ON FUNCTION public.resolve_fieldops_cash_drop_v1(TEXT, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_fieldops_cash_drop_v1(TEXT, JSONB) TO authenticated, service_role;
 
 COMMIT;
