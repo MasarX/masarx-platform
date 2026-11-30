@@ -32,17 +32,38 @@ beforeEach(() => {
   };
 });
 
+const customDomain = { hostname: 'console.example.test', service: 'console-dev', enabled: true, previews_enabled: false };
+const otherDomain = { ...customDomain, hostname: 'other.example.test' };
+
 test('names each failed custom-domain condition without printing the host or Worker name', () => {
-  const ok = { hostname: 'console.example.test', service: 'console-dev', enabled: true, previews_enabled: false };
-  expect(customDomainFailures([ok], ok.hostname, ok.service)).toEqual([]);
-  expect(customDomainFailures(null, ok.hostname, ok.service)).toEqual(['result is not a list']);
-  expect(customDomainFailures([], ok.hostname, ok.service)).toEqual(['expected 1 domain, got 0']);
-  const withoutPreviews = { ...ok };
+  expect(customDomainFailures([customDomain], customDomain.hostname, customDomain.service)).toEqual([]);
+  expect(customDomainFailures(null, customDomain.hostname, customDomain.service)).toEqual(['result is not a list']);
+  const withoutPreviews = { ...customDomain, service: 'other', enabled: false };
   delete withoutPreviews.previews_enabled;
-  expect(customDomainFailures([{ ...withoutPreviews, service: 'other', enabled: false }], ok.hostname, ok.service))
-    .toEqual(['service differs', 'enabled=false', 'previews_enabled=undefined']);
-  expect(customDomainFailures([{ ...ok, hostname: 'other.example.test' }], ok.hostname, ok.service).join(' '))
-    .not.toContain('example.test');
+  expect(customDomainFailures([withoutPreviews], customDomain.hostname, customDomain.service))
+    .toEqual(['visible domains=1, matching hostname=1', 'service differs', 'enabled=false', 'previews_enabled=undefined']);
+});
+
+test.each([
+  ['zero visible domains', [], 'visible domains=0, matching hostname=0'],
+  ['one visible domain with a different hostname', [otherDomain], 'visible domains=1, matching hostname=0'],
+  ['two matching domains', [customDomain, customDomain], 'visible domains=2, matching hostname=2'],
+])('reports the counts for %s', (_, domains, counts) => {
+  expect(customDomainFailures(domains, customDomain.hostname, customDomain.service))
+    .toEqual([`expected 1 matching domain (${counts})`]);
+});
+
+test.each([
+  [{ previews_enabled: true }, 'previews_enabled=true'],
+  [{ enabled: 'true' }, 'enabled=string'],
+])('rejects custom-domain flags %j', (flags, failure) => {
+  expect(customDomainFailures([{ ...customDomain, ...flags }], customDomain.hostname, customDomain.service))
+    .toEqual(['visible domains=1, matching hostname=1', failure]);
+});
+
+test('matches one uppercase hostname among the visible domains', () => {
+  const uppercaseDomain = { ...customDomain, hostname: customDomain.hostname.toUpperCase() };
+  expect(customDomainFailures([otherDomain, uppercaseDomain], customDomain.hostname, customDomain.service)).toEqual([]);
 });
 
 test('rejects requests from a different origin before fetching assets', async () => {

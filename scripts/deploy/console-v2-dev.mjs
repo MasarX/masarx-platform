@@ -156,15 +156,19 @@ function prepare() {
 // Names each failed condition without printing the host or Worker name, so public logs show which one to fix.
 export function customDomainFailures(domains, hostname, name) {
   if (!Array.isArray(domains)) return ['result is not a list'];
-  if (domains.length !== 1) return [`expected 1 domain, got ${domains.length}`];
-  const [domain] = domains;
+  const expectedHostname = hostname.toLowerCase();
+  const matches = domains.filter(domain => typeof domain?.hostname === 'string'
+    && domain.hostname.toLowerCase() === expectedHostname);
+  const counts = `visible domains=${domains.length}, matching hostname=${matches.length}`;
+  if (matches.length !== 1) return [`expected 1 matching domain (${counts})`];
+  const [domain] = matches;
   const flag = value => (typeof value === 'boolean' ? value : typeof value);
-  return [
-    domain.hostname !== hostname && 'hostname differs',
+  const failed = [
     domain.service !== name && 'service differs',
     domain.enabled !== true && `enabled=${flag(domain.enabled)}`,
     domain.previews_enabled !== false && `previews_enabled=${flag(domain.previews_enabled)}`,
   ].filter(Boolean);
+  return failed.length ? [counts, ...failed] : [];
 }
 
 export function jsonRequest(url, options, operation, wait = delay) {
@@ -211,7 +215,7 @@ async function deploy() {
     env.GH_TOKEN, operation);
   const hostname = new URL(origin).hostname;
   const checkDomain = async () => {
-    const domains = await cf(`/domains?hostname=${encodeURIComponent(hostname)}`, 'DEV custom-domain readback');
+    const domains = await cf(`/domains?service=${encodeURIComponent(name)}`, 'DEV custom-domain readback');
     const failed = customDomainFailures(domains, hostname, name);
     requireValue(failed.length === 0,
       `The approved custom domain must route to the DEV Worker with previews disabled. Failed: ${failed.join(', ')}.`);
