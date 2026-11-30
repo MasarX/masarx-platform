@@ -49,7 +49,7 @@ async function seed(db, values, stage) {
   const {
     createCrossSurfaceActors, createShipmentViaUi, seedRouteRunWorkflowForShipment, assignRouteRunToDriver,
   } = require('../../tests/integration/helpers/cross-surface-utils');
-  const { createUser, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (input, init) => fetch(input, {
@@ -67,7 +67,7 @@ async function seed(db, values, stage) {
   }
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
-  const { organizationId, branchId, clientId, operatorUserId } = actors;
+  const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
   assert.equal(actors.driverUserId, drivers[0].id);
   await createUser(db, organizationId, drivers[1].email, {
     id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
@@ -76,8 +76,8 @@ async function seed(db, values, stage) {
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
-    "SELECT cached_value FROM public.settings WHERE category = 'scan_policy' AND scope_type = 'client' AND scope_id = $1",
-    [clientId],
+    "SELECT cached_value FROM public.settings WHERE category = 'scan_policy' AND scope_type = 'sender' AND scope_id = $1",
+    [senderId],
   );
   const scanPolicy = {
     ...scan.cached_value,
@@ -89,6 +89,7 @@ async function seed(db, values, stage) {
   };
   const policies = { scan_policy: await upsertPolicy(db, 'scan_policy', 'tenant', organizationId, scanPolicy, 3) };
   await upsertPolicy(db, 'scan_policy', 'client', clientId, scanPolicy, 3);
+  const senderScan = await upsertPolicy(db, 'scan_policy', 'sender', senderId, scanPolicy, 3);
   const otherPolicies = fieldopsPolicyCategories.filter(category => category !== 'scan_policy');
   const { rows: policyDefaults } = await db.query(
     `SELECT s.category, s.cached_value, sv.schema_version
@@ -126,6 +127,18 @@ async function seed(db, values, stage) {
       shipmentId: shipment.shipmentId, trackingNumber: shipment.trackingNumber,
       routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
     });
+  }
+  stage('verify effective stop parcel scan policy for both drivers');
+  for (const driver of drivers) {
+    await setAuthContext(db, driver.id, { organization_id: organizationId });
+    const { rows: [resolved] } = await db.query(
+      'SELECT * FROM api.resolve_scan_policy($1)',
+      [{ organization_id: organizationId, user_id: driver.id, client_id: clientId, sender_id: senderId, resource_id: branchId }],
+    );
+    assert.equal(resolved.scope_type, 'sender');
+    assert.equal(resolved.scope_id, senderId);
+    assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
+    assert.deepEqual(resolved.value, scanPolicy);
   }
   return { organizationId, branchId, operatorUserId, drivers, policies };
 }

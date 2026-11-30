@@ -215,6 +215,8 @@ once after startup. It creates a synthetic tenant, drivers A and B with
 separate assigned stops, and their parcels. Its standard output contains
 only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
 from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
+The seed also verifies the effective stop scan policy as both drivers in
+the generated shipment's sender, client and branch context.
 
 Set the generated tenant's attestation mode with
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
