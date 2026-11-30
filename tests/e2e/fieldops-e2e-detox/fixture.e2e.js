@@ -52,11 +52,24 @@ function tapScreenCenter({ x, y, width, height }) {
     String(Math.round(x + width / 2)), String(Math.round(y + height / 2))]);
 }
 
+function foregroundPermissionGrants() {
+  const app = process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS;
+  const state = execFileSync('adb', ['-s', device.id, 'shell', 'dumpsys', 'package', app], { encoding: 'utf8' });
+  return Object.fromEntries(['COARSE', 'FINE'].map(level => {
+    const permission = new RegExp(`^[ \\t]*android\\.permission\\.ACCESS_${level}_LOCATION: granted=(true|false)\\b`, 'm');
+    const grant = permission.exec(state)?.[1];
+    return [level.toLowerCase(), grant === undefined ? 'unavailable' : grant === 'true'];
+  }));
+}
+
 function allowForegroundLocation(instrument, helper, locationEvidence) {
   const output = execFileSync('adb', [...instrument, '-e', 'mode', 'permission-bounds', helper],
     { encoding: 'utf8' });
-  locationEvidence.permissionPrompt = /^INSTRUMENTATION_RESULT: fieldops_location=(permission-visible|permission-button)\r?$/m
+  locationEvidence.permissionPrompt = /^INSTRUMENTATION_RESULT: fieldops_location=(permission-(?:visible|window-missing|control-missing|control-not-interactable|automation-error))\r?$/m
     .exec(output)?.[1] ?? 'unavailable';
+  if (locationEvidence.permissionPrompt !== 'permission-visible') {
+    locationEvidence.permissionsAtPromptFailure = foregroundPermissionGrants();
+  }
   expect(locationEvidence.permissionPrompt === 'permission-visible').toBe(true);
   const bounds = /^INSTRUMENTATION_RESULT: fieldops_permission_bounds=(-?\d+(?:,-?\d+){3})\r?$/m
     .exec(output)?.[1].split(',').map(Number) ?? [];
@@ -201,6 +214,9 @@ describe('FieldOps Android disposable fixture', () => {
         ? /^package:com\.google\.android\.gms\r?$/m.test(packages.stdout) : 'unavailable',
       beforeFix: locationProviders(),
     };
+    stage('location-permissions-before-save', 'toEqual');
+    diagnostics.location.permissionsBeforeSave = foregroundPermissionGrants();
+    expect(diagnostics.location.permissionsBeforeSave).toEqual({ coarse: false, fine: false });
     stage('save-location', 'tap');
     // Espresso waits for app idleness after tapping, but the permission dialog needs a response first.
     const { enabled, frame } = await saveLocation.getAttributes();

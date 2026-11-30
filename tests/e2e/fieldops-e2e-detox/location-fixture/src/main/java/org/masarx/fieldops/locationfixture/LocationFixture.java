@@ -9,6 +9,7 @@ import android.location.Location;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationServices;
@@ -24,31 +25,40 @@ public final class LocationFixture extends Instrumentation {
         start();
     }
 
-    private Rect waitForForegroundPermissionButton() {
+    private Rect waitForForegroundPermissionButton(Bundle result) {
         UiAutomation automation = getUiAutomation();
         AccessibilityServiceInfo service = automation.getServiceInfo();
-        service.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        service.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
         automation.setServiceInfo(service);
-        // Use the dump command's existing wait budget to observe the button without requiring global UI idleness.
+        // PermissionController owns a separate window from the app under test.
+        boolean sawPermissionWindow = false;
+        boolean sawGrantButton = false;
         long deadline = SystemClock.uptimeMillis() + 10_000;
         while (SystemClock.uptimeMillis() < deadline) {
-            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
-            if (root != null) {
+            for (AccessibilityWindowInfo window : automation.getWindows()) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null) continue;
                 String owner = String.valueOf(root.getPackageName());
-                if (owner.equals("com.android.permissioncontroller") || owner.equals("com.google.android.permissioncontroller")) {
-                    String id = owner + ":id/permission_allow_foreground_only_button";
-                    for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(id)) {
-                        Rect bounds = new Rect();
-                        button.getBoundsInScreen(bounds);
-                        if (button.isVisibleToUser() && button.isEnabled() && !bounds.isEmpty()) {
-                            return bounds;
-                        }
+                if (!owner.equals("com.android.permissioncontroller") && !owner.equals("com.google.android.permissioncontroller")) {
+                    continue;
+                }
+                sawPermissionWindow = true;
+                String id = owner + ":id/permission_allow_foreground_only_button";
+                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(id)) {
+                    sawGrantButton = true;
+                    Rect bounds = new Rect();
+                    button.getBoundsInScreen(bounds);
+                    if (button.isVisibleToUser() && button.isEnabled() && !bounds.isEmpty()) {
+                        return bounds;
                     }
                 }
             }
             SystemClock.sleep(100);
         }
-        throw new IllegalStateException("Foreground location permission button was not visible and enabled");
+        result.putString("fieldops_location", sawGrantButton ? "permission-control-not-interactable"
+                : sawPermissionWindow ? "permission-control-missing" : "permission-window-missing");
+        return null;
     }
 
     @Override
@@ -57,8 +67,12 @@ public final class LocationFixture extends Instrumentation {
         String stage = "input";
         try {
             if ("permission-bounds".equals(arguments.getString("mode"))) {
-                stage = "permission-button";
-                Rect bounds = waitForForegroundPermissionButton();
+                stage = "permission-automation-error";
+                Rect bounds = waitForForegroundPermissionButton(result);
+                if (bounds == null) {
+                    finish(Activity.RESULT_CANCELED, result);
+                    return;
+                }
                 result.putString("fieldops_permission_bounds",
                         bounds.left + "," + bounds.top + "," + bounds.right + "," + bounds.bottom);
                 result.putString("fieldops_location", "permission-visible");
