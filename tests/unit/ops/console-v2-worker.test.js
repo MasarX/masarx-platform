@@ -219,9 +219,9 @@ test('rewrites HTML metadata and replaces only placeholder nonces on each respon
 });
 
 test.each([
-  ['timeout', { name: 'TimeoutError' }],
-  ['HTTP 403', { status: 403 }],
-  ['check failed', { status: '403' }],
+  ['timeout', { name: 'TimeoutError' }, undefined],
+  ['HTTP 403', { status: 403 }, undefined],
+  ['check failed', { status: '403' }, undefined],
   ['HTTP 401', {}, () => 401],
 ])('reports the readout stage and %s without forwarding error details', async (reason, details, readStatus) => {
   const privateError = Object.assign(new Error('private origin and request data'), details);
