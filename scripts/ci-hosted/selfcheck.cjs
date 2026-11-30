@@ -20,7 +20,8 @@ const legacyShimModule = require.resolve('../ops/ci/install-unit-qualification-d
 const { legacyCmdShimTargetPatternFlags, legacyCmdShimTargetPatternSource } = require(legacyShimModule);
 const { generate } = require('./generate-migration-exceptions.cjs');
 const { rewrite, policyDecision } = require('./docker-images.cjs');
-const { sanitize, outputTail, gradleFailureTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
+const { sanitize, outputTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
+const { gradleFailureTail } = require('../../tests/e2e/fieldops-e2e-detox/gradle-failure.cjs');
 const { detect } = require('./tasks.cjs');
 assert.equal(
   installCommandPatternSource,

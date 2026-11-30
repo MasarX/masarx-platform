@@ -57,20 +57,9 @@ function outputTail(value, secrets, lines = 80, bytes = 16384) {
   while ((tail[start] & 0xc0) === 0x80) start++;
   return tail.toString('utf8', start);
 }
-function gradleFailureTail(log, secrets) {
-  const summary = log.split(/^\* What went wrong:\r?$/m)[1]?.split(/^\* (?:Try|Exception is):/m)[0].trim();
-  const lines = log.split(/\r?\n/);
-  const compilerErrors = lines.filter(line => /(?:\.java:\d+: error:|^e: .*\.kt:)/.test(line));
-  const causes = lines.filter(line => /^\s*Caused by:/.test(line));
-  return outputTail([
-    ...compilerErrors,
-    summary ?? 'Gradle did not report a failure section.',
-    ...causes,
-  ].join('\n'), secrets, 24, 4096);
-}
 function failureDetails(result, secrets) {
   return { exitCode: result.status ?? null, signal: result.signal ?? null,
     timeout: result.error?.code === 'ETIMEDOUT', errorCode: result.error?.code || null,
     outputTail: outputTail(`${result.stdout || ''}\n${result.stderr || ''}`, secrets) };
 }
-module.exports = { sanitize, environmentSecrets, outputTail, gradleFailureTail, failureDetails };
+module.exports = { sanitize, environmentSecrets, outputTail, failureDetails };
