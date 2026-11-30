@@ -17,6 +17,7 @@ const env = process.env;
 const assets = resolve('apps/console-v2/dist');
 const worker = resolve('tooling/apps/console-v2-worker/index.mjs');
 const wrangler = resolve('tooling/apps/deploy/node_modules/.bin/wrangler');
+const { cloudflareApi } = JSON.parse(readFileSync(new URL('../../config/ci/managed-hosting.json', import.meta.url), 'utf8'));
 const sha = env.GITHUB_SHA;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runNumberPattern = /^\d+$/;
@@ -250,7 +251,7 @@ async function deploy() {
     'The prepared Worker does not match the configured DEV target.');
 
   const cf = async (path, operation) => {
-    const body = await providerRead(`https://api.cloudflare.com/client/v4/accounts/${account}/workers${path}`,
+    const body = await providerRead(`${cloudflareApi}/accounts/${account}/workers${path}`,
       env.CLOUDFLARE_API_TOKEN, operation);
     if (body?.success !== true || body.result == null) {
       const error = new DeployError(`${operation} returned no result.`);

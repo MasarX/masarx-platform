@@ -8,6 +8,9 @@ name: Report dev deploy failure
 
 permissions: {}
 
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
 jobs:
   report:
     if: >-

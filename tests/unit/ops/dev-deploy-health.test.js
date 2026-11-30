@@ -66,9 +66,9 @@ test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
     }] };
     const mock = [
       'gh() {',
-      '  case "$*" in',
-      '    *"/attempts/"*) printf "%s\\n" "$JOBS" ;;',
-      '    *"state=open"*) printf "%s\\n" "$ISSUES" ;;',
+      '  case "${4:-}" in',
+      '    repos/*/actions/runs/*/attempts/*/jobs*) printf "%s\\n" "$JOBS" ;;',
+      '    repos/*/issues?state=open*) printf "%s\\n" "$ISSUES" ;;',
       '    *) printf "%s\\n" "$@" ;;',
       '  esac',
       '}',

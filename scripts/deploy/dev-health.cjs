@@ -4,6 +4,7 @@ const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('n
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { join } = require('node:path');
+const { cloudflareApi } = require('../../config/ci/managed-hosting.json');
 const { retry } = require('../ci-hosted/process.cjs');
 const { restoreDevAlias, validatePublicKey } = require('../ops/vercel/validate-build');
 
@@ -76,7 +77,7 @@ function workerApi(name, account, token, request = fetch) {
   }
   return async (path, payload) => {
     try {
-      const response = await request(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${name}${path}`, {
+      const response = await request(`${cloudflareApi}/accounts/${account}/workers/scripts/${name}${path}`, {
         method: payload ? 'POST' : 'GET',
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
