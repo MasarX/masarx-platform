@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { EN_STRINGS } from '../../apps/fieldops/src/i18n/strings-en';
+import { AR_STRINGS, EN_STRINGS, type LocaleCode } from '../../apps/fieldops/src/i18n';
+import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const hosted = '@disposable-backend';
@@ -148,7 +149,7 @@ function failureEvidence(error: unknown, drivers: [Driver, Driver]) {
   };
   if (!result) return { kind: error.name === 'TimeoutError' ? 'timeout' : 'error', line,
     code: typeof code === 'string' && sqlCode.test(code) ? code : undefined };
-  const matcher = /^to(?:Be|BeVisible|BeEnabled|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
+  const matcher = /^to(?:Be|BeVisible|BeEnabled|BeGreaterThanOrEqual|ContainEqual|ContainText|Equal|HaveCount|HaveText)$/.test(result.name ?? '')
     ? result.name : 'expect';
   return { kind: 'assertion', line, matcher,
     expected: assertionValue(result.expected, drivers), received: assertionValue(result.actual, drivers) };
@@ -435,8 +436,38 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
   }, evidence);
 });
 
+async function measureTaskRows(page: Page, driver: Driver, locale: LocaleCode) {
+  const strings = locale === 'ar' ? AR_STRINGS : EN_STRINGS;
+  await expect(page.getByRole('textbox', { name: strings.tasksScreen.searchLabel, exact: true })).toBeVisible();
+  const rows = page.getByTestId('mobile-v2-task-row');
+  await expect(rows.getByTestId('mobile-v2-task-tracking-code')
+    .and(page.getByText(driver.trackingNumber, { exact: true }))).toBeVisible();
+  return rows.evaluateAll(elements => elements.map(row => {
+    const title = row.querySelector('[data-testid="mobile-v2-task-title"]');
+    const code = row.querySelector<HTMLElement>('[data-testid="mobile-v2-task-tracking-code"]');
+    const leading = row.firstElementChild;
+    if (!title || !code || !leading) throw new Error('Expected a task title, tracking code, and leading icon');
+
+    const rowBox = row.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
+    const codeBox = code.getBoundingClientRect();
+    const codeStyle = getComputedStyle(code);
+    return {
+      titleWidth: titleBox.width,
+      codeWidth: codeBox.width,
+      codeFullyVisible: codeStyle.visibility === 'visible' && codeBox.width > 0 && codeBox.height > 0
+        && codeBox.left >= rowBox.left && codeBox.right <= rowBox.right
+        && codeBox.top >= rowBox.top && codeBox.bottom <= rowBox.bottom
+        && code.scrollWidth <= code.clientWidth && code.scrollHeight <= code.clientHeight,
+      leadingIconOnRight: leading.getBoundingClientRect().left >= titleBox.right,
+      codeDirection: codeStyle.direction,
+    };
+  }));
+}
+
 test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, info) => {
-  const { drivers: [driver] } = fixture();
+  const { drivers } = fixture();
+  const [driver] = drivers;
   await phase(info, 'design-capture', async () => {
     await readTasks(page);
     const dark = info.project.name.endsWith('-dark');
@@ -447,7 +478,27 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
     mkdirSync(artifactDir(), { recursive: true });
     await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
-  });
+
+    if (info.project.name.startsWith('phone-')) {
+      const en = await measureTaskRows(page, driver, 'en');
+      // The signed-in V2 shell hydrates locale from its saved display preference.
+      await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+      await page.reload();
+      const ar = await measureTaskRows(page, driver, 'ar');
+      for (const [locale, rows] of Object.entries({ en, ar })) {
+        expect(rows.length, `${locale} task rows to measure`).toBeGreaterThan(0);
+        for (const [index, row] of rows.entries()) {
+          const label = `${locale} task row ${index + 1}`;
+          expect(row.titleWidth, `${label} title width >= tracking code width`).toBeGreaterThanOrEqual(row.codeWidth);
+          expect(row.codeFullyVisible, `${label} full tracking code inside the row`).toBe(true);
+          if (locale === 'ar') {
+            expect(row.leadingIconOnRight, `${label} leading icon on the right`).toBe(true);
+            expect(row.codeDirection, `${label} tracking code reads left to right`).toBe('ltr');
+          }
+        }
+      }
+    }
+  }, { drivers, rpcs: [] });
 });
 
 function disposableDatabase() {
