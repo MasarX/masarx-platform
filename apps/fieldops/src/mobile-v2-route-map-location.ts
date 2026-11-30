@@ -1,3 +1,4 @@
+import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import type {
   MobileV2MapLocationReadback,
@@ -84,7 +85,11 @@ export function resolveMobileV2RouteMapGeocodeReadbackStop(
   return mapStops.find(mobileV2MapStopHasGeocodeReadback) ?? null;
 }
 
-export function formatMobileV2MapStopCoordinateLine(stop: MobileV2MapStop): string | null {
+// #1143: display labels take the caller's catalog; English when none is given.
+export function formatMobileV2MapStopCoordinateLine(
+  stop: MobileV2MapStop,
+  strings: FieldOpsStrings = EN_STRINGS,
+): string | null {
   if (
     typeof stop.latitude !== "number" ||
     !Number.isFinite(stop.latitude) ||
@@ -95,7 +100,7 @@ export function formatMobileV2MapStopCoordinateLine(stop: MobileV2MapStop): stri
   }
   const accuracy =
     typeof stop.accuracyM === "number" && Number.isFinite(stop.accuracyM)
-      ? ` - +/-${Math.round(stop.accuracyM)} m`
+      ? ` - ${strings.routeMap.accuracyRange.replace("{m}", String(Math.round(stop.accuracyM)))}`
       : "";
   return `${stop.latitude.toFixed(5)}, ${stop.longitude.toFixed(5)}${accuracy}`;
 }
@@ -108,42 +113,51 @@ function normalizeMobileV2GeocodeToken(value: string | null | undefined): string
   return normalized !== "" ? normalized : null;
 }
 
-function formatMobileV2GeocodeStatusLabel(value: string | null | undefined): string | null {
+function formatMobileV2GeocodeStatusLabel(
+  value: string | null | undefined,
+  labels: FieldOpsStrings["routeMap"]["geocodeStatus"],
+): string | null {
   const token = normalizeMobileV2GeocodeToken(value);
   if (token === null) return null;
   if (token === "geocoded" || token === "verified" || token === "resolved" || token === "matched") {
-    return "Verified";
+    return labels.verified;
   }
-  if (token === "review_required" || token === "needs_review") return "Needs review";
-  if (token === "failed" || token === "error") return "Location needs review";
-  if (token === "pending") return "Verification pending";
+  if (token === "review_required" || token === "needs_review") return labels.needsReview;
+  if (token === "failed" || token === "error") return labels.locationNeedsReview;
+  if (token === "pending") return labels.pending;
   return null;
 }
 
-function formatMobileV2GeocodeAccuracyLabel(value: string | null | undefined): string | null {
+function formatMobileV2GeocodeAccuracyLabel(
+  value: string | null | undefined,
+  labels: FieldOpsStrings["routeMap"]["geocodeAccuracy"],
+): string | null {
   const token = normalizeMobileV2GeocodeToken(value);
   if (token === null) return null;
-  if (token.includes("rooftop")) return "Rooftop";
-  if (token.includes("entrance")) return "Entrance";
-  if (token.includes("parcel")) return "Parcel";
-  if (token.includes("centroid")) return "Locality centroid";
-  if (token.includes("street")) return "Street";
-  if (token.includes("district")) return "District";
-  if (token.includes("city")) return "City";
+  if (token.includes("rooftop")) return labels.rooftop;
+  if (token.includes("entrance")) return labels.entrance;
+  if (token.includes("parcel")) return labels.parcel;
+  if (token.includes("centroid")) return labels.centroid;
+  if (token.includes("street")) return labels.street;
+  if (token.includes("district")) return labels.district;
+  if (token.includes("city")) return labels.city;
   return null;
 }
 
-function formatMobileV2GeocodeMatchLabel(value: string | null | undefined): string | null {
+function formatMobileV2GeocodeMatchLabel(
+  value: string | null | undefined,
+  labels: FieldOpsStrings["routeMap"]["geocodeMatch"],
+): string | null {
   const token = normalizeMobileV2GeocodeToken(value);
   if (token === null) return null;
   if (token.includes("sa_short_code") || (token.includes("short") && token.includes("code"))) {
-    return "Short address match";
+    return labels.shortAddress;
   }
-  if (token.includes("district")) return "District match";
-  if (token.includes("locality")) return "Locality match";
-  if (token.includes("address")) return "Address match";
-  if (token.includes("exact")) return "Exact match";
-  if (token.includes("fuzzy")) return "Close match";
+  if (token.includes("district")) return labels.district;
+  if (token.includes("locality")) return labels.locality;
+  if (token.includes("address")) return labels.address;
+  if (token.includes("exact")) return labels.exact;
+  if (token.includes("fuzzy")) return labels.fuzzy;
   return null;
 }
 
@@ -151,11 +165,15 @@ function pushUniqueMobileV2LocationLabel(labels: string[], value: string | null)
   if (value !== null && !labels.includes(value)) labels.push(value);
 }
 
-export function formatMobileV2MapStopGeocodeLine(stop: MobileV2MapStop): string | null {
+export function formatMobileV2MapStopGeocodeLine(
+  stop: MobileV2MapStop,
+  strings: FieldOpsStrings = EN_STRINGS,
+): string | null {
+  const labels = strings.routeMap;
   const parts: string[] = [];
-  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeStatusLabel(stop.geocodingStatus));
-  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeAccuracyLabel(stop.geocodingAccuracy));
-  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeMatchLabel(stop.geocodingMatch));
+  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeStatusLabel(stop.geocodingStatus, labels.geocodeStatus));
+  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeAccuracyLabel(stop.geocodingAccuracy, labels.geocodeAccuracy));
+  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeMatchLabel(stop.geocodingMatch, labels.geocodeMatch));
   return parts.length > 0 ? parts.join(" - ") : null;
 }
 
@@ -177,11 +195,12 @@ export function buildMobileV2StopLocationReadback(
     | "geocodingProvider"
     | "geocodingMatch"
   > | null,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): MobileV2StopLocationReadback | null {
   if (stop === null) return null;
   const shortAddress = formatMobileV2MapStopShortAddress(stop as MobileV2MapStop);
-  const coordinateLine = formatMobileV2MapStopCoordinateLine(stop as MobileV2MapStop);
-  const geocodeLine = formatMobileV2MapStopGeocodeLine(stop as MobileV2MapStop);
+  const coordinateLine = formatMobileV2MapStopCoordinateLine(stop as MobileV2MapStop, strings);
+  const geocodeLine = formatMobileV2MapStopGeocodeLine(stop as MobileV2MapStop, strings);
   if (shortAddress === null && coordinateLine === null && geocodeLine === null) return null;
   return Object.freeze({
     shortAddress,
@@ -296,24 +315,30 @@ export function buildMobileV2RouteMapLocationError(message: string): MobileV2Map
 
 export function formatMobileV2MapLocationChipLabel(
   location: MobileV2MapLocationReadback,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  if (location.status === "saving") return "Saving location";
-  if (location.status === "error") return location.message ?? "Location failed";
-  return "Location saved";
+  if (location.status === "saving") return strings.routeMap.savingLocation;
+  if (location.status === "error") return location.message ?? strings.routeMap.locationFailed;
+  return strings.routeMap.locationSaved;
 }
 
 export function formatMobileV2MapLocationIdentityLine(
   location: MobileV2MapLocationReadback,
   fallbackStopSeq: number,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  return location.routeStopLabel ?? `Stop ${fallbackStopSeq}`;
+  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
 }
 
 export function formatMobileV2MapLocationCoordinateLine(
   location: MobileV2MapLocationReadback,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
   const lat = location.latitude?.toFixed(5) ?? "?";
   const lng = location.longitude?.toFixed(5) ?? "?";
-  const accuracy = location.accuracyM !== null ? ` - ${Math.round(location.accuracyM)}m` : "";
+  const accuracy =
+    location.accuracyM !== null
+      ? ` - ${strings.routeMap.accuracyMeters.replace("{m}", String(Math.round(location.accuracyM)))}`
+      : "";
   return `${lat}, ${lng}${accuracy}`;
 }
