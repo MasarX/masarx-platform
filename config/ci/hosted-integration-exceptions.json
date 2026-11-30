@@ -1,11 +1,5 @@
 [
   {
-    "file": "tests/integration/000_settings-global-defaults-schema.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/command-dashboard-kpi-backfill.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
