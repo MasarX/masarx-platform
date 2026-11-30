@@ -4114,14 +4114,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     (item: MobileV2NavigationItem) => {
       const nextTabId = resolveMobileV2NavigationTargetId(item);
       if (nextTabId === activeTabId) return;
-      startTabTransition(() => {
-        setActiveTabId(nextTabId);
-        setToast({
-          id: `${item.id}-${Date.now()}`,
-          message: `Opened ${item.label}`,
-          kind: "info",
-        });
-      });
+      // #1093: the shell heading announces the destination; navigation raises no toast.
+      startTabTransition(() => setActiveTabId(nextTabId));
     },
     [activeTabId, startTabTransition],
   );
