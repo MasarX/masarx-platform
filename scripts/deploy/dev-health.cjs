@@ -46,6 +46,8 @@ async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait
       !['/', '/healthz', '/auth/v1/health'].includes(path)) {
     throw new Error('Invalid health check origin');
   }
+  const headers = apiKey ? { apikey: apiKey } : {};
+  if (path === '/') headers.Accept = 'text/html';
   return retry('dev health check', async () => {
     let url = new URL(path, start);
     const signal = AbortSignal.timeout(5_000);
@@ -56,7 +58,7 @@ async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait
           cache: 'no-store',
           redirect: 'manual',
           signal,
-          headers: apiKey ? { apikey: apiKey } : undefined,
+          headers,
         });
       } catch {
         throw new Error('Health request failed');

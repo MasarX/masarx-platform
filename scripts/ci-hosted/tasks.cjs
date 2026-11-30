@@ -60,7 +60,7 @@ async function main() {
   if (command === 'detect') return detect(subject);
   if (command === 'install') return install(checked, subject === 'cached-workspace');
   if (command === 'lint') {
-    for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker']) {
+    for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker', 'lint:ci:action-pins']) {
       npmScript(name);
     }
     if (exists('supabase/migrations')) {

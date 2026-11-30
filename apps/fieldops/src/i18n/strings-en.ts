@@ -1146,6 +1146,11 @@ export const EN_STRINGS = {
   cashDrop: {
     countedEmpty: "Count the cash and enter the amount to submit",
   },
+  codLedger: {
+    collected: "Collected",
+    expected: "Expected",
+    variance: "Variance",
+  },
   loaderToday: {
     quickActionsErrorTitle: "Quick actions unavailable",
     quickActionsErrorMessage: "We couldn't load your quick actions. Try again.",

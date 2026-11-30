@@ -580,6 +580,13 @@
       "loading": "Loading…",
       "listAria": "Options"
     },
+    "addressAutocomplete": {
+      "placeholder": "Start typing an address...",
+      "searching": "Searching addresses...",
+      "empty": "No addresses found",
+      "minChars": "Type at least {min} characters",
+      "manualEntry": "Manual entry — address autocomplete not configured"
+    },
     "timePicker": {
       "ariaLabel": "Select time"
     },

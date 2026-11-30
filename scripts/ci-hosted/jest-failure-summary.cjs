@@ -76,6 +76,23 @@ function unexpectedFailures(report, lane) {
   return listed;
 }
 
+function perFileResults(suites) {
+  return suites.map(suite => {
+    let passed = 0;
+    let failed = 0;
+    for (const test of suite.tests) {
+      if (test.status === 'passed') passed++;
+      if (test.status === 'failed') failed++;
+    }
+    const skipped = suite.tests.length - passed - failed;
+    // The path is literal text inside <pre>. Keep it on one line and inert in the Actions log too.
+    const file = suite.file.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+      .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('[', '&#91;');
+    const status = suite.status === 'failed' ? 'FAIL' : 'PASS';
+    return `${status} ${file} (${passed} passed, ${failed} failed, ${skipped} not run)`;
+  });
+}
+
 function main() {
   const lane = process.argv[2];
   if (!['unit', 'ui'].includes(lane) || !process.env.GITHUB_STEP_SUMMARY) return;
@@ -84,8 +101,17 @@ function main() {
   const file = 'ci-reports/jest-results.' + lane + suffix + '.json';
   if (!fs.existsSync(file)) return;
   const report = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!report.unexpected || report.lane !== lane || report.shard !== shard || report.proposedDiagnostics
+  if (report.lane !== lane || report.shard !== shard || report.proposedDiagnostics
     || report.sha !== process.env.GITHUB_SHA || !/^[a-f\d]{40}$/.test(report.sha)) return;
+  if (process.argv[3] === '--per-file') {
+    const lines = perFileResults(report.suites);
+    if (!lines.length) return;
+    const rows = lines.join('\n');
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Unit Jest per-file results\n\n<pre>\n${rows}\n</pre>\n`);
+    console.log(rows);
+    return;
+  }
+  if (!report.unexpected) return;
   const listed = unexpectedFailures(report, lane);
   const omitted = report.unexpected - listed.length;
   const artifactUrl = process.env.JEST_ARTIFACT_URL;
@@ -96,4 +122,7 @@ function main() {
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
 }
 
-try { main(); } catch { console.log('Jest assertion summary unavailable'); }
+if (require.main === module) {
+  try { main(); } catch { console.log('Jest summary unavailable'); }
+}
+module.exports = { perFileResults };
