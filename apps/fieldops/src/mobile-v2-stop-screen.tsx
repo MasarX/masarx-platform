@@ -9,10 +9,11 @@
 // the renderer; it's a pure function of theme + stop.
 
 import * as React from "react";
-import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { StatusText } from "./mobile-status-announcement";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -364,26 +365,6 @@ function StopStat({
   );
 }
 
-/**
- * "Action logged" readback as a polite live region, announced on iOS when the text changes.
- * Its own component so the screen calls no hook and stays callable as a plain function.
- */
-function MobileV2ActionLoggedReadback(props: {
-  readonly text: string;
-  readonly style: React.ComponentProps<typeof Text>["style"];
-}): React.ReactElement {
-  const { text } = props;
-  React.useEffect(() => {
-    // accessibilityLiveRegion is Android-only, so iOS needs an explicit announcement (WCAG 4.1.3).
-    if (Platform.OS === "ios" && text !== "") AccessibilityInfo.announceForAccessibility(text);
-  }, [text]);
-  return (
-    <Text accessibilityLiveRegion="polite" style={props.style}>
-      {text}
-    </Text>
-  );
-}
-
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
   const { theme, stop } = props;
   const strings = getStrings(resolveLocaleCode(props.locale));
@@ -583,14 +564,16 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
 
         {props.intentReadback ? (
           <FxCard theme={theme}>
-            <MobileV2ActionLoggedReadback
-              text={actionLoggedText}
+            <StatusText
+              politeness="polite"
               style={{
                 ...sansSemibold,
                 color: props.intentReadback.status === "synced" ? theme.success : theme.warning,
                 fontSize: MOBILE_V2_TYPE_SIZES.body,
               }}
-            />
+            >
+              {actionLoggedText}
+            </StatusText>
           </FxCard>
         ) : null}
 

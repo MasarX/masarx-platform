@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -746,7 +747,7 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
           borderWidth: 1,
           borderColor: palette.fg,
         }}
-        accessibilityRole="alert"
+        {...statusAnnouncementProps(kind === "danger" ? "assertive" : "polite")}
       >
         <FxIcon name={palette.icon} size={18} color={palette.fg} />
         <Text
@@ -760,6 +761,7 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
         >
           {props.toast.message}
         </Text>
+        <StatusAnnouncer message={props.toast.message} />
       </View>
     </View>
   );

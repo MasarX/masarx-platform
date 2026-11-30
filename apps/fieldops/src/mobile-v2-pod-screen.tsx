@@ -13,6 +13,7 @@
 // the inline fail-reason flow (filterPodFailReasons / resolvePodSubmitGate).
 
 import * as React from "react";
+import { StatusText } from "./mobile-status-announcement";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
@@ -913,9 +914,9 @@ function PodHandoverCard(props: {
         {props.loading || props.modes.length === 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {/* One status line that stays mounted from loading to failed, so the change is announced once. */}
-            <Text style={textStyle} accessibilityLiveRegion="polite">
+            <StatusText style={textStyle} politeness="polite">
               {props.loading ? pod.handoverLoading : pod.handoverUnavailable}
-            </Text>
+            </StatusText>
             {!props.loading && props.onRetry !== undefined ? (
               <FxButton theme={props.theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetry}>
                 {pod.handoverRetry}
@@ -964,10 +965,10 @@ function PodHandoverCard(props: {
               );
             })}
             {props.selected !== null ? (
-              <Text style={textStyle} accessibilityLiveRegion="polite">
+              <StatusText style={textStyle} politeness="polite">
                 {pod.handoverRequires.replace("{list}", () =>
                   props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]).join(", "))}
-              </Text>
+              </StatusText>
             ) : null}
           </View>
         )}
@@ -1107,8 +1108,8 @@ function PodArtifactGateMessage(props: {
   return (
     <FxRow gap={MOBILE_V2_SPACING.sm} align="center" style={{ marginTop: MOBILE_V2_SPACING.md }}>
       <FxIcon name="alert" size={15} color={t.warning} />
-      <Text
-        accessibilityRole="alert"
+      <StatusText
+        politeness="assertive"
         style={{
           flex: 1,
           color: t.warning,
@@ -1117,7 +1118,7 @@ function PodArtifactGateMessage(props: {
         }}
       >
         {props.message}
-      </Text>
+      </StatusText>
     </FxRow>
   );
 }
@@ -1396,9 +1397,8 @@ function PodCaptureError(props: {
   readonly message: string;
 }): React.ReactElement {
   return (
-    <Text
-      accessibilityRole="alert"
-      accessibilityLiveRegion="assertive"
+    <StatusText
+      politeness="assertive"
       style={{
         color: props.theme.danger,
         fontSize: MOBILE_V2_TYPE_SIZES.body,
@@ -1407,7 +1407,7 @@ function PodCaptureError(props: {
       }}
     >
       {props.message}
-    </Text>
+    </StatusText>
   );
 }
 

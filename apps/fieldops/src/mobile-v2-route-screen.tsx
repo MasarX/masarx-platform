@@ -18,6 +18,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxChipButton, FxRow, FxStatusDot } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
@@ -541,7 +542,8 @@ export function MobileV2RouteScreen(
             >
               <FxIcon name="search" size={26} color={theme.muted} />
             </View>
-            <Text
+            <StatusText
+              politeness="polite"
               style={{
                 fontSize: 15,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -550,7 +552,7 @@ export function MobileV2RouteScreen(
               }}
             >
               No stops match this view
-            </Text>
+            </StatusText>
             <Text
               style={{
                 fontSize: 12,

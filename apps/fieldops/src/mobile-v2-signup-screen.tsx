@@ -19,6 +19,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -464,8 +465,8 @@ export function MobileV2SignupScreen(
         ) : null}
 
         {props.errorMessage !== null && props.errorMessage !== undefined && props.errorMessage.length > 0 ? (
-          <Text
-            accessibilityLiveRegion="polite"
+          <StatusText
+            politeness="assertive"
             style={{
               fontSize: 12,
               color: theme.danger,
@@ -474,7 +475,7 @@ export function MobileV2SignupScreen(
             }}
           >
             {props.errorMessage}
-          </Text>
+          </StatusText>
         ) : null}
       </ScrollView>
 
