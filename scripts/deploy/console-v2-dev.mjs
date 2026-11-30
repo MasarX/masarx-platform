@@ -153,18 +153,24 @@ function prepare() {
   }));
 }
 
+function matchesCustomDomainHostname(domain, hostname) {
+  return typeof domain?.hostname === 'string' && domain.hostname.toLowerCase() === hostname.toLowerCase();
+}
+
 // Names each failed condition without printing the host or Worker name, so public logs show which one to fix.
 export function customDomainFailures(domains, hostname, name) {
   if (!Array.isArray(domains)) return ['result is not a list'];
-  if (domains.length !== 1) return [`expected 1 domain, got ${domains.length}`];
-  const [domain] = domains;
+  const matches = domains.filter(domain => matchesCustomDomainHostname(domain, hostname));
+  const counts = `visible domains=${domains.length}, matching hostname=${matches.length}`;
+  if (matches.length !== 1) return [`expected 1 matching domain (${counts})`];
+  const [domain] = matches;
   const flag = value => (typeof value === 'boolean' ? value : typeof value);
-  return [
-    domain.hostname !== hostname && 'hostname differs',
+  const failed = [
     domain.service !== name && 'service differs',
     domain.enabled !== true && `enabled=${flag(domain.enabled)}`,
     domain.previews_enabled !== false && `previews_enabled=${flag(domain.previews_enabled)}`,
   ].filter(Boolean);
+  return failed.length ? [counts, ...failed] : [];
 }
 
 export function jsonRequest(url, options, operation, wait = delay) {
@@ -189,6 +195,32 @@ function providerRead(url, token, operation) {
   return jsonRequest(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }, operation);
 }
 
+function workerScriptPath(name) {
+  return `/scripts/${encodeURIComponent(name)}`;
+}
+
+export async function checkDomain(cf, hostname, name) {
+  const domains = await cf(`/domains?service=${encodeURIComponent(name)}`, 'DEV custom-domain readback');
+  const failed = customDomainFailures(domains, hostname, name);
+  const script = workerScriptPath(name);
+  if (failed.length && Array.isArray(domains) && !domains.some(domain => matchesCustomDomainHostname(domain, hostname))) {
+    const unavailable = error => Number.isInteger(error?.status) ? `unavailable (HTTP ${error.status})` : 'unavailable';
+    const [accountDomains, workerVisible] = await Promise.all([
+      // shortcut: Count the first page, use pagination metadata if an account-wide total is needed.
+      cf('/domains', 'DEV account domains readback')
+        .then(result => Array.isArray(result) ? result.length : 'unavailable', unavailable),
+      cf(`${script}/settings`, 'DEV Worker settings readback')
+        .then(() => 'yes', error => error?.status === 404 || error?.hasCloudflareError === true ? 'no' : unavailable(error)),
+    ]);
+    failed.push(`account domains=${accountDomains}`, `worker visible=${workerVisible}`);
+  }
+  requireValue(failed.length === 0,
+    `The approved custom domain must route to the DEV Worker with previews disabled. Failed: ${failed.join(', ')}.`);
+  const subdomain = await cf(`${script}/subdomain`, 'DEV Worker subdomain readback');
+  requireValue(subdomain.enabled === false && subdomain.previews_enabled === false,
+    'Disable the DEV Worker provider subdomain and preview URLs before deploying.');
+}
+
 async function deploy() {
   const origin = targetOrigin();
   const name = env.CLOUDFLARE_WORKER_CONSOLE_V2;
@@ -203,22 +235,18 @@ async function deploy() {
   const cf = async (path, operation) => {
     const body = await providerRead(`https://api.cloudflare.com/client/v4/accounts/${account}/workers${path}`,
       env.CLOUDFLARE_API_TOKEN, operation);
-    requireValue(body.success === true && body.result != null, `${operation} returned no result.`);
+    if (body?.success !== true || body.result == null) {
+      const error = new DeployError(`${operation} returned no result.`);
+      error.hasCloudflareError = body?.success === false && Array.isArray(body.errors)
+        && body.errors.some(entry => Number.isInteger(entry?.code));
+      throw error;
+    }
     return body.result;
   };
-  const script = `/scripts/${encodeURIComponent(name)}`;
+  const script = workerScriptPath(name);
   const github = (path, operation) => providerRead(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}${path}`,
     env.GH_TOKEN, operation);
   const hostname = new URL(origin).hostname;
-  const checkDomain = async () => {
-    const domains = await cf(`/domains?hostname=${encodeURIComponent(hostname)}`, 'DEV custom-domain readback');
-    const failed = customDomainFailures(domains, hostname, name);
-    requireValue(failed.length === 0,
-      `The approved custom domain must route to the DEV Worker with previews disabled. Failed: ${failed.join(', ')}.`);
-    const subdomain = await cf(`${script}/subdomain`, 'DEV Worker subdomain readback');
-    requireValue(subdomain.enabled === false && subdomain.previews_enabled === false,
-      'Disable the DEV Worker provider subdomain and preview URLs before deploying.');
-  };
   const activeVersion = async () => {
     const { deployments } = await cf(`${script}/deployments`, 'DEV Worker deployment readback');
     requireValue(Array.isArray(deployments), 'Cloudflare did not return a deployment list.');
@@ -249,7 +277,7 @@ async function deploy() {
   };
   const superseded = () => appendFileSync(env.GITHUB_OUTPUT, 'superseded=true\n');
 
-  await checkDomain();
+  await checkDomain(cf, hostname, name);
   if (!await deploymentAllowed()) return superseded();
   const digest = createHash('sha256');
   for (const file of globSync('**/*', { cwd: assets }).sort()) {
@@ -263,7 +291,7 @@ async function deploy() {
   workerCommand(['versions', 'upload', '--tag', tag, '--message', artifactDigest],
     'Cloudflare rejected the Console V2 Worker version upload.');
 
-  await checkDomain();
+  await checkDomain(cf, hostname, name);
   if (!await deploymentAllowed()) return superseded();
   workerCommand(['versions', 'deploy', '--version-tag', `${tag}@100%`, '--yes'],
     'Cloudflare rejected the Console V2 Worker version deployment.');
@@ -271,7 +299,7 @@ async function deploy() {
   requireValue(uploaded?.annotations?.['workers/tag'] === tag
     && uploaded.annotations['workers/message'] === artifactDigest,
   'Active Cloudflare version does not match this checkout and asset digest.');
-  await checkDomain();
+  await checkDomain(cf, hostname, name);
   appendFileSync(env.GITHUB_STEP_SUMMARY, `\nConsole V2 DEV · commit \`${sha}\` · assets SHA-256 \`${artifactDigest}\` · Worker version \`${uploaded.id}\`\n`);
 }
 
