@@ -7,7 +7,7 @@ fail() {
   exit 1
 }
 
-[[ ${GITHUB_REF:-} == refs/heads/main && ${DEPLOY_TARGET_ENV:-} == stg &&
+[[ ${GITHUB_REF:-} == refs/tags/v*-rc.* && ${DEPLOY_TARGET_ENV:-} == stg &&
    ${SUPABASE_PROJECT_REF:-} =~ ^[a-z]{20}$ &&
    ${STG_BACKUP_POOLER_HOST:-} =~ ^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$ &&
    -n ${STG_BACKUP_DB_PASSWORD:-} && ${STG_BACKUP_PASSPHRASE:-} =~ ^[a-fA-F0-9]{64}$ ]] || fail configuration

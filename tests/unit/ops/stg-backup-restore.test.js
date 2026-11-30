@@ -3,6 +3,7 @@ const { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync 
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
+const { guard } = require('../../../scripts/deploy/apply-guard.cjs');
 
 const root = resolve(__dirname, '../../..');
 const script = 'scripts/deploy/stg-backup-restore.sh';
@@ -39,12 +40,44 @@ test('uploads only the encrypted archive after a successful, manually dispatched
   expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
   const job = workflow.jobs['backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
-  expect(job.if).toBe("github.ref == 'refs/heads/main'");
+  expect(job.if).toBe("github.ref_type == 'tag'");
+  expect(workflow.on.workflow_dispatch.inputs.expected_sha.required).toBe(true);
+  expect(job.steps.at(-3).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
   expect(job.steps.at(-2).run).toBe(`bash ${script}`);
   expect(job.steps.at(-1)).toMatchObject({ with: {
     path: '${{ runner.temp }}/stg-backup.tar.gpg', 'retention-days': 1, 'if-no-files-found': 'error',
   } });
   expect(job.steps.at(-1).if).toBeUndefined();
+});
+
+test.each([true, false])('validates the annotated candidate before backup with matching SHA %s', async matches => {
+  const directory = mkdtempSync(join(tmpdir(), 'stg-backup-bind-'));
+  const sha = 'a'.repeat(40);
+  const tagSha = 'b'.repeat(40);
+  const tag = 'v0.1.0-rc.1';
+  const repo = 'fixture/repo';
+  const api = 'https://api.github.com';
+  const replies = new Map([
+    ['/git/ref/heads/main', { object: { sha } }],
+    [`/git/ref/tags/${tag}`, { object: { type: 'tag', sha: tagSha } }],
+    [`/git/tags/${tagSha}`, { object: { type: 'commit', sha } }],
+    [`/compare/${sha}...${sha}`, { status: 'identical' }],
+  ]);
+  const request = jest.fn(async url => Response.json(replies.get(url.slice(`${api}/repos/${repo}`.length)) ?? {}));
+  try {
+    await expect(guard({
+      GITHUB_API_URL: api,
+      GITHUB_REPOSITORY: repo,
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REF: `refs/tags/${tag}`,
+      GITHUB_SHA: sha,
+      EXPECTED_SHA: matches ? sha : tagSha,
+      GITHUB_STEP_SUMMARY: join(directory, 'summary'),
+    }, request, true)).resolves.toBe(matches ? 0 : 1);
+    expect(request).toHaveBeenCalledTimes(matches ? 4 : 3);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test.each([
@@ -69,7 +102,7 @@ test.each([
         GNUPGHOME: gpgHome,
         RUNNER_TEMP: directory,
         GITHUB_STEP_SUMMARY: summary,
-        GITHUB_REF: 'refs/heads/main',
+        GITHUB_REF: 'refs/tags/v0.1.0-rc.1',
         GITHUB_SHA: 'a'.repeat(40),
         GITHUB_RUN_ATTEMPT: '1',
         DEPLOY_TARGET_ENV: 'stg',
