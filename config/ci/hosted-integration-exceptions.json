@@ -171,14 +171,6 @@
     "maxSkipped": 2
   },
   {
-    "file": "tests/integration/cross-surface-delivery.test.js",
-    "kind": "known-failure",
-    "runner": "Hosted integration",
-    "reason": "Hosted results differ from the current integration assertions",
-    "issue": "#575",
-    "expires": "2026-12-08"
-  },
-  {
     "file": "tests/integration/mapping-studio-runtime-save.test.js",
     "kind": "known-failure",
     "runner": "Hosted integration",
