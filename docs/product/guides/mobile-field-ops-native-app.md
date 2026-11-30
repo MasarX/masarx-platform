@@ -26,6 +26,7 @@
 
 ## Row-driven UI model (mobile = config)
 - Navigation/modules come from `ui_navigation` with `apps.mobile` (ladder-resolved) and are filtered by capabilities/access policy server-side.
+- FieldOps V2 reads map, scan, proof-of-delivery, loader, incident, pickup, damage severity and delivery slot policies through dedicated authenticated RPCs. The server rejects requests for another tenant. The shared settings resolver requires the service role.
 - Screen behavior comes from registries + schemas:
   - `ui_read_registry` (resources/columns/filters/related)
   - `ui_command_registry` (actions, selection rules, execution type)
