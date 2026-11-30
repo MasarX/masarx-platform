@@ -114,6 +114,15 @@ jobs:
         run: bash tests/e2e/fieldops-e2e-detox/boot-emulator.sh
       - name: Run the native Detox suite
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh smoke
+      - &upload_detox_evidence
+        name: Upload FieldOps Detox evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.job }}-detox-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fieldops-detox-evidence
+          retention-days: 1
+          if-no-files-found: ignore
       - &stop_emulator
         name: Stop the Android emulator
         if: always()
@@ -170,6 +179,7 @@ jobs:
       - *boot_emulator
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
+      - *upload_detox_evidence
       - *stop_emulator
       - name: Stop the shared disposable backend
         if: always() && steps.backend.outcome != 'skipped'

@@ -17,12 +17,15 @@ esac
 
 results=$(mktemp -d "$RUNNER_TEMP/fieldops-detox.XXXXXX")
 trap 'rm -rf -- "$results"' EXIT
+export FIELDOPS_DETOX_RAW="$results"
 
-# Detox errors can contain input values. Publish only case names and outcomes.
 status=0
 npm exec -- detox test --config-path "$suite/.detoxrc.js" --configuration android.ci \
+  --artifacts-location "$results/artifacts/" \
   --json --outputFile "$results/results.json" --runTestsByPath "$suite/$mode.e2e.js" \
   > "$results/detox.log" 2>&1 || status=$?
+
+node "$suite/hosted-evidence.cjs" "$mode" "$results" "$RUNNER_TEMP/fieldops-detox-evidence" "$status"
 
 if [[ ! -s "$results/results.json" ]]; then
   echo '::error::Detox did not produce case results. Check runner and instrumentation initialization.'

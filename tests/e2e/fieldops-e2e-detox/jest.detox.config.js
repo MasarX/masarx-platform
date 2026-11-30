@@ -7,7 +7,9 @@
 /** @type {import('jest').Config} */
 module.exports = {
   rootDir: __dirname,
-  testEnvironment: "detox/runners/jest/testEnvironment",
+  testEnvironment: process.env.FIELDOPS_DETOX_RAW
+    ? "<rootDir>/hosted-jest-environment.cjs"
+    : "detox/runners/jest/testEnvironment",
   testRunner: "jest-circus/runner",
   testMatch: ["<rootDir>/**/*.e2e.ts", "<rootDir>/**/*.e2e.js"],
   reporters: ["detox/runners/jest/reporter"],

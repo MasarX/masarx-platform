@@ -76,7 +76,7 @@ module.exports = {
           testBinaryPath: path.join(ciApkDir, 'fieldops-androidTest.apk'),
         },
         artifacts: {
-          plugins: { log: 'none', screenshot: 'none', video: 'none', timeline: 'none' },
+          plugins: { log: 'failing', screenshot: 'failing', video: 'none', timeline: 'none' },
         },
       },
     }),

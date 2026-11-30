@@ -51,8 +51,10 @@ Detox signs in as generated drivers. It checks persisted registration, shift, lo
 and parcel scan writes with enforcement off. It then enables enforcement for the generated
 tenant, starts a fresh app install and checks that the emulator receives the native-device
 refusal and leaves the second driver's writes unchanged. The backend helper verifies the
-effective policy. The workflow reports case names and outcomes and stops the disposable
-backend after the run.
+effective policy. The workflow uploads the case outcomes and redacted failure messages,
+Detox logs, and captured Android view hierarchies. The smoke job includes failure
+screenshots. The fixture job renders a redacted layout from the captured hierarchy
+without exposing input or keyboard pixels. The disposable backend stops after the run.
 
 ## Test Suites
 
