@@ -30,7 +30,7 @@ if ! android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/androi
 const { readFileSync } = require('node:fs');
 const { environmentSecrets, outputTail } = require('../../scripts/ci-hosted/diagnostics.cjs');
 const log = readFileSync(process.argv[2], 'utf8');
-const gradleError = /^\* What went wrong:\r?\n([\s\S]*?)(?:\r?\n\* Try:|$)/m.exec(log)?.[1];
+const gradleError = log.split(/^\* What went wrong:\r?$/m)[1]?.split(/^\* (?:Try|Exception is):/m)[0].trim();
 const compilerErrors = log.split(/\r?\n/).filter(line => /(?:\.java:\d+: error:|^e: .*\.kt:)/.test(line));
 const secrets = [...environmentSecrets(), process.env.RUNNER_TEMP, process.env.GITHUB_WORKSPACE, process.env.HOME];
 process.stderr.write(outputTail([...compilerErrors, gradleError ?? 'Gradle did not report a failure section.'].join('\n'), secrets, 24, 4096) + '\n');
