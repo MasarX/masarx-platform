@@ -9,7 +9,7 @@ case "${1:-}" in
       exit 1
     fi
     npm ci --ignore-scripts --no-audit --no-fund
-    "$sdkmanager" "platforms;android-36" "build-tools:$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+    "$sdkmanager" "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
     ;;
   prebuild)
     expo=../../node_modules/expo

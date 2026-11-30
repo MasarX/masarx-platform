@@ -3,6 +3,7 @@
 const { createHash, sign } = require('node:crypto');
 const { appendFileSync, readFileSync } = require('node:fs');
 const { package_name: packageName, play_internal: play } = require('../../../config/ci/fieldops-android.json');
+const { parseRetryAfterMs } = require('../ci/github-api.js');
 
 // Google Play names the phone internal-testing track "qa" in its publishing API.
 const internalTrack = 'qa';
@@ -45,18 +46,41 @@ function tokenForm(credentials, issued) {
   }
 }
 
-async function requestJson(send, operation, url, options, timeout = 20_000) {
-  let response;
-  try {
-    response = await send(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
-  } catch {
-    throw new Error(operation + ' did not return a response. Check Play before redispatching.');
-  }
-  if (!response.ok) throw new Error(operation + ' failed (HTTP ' + response.status + ').');
-  try {
-    return await response.json();
-  } catch {
-    throw new Error(operation + ' returned unreadable JSON. Check Play before redispatching.');
+function isNetworkError(error) {
+  // Fetch also rejects for policy errors such as a blocked redirect, which have no transport error code.
+  const { name, message, cause } = error ?? {};
+  return name === 'TimeoutError' || name === 'AbortError' ||
+    (name === 'TypeError' && (message === 'terminated' ||
+      (message === 'fetch failed' && (!cause || typeof cause.code === 'string' || cause.name === 'AggregateError'))));
+}
+
+async function requestJson(send, operation, url, options, { timeout = 20_000, attempts = 3 } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    let response;
+    try {
+      response = await send(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
+      if (response.ok) return await response.json();
+    } catch (error) {
+      if (attempt === attempts || !isNetworkError(error)) {
+        const detail = response ? ' returned unreadable JSON.' : ' did not return a response.';
+        throw new Error(operation + detail + ' Check Play before redispatching.');
+      }
+    }
+
+    let delayMs = 1000 * 2 ** (attempt - 1);
+    if (response && !response.ok) {
+      const { status } = response;
+      await response.body?.cancel().catch(() => {});
+      const retryable = status === 429 || (status >= 500 && status < 600);
+      if (attempt === attempts || !retryable) {
+        const nextStep = attempts === 1 && retryable ? ' Check Play before redispatching.' : '';
+        throw new Error(operation + ' failed (HTTP ' + status + ').' + nextStep);
+      }
+      delayMs = Math.max(delayMs, parseRetryAfterMs(response.headers.get('retry-after')));
+      // Node turns delays above the maximum timer duration into a 1 ms delay.
+      if (delayMs > 2_147_483_647) throw new Error(operation + ' returned a Retry-After beyond the supported delay.');
+    }
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 }
 
@@ -83,7 +107,7 @@ async function publishInternalDraft(bundle, credentials, send = fetch, issued = 
   const editPath = '/' + edit.id;
   const upload = await requestJson(send, 'Upload Play bundle', play.publisher_url + '/upload' + appPath + editPath + '/bundles?uploadType=media', {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: bundle,
-  }, 120_000);
+  }, { timeout: 120_000 });
   const versionCode = upload?.versionCode;
   if (!Number.isInteger(versionCode) || versionCode <= 0 ||
       typeof upload.sha256 !== 'string' || upload.sha256.toLowerCase() !== bundleSha256(bundle)) {
@@ -99,9 +123,10 @@ async function publishInternalDraft(bundle, credentials, send = fetch, issued = 
     candidate.versionCodes.includes(String(versionCode)))) {
     throw new Error('Play did not confirm the internal draft.');
   }
+  // Play may have committed the edit before returning an ambiguous response.
   await requestJson(send, 'Commit Play edit', api + editPath + ':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true', {
     method: 'POST', headers,
-  });
+  }, { attempts: 1 });
   return versionCode;
 }
 
