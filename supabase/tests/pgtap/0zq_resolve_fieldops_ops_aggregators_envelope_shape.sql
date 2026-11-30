@@ -25,7 +25,7 @@
 --     so ladder tables remain untouched on rollback.
 
 BEGIN;
-SELECT plan(63);
+SELECT plan(65);
 
 -- ===========================================================================
 -- Synthetic auth session: bind a deterministic user uuid and authenticated
@@ -722,10 +722,19 @@ SELECT throws_ok(
 );
 SELECT throws_ok(
   'SELECT public.submit_fieldops_eod_recon_v2(0, 0, ''[]'', ''synced'', NULL, NULL)',
-  '42501', 'permission denied for function submit_fieldops_eod_recon_v2',
+  '42501', 'permission denied for schema public',
   'anon cannot execute the public v2 reconciliation RPC'
 );
 RESET ROLE;
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'api.submit_fieldops_eod_recon_v2(integer,integer,jsonb,text,uuid,uuid)', 'EXECUTE'),
+  'anon lacks EXECUTE on the api v2 reconciliation wrapper'
+);
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.submit_fieldops_eod_recon_v2(integer,integer,jsonb,text,uuid,uuid)', 'EXECUTE'),
+  'anon lacks EXECUTE on the public v2 reconciliation RPC'
+);
 
 SELECT * FROM finish();
 ROLLBACK;
