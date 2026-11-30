@@ -64,6 +64,12 @@ beforeAll(() => {
   jest.doMock("react-native-safe-area-context", () => ({
     SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
   }));
+  jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({
+    stopBackgroundLocationTracking: jest.fn(),
+  }));
+  jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({
+    setMobileCrashReportingUser: jest.fn(),
+  }));
   jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
     createFieldOpsStorage: () => ({ getItem: async () => null, setItem: async () => undefined }),
   }));
