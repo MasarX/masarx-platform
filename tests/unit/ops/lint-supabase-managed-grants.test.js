@@ -112,3 +112,60 @@ test('rejects malformed event base identity and leaves local-gate fallback avail
   expect(eventBaseSha({})).toBe('');
   expect(() => eventBaseSha({ merge_group: { base_sha: 'dev' } })).toThrow('Invalid exact base SHA');
 });
+
+test.each([
+  {
+    name: 'allows static function SQL and catalog verification',
+    source: `CREATE OR REPLACE FUNCTION public.example() RETURNS int LANGUAGE sql AS $$SELECT 1$$;
+REVOKE ALL ON FUNCTION public.example() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.example() TO authenticated;
+DO $$BEGIN
+  PERFORM pg_get_functiondef('public.example()'::regprocedure);
+  -- EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+  EXECUTE 'SELECT 1';
+END$$;`,
+    lines: [],
+  },
+  {
+    name: 'rejects computed execution of catalog definitions',
+    source: `DO $patch$
+DECLARE definition text := pg_catalog.pg_get_functiondef('public.example()'::regprocedure);
+BEGIN
+  EXECUTE replace(definition, 'SELECT 1', 'SELECT 2');
+END $patch$;
+DO $$
+DECLARE definition text;
+BEGIN
+  SELECT prosrc INTO definition FROM pg_catalog."pg_proc" LIMIT 1;
+  EXECUTE definition;
+  EXECUTE pg_get_viewdef('public.example_view'::regclass);
+END $$;`,
+    lines: [4, 10, 11],
+  },
+])('$name in a changed migration', ({ source, lines }) => {
+  const file = 'supabase/migrations/20990101000000_example.sql';
+  const absoluteFile = path.resolve(__dirname, '../../..', file);
+  const originalRead = fs.readFileSync;
+  const read = jest.spyOn(fs, 'readFileSync').mockImplementation((target, ...args) => (
+    target === absoluteFile ? source : originalRead(target, ...args)
+  ));
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    jest.isolateModules(() => {
+      jest.doMock('../../../scripts/ops/ci/migration-fixture-guard', () => ({
+        listChangedActiveMigrations: () => [file],
+      }));
+      const { main } = require('../../../scripts/ops/ci/lint-supabase-managed-grants');
+      if (lines.length === 0) {
+        expect(() => main(['--base', 'test-base'])).not.toThrow();
+      } else {
+        const expected = lines.map(line => `${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md:15).`);
+        expect(() => main(['--base', 'test-base'])).toThrow(expected.join('\n'));
+      }
+    });
+  } finally {
+    read.mockRestore();
+    log.mockRestore();
+    jest.dontMock('../../../scripts/ops/ci/migration-fixture-guard');
+  }
+});

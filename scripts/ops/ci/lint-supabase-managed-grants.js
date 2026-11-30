@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { resolveBaseRef } = require('./changed-migrations-regex');
 const { listAllActiveMigrations, listChangedActiveMigrations } = require('./migration-fixture-guard');
+const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../pr-validation-focused-isolation');
 const policy = require('../../../config/ci/supabase-managed-grants.json');
 
 function withoutComments(source) {
@@ -82,6 +83,51 @@ function scanFile(filePath, source, rules = policy) {
   return { file: filePath, findings, allowed: findings.length === 0 || digest === baseline || Boolean(exception), reason: digest === baseline ? rules.baseline.reason : exception?.reason || '' };
 }
 
+const catalogDefinitionRelations = new Set([
+  'pg_proc', 'pg_attrdef', 'pg_constraint', 'pg_index', 'pg_trigger', 'pg_rewrite', 'pg_policy',
+  'pg_views', 'pg_matviews', 'pg_indexes', 'pg_rules', 'pg_policies',
+]);
+const executePrefixes = new Set(['begin', 'then', 'else', 'loop', 'in', 'for', 'query']);
+const executeClauses = new Set(['into', 'using', 'loop']);
+const isLiteral = token => token.type === 'string' || token.type === 'dollar_body';
+
+function readsCatalogDefinition(token, index, tokens) {
+  if (token.type !== 'identifier' && token.type !== 'quoted_identifier') return false;
+  const next = tokens[index + 1]?.value;
+  if (/^pg_get_(?:[a-z_]+def(?:_[a-z_]+)?|expr)$/.test(token.value)) return next === '(';
+  return catalogDefinitionRelations.has(token.value) || (token.value === 'information_schema' && next === '.');
+}
+
+function catalogExecuteLines(source) {
+  const lines = [];
+  for (const { tokens } of splitTopLevelSqlStatements(lexSqlForIsolation(source))) {
+    let body;
+    if (tokens[0].value === 'do') {
+      body = tokens.find(isLiteral);
+    } else if (tokens[0].value === 'create') {
+      const kind = tokens[1]?.value === 'or' ? tokens[3]?.value : tokens[1]?.value;
+      if (kind !== 'function' && kind !== 'procedure') continue;
+      if (!tokens.some((token, index) => token.value === 'language' && tokens[index + 1]?.value === 'plpgsql')) continue;
+      body = tokens[tokens.findIndex(token => token.value === 'as') + 1];
+    }
+    if (!body || !isLiteral(body)) continue;
+    const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
+    if (!lexedBody.tokens.some(readsCatalogDefinition)) continue;
+    // A computed query can use a catalog value indirectly through local variables or records.
+    for (const statement of splitTopLevelSqlStatements(lexedBody)) {
+      for (const [index, token] of statement.tokens.entries()) {
+        if (token.type !== 'identifier' || token.value !== 'execute') continue;
+        if (index > 0 && !executePrefixes.has(statement.tokens[index - 1].value)) continue;
+        const query = statement.tokens[index + 1];
+        const afterQuery = statement.tokens[index + 2];
+        if (query && isLiteral(query) && (!afterQuery || executeClauses.has(afterQuery.value))) continue;
+        lines.push(body.line + token.line - 1);
+      }
+    }
+  }
+  return lines;
+}
+
 function eventBaseSha(event) {
   const base = event.pull_request?.base?.sha || event.merge_group?.base_sha || event.inputs?.base_sha || '';
   if (base && !/^[0-9a-f]{40}$/i.test(base)) throw new Error('Invalid exact base SHA in GitHub event.');
@@ -105,8 +151,12 @@ function main(argv = process.argv.slice(2)) {
   }
   const failures = [];
   for (const file of files) {
-    const result = scanFile(file, fs.readFileSync(path.join(root, file), 'utf8'));
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    const result = scanFile(file, source);
     if (!result.allowed) for (const finding of result.findings) failures.push(`${file}:${finding.line}: ${finding.kind}: ${finding.statement}`);
+    if (!full) for (const line of catalogExecuteLines(source)) {
+      failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md:15).`);
+    }
   }
   if (failures.length) throw new Error(failures.join('\n'));
   const scope = full ? 'active' : 'changed';
