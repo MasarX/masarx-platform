@@ -26,6 +26,7 @@ const { additionalReadCapabilities } = JSON.parse(
   readFileSync(new URL('../../config/dev/console-v2-readout.json', import.meta.url), 'utf8'),
 );
 const dispatcherError = 'DEV_DISPATCHER_UNVERIFIED';
+const dispatcherReadError = 'The DEV dispatcher did not render a shipment from the live API.';
 const dispatcherCleanupError = 'DEV_DISPATCHER_CLEANUP_FAILED';
 const dispatcherCleanupExit = 22;
 const dispatcherRole = 'dispatcher';
@@ -52,6 +53,20 @@ class DeployError extends Error {
 
 function requireValue(condition, message) {
   if (!condition) throw new DeployError(message);
+}
+
+export async function checkDispatcherStage(stage, check, readStatus) {
+  try {
+    return await check();
+  } catch (error) {
+    // Browser and provider error messages can include credentials or request data.
+    const status = readStatus?.() ?? error?.status;
+    const reason = Number.isInteger(status) && status >= 400 && status <= 599
+      ? `HTTP ${status}`
+      : error?.name === 'TimeoutError' ? 'timeout' : 'check failed';
+    const label = typeof stage === 'function' ? stage() : stage;
+    throw new DeployError(`${dispatcherReadError} Stage: ${label} (${reason}).`);
+  }
 }
 
 function targetOrigin() {
@@ -401,24 +416,31 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
   const browserEnv = { ...env };
   delete browserEnv.SUPABASE_ACCESS_TOKEN;
   delete browserEnv.SUPABASE_DB_PASSWORD;
-  const browser = await chromium.launch({ env: browserEnv });
+  const browser = await checkDispatcherStage('launch Chromium', () => chromium.launch({ env: browserEnv }));
   try {
-    const page = await browser.newPage({ baseURL: origin });
+    const page = await checkDispatcherStage('open browser page', () => browser.newPage({ baseURL: origin }));
     const dispatcher = Promise.withResolvers();
+    let pendingSignIn = 'password sign-in request';
+    const checkBrowserStage = (stage, check) => checkDispatcherStage(
+      () => pendingSignIn ? `${stage} with ${pendingSignIn} pending` : stage, check,
+    );
     // Verify the user and policy with the same session before the app can use it.
     await page.route(url => url.origin === projectUrl && url.pathname === '/auth/v1/token'
       && url.searchParams.get('grant_type') === 'password', async route => {
       if (route.request().method() !== 'POST') return route.continue();
       try {
-        const posted = route.request().postDataJSON();
-        requireValue(posted?.email === credentials.email && posted?.password === credentials.password, dispatcherError);
         let response;
-        const session = await signIn(async () => {
-          response = await route.fetch({ maxRedirects: 0, timeout: 20_000 });
-          requireValue(response.ok(), dispatcherError);
-          return response.json();
-        });
-        await verifyDispatcher(session, token => jsonRequest(
+        const session = await checkDispatcherStage(pendingSignIn, () => {
+          const posted = route.request().postDataJSON();
+          requireValue(posted?.email === credentials.email && posted?.password === credentials.password, dispatcherError);
+          return signIn(async () => {
+            response = await route.fetch({ maxRedirects: 0, timeout: 20_000 });
+            requireValue(response.ok(), dispatcherError);
+            return response.json();
+          });
+        }, () => response?.status());
+        pendingSignIn = 'dispatcher capability check';
+        await checkDispatcherStage('user_capability_eval_v2', () => verifyDispatcher(session, token => jsonRequest(
           new URL('/rest/v1/rpc/user_capability_eval_v2', projectUrl), {
             method: 'POST',
             headers: {
@@ -429,26 +451,30 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
             },
             body: JSON.stringify({ p_args: { capability_key: 'shipments.read' } }),
           }, dispatcherError,
-        ), organizationId);
-        await route.fulfill({ response });
+        ), organizationId));
+        pendingSignIn = 'browser session handoff';
+        await checkDispatcherStage(pendingSignIn, () => route.fulfill({ response }));
+        pendingSignIn = null;
         dispatcher.resolve();
-      } catch {
-        dispatcher.reject(new DeployError(dispatcherError));
+      } catch (error) {
+        dispatcher.reject(error);
         await route.abort().catch(() => {});
       }
     });
     await Promise.all([
       dispatcher.promise,
-      waitForLiveRpc(page, 'ui_me_v1'),
-      waitForLiveResourceList(page, 'shipments'),
-      gotoSurface(page, '/operate/shipments', credentials),
+      checkBrowserStage('ui_me_v1', () => waitForLiveRpc(page, 'ui_me_v1')),
+      checkBrowserStage('shipments resource list', () => waitForLiveResourceList(page, 'shipments')),
+      checkBrowserStage('Console navigation and sign-in UI', () => gotoSurface(page, '/operate/shipments', credentials)),
     ]);
-    await page.waitForURL(new URL('/operate/shipments', origin).href);
-    await page.locator('.dt__table tbody tr').getByText(tracking, { exact: true }).waitFor();
-    requireValue(await markerMatches(origin), 'The DEV commit marker changed during the dispatcher readout.');
+    await checkDispatcherStage('shipments page URL', () => page.waitForURL(new URL('/operate/shipments', origin).href));
+    await checkDispatcherStage('shipment tracking row', () =>
+      page.locator('.dt__table tbody tr').getByText(tracking, { exact: true }).waitFor());
+    requireValue(await checkDispatcherStage('commit marker readback', () => markerMatches(origin)),
+      'The DEV commit marker changed during the dispatcher readout.');
   } catch (error) {
     if (error instanceof DeployError) throw error;
-    throw new DeployError('The DEV dispatcher did not render a shipment from the live API.');
+    throw new DeployError(`${dispatcherReadError} Stage: browser setup (check failed).`);
   } finally {
     await browser.close();
   }
