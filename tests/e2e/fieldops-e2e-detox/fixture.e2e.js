@@ -71,6 +71,9 @@ function allowForegroundLocation(instrument, helper, locationEvidence) {
     locationEvidence.permissionsAtPromptFailure = foregroundPermissionGrants();
   }
   expect(locationEvidence.permissionPrompt === 'permission-visible').toBe(true);
+  const namespaceDiffers = /^INSTRUMENTATION_RESULT: fieldops_permission_namespace_differs=(true|false)\r?$/m
+    .exec(output)?.[1];
+  locationEvidence.permissionNamespaceDiffers = namespaceDiffers === undefined ? 'unavailable' : namespaceDiffers === 'true';
   const bounds = /^INSTRUMENTATION_RESULT: fieldops_permission_bounds=(-?\d+(?:,-?\d+){3})\r?$/m
     .exec(output)?.[1].split(',').map(Number) ?? [];
   expect(bounds.length).toBe(4);

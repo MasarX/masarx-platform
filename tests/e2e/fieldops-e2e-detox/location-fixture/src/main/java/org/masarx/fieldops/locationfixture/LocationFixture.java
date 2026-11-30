@@ -15,7 +15,11 @@ import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.tasks.Tasks;
 
+import java.util.List;
+
 public final class LocationFixture extends Instrumentation {
+    private static final List<String> PERMISSION_CONTROLLERS = List.of(
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller");
     private Bundle arguments;
 
     @Override
@@ -40,17 +44,19 @@ public final class LocationFixture extends Instrumentation {
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null) continue;
                 String owner = String.valueOf(root.getPackageName());
-                if (!owner.equals("com.android.permissioncontroller") && !owner.equals("com.google.android.permissioncontroller")) {
-                    continue;
-                }
+                if (!PERMISSION_CONTROLLERS.contains(owner)) continue;
                 sawPermissionWindow = true;
-                String id = owner + ":id/permission_allow_foreground_only_button";
-                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(id)) {
-                    sawGrantButton = true;
-                    Rect bounds = new Rect();
-                    button.getBoundsInScreen(bounds);
-                    if (button.isVisibleToUser() && button.isEnabled() && !bounds.isEmpty()) {
-                        return bounds;
+                // Android can rename the manifest package independently of the resource package.
+                for (String namespace : PERMISSION_CONTROLLERS) {
+                    String id = namespace + ":id/permission_allow_foreground_only_button";
+                    for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(id)) {
+                        sawGrantButton = true;
+                        Rect bounds = new Rect();
+                        button.getBoundsInScreen(bounds);
+                        if (button.isVisibleToUser() && button.isEnabled() && !bounds.isEmpty()) {
+                            result.putBoolean("fieldops_permission_namespace_differs", !namespace.equals(owner));
+                            return bounds;
+                        }
                     }
                 }
             }
