@@ -193,8 +193,9 @@ describe('FieldOps Android disposable fixture', () => {
     await element(more).tap();
     await scrollTo(by.text('Readiness: Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift'),
       stage, 'pre-shift-readiness-blockers');
-    await scrollTo(by.text(/^(?:Readiness: )?Attestation requires a native device build\.$/),
-      stage, 'attestation-refusal-message');
+    const refusalId = 'mobile-v2-more-device-registration-refusal';
+    const refusal = by.id(refusalId).and(by.text('This device could not be registered. Contact your dispatcher.'));
+    await scrollTo(refusal, stage, 'attestation-refusal-message', refusalId);
     stage('refusal-readback', 'toEqual');
     expect(await writes(organizationId, denied)).toEqual(before);
   }, 'b');
