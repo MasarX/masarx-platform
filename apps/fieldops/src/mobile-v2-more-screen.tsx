@@ -107,6 +107,7 @@ const SECTION_HEAD_STYLE = {
 export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactElement {
   const { theme } = props;
   const locale = resolveLocaleCode(props.locale);
+  const readinessText = (status: string): string => getStrings(locale).more.readiness.replace("{status}", () => status);
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
@@ -320,7 +321,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.driverShift.readinessLabel}
+                      {readinessText(props.driverShift.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -428,7 +429,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.loaderSession.readinessLabel}
+                      {readinessText(props.loaderSession.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
