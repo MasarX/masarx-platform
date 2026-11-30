@@ -390,5 +390,36 @@ SELECT ok(EXISTS (
 ), r.label || ' has correlated source-binding rejection decision')
 FROM binding_responses r WHERE r.label IN ('create-missing', 'alias-missing', 'payload-spoof', 'inactive-sender', 'inactive-client', 'foreign-org');
 
+UPDATE public.webhook_sources
+SET auth_token = (SELECT token FROM identity_sources WHERE key = 'primary'),
+    created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00'
+WHERE id IN (SELECT source_id FROM identity_sources WHERE key IN ('primary', 'sibling'));
+
+SELECT matches(
+  pg_get_functiondef('public.get_webhook_source_by_token(text)'::regprocedure),
+  'ORDER BY ws[.]created_at DESC, ws[.]id DESC',
+  'the resolver uses a unique tie-breaker for equally recent sources'
+);
+
+INSERT INTO identity_responses
+SELECT 'tied-token-replay-' || attempt, api.workflow_intake_webhook(token,
+  '{"idempotency-key":"shared-event"}',
+  '{"event":{"id":"shared-event","type":"comms_reply"}}',
+  '{"event":{"id":"shared-event","type":"comms_reply"}}')
+FROM identity_sources CROSS JOIN generate_series(1, 2) AS attempts(attempt)
+WHERE key = 'primary';
+
+SELECT is(
+  (SELECT count(*) FROM identity_responses r
+   WHERE r.label LIKE 'tied-token-replay-%' AND r.response->>'response_outcome' = 'response_replayed'
+     AND r.response->>'webhook_id' = (
+       SELECT original.response->>'webhook_id'
+       FROM identity_sources s JOIN identity_responses original ON original.label = s.key || '-async'
+       ORDER BY s.source_id DESC LIMIT 1
+     )),
+  2::bigint,
+  'repeated webhooks sharing a source token and timestamp replay from the same expected source'
+);
+
 SELECT * FROM finish();
 ROLLBACK;

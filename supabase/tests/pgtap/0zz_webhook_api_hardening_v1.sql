@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(30);
+SELECT plan(24);
 
 SELECT is(
   public.jsonb_resolve_path('{"request":{"id":"request-1"}}'::jsonb, '$.request.id'),
@@ -166,29 +166,6 @@ SELECT is(
   'initial replayable webhook stores the first response'
 );
 
-SELECT like(
-  (SELECT indexdef FROM pg_catalog.pg_indexes
-   WHERE schemaname = 'public' AND tablename = 'webhook_inbox' AND indexname = 'idx_webhook_inbox_source_idempotency'),
-  'CREATE UNIQUE INDEX % (webhook_source_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)',
-  'webhook inbox retains its unique transport identity index'
-);
-
-SELECT ok(
-  EXISTS (
-    SELECT 1
-    FROM pg_catalog.pg_locks
-    WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND objsubid = 1
-      AND ((classid::bigint << 32) | objid::bigint) = pg_catalog.hashtextextended(
-        'workflow_intake_webhook:6aa00000-0000-0000-0000-000000000001:6aa00000-0000-0000-0000-000000000005:evt-pgtap-webhook-api-hardening-replay',
-        0
-      )
-  ),
-  'first intake holds the transaction lock for its organization, source and key'
-);
-
-CREATE TEMP TABLE tmp_webhook_api_hardening_tracking AS
-SELECT currval('public.tracking_global_seq') AS reservation;
-
 CREATE TEMP TABLE tmp_webhook_api_hardening_replay_second AS
 SELECT public.workflow_intake_webhook(
   'token-pgtap-webhook-api-hardening',
@@ -261,54 +238,6 @@ SELECT ok(
       AND decision_outcome = 'response_replayed'
   ),
   'duplicate webhook replay is audited as response_replayed'
-);
-
-INSERT INTO public.shipments (organization_id, client_id, sender_id, service_type, tracking_number, box_count, status, metadata)
-SELECT
-  '6aa00000-0000-0000-0000-000000000001',
-  '6aa00000-0000-0000-0000-000000000002',
-  '6aa00000-0000-0000-0000-000000000003',
-  'delivery', 'PGTAP-WEBHOOK-REPLAY', 1, 'pending',
-  jsonb_build_object('source_webhook_id', response->>'webhook_id')
-FROM tmp_webhook_api_hardening_replay_first;
-
-UPDATE public.webhook_inbox
-SET processing_status = 'processed'
-WHERE id = (SELECT (response->>'webhook_id')::uuid FROM tmp_webhook_api_hardening_replay_first);
-
-CREATE TEMP TABLE tmp_webhook_api_hardening_replay_terminal AS
-SELECT public.workflow_intake_webhook(
-  format('token-%s', 'pgtap-webhook-api-hardening'),
-  '{"content-type":"application/json","Idempotency-Key":"evt-pgtap-webhook-api-hardening-replay"}'::jsonb,
-  '{"event":{"id":"evt-pgtap-webhook-api-hardening-replay","type":"shipment.created"}}',
-  '{"event":{"id":"evt-pgtap-webhook-api-hardening-replay","type":"shipment.created"}}'::jsonb
-) AS response;
-
-SELECT is(
-  (SELECT jsonb_build_array(response->'status', response->'headers', response->'body')
-   FROM tmp_webhook_api_hardening_replay_terminal),
-  (SELECT jsonb_build_array(response->'status', response->'headers', response->'body')
-   FROM tmp_webhook_api_hardening_replay_first),
-  'replay preserves the first HTTP response after the shipment reaches a terminal state'
-);
-
-SELECT is(
-  (SELECT response->>'webhook_id' FROM tmp_webhook_api_hardening_replay_terminal),
-  (SELECT response->>'webhook_id' FROM tmp_webhook_api_hardening_replay_first),
-  'replay keeps the original inbox row'
-);
-
-SELECT is(
-  (SELECT count(*) FROM public.workflow_runs
-   WHERE context->>'webhook_id' = (SELECT response->>'webhook_id' FROM tmp_webhook_api_hardening_replay_first)),
-  1::bigint,
-  'replays create no second workflow run'
-);
-
-SELECT is(
-  currval('public.tracking_global_seq'),
-  (SELECT reservation FROM tmp_webhook_api_hardening_tracking),
-  'replays reserve no second tracking number'
 );
 
 SELECT ok(

@@ -26,7 +26,7 @@ This workflow covers the path from an inbound webhook hitting the edge function 
 - The current core RPC still returns `correlation_id` in the ACK body payload rather than as a top-level response field, so the wrappers keep the payload-compatible fallback for cases where the direct row read is unavailable.
 - `shipment_return` currently reserves identifiers and returns a `resource` payload in the ACK body.
 - Per-client ACK mapping coverage is currently exercised with `accepted_async`/`202` semantics.
-- Webhook intake serializes deliveries with the same organization, source and idempotency key before reading acknowledgement history. Replays return the first HTTP status, headers and body, including after the associated shipment changes state. Each replay still produces a response audit event.
+- Webhook source selection orders matching sources by creation time, then by source ID, both descending. This keeps the acknowledgement replay scoped to the same source when creation times tie.
 
 ## Manual SQL Verification
 
