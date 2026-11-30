@@ -294,17 +294,23 @@ test.each([
     GITHUB_OUTPUT: path.join(dir, 'output'),
   };
   const fetchRequest = jest.fn();
-  if (response) fetchRequest.mockResolvedValueOnce(response);
+  const serverError = response?.status === 500;
+  if (serverError) fetchRequest.mockResolvedValue(response);
+  else if (response) fetchRequest.mockResolvedValueOnce(response);
   else fetchRequest.mockRejectedValueOnce(new Error('Connection failed for ' + env.GH_TOKEN));
   const reportError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  if (serverError) jest.useFakeTimers();
   try {
-    await expect(guard(env, fetchRequest)).resolves.toBe(1);
-    expect(fetchRequest).toHaveBeenCalledTimes(1);
+    const result = guard(env, fetchRequest);
+    if (serverError) await jest.advanceTimersByTimeAsync(3000);
+    await expect(result).resolves.toBe(1);
+    expect(fetchRequest).toHaveBeenCalledTimes(serverError ? 3 : 1);
     expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
     const message = `Guard could not verify GitHub deployment state: ${detail}`;
     expect(fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toBe(`## DEV database guard\n\n- ${message}\n`);
     expect(reportError).toHaveBeenCalledWith(`::error::${message}`);
   } finally {
+    if (serverError) jest.useRealTimers();
     reportError.mockRestore();
     fs.rmSync(dir, { recursive: true, force: true });
   }

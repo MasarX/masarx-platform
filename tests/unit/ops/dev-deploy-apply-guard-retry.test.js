@@ -44,14 +44,14 @@ test.each([
     const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
     throw new TypeError('fetch failed', { cause });
   }, 'network'],
-  ['HTTP 429', () => new Response(null, { status: 429, headers: { 'Retry-After': '3600' } }), 'http-429'],
+  ['HTTP 429', () => new Response(null, { status: 429, headers: { 'Retry-After': '4' } }), 'http-429', 4000],
   ['a request AbortError', () => { throw new DOMException('request aborted', 'AbortError'); }, 'timeout'],
   ['a request TimeoutError', () => { throw new DOMException('request timed out', 'TimeoutError'); }, 'timeout'],
-])('recovers from %s by retrying the same GET after one second', async (_label, fail, reason) => {
+])('recovers from %s by retrying the same GET after its backoff', async (_label, fail, reason, delay = 1000) => {
   const fetchRequest = githubFetch().mockImplementationOnce(async () => fail());
   const result = guard(env, fetchRequest);
 
-  await jest.advanceTimersByTimeAsync(999);
+  await jest.advanceTimersByTimeAsync(delay - 1);
   expect(fetchRequest).toHaveBeenCalledTimes(1);
   await jest.advanceTimersByTimeAsync(1);
   await expect(result).resolves.toBe(0);
