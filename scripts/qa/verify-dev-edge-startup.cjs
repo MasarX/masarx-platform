@@ -49,11 +49,14 @@ function devFunctionsUrl(projectRef, anonKey) {
   return `https://${projectRef}.supabase.co/functions/v1`;
 }
 
-async function verifyStartup(projectRef, anonKey, probe = fetch) {
+async function verifyStartup(projectRef, anonKey, probe = fetch, environment = 'dev') {
+  assert(['dev', 'stg'].includes(environment), 'Unsupported Edge startup target');
   const baseUrl = devFunctionsUrl(projectRef, anonKey);
-  const entries = functionsForDeploy(functions, 'dev');
-  assert.deepEqual(entries.map(entry => entry.name).sort(), Object.keys(expectedStatus).sort(),
+  assert.deepEqual(functionsForDeploy(functions, 'dev').map(entry => entry.name).sort(), Object.keys(expectedStatus).sort(),
     'Define a read-only startup response for each enabled DEV function');
+  const entries = functionsForDeploy(functions, environment);
+  assert(entries.length && entries.every(({ name }) => Object.hasOwn(expectedStatus, name)),
+    'Define a read-only startup response for each deployed function');
 
   const results = [];
   for (let i = 0; i < entries.length; i += 4) {
@@ -79,7 +82,8 @@ async function verifyStartup(projectRef, anonKey, probe = fetch) {
 }
 
 if (require.main === module) {
-  verifyStartup(process.env.SUPABASE_PROJECT_REF, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).then(results => {
+  verifyStartup(process.env.SUPABASE_PROJECT_REF, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, fetch,
+    process.argv[2]).then(results => {
     for (const { name, status, executed, passed } of results) {
       console.log(`${name} status=${status} runtime=${executed ? 'present' : 'unavailable'} outcome=${passed ? 'PASS' : 'FAIL'}`);
     }
