@@ -526,8 +526,8 @@
       }
     },
     "confirmDialog": {
-      "confirm": "‏Confirm",
-      "cancel": "‏Cancel"
+      "confirm": "تأكيد",
+      "cancel": "إلغاء"
     },
     "toast": {
       "dismiss": "‏Dismiss"
@@ -605,31 +605,33 @@
       }
     },
     "resourceActions": {
-      "downloadLabels": "Download labels",
+      "downloadLabels": "تنزيل الملصقات",
       "actionsMenu": "مزيد من الإجراءات",
-      "actionsMenuAria": "Open actions menu",
-      "undoLabel": "Undo {action}",
-      "empty": "No actions configured for this selection.",
+      "actionsMenuAria": "فتح قائمة الإجراءات",
+      "undoLabel": "تراجع عن {action}",
+      "empty": "لا توجد إجراءات مهيأة لهذا التحديد.",
       "groups": {
-        "print": "Print",
-        "workflow": "Workflows",
-        "rpc": "Automations",
-        "navigate": "Navigation",
-        "download": "Downloads",
-        "other": "Other"
+        "print": "الطباعة",
+        "workflow": "سير العمل",
+        "rpc": "الأتمتة",
+        "navigate": "التنقل",
+        "download": "التنزيلات",
+        "other": "أخرى"
       },
       "disabled": {
-        "noSelection": "‏Select rows to enable this action.",
-        "noHref": "‏Command execution is not configured.",
-        "noRpc": "Action execution is not configured.",
-        "requiresCapability": "Requires {capability} capability.",
-        "requiresSingle": "Select exactly one row.",
-        "minSelection": "Select at least {min} rows.",
-        "maxSelection": "Select {max} or fewer rows."
+        "noSelection": "حدّد صفوفًا لتفعيل هذا الإجراء.",
+        "noHref": "تنفيذ الأمر غير مهيأ.",
+        "noRpc": "تنفيذ الإجراء غير مهيأ.",
+        "requiresCapability": "يتطلب صلاحية {capability}.",
+        "requiresSingle": "حدّد صفًا واحدًا فقط.",
+        "minSelection": "حدّد {min} صفوف على الأقل.",
+        "maxSelection": "حدّد {max} صفوف أو أقل."
       },
       "confirm": {
-        "title": "Confirm {action}",
-        "description": "Submit {action} for {count} records."
+        "title": "تأكيد {action}",
+        "description": "تنفيذ {action} على {count} سجلات.",
+        "selectOption": "اختر خيارًا",
+        "lookupLoading": "جارٍ تحميل الخيارات..."
       },
       "feedback": {
         "pending": "جارٍ تنفيذ {action} على {count} سجلات محددة.",
@@ -639,12 +641,12 @@
         "correlationId": "التتبع: {id}"
       },
       "toast": {
-        "successTitle": "{action} submitted",
-        "successDescription": "Queued for {count} records.",
-        "printDownloadStartedDescription": "Download started automatically.",
-        "printFallbackTitle": "{action} pending",
-        "printFallbackDescription": "Output is still processing. Opened workflow outputs.",
-        "errorTitle": "{action} failed",
+        "successTitle": "تم إرسال {action}",
+        "successDescription": "أُضيف إلى قائمة الانتظار لـ {count} سجلات.",
+        "printDownloadStartedDescription": "بدأ التنزيل تلقائيًا.",
+        "printFallbackTitle": "{action} قيد الانتظار",
+        "printFallbackDescription": "لا تزال المخرجات قيد المعالجة. تم فتح مخرجات سير العمل.",
+        "errorTitle": "تعذّر تنفيذ {action}",
         "readbackErrorDescription": "تم تسجيل الإجراء، لكن نتيجة القراءة المرجعية لم تظهر بعد. حدّث الصفحة وتحقق قبل إعادة المحاولة."
       },
       "resultReadback": {
@@ -683,46 +685,46 @@
         }
       },
       "printProgress": {
-        "title": "{action} in progress",
-        "ariaLabel": "Print progress",
-        "titleSingle": "Printing label",
-        "titleMulti": "Printing {count} labels",
-        "dismiss": "Dismiss",
-        "openRun": "Open run",
-        "elapsed": "Elapsed: {elapsed}ms",
-        "target": "Target: <= {target}ms",
-        "runId": "Activity reference: {workflowRunId}",
+        "title": "{action} قيد التنفيذ",
+        "ariaLabel": "تقدم الطباعة",
+        "titleSingle": "جارٍ طباعة الملصق",
+        "titleMulti": "جارٍ طباعة {count} ملصقات",
+        "dismiss": "إغلاق",
+        "openRun": "فتح النشاط",
+        "elapsed": "المدة المنقضية: {elapsed} مللي ثانية",
+        "target": "الهدف: {target} مللي ثانية كحد أقصى",
+        "runId": "مرجع النشاط: {workflowRunId}",
         "percent": "{percent}%",
-        "progressLive": "Updating live",
+        "progressLive": "يتم التحديث مباشرة",
         "actions": {
-          "hide": "Hide",
-          "show": "Show",
-          "retry": "Try again",
+          "hide": "إخفاء",
+          "show": "إظهار",
+          "retry": "حاول مرة أخرى",
           "technicalDetails": "تفاصيل الدعم"
         },
         "states": {
-          "preparing": "Preparing your download",
-          "generatingSingle": "Creating your label",
-          "generatingMulti": "Creating labels",
-          "bundling": "Preparing your download",
-          "downloading": "Starting download",
-          "completed": "Download started",
-          "failed": "Couldn't prepare download"
+          "preparing": "جارٍ تجهيز التنزيل",
+          "generatingSingle": "جارٍ إنشاء الملصق",
+          "generatingMulti": "جارٍ إنشاء الملصقات",
+          "bundling": "جارٍ تجهيز التنزيل",
+          "downloading": "جارٍ بدء التنزيل",
+          "completed": "بدأ التنزيل",
+          "failed": "تعذّر تجهيز التنزيل"
         },
         "minimized": {
-          "completed": "Download started"
+          "completed": "بدأ التنزيل"
         },
         "diagnostics": {
           "title": "تفاصيل الدعم",
           "runId": "مرجع النشاط: {workflowRunId}",
-          "target": "Download target: <= {target}ms",
-          "targetHit": "Target hit at {elapsed}ms.",
-          "targetMiss": "Target miss at {elapsed}ms.",
+          "target": "هدف التنزيل: {target} مللي ثانية كحد أقصى",
+          "targetHit": "تحقق الهدف عند {elapsed} مللي ثانية.",
+          "targetMiss": "لم يتحقق الهدف عند {elapsed} مللي ثانية.",
           "timingSource": "تفاصيل التوقيت: {value}",
           "outputSource": "مصدر الملف: {value}",
           "notAvailable": "غير متاح",
-          "artifactPersisted": "Artifact persisted: {value}",
-          "jobCompletionPending": "Job completion pending: {value}",
+          "artifactPersisted": "حُفظ الملف: {value}",
+          "jobCompletionPending": "اكتمال المهمة قيد الانتظار: {value}",
           "viewRun": "عرض النشاط",
           "sources": {
             "workflowOutput": "مخرجات سير عمل محفوظة",
@@ -745,8 +747,8 @@
             "notAvailable": "غير متاح",
             "unknown": "مصدر غير معروف"
           },
-          "yes": "Yes",
-          "no": "No",
+          "yes": "نعم",
+          "no": "لا",
           "printAsyncRequest": "طلب الطباعة غير المتزامن: {value}",
           "bundleAsyncRequest": "طلب التجميع غير المتزامن: {value}",
           "labelJob": "مهمة الملصق: {value}",
@@ -758,33 +760,33 @@
           "requestCompleted": "مكتمل: {value}"
         },
         "detail": {
-          "preparing": "We're preparing your download.",
-          "generatingSingle": "We're generating a fresh label for this shipment.",
-          "generatingMulti": "We're generating fresh labels for your selected shipments.",
-          "bundling": "Combining files into one download.",
-          "downloading": "Your file is opening now.",
-          "failed": "Please try again.",
-          "readyProgress": "{ready} of {expected} labels are ready.",
-          "queued": "Queued and waiting for workflow output.",
-          "checking": "Checking workflow output status.",
-          "generating": "Generating labels.",
-          "completed": "Download started.",
-          "stillWaiting": "Still processing. We will keep checking without redirecting.",
-          "pendingCount": "{count} labels are still pending generation.",
-          "readyCount": "{count} labels are ready for bundling.",
-          "popupBlocked": "Popup blocked by browser. Allow popups, then retry.",
+          "preparing": "نجهّز التنزيل الآن.",
+          "generatingSingle": "ننشئ ملصقًا جديدًا لهذه الشحنة.",
+          "generatingMulti": "ننشئ ملصقات جديدة للشحنات المحددة.",
+          "bundling": "نجمع الملفات في تنزيل واحد.",
+          "downloading": "يتم فتح الملف الآن.",
+          "failed": "يرجى المحاولة مرة أخرى.",
+          "readyProgress": "{ready} من {expected} ملصقات جاهزة.",
+          "queued": "في قائمة الانتظار بانتظار مخرجات سير العمل.",
+          "checking": "جارٍ التحقق من حالة مخرجات سير العمل.",
+          "generating": "جارٍ إنشاء الملصقات.",
+          "completed": "بدأ التنزيل.",
+          "stillWaiting": "لا تزال المعالجة جارية. سنواصل التحقق دون إعادة توجيه.",
+          "pendingCount": "{count} ملصقات ما زالت بانتظار الإنشاء.",
+          "readyCount": "{count} ملصقات جاهزة للتجميع.",
+          "popupBlocked": "منع المتصفح النافذة المنبثقة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.",
           "downloadFailed": "تعذر تنزيل الملف. يرجى المحاولة مرة أخرى.",
-          "terminalFailure": "Workflow finished without a downloadable output.",
-          "target": "Tracking target <= {target}ms.",
-          "targetHit": "Target met: {elapsed}ms.",
-          "targetMiss": "Target miss: {elapsed}ms (target {target}ms).",
+          "terminalFailure": "انتهى سير العمل دون ملف قابل للتنزيل.",
+          "target": "هدف التتبع: {target} مللي ثانية كحد أقصى.",
+          "targetHit": "تحقق الهدف: {elapsed} مللي ثانية.",
+          "targetMiss": "لم يتحقق الهدف: {elapsed} مللي ثانية (الهدف {target} مللي ثانية).",
           "jobCompletionPending": "يتم فتح الملف الآن. لا تزال مزامنة اكتمال مهمة الملصق جارية.",
           "artifactPersistencePending": "يتم فتح الملف الآن. لا تزال مزامنة حفظ الملف جارية."
         },
         "readbackUnverified": "تم فتح التنزيل؛ اكتمال المعالجة الخلفية غير مؤكد",
         "readbackStopped": "آخر قراءة: {detail} لم تعد هذه اللوحة تتحقق من اكتمال المعالجة الخلفية. افتح مخرجات سير العمل للاطلاع على الحالة الحالية."
       },
-      "clone": "Clone",
+      "clone": "استنساخ",
       "bulkAction": {
         "shipments": {
           "updateStatus": {
