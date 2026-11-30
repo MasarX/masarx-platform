@@ -25,7 +25,7 @@
 --     so ladder tables remain untouched on rollback.
 
 BEGIN;
-SELECT plan(42);
+SELECT plan(43);
 
 -- ===========================================================================
 -- Synthetic auth session: bind a deterministic user uuid and authenticated
@@ -530,9 +530,34 @@ BEGIN
     'eod recon submit rejects a route not assigned to the Mobile V2 caller'
   );
 
+  INSERT INTO public.shipment_actions (
+    id, shipment_id, organization_id, client_id, action_type, action_category,
+    canonical_status, action_data, timestamp, performed_by_system
+  )
+  VALUES (
+    gen_random_uuid(), v_ship_open, v_org, v_client, 'delivery_completed', 'delivery',
+    'delivered', jsonb_build_object(
+      'route_stop_id', v_stop_open::text,
+      'delivery_completion', jsonb_build_object(
+        'payment_collection', jsonb_build_object('collected_amount', 40.25, 'currency', 'AED')
+      )
+    ), now(), 'fieldops_mobile_v2_pgtap'
+  );
+  PERFORM set_config(
+    'pgtap.eor_mixed_recon',
+    (api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run))->'recon')::text,
+    true
+  );
+
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
 END $$;
+
+SELECT is(
+  current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency',
+  '[{"currency":"AED","declared":40.25,"counted":40.25},{"currency":"SAR","declared":125.50,"counted":125.50}]'::jsonb,
+  'EOR reconciliation keeps collected amounts separate by currency'
+);
 
 SELECT * FROM finish();
 ROLLBACK;
