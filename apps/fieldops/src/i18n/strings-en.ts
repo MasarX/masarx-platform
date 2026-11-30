@@ -684,7 +684,6 @@ export const EN_STRINGS = {
     outboxAge: "{minutes}m ago",
     outboxStatus: { queued: "queued", inFlight: "in-flight", failed: "failed" },
     shiftActiveSince: "Shift active since {time}",
-    readiness: "Readiness: {status}",
     starting: "Starting...",
     ending: "Ending...",
     loaderSession: "Loader session",

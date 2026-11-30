@@ -686,7 +686,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     outboxAge: "قبل {minutes} د",
     outboxStatus: { queued: "في الانتظار", inFlight: "قيد الإرسال", failed: "فشل" },
     shiftActiveSince: "الوردية نشطة منذ {time}",
-    readiness: "الجاهزية: {status}",
     starting: "جارٍ البدء...",
     ending: "جارٍ الإنهاء...",
     loaderSession: "جلسة عامل التحميل",

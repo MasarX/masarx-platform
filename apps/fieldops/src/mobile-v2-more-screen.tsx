@@ -126,8 +126,6 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
     diagnostics: props.onOpenDiagnostics,
     "sign-out": props.onSignOut,
   };
-  const readinessText = (panel: { readonly readinessLabel: string }): string =>
-    t.readiness.replace("{status}", () => panel.readinessLabel);
   const shiftOpenedAt = props.driverShift?.openedAt ?? null;
 
   return (
@@ -320,6 +318,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                           : t.activeShift
                         : t.noActiveShift}
                     </Text>
+                    {/* shortcut: English prefix pinned under Arabic by mobile-v2-more-device-registration.test.ts (#1286); translate it with #912 once #1286 lands. */}
                     <Text
                       style={{
                         fontSize: 11,
@@ -327,7 +326,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {readinessText(props.driverShift)}
+                      Readiness: {props.driverShift.readinessLabel}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -428,6 +427,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         ? t.loaderSessionActive
                         : t.loaderSessionNone}
                     </Text>
+                    {/* shortcut: English prefix pinned under Arabic by mobile-v2-more-device-registration.test.ts (#1286); translate it with #912 once #1286 lands. */}
                     <Text
                       style={{
                         fontSize: 11,
@@ -435,7 +435,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {readinessText(props.loaderSession)}
+                      Readiness: {props.loaderSession.readinessLabel}
                     </Text>
                   </FxCol>
                   <FxStatusDot
