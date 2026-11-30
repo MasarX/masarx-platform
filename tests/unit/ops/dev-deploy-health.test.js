@@ -8,7 +8,8 @@ const {
 } = require('../../../scripts/deploy/dev-health.cjs');
 const { restoreDevAlias } = require('../../../scripts/ops/vercel/validate-build');
 
-const workflows = resolve(__dirname, '../../../.github/workflows');
+const root = resolve(__dirname, '../../..');
+const workflows = join(root, '.github/workflows');
 const deploy = parse(readFileSync(join(workflows, 'deploy.yml'), 'utf8'));
 const reporter = parse(readFileSync(join(workflows, 'dev-deploy-bug.yml'), 'utf8'));
 const origin = `https://${['console-dev', 'fixture', 'invalid'].join('.')}`;
@@ -16,6 +17,12 @@ const origin = `https://${['console-dev', 'fixture', 'invalid'].join('.')}`;
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test.each(['console', 'portal'])('sets the %s dev job limit from its timed deploy sample', (name) => {
+  const { deploy: { web_deploy_sample: sample } } = require('../../../.github/ci-timings.json');
+  const minutes = Math.ceil(sample.jobs[name].p95_minutes * 1.25);
+  expect(deploy.jobs[name]['timeout-minutes']).toContain(` || ${minutes} }}`);
 });
 
 test('checks only dev deployments from main, after every deploy job and the renderer check', () => {
@@ -32,7 +39,7 @@ test('checks only dev deployments from main, after every deploy job and the rend
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
 
-test('grants issue writes only to the reporter for a failed main push of the deploy workflow', () => {
+test('grants issue writes only to the reporter for a failed or cancelled main push of the deploy workflow', () => {
   expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
@@ -41,14 +48,41 @@ test('grants issue writes only to the reporter for a failed main push of the dep
     "github.event.workflow_run.head_branch == 'main'",
     'github.event.workflow_run.head_repository.full_name == github.repository',
     "github.event.workflow_run.path == '.github/workflows/deploy.yml'",
-    "github.event.workflow_run.conclusion == 'failure'",
+    "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
   ].join(' && '));
-  expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', issues: 'write' });
+  expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', checks: 'read', issues: 'write' });
   expect(deploy.permissions).toEqual({ contents: 'read' });
   expect(Object.fromEntries(Object.entries(deploy.jobs)
     .filter(([, job]) => job.permissions).map(([name, job]) => [name, job.permissions])))
     .toEqual({ database: { actions: 'read', checks: 'read', contents: 'read' } });
 });
+
+function runReporter({ conclusion, jobs, issues = [], annotations = [], jobsReadFails = false, annotationsReadFails = false }) {
+  const mock = [
+    'gh() {',
+    '  case "${4:-}" in',
+    '    repos/*/actions/runs/*/attempts/*/jobs*) [[ "$JOBS_READ_FAILS" == false ]] && printf "%s\\n" "$JOBS" ;;',
+    '    repos/*/check-runs/*/annotations*) [[ "$ANNOTATIONS_READ_FAILS" == false ]] && printf "%s\\n" "$ANNOTATIONS" ;;',
+    '    repos/*/issues?state=open*) printf "%s\\n" "$ISSUES" ;;',
+    '    *) printf "%s\\n" "$@" ;;',
+    '  esac',
+    '}',
+  ].join('\n');
+  return spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      JOBS: JSON.stringify([{ jobs }]),
+      JOBS_READ_FAILS: String(jobsReadFails),
+      ISSUES: JSON.stringify([issues]),
+      ANNOTATIONS: JSON.stringify([annotations]),
+      ANNOTATIONS_READ_FAILS: String(annotationsReadFails),
+      RUN_ID: '17', RUN_ATTEMPT: '2', RUN_CONCLUSION: conclusion,
+      GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'owner/repository',
+    },
+  });
+}
 
 test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
   'reports failed steps and uses the expected issue endpoint for %s', (existing, endpoint) => {
@@ -56,33 +90,15 @@ test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
     const issues = existing === 'tracked'
       ? [{ user: { login: 'github-actions[bot]' }, body: marker, number: 90 }]
       : [];
-    const jobs = { jobs: [{
+    const jobs = [{
       name: 'dev-health',
       conclusion: 'failure',
       steps: [
         { name: 'Check published surfaces', number: 2, conclusion: 'failure' },
         { name: origin, number: 3, conclusion: 'failure' },
       ],
-    }] };
-    const mock = [
-      'gh() {',
-      '  case "${4:-}" in',
-      '    repos/*/actions/runs/*/attempts/*/jobs*) printf "%s\\n" "$JOBS" ;;',
-      '    repos/*/issues?state=open*) printf "%s\\n" "$ISSUES" ;;',
-      '    *) printf "%s\\n" "$@" ;;',
-      '  esac',
-      '}',
-    ].join('\n');
-    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        JOBS: JSON.stringify([jobs]),
-        ISSUES: JSON.stringify([issues]),
-        RUN_ID: '17', RUN_ATTEMPT: '2',
-        GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'owner/repository',
-      },
-    });
+    }];
+    const result = runReporter({ conclusion: 'failure', jobs, issues });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`repos/owner/repository${endpoint}\n`);
@@ -93,6 +109,84 @@ test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
     expect(result.stdout).not.toContain(origin);
   },
 );
+
+const cancelledPortal = { id: 34, name: 'portal', conclusion: 'cancelled' };
+
+test.each([
+  {
+    name: 'a failed run even if its job details are missing',
+    conclusion: 'failure',
+    jobs: [],
+    details: 'Failure details unavailable in Actions',
+  },
+  {
+    name: 'a cancelled run with a timed-out job conclusion',
+    conclusion: 'cancelled',
+    jobs: [{ name: 'portal', conclusion: 'timed_out' }],
+    details: '- `portal` / step unavailable',
+  },
+  {
+    name: 'a cancelled run with a runner timeout annotation',
+    conclusion: 'cancelled',
+    jobs: [cancelledPortal],
+    annotations: [{
+      path: '.github', start_line: 1, annotation_level: 'failure',
+      message: 'The job has exceeded the maximum execution time of 3m0s',
+    }],
+    details: '- `portal` / job timed out',
+  },
+  {
+    name: 'a cancelled run with a failed health job',
+    conclusion: 'cancelled',
+    jobs: [cancelledPortal, { name: 'dev-health', conclusion: 'failure' }],
+    details: '- `dev-health` / step unavailable',
+  },
+  {
+    name: 'a cancelled run when the jobs API read fails',
+    conclusion: 'cancelled',
+    jobsReadFails: true,
+    details: 'Cancellation cause unavailable: could not read workflow job conclusions.',
+  },
+  {
+    name: 'a cancelled run when the jobs API omits its jobs list',
+    conclusion: 'cancelled',
+    details: 'Cancellation cause unavailable: could not read workflow job conclusions.',
+  },
+  {
+    name: 'a cancelled run when the annotations API read fails',
+    conclusion: 'cancelled',
+    jobs: [cancelledPortal],
+    annotationsReadFails: true,
+    details: 'Cancellation cause unavailable: could not read check-run annotations.',
+  },
+])('files a Bug for $name', ({ details, ...run }) => {
+  const result = runReporter(run);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues\n');
+  expect(result.stdout).toContain(details);
+});
+
+test('files nothing when a newer deploy only superseded the cancelled run', () => {
+  const result = runReporter({
+    conclusion: 'cancelled',
+    jobs: [cancelledPortal, { name: 'dev-health', conclusion: 'skipped' }],
+    annotations: [{
+      path: '.github', start_line: 1, annotation_level: 'failure',
+      message: 'The operation was canceled.',
+    }],
+  });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+});
+
+test('files nothing when a pending run was superseded before any jobs started', () => {
+  const result = runReporter({ conclusion: 'cancelled', jobs: [] });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+});
 
 test('accepts a main page after a same-origin redirect and an API health response with status 200', async () => {
   const request = jest.fn()

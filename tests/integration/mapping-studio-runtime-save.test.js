@@ -342,18 +342,24 @@ describeIfDb("mapping studio runtime save", () => {
       [JSON.stringify({ awb: "SYNTHETIC-TRACK", customer: { name: "Synthetic recipient" },
         address: { city: "Riyadh" } }), result.mapping_config_id],
     );
-    expect(mapped.rows[0].payload).toEqual({
-      shipment: {
-        tracking_number: "SYNTHETIC-TRACK", external_id: null, reference_number: null,
-        service_type: null, service_level: null, cod_amount: null, currency: null,
-      },
-      sender: { external_id: null, name: null },
-      recipient: { external_id: null, name: "Synthetic recipient", phone: null, email: null },
-      address: {
-        line1: null, line2: null, district: null, city: "Riyadh", province: null,
-        country_code: null, lat: null, lng: null, sa_short_code: null,
-      },
-    });
+    expect(mapped.rows[0].payload).toEqual({ shipment: { tracking_number: "SYNTHETIC-TRACK" },
+      recipient: { name: "Synthetic recipient" }, address: { city: "Riyadh" } });
+
+    const { mapping_config: savedMapping } = bindingRequest;
+    const { rows: [{ item: readback }] } = await client.query(
+      `SELECT api.ui_get_resource_v1('mapping_configs', $1::uuid) AS item`,
+      [result.mapping_config_id],
+    );
+    expect(readback.mapping_config).toEqual(savedMapping);
+    expect(readback.effective_mapping_config.transforms.shipment.tracking_number)
+      .toEqual(savedMapping.transforms.shipment.tracking_number);
+    expect(readback.effective_mapping_config.transforms.address.sa_short_code)
+      .toContain("shipment.destination.short_national_address");
+    expect(readback.inherited_mapping_paths).toEqual(expect.arrayContaining([
+      ["transforms", "address", "sa_short_code"],
+      ["sample_input"],
+    ]));
+    expect(readback.inherited_mapping_paths).not.toContainEqual(["transforms", "shipment", "tracking_number"]);
 
     const policyRow = await client.query(
       `SELECT settings_id, scope_type, scope_id, policy
@@ -935,6 +941,20 @@ describeIfDb("mapping studio runtime save", () => {
       [ownedOperationTemplateId],
     );
     expect(ownedOperation.rows[0].item.method).toBe("PATCH");
+
+    const persistedOperation = await withFixtureAdminContext(client, (admin) => admin.query(
+      `SELECT method FROM public.operation_templates WHERE id = $1::uuid`,
+      [ownedOperationTemplateId],
+    ));
+    expect(ownedOperation.rows[0].item.method).toBe(persistedOperation.rows[0].method);
+    for (const field of ["url_template", "headers_template", "body_template", "request_mappings"]) {
+      expect(ownedOperation.rows[0].item).not.toHaveProperty(field);
+    }
+    const foreignOperation = await client.query(
+      `SELECT public.ui_get_resource_v1('operation_templates', $1::uuid) AS item`,
+      [operationTemplateId],
+    );
+    expect(foreignOperation.rows[0].item).toBeNull();
 
     for (const routeId of [routeIds.get("global:null"), routeIds.get(`tenant:${foreignOrgId}`)]) {
       await expectArtifactFailure(

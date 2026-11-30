@@ -6,6 +6,17 @@ const { loadExceptions, assessFile } = require('./pgtap-exceptions.cjs');
 const { sanitize } = require('./diagnostics.cjs');
 const { seconds, hostedSerialShardLoadFactor } = require('./pgtap-timings.json');
 
+const PGTAP_TIMEOUT = 18 * 60000;
+const DATABASE_JOB_TIMEOUT = 20 * 60000;
+const LOG_CAPTURE_MARGIN = 120000;
+
+function pgtapDeadline(shardStartedAt, jobStartedAt) {
+  const shardDeadline = shardStartedAt + PGTAP_TIMEOUT;
+  const jobStartedAtMs = Number(jobStartedAt) * 1000;
+  if (!Number.isSafeInteger(jobStartedAtMs) || jobStartedAtMs <= 0) return shardDeadline;
+  return Math.min(shardDeadline, jobStartedAtMs + DATABASE_JOB_TIMEOUT - LOG_CAPTURE_MARGIN);
+}
+
 // Refresh from successful shard artifacts when pgTAP phases diverge by about 30 seconds.
 // Use per-file median durationMs and the measured parallel-to-serial workload ratio.
 const weights = new Map(Object.entries(seconds).map(([file, time]) => [file, Math.round(time * 1000)]));
@@ -117,4 +128,4 @@ async function tests() {
   });
 }
 if (require.main === module) tests().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { shardFiles, shardEnvironment, shardResults, hostedBatches, needsWorkerZero };
+module.exports = { shardFiles, shardEnvironment, shardResults, hostedBatches, needsWorkerZero, pgtapDeadline };

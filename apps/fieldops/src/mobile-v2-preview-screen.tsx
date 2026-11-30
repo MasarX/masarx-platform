@@ -46,6 +46,7 @@ import {
   collectMobileV2Capabilities,
   filterMobileV2Navigation,
   hasMobileV2Capability,
+  localizeMobileV2Navigation,
   resolveMobileV2GatedTabAccess,
   parseMobileV2NavigationPayload,
   type MobileV2NavigationItem,
@@ -302,8 +303,11 @@ import {
   buildMobileV2RouteMapLocationError,
   buildMobileV2RouteMapReadback,
   buildMobileV2RouteStopStoredLabel,
+  createMobileV2SaveLocationError,
   buildMobileV2NativeDeviceRegistrationPayload,
   formatMobileV2RouteMapLocationError,
+  formatMobileV2SaveLocationMessage,
+  formatMobileV2SaveLocationToast,
   MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS,
   normalizeMobileV2DeviceId,
   normalizeMobileV2LocationAccuracy,
@@ -415,6 +419,7 @@ import {
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
+  type MobileV2LookupCache,
   useFieldopsRecordStopParcelScanMutation,
   isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
@@ -791,7 +796,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // fails closed on backend nav errors or malformed payloads.
   const navigationFallback = isShowcase ? SAMPLE_NAV : EMPTY_MOBILE_V2_NAVIGATION;
   const navigationRpc = useFieldopsNavigationRpc({ fallback: navigationFallback });
-  const resolvedNav = navigationRpc.data ?? navigationFallback;
+  const navigationLocale = resolveLocaleCode(ctx.locale);
+  const resolvedNav = React.useMemo(
+    () => localizeMobileV2Navigation(navigationRpc.data ?? navigationFallback, navigationLocale),
+    [navigationRpc.data, navigationFallback, navigationLocale],
+  );
   // F5 fix: capabilities that gate the drawer + bottom tabs are derived
   // from the resolved `ui_navigation` payload (the canonical access
   // surface) - `collectMobileV2Capabilities` unions every item's
@@ -1967,15 +1976,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     const routeStopLabel = buildMobileV2RouteStopStoredLabel(selectedStop);
 
     if (!isShowcase && registeredDeviceId === null) {
-      setLocationError("Register this device before recording location");
+      setLocationError(formatMobileV2SaveLocationMessage("deviceMissing", strings));
       return;
     }
     if (!isShowcase && (routeRunId === null || !isMobileV2PersistedUuid(routeRunId))) {
-      setLocationError("Location update needs an active route");
+      setLocationError(formatMobileV2SaveLocationMessage("routeMissing", strings));
       return;
     }
     if (!isShowcase && (routeStopId === null || !isMobileV2PersistedUuid(routeStopId))) {
-      setLocationError("Location update needs an active stop");
+      setLocationError(formatMobileV2SaveLocationMessage("stopMissing", strings));
       return;
     }
 
@@ -1983,7 +1992,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setMapLocationReadback((prev) => ({
         ...prev,
         status: "saving",
-        message: "Saving location",
+        message: formatMobileV2SaveLocationMessage("saving", strings),
       }));
       try {
         let permission = await Location.getForegroundPermissionsAsync();
@@ -1991,7 +2000,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           permission = await Location.requestForegroundPermissionsAsync();
         }
         if (permission.status !== "granted") {
-          throw new Error("Location permission is required to record a route-map ping");
+          throw createMobileV2SaveLocationError("permissionRequired");
         }
 
         const position = await resolveMobileV2RouteMapPosition({
@@ -2005,7 +2014,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         const lat = normalizeMobileV2LocationNumber(position.coords.latitude);
         const lng = normalizeMobileV2LocationNumber(position.coords.longitude);
         if (lat === null || lng === null) {
-          throw new Error("Device did not return valid location coordinates");
+          throw createMobileV2SaveLocationError("invalidCoordinates");
         }
         const capturedAt = new Date(
           typeof position.timestamp === "number" && Number.isFinite(position.timestamp)
@@ -2031,11 +2040,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             },
           },
         });
-        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop);
+        const saved = buildMobileV2RouteMapReadback(readback, routeStopLabel, selectedStop, strings);
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
-          message: `Location saved ${saved.pingId?.slice(0, 8) ?? ""}`.trim(),
+          message: formatMobileV2SaveLocationToast(selectedStop, strings),
           kind: "success",
         });
       } catch (err) {
@@ -4111,14 +4120,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     (item: MobileV2NavigationItem) => {
       const nextTabId = resolveMobileV2NavigationTargetId(item);
       if (nextTabId === activeTabId) return;
-      startTabTransition(() => {
-        setActiveTabId(nextTabId);
-        setToast({
-          id: `${item.id}-${Date.now()}`,
-          message: `Opened ${item.label}`,
-          kind: "info",
-        });
-      });
+      // #1093: the shell heading announces the destination; navigation raises no toast.
+      startTabTransition(() => setActiveTabId(nextTabId));
     },
     [activeTabId, startTabTransition],
   );
@@ -4761,6 +4764,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -4883,6 +4887,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2TripNavScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 trip={{
                   id: tr.id,
                   vehicle: tr.vehicle,
@@ -5726,6 +5731,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           {routeRpc.data !== undefined ? (
           <MobileV2TodayScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -6500,6 +6506,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             handoverModes={handoverModeRows.data}
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
+            handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
@@ -6729,6 +6736,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RouteScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               // F8: the saved-view list + active view are the real
               // design SSOT route views (app-store.jsx DEFAULT_VIEWS).
               activeView={
@@ -7719,6 +7727,7 @@ function PreviewLoginGate({ children }: { readonly children: React.ReactNode }):
   return (
     <MobileV2LoginScreen
       theme={ctx.theme}
+      locale={ctx.locale}
       brandGlyph="M"
       step={step}
       employeeId={employeeId}
@@ -7833,6 +7842,8 @@ export interface MobileV2NativeShellProps {
   readonly appliedTheme?: AppliedTheme;
   /** App-owned outbox, cache and query stores that sign-out clears (#986). */
   readonly localStores: MobileV2LocalStores;
+  /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
+  readonly lookupCache?: MobileV2LookupCache;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8321,8 +8332,9 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
