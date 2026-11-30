@@ -1,0 +1,21 @@
+apply plugin: 'com.android.application'
+
+layout.buildDirectory.set(new File(System.getenv('FIELDOPS_ANDROID_NATIVE_BUILD_ROOT'), 'location-fixture'))
+
+android {
+    namespace 'org.masarx.fieldops.locationfixture'
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        minSdk 35
+        targetSdk 35
+    }
+}
+
+evaluationDependsOn(':expo-location')
+def playServicesLocation = project(':expo-location').configurations.api.dependencies.find {
+    it.group == 'com.google.android.gms' && it.name == 'play-services-location'
+}
+dependencies {
+    implementation playServicesLocation.copy()
+}

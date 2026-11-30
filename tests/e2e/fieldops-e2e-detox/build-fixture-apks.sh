@@ -10,6 +10,7 @@ export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="$SUPABASE_URL" EXPO_PUBLIC_SUPABA
 export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" EXPO_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 export FIELDOPS_ANDROID_NATIVE_BUILD_ROOT="$RUNNER_TEMP/fieldops-fixture-native"
 export DETOX_PROJECT="$GITHUB_WORKSPACE/tests/e2e/fieldops-e2e-detox"
+export FIELDOPS_DETOX_LOCATION_FIXTURE="$DETOX_PROJECT/location-fixture"
 export DETOX_MAVEN_DIR="$GITHUB_WORKSPACE/node_modules/detox/Detox-android"
 DETOX_VERSION=$(node -p 'require("./node_modules/detox/package.json").version')
 export DETOX_VERSION
@@ -24,7 +25,7 @@ if ! node ../../node_modules/expo/bin/cli prebuild --platform android --no-insta
 fi
 if ! android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
   -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
-  :app:assembleRelease :app:assembleAndroidTest > "$log" 2>&1; then
+  :app:assembleRelease :app:assembleAndroidTest :fieldopsLocationFixture:assembleDebug > "$log" 2>&1; then
   echo '::error::FieldOps Android release bundle or Detox instrumentation build failed.'
   exit 1
 fi
@@ -45,4 +46,6 @@ grep -F 'android:targetPackage(' <<< "$manifest" | grep -Fq "=\"$NEXT_PUBLIC_AND
 mkdir "$FIELDOPS_DETOX_APK_DIR"
 cp "$app" "$FIELDOPS_DETOX_APK_DIR/fieldops.apk"
 cp "$test_apk" "$FIELDOPS_DETOX_APK_DIR/fieldops-androidTest.apk"
+cp "$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/location-fixture/outputs/apk/debug/fieldopsLocationFixture-debug.apk" \
+  "$FIELDOPS_DETOX_APK_DIR/location-fixture.apk"
 echo 'FieldOps test-only APK and instrumentation signatures match.'

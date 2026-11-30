@@ -54,7 +54,11 @@ The shared fixture uses the versioned onboarding RPCs to submit synthetic docume
 vehicle, photo, cleaning, and pre-shift records. It verifies both drivers' readiness
 through the authenticated onboarding readback.
 Detox signs in as generated drivers. It checks persisted registration, shift, location,
-and parcel scan writes with enforcement off. It then enables enforcement for the generated
+and parcel scan writes with enforcement off. The location case accepts the Android foreground
+permission prompt and supplies a generated fix through a separate fixture APK using the same
+Google Play services location client as Expo. It verifies the visible confirmation, one successful
+location write request, and the persisted route-stop row. The fixture APK stays in the emulator job.
+The suite then enables enforcement for the generated
 tenant, starts a fresh app install and checks that the emulator receives the native-device
 refusal and leaves the second driver's writes unchanged. The backend helper verifies the
 effective policy. The workflow uploads the case outcomes and redacted failure messages,

@@ -35,18 +35,20 @@ async function nativeCase(project, name, action, { driver, drivers = [] } = {}) 
   const raw = process.env.FIELDOPS_DETOX_RAW;
   const since = new Date().toISOString();
   const diagnostics = {};
+  let capturedRpcs;
+  const readRpcs = () => (capturedRpcs ??= rpcEvidence(driver, since));
   let checkpoint = { stage: 'setup' };
   const stage = (name, matcher, testId, theme) => { checkpoint = { stage: name, matcher, testId, theme }; };
   try {
-    await action(stage, diagnostics);
+    await action(stage, diagnostics, readRpcs);
   } catch (error) {
     if (raw) recordCase(join(raw, 'case-evidence'), project, name, 'FAIL', undefined, {
-      ...diagnostics, ...rpcEvidence(driver, since), failure: failureEvidence(error, drivers, checkpoint),
+      ...diagnostics, ...readRpcs(), failure: failureEvidence(error, drivers, checkpoint),
     });
     throw error;
   }
   if (raw) recordCase(join(raw, 'case-evidence'), project, name, 'PASS', undefined,
-    { ...diagnostics, ...rpcEvidence(driver, since), ...checkpoint });
+    { ...diagnostics, ...readRpcs(), ...checkpoint });
 }
 
 module.exports = { nativeCase };
