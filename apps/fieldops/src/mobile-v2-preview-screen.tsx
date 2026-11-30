@@ -2564,11 +2564,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     );
   };
 
-  // Live policy resolvers (AGENTS.md zero-hardcoding compliance). These
-  // call resolve_settings_row_from_policy_context_v1 and pipe the row
-  // through the parser. In preview mode (supabase=null) the query falls
-  // back to MOBILE_V2_*_DEFAULT_POLICY so the audit gallery keeps
-  // rendering without a connected backend.
+  // Live reads use scoped policy RPCs. The gallery uses its preview defaults.
   const podPolicyQuery = useFieldopsPolicy({
     category: "mobile_pod_policy",
     parse: parseMobileV2PodPolicy,

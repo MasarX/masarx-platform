@@ -3626,15 +3626,9 @@ export function useFieldopsIncidentTypesRpc(
     ...(options.query ?? {}),
     queryKey: ["mobile-v2", "incident-types", ctx.activeRole, ctx.policyContext ?? null],
     ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) =>
-      mapFieldopsIncidentTypesPayload(await callRpc({
-        supabase,
-        schema: "api",
-        name: "resolve_settings_row_from_policy_context_v1",
-        params: {
-          p_category: "mobile_incident_policy",
-          p_context: ctx.policyContext ?? {},
-        },
-      }))),
+      mapFieldopsIncidentTypesPayload(
+        await callFieldopsPolicyRpc({ supabase, policyContext: ctx.policyContext }, "mobile_incident_policy"),
+      )),
   });
 }
 
@@ -3646,7 +3640,7 @@ export function useFieldopsIncidentTypesRpc(
  * substituted in live mode.
  */
 export function mapFieldopsIncidentTypesPayload(raw: unknown): ReadonlyArray<MobileV2IncidentType> {
-  const row = Array.isArray(raw) ? raw[0] : raw;
+  const row = firstFieldopsPolicyRow(raw);
   if (row === null || row === undefined) return Object.freeze([]);
   const record = asRecord(row);
   if (record === null) throw mobileV2MalformedPayload("mobile_incident_policy");
@@ -5061,10 +5055,9 @@ export function useFieldopsSubmitEodReconMutation(
 
 // ---------------------------------------------------------------------------
 // Policy resolver — replace FE-side MOBILE_V2_*_DEFAULT_POLICY consumers
-// with this hook so live screens read DB-driven policy via the existing
-// resolve_settings_row_from_policy_context_v1 RPC. Falls back to the
-// supplied default in preview mode (supabase === null). Non-critical callers
-// may also use fallback for missing rows; production-critical callers set
+// with this hook so live screens read DB-driven policy via scoped RPCs.
+// The supplied fallback keeps preview mode usable and handles missing rows
+// for non-critical callers. Production-critical callers set
 // `requireResolved` to fail closed instead of rendering shadow defaults.
 //
 // AGENTS.md "zero hardcoding": parsers are config-driven via DB rows;
@@ -5072,9 +5065,35 @@ export function useFieldopsSubmitEodReconMutation(
 // live data instead of FE constants.
 // ---------------------------------------------------------------------------
 
+const FIELDOPS_POLICY_RPCS = {
+  map_policy: "resolve_map_policy",
+  scan_policy: "resolve_scan_policy",
+  mobile_pod_policy: "resolve_mobile_pod_policy_v1",
+  mobile_loader_policy: "resolve_mobile_loader_policy_v1",
+  mobile_incident_policy: "resolve_mobile_incident_policy_v1",
+  pickup_policy: "resolve_pickup_policy",
+  mobile_damage_severity_policy: "resolve_mobile_damage_severity_policy_v1",
+  delivery_slot_policy: "resolve_delivery_slot_policy_v1",
+} as const;
+
+type FieldopsPolicyCategory = keyof typeof FIELDOPS_POLICY_RPCS;
+type FieldopsPolicyContext = Pick<MobileV2RpcContext, "supabase" | "policyContext">;
+
+function callFieldopsPolicyRpc(ctx: FieldopsPolicyContext, category: FieldopsPolicyCategory) {
+  return callRpc({
+    supabase: ctx.supabase,
+    schema: "api",
+    name: FIELDOPS_POLICY_RPCS[category],
+    params: { p_context: ctx.policyContext ?? {} },
+  });
+}
+
+function firstFieldopsPolicyRow(raw: unknown): unknown {
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
 export interface UseFieldopsPolicyOptions<T> {
-  /** Settings ladder category, e.g. "mobile_pod_policy", "mobile_loader_policy". */
-  readonly category: string;
+  readonly category: FieldopsPolicyCategory;
   /** Parse the raw `value` jsonb into the typed policy shape. */
   readonly parse: (value: unknown) => T;
   /** Default policy used in preview mode, and for non-strict live fallback. */
@@ -5086,28 +5105,14 @@ export interface UseFieldopsPolicyOptions<T> {
 }
 
 export async function resolveFieldopsPolicyValue<T>(params: {
-  readonly ctx: Pick<MobileV2RpcContext, "supabase" | "policyContext">;
-  readonly category: string;
+  readonly ctx: FieldopsPolicyContext;
+  readonly category: FieldopsPolicyCategory;
   readonly parse: (value: unknown) => T;
   readonly fallback: T;
   readonly requireResolved?: boolean;
 }): Promise<T> {
   if (isPreviewMode(params.ctx.supabase)) return params.fallback;
-  const raw = await callRpc({
-    supabase: params.ctx.supabase,
-    // `public.resolve_settings_row_from_policy_context_v1` is
-    // restricted to the privileged backend role; `api.*` is the SECURITY DEFINER browser-safe
-    // wrapper granted to `authenticated`.
-    schema: "api",
-    name: "resolve_settings_row_from_policy_context_v1",
-    params: {
-      p_category: params.category,
-      p_context: params.ctx.policyContext ?? {},
-    },
-  });
-  // The resolver RETURNS TABLE, so the RPC yields an array of ladder
-  // rows ordered highest-precedence first. Take the top row's `value`.
-  const row = Array.isArray(raw) ? raw[0] : raw;
+  const row = firstFieldopsPolicyRow(await callFieldopsPolicyRpc(params.ctx, params.category));
   if (row === null || row === undefined || typeof row !== "object") {
     if (params.requireResolved === true) {
       throw new Error(`mobile_v2_policy: ${params.category} did not resolve a settings row`);
