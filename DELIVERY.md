@@ -113,9 +113,8 @@ The nightly also runs extended calendar property cases with a recorded seed, Edg
 
 - `ci` runs per change and creates an isolated database with generated fixtures when the database lane runs.
 - `dev` hosts the integration database and receives deployments on merges to `main`. Use generated fixtures for validation.
-- `stg` is the GitHub environment for production-like qualification with generated test data. The first deployment is pending the owner's go and the staging configuration checks below.
+- `stg` is the GitHub environment for production-like qualification with generated test data. The owner gave the go for staging on 30 Nov. The first deployment requires the staging configuration checks below.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
-- DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
 - Follow the [environment data isolation rules](docs/guides/DATA_SAFETY.md#handling-and-test-data) and the [non-production deploy gate policy](#deploys).
 
 Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.

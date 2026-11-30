@@ -26,6 +26,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
     'api-schemas',
     'console',
     'console-v2',
+    'console-v2-stg',
     'database',
     'database-dry-run',
     'dev-health',

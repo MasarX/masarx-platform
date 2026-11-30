@@ -80,6 +80,10 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
   const pct = props.total > 0 ? Math.round((props.done / props.total) * 100) : 0;
   const circumference = 2 * Math.PI * 26;
   const dashLen = (pct / 100) * circumference;
+  const codAmounts =
+    props.codExpected === null
+      ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency, { locale: props.locale }))
+      : [formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency, { locale: props.locale })];
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -197,7 +201,8 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             }}
           />
 
-          <FxRow gap={MOBILE_V2_SPACING["4xl"]}>
+          {/* #1300: the stats wrap to a second line when they do not fit (WCAG 1.4.10 at 320 dp). */}
+          <FxRow gap={MOBILE_V2_SPACING["4xl"]} align="flex-start" wrap>
             <FxCol gap={2}>
               <Text style={{ fontSize: 10, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.etaFinish}
@@ -214,22 +219,28 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 {props.distanceKm === null ? "—" : strings.stop.distanceKm.replace("{km}", String(props.distanceKm))}
               </Text>
             </FxCol>
-            <FxCol gap={2}>
+            {/* Shrinks to the line width so its amounts wrap instead of running past the edge. */}
+            <FxCol gap={2} style={{ flexShrink: 1 }}>
               <Text style={{ fontSize: 10, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.codDue}
               </Text>
-              {/* Pin LTR so the strong-RTL rial sign ﷼ (U+FDFC) cannot
-                  flip the amount to symbol-first. react-native-web
-                  forwards `dir` to the DOM node; RN's TextProps omits it. */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
-                style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}
-              >
-                {props.codExpected === null
-                  ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency, { locale: props.locale })).join(" · ")
-                  : formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency, { locale: props.locale })}
-              </Text>
+              {/* One item per currency total, so a line breaks between amounts, never inside one.
+                  The row keeps LTR order in Arabic, as the joined line did, so each "·" sits between two amounts. */}
+              <FxRow gap={MOBILE_V2_SPACING.lg} wrap style={{ direction: "ltr" }}>
+                {codAmounts.map((amount, i) => (
+                  // Pin LTR so the strong-RTL rial sign ﷼ (U+FDFC) cannot
+                  // flip the amount to symbol-first. react-native-web
+                  // forwards `dir` to the DOM node; RN's TextProps omits it.
+                  <Text
+                    key={amount}
+                    // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+                    dir="ltr"
+                    style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}
+                  >
+                    {i < codAmounts.length - 1 ? `${amount} ·` : amount}
+                  </Text>
+                ))}
+              </FxRow>
             </FxCol>
           </FxRow>
         </View>

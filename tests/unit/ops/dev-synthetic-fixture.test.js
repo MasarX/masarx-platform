@@ -120,3 +120,21 @@ test('reports fixed failure codes when the Auth account is still present after c
   expect(receipt).toMatchObject({ result: 'completed', cleanupErrors: [EXIT.cleanupAuth, EXIT.cleanupVerify], cleaned: false });
   expect(db.end).toHaveBeenCalledTimes(1);
 });
+
+test('only an opted-in caller can use the synthetic fixture on a bound staging release candidate', async () => {
+  const { fetch, options } = provider();
+  const staging = {
+    ...env,
+    DEPLOY_ENV: 'stg',
+    DEPLOY_TARGET_ENV: 'stg',
+    GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
+    GITHUB_EVENT_NAME: 'push',
+    STG_RELEASE_REF_PATTERN: '^refs/tags/v1[.]2[.]3-rc[.]1$',
+  };
+  const use = jest.fn();
+  await expect(withDevFixture(staging, options, use)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
+  const receipt = await withDevFixture(staging, { ...options, allowStaging: true }, use);
+  expect(receipt).toMatchObject({ cleanupErrors: [], cleaned: true });
+  expect(use).toHaveBeenCalledTimes(1);
+});
