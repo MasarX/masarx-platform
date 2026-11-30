@@ -1,15 +1,7 @@
 name: FieldOps Android Detox
 
 'on':
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - '.github/workflows/fieldops-android-detox.yml'
-      - 'tests/e2e/fieldops-e2e-detox/**'
-      - 'apps/fieldops/**'
-      - 'scripts/ci-hosted/disposable-backend.cjs'
-      - 'scripts/ci-hosted/fieldops-case-evidence.cjs'
-      - 'scripts/ci-hosted/fieldops-fixture.cjs'
+  workflow_call:
   workflow_run:
     workflows: [FieldOps Android CI]
     branches: [main]
@@ -23,15 +15,11 @@ env:
   FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
 
-concurrency:
-  group: fieldops-android-detox-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   detox:
     name: FieldOps Android emulator
     if: >-
-      github.event_name == 'pull_request' ||
+      github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
@@ -67,7 +55,7 @@ jobs:
           PRODUCER_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           PRODUCER_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
             selected=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=1" \
               --jq '.workflow_runs[0] | [.id, .run_attempt, .head_sha] | @tsv')
             IFS=$'\t' read -r PRODUCER_RUN PRODUCER_ATTEMPT PRODUCER_COMMIT <<< "$selected"
@@ -145,7 +133,7 @@ jobs:
 
   fixture-detox:
     name: FieldOps Android persisted writes
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:

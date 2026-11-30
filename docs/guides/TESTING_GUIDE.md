@@ -56,8 +56,11 @@ uncovered entries, expired quarantines and selectors that no longer cover a suit
 
 ### FieldOps native Android
 
-The [Android Detox workflow](../../.github/workflows/fieldops-android-detox.yml)
-uses KVM-backed emulators and the root workspace Detox and Jest dependencies.
+The [CI workflow](../../.github/workflows/public-ci.yml) calls
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on affected pull requests
+and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+workspace Detox and Jest dependencies. A successful manual signed build on `main`
+also runs the smoke against that build's artifact.
 The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
 then installs both APKs and checks that a clean launch using the system theme opens
 the native sign-in screen. Its record includes the stored theme mode or its absence
