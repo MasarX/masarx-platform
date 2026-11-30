@@ -99,10 +99,10 @@ async function publish() {
       fs.mkdirSync(targetDirectory, { recursive: true });
       await publishScreenshot(source, path.join(targetDirectory, entry.name));
     }
-    if (testCase && entry.name === 'afterEach.png' && mode === 'fixture') {
+    if (testCase && entry.name === 'testDone.png' && mode === 'fixture') {
       fs.mkdirSync(targetDirectory, { recursive: true });
       const views = hierarchy(path.join(raw, testCase.id + '.xml'));
-      await publishScreenshot(source, path.join(targetDirectory, 'afterEach-redacted.png'), views);
+      await publishScreenshot(source, path.join(targetDirectory, 'testDone-redacted.png'), views);
     }
   }
   for (const test of cases.filter(test => test.status === 'failed')) {
