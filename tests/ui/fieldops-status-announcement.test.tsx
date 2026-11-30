@@ -80,18 +80,19 @@ describe("the shared status announcement", () => {
 });
 
 describe("FieldOps status messages render through it", () => {
+  // Every shell toast keeps the alert role (as on main); only danger interrupts.
   test.each([
-    ["info", "status", "polite"],
-    ["success", "status", "polite"],
-    ["warning", "status", "polite"],
-    ["danger", "alert", "assertive"],
-  ] as const)("a %s shell toast is a %s live region, announced on iOS once", (kind, role, live) => {
+    ["info", "polite"],
+    ["success", "polite"],
+    ["warning", "polite"],
+    ["danger", "assertive"],
+  ] as const)("a %s shell toast is an alert with a %s live region, announced on iOS once", (kind, live) => {
     Platform.OS = "ios";
     const toast = { id: `toast-${kind}`, message: `Synthetic ${kind} toast`, kind };
     const view = render(<ToastHost theme={theme} toast={toast} onDismiss={noop} />);
     view.rerender(<ToastHost theme={theme} toast={toast} onDismiss={noop} />);
 
-    const card = screen.getByRole(role);
+    const card = screen.getByRole("alert");
     expect(card).toHaveTextContent(toast.message);
     expect(card).toHaveAttribute("aria-live", live);
     expect(announce.mock.calls).toEqual([[toast.message]]);

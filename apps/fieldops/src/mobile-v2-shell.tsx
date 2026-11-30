@@ -747,7 +747,7 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
           borderWidth: 1,
           borderColor: palette.fg,
         }}
-        {...statusAnnouncementProps(kind === "danger" ? "assertive" : "polite")}
+        {...statusAnnouncementProps(kind === "danger" ? "assertive" : "polite", "alert")}
       >
         <FxIcon name={palette.icon} size={18} color={palette.fg} />
         <Text

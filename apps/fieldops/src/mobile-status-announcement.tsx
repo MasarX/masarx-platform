@@ -9,10 +9,13 @@ import { AccessibilityInfo, Platform, Text } from "react-native";
 /** Errors are assertive; progress, results and notices are polite. */
 export type StatusPoliteness = "polite" | "assertive";
 
-/** Role and live region for a status message. React Native's accessibilityRole has no "status", so polite uses `role`. */
-export function statusAnnouncementProps(politeness: StatusPoliteness) {
-  return politeness === "assertive"
-    ? ({ accessibilityRole: "alert", accessibilityLiveRegion: "assertive" } as const)
+/**
+ * Role and live region for a status message. React Native's accessibilityRole has no "status", so polite uses `role`.
+ * `role: "alert"` keeps the alert role at either politeness (shell toasts); the live region still follows politeness.
+ */
+export function statusAnnouncementProps(politeness: StatusPoliteness, role?: "alert") {
+  return politeness === "assertive" || role === "alert"
+    ? ({ accessibilityRole: "alert", accessibilityLiveRegion: politeness } as const)
     : ({ role: "status", accessibilityLiveRegion: "polite" } as const);
 }
 

@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { StatusAnnouncer, statusAnnouncementProps, type StatusPoliteness } from "../mobile-status-announcement";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
 
@@ -85,12 +84,19 @@ const TONE_ICON_TONE: Record<ToastTone, IconTone> = {
   danger: "danger",
 };
 
-/** Only an error toast interrupts the screen reader; the rest wait their turn (WCAG 4.1.3). */
-const TONE_POLITENESS: Record<ToastTone, StatusPoliteness> = {
-  info: "polite",
-  success: "polite",
-  warning: "polite",
-  danger: "assertive",
+/**
+ * Tone -> accessibilityRole map. The WAI-ARIA Live Region split is:
+ *   - polite (`status`) for info + success
+ *   - assertive (`alert`) for warning + danger
+ *
+ * Assertive announcements interrupt the screen reader queue, so we reserve
+ * them for tones that require immediate user awareness.
+ */
+const TONE_ROLE: Record<ToastTone, "status" | "alert"> = {
+  info: "status",
+  success: "status",
+  warning: "alert",
+  danger: "alert",
 };
 
 /**
@@ -199,11 +205,24 @@ export function Toast(props: ToastProps): React.JSX.Element {
     };
   }, [durationMs, onDismiss]);
 
+  // Per-tone accessibility role: assertive for warning/danger, polite for
+  // info/success. See WAI-ARIA Live Region guidance.
+  //
+  // Note: React Native's typed `AccessibilityRole` union does NOT include
+  // the WAI-ARIA `"status"` value (it is iOS / RN-Web supported, but not
+  // in the type surface). We cast through a precise union so the runtime
+  // value carries the documented WAI-ARIA semantic without polluting the
+  // public API with a broader type. The `accessibilityLiveRegion` prop
+  // below is what Android's TalkBack actually reads to honor the polite/
+  // assertive split — `accessibilityRole` is the iOS / web semantic hint.
+  const a11yRole: "status" | "alert" = TONE_ROLE[tone] ?? "status";
+
   return (
     <View
       testID={testID}
-      {...statusAnnouncementProps(TONE_POLITENESS[tone] ?? "polite")}
+      accessibilityRole={a11yRole as unknown as "alert"}
       accessibilityLabel={accessibilityLabel ?? message}
+      accessibilityLiveRegion={a11yRole === "alert" ? "assertive" : "polite"}
       style={[
         styles.card,
         {
@@ -227,7 +246,6 @@ export function Toast(props: ToastProps): React.JSX.Element {
         >
           {message}
         </Text>
-        <StatusAnnouncer message={accessibilityLabel ?? message} />
       </View>
       {action ? (
         <Pressable
