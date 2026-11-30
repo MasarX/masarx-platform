@@ -423,13 +423,20 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
     const page = await checkDispatcherStage('open browser page', () => browser.newPage({ baseURL: origin }));
     const dispatcher = Promise.withResolvers();
     let pendingSignIn = 'password sign-in request';
-    const checkBrowserStage = (stage, check) => checkDispatcherStage(
-      () => pendingSignIn ? `${stage} with ${pendingSignIn} pending` : stage, check,
-    );
+    let passwordUrlSeen = false;
+    let passwordPostIntercepted = false;
+    const checkBrowserStage = (stage, check) => checkDispatcherStage(() => {
+      if (!pendingSignIn) return stage;
+      return `${stage} with ${pendingSignIn} pending, password URL seen=${passwordUrlSeen}, password POST intercepted=${passwordPostIntercepted}`;
+    }, check);
     // Verify the user and policy with the same session before the app can use it.
-    await page.route(url => url.origin === projectUrl && url.pathname === '/auth/v1/token'
-      && url.searchParams.get('grant_type') === 'password', async route => {
+    await page.route(url => {
+      if (url.pathname !== '/auth/v1/token' || url.searchParams.get('grant_type') !== 'password') return false;
+      passwordUrlSeen = true;
+      return url.origin === projectUrl;
+    }, async route => {
       if (route.request().method() !== 'POST') return route.continue();
+      passwordPostIntercepted = true;
       try {
         let response;
         const session = await checkDispatcherStage(pendingSignIn, () => {
