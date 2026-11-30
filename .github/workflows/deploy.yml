@@ -836,6 +836,15 @@ jobs:
             exit "$smoke_status"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Check staging database and Edge health
+        if: env.DEPLOY_ENV == 'stg' && steps.deploy.outcome == 'success'
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          node scripts/deploy/stg-health.cjs database
+          node scripts/qa/verify-dev-edge-startup.cjs stg | tee -a "$GITHUB_STEP_SUMMARY"
+
   label-render-probe:
     needs: database
     if: >-
@@ -1093,6 +1102,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
           DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_CONSOLE_HEALTH_BYPASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1104,6 +1114,9 @@ jobs:
             node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
           fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs console
+          fi
 
   console-v2:
     needs: database
@@ -1247,6 +1260,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
           DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          STG_VERCEL_HEALTH_BYPASS: ${{ secrets.STG_PORTAL_HEALTH_BYPASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1258,6 +1272,9 @@ jobs:
             node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
           fi
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs portal
+          fi
 
   e2e-report:
     needs: [console, portal]
@@ -1435,6 +1452,12 @@ jobs:
           include-hidden-files: false
           compression-level: 0
 
+      - name: Check staging Landing health
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
+        run: node scripts/deploy/stg-health.cjs landing
+
   ingress:
     needs: database
     if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
@@ -1511,6 +1534,12 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'url={urls[0]}\n')
           PY
+
+      - name: Check staging ingress health
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
+        run: node scripts/deploy/stg-health.cjs ingress
 
   dev-health:
     needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
@@ -1628,3 +1657,13 @@ jobs:
                       for phase, key in (('Database apply', 'database_apply'), ('Edge publication', 'edge_publication')):
                           summary.write(f"| {phase} | {outputs.get(key) or 'unrecorded'} | |\n")
           PY
+      - name: Require staging publishers and their health checks
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
+          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs.landing.result == 'success' && needs.ingress.result == 'success' }}
+        run: |
+          if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
+            echo '::error::A required staging publisher or health check did not succeed.'
+            exit 1
+          fi
