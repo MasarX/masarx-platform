@@ -9,6 +9,7 @@ Follows engineering standard v1.29.10.
 - The `main` queue permits four concurrent builds. Parallel builds let GitHub check later queue entries while earlier entries run. With `ALLGREEN` grouping, removing an earlier entry can change later combined trees and require fresh checks even after CI has passed. [#673](https://github.com/MasarX/masarx-platform/issues/673) records the observed build overlap and rebuild cost. Use the queue without admission caps, drains or bypasses. Keep one migration item and one non-migration item in progress at a time. Serializing migration items keeps timestamp assignment in landing order and reduces re-stamps as `main` advances.
 - The manual merge hold is retired. The DEV apply guard (G1–G3) protects DEV database applies.
 - The thread that made the change pushes its topic branch and opens its own PR ready under the project's agent identity. Each PR names its issue (`Closes #n` or `Refs #n`).
+- Bulk-close issues by their content, never by title prefix. Have an independent reviewer spot-check a sample.
 - Use the approved tree-publisher App helper for authenticated GitHub work. If the helper fails, stop and report it to Delivery. Keep installation tokens and signing material out of output and shared artifacts. The owner login is reserved for approved settings changes and release tags.
 - Never force-push, rewrite public history or push directly to `main`. Change repository or organization settings only through an approved packet naming the exact setting and target value. Record the before and after values.
 - For a non-critical change, the thread that made it enables auto-merge as soon as it opens the PR. Use `enablePullRequestAutoMerge` with `SQUASH` and set `expectedHeadOid` to the PR head. GitHub merges it on green required CI.
@@ -80,7 +81,7 @@ QA supplies `scripts/ci-hosted/console-v2-auth-qa-fixture.cjs` and `scripts/ci-h
 - Run workstation-restricted checks in hosted CI as specified in [AGENTS.md](AGENTS.md#commands). Use services started inside the CI job and mocks for routine tests. See [Deviations](#deviations) for the retired cloud qualification paths and the jobs that provide current coverage.
 - Hosted Jest ([jest.cjs](scripts/ci-hosted/jest.cjs)) reads the target-base known-failure baseline at `config/ci/known-failures.txt`. A missing baseline is empty. The file is absent on `main`. A candidate can retain or remove target-base entries.
 - The [UI flake quarantine manifest](config/ci/ui-flake-quarantine.json) is retained for the retired cloud E2E wrapper's summary. Hosted CI runs without that manifest.
-- [database-result.cjs](scripts/ci-hosted/database-result.cjs) requires all six pgTAP shards and an exact count and name match against the SQL test inventory. [database-selfcheck.cjs](scripts/ci-hosted/database-selfcheck.cjs) probes missing and incorrect coverage. Hosted sharding uses [median per-file timings](scripts/ci-hosted/pgtap-timings.json) and the measured workload ratio to give the single-worker shard a smaller share of SQL work.
+- The hosted `Database pgTAP` matrix runs on PRs selected for database coverage and on every `merge_group`. [database-result.cjs](scripts/ci-hosted/database-result.cjs) requires all six shards and an exact count and name match against the SQL test inventory. [database-selfcheck.cjs](scripts/ci-hosted/database-selfcheck.cjs) probes missing and incorrect coverage. Hosted sharding uses [median per-file timings](scripts/ci-hosted/pgtap-timings.json) and the measured workload ratio to give the single-worker shard a smaller share of SQL work.
 - The digest-pinned Docker guard enables and verifies `docker-init` for the from-zero database build and pgTAP shards on GitHub-hosted runners.
 - A failed hosted integration shard includes `pgtap-diagnostic.json` in its `pgtap-summary` artifact. It records Edge and gateway container state, network attachment, recent lifecycle events captured from stack startup, and classified Edge cache and gateway errors.
 - The hosted integration shards and renderer upgrade rehearsal share the [CI Edge Runtime image pin](config/ci/hosted-integration-images.json). Use v1.77.1 or newer for the [SQLite cache initialization fix](https://github.com/supabase/edge-runtime/pull/747). The digest guard resolves the Supabase CLI's service tag (`cli_tag`) to the verified image ID.
@@ -101,7 +102,7 @@ Servers delivers each run's private `result.json` and `nightly.log` under its UT
 - `stg` is the GitHub environment for production-like qualification with approved test data. The first deployment is pending the owner's go and the staging configuration checks below.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
 - DEV is the only deploy target until the owner is satisfied (owner, 26 Nov).
-- Keep each environment's data separate. Use generated fixtures for tests.
+- Follow the [environment data isolation rules](AGENTS.md#data-safety).
 
 Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.
 
@@ -185,9 +186,16 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 ## Security
 
 - The Delivery Lead acts on Dependabot, code scanning and secret scanning alerts from both default and generic patterns. Record new high or critical findings the same day. Report vulnerabilities through the repository's private reporting channel. [dependabot.yml](.github/dependabot.yml) configures weekly grouped npm and Actions updates.
-- Follow the [privacy screening rules](AGENTS.md#privacy) before pushing or posting public text.
 - On pull requests and merge groups, the privacy check accepts a GitHub squash footer when GitHub web flow is the committer and the final message line exactly repeats the commit author's name and GitHub no-reply address. Stacked pull requests can include those squash commits from `main`.
 - Treat a privacy hit on pushed material as an exposure. Revoke and rotate exposed credentials immediately through the authorized owner. Escalate exposed personal data, customer data, hosts or internal names to the owner as a private blocker and propose a remedy. Leave any history rewrite or cache purge to the authorized incident response.
+
+### Public contribution screening
+
+- Keep personal names, customer identifiers and images, real data, our hosts, IPs, internal machine and agent names, the names of the tools we use, private paths and instructions, project references, email addresses, account IDs and other account details, and credentials out of public material. A tool's default prefix may start a working branch name and appear in merge commits that exist only on that branch. Squash merge and branch deletion keep it off `main`.
+- Values the product deliberately sends to every browser are public. This includes each environment's Supabase project URL and reference, its anon key, and its public site and form addresses. Hosts, project references and account IDs that browsers do not receive, including hosting and Cloudflare account IDs, stay private.
+- Verify that the commits you create use GitHub no-reply addresses for both author and committer. Commit authors, committers and trailers name only bots or the project's public identity, each with a no-reply address, never a real person's name or personal email. Omit tool-name footers from public PRs, issues and commits. If you use a co-author trailer, name a bot or the project's public identity with a no-reply address. See the [hosted squash attribution rule](#security). Keep private names and private tooling details out of commit messages. Keep generated dependencies out of Git and verify licensing before adding third-party material. Check restored content line by line before it returns to the public tree.
+- Before pushing, screen the exact candidate, including each new commit's message and identities, paths, added content, binary names and hashes, and the branch name. Screen PR titles and bodies and issue or comment text before publishing or editing. Stop on a hit or push refusal and report the rule and affected path privately. Keep secret scanning and push protection enabled. Follow the [exposure response](#security).
+- CI runs the privacy check on pull requests and merge groups. The pre-push privacy hook still needs wiring.
 
 ## Deviations
 
