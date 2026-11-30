@@ -249,15 +249,23 @@ function readNumericLabelField(source: Record<string, unknown>, key: string): st
   return /^-?\d+(\.\d+)?$/.test(trimmed) ? trimmed : null;
 }
 
+function isCashDropRpc(rpc: string): boolean {
+  return rpc === "sign_fieldops_cash_drop_v1" || rpc === "sign_fieldops_cash_drop_v2";
+}
+
 function resolveOutboxStopLabel(
   args: Record<string, unknown> | undefined,
   rpc: string,
 ): string {
-  if (rpc.trim().toLowerCase() === "sign_fieldops_cash_drop_v1") {
-    const expected = args === undefined ? null : readNumericLabelField(args, "p_expected_sar");
-    const actual = args === undefined ? null : readNumericLabelField(args, "p_actual_sar");
-    if (expected !== null || actual !== null) {
-      return `cash-drop ${actual ?? "?"}/${expected ?? "?"} SAR`;
+  const name = rpc.trim().toLowerCase();
+  if (isCashDropRpc(name)) {
+    if (args === undefined) return "cash-drop";
+    const legacy = name === "sign_fieldops_cash_drop_v1";
+    const expected = readNumericLabelField(args, legacy ? "p_expected_sar" : "p_expected_amount");
+    const actual = readNumericLabelField(args, legacy ? "p_actual_sar" : "p_actual_amount");
+    const currency = legacy ? "SAR" : readStringField(args, "p_currency");
+    if (currency !== null && (expected !== null || actual !== null)) {
+      return `cash-drop ${actual ?? "?"}/${expected ?? "?"} ${currency}`;
     }
     return "cash-drop";
   }
@@ -284,7 +292,7 @@ function resolveOutboxStopLabel(
 function resolveOutboxKind(entry: MobileV2RawOutboxSyncEntry): MobileV2SyncQueueEntryKind {
   const rpc = entry.rpc.trim().toLowerCase();
   const args = entry.args;
-  if (rpc === "sign_fieldops_cash_drop_v1") {
+  if (isCashDropRpc(rpc)) {
     return "cash.drop";
   }
   if (rpc === "submit_fieldops_proof_v1") {

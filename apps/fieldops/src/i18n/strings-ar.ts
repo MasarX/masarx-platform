@@ -1141,9 +1141,12 @@ export const AR_STRINGS: FieldOpsStrings = {
     handBack: "التسليم وإنهاء الوردية",
   },
   cashDrop: {
+    expectedAmount: "المبلغ المتوقع: {amount}",
+    submitted: "تم تسجيل إيداع النقد · {amount}",
     countedEmpty: "عُدّ النقد وأدخل المبلغ للإرسال",
   },
   codLedger: {
+    handoffSaved: "تم تسجيل تسليم مبالغ الدفع عند الاستلام · {amount}",
     collected: "المحصّل",
     expected: "المتوقع",
     variance: "الفرق",

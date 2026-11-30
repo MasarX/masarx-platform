@@ -871,6 +871,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.shipments_apply_service_offering_context_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.should_skip_outbound_call_for_opt_out(text,uuid,jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.sign_fieldops_cash_drop_v1(integer,integer,text,uuid,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.simulate_binding_dispatch_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_auth_otp_v1(text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_damage_hold_v1(uuid,text,text,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

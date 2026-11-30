@@ -326,7 +326,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -2331,6 +2331,8 @@ export function mobileV2CashDropMatchesWrite(
     latestDrop.decisionLogId === write.decision_log_id &&
     latestDrop.expectedSar === expectedSar &&
     latestDrop.actualSar === actualSar &&
+    (write.currency === undefined ||
+      (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === write.currency) &&
     latestDrop.varianceSar === actualSar - expectedSar &&
     (
       expectedPhotoId === null ||
@@ -2565,6 +2567,7 @@ export function useFieldopsHoldRpc(
 export interface UseFieldopsCashDropOptions {
   readonly fallback: MobileV2CashDropEnvelope;
   readonly enabled?: boolean;
+  readonly routeRunId?: string | null;
 }
 
 export function useFieldopsCashDropRpc(
@@ -2573,12 +2576,15 @@ export function useFieldopsCashDropRpc(
   const ctx = useMobileV2Rpc();
   const enabled = options.enabled ?? true;
   return useQuery<MobileV2CashDropEnvelope, Error>({
-    queryKey: ["mobile-v2", "cash-drop", ctx.activeRole],
+    queryKey: ["mobile-v2", "cash-drop", ctx.activeRole, options.routeRunId ?? null],
     ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
         name: "resolve_fieldops_cash_drop_v1",
-        params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
+        params: {
+          p_active_role: ctx.activeRole,
+          p_context: { ...ctx.policyContext, route_run_id: options.routeRunId ?? null },
+        },
       });
       return mapFieldopsCashDropEnvelope(raw);
     }),
@@ -2598,12 +2604,17 @@ function parseCashDropLastDrop(raw: unknown): MobileV2CashDropLastDrop | null {
   const r = raw as Record<string, unknown>;
   const decisionLogId = typeof r.decision_log_id === "string" ? r.decision_log_id : null;
   if (decisionLogId === null || decisionLogId.trim().length === 0) return null;
+  const currency = r.currency;
+  if (currency !== undefined && (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency))) {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
   return Object.freeze({
     decisionLogId,
     state: typeof r.state === "string" && r.state.trim().length > 0 ? r.state : "submitted",
     expectedSar: parseFiniteNumber(r.expected_sar) ?? 0,
     actualSar: parseFiniteNumber(r.actual_sar) ?? 0,
     varianceSar: parseFiniteNumber(r.variance_sar) ?? 0,
+    ...(currency === undefined ? {} : { currency }),
     supervisorName:
       typeof r.supervisor_name === "string" && r.supervisor_name.trim().length > 0
         ? r.supervisor_name
@@ -4444,14 +4455,38 @@ export function useFieldopsInductParcelMutation(
 }
 
 // ---------------------------------------------------------------------------
-// 4) sign_fieldops_cash_drop_v1
+// 4) sign_fieldops_cash_drop_v2
 // ---------------------------------------------------------------------------
 
 export interface SignFieldopsCashDropInput {
-  readonly p_expected_sar: number;
-  readonly p_actual_sar: number;
+  readonly p_expected_amount: number;
+  readonly p_actual_amount: number;
+  readonly p_currency: string;
+  readonly p_route_run_id: string | null;
   readonly p_supervisor_name: string | null;
   readonly p_photo_id: string | null;
+}
+
+export async function signFieldopsCashDrop(
+  ctx: MobileV2RpcContext,
+  input: SignFieldopsCashDropInput,
+): Promise<MobileV2WriteEnvelope> {
+  const currency = input.p_currency.trim().toUpperCase();
+  const variance = input.p_actual_amount - input.p_expected_amount;
+  const state = variance === 0 ? "balanced" : "variance";
+  if (isPreviewMode(ctx.supabase)) {
+    return previewEnvelope(state, { currency, variance_amount: variance });
+  }
+  const raw = await callRpcOrEnqueue(ctx, "sign_fieldops_cash_drop_v2", {
+    ...input,
+    p_currency: currency,
+    p_idempotency_key: newIdempotencyKey(),
+  });
+  const write = parseWriteEnvelope(raw, state);
+  if (write.currency !== currency) {
+    throw mobileV2MalformedPayload("sign_fieldops_cash_drop_v2");
+  }
+  return write;
 }
 
 export function useFieldopsSignCashDropMutation(
@@ -4460,20 +4495,7 @@ export function useFieldopsSignCashDropMutation(
   const ctx = useMobileV2Rpc();
   return useMutation<MobileV2WriteEnvelope, Error, SignFieldopsCashDropInput>({
     ...(options ?? {}),
-    mutationFn: async (input) => {
-      const key = newIdempotencyKey();
-      const variance = input.p_actual_sar - input.p_expected_sar;
-      if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope(variance === 0 ? "balanced" : "variance", {
-          variance_sar: variance,
-        });
-      }
-      const raw = await callRpcOrEnqueue(ctx, "sign_fieldops_cash_drop_v1", {
-        ...input,
-        p_idempotency_key: key,
-      });
-      return parseWriteEnvelope(raw, variance === 0 ? "balanced" : "variance");
-    },
+    mutationFn: (input) => signFieldopsCashDrop(ctx, input),
   });
 }
 

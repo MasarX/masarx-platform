@@ -1140,8 +1140,11 @@ export const EN_STRINGS = {
   },
   cashDrop: {
     countedEmpty: "Count the cash and enter the amount to submit",
+    expectedAmount: "{amount} expected",
+    submitted: "Cash drop submitted · {amount}",
   },
   codLedger: {
+    handoffSaved: "COD handoff saved · {amount}",
     collected: "Collected",
     expected: "Expected",
     variance: "Variance",

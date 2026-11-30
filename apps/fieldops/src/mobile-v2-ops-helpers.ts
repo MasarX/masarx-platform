@@ -98,9 +98,11 @@ export function totalMobileV2CodByCurrency(
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }
 
+export const MOBILE_V2_LEGACY_CASH_DROP_CURRENCY = "SAR";
+
 interface MobileV2CodHandover {
   readonly amount: number;
-  readonly currency?: string | undefined;
+  readonly currency: string;
 }
 
 /** Resolve the amount for a handover, which can record only one currency. */
