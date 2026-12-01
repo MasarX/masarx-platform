@@ -21,7 +21,13 @@ test('release candidate pushes and exact-SHA dispatches share the serialized sta
   });
   expect(staging.permissions).toEqual({ contents: 'read' });
   expect(staging.jobs).toEqual({
+    verify: {
+      permissions: { contents: 'read', checks: 'read', actions: 'read' },
+      uses: './.github/workflows/verify-release-tag.yml',
+      with: { candidate_only: true },
+    },
     deploy: {
+      needs: 'verify',
       permissions: { actions: 'read', checks: 'read', contents: 'read' },
       concurrency: { group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' },
       uses: './.github/workflows/deploy.yml',

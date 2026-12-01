@@ -54,13 +54,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/workflows/labels-print-workflow.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486",
-    "maxSkipped": 1
-  },
-  {
     "file": "tests/integration/workspace/landing-intake-readback.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
