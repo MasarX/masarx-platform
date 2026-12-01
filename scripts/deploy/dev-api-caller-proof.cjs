@@ -84,7 +84,7 @@ function printProofFailure(summary, log = console.error) {
   for (const title of summary.failedTests) log('Failed test: ' + title);
 }
 
-async function run(env) {
+async function run(env, request = fetch, runTests = spawnSync) {
   const projectRef = env.SUPABASE_PROJECT_REF;
   if (!isPublishedDevCandidate(env) || !/^[a-z]{20}$/.test(projectRef || '') || env.SUPABASE_MGMT_URL
     || !env.SUPABASE_ACCESS_TOKEN || !env.SUPABASE_DB_PASSWORD || !env.SUPABASE_JWT_SECRET || !env.RUNNER_TEMP) {
@@ -92,9 +92,10 @@ async function run(env) {
   }
 
   const management = getSupabaseMgmtUrl() + '/v1/projects/' + projectRef;
-  async function read(path) {
+  async function read(path, failure = 'DEV API proof configuration read failed') {
     try {
-      const response = await fetch(management + path, {
+      const response = await request(management + path, {
+        cache: 'no-store',
         headers: { authorization: 'Bearer ' + env.SUPABASE_ACCESS_TOKEN },
         redirect: 'error',
         signal: AbortSignal.timeout(15_000),
@@ -103,7 +104,19 @@ async function run(env) {
     } catch {
       // Report only a fixed failure message in the public run.
     }
-    throw new Error('DEV API proof configuration read failed');
+    throw new Error(failure);
+  }
+
+  const unreadable = 'DEV API proof could not read the live API caller SHA';
+  const deployed = await read('/functions/api-caller', unreadable);
+  const entrypoint = deployed?.slug === 'api-caller' && deployed.status === 'ACTIVE'
+    && typeof deployed.entrypoint_path === 'string'
+    && /(?:^|\/)index-([a-f0-9]{40})\.ts$/.exec(deployed.entrypoint_path);
+  if (!entrypoint) throw new Error(unreadable);
+  const [, liveSha] = entrypoint;
+  const publicationSha = env.API_CALLER_PUBLICATION.split(':')[0];
+  if (liveSha !== publicationSha) {
+    throw new Error(`DEV API proof SHA mismatch (publication ${publicationSha}, live ${liveSha})`);
   }
 
   const egressMode = readDeployedMode(await read('/secrets'));
@@ -124,7 +137,7 @@ async function run(env) {
   const receiptPath = join(env.RUNNER_TEMP, 'api-caller-egress-receipt.json');
   const rawResultsPath = join(env.RUNNER_TEMP, 'api-caller-jest-raw.json');
   const resultsPath = join(env.RUNNER_TEMP, 'api-caller-proof-results.json');
-  const result = spawnSync('npm', ['run', 'test:integration', '--', '--runTestsByPath',
+  const result = runTests('npm', ['run', 'test:integration', '--', '--runTestsByPath',
     'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default', '--json', '--outputFile=' + rawResultsPath], {
     // Assertion diffs may contain outbound response data. Publish only projected evidence.
     stdio: 'ignore',
@@ -136,7 +149,7 @@ async function run(env) {
       RUN_EDGE_E2E: 'true',
       API_CALLER_GUARDED_EGRESS_PROOF_LANE: 'dev',
       API_CALLER_GUARDED_EGRESS_PROOF_SHA: env.GITHUB_SHA,
-      API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: env.API_CALLER_PUBLICATION.split(':')[0],
+      API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: liveSha,
       API_CALLER_DEPLOYED_EGRESS_MODE: egressMode,
       API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH: receiptPath,
     },
@@ -159,4 +172,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { isPublishedDevCandidate, readDeployedMode, projectFailureReason, summarizeProof, printProofFailure };
+module.exports = { isPublishedDevCandidate, readDeployedMode, projectFailureReason, run, summarizeProof, printProofFailure };
