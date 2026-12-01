@@ -22,6 +22,7 @@ export async function MarketplacePrivatePoolsPage({
   const summary = normalizeObject(workspaceRecord?.summary);
   const memberships = normalizeArray(workspaceRecord?.private_pools);
   const t = createUiTranslator("ui.marketplace.privatePools");
+  const tWorkspace = createUiTranslator("ui.marketplace.requestWorkspace");
 
   return (
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
@@ -79,7 +80,7 @@ export async function MarketplacePrivatePoolsPage({
                       {t("requesterLabel")} {marketplaceReferenceLabel(t("referenceKinds.organization"), entry.requester_organization_id, entry.requester_organization_name) ?? t("unknownRequester")}
                     </div>
                     <div className="text-sm text-ui-muted">
-                      {t("supplierLabel")} {marketplaceReferenceLabel(t("referenceKinds.organization"), supplierOrganizationId, entry.supplier_organization_name) ?? t("unknownSupplier")}
+                      {t("supplierLabel")} {marketplaceReferenceLabel(t("referenceKinds.organization"), supplierOrganizationId, entry.supplier_organization_name) ?? tWorkspace("privatePool.unknownSupplier")}
                     </div>
                   </div>
                   <div className="flex items-start justify-start lg:justify-end">

@@ -12,6 +12,7 @@ import {
 } from "./marketplace-request-create-form";
 import { marketplaceOrganizationLabel, parseJsonValue, stringValue } from "./marketplace-page-utils";
 import { formatUiError } from "./utils";
+import { createUiTranslator } from "./i18n";
 
 type MarketplaceRequestCreatePageProps = {
   appBasePath: string;
@@ -20,6 +21,9 @@ type MarketplaceRequestCreatePageProps = {
   actionSource?: string;
   privatePoolLookup?: boolean;
 };
+
+// Server actions cannot close over a translator function, so each one creates its own.
+const requestCreateTranslator = () => createUiTranslator("ui.marketplace.requestCreate");
 
 function normalizeObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -73,6 +77,7 @@ export async function MarketplaceRequestCreatePage({
   actionSource = "portal.marketplace.request_create",
   privatePoolLookup = false,
 }: MarketplaceRequestCreatePageProps) {
+  const t = requestCreateTranslator();
   const ui = createUiServerClient();
   const me = await ui.me().catch(() => null);
   const contextOrgId = me?.org?.id ?? null;
@@ -94,6 +99,7 @@ export async function MarketplaceRequestCreatePage({
     formData: FormData,
   ): Promise<MarketplaceRequestCreateState> {
     "use server";
+    const t = requestCreateTranslator();
     const uiAction = createUiServerClient();
 
     const requestKindKey = String(formData.get("request_kind_key") ?? "").trim();
@@ -103,11 +109,11 @@ export async function MarketplaceRequestCreatePage({
     const publishAfterCreate = String(formData.get("publish_after_create") ?? "").trim() === "1";
 
     if (!requestKindKey) {
-      return { status: "error", message: "Request kind is required." };
+      return { status: "error", message: t("errors.kindRequired") };
     }
 
     if (!title) {
-      return { status: "error", message: "Title is required." };
+      return { status: "error", message: t("errors.titleRequired") };
     }
 
     const payloadResult = parseJsonValue(
@@ -120,24 +126,24 @@ export async function MarketplaceRequestCreatePage({
 
     const payloadObject = normalizeObject(payloadResult.value);
     if (!payloadObject) {
-      return { status: "error", message: "Payload must be a JSON object." };
+      return { status: "error", message: t("errors.payloadNotObject") };
     }
 
     let privatePool: string[];
     if (privatePoolLookup) {
       if (privatePoolCsv) {
-        return { status: "error", message: "Private pool selection must come from the canonical lookup." };
+        return { status: "error", message: t("errors.poolNotCanonical") };
       }
       const selection = parseJsonValue(String(formData.get("private_pool_json") ?? ""), []);
       if (!selection.ok || !Array.isArray(selection.value)
           || selection.value.some((value) => typeof value !== "string" || !value.trim())) {
-        return { status: "error", message: "Private pool selection is invalid." };
+        return { status: "error", message: t("errors.poolInvalid") };
       }
       privatePool = [...new Set(selection.value.map((value: string) => value.trim()))];
       if (privatePool.length) {
         const visibleIds = new Set((await loadPrivatePoolOptions(uiAction)).map(({ organizationId }) => organizationId));
         if (privatePool.some((id) => !visibleIds.has(id))) {
-          return { status: "error", message: "Private pool selection must come from the canonical lookup." };
+          return { status: "error", message: t("errors.poolNotCanonical") };
         }
       }
     } else {
@@ -161,7 +167,7 @@ export async function MarketplaceRequestCreatePage({
     } catch (error) {
       return {
         status: "error",
-        message: formatUiError(error, "Request creation failed before reaching the API."),
+        message: formatUiError(error, t("errors.unreachable")),
       };
     }
 
@@ -172,7 +178,7 @@ export async function MarketplaceRequestCreatePage({
         message:
           (typeof createError?.message === "string" && createError.message.trim()) ||
           (typeof createError?.code === "string" && createError.code.trim()) ||
-          "Request creation failed.",
+          t("errors.failed"),
       };
     }
 
@@ -202,8 +208,8 @@ export async function MarketplaceRequestCreatePage({
       status: "success",
       message:
         requestStatus === "published"
-          ? "Request created and published."
-          : "Request created.",
+          ? t("success.published")
+          : t("success.created"),
       requestId,
       requestStatus,
     };
@@ -212,12 +218,12 @@ export async function MarketplaceRequestCreatePage({
   return (
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
-        title="Marketplace request"
-        description="Create demand through the request-kind registry and schema-driven payloads."
+        title={t("title")}
+        description={t("description")}
       />
       <Section
-        title="Create request"
-        description="Fields, labels, and payload shape come from marketplace request-kind rows."
+        title={t("sectionTitle")}
+        description={t("sectionDescription")}
         collapsible={false}
       >
         <MarketplaceRequestCreateForm

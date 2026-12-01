@@ -11,7 +11,8 @@
 // resolver; the gallery / preview supplies a fixture.
 
 import * as React from "react";
-import { Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
@@ -27,6 +28,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2ReceiveSheetProps {
   readonly theme: MobileV2Theme;
