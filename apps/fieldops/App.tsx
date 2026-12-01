@@ -8917,7 +8917,8 @@ function MoreScreen({
           activeLabel={strings.more.activeShift} inactiveLabel={strings.more.noActiveShift}
           openedLabel={strings.more.shiftOpenedAt} textStyle={styles.noticeSubtext} />
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-          Readiness: auth ok - {canStartShift ? "device online" : "connect online and register device"}
+          {strings.more.readiness.replace("{status}", () =>
+            canStartShift ? strings.more.readinessDeviceReady : strings.more.readinessRegisterDevice)}
         </Text>
         <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
           <Pressable
@@ -8937,7 +8938,7 @@ function MoreScreen({
             ]}
           >
             <Text style={styles.primaryButtonText}>
-              {isMutatingDriverShift && !activeDriverShift ? "Starting..." : strings.more.startShift}
+              {isMutatingDriverShift && !activeDriverShift ? strings.more.starting : strings.more.startShift}
             </Text>
           </Pressable>
           <Pressable
@@ -8952,7 +8953,7 @@ function MoreScreen({
             ]}
           >
             <Text style={styles.secondaryButtonText}>
-              {isMutatingDriverShift && activeDriverShift ? "Ending..." : strings.more.endShift}
+              {isMutatingDriverShift && activeDriverShift ? strings.more.ending : strings.more.endShift}
             </Text>
           </Pressable>
         </View>

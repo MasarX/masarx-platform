@@ -37,7 +37,8 @@ export interface MobileV2DriverShiftPanel {
   readonly openedAt: string | null;
   readonly canStart: boolean;
   readonly isMutating: boolean;
-  readonly readinessLabel: string;
+  // null: the More screen shows the catalog device readiness for canStart.
+  readonly readinessLabel: string | null;
   readonly deviceRegistrationFailed?: boolean;
   readonly onStartShift?: () => void;
   readonly onEndShift?: () => void;
@@ -327,7 +328,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {readinessText(props.driverShift.readinessLabel)}
+                      {readinessText(
+                        props.driverShift.readinessLabel ??
+                          (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
+                      )}
                     </Text>
                   </FxCol>
                   <FxStatusDot

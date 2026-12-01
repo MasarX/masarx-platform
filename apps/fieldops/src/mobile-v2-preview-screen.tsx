@@ -61,7 +61,6 @@ import {
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
   MOBILE_V2_DEVICE_ID_STORAGE_KEY,
   MOBILE_V2_DRIVER_SHIFT_CLOSE_READBACK_FAILED_MESSAGE,
-  MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
   buildMobileV2OpsSessionReadbackInput,
   buildMobileV2EndDriverShiftInput,
   buildMobileV2StartDriverShiftInput,
@@ -2759,12 +2758,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       readinessLabel:
         loaderSessionError ??
         (activeOpsSessionId !== null
-          ? "session ready"
+          ? strings.more.readinessSessionReady
           : policyContext === null
-          ? "loader session policy missing active bay"
+          ? strings.more.readinessLoaderNoBay
           : online && registeredDeviceId !== null
-            ? "auth ok - loader policy ready"
-            : "connect online and register device"),
+            ? strings.more.readinessLoaderReady
+            : strings.more.readinessRegisterDevice),
       onStartSession: handleStartLoaderSession,
     };
   }, [
@@ -2781,6 +2780,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     loaderSessionMutating,
     online,
     registeredDeviceId,
+    strings.more,
   ]);
   const activePodPolicy = React.useMemo(
     () => resolveMobileV2PodPolicyForStop(podPolicy, liveStop.proofChecklist),
@@ -4067,18 +4067,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     if (driverShiftReadinessAllowsStart) return props.driverShift;
     return {
       ...props.driverShift,
-      readinessLabel: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+      readinessLabel: strings.more.readinessPreShiftBlocked,
       onStartShift: () => {
-        setPreShiftReadbackError(MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE);
+        setPreShiftReadbackError(strings.more.readinessPreShiftBlocked);
         setActiveTabId("mobile-pre-shift");
         setToast({
           id: `driver-shift-readiness-${Date.now()}`,
-          message: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+          message: strings.more.readinessPreShiftBlocked,
           kind: "warning",
         });
       },
     };
-  }, [driverShiftReadinessAllowsStart, props.driverShift]);
+  }, [driverShiftReadinessAllowsStart, props.driverShift, strings.more]);
 
   // Incident type registry is resolved via mobile_incident_policy; the
   // fixture is the preview/offline fallback only (B1 / I2).
@@ -8294,9 +8294,7 @@ function MobileV2NativeShellBody(props: {
       canStart: connectivity.online && deviceId !== null,
       isMutating: shiftMutating,
       deviceRegistrationFailed,
-      readinessLabel:
-        shiftError ??
-        (connectivity.online && deviceId !== null ? "auth ok - device online" : "connect online and register device"),
+      readinessLabel: shiftError,
       onStartShift: handleStartDriverShift,
       onEndShift: handleEndDriverShift,
     }),
