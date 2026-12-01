@@ -16,6 +16,14 @@
     "reason": "The dynamic SQL recreates workflow_intake_webhook_core_v1 from its catalog definition using a checked replacement for the follow-up selector."
   },
   {
+    "file": "20261130203609_resolve_shipment_webhook_mapping_on_read.sql",
+    "sha256": "668201592daab7f9142e98f925f1bca76ed28c35426a6d67453429d952632ebc",
+    "issue": 1197,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-11-30T23:09:17Z",
+    "reason": "The write-time trigger gives way to read-time normalization through evaluator, scoped getter, sender guard and binding changes, with temporary role and schema grants revoked and the executor receipt resealed for four scoped EXECUTE grants."
+  },
+  {
     "file": "20261201000250_fieldops_cash_drop_currency_v2.sql",
     "sha256": "e8073d978c054cf8cde90735278ecfe27b5ad27caebf069ea8576ad21d05769d",
     "issue": 1064,

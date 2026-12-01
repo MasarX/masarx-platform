@@ -173,8 +173,7 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
       userName: "سائق تجريبي",
       userBadge: "0001",
     }));
-    // The readiness prefix stays English until #1286 frees it; #912 tracks translating it.
-    expectArabicRtl(view, ["Readiness: ", "Readiness: "]);
+    expectArabicRtl(view);
   });
 
   test("shell, drawer and shared controls show no English and lay out RTL", () => {

@@ -61,6 +61,11 @@ The [CI workflow](../../.github/workflows/public-ci.yml) calls
 and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
+
+Both jobs verify the pinned Emulator and system-image archives against Google's
+published checksums before unpacking them. An invalid download stops setup before
+the APK build or installation and identifies the affected package in the job log.
+
 The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
 then installs both APKs and checks that a clean launch using the system theme opens
 the native sign-in screen. Its record includes the stored theme mode or its absence
@@ -115,6 +120,8 @@ fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
+
+After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap
