@@ -5116,6 +5116,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     const [cashDropReadback] = await Promise.all([
                       cashDropRpc.refetch(),
                       routeRpc.refetch(),
+                      eorRpc.refetch(),
                     ]);
                     if (
                       !isShowcase &&
@@ -5218,7 +5219,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 },
                 {
                   onSuccess: async (write) => {
-                    const cashDropReadback = await cashDropRpc.refetch();
+                    const [cashDropReadback] = await Promise.all([
+                      cashDropRpc.refetch(),
+                      eorRpc.refetch(),
+                    ]);
                     if (
                       !isShowcase &&
                       !mobileV2CashDropMatchesWrite(
