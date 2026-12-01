@@ -34,7 +34,8 @@ test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree be
   expect(job.steps.indexOf(dev)).toBeGreaterThan(job.steps.indexOf(build));
   expect(dev.run).toContain(' link --project-ref ');
   expect(dev.run).toContain(' db push ');
-  expect(JSON.stringify([workflow.env, job.env, ...before.filter(step => step.id !== 'guard')]))
+  const prebuildSteps = JSON.stringify([workflow.env, job.env, ...before.filter(step => step.id !== 'guard')]);
+  expect(prebuildSteps.replace(/\$\{\{ secrets\.[A-Z_]+ != '' \}\}/g, ''))
     .not.toMatch(/\bsecrets\./);
   if (jobName === 'database') {
     const probe = before.find(step => step.id === 'guard');

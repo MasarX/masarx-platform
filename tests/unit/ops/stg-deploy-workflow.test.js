@@ -126,7 +126,7 @@ test('DEV and staging build Landing with the configured site key and publish the
   const guard = database.steps.find(step => step.id === 'turnstile-config');
   expect(guard.env).toEqual({
     LANDING_TURNSTILE_SITE_KEY: '${{ vars.LANDING_TURNSTILE_SITE_KEY }}',
-    MARKETING_TURNSTILE_SECRET_KEY: '${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}',
+    HAS_MARKETING_TURNSTILE_SECRET_KEY: "${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}",
   });
   expect(guard.if).toBeUndefined();
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
@@ -141,7 +141,7 @@ test('DEV and staging build Landing with the configured site key and publish the
     expect(Object.keys(build.env)).not.toContain('MARKETING_TURNSTILE_SECRET_KEY');
   }
 
-  expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe(guard.env.MARKETING_TURNSTILE_SECRET_KEY);
+  expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe('${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}');
   const writeSecret = 'printf \'MARKETING_TURNSTILE_SECRET_KEY=%s\\n\' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"';
   const publish = deploy.run.match(/^"\$cli" secrets set .* --env-file "\$secret_file"$/gm);
   expect(publish).toHaveLength(1);
@@ -150,15 +150,15 @@ test('DEV and staging build Landing with the configured site key and publish the
 });
 
 test.each([
-  ['fixture-site', 'fixture-secret', null],
-  ['', 'fixture-secret', 'LANDING_TURNSTILE_SITE_KEY'],
-  ['  ', 'fixture-secret', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['fixture-site', 'true', null],
+  ['', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['  ', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['fixture-site', 'false', 'MARKETING_TURNSTILE_SECRET_KEY'],
   ['fixture-site', '', 'MARKETING_TURNSTILE_SECRET_KEY'],
-  ['fixture-site', '  ', 'MARKETING_TURNSTILE_SECRET_KEY'],
-])('hosted Turnstile configuration checks %s and %s', (siteKey, secret, missing) => {
+])('hosted Turnstile configuration checks site key %j and secret presence %j', (siteKey, hasSecret, missing) => {
   const guard = database.steps.find(step => step.id === 'turnstile-config');
   const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
-    env: { PATH: process.env.PATH, LANDING_TURNSTILE_SITE_KEY: siteKey, MARKETING_TURNSTILE_SECRET_KEY: secret },
+    env: { PATH: process.env.PATH, LANDING_TURNSTILE_SITE_KEY: siteKey, HAS_MARKETING_TURNSTILE_SECRET_KEY: hasSecret },
     encoding: 'utf8',
   });
   expect(result.error).toBeUndefined();

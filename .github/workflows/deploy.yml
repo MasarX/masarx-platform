@@ -598,13 +598,13 @@ jobs:
         id: turnstile-config
         env:
           LANDING_TURNSTILE_SITE_KEY: &landing-turnstile-site-key ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
-          MARKETING_TURNSTILE_SECRET_KEY: &marketing-turnstile-secret-key ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
+          HAS_MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}
         run: |
           if [[ ! "$LANDING_TURNSTILE_SITE_KEY" =~ [^[:space:]] ]]; then
             echo '::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.' >&2
             exit 1
           fi
-          if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
+          if [[ "$HAS_MARKETING_TURNSTILE_SECRET_KEY" != true ]]; then
             echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
             exit 1
           fi
@@ -679,11 +679,15 @@ jobs:
           LABEL_RENDERER_CORS_ALLOW_ORIGINS: ${{ vars.LABEL_RENDERER_CORS_ALLOW_ORIGINS }}
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
-          MARKETING_TURNSTILE_SECRET_KEY: *marketing-turnstile-secret-key
+          MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.DEPLOY_ENV == 'dev' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
+          if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
+            echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
           mapfile -t edge_deploy < edge-deploy.tsv
           if (( ${#edge_deploy[@]} == 0 )); then
             echo '::error::The Edge deployment list is empty.'
