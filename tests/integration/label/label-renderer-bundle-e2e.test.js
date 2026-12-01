@@ -157,12 +157,6 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
       const workflowRuns = [];
       const jobIds = [];
       try {
-        const { rows: [catalog] } = await client.query(
-          "SELECT pg_get_functiondef('public.complete_label_jobs(jsonb)'::regprocedure) AS definition",
-        );
-        // eslint-disable-next-line no-console
-        console.log('LABEL_COMPLETION_BASE_CATALOG', catalog.definition);
-
         const design = {
           version: '2025-11-24',
           templates: {
@@ -319,6 +313,21 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
           waitForJobFile(jobB, 10, 500),
           waitForJobFile(jobA2, 10, 500),
         ]);
+
+        const { rows: renderProof } = await client.query(
+          `SELECT jobs.attempts, count(decisions.id)::int AS decision_count
+             FROM label_jobs jobs
+             LEFT JOIN decision_log decisions
+               ON decisions.resource_id = jobs.id
+              AND decisions.organization_id = jobs.organization_id
+              AND decisions.resource_type = 'label_job'
+              AND decisions.decision_point = 'complete_label_job'
+              AND decisions.decision_outcome = 'render_succeeded'
+            WHERE jobs.id = ANY($1::uuid[])
+            GROUP BY jobs.id, jobs.attempts`,
+          [jobIds],
+        );
+        expect(renderProof).toEqual(jobIds.map(() => ({ attempts: 1, decision_count: 1 })));
 
         // Bundle only tenant A (client A) labels
         const { resp: bundleResp, bodyText: bundleText, json: body, jsonError } =
