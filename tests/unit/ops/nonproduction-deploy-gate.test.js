@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { evaluate, summarize } = require('../../../scripts/deploy/apply-guard.cjs');
-const { pendingRisks, sqlRisk } = require('../../../scripts/deploy/check-pending-migrations.cjs');
+const { inspectPendingMigrations, pendingRisks, sqlRisk } = require('../../../scripts/deploy/check-pending-migrations.cjs');
 
 const root = resolve(__dirname, '../../..');
 const source = path => readFileSync(join(root, path), 'utf8');
@@ -97,6 +97,19 @@ test('releases a pending DROP IF EXISTS only for a valid approval of its current
   }
 });
 
+test('only pending migrations that read the executor receipt enable the preflight', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'receipt-guard-'));
+  try {
+    writeFileSync(join(dir, '20260101000100_guarded.sql'),
+      "SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';");
+    writeFileSync(join(dir, '20260101000200_unrelated.sql'), 'SELECT 1;');
+    expect(inspectPendingMigrations(dir, '20260101000000', [])).toEqual({ risks: [], receiptGuardPending: true });
+    expect(inspectPendingMigrations(dir, '20260101000100', [])).toEqual({ risks: [], receiptGuardPending: false });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test.each([
   ['an empty schema', 'fresh', 16, 0, 0, 'executor_plan_preapply=fresh'],
   ['an existing schema', 'missing_history_on_existing_schema', 16, 0, 1, 'has a schema but no applied migration revision'],
@@ -180,6 +193,20 @@ test('wires the screen before any linked pre-apply writes and leaves the failure
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
   expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
   expect(workflow('dev-deploy-bug').jobs.report.if).toContain("github.event.workflow_run.conclusion == 'failure'");
+});
+
+test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {
+  const { run } = workflow('deploy').jobs.database.steps.find(step => step.id === 'deploy');
+  const preapply = source('scripts/deploy/prepare-executor-plan.sh');
+  expect(run).toMatch(/if \[\[ "\$DEPLOY_ENV" == dev \]\]; then\n  preapply_mode=screen\nelif \[\[ "\$DEPLOY_ENV" == stg \]\]; then\n  preapply_mode=renderer/);
+  const required = preapply.indexOf('AS receipt_preflight_required');
+  const diagnostic = preapply.indexOf('\\i scripts/deploy/dev-executor-plan-diagnostic.sql');
+  expect(required).toBeGreaterThan(preapply.indexOf('\\if :screen_only'));
+  expect(diagnostic).toBeGreaterThan(required);
+  expect(preapply.slice(required, diagnostic)).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
+  expect(preapply.slice(diagnostic, preapply.indexOf("printf 'attempted=true"))).toContain(
+    '\\if :executor_plan_ok\n\\else\n\\echo executor_plan_held\n\\quit');
+  expect(preapply).toMatch(/tee -a "\$GITHUB_STEP_SUMMARY"[\s\S]+executor_plan_held\)[\s\S]+#1351[\s\S]+exit 1/);
 });
 
 test('staging binds the tagged commit and reads its own apply safety history without a dev or CI receipt', async () => {

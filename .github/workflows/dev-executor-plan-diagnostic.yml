@@ -79,35 +79,11 @@ jobs:
             echo 'find_extent_acl=FAIL' | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          closure=supabase/migrations/20261126163709_revoke_public_function_execute.sql
-          grants="$(sed -n '/^GRANT EXECUTE ON FUNCTION$/,/^TO ui_rpc_executor;$/s/^  \(.*\)$/\1/p' "$closure" | sed 's/,$//')"
-          revokes="$(sed -n '/^REVOKE EXECUTE ON FUNCTION$/,/^FROM PUBLIC;$/s/^  \(.*\)$/\1/p' "$closure" | sed 's/,$//')"
-          readout="$(read_catalog -v grants="$grants" -v revokes="$revokes" \
-            -f scripts/deploy/dev-executor-plan-diagnostic.sql)" || unreadable catalog-query
-          state="${readout%%$'\n'*}"
-          state_pattern='^closure_recorded=(true|false) closure_receipt=(true|false) predecessor_seal_valid=(true|false) public_targets=[0-9]+ direct_executor_targets=[0-9]+$'
-          if [[ "${readout##*$'\n'}" != 'diagnostic_status=complete' || ! "$state" =~ $state_pattern ]]; then
-            unreadable inputs-or-readout
-          fi
-          counts_pattern='^closure_added=[0-9]+ closure_removed=[0-9]+ closure_invalid=[0-9]+ before_extra=[0-9]+ projected_extra=[0-9]+$'
-          row_pattern='^(relkind=[rpv] relispartition=(true|false) maintenance_name_match=(true|false) inherited_write_required=(true|false) executor_select=(true|false))( ([a-zA-Z_][a-zA-Z_0-9]*))?$'
-          {
-            printf '%s\n' "$state"
-            while IFS= read -r row; do
-              [[ "$row" != 'diagnostic_status=complete' ]] || continue
-              if [[ "$row" =~ $counts_pattern ]]; then
-                printf '%s\n' "$row"
-              elif [[ "$row" =~ $row_pattern ]]; then
-                evidence="${BASH_REMATCH[1]}"
-                parent="${BASH_REMATCH[7]}"
-                if [[ -n "$parent" ]] && git grep -qwF -e "$parent" -- supabase/migrations; then
-                  printf '%s parent=%s\n' "$evidence" "$parent"
-                else
-                  printf '%s\n' "$evidence"
-                fi
-              else
-                unreadable evidence-format
-              fi
-            done <<< "${readout#*$'\n'}"
-            printf '%s\n' 'diagnostic_status=complete'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          readout="$(read_catalog \
+            -c 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+            -f scripts/deploy/dev-executor-plan-diagnostic.sql \
+            -c 'ROLLBACK;' -c '\echo :executor_plan_report' -c '\echo :executor_plan_ok')" || unreadable catalog-query
+          status="${readout##*$'\n'}"
+          [[ "$status" == t || "$status" == f ]] || unreadable evidence-format
+          printf '%s\n' "${readout%$'\n'*}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$status" == t ]]
