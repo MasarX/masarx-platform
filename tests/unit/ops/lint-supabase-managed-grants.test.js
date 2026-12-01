@@ -213,6 +213,9 @@ CALL pg_temp.apply_example_procedure();`,
     ['declared directly', catalogApplyFunction],
     ['declared by dollar-quoted EXECUTE', 'EXECUTE $ddl$' + catalogApplyFunction + '$ddl$;'],
     ['declared by single-quoted EXECUTE', "EXECUTE '" + catalogApplyFunction.replaceAll("'", "''") + "';"],
+    ['declared by EXECUTE format with a schema placeholder',
+      `EXECUTE format($ddl$${catalogApplyFunction.replace('pg_temp.', '%I.')}$ddl$, 'pg_temp');`],
+    ['declared by EXECUTE format without placeholders', `EXECUTE format($ddl$${catalogApplyFunction}$ddl$);`],
   ].flatMap(([shape, definition]) => [
     ['called inside the block', 'PERFORM pg_temp.apply_example();', '', [5]],
     ['called after the block', '', 'SELECT pg_temp.apply_example();', [5]],
@@ -227,6 +230,16 @@ END $block$;
 ${after}`,
     lines,
   }))),
+  {
+    name: 'rejects catalog execution in a called helper created inside another function',
+    source: `CREATE FUNCTION pg_temp.make_fixture() RETURNS void LANGUAGE plpgsql AS $outer$
+BEGIN
+  ${catalogApplyFunction}
+END; $outer$;
+SELECT pg_temp.make_fixture();
+SELECT pg_temp.apply_example();`,
+    lines: [5],
+  },
   {
     name: 'rejects a transitive call to a same-file function',
     source: `${catalogApplyFunction}

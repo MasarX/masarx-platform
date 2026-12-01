@@ -6,7 +6,9 @@ const crypto = require('crypto');
 const { resolveBaseRef } = require('./changed-migrations-regex');
 const { listAllActiveMigrations, listChangedActiveMigrations } = require('./migration-fixture-guard');
 const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../pr-validation-focused-isolation');
-const { callArguments, isLiteral, isWord, trackMigrationRoutines } = require('./migration-routines');
+const {
+  callArguments, isLiteral, isWord, SQL_NESTING_LIMIT_REASON, trackMigrationRoutines,
+} = require('./migration-routines');
 const policy = require('../../../config/ci/supabase-managed-grants.json');
 
 function withoutComments(source) {
@@ -117,9 +119,8 @@ function addCatalogExecuteLines(bodyLine, lexedBody, lines, hasCatalogArgument =
 
 // A direct catalog argument may supply the query. The lint does not trace values
 // saved in one body and loaded in another or reads inside an EXECUTE string.
-function catalogExecuteLines(source) {
+function catalogExecuteLines({ doBlocks, calls, routines }) {
   const lines = new Set();
-  const { doBlocks, calls, routines } = trackMigrationRoutines(lexSqlForIsolation(source));
   const catalogTargets = new Set();
   for (const call of calls) {
     if (callArguments(call).some(readsCatalogDefinition)) catalogTargets.add(call.routine);
@@ -159,8 +160,15 @@ function main(argv = process.argv.slice(2)) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     const result = scanFile(file, source);
     if (!result.allowed) for (const finding of result.findings) failures.push(`${file}:${finding.line}: ${finding.kind}: ${finding.statement}`);
-    if (!full) for (const line of catalogExecuteLines(source)) {
-      failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
+    if (!full) {
+      const tracking = trackMigrationRoutines(lexSqlForIsolation(source));
+      if (tracking.limitLine) {
+        failures.push(`${file}:${tracking.limitLine}: ${SQL_NESTING_LIMIT_REASON}`);
+      } else {
+        for (const line of catalogExecuteLines(tracking)) {
+          failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
+        }
+      }
     }
   }
   if (failures.length) throw new Error(failures.join('\n'));

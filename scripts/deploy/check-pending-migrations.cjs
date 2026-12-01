@@ -4,7 +4,9 @@ const { join } = require('node:path');
 const Ajv = require('ajv/dist/2020').default;
 const addFormats = require('ajv-formats');
 const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../ops/pr-validation-focused-isolation');
-const { trackMigrationRoutines } = require('../ops/ci/migration-routines');
+const {
+  MAX_SQL_NESTING_DEPTH, SQL_NESTING_LIMIT_REASON, staticExecuteSql, trackMigrationRoutines,
+} = require('../ops/ci/migration-routines');
 const approvalSchema = require('../../config/deploy/destructive-migrations.schema.json');
 
 const keyword = token => token?.type === 'identifier' ? token.value : '';
@@ -80,7 +82,7 @@ function destructiveAlter(tokens) {
   });
 }
 
-function statementRisk(tokens, inBlock, inRoutine = false) {
+function statementRisk(tokens, inBlock, inRoutine = false, depth = 0) {
   for (const [index, token] of tokens.entries()) {
     const word = keyword(token);
     if (word === 'delete' && keyword(tokens[index + 1]) === 'from' && !narrowsDelete(tokens.slice(index + 2))) {
@@ -93,28 +95,25 @@ function statementRisk(tokens, inBlock, inRoutine = false) {
       return 'destructive schema change';
     }
     if (inBlock && word === 'execute') {
-      const expression = tokens.slice(index + 1);
-      const template = keyword(expression[0]) === 'format' && expression[1]?.value === '(';
-      const literal = template ? expression[2] : expression.length === 1 && expression[0];
-      const sql = literal?.literal ?? literal?.body;
-      if (sql === undefined || template && !/^(?:[^%]|%[%ILil])*$/.test(sql)) return 'dynamic SQL could not be screened';
-      const rendered = template ? sql.replace(/%([%ILil])/g, (_, code) => code === '%' ? '%' : 'placeholder') : sql;
-      const risk = lexedRisk(lexSqlForIsolation(rendered));
+      const query = staticExecuteSql(tokens.slice(index + 1));
+      if (!query) return 'dynamic SQL could not be screened';
+      const risk = lexedRisk(lexSqlForIsolation(query.sql), false, depth + 1);
       if (risk) return risk;
     }
   }
   return '';
 }
 
-function lexedRisk(lexed, inBlock = false) {
+function lexedRisk(lexed, inBlock = false, depth = 0) {
+  if (depth > MAX_SQL_NESTING_DEPTH) return SQL_NESTING_LIMIT_REASON;
   if (lexed.errors.length || lexed.metaCommands.length) return 'SQL could not be screened';
   for (const { tokens } of splitTopLevelSqlStatements(lexed)) {
-    const risk = statementRisk(tokens, inBlock);
+    const risk = statementRisk(tokens, inBlock, false, depth);
     if (risk) return risk;
     if (!inBlock && keyword(tokens[0]) === 'do') {
       const body = tokens.find(token => ['dollar_body', 'string'].includes(token.type));
       if (!body) return 'SQL block could not be screened';
-      const blockRisk = lexedRisk(lexSqlForIsolation(body.body ?? body.literal), true);
+      const blockRisk = lexedRisk(lexSqlForIsolation(body.body ?? body.literal), true, depth + 1);
       if (blockRisk) return blockRisk;
     }
   }
@@ -124,9 +123,10 @@ function lexedRisk(lexed, inBlock = false) {
 function sqlRisk(sql) {
   const lexed = lexSqlForIsolation(sql);
   const risk = lexedRisk(lexed);
-  if (risk) return risk;
+  if (risk) return risk === SQL_NESTING_LIMIT_REASON ? `same-file routine: ${risk}` : risk;
 
-  const { routines } = trackMigrationRoutines(lexed);
+  const { routines, limitLine } = trackMigrationRoutines(lexed);
+  if (limitLine) return `same-file routine: ${SQL_NESTING_LIMIT_REASON}`;
   for (const routine of routines) {
     if (!routine.statements || routine.lexed?.errors.length || routine.lexed?.metaCommands.length) {
       return 'same-file routine: SQL routine body could not be screened';

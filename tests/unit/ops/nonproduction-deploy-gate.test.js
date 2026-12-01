@@ -6,6 +6,7 @@ const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { evaluate, summarize } = require('../../../scripts/deploy/apply-guard.cjs');
 const { inspectPendingMigrations, pendingRisks, sqlRisk } = require('../../../scripts/deploy/check-pending-migrations.cjs');
+const { MAX_SQL_NESTING_DEPTH } = require('../../../scripts/ops/ci/migration-routines');
 
 const root = resolve(__dirname, '../../..');
 const source = path => readFileSync(join(root, path), 'utf8');
@@ -68,6 +69,11 @@ describe.each([
   ['declared directly', computedHelper],
   ['declared by dollar-quoted EXECUTE', 'EXECUTE $ddl$' + computedHelper + '$ddl$;'],
   ['declared by single-quoted EXECUTE', "EXECUTE '" + computedHelper.replaceAll("'", "''") + "';"],
+  ['declared by EXECUTE format with a schema placeholder',
+    `EXECUTE format($ddl$${computedHelper.replace('pg_temp.', '%I.')}$ddl$, 'pg_temp');`],
+  ['declared by EXECUTE format with a routine name placeholder',
+    `EXECUTE format($ddl$${computedHelper.replace('run_fixture', '%I')}$ddl$, 'run_fixture');`],
+  ['declared by EXECUTE format without placeholders', `EXECUTE format($ddl$${computedHelper}$ddl$);`],
 ])('helper %s inside DO', (_shape, definition) => {
   test.each([
     ['called inside the block', "PERFORM pg_temp.run_fixture('SELECT 1');", '',
@@ -84,6 +90,35 @@ describe.each([
       ${after}`;
     expect(sqlRisk(sql)).toBe(risk);
   });
+});
+
+test('holds a called helper created inside another routine', () => {
+  const sql = `CREATE FUNCTION pg_temp.make_fixture() RETURNS void LANGUAGE plpgsql AS $outer$
+    BEGIN
+      ${computedHelper}
+    END; $outer$;
+    SELECT pg_temp.make_fixture();
+    SELECT pg_temp.run_fixture('SELECT 1');`;
+  expect(sqlRisk(sql)).toBe('same-file routine: dynamic SQL could not be screened');
+});
+
+test('follows calls from a rendered routine body through a schema placeholder', () => {
+  const sql = `${computedHelper}
+    DO $block$ BEGIN
+      EXECUTE format($ddl$CREATE FUNCTION pg_temp.forward_fixture() RETURNS int
+        LANGUAGE sql AS $$ SELECT %I.run_fixture('SELECT 1'); $$;$ddl$, 'pg_temp');
+    END $block$;
+    SELECT pg_temp.forward_fixture();`;
+  expect(sqlRisk(sql)).toBe('same-file routine: dynamic SQL could not be screened');
+});
+
+test('holds migrations that exceed the routine collection depth limit', () => {
+  let sql = 'PERFORM 1;';
+  const wrap = (depth, body) => `CREATE FUNCTION pg_temp.fixture_${depth}() RETURNS void
+    LANGUAGE plpgsql AS $body_${depth}$ BEGIN ${body} END; $body_${depth}$;`;
+  for (let depth = 1; depth <= MAX_SQL_NESTING_DEPTH; depth += 1) sql = wrap(depth, sql);
+  expect(sqlRisk(sql)).toBe('');
+  expect(sqlRisk(wrap(MAX_SQL_NESTING_DEPTH + 1, sql))).toContain('SQL routine collection exceeded the nesting limit');
 });
 
 test('holds computed execution in a procedure reached through CALL', () => {

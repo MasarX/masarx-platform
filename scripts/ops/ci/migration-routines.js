@@ -4,7 +4,8 @@ const {
 
 const isWord = (token, word) => token?.type === 'identifier' && token.value === word;
 const isLiteral = token => token?.type === 'string' || token?.type === 'dollar_body';
-const baseName = name => name.split('.').pop();
+const MAX_SQL_NESTING_DEPTH = 16;
+const SQL_NESTING_LIMIT_REASON = `SQL routine collection exceeded the nesting limit (${MAX_SQL_NESTING_DEPTH})`;
 
 function startsBlockStatement(tokens, index) {
   return index === 0 || ['begin', 'then', 'else', 'loop'].some(word => isWord(tokens[index - 1], word));
@@ -30,9 +31,29 @@ function clauseIndex(tokens, matches) {
   });
 }
 
-function decodeBody(token) {
-  return lexSqlForIsolation(token.body ?? token.literal);
+function staticExecuteSql(expression) {
+  const format = isWord(expression[0], 'format') && expression[1]?.value === '(';
+  const literal = format ? expression[2] : expression.length === 1 && expression[0];
+  if (!isLiteral(literal)) return null;
+  const sql = literal.body ?? literal.literal;
+  if (!format) return { sql, line: literal.line };
+  if (!/^(?:[^%]|%[%ILil])*$/.test(sql)) return null;
+  const template = sql.toLowerCase();
+  let placeholder = 'placeholder';
+  while (template.includes(placeholder)) placeholder += '_';
+  return {
+    sql: sql.replace(/%([%ILil])/g, (_, code) => code === '%' ? '%' : placeholder),
+    line: literal.line,
+    placeholder,
+  };
 }
+
+function routineName(name) {
+  const dot = name.lastIndexOf('.');
+  return { key: name.slice(dot + 1), schema: dot < 0 ? '' : name.slice(0, dot) };
+}
+
+const isRenderedIdentifier = (name, placeholders) => placeholders.some(placeholder => name.includes(placeholder));
 
 function callArguments({ tokens, index }) {
   const open = tokens.findIndex(token => token.start > index && token.type === 'symbol' && token.value === '(');
@@ -46,39 +67,56 @@ function callArguments({ tokens, index }) {
 // expression that uses revoke as a result can resemble routine metadata.
 function trackMigrationRoutines(lexed) {
   const definitions = new Map();
+  const dynamicDefinitions = [];
   const doBlocks = [];
   const migrationStatements = [];
+  let limitLine;
 
-  function collect(lexed, { lineOffset = 0, inBlock = false, definitionsOnly = false } = {}) {
-    const statements = splitTopLevelSqlStatements(lexed);
-
-    for (let index = 0; index < statements.length; index += 1) {
+  function collect(statements, { lineOffset = 0, block, callSites, depth = 0, placeholders = [] }) {
+    if (depth > MAX_SQL_NESTING_DEPTH) {
+      limitLine = lineOffset + 1;
+      return;
+    }
+    for (let index = 0; index < statements.length && !limitLine; index += 1) {
       let { tokens } = statements[index];
-      if (inBlock) {
+      if (block) {
         const start = tokens.findIndex((token, offset) =>
-          startsBlockStatement(tokens, offset) &&
-          (isWord(token, 'create') || (
-            isWord(token, 'execute') && tokens.length === offset + 2 && isLiteral(tokens[offset + 1])
-          )));
+          (['create', 'do', 'execute'].some(word => isWord(token, word)) &&
+            startsBlockStatement(tokens, offset)) ||
+          (block === 'routine' && isWord(token, 'execute') &&
+            ['query', 'in', 'for'].some(word => isWord(tokens[offset - 1], word))));
         if (start > 0) {
           // Conditions before the statement may themselves call a helper.
-          migrationStatements.push(tokens.slice(0, start));
+          callSites?.push(tokens.slice(0, start));
           tokens = tokens.slice(start);
         }
-        if (start >= 0 && isWord(tokens[0], 'execute')) {
-          collect(decodeBody(tokens[1]), { lineOffset: lineOffset + tokens[1].line - 1, definitionsOnly: true });
+      }
+      if (isWord(tokens[0], 'execute')) {
+        const query = staticExecuteSql(tokens.slice(1));
+        if (query) {
+          // The format arguments are evaluated outside the rendered SQL.
+          if (query.placeholder) callSites?.push(tokens.slice(3));
+          collect(splitTopLevelSqlStatements(lexSqlForIsolation(query.sql)), {
+            lineOffset: lineOffset + query.line - 1, depth: depth + 1,
+            placeholders: query.placeholder ? [...placeholders, query.placeholder] : placeholders,
+          });
           continue;
         }
       }
-      if (!inBlock && !definitionsOnly && isWord(tokens[0], 'do')) {
+      if (isWord(tokens[0], 'do')) {
         const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
         const language = tokens[languageAt + 1];
         if (languageAt >= 0 && (language?.literal ?? language?.value) !== 'plpgsql') continue;
         const body = tokens[languageAt === 1 ? 3 : 1];
         if (!isLiteral(body)) continue;
-        const block = { line: lineOffset + body.line, lexed: decodeBody(body) };
-        doBlocks.push(block);
-        collect(block.lexed, { lineOffset: block.line - 1, inBlock: true });
+        const bodyLexed = lexSqlForIsolation(body.body ?? body.literal);
+        const line = lineOffset + body.line;
+        if (depth === 0) doBlocks.push({ line, lexed: bodyLexed });
+        collect(splitTopLevelSqlStatements(bodyLexed), {
+          lineOffset: line - 1, block: 'do', depth: depth + 1, placeholders,
+          // Only top-level DO bodies contribute migration-time calls.
+          callSites: depth === 0 ? callSites : undefined,
+        });
         continue;
       }
 
@@ -106,51 +144,76 @@ function trackMigrationRoutines(lexed) {
             }
           }
         }
-        const { name } = declaration;
-        const key = baseName(name);
-        const overloads = definitions.get(key) ?? [];
-        overloads.push({ name, language, body, bodyLine: body && lineOffset + body.line, inlineStatements });
-        definitions.set(key, overloads);
+        const { key, schema } = routineName(declaration.name);
+        const routine = {
+          schema, language, placeholders, callSites: [],
+          dynamicSchema: isRenderedIdentifier(schema, placeholders),
+        };
+        if (isRenderedIdentifier(key, placeholders)) {
+          dynamicDefinitions.push(routine);
+        } else {
+          const overloads = definitions.get(key) ?? [];
+          overloads.push(routine);
+          definitions.set(key, overloads);
+        }
+        let bodyStatements;
+        if (body && ['plpgsql', 'sql'].includes(language)) {
+          routine.bodyLine = lineOffset + body.line;
+          routine.lexed = lexSqlForIsolation(body.body ?? body.literal);
+          bodyStatements = splitTopLevelSqlStatements(routine.lexed);
+        } else if (!body && (language === 'sql' || !language)) {
+          bodyStatements = inlineStatements?.map(tokens => ({ tokens }));
+        }
+        if (bodyStatements) {
+          routine.statements = bodyStatements.map(({ tokens }) => tokens);
+          collect(bodyStatements, {
+            lineOffset: body ? routine.bodyLine - 1 : lineOffset,
+            block: language === 'plpgsql' ? 'routine' : undefined,
+            depth: depth + 1, placeholders, callSites: routine.callSites,
+          });
+        }
         continue;
       }
 
-      if (!definitionsOnly) migrationStatements.push(tokens);
+      callSites?.push(tokens);
     }
   }
 
-  collect(lexed);
+  collect(splitTopLevelSqlStatements(lexed), { callSites: migrationStatements });
+  if (limitLine) return { limitLine };
 
-  function references(tokens) {
+  function references(tokens, placeholders = []) {
     // Routine signatures are inert, but a preceding block condition can call a routine.
     const metadataAt = tokens.findIndex((_, offset) =>
       startsBlockStatement(tokens, offset) && isRoutineMetadata(tokens, offset));
     const executable = metadataAt < 0 ? tokens : tokens.slice(0, metadataAt);
     return calledFunctions(executable, { completeNamesOnly: true }).flatMap(({ name, index }) => {
-      const key = baseName(name);
-      return (definitions.get(key) ?? [])
-        .filter(routine => name === routine.name || name === key || routine.name === key)
+      const { key, schema } = routineName(name);
+      // A rendered identifier can stand for any name in that position.
+      const overloads = isRenderedIdentifier(key, placeholders)
+        ? [...definitions.values()].flat()
+        : definitions.get(key) ?? [];
+      const dynamicSchema = isRenderedIdentifier(schema, placeholders);
+      return [...overloads, ...dynamicDefinitions]
+        .filter(routine => !schema || !routine.schema || schema === routine.schema ||
+          dynamicSchema || routine.dynamicSchema)
         .map(routine => ({ routine, tokens: executable, index }));
     });
   }
 
-  const calls = definitions.size ? migrationStatements.flatMap(references) : [];
+  const calls = migrationStatements.flatMap(tokens => references(tokens));
   const routines = new Set(calls.map(call => call.routine));
   // Set iteration visits newly reached routines once, even with recursion.
   for (const routine of routines) {
-    if (routine.body && ['plpgsql', 'sql'].includes(routine.language)) {
-      routine.lexed = decodeBody(routine.body);
-      routine.statements = splitTopLevelSqlStatements(routine.lexed).map(({ tokens }) => tokens);
-    } else if (!routine.body && (routine.language === 'sql' || !routine.language)) {
-      routine.statements = routine.inlineStatements;
-    }
-    for (const tokens of routine.statements ?? []) {
-      for (const call of references(tokens)) {
-        routines.add(call.routine);
-        calls.push(call);
-      }
+    for (const call of routine.callSites.flatMap(tokens => references(tokens, routine.placeholders))) {
+      routines.add(call.routine);
+      calls.push(call);
     }
   }
   return { doBlocks, calls, routines };
 }
 
-module.exports = { callArguments, isLiteral, isWord, trackMigrationRoutines };
+module.exports = {
+  callArguments, isLiteral, isWord, MAX_SQL_NESTING_DEPTH, SQL_NESTING_LIMIT_REASON, staticExecuteSql,
+  trackMigrationRoutines,
+};
