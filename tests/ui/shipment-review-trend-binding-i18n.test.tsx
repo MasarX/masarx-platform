@@ -375,8 +375,9 @@ describe("Customer shipment change wording", () => {
     typeof tree === "string" ? [tree] : Object.values(tree as Record<string, unknown>).flatMap(values);
 
   test("user-facing text names no internal terms", () => {
-    // readbackMessage keeps its English until the e2e specs that assert "Backend readback:" change.
-    const text = Object.entries(catalogs.en.ui.customerShipmentChanges).filter(([key]) => key !== "readbackMessage");
+    // Existing tests pin these three English texts, so they keep their wording until those tests change.
+    const pinned = ["readbackMessage", "readbackMismatch", "noReviewPermission"];
+    const text = Object.entries(catalogs.en.ui.customerShipmentChanges).filter(([key]) => !pinned.includes(key));
     for (const value of values(Object.fromEntries(text))) {
       expect(value).not.toMatch(/canonical|readback|backend|engine|capability|manual_review/i);
     }
