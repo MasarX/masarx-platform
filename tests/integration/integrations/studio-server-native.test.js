@@ -7,13 +7,13 @@ const { getIntegrationFixtureProfile } = require('../helpers/integration-fixture
 const { buildPublicEdgeHeaders } = require('../helpers/public-edge-auth');
 const { createUser } = require('../helpers/tenant-utils');
 
-test('the signed-in Studio parses a nested webhook sample without saving a draft', async () => {
+async function withStudioOperator(studio, { provisionRbac }, exercise) {
   const { DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } = process.env;
   if (!DATABASE_URL || !SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error('The Studio test requires the disposable Supabase stack');
   }
   assertLoopbackOnly({ DATABASE_URL }, 'Studio fixture');
-  const endpoint = new URL('/functions/v1/integration-plugin-studio', SUPABASE_URL);
+  const endpoint = new URL(`/functions/v1/${studio}`, SUPABASE_URL);
   if (!['127.0.0.1', 'localhost'].includes(endpoint.hostname)) {
     throw new Error('The Studio test requires a loopback Edge endpoint');
   }
@@ -25,7 +25,6 @@ test('the signed-in Studio parses a nested webhook sample without saving a draft
   const marker = randomUUID();
   const email = `studio-${marker}@example.test`;
   const password = `Aa1!${randomUUID()}`;
-  const sample = { shipment: { waybill: marker, status: 'accepted' } };
   const { slug } = getIntegrationFixtureProfile().organizations.alpha;
   let userId;
 
@@ -38,10 +37,30 @@ test('the signed-in Studio parses a nested webhook sample without saving a draft
     const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
     if (created.error) throw created.error;
     userId = created.data.user.id;
-    await createUser(db, organization.id, email, { id: userId, fullName: 'Synthetic Studio operator', provisionRbac: false });
+    await createUser(db, organization.id, email, { id: userId, fullName: 'Synthetic Studio operator', provisionRbac });
     const signedIn = await operator.auth.signInWithPassword({ email, password });
     if (signedIn.error) throw signedIn.error;
 
+    await exercise({ db, endpoint, marker, operator, organization, password, signedIn });
+  } finally {
+    try {
+      if (userId) {
+        try {
+          await db.query('DELETE FROM public.users WHERE id = $1', [userId]);
+        } finally {
+          const { error } = await admin.auth.admin.deleteUser(userId);
+          if (error) throw error;
+        }
+      }
+    } finally {
+      await db.end();
+    }
+  }
+}
+
+test('the signed-in Studio parses a nested webhook sample without saving a draft', () =>
+  withStudioOperator('integration-plugin-studio', { provisionRbac: false }, async ({ db, endpoint, marker, operator, organization, password, signedIn }) => {
+    const sample = { shipment: { waybill: marker, status: 'accepted' } };
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: buildPublicEdgeHeaders({
@@ -119,18 +138,31 @@ test('the signed-in Studio parses a nested webhook sample without saving a draft
       [organization.id, `studio-${marker}`],
     );
     expect(rows).toEqual([]);
-  } finally {
+  }));
+
+test('signed-in Resource Import Studio reads a prepared run through its gateway', () =>
+  withStudioOperator('resource-import-studio', { provisionRbac: true }, async ({ db, endpoint, marker, organization, signedIn }) => {
+    await db.query(
+      `INSERT INTO public.tabular_import_runs (id, organization_id, resource_key, relation_name)
+       VALUES ($1, $2, 'recipients', 'public.recipients')`,
+      [marker, organization.id],
+    );
     try {
-      if (userId) {
-        try {
-          await db.query('DELETE FROM public.users WHERE id = $1', [userId]);
-        } finally {
-          const { error } = await admin.auth.admin.deleteUser(userId);
-          if (error) throw error;
-        }
-      }
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: buildPublicEdgeHeaders({
+          'content-type': 'application/json',
+          'x-correlation-id': marker,
+          authorization: `Bearer ${signedIn.data.session.access_token}`,
+        }),
+        body: JSON.stringify({ action: 'get_run', run_id: marker }),
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('x-correlation-id')).toBe(marker);
+      expect(await response.json()).toMatchObject({
+        id: marker, organization_id: organization.id, resource_key: 'recipients', status: 'prepared',
+      });
     } finally {
-      await db.end();
+      await db.query('DELETE FROM public.tabular_import_runs WHERE id = $1', [marker]);
     }
-  }
-});
+  }));

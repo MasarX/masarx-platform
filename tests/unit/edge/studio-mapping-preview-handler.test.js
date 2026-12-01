@@ -4,11 +4,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 let previewRuntimeMapping, submitStudioTest, responseProjection, egress;
+let sharedHelpers;
 beforeAll(async () => ({ submitStudioTest } = await import('../../../supabase/functions/integration-plugin-studio/studio-test-submit.mjs')));
 beforeAll(async () => ({ previewRuntimeMapping } = await import('../../../supabase/functions/integration-plugin-studio/studio-mapping-preview.mjs')));
 beforeAll(async () => {
   responseProjection = await import('../../../supabase/functions/integration-plugin-studio/studio-response.mjs');
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
+  sharedHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
 });
 const source = fs.readFileSync(path.resolve(__dirname, '../../../supabase/functions/integration-plugin-studio/index.ts'), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -59,6 +61,7 @@ function fixture({ allowed = ['mappings.read', 'mappings.write'], output = {}, r
     } };
   };
   const shared = {
+    ...sharedHelpers,
     readEnv: (name) => name === 'EDGE_SUPABASE_URL' ? 'https://database.example.test' : name === 'EDGE_FUNCTIONS_URL' ? functionsUrl : name === 'EDGE_SUPABASE_ANON_KEY' ? 'anon' : name === 'EDGE_SUPABASE_SECRET_KEY' ? key : '',
     extractToken: req => req.headers.get('authorization')?.replace(/^Bearer /, ''),
     parseRequestBody: async req => ({ json: await req.json() }),

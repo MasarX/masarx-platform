@@ -2,14 +2,14 @@ let fs;
 let vm;
 let ts;
 let egress;
-let databaseErrorCodeForLog;
+let sharedHelpers;
 let runtimeModules;
 beforeAll(async () => {
   fs = await import('node:fs');
   vm = await import('node:vm');
   ts = (await import('typescript')).default;
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
-  ({ databaseErrorCodeForLog } = await import('../../../supabase/functions/_shared/mod.mjs'));
+  sharedHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   runtimeModules = {
     './studio-mapping-preview.mjs': await import('../../../supabase/functions/integration-plugin-studio/studio-mapping-preview.mjs'),
     './studio-test-submit.mjs': await import('../../../supabase/functions/integration-plugin-studio/studio-test-submit.mjs'),
@@ -23,10 +23,11 @@ async function studio(rpc, moduleOverrides = {}) {
   const context = vm.createContext({ Request, Response, Headers, URL, console,
     Deno: { serve: (callback) => { handler = callback; } } });
   const shared = {
+    ...sharedHelpers,
     readEnv: (key) => key.endsWith('URL') ? 'https://project.supabase.co' : 'synthetic-anon',
     extractToken: () => 'synthetic-session', resolveCorrelationId: () => 'synthetic-correlation',
     resolveTraceContext: () => ({ traceparent: 'synthetic-trace', trace_id: 'synthetic-trace-id' }),
-    databaseErrorCodeForLog, logStructured: log, parseRequestBody: async (request) => ({ json: await request.json() }),
+    logStructured: log, parseRequestBody: async (request) => ({ json: await request.json() }),
     buildErrorEnvelope: ({ code, message, details, correlationId }) => ({ error: { code, message, details }, correlation_id: correlationId }),
   };
   const dependency = (exports) => new vm.SyntheticModule(Object.keys(exports), function () {
