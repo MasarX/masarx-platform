@@ -3489,6 +3489,144 @@
       }
     },
     "marketplace": {
+      "requestCreate": {
+        "title": "Marketplace request",
+        "description": "Create demand through the request-kind registry and schema-driven payloads.",
+        "sectionTitle": "Create request",
+        "sectionDescription": "Fields, labels, and payload shape come from marketplace request-kind rows.",
+        "errors": {
+          "kindRequired": "Request kind is required.",
+          "titleRequired": "Title is required.",
+          "payloadNotObject": "Payload must be a JSON object.",
+          "poolNotCanonical": "Private pool selection must come from the canonical lookup.",
+          "poolInvalid": "Private pool selection is invalid.",
+          "unreachable": "Request creation failed before reaching the API.",
+          "failed": "Request creation failed."
+        },
+        "success": {
+          "created": "Request created.",
+          "published": "Request created and published."
+        },
+        "form": {
+          "defaultTitle": "New marketplace request",
+          "empty": "No request kinds are currently available for this scope.",
+          "kind": "Request kind",
+          "title": "Title",
+          "summary": "Summary",
+          "summaryPlaceholder": "Scope, SLA, and key execution notes",
+          "privatePool": "Private pool organizations",
+          "privatePoolPlaceholder": "Select visible marketplace suppliers",
+          "privatePoolIds": "Private pool organization IDs",
+          "privatePoolIdsPlaceholder": "org-id-1, org-id-2",
+          "payload": "Request payload",
+          "publishNow": "Publish immediately after create",
+          "saving": "Saving...",
+          "submit": "Create request",
+          "fieldsHint": "The exact fields change by request kind and schema rows."
+        }
+      },
+      "requestWorkspace": {
+        "description": "Offer comparison, release controls, contracts, and execution all stay on the canonical marketplace request.",
+        "unknownStatus": "Unknown",
+        "noSummary": "No summary recorded.",
+        "unavailable": {
+          "title": "Marketplace request",
+          "description": "The request workspace could not be loaded for this user and request.",
+          "section": "Unavailable",
+          "fallback": "Request workspace unavailable."
+        },
+        "sections": {
+          "overview": "Request overview",
+          "privatePool": "Private pool",
+          "offers": "Offers",
+          "contracts": "Contracts and execution",
+          "disputes": "Disputes"
+        },
+        "release": {
+          "submit": "Update release",
+          "stateLabel": "Release state",
+          "failed": "Release failed.",
+          "updated": "Release updated to {releaseState}."
+        },
+        "privatePool": {
+          "empty": "No private-pool members are configured for this request.",
+          "supplierOrganization": "Supplier organization",
+          "unknownSupplier": "Unknown supplier"
+        },
+        "offers": {
+          "empty": "No offers have been submitted yet.",
+          "statusFallback": "submitted",
+          "noMessage": "No offer message provided."
+        },
+        "counter": {
+          "submit": "Counter offer",
+          "messageLabel": "Message",
+          "messagePlaceholder": "Counter terms",
+          "termsLabel": "Terms JSON",
+          "pricingLabel": "Pricing JSON",
+          "failed": "Counter offer failed.",
+          "submitted": "Counter offer submitted."
+        },
+        "award": {
+          "submit": "Award offer",
+          "reasonLabel": "Award reason",
+          "reasonPlaceholder": "Best SLA / preferred provider",
+          "termsLabel": "Award terms JSON",
+          "failed": "Award failed.",
+          "awarded": "Offer awarded."
+        },
+        "contracts": {
+          "heading": "Contracts",
+          "empty": "No contracts exist yet.",
+          "statusFallback": "pending",
+          "open": "Open contract room"
+        },
+        "workPackages": {
+          "heading": "Work packages",
+          "empty": "No work packages have been generated yet.",
+          "statusFallback": "unknown",
+          "label": "Work Package",
+          "reference": "Work Package {reference}"
+        },
+        "disputes": {
+          "empty": "No disputes are attached to this request.",
+          "statusFallback": "open",
+          "untitled": "Untitled dispute",
+          "noDescription": "No dispute description recorded."
+        }
+      },
+      "participantRequests": {
+        "description": "Review freelancer-driver and provider-tenant marketplace onboarding requests.",
+        "meError": "Unable to load current reviewer profile.",
+        "errors": {
+          "invalidId": "Invalid request id.",
+          "invalidDecision": "Select a valid decision.",
+          "documentTooLong": "Each requested document type must be at most 100 characters.",
+          "invalidRedirect": "Invite redirect must be a hosted non-localhost http/https URL.",
+          "redirectRequired": "Freelancer-driver approvals require a hosted invite redirect.",
+          "configUnavailable": "Supabase runtime configuration is unavailable.",
+          "urlMissing": "Supabase runtime URL is missing.",
+          "sessionRequired": "Authenticated reviewer session is required.",
+          "unreachable": "Review request failed before reaching the API.",
+          "failedStatus": "Review request failed with status {status}.",
+          "documentsNotConfirmed": "The API did not confirm a pending additional-document review. Reload the request before retrying."
+        },
+        "success": {
+          "approved": "Marketplace participant approved.",
+          "documentsRequested": "Additional documents requested. The application remains pending.",
+          "rejected": "Marketplace participant rejected."
+        },
+        "reviewStatus": "Review status",
+        "reviewedAtBy": "Reviewed at {at} by {by}.",
+        "reviewedAt": "Reviewed at {at}.",
+        "reviewedBy": "Reviewed by {by}.",
+        "requestedDocuments": "Requested documents",
+        "provisioningError": "Provisioning error",
+        "errorCode": "Code: {code}",
+        "applyReview": "Apply review",
+        "alreadyProcessed": "This request has already been processed.",
+        "capabilityRequired": "Marketplace participant review capability is required."
+      },
       "providerWorkboard": {
         "title": "Provider workboard",
         "description": "Offers, pending awards, active work packages, and availability all stay on the same provider-facing marketplace surface.",
@@ -3796,13 +3934,47 @@
       "fieldHeightCm": "Height (cm)",
       "fieldContentsDescription": "Contents description",
       "fieldType": "Type",
-      "fieldValue": "Value"
+      "fieldValue": "Value",
+      "unsavedDraftWarning": "You have an unsaved shipment draft.",
+      "serviceOfferingRequired": "Service offering is required.",
+      "destinationAddressRequired": "Destination address line 1 and city are required when entering an address.",
+      "creationNotCompleted": "Shipment creation did not complete successfully.",
+      "requestAcceptedPending": "Shipment request accepted; creation and address capture are still pending.",
+      "creationCompleted": "Shipment creation completed. Open the shipment details to continue.",
+      "savedConfirmationPending": "Shipment was saved; persisted confirmation is pending. {detail}",
+      "outcomeUnverifiedDetail": "{detail} The shipment outcome is unverified. Check shipments before trying again; do not resubmit this draft.",
+      "savedConfirmationPendingTitle": "Shipment saved; confirmation pending",
+      "outcomeUnverifiedTitle": "Shipment outcome unverified",
+      "clientIdLabel": "Client ID",
+      "clientIdPlaceholder": "client UUID",
+      "senderIdLabel": "Sender ID",
+      "senderIdPlaceholder": "optional sender UUID",
+      "serviceOffering": "Service offering",
+      "selectActiveOffering": "Select an active offering",
+      "noActiveOfferings": "No active offerings available",
+      "statusOptions": {
+        "pending": "pending",
+        "created": "created"
+      },
+      "trackingNumberPlaceholder": "leave blank to reserve from tracking policy",
+      "clientReferencePlaceholder": "optional client reference",
+      "carrierReferencePlaceholder": "optional carrier reference",
+      "destinationAddressCapture": "Destination address capture",
+      "destinationLine1": "Destination address line 1",
+      "destinationCity": "Destination city",
+      "saShortAddressOptional": "Saudi short address (optional)",
+      "latitudeOptional": "Latitude (optional)",
+      "longitudeOptional": "Longitude (optional)",
+      "checking": "Checking...",
+      "checkPersistedShipment": "Check persisted shipment"
     },
     "shipmentCreatePage": {
       "title": "Create shipment",
       "description": "Create a shipment with all related details — recipient, addresses, boxes, and references — in a single form.",
       "sectionTitle": "Shipment details",
-      "sectionDescription": "Fill in the shipment core fields. Expand additional sections to add recipient, addresses, boxes, and reference numbers."
+      "sectionDescription": "Fill in the shipment core fields. Expand additional sections to add recipient, addresses, boxes, and reference numbers.",
+      "manualDescription": "Create shipments from Console or Portal through the authoritative reserve/create workflow path.",
+      "manualSectionDescription": "Manual create resolves scope at submit time, reserves tracking when omitted, and reuses existing shipments when duplicate keys match."
     },
     "notificationCenter": {
       "title": "Notifications",

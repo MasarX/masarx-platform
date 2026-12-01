@@ -1,4 +1,4 @@
-const { timeHostedCloneCommand, dropHostedDatabases } = require('../../../scripts/ci-hosted/backend.cjs');
+const { timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases } = require('../../../scripts/ci-hosted/backend.cjs');
 
 test('records individual clone durations and preserves command results and failures', async () => {
   const summary = { stages: [] };
@@ -29,6 +29,31 @@ test('records individual clone durations and preserves command results and failu
   expect(summary.stages).toMatchObject([
     { name: 'database-clone:pgtap_worker_1', status: 'passed', durationMs: 20 },
     { name: 'database-clone:pgtap_worker_2', status: 'failed', durationMs: 35 },
+  ]);
+});
+
+test('only hosted template copies use the configured process limit, within the shard deadline', async () => {
+  const summary = { stages: [] };
+  const admin = jest.fn().mockResolvedValue('');
+  const snapshot = 'CREATE DATABASE integration_pristine TEMPLATE postgres STRATEGY WAL_LOG';
+  const worker = 'CREATE DATABASE pgtap_worker_1 TEMPLATE postgres STRATEGY WAL_LOG';
+  const drop = 'DROP DATABASE pgtap_worker_1 WITH (FORCE)';
+
+  await hostedTemplateAdmin(summary, admin)(snapshot);
+  await hostedTemplateAdmin(summary, admin, () => 40000)(worker);
+  await hostedTemplateAdmin(summary, admin, () => 10000)(worker);
+  await hostedTemplateAdmin(summary, admin)(drop);
+
+  expect(admin.mock.calls).toEqual([
+    [31000, snapshot],
+    [31000, worker],
+    [10000, worker],
+    [15000, drop],
+  ]);
+  expect(summary.stages.map(({ name }) => name)).toEqual([
+    'database-clone:integration_pristine',
+    'database-clone:pgtap_worker_1',
+    'database-clone:pgtap_worker_1',
   ]);
 });
 

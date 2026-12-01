@@ -64,6 +64,7 @@ test.each([0, 2])("reports an invalid password grant count (%i)", async (request
     on: jest.fn((_event: string, listener: RequestListener) => { onRequest = listener; }),
     off: jest.fn(),
     goto: jest.fn().mockResolvedValue(undefined),
+    url: () => getConsoleBaseUrl(),
     getByTestId: () => locator,
     locator: () => locator,
     waitForResponse: requestCount === 0
@@ -94,6 +95,7 @@ function mockSubmittedSignIn({
   responseMissing = false,
   shellReady = true,
   sessionEmail = syntheticAddress,
+  landedUrl = getConsoleBaseUrl(),
 } = {}) {
   const request = {
     method: () => "POST",
@@ -118,6 +120,7 @@ function mockSubmittedSignIn({
     on: jest.fn((_event: string, listener: RequestListener) => { onRequest = listener; }),
     off: jest.fn(),
     goto: jest.fn().mockResolvedValue(undefined),
+    url: () => landedUrl,
     getByTestId: (id: string) => id === CONSOLE_SIGNED_IN_SHELL ? shell : locator,
     locator: () => locator,
     waitForResponse: responseMissing
@@ -137,8 +140,22 @@ function mockSubmittedSignIn({
       }),
     }]),
   };
-  return { page, context: context as unknown as BrowserContext };
+  return { page, locator, context: context as unknown as BrowserContext };
 }
+
+test("stops before entering credentials after a cross-origin redirect", async () => {
+  const env = useSyntheticCredentials();
+  const { context, locator } = mockSubmittedSignIn({ landedUrl: "https://other.example.test" });
+
+  try {
+    await expect(strictConsoleSignIn(context, "finance_viewer", "/"))
+      .rejects.toHaveProperty("message", "SIGN_IN_FAILED/FORM_NOT_READY");
+    expect(locator.evaluate).not.toHaveBeenCalled();
+    expect(locator.click).not.toHaveBeenCalled();
+  } finally {
+    env.restore();
+  }
+});
 
 test("returns the signed-in page after one password grant", async () => {
   const env = useSyntheticCredentials();

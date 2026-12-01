@@ -31,14 +31,21 @@ export function StatusAnnouncer(props: { readonly message: string }): null {
   return null;
 }
 
-/** A Text status message: role and live region from its politeness, and announced on iOS. */
+/**
+ * A Text status message: role and live region from its politeness, and announced on iOS.
+ * iOS hears only string and number children, so pass `announcement` when the children include elements.
+ */
 export function StatusText(
-  props: React.ComponentProps<typeof Text> & { readonly politeness: StatusPoliteness },
+  props: React.ComponentProps<typeof Text> & { readonly politeness: StatusPoliteness; readonly announcement?: string },
 ): React.ReactElement {
-  const { politeness, children, ...rest } = props;
-  const message = React.Children.toArray(children)
-    .filter((child) => typeof child === "string" || typeof child === "number")
-    .join("");
+  const { politeness, announcement, children, ...rest } = props;
+  const parts = React.Children.toArray(children);
+  // __DEV__ is read through globalThis because Jest does not define it.
+  if (announcement === undefined && Boolean((globalThis as { __DEV__?: unknown }).__DEV__) && parts.some(React.isValidElement)) {
+    console.warn("[StatusText] element children are not announced on iOS; pass an announcement prop");
+  }
+  const message = announcement
+    ?? parts.filter((child) => typeof child === "string" || typeof child === "number").join("");
   return (
     <>
       <Text {...rest} {...statusAnnouncementProps(politeness)}>

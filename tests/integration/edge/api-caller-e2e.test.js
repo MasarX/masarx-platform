@@ -103,7 +103,26 @@ function controlledPublicProbeEvidence() {
 function proofFailureReason(stage, error) {
   return projectFailureReason(error instanceof DatabaseError
     ? { stage, sqlstate: error.code, code_token: error.message }
-    : { stage });
+    : { stage, code_token: error?.code });
+}
+
+async function createProofWorkflow(client, { target, proofRunId, templateIds, failure }) {
+  failure.stage = 'fixture_template';
+  const { templateId } = await createWorkflowTemplate(client, {
+    scopeType: 'tenant', scopeId: target.organization_id,
+  });
+  templateIds.push(templateId);
+  return createWorkflowContext(client, {
+    templateId,
+    context: {
+      organization_id: target.organization_id,
+      client_id: target.id,
+      managed_by: 'integration_plugin',
+      proof: RECEIPT_CONTRACT,
+      proof_run_id: proofRunId,
+    },
+    onWorkflowStart: () => { failure.stage = 'fixture_workflow_start'; },
+  });
 }
 
 function isPublishableCheck(check) {
@@ -342,6 +361,37 @@ describe('API Caller deployed receipt component contract', () => {
     });
   });
 
+  test.each([
+    ['workflow_run_missing', null],
+    ['workflow_steps_missing', crypto.randomUUID()],
+  ])('starts the new tenant fixture and publishes %s', async (codeToken, runId) => {
+    const target = { id: crypto.randomUUID(), organization_id: crypto.randomUUID() };
+    const proofRunId = crypto.randomUUID();
+    const templateId = crypto.randomUUID();
+    const templateIds = [];
+    const failure = {};
+    const query = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ id: templateId }] })
+      .mockResolvedValueOnce({ rows: [{ id: crypto.randomUUID() }] })
+      .mockResolvedValueOnce({ rows: [{ run_id: runId }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const reason = await createProofWorkflow({ query }, { target, proofRunId, templateIds, failure })
+      .catch(error => proofFailureReason(failure.stage, error));
+
+    expect(query).toHaveBeenNthCalledWith(1, expect.stringContaining('INSERT INTO workflow_templates'),
+      expect.arrayContaining(['active', 'tenant', target.organization_id]));
+    expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining('INSERT INTO workflow_template_steps'),
+      expect.arrayContaining([templateId, 'workflow_control']));
+    expect(query).toHaveBeenNthCalledWith(3, expect.stringContaining('SELECT start_workflow_run'),
+      [templateId, expect.any(String)]);
+    expect(JSON.parse(query.mock.calls[2][1][1])).toMatchObject({
+      organization_id: target.organization_id, client_id: target.id, proof_run_id: proofRunId,
+    });
+    expect(query).toHaveBeenCalledTimes(runId ? 4 : 3);
+    expect(templateIds).toEqual([templateId]);
+    expect(reason).toEqual({ stage: 'fixture_workflow_start', code_token: codeToken });
+  });
+
   test('accepts a projected failure reason on a failed check', () => {
     const failure = {
       ...publicProbe,
@@ -384,7 +434,7 @@ describe('API Caller deployed receipt component contract', () => {
   });
 });
 
-async function readProofRowCounts(db, proofRunId, workflowRunIds = []) {
+async function readProofRowCounts(db, proofRunId, workflowRunIds = [], templateIds = []) {
   const { rows: [{ observed_at: observedAt, ...counts }] } = await db.query(`
     WITH proof_runs AS (
       SELECT id FROM public.workflow_runs WHERE context->>'proof_run_id' = $1
@@ -393,8 +443,11 @@ async function readProofRowCounts(db, proofRunId, workflowRunIds = []) {
       (SELECT count(*)::int FROM proof_runs) AS runs,
       (SELECT count(*)::int FROM public.workflow_run_steps
         WHERE workflow_run_id IN (SELECT id FROM proof_runs) OR workflow_run_id = ANY($2::uuid[])) AS steps,
+      (SELECT count(*)::int FROM public.workflow_templates WHERE id = ANY($3::uuid[])) AS templates,
+      (SELECT count(*)::int FROM public.workflow_template_steps
+        WHERE workflow_template_id = ANY($3::uuid[])) AS template_steps,
       clock_timestamp()::text AS observed_at`,
-  [proofRunId, workflowRunIds]);
+  [proofRunId, workflowRunIds, templateIds]);
   return { counts, observedAt };
 }
 
@@ -457,7 +510,7 @@ if (!deployedProofEnabled && process.env.DATABASE_URL) {
         templateId, context: { proof_run_id: proofRunId },
       });
       const { counts: tagged } = await readProofRowCounts(db, proofRunId);
-      expect(tagged).toEqual({ jobs: 0, runs: 1, steps: 1 });
+      expect(tagged).toEqual({ jobs: 0, runs: 1, steps: 1, templates: 0, template_steps: 0 });
 
       const { rows } = await pool.query(
         'SELECT public.start_workflow_run($1::uuid) AS run_id', [templateId],
@@ -505,6 +558,7 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
   const proofRunId = crypto.randomUUID();
   const proofChecks = new Map(checkIds.map((id) => [id, { id, status: 'not_run' }]));
   const cleanupTargets = [];
+  const templateIds = [];
 
   beforeAll(async () => {
     const databaseUrl = required('DATABASE_URL');
@@ -552,6 +606,8 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
             AND context->>'proof_run_id' = $3`, [fixture.jobId, target.id, proofRunId]);
           await client.query(`DELETE FROM public.workflow_runs WHERE id = $1::uuid
             AND context->>'proof_run_id' = $2`, [fixture.runId, proofRunId]);
+          await client.query(`DELETE FROM public.workflow_templates WHERE id = $1::uuid
+            AND scope_type = 'tenant' AND scope_id = $2::uuid`, [fixture.templateId, fixture.organizationId]);
           await client.query('COMMIT');
         } catch (error) {
           await client?.query('ROLLBACK').catch(() => {});
@@ -562,9 +618,9 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
       }
       try {
         const { counts: remaining, observedAt: endedAt } = await readProofRowCounts(
-          pool, proofRunId, cleanupTargets.map(fixture => fixture.runId),
+          pool, proofRunId, cleanupTargets.map(fixture => fixture.runId), templateIds,
         );
-        expect(remaining).toMatchObject({ jobs: 0, runs: 0, steps: 0 });
+        expect(remaining).toMatchObject({ jobs: 0, runs: 0, steps: 0, templates: 0, template_steps: 0 });
         expect(remaining).toEqual(beforeCounts);
         for (const fixture of cleanupTargets) {
           await verifyRetainedAudit(pool, fixture, startedAt, endedAt);
@@ -601,21 +657,7 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
     try {
       await client.query('BEGIN');
       transactionOpen = true;
-      failure.stage = 'fixture_template';
-      const workflow = await createWorkflowContext(client, {
-        onWorkflowStart: () => { failure.stage = 'fixture_workflow_start'; },
-        templateName: 'legacy_outbound_job_wrapper_v1',
-        scopeType: 'tenant',
-        scopeId: target.organization_id,
-        context: {
-          organization_id: target.organization_id,
-          client_id: target.id,
-          managed_by: 'integration_plugin',
-          proof: RECEIPT_CONTRACT,
-          proof_run_id: proofRunId,
-        },
-        local: true,
-      });
+      const workflow = await createProofWorkflow(client, { target, proofRunId, templateIds, failure });
       failure.stage = 'insert_error';
       await client.query(
         `INSERT INTO public.outbound_calls (
@@ -652,7 +694,7 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
       }
       const cleanupTarget = {
         jobId, runId: workflow.runId, stepId: workflow.stepId, clientId: target.id,
-        organizationId: target.organization_id,
+        organizationId: target.organization_id, templateId: workflow.templateId,
       };
       cleanupTargets.push(cleanupTarget);
       failure.stage = 'fixture_commit';
