@@ -1,0 +1,120 @@
+const {
+  calledFunctions, findMatchingCloseParen, lexSqlForIsolation, splitTopLevelSqlStatements,
+} = require('../pr-validation-focused-isolation');
+
+const isWord = (token, word) => token?.type === 'identifier' && token.value === word;
+const isLiteral = token => token?.type === 'string' || token?.type === 'dollar_body';
+const baseName = name => name.split('.').pop();
+
+// A parameter or result column can have the same name as a declaration clause.
+function clauseIndex(tokens, matches) {
+  let depth = 0;
+  return tokens.findIndex((token, index) => {
+    if (token.type === 'symbol' && token.value === '(') depth += 1;
+    if (token.type === 'symbol' && token.value === ')') depth -= 1;
+    return depth === 0 && matches(token, index);
+  });
+}
+
+function decodeBody(token) {
+  return lexSqlForIsolation(token.body ?? token.literal);
+}
+
+function callArguments({ tokens, index }) {
+  const open = tokens.findIndex(token => token.start > index && token.type === 'symbol' && token.value === '(');
+  if (open < 0) return [];
+  const close = findMatchingCloseParen(tokens, open);
+  return close < 0 ? [] : tokens.slice(open + 1, close);
+}
+
+// Follow calls written in SQL. Calls inside EXECUTE strings or through defaults,
+// operators, aggregates or triggers are outside the routine tracker.
+function trackMigrationRoutines(lexed) {
+  const definitions = new Map();
+  const doBlocks = [];
+  const migrationStatements = [];
+  const statements = splitTopLevelSqlStatements(lexed);
+
+  for (let index = 0; index < statements.length; index += 1) {
+    const { tokens } = statements[index];
+    if (isWord(tokens[0], 'do')) {
+      const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
+      const language = tokens[languageAt + 1];
+      if (languageAt >= 0 && (language?.literal ?? language?.value) !== 'plpgsql') continue;
+      const body = tokens[languageAt === 1 ? 3 : 1];
+      if (!isLiteral(body)) continue;
+      const block = { line: body.line, lexed: decodeBody(body) };
+      doBlocks.push(block);
+      migrationStatements.push(block.lexed.tokens);
+      continue;
+    }
+
+    const kind = tokens[isWord(tokens[1], 'or') ? 3 : 1];
+    if (isWord(tokens[0], 'create') && (isWord(kind, 'function') || isWord(kind, 'procedure'))) {
+      const [declaration] = calledFunctions(tokens, { completeNamesOnly: true });
+      if (!declaration) continue;
+      const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
+      const languageToken = languageAt >= 0 ? tokens[languageAt + 1] : undefined;
+      const language = languageToken?.literal ?? languageToken?.value;
+      const bodyAt = clauseIndex(tokens, (token, offset) => isWord(token, 'as') && isLiteral(tokens[offset + 1]));
+      const body = bodyAt >= 0 ? tokens[bodyAt + 1] : undefined;
+      let inlineStatements = null;
+      if (!body) {
+        const start = clauseIndex(tokens, (token, offset) => isWord(token, 'return') ||
+          (isWord(token, 'begin') && isWord(tokens[offset + 1], 'atomic')));
+        if (isWord(tokens[start], 'return')) inlineStatements = [tokens.slice(start)];
+        if (isWord(tokens[start], 'begin')) {
+          inlineStatements = [tokens.slice(start + 2)];
+          // The shared lexer splits the semicolons inside BEGIN ATOMIC too.
+          while (index + 1 < statements.length) {
+            const { tokens: part } = statements[++index];
+            if (part.length === 1 && isWord(part[0], 'end')) break;
+            inlineStatements.push(part);
+          }
+        }
+      }
+      const { name } = declaration;
+      const key = baseName(name);
+      const overloads = definitions.get(key) ?? [];
+      overloads.push({ name, language, body, inlineStatements });
+      definitions.set(key, overloads);
+      continue;
+    }
+
+    // Routine signatures in grants and other metadata do not invoke the routine.
+    if (['grant', 'revoke', 'comment', 'security'].some(word => isWord(tokens[0], word))) continue;
+    if (['alter', 'drop'].some(word => isWord(tokens[0], word)) &&
+        ['function', 'procedure', 'routine'].some(word => isWord(tokens[1], word))) continue;
+    migrationStatements.push(tokens);
+  }
+
+  function references(tokens) {
+    return calledFunctions(tokens, { completeNamesOnly: true }).flatMap(({ name, index }) => {
+      const key = baseName(name);
+      return (definitions.get(key) ?? [])
+        .filter(routine => name === routine.name || name === key || routine.name === key)
+        .map(routine => ({ routine, tokens, index }));
+    });
+  }
+
+  const calls = definitions.size ? migrationStatements.flatMap(references) : [];
+  const routines = new Set(calls.map(call => call.routine));
+  // Set iteration visits newly reached routines once, even with recursion.
+  for (const routine of routines) {
+    if (routine.body && ['plpgsql', 'sql'].includes(routine.language)) {
+      routine.lexed = decodeBody(routine.body);
+      routine.statements = splitTopLevelSqlStatements(routine.lexed).map(({ tokens }) => tokens);
+    } else if (!routine.body && (routine.language === 'sql' || !routine.language)) {
+      routine.statements = routine.inlineStatements;
+    }
+    for (const tokens of routine.statements ?? []) {
+      for (const call of references(tokens)) {
+        routines.add(call.routine);
+        calls.push(call);
+      }
+    }
+  }
+  return { doBlocks, calls, routines };
+}
+
+module.exports = { callArguments, isLiteral, isWord, trackMigrationRoutines };

@@ -87,8 +87,43 @@ test('permits an uncalled helper and a called helper with static safe SQL', () =
   const sql = `${computedHelper}
     GRANT EXECUTE ON FUNCTION pg_temp.run_fixture(text) TO fixture_reader;
     CREATE FUNCTION pg_temp.read_fixture() RETURNS int LANGUAGE sql RETURN 1;
-    SELECT pg_temp.read_fixture();`;
+    CREATE FUNCTION pg_temp.static_fixture() RETURNS void LANGUAGE plpgsql
+      AS $$ BEGIN EXECUTE 'SELECT 1'; END; $$;
+    SELECT pg_temp.read_fixture(), pg_temp.static_fixture();`;
   expect(sqlRisk(sql)).toBe('');
+});
+
+test('holds RETURN QUERY EXECUTE in a called helper when the query is computed', () => {
+  const sql = `CREATE FUNCTION pg_temp.read_fixture(command text) RETURNS SETOF int
+    LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY EXECUTE command; END; $$;
+    SELECT pg_temp.read_fixture('SELECT 1');`;
+  expect(sqlRisk(sql)).toContain('dynamic SQL could not be screened');
+});
+
+test('releases a called helper only for an approval of the migration bytes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pending-helper-'));
+  const file = '20260101000100_pending.sql';
+  const sql = `${computedHelper}\nSELECT pg_temp.run_fixture('SELECT 1');\n`;
+  const screen = approvals => pendingRisks(dir, '20260101000000', approvals);
+  try {
+    writeFileSync(join(dir, file), sql);
+    expect(screen([])).toEqual([expect.stringContaining(`${file} (same-file routine:`)]);
+    expect(screen([{
+      file, sha256: createHash('sha256').update(sql).digest('hex'), issue: 1,
+      actor: 'fixture-bot', approvedAt: '2026-01-01T00:00:00Z', reason: 'Fixture helper',
+    }])).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('screens the full migration inventory for newly required helper approvals', () => {
+  const approvalFile = 'config/deploy/destructive-migrations.json';
+  const approvals = JSON.parse(source(approvalFile));
+  const risks = pendingRisks(join(root, 'supabase/migrations'), '0000000000', approvals);
+  // Earlier holds keep their existing scope. Every newly held file needs a hash-bound row.
+  expect(risks.filter(risk => risk.includes(' (same-file routine:') ||
+    !risk.endsWith(`; no approval row in ${approvalFile})`))).toEqual([]);
 });
 
 test('reads only migrations newer than the linked applied revision', () => {

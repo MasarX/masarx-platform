@@ -268,6 +268,15 @@ END;$$;
 SELECT pg_temp.run_fixture(pg_get_functiondef('public.example()'::regprocedure));`,
     lines: [3],
   },
+  {
+    name: 'permits a catalog read outside the invoked helper arguments',
+    source: `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE command;
+END;$$;
+SELECT pg_get_functiondef('public.example()'::regprocedure), pg_temp.run_fixture('SELECT 1');`,
+    lines: [],
+  },
   ...[
     'pg_temp.apply_example(language text) RETURNS int',
     'pg_temp.apply_example() RETURNS TABLE(language text)',
