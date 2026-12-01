@@ -20,6 +20,7 @@ function parseRpcResult(value, label) {
 }
 
 function sleep(ms) {
+  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded cross-surface polling.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -90,6 +91,7 @@ async function waitForDomainEventWorkflowRun(client, domainEventId, options = {}
     if (workflowRunId) {
       return workflowRunId;
     }
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the expected cross-surface state.
     await sleep(pollIntervalMs);
   }
 

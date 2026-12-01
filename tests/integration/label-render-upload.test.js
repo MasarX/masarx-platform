@@ -28,6 +28,7 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL || (['postgresql',":","/","/",'postgres',":",'postgres',"@",'localhost',":",'54322',"/",'postgres'].join("")),
 });
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded renderer and storage probes.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const LABEL_BUCKET = process.env.LABEL_RENDER_BUCKET || process.env.LABEL_RENDERER_BUCKET || 'labels';
 
@@ -181,6 +182,7 @@ describeMaybe('Labels workflow end-to-end via worker path', () => {
           error_reason: maybeJob.error_reason,
           renderer_metadata: maybeJob.renderer_metadata,
         })) return;
+        // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for render and storage readiness.
         await sleep(2000);
       }
 
@@ -205,6 +207,7 @@ describeMaybe('Labels workflow end-to-end via worker path', () => {
           error_reason: job.error_reason,
           renderer_metadata: job.renderer_metadata,
         })) return;
+        // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the storage readback.
         await sleep(2000);
       }
 

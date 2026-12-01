@@ -25,7 +25,6 @@ const LABEL_BUCKET =
   process.env.LABEL_RENDER_BUCKET || process.env.LABEL_RENDERER_BUCKET || 'labels';
 
 if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('label renderer bundle E2E via webhook + workflow', () => {
     test.skip('skipped: missing env', () => {});
   });
@@ -147,6 +146,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
         if (rows.length === 1 && rows[0].status === 'failed') {
           throw new Error(`Job ${jobId} failed: ${rows[0].error_reason || 'unknown reason'}`);
         }
+        // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the renderer workflow state.
         await new Promise((resolve) => setTimeout(resolve, sleepMs));
       }
       throw new Error(`Timed out waiting for job ${jobId} to succeed`);
