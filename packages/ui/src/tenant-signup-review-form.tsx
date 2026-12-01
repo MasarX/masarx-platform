@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createUiTranslator } from "./i18n";
 import { useToast } from "./use-toast";
 import { useUnsavedChangesGuard } from "./use-unsaved-changes";
 import type { ReviewDecisionOption } from "./review-decision-options";
@@ -35,6 +36,8 @@ type TenantSignupReviewFormProps = {
 };
 
 const initialState: TenantSignupReviewState = { status: "idle" };
+// A URL format sample, the same in every language.
+const INVITE_REDIRECT_EXAMPLE = "https://app.example.com/auth/callback";
 
 export function TenantSignupReviewForm({
   action,
@@ -49,14 +52,15 @@ export function TenantSignupReviewForm({
   const [state, formAction, isPending] = React.useActionState(action, initialState);
   const [dirty, setDirty] = React.useState(false);
   const { toast } = useToast();
+  const t = React.useMemo(() => createUiTranslator("ui.tenantSignup.reviewForm"), []);
   useUnsavedChangesGuard({
     enabled: true,
     isSubmitting: isPending,
     hasChanges: dirty && state.status !== "success" && !disabled,
-    warningMessage: "Leave this review without submitting your changes?",
+    warningMessage: t("unsavedWarning"),
   });
   const blockedMessage = disabled
-    ? disabledMessage ?? "Review is blocked for this request."
+    ? disabledMessage ?? t("blocked")
     : null;
 
   const scopeMeta = React.useMemo(
@@ -91,9 +95,9 @@ export function TenantSignupReviewForm({
       digest: scopeDigest,
       meta: scopeMeta,
     });
-    if (state.status === "success") toast({ tone: "success", title: "Review submitted" });
-    if (state.status === "error") toast({ tone: "error", title: "Review failed" });
-  }, [scopeDigest, scopeMeta, state.message, state.status, toast]);
+    if (state.status === "success") toast({ tone: "success", title: t("toastSubmitted") });
+    if (state.status === "error") toast({ tone: "error", title: t("toastFailed") });
+  }, [scopeDigest, scopeMeta, state.message, state.status, t, toast]);
 
   return (
     <form
@@ -114,7 +118,7 @@ export function TenantSignupReviewForm({
       <input type="hidden" name="request_id" value={requestId} />
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs tracking-wide text-ui-muted">
-          Decision
+          {t("decision")}
         </span>
         <Select
           name="decision"
@@ -124,14 +128,14 @@ export function TenantSignupReviewForm({
           data-testid={`${testIdPrefix}-decision`}
         >
           <option value="" disabled>
-            Select decision
+            {t("selectDecision")}
           </option>
           {decisionOptions?.length ? decisionOptions.map(({ value, label }) => (
             <option key={value} value={value}>{label}</option>
           )) : (
             <>
-              <option value="approved">Approve</option>
-              <option value="rejected">Reject</option>
+              <option value="approved">{t("approve")}</option>
+              <option value="rejected">{t("reject")}</option>
             </>
           )}
         </Select>
@@ -139,12 +143,12 @@ export function TenantSignupReviewForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs tracking-wide text-ui-muted">
-          Reason
+          {t("reason")}
         </span>
         <Textarea
           name="reason"
           rows={4}
-          placeholder="Decision notes and context"
+          placeholder={t("reasonPlaceholder")}
           disabled={disabled || isPending}
           data-testid={`${testIdPrefix}-reason`}
         />
@@ -152,13 +156,13 @@ export function TenantSignupReviewForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs tracking-wide text-ui-muted">
-          Invite redirect (required for approval)
+          {t("inviteRedirect")}
         </span>
         <Input
           name="invite_redirect_to"
           type="url"
           defaultValue={defaultInviteRedirectTo ?? ""}
-          placeholder="https://app.example.com/auth/callback"
+          placeholder={INVITE_REDIRECT_EXAMPLE}
           disabled={disabled || isPending}
           data-testid={`${testIdPrefix}-invite-redirect`}
         />
@@ -170,10 +174,10 @@ export function TenantSignupReviewForm({
           disabled={disabled || isPending}
           data-testid={`${testIdPrefix}-submit`}
         >
-          {isPending ? "Applying..." : "Apply decision"}
+          {isPending ? t("applying") : t("apply")}
         </Button>
         <span className="text-xs text-ui-muted">
-          Approval creates and activates the organization account.
+          {t("approvalNote")}
         </span>
       </div>
 
@@ -191,7 +195,7 @@ export function TenantSignupReviewForm({
           className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
           data-testid={`${testIdPrefix}-error`}
         >
-          {state.message ?? "Review failed."}
+          {state.message ?? t("failed")}
         </div>
       ) : null}
 
@@ -200,7 +204,7 @@ export function TenantSignupReviewForm({
           className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm"
           data-testid={`${testIdPrefix}-success`}
         >
-          {state.message ?? "Request updated."}
+          {state.message ?? t("updated")}
         </div>
       ) : null}
     </form>

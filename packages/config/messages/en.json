@@ -313,6 +313,94 @@
         "noTask": "No task"
       }
     },
+    "tenantSignup": {
+      "reviewForm": {
+        "unsavedWarning": "Leave this review without submitting your changes?",
+        "blocked": "Review is blocked for this request.",
+        "toastSubmitted": "Review submitted",
+        "toastFailed": "Review failed",
+        "decision": "Decision",
+        "selectDecision": "Select decision",
+        "approve": "Approve",
+        "reject": "Reject",
+        "reason": "Reason",
+        "reasonPlaceholder": "Decision notes and context",
+        "inviteRedirect": "Invite redirect (required for approval)",
+        "applying": "Applying...",
+        "apply": "Apply decision",
+        "approvalNote": "Approval creates and activates the organization account.",
+        "failed": "Review failed.",
+        "updated": "Request updated."
+      },
+      "createForm": {
+        "fields": {
+          "email": "Email (required)",
+          "full_name": "Full name (required)",
+          "organization_name": "Organization name (required)",
+          "organization_slug": "Organization slug",
+          "website_url": "Website",
+          "phone": "Phone",
+          "locale": "Locale"
+        },
+        "legend": "Organization signup request",
+        "notes": "Notes",
+        "queuing": "Queuing...",
+        "submit": "Queue request for review",
+        "note": "This only queues a request. Approval and account activation remain separate.",
+        "viewRequest": "View organization request"
+      },
+      "page": {
+        "errors": {
+          "profile": "Unable to load current reviewer profile.",
+          "invalidRequestId": "Invalid request id.",
+          "invalidDecision": "Select a valid decision.",
+          "inviteRedirectInvalid": "Invite redirect must be a hosted non-localhost http/https URL.",
+          "inviteRedirectRequired": "Invite redirect is required for approvals and must use a hosted callback URL.",
+          "serviceUnavailable": "Review service is unavailable. Try again later.",
+          "signInAgain": "Sign in again before reviewing this request.",
+          "sendFailed": "Unable to send the review. Check your connection and try again.",
+          "reviewForbidden": "You do not have permission to review this request. Contact your administrator.",
+          "reviewFailed": "Unable to complete the review. Try again or contact your administrator.",
+          "createInvalid": "Enter a valid email, full name, and organization name.",
+          "createSession": "Authenticated reviewer session is required.",
+          "createFailed": "Unable to queue organization request.",
+          "creationFailed": "Organization request creation failed."
+        },
+        "messages": {
+          "approved": "Organization request approved and activated.",
+          "rejected": "Organization request rejected.",
+          "reused": "Existing organization request reused ({status}).",
+          "queued": "Organization request queued for review."
+        },
+        "create": {
+          "title": "Queue organization request",
+          "description": "Create a pending request for the platform review queue; no account is activated."
+        },
+        "description": "Review and decide incoming organization signup requests.",
+        "blocked": {
+          "reviewerContext": "Reviewer context unavailable: {error}",
+          "noPermission": "You do not have permission to review organization requests. Contact your administrator.",
+          "notPending": "Only pending requests can be reviewed."
+        },
+        "review": {
+          "title": "Review request",
+          "description": "Approve to activate tenant onboarding and send invite access, or reject with a reason.",
+          "status": "Status",
+          "reviewer": "Reviewer: {value}",
+          "reviewedAt": "Reviewed at: {value}",
+          "inviteSent": "Invite sent: {value}",
+          "reason": "Review reason: {value}",
+          "lastAttempt": "Last review attempt: {message}",
+          "lastAttemptFallback": "Unable to complete the review. Contact your administrator."
+        },
+        "statuses": {
+          "pending": "Pending",
+          "approved": "Approved",
+          "rejected": "Rejected",
+          "unknown": "Unknown"
+        }
+      }
+    },
     "tenantUsers": {
       "invite": "Invite user",
       "resend": "Resend invitation",
