@@ -1,1 +1,91 @@
-test.skip('Product integration provisioning adapter is not yet available in the hosted lane', async () => {});
+const { randomUUID } = require('node:crypto');
+const { createClient } = require('@supabase/supabase-js');
+const { Client } = require('pg');
+const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
+const { getIntegrationFixtureProfile } = require('../helpers/integration-fixtures');
+const { buildPublicEdgeHeaders } = require('../helpers/public-edge-auth');
+const { createUser } = require('../helpers/tenant-utils');
+
+test('the signed-in Studio parses a nested webhook sample without saving a draft', async () => {
+  const { DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } = process.env;
+  if (!DATABASE_URL || !SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('The Studio test requires the disposable Supabase stack');
+  }
+  assertLoopbackOnly({ DATABASE_URL }, 'Studio fixture');
+  const endpoint = new URL('/functions/v1/integration-plugin-studio', SUPABASE_URL);
+  if (!['127.0.0.1', 'localhost'].includes(endpoint.hostname)) {
+    throw new Error('The Studio test requires a loopback Edge endpoint');
+  }
+
+  const auth = { persistSession: false, autoRefreshToken: false };
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth });
+  const operator = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth });
+  const db = new Client({ connectionString: DATABASE_URL });
+  const marker = randomUUID();
+  const email = `studio-${marker}@example.test`;
+  const password = `Aa1!${randomUUID()}`;
+  const sample = { shipment: { waybill: marker, status: 'accepted' } };
+  const { slug } = getIntegrationFixtureProfile().organizations.alpha;
+  let userId;
+
+  await db.connect();
+  try {
+    const { rows: [organization] } = await db.query(
+      'SELECT id FROM public.organizations WHERE slug = $1', [slug],
+    );
+    if (!organization) throw new Error('Expected the hosted fixture organization');
+    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    if (created.error) throw created.error;
+    userId = created.data.user.id;
+    await createUser(db, organization.id, email, { id: userId, fullName: 'Synthetic Studio operator', provisionRbac: false });
+    const signedIn = await operator.auth.signInWithPassword({ email, password });
+    if (signedIn.error) throw signedIn.error;
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: buildPublicEdgeHeaders({
+        'content-type': 'application/json',
+        authorization: `Bearer ${signedIn.data.session.access_token}`,
+      }),
+      body: JSON.stringify({
+        action: 'parse',
+        organization_id: organization.id,
+        source_type: 'webhook_sample',
+        source_payload: { sample },
+        plugin_key: `studio-${marker}`,
+        persist_draft: false,
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      endpoint: 'parse',
+      normalized_contract: { plugin_kind: 'webhook', webhook: { sample_payload: sample } },
+      mapping_suggestion: {
+        fields: expect.arrayContaining([
+          expect.objectContaining({ target_field: 'tracking_number', source_path: '$.shipment.waybill' }),
+          expect.objectContaining({ target_field: 'status', source_path: '$.shipment.status' }),
+        ]),
+      },
+      draft: null,
+    });
+    const { rows } = await db.query(
+      'SELECT id FROM public.integration_plugins WHERE organization_id = $1 AND plugin_key = $2',
+      [organization.id, `studio-${marker}`],
+    );
+    expect(rows).toEqual([]);
+  } finally {
+    try {
+      if (userId) {
+        try {
+          await db.query('DELETE FROM public.users WHERE id = $1', [userId]);
+        } finally {
+          const { error } = await admin.auth.admin.deleteUser(userId);
+          if (error) throw error;
+        }
+      }
+    } finally {
+      await db.end();
+    }
+  }
+});
