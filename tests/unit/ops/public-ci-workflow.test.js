@@ -51,7 +51,13 @@ describe('public CI workflow contract', () => {
     const installDeno = unit.find(step => step.name === 'Install pinned Deno');
     const runUnit = unit.find(step => step.name === 'Run subject');
     expect(installDeno.run).toBe('bash scripts/edge/install-pinned-deno.sh');
-    expect(installDeno.if).toBe(runUnit.if);
+    expect(installDeno.if)
+      .toBe("steps.unit_subject.outputs.present == 'true' || steps.lint_subject.outputs.present == 'true'");
+    expect(runUnit.if).toBe("steps.unit_subject.outputs.present == 'true'");
+    const edgePrep = unit.find(step => step.id === 'edge_prep');
+    expect(edgePrep.if).toContain("steps.deno.outcome == 'success'");
+    expect(edgePrep.run).not.toContain('deno.zip');
+    expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(edgePrep));
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(runUnit));
     const appendOnly = workflow.jobs['append-only'].steps;
     const installPolicy = appendOnly.find(step => step.name === 'Check candidate install policy with base code');

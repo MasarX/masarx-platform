@@ -326,14 +326,14 @@ jobs:
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-workspace-dependencies
       - name: Install pinned Deno
-        if: steps.unit_subject.outputs.present == 'true'
+        id: deno
+        if: steps.unit_subject.outputs.present == 'true' || steps.lint_subject.outputs.present == 'true'
         run: bash scripts/edge/install-pinned-deno.sh
       - *timing_work
       - name: Run subject
         id: unit_jest
         if: steps.unit_subject.outputs.present == 'true'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
-      - *timing_report
       - name: Report frozen Edge lock cases
         if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
         run: |
@@ -407,7 +407,7 @@ jobs:
           node scripts/edge/verify-npm-import-lock.js
       - name: Check deploy edge preparation
         id: edge_prep
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.deno.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
@@ -419,12 +419,6 @@ jobs:
           fi
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
-          mkdir -p "$RUNNER_TEMP/edge-tools"
-          archive="$RUNNER_TEMP/deno.zip"
-          curl --fail --silent --show-error --location https://github.com/denoland/deno/releases/download/v2.9.6/deno-x86_64-unknown-linux-gnu.zip --output "$archive"
-          printf '394f07f4da2bebe6ce6f1e7ce0fa16429b29b08c35e3fac3fe25972676dff4b2  %s\n' "$archive" | sha256sum --check
-          unzip -q "$archive" deno -d "$RUNNER_TEMP/edge-tools"
-          export PATH="$RUNNER_TEMP/edge-tools:$PATH"
           export EDGE_FROZEN_WORKDIR="$RUNNER_TEMP/edge-frozen"
           node scripts/edge/verify-frozen-lock.cjs
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
@@ -479,6 +473,7 @@ jobs:
             'Log boundary' "$LOG_BOUNDARY" 'Edge import lock' "$IMPORT_LOCK" \
             'Edge preparation' "$EDGE_PREP" 'Label renderer setup' "$EDGE_RUNTIME" \
             'Label renderer preview' "$EDGE_PREVIEW" 'Lint' "$LINT" >> "$GITHUB_STEP_SUMMARY"
+      - *timing_report
     strategy:
       fail-fast: false
       matrix:
