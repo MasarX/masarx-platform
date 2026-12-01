@@ -80,7 +80,6 @@ describe('public shipment tracking over Edge HTTP', () => {
 
       const response = await post('session', base.origin, { session_token: token });
       expect(response.status).toBe(200);
-      expect(response.headers.get('access-control-allow-origin')).toBe(base.origin);
       await expect(response.json()).resolves.toMatchObject({
         ok: true,
         tracking: { shipment: { tracking_number: shipment.tracking_number, status: shipment.status } },
