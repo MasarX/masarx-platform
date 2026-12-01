@@ -35,11 +35,11 @@
             <span class="brand-name">MasarX</span>
           </a>
 
-          <button class="btn btn-ghost nav-toggle" type="button" aria-expanded="false" aria-controls="nav-primary" aria-label="Menu">
+          <button class="btn btn-ghost nav-toggle" type="button" aria-expanded="false" aria-controls="nav-primary" aria-label="Menu" data-i18n-aria="nav_menu_aria">
             <span class="nav-toggle-icon" aria-hidden="true"></span>
           </button>
 
-          <nav class="nav" id="nav-primary" aria-label="Primary">
+          <nav class="nav" id="nav-primary" aria-label="Primary" data-i18n-aria="nav_primary_aria">
             <a href="/" data-home-href data-i18n="track_nav_home">Home</a>
             <a href="/track/" data-track-href aria-current="true" data-i18n="nav_track">Track shipment</a>
             <a href="#lookup" data-i18n="track_nav_lookup">Lookup</a>
@@ -67,7 +67,7 @@
             <p class="track-lead" data-i18n="track_subtitle">
               Enter your tracking or order reference, verify with the last 3 digits of the receiver mobile number, and review the latest shipment timeline.
             </p>
-            <div class="badge-row" role="group" aria-label="Tracking highlights">
+            <div class="badge-row" role="group" aria-label="Tracking highlights" data-i18n-aria="track_badge_row_aria">
               <span class="badge" data-i18n="track_badge_masked">Masked customer data</span>
               <span class="badge" data-i18n="track_badge_verified">Last-3 mobile verification</span>
               <span class="badge" data-i18n="track_badge_requests">Reschedule and location requests</span>
@@ -366,6 +366,7 @@
                             data-track-map-picker
                             tabindex="0"
                             aria-label="Shipment location map"
+                            data-i18n-aria="track_location_map_aria"
                             aria-describedby="track-map-hint"
                           ></div>
                           <button class="track-map-confirm" type="button" data-track-map-confirm data-i18n="track_location_map_confirm" disabled hidden>Confirm location</button>
@@ -482,6 +483,7 @@
             data-track-map-picker-expanded
             tabindex="0"
             aria-label="Expanded shipment location map"
+            data-i18n-aria="track_location_map_aria_expanded"
             aria-describedby="track-map-modal-title"
           ></div>
           <button class="track-map-confirm" type="button" data-track-map-confirm data-i18n="track_location_map_confirm" disabled hidden>Confirm location</button>

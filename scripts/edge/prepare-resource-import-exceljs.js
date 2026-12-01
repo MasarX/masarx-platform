@@ -96,7 +96,6 @@ function readArtifact(repoRoot) {
   const manifest = JSON.parse(manifestBytes);
   const lockBytes = readRegular(path.join(root, 'package-lock.json'));
   if (manifest.schema !== 'masarx.resource-import-exceljs.v1'
-    || manifest.package_lock_sha256 !== sha256(lockBytes)
     || manifest.generator_sha256 !== sha256(readRegular(__filename))
     || !semver.satisfies(manifest.esbuild_version, ESBUILD_VERSION_RANGE)) throw new Error('Artifact generation inputs are stale');
   validatePackages(manifest.packages, JSON.parse(lockBytes));
@@ -138,8 +137,7 @@ function publishArtifact(repoRoot, files) {
 
 async function generate(repoRoot) {
   const root = fs.realpathSync(repoRoot);
-  const lockBytes = readRegular(path.join(root, 'package-lock.json'));
-  const lock = JSON.parse(lockBytes);
+  const lock = JSON.parse(readRegular(path.join(root, 'package-lock.json')));
   const esbuild = require(require.resolve('esbuild', { paths: [root] }));
   if (!semver.satisfies(esbuild.version, ESBUILD_VERSION_RANGE) || lock.packages['node_modules/esbuild']?.version !== esbuild.version) {
     throw new Error('Install the qualified esbuild lock graph before generation');
@@ -189,7 +187,7 @@ async function generate(repoRoot) {
   };
   const manifest = {
     schema: 'masarx.resource-import-exceljs.v1',
-    package_lock_sha256: sha256(lockBytes), generator_sha256: sha256(readRegular(__filename)),
+    generator_sha256: sha256(readRegular(__filename)),
     esbuild_version: esbuild.version, packages: inventory,
     inputs: inputs.sort((a, b) => a.path.localeCompare(b.path)),
     files: Object.fromEntries(Object.entries(files).map(([name, value]) => [name, sha256(value)])),

@@ -6,6 +6,14 @@ import type English from '../en/dashboard';
 
 const messages: CatalogShape<typeof English> = {
   dashboard: {
+    kpiHint: {
+      activeRuns: '{n} عن المتوسط',
+      stops: '{percent} في الموعد',
+      atRisk: '↑ خلال آخر {minutes}',
+      failed: 'قائمة تعذّر التسليم · {n}',
+      unassigned: '{n} قابلة للإسناد إلى شريك',
+      avgSolve: 'المئين 95 · {seconds}',
+    },
     views: {
       my_day: 'يومي',
       ops_focus: 'تركيز العمليات',

@@ -9,12 +9,13 @@ import {
   Pressable,
   type PressableProps,
   StyleSheet,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
   type TextStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
@@ -50,6 +51,8 @@ import {
   resolveFxStatusDotColor,
   resolveFxStickyActionStyle,
 } from "./mobile-v2-primitives-styles";
+
+const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
 // FxButton

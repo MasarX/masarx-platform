@@ -361,7 +361,7 @@
     },
     "common": {
       "errorReference": "المرجع: ⁦{id}⁩",
-      "workflowFirst": "‏Workflow-first",
+      "workflowFirst": "‏قائم على سير العمل",
       "remove": "‏Remove",
       "invalidJson": "‏أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
     },
@@ -569,7 +569,7 @@
       "copyAria": "‏نسخ {label}"
     },
     "contextStrip": {
-      "copyAria": "‏Copy {label}",
+      "copyAria": "‏نسخ {label}",
       "labels": {
         "signedIn": "تم تسجيل الدخول",
         "org": "المؤسسة",
@@ -1428,8 +1428,8 @@
         }
       },
       "blocked": {
-        "title": "‏Resource view is not available for your role.",
-        "action": "‏Request access from your organization admin, then refresh."
+        "title": "‏عرض المورد غير متاح لدورك.",
+        "action": "‏اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "sort": {
         "label": "‏Sort by",
@@ -2436,7 +2436,7 @@
         "gotoAria": "‏Go to page",
         "size": "‏Page size",
         "summary": "‏Showing {start}-{end} of {total}",
-        "title": "‏Paging"
+        "title": "‏ترقيم الصفحات"
       },
       "export": {
         "metrics": "‏Export metrics",
@@ -3636,13 +3636,47 @@
       "fieldHeightCm": "‏الارتفاع (سم)",
       "fieldContentsDescription": "‏وصف المحتويات",
       "fieldType": "‏النوع",
-      "fieldValue": "‏القيمة"
+      "fieldValue": "‏القيمة",
+      "unsavedDraftWarning": "لديك مسودة شحنة غير محفوظة.",
+      "serviceOfferingRequired": "عرض الخدمة مطلوب.",
+      "destinationAddressRequired": "سطر عنوان الوجهة 1 والمدينة مطلوبان عند إدخال عنوان.",
+      "creationNotCompleted": "لم يكتمل إنشاء الشحنة بنجاح.",
+      "requestAcceptedPending": "تم قبول طلب الشحنة؛ الإنشاء وتسجيل العنوان لا يزالان قيد الانتظار.",
+      "creationCompleted": "اكتمل إنشاء الشحنة. افتح تفاصيل الشحنة للمتابعة.",
+      "savedConfirmationPending": "تم حفظ الشحنة؛ تأكيد الحفظ قيد الانتظار. {detail}",
+      "outcomeUnverifiedDetail": "{detail} نتيجة الشحنة غير مؤكدة. تحقق من الشحنات قبل إعادة المحاولة؛ لا تُعِد إرسال هذه المسودة.",
+      "savedConfirmationPendingTitle": "تم حفظ الشحنة؛ التأكيد قيد الانتظار",
+      "outcomeUnverifiedTitle": "نتيجة الشحنة غير مؤكدة",
+      "clientIdLabel": "معرّف العميل",
+      "clientIdPlaceholder": "معرّف UUID للعميل",
+      "senderIdLabel": "معرّف المرسل",
+      "senderIdPlaceholder": "معرّف UUID للمرسل (اختياري)",
+      "serviceOffering": "عرض الخدمة",
+      "selectActiveOffering": "اختر عرضًا نشطًا",
+      "noActiveOfferings": "لا توجد عروض نشطة متاحة",
+      "statusOptions": {
+        "pending": "قيد الانتظار",
+        "created": "تم الإنشاء"
+      },
+      "trackingNumberPlaceholder": "اتركه فارغًا للحجز من سياسة التتبع",
+      "clientReferencePlaceholder": "مرجع العميل (اختياري)",
+      "carrierReferencePlaceholder": "مرجع الناقل (اختياري)",
+      "destinationAddressCapture": "تسجيل عنوان الوجهة",
+      "destinationLine1": "سطر عنوان الوجهة 1",
+      "destinationCity": "مدينة الوجهة",
+      "saShortAddressOptional": "العنوان الوطني المختصر (اختياري)",
+      "latitudeOptional": "خط العرض (اختياري)",
+      "longitudeOptional": "خط الطول (اختياري)",
+      "checking": "جارٍ التحقق...",
+      "checkPersistedShipment": "التحقق من الشحنة المحفوظة"
     },
     "shipmentCreatePage": {
       "title": "‏إنشاء شحنة",
       "description": "‏أنشئ شحنة بجميع التفاصيل — المستلم، العناوين، الصناديق، والمراجع — في نموذج واحد.",
       "sectionTitle": "‏تفاصيل الشحنة",
-      "sectionDescription": "‏املأ الحقول الأساسية للشحنة. وسّع الأقسام الإضافية لإضافة المستلم والعناوين والصناديق وأرقام المراجع."
+      "sectionDescription": "‏املأ الحقول الأساسية للشحنة. وسّع الأقسام الإضافية لإضافة المستلم والعناوين والصناديق وأرقام المراجع.",
+      "manualDescription": "أنشئ الشحنات من وحدة التحكم أو البوابة عبر مسار سير عمل الحجز/الإنشاء المعتمد.",
+      "manualSectionDescription": "يحدد الإنشاء اليدوي النطاق عند الإرسال، ويحجز رقم التتبع عند عدم إدخاله، ويعيد استخدام الشحنات الموجودة عند تطابق المفاتيح المكررة."
     },
     "notificationCenter": {
       "title": "‏الإشعارات",
