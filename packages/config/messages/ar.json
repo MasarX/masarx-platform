@@ -577,7 +577,9 @@
       "copied": "‏تم النسخ",
       "copyFailed": "‏فشل النسخ",
       "copiedDescription": "‏تم نسخ {label}",
-      "copyAria": "‏نسخ {label}"
+      "copyAria": "‏نسخ {label}",
+      "copyValue": "نسخ القيمة",
+      "copy": "نسخ"
     },
     "contextStrip": {
       "copyAria": "‏Copy {label}",
@@ -862,6 +864,12 @@
         "openImage": "فتح صورة {index}",
         "openFile": "فتح ملف {index}",
         "imagePreviewAlt": "معاينة {label} {index}"
+      },
+      "edit": "تعديل",
+      "editor": {
+        "save": "حفظ",
+        "saving": "جارٍ الحفظ…",
+        "cancel": "إلغاء"
       }
     },
     "recordNavigation": {
@@ -2645,6 +2653,25 @@
         "today": "اليوم",
         "yesterday": "أمس",
         "daysAgo": "{days, plural, zero {قبل # يوم} one {قبل يوم واحد} two {قبل يومين} few {قبل # أيام} many {قبل # يومًا} other {قبل # يوم}}"
+      },
+      "conditionalFormatting": {
+        "title": "التنسيق الشرطي",
+        "addRule": "+ إضافة قاعدة",
+        "valuePlaceholder": "القيمة",
+        "backgroundColor": "لون الخلفية",
+        "scopeRow": "الصف",
+        "scopeCell": "الخلية",
+        "operators": {
+          "eq": "يساوي",
+          "ne": "لا يساوي",
+          "gt": "أكبر من",
+          "gte": "أكبر من أو يساوي",
+          "lt": "أصغر من",
+          "lte": "أصغر من أو يساوي",
+          "contains": "يحتوي على",
+          "empty": "فارغ",
+          "notEmpty": "غير فارغ"
+        }
       }
     },
     "resourceFilter": {

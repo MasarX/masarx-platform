@@ -609,7 +609,9 @@
       "copied": "Copied",
       "copyFailed": "Copy failed",
       "copiedDescription": "{label} copied",
-      "copyAria": "Copy {label}"
+      "copyAria": "Copy {label}",
+      "copyValue": "Copy value",
+      "copy": "Copy"
     },
     "contextStrip": {
       "labels": {
@@ -894,6 +896,12 @@
         "openImage": "Open image {index}",
         "openFile": "Open file {index}",
         "imagePreviewAlt": "{label} preview {index}"
+      },
+      "edit": "Edit",
+      "editor": {
+        "save": "Save",
+        "saving": "Saving…",
+        "cancel": "Cancel"
       }
     },
     "recordNavigation": {
@@ -2645,6 +2653,25 @@
         "today": "Today",
         "yesterday": "Yesterday",
         "daysAgo": "{days}d ago"
+      },
+      "conditionalFormatting": {
+        "title": "Conditional formatting",
+        "addRule": "+ Add rule",
+        "valuePlaceholder": "Value",
+        "backgroundColor": "Background color",
+        "scopeRow": "Row",
+        "scopeCell": "Cell",
+        "operators": {
+          "eq": "equals",
+          "ne": "not equals",
+          "gt": "greater than",
+          "gte": "≥",
+          "lt": "less than",
+          "lte": "≤",
+          "contains": "contains",
+          "empty": "is empty",
+          "notEmpty": "is not empty"
+        }
       }
     },
     "resourceFilter": {

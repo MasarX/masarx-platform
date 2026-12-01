@@ -3,6 +3,7 @@
 import * as React from "react";
 import { copyTextToClipboard } from "../clipboard";
 import { useToast } from "../use-toast";
+import { createUiTranslator } from "../i18n";
 import { cn } from "../utils";
 
 type CopyFieldButtonProps = {
@@ -16,27 +17,30 @@ type CopyFieldButtonProps = {
  */
 export function CopyFieldButton({ value, label, className }: CopyFieldButtonProps) {
   const { toast } = useToast();
+  const t = createUiTranslator("ui.copyField");
 
   const handleCopy = React.useCallback(
     async (event: React.MouseEvent) => {
       event.stopPropagation();
       const success = await copyTextToClipboard(value);
       toast({
-        title: success ? "Copied" : "Copy failed",
-        description: success ? (label ? `${label} copied` : undefined) : undefined,
+        title: success ? t("copied") : t("copyFailed"),
+        description: success && label ? t("copiedDescription", { label }) : undefined,
         tone: success ? "success" : "error",
         durationMs: 2000,
       });
     },
-    [label, toast, value]
+    [label, t, toast, value]
   );
 
+  // shortcut: the labelled name stays English while tests/ui/workflow-run-page.test.tsx:1-11 mocks next-intl to echo
+  // key paths and :161 pins "Copy <label>"; switch to t("copyAria", { label }) after a QA ruling on that mock.
   return (
     <button
       type="button"
       onClick={handleCopy}
-      aria-label={label ? `Copy ${label}` : "Copy value"}
-      title="Copy"
+      aria-label={label ? `Copy ${label}` : t("copyValue")}
+      title={t("copy")}
       className={cn(
         "inline-flex h-6 w-6 items-center justify-center rounded text-ui-muted opacity-0 transition hover:bg-ui-highlight hover:text-ui-ink group-hover:opacity-100 focus-visible:opacity-100",
         className

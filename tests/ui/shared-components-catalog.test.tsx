@@ -29,6 +29,10 @@ import {
   WorkflowTriggerContextPatchControls,
 } from '../../packages/ui/src/workflow-trigger-context-patch-controls';
 import { createUiTranslator } from '../../packages/ui/src/i18n';
+import { ResourceDetailEditable } from '../../packages/ui/src/resource-detail-editable';
+import { DetailFieldEditor } from '../../packages/ui/src/detail/detail-field-editor';
+import { CopyFieldButton } from '../../packages/ui/src/detail/copy-field-button';
+import { ConditionalFormattingPanel } from '../../packages/ui/src/table/conditional-formatting-panel';
 import { renderWithIntl } from './test-utils';
 
 type Tree = { [key: string]: string | Tree };
@@ -56,10 +60,19 @@ const NEW_KEYS = [
   ...['requestFailed', 'urlLabel', 'payloadLabel', 'send', 'durationMs'].map((k) => `webhookTester.${k}`),
 ];
 
+// Strings the held files now read (QA ruling on #302, comment 7316420476); each needs real Arabic.
+const CF_OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'notEmpty'];
+const HELD_KEYS = [
+  'resourceDetail.edit', 'resourceDetail.editor.save', 'resourceDetail.editor.saving', 'resourceDetail.editor.cancel',
+  ...['copied', 'copyFailed', 'copiedDescription', 'copyValue', 'copy'].map((k) => `copyField.${k}`),
+  ...['title', 'addRule', 'valuePlaceholder', 'backgroundColor', 'scopeRow', 'scopeCell', ...CF_OPERATORS.map((o) => `operators.${o}`)]
+    .map((k) => `resourceTable.conditionalFormatting.${k}`),
+];
+
 const lookup = (tree: Tree, path: string) =>
   path.split('.').reduce<string | Tree | undefined>((node, part) => (node as Tree | undefined)?.[part], tree);
 
-test.each(NEW_KEYS)('ui.%s exists in English and Arabic, and the Arabic is translated', (key) => {
+test.each([...NEW_KEYS, ...HELD_KEYS])('ui.%s exists in English and Arabic, and the Arabic is translated', (key) => {
   const english = lookup(en, `ui.${key}`);
   const arabic = lookup(ar, `ui.${key}`);
   expect(typeof english).toBe('string');
@@ -171,5 +184,28 @@ describe.each([
     for (const key of ['noClient', 'noSender', 'noServiceType']) expect(screen.getByRole('option', { name: cp(key) })).toBeInTheDocument();
     const { result } = renderHook(() => useWorkflowTriggerContextLookups(true));
     await waitFor(() => expect(result.current.error).toBe(cp('loadFailed')));
+  });
+
+  test('inline detail edit, copy button and conditional formatting panel', () => {
+    intl(<ResourceDetailEditable data={{ name: 'Widget A' }} columns={[{ key: 'name', label: 'Name', editMode: 'inline', editType: 'text' }]}
+      resourceKey="widgets" recordId="w_1" onUpdate={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: s('resourceDetail.edit') }));
+    expect(screen.getByRole('button', { name: s('resourceDetail.editor.save') })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: s('resourceDetail.editor.cancel') })).toBeInTheDocument();
+    render(<DetailFieldEditor fieldKey="name" label="Name" editType="text" value="x" saving onSave={jest.fn()} onCancel={jest.fn()} />);
+    expect(screen.getByRole('button', { name: s('resourceDetail.editor.saving') })).toBeInTheDocument();
+    intl(<CopyFieldButton value="x" />);
+    expect(screen.getByRole('button', { name: s('copyField.copyValue') })).toHaveAttribute('title', s('copyField.copy'));
+    const t = createUiTranslator('ui.resourceTable', { locale, messages: catalog });
+    const rule = { id: 'r1', field: 'name', operator: 'eq' as const, value: '', style: { bgColor: null, textColor: null, bold: null }, scope: 'row' as const };
+    render(<ConditionalFormattingPanel t={t as never} columns={[{ key: 'name', label: 'Name' }]} rules={[rule]} onRulesChange={jest.fn()} />);
+    const cf = (key: string) => s(`resourceTable.conditionalFormatting.${key}`);
+    expect(screen.getByText(cf('title'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: cf('addRule') })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(cf('valuePlaceholder'))).toBeInTheDocument();
+    expect(screen.getByTitle(cf('backgroundColor'))).toBeInTheDocument();
+    for (const key of ['scopeRow', 'scopeCell', ...CF_OPERATORS.map((o) => `operators.${o}`)]) {
+      expect(screen.getByRole('option', { name: cf(key) })).toBeInTheDocument();
+    }
   });
 });
