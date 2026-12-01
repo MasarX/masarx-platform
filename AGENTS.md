@@ -86,6 +86,7 @@ Documentation changes that alter a manual or automated merge or deploy gate, or 
 ## Data safety
 
 See the [personal data inventory and retention rules](docs/guides/DATA_SAFETY.md) and [production backup requirement](DELIVERY.md#deploys).
+Follow the [migration rules for database function changes](docs/product/standards/backend/migrations.md#masarx-migration-rules).
 
 ## Privacy
 

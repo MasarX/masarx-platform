@@ -112,3 +112,201 @@ test('rejects malformed event base identity and leaves local-gate fallback avail
   expect(eventBaseSha({})).toBe('');
   expect(() => eventBaseSha({ merge_group: { base_sha: 'dev' } })).toThrow('Invalid exact base SHA');
 });
+
+const catalogApplyFunction = `CREATE FUNCTION pg_temp.apply_example() RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+  RETURN 1;
+END;
+$$;`;
+
+test.each([
+  {
+    name: 'allows static function SQL and catalog verification',
+    source: `CREATE OR REPLACE FUNCTION public.example() RETURNS int LANGUAGE sql AS $$SELECT 1$$;
+REVOKE ALL ON FUNCTION public.example() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.example() TO authenticated;
+DO $$BEGIN
+  PERFORM pg_get_functiondef('public.example()'::regprocedure);
+  -- EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+  EXECUTE 'SELECT 1';
+END$$;`,
+    lines: [],
+  },
+  {
+    name: 'rejects computed execution of catalog definitions',
+    source: `DO $patch$
+DECLARE definition text := pg_catalog.pg_get_functiondef('public.example()'::regprocedure);
+BEGIN
+  EXECUTE replace(definition, 'SELECT 1', 'SELECT 2');
+END $patch$;
+DO $$
+DECLARE definition text;
+BEGIN
+  SELECT prosrc INTO definition FROM pg_catalog."pg_proc" LIMIT 1;
+  EXECUTE definition;
+  EXECUTE pg_get_viewdef('public.example_view'::regclass);
+END $$;`,
+    lines: [4, 10, 11],
+  },
+  {
+    name: 'allows static replacement of a runtime metrics function',
+    source: `CREATE OR REPLACE FUNCTION public.example_metrics(p_table text)
+RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+  column_name_to_count text;
+  metric bigint;
+BEGIN
+  SELECT column_name INTO column_name_to_count FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = p_table LIMIT 1;
+  EXECUTE format('SELECT count(%I) FROM public.%I', column_name_to_count, p_table) INTO metric;
+  RETURN metric;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.example_metrics(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.example_metrics(text) TO authenticated;`,
+    lines: [],
+  },
+  {
+    name: 'rejects catalog execution in DO with a quoted language before or after the body',
+    source: `DO LANGUAGE 'plpgsql' $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$;
+DO $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$ LANGUAGE 'plpgsql';`,
+    lines: [3, 8],
+  },
+  {
+    name: 'rejects a same-file function with a quoted language when selected',
+    source: `CREATE FUNCTION pg_temp.apply_example() RETURNS void LANGUAGE 'plpgsql' AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$;
+SELECT pg_temp.apply_example();`,
+    lines: [3],
+  },
+  {
+    name: 'rejects direct PERFORM and CALL of same-file routines',
+    source: `CREATE FUNCTION pg_temp.apply_example() RETURNS void AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$ LANGUAGE plpgsql;
+CREATE PROCEDURE pg_temp.apply_example_procedure() AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$ LANGUAGE plpgsql;
+DO $$BEGIN
+  PERFORM pg_temp.apply_example();
+END;$$;
+CALL pg_temp.apply_example_procedure();`,
+    lines: [3, 8],
+  },
+  {
+    name: 'rejects a transitive call to a same-file function',
+    source: `${catalogApplyFunction}
+CREATE FUNCTION pg_temp.apply_group() RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN pg_temp.apply_example();
+END;
+$$;
+SELECT PG_TEMP."apply_group"();`,
+    lines: [3],
+  },
+  {
+    name: 'rejects a same-file call through an inline SQL function',
+    source: `${catalogApplyFunction}
+CREATE FUNCTION pg_temp.apply_group() RETURNS int
+BEGIN ATOMIC
+  SELECT 1;
+  SELECT pg_temp.apply_example();
+END;
+SELECT pg_temp.apply_group();`,
+    lines: [3],
+  },
+  {
+    name: 'allows a same-file call inside an uninvoked function body',
+    source: `${catalogApplyFunction}
+CREATE FUNCTION pg_temp.apply_later() RETURNS int
+BEGIN ATOMIC
+  SELECT 1;
+  SELECT pg_temp.apply_example();
+END;`,
+    lines: [],
+  },
+  ...[
+    'WITH x AS (SELECT pg_temp.apply_example()) SELECT 1;',
+    'INSERT INTO example SELECT pg_temp.apply_example();',
+    'VALUES (pg_temp.apply_example());',
+    '(SELECT pg_temp.apply_example());',
+    'CREATE TEMP TABLE example AS SELECT pg_temp.apply_example();',
+  ].map(statement => ({
+    name: `rejects a same-file call in ${statement}`,
+    source: `${catalogApplyFunction}\n${statement}`,
+    lines: [3],
+  })),
+  {
+    name: 'rejects computed execution of a catalog SQL body',
+    source: `DO $$BEGIN
+  EXECUTE pg_catalog.pg_get_function_sqlbody('public.example()'::regprocedure);
+END;$$;`,
+    lines: [2],
+  },
+  ...[
+    'pg_temp.apply_example(language text) RETURNS int',
+    'pg_temp.apply_example() RETURNS TABLE(language text)',
+  ].map(signature => ({
+    name: `rejects a same-file call when ${signature} names a parameter or column language`,
+    source: `CREATE FUNCTION ${signature} LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$;
+SELECT * FROM pg_temp.apply_example(${signature.startsWith('pg_temp.apply_example(language') ? "'x'" : ''});`,
+    lines: [3],
+  })),
+  ...['routine_definition FROM routines', 'view_definition FROM views'].map(read => ({
+    name: `rejects computed execution of an unqualified information_schema ${read.split(' ')[0]}`,
+    source: `SET search_path = information_schema, pg_catalog;
+DO $$
+DECLARE definition text;
+BEGIN
+  SELECT ${read} LIMIT 1 INTO definition;
+  EXECUTE definition;
+END $$;`,
+    lines: [6],
+  })),
+])('$name in a changed migration', ({ source, lines }) => {
+  const file = 'supabase/migrations/20990101000000_example.sql';
+  const absoluteFile = path.resolve(__dirname, '../../..', file);
+  const originalRead = fs.readFileSync;
+  const read = jest.spyOn(fs, 'readFileSync').mockImplementation((target, ...args) => (
+    target === absoluteFile ? source : originalRead(target, ...args)
+  ));
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    jest.isolateModules(() => {
+      jest.doMock('../../../scripts/ops/ci/migration-fixture-guard', () => ({
+        listChangedActiveMigrations: () => [file],
+      }));
+      const { main } = require('../../../scripts/ops/ci/lint-supabase-managed-grants');
+      if (lines.length === 0) {
+        expect(() => main(['--base', 'test-base'])).not.toThrow();
+      } else {
+        const expected = lines.map(line => `${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
+        expect(() => main(['--base', 'test-base'])).toThrow(expected.join('\n'));
+      }
+    });
+  } finally {
+    read.mockRestore();
+    log.mockRestore();
+    jest.dontMock('../../../scripts/ops/ci/migration-fixture-guard');
+  }
+});
