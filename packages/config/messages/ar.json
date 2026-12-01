@@ -517,8 +517,8 @@
     },
     "theme": {
       "label": "المظهر",
-      "active": "النشط: {theme}",
-      "activeSystem": "النشط: {theme} (النظام)",
+      "active": "الحالي: {theme}",
+      "activeSystem": "الحالي: {theme} (النظام)",
       "value": {
         "system": "النظام",
         "light": "فاتح",
@@ -818,7 +818,7 @@
       "ariaLabel": "تنزيل الملصقات المحددة",
       "disabled": {
         "noSelection": "اختر سجلًا واحدًا على الأقل لتنزيل الملصقات.",
-        "tooMany": "اختر {max} سجلات أو أقل لتنزيل الملصقات."
+        "tooMany": "اختر ما لا يزيد على {max} من السجلات لتنزيل الملصقات."
       },
       "toast": {
         "singleTitle": "تنزيل الملصق",
@@ -826,7 +826,7 @@
         "successTitle": "التنزيلات جاهزة",
         "successDescription": "تم فتح {count} من ملفات الملصقات.",
         "partialTitle": "تعذر تنزيل بعض الملصقات",
-        "partialDescription": "تم فتح {count} من الملفات. وتعذر {failed}.",
+        "partialDescription": "تم فتح {count} من الملفات، وتعذر فتح {failed}.",
         "errorTitle": "تعذر التنزيل"
       },
       "errors": {
@@ -1413,7 +1413,7 @@
       },
       "timeout": {
         "title": "انتهت مهلة عرض المورد.",
-        "action": "تجاوز هذا الاستعلام مهلة التنفيذ. ضيّق المرشحات وقلّل الأعمدة ثم أعد المحاولة. إذا استمرت المشكلة، فاطلب من المسؤول ضبط المهلات لهذا النطاق."
+        "action": "تجاوز هذا الاستعلام مهلة التنفيذ. ضيّق عوامل التصفية وقلّل الأعمدة ثم أعد المحاولة. إذا استمرت المشكلة، فاطلب من المسؤول ضبط المهلات لهذا النطاق."
       },
       "diagnostics": {
         "blockedDetailWithCapability": "الصلاحية المطلوبة غير متوفرة: {capability}.",
@@ -1441,11 +1441,11 @@
         "defaultWithLabel": "الافتراضي ({label})"
       },
       "pageSize": {
-        "label": "الصفوف في الصفحة",
+        "label": "عدد الصفوف في الصفحة",
         "apply": "تطبيق حجم الصفحة",
-        "requestedCap": "المطلوب {requested}، والحد الأقصى {limit}.",
+        "requestedCap": "المطلوب {requested}، وطُبّق الحد الأقصى {limit}.",
         "capped": "حُدّد حجم الصفحة بـ {limit}.",
-        "resolutionLabel": "تحديد إعدادات التصفح:"
+        "resolutionLabel": "تحديد إعدادات ترقيم الصفحات:"
       },
       "pagination": {
         "showingEstimated": "عرض {start}-{end} من نحو {total}",
@@ -1458,7 +1458,7 @@
         "next": "التالية",
         "last": "الأخيرة",
         "goto": "انتقل إلى الصفحة",
-        "go": "انتقال"
+        "go": "انتقل"
       },
       "summary": {
         "rangeEstimated": "عرض {start}–{end} من نحو {total}",
@@ -2347,10 +2347,10 @@
           "noSavePermission": "ليس لديك إذن بحفظ طرق العرض.",
           "scopeUnavailable": "نطاق العرض غير متاح.",
           "nameRequired": "اسم العرض مطلوب.",
-          "submitFailed": "تعذر إرسال طلب العرض.",
-          "settingsRequestRpcUnavailable": "خدمة طلبات العرض قيد المزامنة. أعد المحاولة بعد بضع ثوانٍ.",
+          "submitFailed": "تعذر إرسال طلب طريقة العرض.",
+          "settingsRequestRpcUnavailable": "خدمة طلبات طرق العرض قيد المزامنة. أعد المحاولة بعد بضع ثوانٍ.",
           "noDeletePermission": "ليس لديك إذن بحذف طرق العرض.",
-          "selectToDelete": "اختر عرضًا لحذفه.",
+          "selectToDelete": "اختر طريقة عرض لحذفها.",
           "deleteSubmitFailed": "تعذر إرسال طلب الحذف."
         },
         "changeReason": {
@@ -2359,8 +2359,8 @@
           "delete": "حذف عرض جدول الواجهة: {label}"
         },
         "success": {
-          "submitted": "أُرسل طلب العرض للموافقة.",
-          "deleteSubmitted": "أُرسل طلب حذف العرض للموافقة."
+          "submitted": "أُرسل طلب طريقة العرض للموافقة.",
+          "deleteSubmitted": "أُرسل طلب حذف طريقة العرض للموافقة."
         },
         "activeLabel": "طريقة العرض النشطة",
         "activeFallback": "طريقة العرض الحالية"
@@ -2374,10 +2374,10 @@
         "export": "تصدير",
         "formatting": "التنسيق",
         "unsaved": "تغييرات غير محفوظة",
-        "filtersHint": "تُضبط المرشحات من مرشحات المورد أعلاه.",
-        "filtersUnavailable": "المرشحات غير متاحة دون سياق المورد.",
+        "filtersHint": "تُضبط عوامل التصفية من عوامل تصفية المورد أعلاه.",
+        "filtersUnavailable": "عوامل التصفية غير متاحة دون سياق المورد.",
         "clearSort": "مسح الترتيب",
-        "clearFilters": "مسح المرشحات",
+        "clearFilters": "مسح عوامل التصفية",
         "clearGroups": "مسح التجميع",
         "noSorts": "لا توجد قواعد ترتيب مُعدّة.",
         "directionAsc": "تصاعدي",
@@ -2400,7 +2400,7 @@
         "sortingMulti": "الترتيب حسب {labels}",
         "directionAsc": "تصاعدي",
         "directionDesc": "تنازلي",
-        "sortingDefault": "يتبع الترتيب الترتيب الافتراضي.",
+        "sortingDefault": "يُطبَّق الترتيب الافتراضي.",
         "groupedBy": "مجمّعة حسب {label}",
         "noGrouping": "بلا تجميع",
         "filters": "عوامل التصفية: {count}",
@@ -2419,9 +2419,9 @@
         "rows": "الصفوف {count}"
       },
       "paging": {
-        "client": "تصفح في المتصفح",
-        "server": "تصفح من الخادم",
-        "modeLabel": "وضع التصفح",
+        "client": "ترقيم الصفحات في المتصفح",
+        "server": "ترقيم الصفحات من الخادم",
+        "modeLabel": "وضع ترقيم الصفحات",
         "page": "الصفحة {current} من {total}",
         "firstAria": "الصفحة الأولى",
         "first": "الأولى",
@@ -2456,7 +2456,7 @@
         "empty": "لا تتوفر تفاصيل للصف."
       },
       "selection": {
-        "count": "المحدد {count}",
+        "count": "المحدد: {count}",
         "clear": "مسح التحديد",
         "empty": "اختر صفوفًا لتجهيز إجراءات جماعية.",
         "selectAllAria": "تحديد كل الصفوف",
@@ -2492,21 +2492,21 @@
         "groupNote": "تعكس مقاييس المجموعة صفوف الصفحة.",
         "columns": {
           "column": "العمود",
-          "pageCount": "عدد الصفحة",
-          "pageSum": "مجموع الصفحة",
-          "pageAvg": "متوسط الصفحة",
-          "pageMin": "أدنى قيمة في الصفحة",
-          "pageMax": "أعلى قيمة في الصفحة",
-          "datasetCount": "عدد مجموعة البيانات",
-          "datasetSum": "مجموع مجموعة البيانات",
-          "datasetAvg": "متوسط مجموعة البيانات",
-          "datasetMin": "أدنى قيمة في مجموعة البيانات",
-          "datasetMax": "أعلى قيمة في مجموعة البيانات",
-          "selectedCount": "عدد المحدد",
-          "selectedSum": "مجموع المحدد",
-          "selectedAvg": "متوسط المحدد",
-          "selectedMin": "أدنى قيمة في المحدد",
-          "selectedMax": "أعلى قيمة في المحدد"
+          "pageCount": "العدد (الصفحة)",
+          "pageSum": "المجموع (الصفحة)",
+          "pageAvg": "المتوسط (الصفحة)",
+          "pageMin": "الأدنى (الصفحة)",
+          "pageMax": "الأعلى (الصفحة)",
+          "datasetCount": "العدد (الكل)",
+          "datasetSum": "المجموع (الكل)",
+          "datasetAvg": "المتوسط (الكل)",
+          "datasetMin": "الأدنى (الكل)",
+          "datasetMax": "الأعلى (الكل)",
+          "selectedCount": "العدد (المحدد)",
+          "selectedSum": "المجموع (المحدد)",
+          "selectedAvg": "المتوسط (المحدد)",
+          "selectedMin": "الأدنى (المحدد)",
+          "selectedMax": "الأعلى (المحدد)"
         },
         "empty": "لا توجد أعمدة رقمية متاحة.",
         "selectedTitle": "مقاييس المحدد",
@@ -2567,7 +2567,7 @@
         "noFilterResultsHint": "‏عدّل أو امسح عوامل التصفية لإظهار السجلات المطابقة."
       },
       "group": {
-        "empty": "غير محدد",
+        "empty": "بلا قيمة",
         "all": "الكل",
         "toggleExpand": "توسيع المجموعة",
         "toggleCollapse": "طي المجموعة",
@@ -2612,12 +2612,12 @@
       "rule": {
         "field": "الحقل",
         "fieldPlaceholder": "اختر الحقل",
-        "operator": "العامل",
+        "operator": "الشرط",
         "value": "القيمة",
         "valuePlaceholder": "قيمة أو قيم مفصولة بفواصل",
         "valueAutocompleteLoading": "جارٍ التحميل…",
         "valueAutocompleteEmpty": "لا توجد قيم مطابقة",
-        "valueAutocompleteHint": "اكتب {min} أحرف أو أكثر للبحث",
+        "valueAutocompleteHint": "اكتب {min} أحرف على الأقل للبحث",
         "remove": "إزالة"
       },
       "group": {
@@ -2629,9 +2629,9 @@
         "addGroup": "إضافة مجموعة فرعية"
       },
       "builder": {
-        "ruleRequired": "أضف قاعدة ترشيح واحدة على الأقل للتطبيق.",
-        "apply": "تطبيق المرشحات",
-        "clear": "مسح المرشحات"
+        "ruleRequired": "أضف قاعدة تصفية واحدة على الأقل لتطبيقها.",
+        "apply": "تطبيق عوامل التصفية",
+        "clear": "مسح عوامل التصفية"
       },
       "chips": {
         "active": "عوامل التصفية النشطة ({count})",
