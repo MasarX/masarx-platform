@@ -2,12 +2,14 @@ let fs;
 let vm;
 let ts;
 let egress;
+let databaseErrorCodeForLog;
 let runtimeModules;
 beforeAll(async () => {
   fs = await import('node:fs');
   vm = await import('node:vm');
   ts = (await import('typescript')).default;
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
+  ({ databaseErrorCodeForLog } = await import('../../../supabase/functions/_shared/mod.mjs'));
   runtimeModules = {
     './studio-mapping-preview.mjs': await import('../../../supabase/functions/integration-plugin-studio/studio-mapping-preview.mjs'),
     './studio-test-submit.mjs': await import('../../../supabase/functions/integration-plugin-studio/studio-test-submit.mjs'),
@@ -24,7 +26,7 @@ async function studio(rpc, moduleOverrides = {}) {
     readEnv: (key) => key.endsWith('URL') ? 'https://project.supabase.co' : 'synthetic-anon',
     extractToken: () => 'synthetic-session', resolveCorrelationId: () => 'synthetic-correlation',
     resolveTraceContext: () => ({ traceparent: 'synthetic-trace', trace_id: 'synthetic-trace-id' }),
-    logStructured: log, parseRequestBody: async (request) => ({ json: await request.json() }),
+    databaseErrorCodeForLog, logStructured: log, parseRequestBody: async (request) => ({ json: await request.json() }),
     buildErrorEnvelope: ({ code, message, details, correlationId }) => ({ error: { code, message, details }, correlation_id: correlationId }),
   };
   const dependency = (exports) => new vm.SyntheticModule(Object.keys(exports), function () {
@@ -244,13 +246,23 @@ describe('current Studio handler final response boundary', () => {
     expect(JSON.stringify(log.mock.calls)).not.toContain('synthetic-raw');
   });
   test('failed projection returns a constant safe envelope without raw fallback', async () => {
-    const { handler } = await studio(client(() => ({ data: { token: 'synthetic-raw' }, error: { message: 'synthetic-secret-error' } })));
+    const { handler, log } = await studio(client(() => ({
+      data: { token: 'synthetic-raw' },
+      error: { code: 'PGRST202', message: 'synthetic-secret-error' },
+    })));
     const response = await handler(request('parse', base));
     expect(response.status).toBe(500);
     const body = await response.json();
     expect(body.error.code).toBe('edge.integration_plugin_studio.redaction_failed');
     expect(body.error.message).toBe('Studio response projection failed');
     expect(JSON.stringify(body)).not.toMatch(/synthetic-raw|synthetic-secret-error/);
+    expect(log).toHaveBeenCalledWith('error', 'edge.integration_plugin_studio.redaction_failed', {
+      service: 'integration-plugin-studio',
+      correlation_id: 'synthetic-correlation',
+      endpoint: 'parse',
+      rpc_error_code: 'PGRST202',
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/synthetic-raw|synthetic-secret-error|synthetic-session/);
   });
   test('invalid JWT keeps its existing status/code without depending on another authenticated RPC', async () => {
     const rpc = jest.fn().mockResolvedValue({ data: null, error: { message: 'Invalid JWT synthetic-secret-error' } });
