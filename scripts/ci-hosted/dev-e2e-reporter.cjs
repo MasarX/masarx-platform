@@ -4,10 +4,11 @@ const { appendFileSync, writeFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
 module.exports = class DevE2EReporter {
-  constructor({ specs, reportPath, summaryPath }) {
+  constructor({ specs, reportPath, summaryPath, rejectSkipped = false }) {
     this.specs = new Map(specs.map(spec => [spec, { spec, passed: 0, failed: 0, skipped: 0, incomplete: 0 }]));
     this.reportPath = reportPath;
     this.summaryPath = summaryPath;
+    this.rejectSkipped = rejectSkipped;
   }
 
   onBegin(_config, suite) {
@@ -32,7 +33,8 @@ module.exports = class DevE2EReporter {
 
     const specs = [...this.specs.values()];
     const missingSpecs = specs.filter(row => row.passed + row.failed + row.skipped + row.incomplete === 0);
-    const status = result.status === 'passed' && missingSpecs.length ? 'failed' : result.status;
+    const incomplete = this.rejectSkipped && specs.some(row => row.skipped || row.incomplete);
+    const status = result.status === 'passed' && (missingSpecs.length || incomplete) ? 'failed' : result.status;
     const failedSpecs = specs.filter(row => row.failed > 0).map(row => row.spec);
     const summary = [
       '## DEV browser report',

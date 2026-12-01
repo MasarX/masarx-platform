@@ -197,6 +197,7 @@ jobs:
       e2e: ${{ steps.changes.outputs.e2e }}
       signed_in_browser: ${{ steps.changes.outputs.signed_in_browser }}
       fieldops_android_detox: ${{ steps.changes.outputs.fieldops_android_detox }}
+      fieldops_android_detox_writes: ${{ steps.changes.outputs.fieldops_android_detox_writes }}
       preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -284,7 +285,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     env:
       LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
@@ -508,14 +509,20 @@ jobs:
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand
-      - name: Install Chromium for signed-in checks
-        id: sweep-browser
+      - name: Install lockfile-selected Chromium
+        id: chromium
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && github.event_name == 'pull_request' && (needs.append-only.result != 'success' || needs.append-only.outputs.preview_sweep != 'false') }}
         uses: ./.github/actions/ci-chromium
+      - &chromium_install_failure
+        name: Report Chromium install failure
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
+        run: |
+          echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
+          exit 1
       - name: Capture signed-in previews
         id: preview-sweep
         timeout-minutes: 15
-        if: ${{ !cancelled() && steps.sweep-browser.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           FORCE_COLOR: '0'
         run: |
@@ -540,7 +547,7 @@ jobs:
           include-hidden-files: false
       - name: Run Next.js Console and Portal signed-in journeys
         id: console-journeys
-        if: ${{ !cancelled() && steps.sweep-browser.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           SWEEP_LOCALE: en
           SWEEP_CONSOLE_JOURNEYS: '1'
@@ -627,8 +634,11 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Install lockfile-selected Chromium
+        id: chromium
         uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - name: Build and measure Console V2
+        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs console-v2-speed
       - name: Build present console
         if: ${{ !cancelled() && steps.subject.outputs.present == 'true' && steps.install.outcome == 'success' }}
@@ -690,10 +700,12 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Install lockfile-selected Chromium
+        id: chromium
         if: steps.subject.outputs.portal == 'true'
         uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - name: Build present portal
-        if: steps.subject.outputs.portal == 'true'
+        if: steps.subject.outputs.portal == 'true' && steps.chromium.outcome == 'success'
         env:
           CI_PORTAL_SPEED: '1'
         run: node scripts/ci-hosted/tasks.cjs build apps/portal
@@ -729,12 +741,14 @@ jobs:
       - *timing_install
       - *install_locked
       - name: Install lockfile-selected Chromium
+        id: chromium
         if: steps.subject.outputs.present == 'true' || steps.console.outputs.present == 'true'
         uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - *timing_work
       - name: 'Run browser tests: synthetic local landing suite'
         id: landing_e2e
-        if: steps.subject.outputs.present == 'true'
+        if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs landing-e2e
       - name: Report Landing speed measurements
         if: ${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}
@@ -752,12 +766,12 @@ jobs:
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
         id: console_a11y
-        if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
+        if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
         run: node scripts/ci-hosted/tasks.cjs console-a11y
       - name: 'Run browser tests: Console V2 seed-mode E2E'
-        if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
+        if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
       - *timing_report
       - name: Upload Console V2 axe evidence
@@ -783,11 +797,14 @@ jobs:
   fieldops-android-detox:
     name: FieldOps Android Detox
     needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false') }}
+    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false' || needs.append-only.outputs.fieldops_android_detox_writes != 'false') }}
     permissions:
       actions: read
       contents: read
     uses: ./.github/workflows/fieldops-android-detox.yml
+    with:
+      run_smoke: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false' }}
+      run_writes: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox_writes != 'false' }}
 
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
@@ -811,9 +828,12 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
       - name: Install lockfile-selected Chromium
+        id: chromium
         uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - *timing_work
       - name: Regenerate visual baselines
+        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs visual
       - *timing_report
       - name: Upload visual-baselines
@@ -875,7 +895,7 @@ jobs:
               'build-portal-landing': ('build_portal', 'build_landing'),
               'e2e': ('e2e',),
               'signed-in-browser': ('signed_in_browser',),
-              'fieldops-android-detox': ('fieldops_android_detox',),
+              'fieldops-android-detox': ('fieldops_android_detox', 'fieldops_android_detox_writes'),
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')

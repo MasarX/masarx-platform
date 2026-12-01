@@ -361,7 +361,7 @@
     },
     "common": {
       "errorReference": "المرجع: ⁦{id}⁩",
-      "workflowFirst": "‏Workflow-first",
+      "workflowFirst": "‏قائم على سير العمل",
       "remove": "إزالة",
       "invalidJson": "‏أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
     },
@@ -569,7 +569,7 @@
       "copyAria": "‏نسخ {label}"
     },
     "contextStrip": {
-      "copyAria": "‏Copy {label}",
+      "copyAria": "‏نسخ {label}",
       "labels": {
         "signedIn": "تم تسجيل الدخول",
         "org": "المؤسسة",
@@ -1428,8 +1428,8 @@
         }
       },
       "blocked": {
-        "title": "‏Resource view is not available for your role.",
-        "action": "‏Request access from your organization admin, then refresh."
+        "title": "‏عرض المورد غير متاح لدورك.",
+        "action": "‏اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "sort": {
         "label": "الترتيب حسب",
@@ -2436,7 +2436,7 @@
         "gotoAria": "انتقل إلى الصفحة",
         "size": "حجم الصفحة",
         "summary": "عرض {start}-{end} من {total}",
-        "title": "‏Paging"
+        "title": "‏ترقيم الصفحات"
       },
       "export": {
         "metrics": "تصدير المقاييس",
