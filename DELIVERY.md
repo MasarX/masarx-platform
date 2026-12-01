@@ -135,6 +135,8 @@ For stable DEV owner sign-ins, opt in with `owner_accounts=true` on the same dis
 
 Add `--owner` to the fetch command and use a separate private local output file. Only newly created owner accounts appear in this output, inside a second CMS envelope for the local recipient alone. Keep that local file private for future sign-ins. A later dispatch leaves existing owner passwords alone and cannot retrieve them. Without `--owner`, the command saves the rotating sweep credentials for the sweep runner.
 
+The artifact expires after one day, so fetch it promptly. If the owner file is lost, delete both the owner's DEV sign-in and its matching `public.users` row, then dispatch again with `owner_accounts=true`. Deleting only the sign-in makes the next dispatch stop on a membership conflict, because user emails are unique and the old row is not linked to the new sign-in.
+
 The sweep covers the deployed Console and Portal from the `console` and `portal` jobs in [Deploy DEV](.github/workflows/deploy.yml). Sign in with the normal email and password forms. Start at the Console dashboard with `finance_viewer` and Portal Shipments with `sender_user`.
 
 Use the sweep `dispatcher` to sign in to Console V2 on DEV and open Shipments. Get its credentials through the same encrypted artifact as the other sweep users.

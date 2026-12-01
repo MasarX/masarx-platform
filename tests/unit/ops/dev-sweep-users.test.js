@@ -404,6 +404,7 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
       expect(Object.keys(JSON.parse(body)).sort()).toEqual(['parameters', 'query', 'read_only']);
     }
 
+    driftRole = null;
     expect(ownerShipments.size).toBe(0);
     expect(ownerMemberships.size).toBe(0);
     const optedIn = { ...env, SWEEP_OWNER_ACCOUNTS: 'true' };
