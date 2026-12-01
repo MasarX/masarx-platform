@@ -11,12 +11,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";

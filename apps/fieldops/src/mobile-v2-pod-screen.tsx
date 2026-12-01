@@ -22,12 +22,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 

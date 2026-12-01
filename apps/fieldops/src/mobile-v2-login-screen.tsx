@@ -13,12 +13,12 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";

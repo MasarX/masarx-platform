@@ -14,12 +14,12 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Text,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";

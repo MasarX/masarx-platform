@@ -6,7 +6,8 @@
 // via formatMobileV2CurrencyCompact so no currency symbol is hardcoded.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { ScrollView, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";

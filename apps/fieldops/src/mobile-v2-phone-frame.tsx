@@ -11,7 +11,8 @@
 // driver shell.
 
 import * as React from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import {

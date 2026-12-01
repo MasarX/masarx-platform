@@ -2,7 +2,8 @@
 // settlement batches they are allowed to read through settlement access policy.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {

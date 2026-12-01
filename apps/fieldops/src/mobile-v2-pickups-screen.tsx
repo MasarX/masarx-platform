@@ -7,12 +7,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxCard, FxChip, FxChipButton, FxCol, FxRow } from "./mobile-v2-primitives";

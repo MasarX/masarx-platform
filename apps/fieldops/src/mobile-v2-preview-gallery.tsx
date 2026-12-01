@@ -11,7 +11,8 @@
 // gallery resolves data via RPC the same way as PreviewBody.
 
 import * as React from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Text } from "./mobile-v2-text";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 

@@ -5,7 +5,8 @@
 // "Up next" queue list. All values arrive as props (no synthetic data).
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";

@@ -6,7 +6,8 @@
 // explicit safety bypass is logged via decision_log."
 
 import * as React from "react";
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxRow } from "./mobile-v2-primitives";

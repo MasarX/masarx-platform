@@ -1,5 +1,6 @@
 import * as React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Text } from "../mobile-v2-text";
 
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
 import { useThemedStyles } from "../mobile-theme-context";

@@ -9,12 +9,12 @@ import {
   Pressable,
   type PressableProps,
   StyleSheet,
-  Text,
   View,
   type StyleProp,
   type ViewStyle,
   type TextStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";

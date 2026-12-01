@@ -4,7 +4,8 @@
 // Reference: docs/ops/evidence/2026-05-10/mobile-v2/reference/01-start.png
 
 import * as React from "react";
-import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { getStrings, resolveLocaleCode } from "./i18n";

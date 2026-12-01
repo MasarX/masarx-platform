@@ -8,11 +8,11 @@
 import * as React from "react";
 import {
   Pressable,
-  Text,
   TextInput,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { StatusText } from "./mobile-status-announcement";
 import type { MobileV2RescheduleReadback } from "./mobile-v2-reschedule-policy";

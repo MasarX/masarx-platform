@@ -10,7 +10,8 @@
 // context.
 
 import * as React from "react";
-import { Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text } from "./mobile-v2-text";
 
 import { FxButton, FxCol } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";

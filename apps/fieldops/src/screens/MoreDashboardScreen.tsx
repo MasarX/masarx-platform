@@ -3,9 +3,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from "react-native";
+import { Text } from "../mobile-v2-text";
 
 import { runA11yAudit, type A11yFinding } from "../mobile-a11y-audit";
 import { A11yDiagnosticsPanel } from "./A11yDiagnosticsPanel";
