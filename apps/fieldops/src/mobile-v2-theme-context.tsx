@@ -5,9 +5,9 @@
 // Pure state-update reducer logic lives in mobile-v2-display-prefs
 // (reduceMobileV2DisplayPrefs); this file only adds the React surface.
 //
-// Per AGENTS.md Mobile Field Ops Policy Contract these are user
-// preferences, NOT policy-governed. The provider falls back to the design
-// defaults (hivis / en-SA / ltr / comfy) on first launch and on KV
+// The theme is the driver's choice within the tenant display policy (#992);
+// locale and density are user preferences. The provider falls back to the
+// design defaults (hivis / en-SA / ltr / comfy) on first launch and on KV
 // failure so a fresh install or a corrupted device never shows a broken
 // shell.
 
@@ -15,6 +15,7 @@ import * as React from "react";
 import { I18nManager, Platform, View } from "react-native";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
+import type { MobileDisplayPolicy } from "./mobile-shell-display";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
   type MobileV2DensityMode,
@@ -22,11 +23,14 @@ import {
   type MobileV2DisplayPrefs,
   type MobileV2LocaleCode,
   loadMobileV2DisplayPrefs,
+  resolveMobileV2EffectiveTheme,
+  resolveMobileV2ThemeChoices,
   saveMobileV2Density,
   saveMobileV2Locale,
   saveMobileV2Theme,
 } from "./mobile-v2-display-prefs";
 import {
+  MOBILE_V2_THEME_KEYS,
   MOBILE_V2_THEMES,
   type MobileV2Theme,
   type MobileV2ThemeKey,
@@ -40,8 +44,13 @@ import {
 export interface MobileV2ThemeContextValue {
   /** True until the initial KV load resolves. */
   readonly isHydrated: boolean;
-  /** Currently active theme key (light / dark / hivis). */
+  /** Theme the shell applies: the saved one, within the tenant display policy. */
   readonly themeKey: MobileV2ThemeKey;
+  /**
+   * Themes Display offers under the tenant display policy (#992). The
+   * provider always sets it; optional so hand-built values stay valid.
+   */
+  readonly availableThemeKeys?: ReadonlyArray<MobileV2ThemeKey>;
   /** Resolved frozen token bundle for the active theme. */
   readonly theme: MobileV2Theme;
   /** All four user preferences as a single frozen object. */
@@ -49,7 +58,7 @@ export interface MobileV2ThemeContextValue {
   readonly locale: MobileV2LocaleCode;
   readonly direction: MobileV2DirectionMode;
   readonly density: MobileV2DensityMode;
-  /** Set the theme; persists to canonical KV without blocking the UI. */
+  /** Set an offered theme; persists to canonical KV without blocking the UI. */
   readonly setTheme: (theme: MobileV2ThemeKey) => void;
   /** Set the locale; direction is recomputed unless explicitly pinned later. */
   readonly setLocale: (locale: MobileV2LocaleCode) => void;
@@ -65,6 +74,8 @@ export interface MobileV2ThemeProviderProps {
   readonly storage: MobileStorageAdapter;
   /** Optional initial prefs override (used by tests + Storybook). */
   readonly initialPrefs?: MobileV2DisplayPrefs;
+  /** Tenant display policy resolved by App.tsx; omitted, every V2 theme is offered. */
+  readonly displayPolicy?: MobileDisplayPolicy;
   readonly children: React.ReactNode;
 }
 
@@ -127,12 +138,24 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     root.lang = locale;
   }, [direction, locale]);
 
+  const { displayPolicy } = props;
+  const availableThemeKeys = React.useMemo(
+    () => (displayPolicy === undefined ? MOBILE_V2_THEME_KEYS : resolveMobileV2ThemeChoices(displayPolicy)),
+    [displayPolicy],
+  );
+  const themeKey = resolveMobileV2EffectiveTheme(state.prefs.theme, availableThemeKeys);
+  const prefs = React.useMemo(
+    () => (themeKey === state.prefs.theme ? state.prefs : Object.freeze({ ...state.prefs, theme: themeKey })),
+    [state.prefs, themeKey],
+  );
+
   const setTheme = React.useCallback(
     (theme: MobileV2ThemeKey) => {
+      if (!availableThemeKeys.includes(theme)) return;
       dispatch({ kind: "patch", patch: { theme } });
       void saveMobileV2Theme(props.storage, theme);
     },
-    [props.storage],
+    [props.storage, availableThemeKeys],
   );
 
   const setLocale = React.useCallback(
@@ -154,18 +177,19 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
   const value: MobileV2ThemeContextValue = React.useMemo(
     () => ({
       isHydrated: state.isHydrated,
-      themeKey: state.prefs.theme,
-      theme: MOBILE_V2_THEMES[state.prefs.theme],
-      prefs: state.prefs,
-      locale: state.prefs.locale,
-      direction: state.prefs.direction,
-      density: state.prefs.density,
+      themeKey,
+      availableThemeKeys,
+      theme: MOBILE_V2_THEMES[themeKey],
+      prefs,
+      locale: prefs.locale,
+      direction: prefs.direction,
+      density: prefs.density,
       setTheme,
       setLocale,
       setDensity,
       reload: loadFromStorage,
     }),
-    [state.isHydrated, state.prefs, setTheme, setLocale, setDensity, loadFromStorage],
+    [state.isHydrated, themeKey, availableThemeKeys, prefs, setTheme, setLocale, setDensity, loadFromStorage],
   );
 
   // #1119: react-native-web flips a subtree from a View's `dir` and `lang`:
