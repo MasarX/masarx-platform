@@ -32,7 +32,7 @@ describe("createUiTranslator", () => {
       ["contextStrip.copyAria", "\u200Fنسخ User"],
       ["resourcePage.blocked.title", "\u200Fعرض المورد غير متاح لدورك."],
       ["resourcePage.blocked.action", "\u200Fاطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."],
-      ["resourceTable.paging.title", "\u200Fالتصفح"],
+      ["resourceTable.paging.title", "\u200Fترقيم الصفحات"],
     ] as const) {
       expect(t(path, values)).toBe(expected);
       expect(t(path, values).replace(/^\u200F/, "")).not.toBe(en(path, values));

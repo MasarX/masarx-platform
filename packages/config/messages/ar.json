@@ -2435,7 +2435,7 @@
         "gotoAria": "‏Go to page",
         "size": "‏Page size",
         "summary": "‏Showing {start}-{end} of {total}",
-        "title": "‏التصفح"
+        "title": "‏ترقيم الصفحات"
       },
       "export": {
         "metrics": "‏Export metrics",
