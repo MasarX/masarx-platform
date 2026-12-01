@@ -24,7 +24,7 @@ import * as Network from "expo-network";
 import { confirmMobileV2Action } from "./mobile-v2-confirm";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import type { MobileThemeMode } from "./mobile-shell-display";
+import type { MobileDisplayPolicy, MobileThemeMode } from "./mobile-shell-display";
 import type { AppliedTheme, ThemeTokens } from "./mobile-theme";
 
 import { FxIcon } from "./mobile-v2-icon";
@@ -4698,7 +4698,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             activeThemeKey={ctx.themeKey}
-            availableThemeKeys={MOBILE_V2_THEME_KEYS}
+            availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
             activeRole={activeRole}
             availableRoles={availableRoles}
@@ -7900,6 +7900,8 @@ export interface MobileV2NativeShellProps {
   readonly localStores: MobileV2LocalStores;
   /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
   readonly lookupCache?: MobileV2LookupCache;
+  /** #992: tenant display policy from App.tsx; the V2 theme and Display choices follow it. */
+  readonly displayPolicy?: MobileDisplayPolicy;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8396,7 +8398,7 @@ export function MobileV2NativeShell(
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
       <QueryClientProvider client={queryClient}>
         <MobileV2RpcProvider value={rpcContext}>
-          <MobileV2ThemeProvider storage={storage}>
+          <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
             <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
