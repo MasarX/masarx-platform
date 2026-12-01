@@ -91,6 +91,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
     const createShipmentWithBox = async (client, orgId, clientId, addressId) => {
       const shipmentId = randomUUID();
       const boxId = randomUUID();
+      const trackingNumber = `E2E-${shipmentId.slice(0, 8)}`;
       await client.query(
         `INSERT INTO shipments (
            id, organization_id, client_id, service_type, tracking_number, status,
@@ -99,7 +100,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
            $1::uuid, $2::uuid, $3::uuid, 'delivery', $4, 'pending',
            1, $5::uuid, $5::uuid, now(), now()
          )`,
-        [shipmentId, orgId, clientId, `E2E-${shipmentId.slice(0, 8)}`, addressId],
+        [shipmentId, orgId, clientId, trackingNumber, addressId],
       );
       await client.query(
         `INSERT INTO shipment_boxes (
@@ -107,7 +108,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, 1, $5, now()
          )`,
-        [boxId, shipmentId, orgId, clientId, `EDGEBOX:${boxId}`],
+        [boxId, shipmentId, orgId, clientId, `${trackingNumber}:1`],
       );
       return { shipmentId, boxId };
     };
@@ -156,6 +157,12 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
       const workflowRuns = [];
       const jobIds = [];
       try {
+        const { rows: [catalog] } = await client.query(
+          "SELECT pg_get_functiondef('public.complete_label_jobs(jsonb)'::regprocedure) AS definition",
+        );
+        // eslint-disable-next-line no-console
+        console.log('LABEL_COMPLETION_BASE_CATALOG', catalog.definition);
+
         const design = {
           version: '2025-11-24',
           templates: {
@@ -229,7 +236,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
           [jobIds],
         );
 
-        // Render both jobs through the edge renderer with a fresh signed request per job
+        // Send a fresh signed request for each render job.
         const renderUrl = `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/label-renderer`;
         const renderJob = async (jobId, orgId) => {
           const { resp, bodyText, json, jsonError } = await fetchJsonWithRetry(
@@ -251,12 +258,6 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
           }
           return json.file_url;
         };
-
-        const { rows: [catalog] } = await client.query(
-          "SELECT pg_get_functiondef('public.complete_label_jobs(jsonb)'::regprocedure) AS definition",
-        );
-        // eslint-disable-next-line no-console
-        console.log('LABEL_COMPLETION_BASE_CATALOG', catalog.definition);
 
         // Reproduce the worker's run-first order while the Edge requests enter completion.
         await client.query('BEGIN');
@@ -280,7 +281,8 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
               `SELECT EXISTS (
                  SELECT 1
                  FROM pg_stat_activity
-                 WHERE query LIKE '%"api"."complete_label_jobs"%'
+                 WHERE wait_event_type = 'Lock'
+                   AND query LIKE '%complete_label_jobs%'
                    AND $1::int = ANY(pg_blocking_pids(pid))
                ) AS blocked`,
               [worker.pid],
@@ -289,7 +291,13 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
           }
           expect(completionBlocked).toBe(true);
 
-          await client.query('SELECT id FROM label_jobs WHERE id = $1::uuid FOR UPDATE', [jobA]);
+          const stepLock = await client.query(
+            `SELECT id FROM workflow_run_steps
+             WHERE id = (SELECT workflow_run_step_id FROM label_jobs WHERE id = $1::uuid)
+             FOR UPDATE`,
+            [jobA],
+          );
+          expect(stepLock.rowCount).toBe(1);
           await client.query('COMMIT');
         } catch (error) {
           await client.query('ROLLBACK');
