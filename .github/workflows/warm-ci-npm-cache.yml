@@ -10,6 +10,7 @@ name: Warm CI caches
       - .nvmrc
       - scripts/ci-hosted/tasks.cjs
       - .github/actions/ci-workspace-dependencies/action.yml
+      - .github/actions/ci-chromium/action.yml
       - config/ci/deploy-cli-contract.json
       - scripts/edge/verify-label-renderer-preview.cjs
       - scripts/edge/runtime-image-contract.cjs
@@ -47,6 +48,10 @@ jobs:
         with:
           save: 'true'
           download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
+      - name: Populate the Chromium cache
+        uses: ./.github/actions/ci-chromium
+        with:
+          warm: 'true'
 
   warm-label-renderer:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
