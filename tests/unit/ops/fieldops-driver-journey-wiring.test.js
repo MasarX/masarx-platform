@@ -42,7 +42,8 @@ test('the signed-in workflow selects the disposable driver spec', () => {
 test('selects the signed-in journey for affected PRs and every merge group', () => {
   expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);
-  expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(false);
+  expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(true);
+  expect(select(['docs/guide.md']).signed_in_browser).toBe(false);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js.bak']).signed_in_browser).toBe(false);
   expect(select([], 'merge_group').signed_in_browser).toBe(true);
   expect(select().signed_in_browser).toBe(true);
@@ -52,26 +53,18 @@ test('pins every signed-in journey selection path', () => {
   const changes = read('scripts/ci-hosted/changes.cjs').replace(/\r\n/g, '\n');
   const inputs = changes.match(/^const signedInBrowserInputs = \[[\s\S]*?^\];$/m)?.[0];
   expect(inputs).toBe(`const signedInBrowserInputs = [
+  ...disposableBackendInputs,
   '.github/actions/ci-workspace-dependencies/',
   '.github/workflows/signed-in-browser.yml',
-  '.nvmrc',
-  'apps/fieldops/',
-  'config/ci/',
-  'package.json',
-  'package-lock.json',
-  'packages/',
   'playwright.fieldops.config.ts',
-  'scripts/ci-hosted/',
-  'scripts/ci/nightly-local.cjs',
-  'scripts/frontend/',
-  'scripts/ops/ci/',
-  'scripts/ops/mobile/',
-  'scripts/ops/workspace/edge-db-jwt.js',
-  'supabase/config.toml',
-  'supabase/migrations/',
-  'tests/fieldops-e2e/',
-  'tests/integration/helpers/',
-  'tests/utils/',
+  'scripts/frontend/prepare-map-worker.js',
+  'scripts/utils/',
+  'tsconfig.base.json',
+  'tsconfig.json',
+  'tests/e2e/utils/',
+  'apps/console/',
+  'apps/portal/',
+  'apps/shared/',
 ];`);
 });
 

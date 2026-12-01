@@ -138,9 +138,16 @@ describe('public CI workflow contract', () => {
       'build-portal-landing': ['build_portal', 'build_landing'],
       e2e: ['e2e'],
       'signed-in-browser': ['signed_in_browser'],
-      'fieldops-android-detox': ['fieldops_android_detox'],
+      'fieldops-android-detox': ['fieldops_android_detox', 'fieldops_android_detox_writes'],
     };
     expect(jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
+    for (const [job, inputs] of Object.entries({
+      'fieldops-android-detox': { run_smoke: 'fieldops_android_detox', run_writes: 'fieldops_android_detox_writes' },
+    })) {
+      for (const [input, gate] of Object.entries(inputs)) {
+        expect(jobs[job].with[input]).toBe(`\${{ needs.append-only.result != 'success' || needs.append-only.outputs.${gate} != 'false' }}`);
+      }
+    }
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect([jobs[name].needs].flat()).toContain('append-only');
@@ -155,13 +162,16 @@ describe('public CI workflow contract', () => {
     expect(call.permissions).toEqual({ actions: 'read', contents: 'read' });
     const detox = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', call.uses), 'utf8'));
     expect(detox.on).toEqual({
-      workflow_call: null,
+      workflow_call: { inputs: {
+        run_smoke: { type: 'boolean', default: true },
+        run_writes: { type: 'boolean', default: true },
+      } },
       workflow_run: { workflows: ['FieldOps Android CI'], branches: ['main'], types: ['completed'] },
     });
     expect(Object.keys(detox.jobs)).toEqual(['detox', 'fixture-detox']);
     expect(detox.jobs.detox.permissions).toEqual(call.permissions);
-    expect(detox.jobs.detox.if).toContain("github.event_name != 'workflow_run' ||");
-    expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run'");
+    expect(detox.jobs.detox.if).toContain("github.event_name != 'workflow_run' && inputs.run_smoke");
+    expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run' && inputs.run_writes");
     for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
   });
 
@@ -202,7 +212,7 @@ describe('public CI workflow contract', () => {
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("'signed-in-browser': ('signed_in_browser',)");
-    expect(command).toContain("'fieldops-android-detox': ('fieldops_android_detox',)");
+    expect(command).toContain("'fieldops-android-detox': ('fieldops_android_detox', 'fieldops_android_detox_writes')");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
     const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';

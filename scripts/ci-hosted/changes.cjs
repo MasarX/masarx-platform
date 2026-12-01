@@ -2,7 +2,7 @@
 const { execFileSync } = require('node:child_process');
 
 const gates = ['database', 'typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'e2e'];
-const state = (value, journeys = { signed_in_browser: value, fieldops_android_detox: value }) => ({
+const state = (value, journeys = Object.fromEntries(Object.keys(journeyInputs).map(gate => [gate, value]))) => ({
   ...Object.fromEntries(gates.map(gate => [gate, value])),
   ...journeys,
 });
@@ -19,27 +19,84 @@ const sharedInputs = [
   /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,
   /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.[^/]+)?|\.pnpmfile\.[^/]+|\.gitattributes|cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|gemfile|go\.(?:mod|sum))$/i,
 ];
-const signedInBrowserInputs = [
-  '.github/actions/ci-workspace-dependencies/',
-  '.github/workflows/signed-in-browser.yml',
+// The persisted-state legs all use the disposable Supabase stack.
+const disposableBackendInputs = [
+  '.github/workflows/public-ci.yml',
   '.nvmrc',
-  'apps/fieldops/',
-  'config/ci/',
+  '.npmrc',
+  'config/ci/cloud-pool-db-local.json',
+  'config/ci/deploy-cli-contract.json',
+  'config/ci/hosted-integration-images.json',
+  'config/ci/hosted-supabase-images.json',
+  'config/ci/nightly-target.json',
+  'config/edge/',
+  'deno.lock',
   'package.json',
   'package-lock.json',
   'packages/',
-  'playwright.fieldops.config.ts',
-  'scripts/ci-hosted/',
   'scripts/ci/nightly-local.cjs',
-  'scripts/frontend/',
-  'scripts/ops/ci/',
-  'scripts/ops/mobile/',
+  'scripts/ci-hosted/backend.cjs',
+  'scripts/ci-hosted/changes.cjs',
+  'scripts/ci-hosted/diagnostics.cjs',
+  'scripts/ci-hosted/disposable-backend.cjs',
+  'scripts/ci-hosted/docker-images.cjs',
+  'scripts/ci-hosted/images.cjs',
+  'scripts/ci-hosted/integration.cjs',
+  'scripts/ci-hosted/integration-timings.json',
+  'scripts/ci-hosted/jest.cjs',
+  'scripts/ci-hosted/pgtap.cjs',
+  'scripts/ci-hosted/pgtap-exceptions.cjs',
+  'scripts/ci-hosted/pgtap-timings.json',
+  'scripts/ci-hosted/process.cjs',
+  'scripts/ci-hosted/stack-diagnostics.cjs',
+  'scripts/ci-hosted/target-policy.cjs',
+  'scripts/ci-hosted/tasks.cjs',
+  'scripts/ops/ci/cloud-pool-db-local.js',
+  'scripts/ops/ci/require-cli-version.js',
+  'scripts/ops/ci/supabase-cli-asset.js',
   'scripts/ops/workspace/edge-db-jwt.js',
   'supabase/config.toml',
+  'supabase/functions/',
   'supabase/migrations/',
-  'tests/fieldops-e2e/',
   'tests/integration/helpers/',
   'tests/utils/',
+];
+const signedInBrowserInputs = [
+  ...disposableBackendInputs,
+  '.github/actions/ci-workspace-dependencies/',
+  '.github/workflows/signed-in-browser.yml',
+  'playwright.fieldops.config.ts',
+  'scripts/frontend/prepare-map-worker.js',
+  'scripts/utils/',
+  'tsconfig.base.json',
+  'tsconfig.json',
+  'tests/e2e/utils/',
+  'apps/console/',
+  'apps/portal/',
+  'apps/shared/',
+];
+const fieldopsInputs = [
+  'apps/fieldops/',
+  'scripts/ci-hosted/fieldops-fixture.cjs',
+  'scripts/ops/mobile/',
+];
+const fieldopsDriverInputs = [
+  ...signedInBrowserInputs,
+  ...fieldopsInputs,
+  'config/ci/deploy-surfaces.json',
+  'scripts/frontend/serve-landing.js',
+  'scripts/ops/ci/release-verify-preview.js',
+  'scripts/ops/ci/deploy-surface-registry.js',
+  'scripts/ops/preview/shared.js',
+  'scripts/ops/workspace/docker-runtime/git-metadata.js',
+  'tests/fieldops-e2e/',
+];
+const fieldopsAndroidWritesInputs = [
+  ...disposableBackendInputs,
+  ...fieldopsInputs,
+  '.github/workflows/fieldops-android-detox.yml',
+  'config/ci/fieldops-android.json',
+  'tests/e2e/fieldops-e2e-detox/',
 ];
 const fieldopsAndroidDetoxInputs = [
   '.github/workflows/fieldops-android-ci.yml',
@@ -63,15 +120,19 @@ const fieldopsAndroidDetoxInputs = [
   'tests/utils/',
 ];
 
+const journeyInputs = {
+  signed_in_browser: fieldopsDriverInputs,
+  fieldops_android_detox: fieldopsAndroidDetoxInputs,
+  fieldops_android_detox_writes: fieldopsAndroidWritesInputs,
+};
+
 const touches = (files, inputs) => files.some(file => inputs.some(input =>
   input.endsWith('/') ? file.startsWith(input) : file === input));
 
 function select(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return state(true);
-  const journeys = {
-    signed_in_browser: touches(files, signedInBrowserInputs),
-    fieldops_android_detox: touches(files, fieldopsAndroidDetoxInputs),
-  };
+  const journeys = Object.fromEntries(Object.entries(journeyInputs)
+    .map(([gate, inputs]) => [gate, touches(files, inputs)]));
   const cdFiles = files.filter(file => cdPaths.has(file)).length;
   const cdOnly = cdFiles > 0 && cdFiles === files.length;
   const affected = state(false, journeys);

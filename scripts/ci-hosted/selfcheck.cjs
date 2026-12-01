@@ -211,53 +211,134 @@ assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : 
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
 assert.throws(() => guardPlan('jest.cjs', base, () => `120000 blob ${base}\tfile\0`));
-const affected = files => Object.entries(select(files)).filter(([, enabled]) => enabled).map(([gate]) => gate);
+const journeyGates = [
+  'signed_in_browser', 'fieldops_android_detox', 'fieldops_android_detox_writes',
+];
+const affected = files => Object.entries(select(files))
+  .filter(([gate, enabled]) => enabled && !journeyGates.includes(gate)).map(([gate]) => gate);
 for (const file of ['AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md']) {
   assert.deepEqual(affected([file]), ['unit'], file);
 }
 for (const file of ['docs/guides/synthetic.md', 'docs/api/openapi.json']) {
   assert.deepEqual(affected([file]), ['unit']);
 }
-assert.deepEqual(affected(['supabase/migrations/synthetic.sql']), ['database', 'unit', 'signed_in_browser', 'fieldops_android_detox']);
+assert.deepEqual(affected(['supabase/migrations/synthetic.sql']), ['database', 'unit']);
 assert.deepEqual(affected(['docs/marketing/landing-v2/index.html']), ['unit', 'build_landing', 'e2e']);
-assert.deepEqual(affected(['scripts/frontend/serve-landing.js']), ['unit', 'build_landing', 'e2e', 'signed_in_browser']);
+assert.deepEqual(affected(['scripts/frontend/serve-landing.js']), ['unit', 'build_landing', 'e2e']);
 assert.deepEqual(affected(['tests/landing-e2e/synthetic.spec.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['playwright.landing.config.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['apps/console/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_console']);
 assert.deepEqual(affected(['apps/portal/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_portal']);
 assert.deepEqual(affected(['apps/landing/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_landing', 'e2e']);
-assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'signed_in_browser', 'fieldops_android_detox']);
+assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing']);
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 assert.deepEqual(affected(['tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
-const fullWithoutJourneys = { ...select(), signed_in_browser: false, fieldops_android_detox: false };
+const scopedJourneys = ['signed_in_browser', 'fieldops_android_detox_writes'];
+const selectedJourneys = (file, event) => scopedJourneys.filter(gate => select([file], event)[gate]);
+for (const [expected, files] of [
+  [['signed_in_browser', 'fieldops_android_detox_writes'], [
+    '.github/workflows/public-ci.yml',
+    '.nvmrc',
+    '.npmrc',
+    'config/ci/cloud-pool-db-local.json',
+    'config/ci/deploy-cli-contract.json',
+    'config/ci/hosted-integration-images.json',
+    'config/ci/hosted-supabase-images.json',
+    'config/ci/nightly-target.json',
+    'config/edge/synthetic.js',
+    'deno.lock',
+    'package.json',
+    'package-lock.json',
+    'packages/synthetic.js',
+    'scripts/ci/nightly-local.cjs',
+    'scripts/ci-hosted/backend.cjs',
+    'scripts/ci-hosted/changes.cjs',
+    'scripts/ci-hosted/diagnostics.cjs',
+    'scripts/ci-hosted/disposable-backend.cjs',
+    'scripts/ci-hosted/docker-images.cjs',
+    'scripts/ci-hosted/images.cjs',
+    'scripts/ci-hosted/integration.cjs',
+    'scripts/ci-hosted/integration-timings.json',
+    'scripts/ci-hosted/jest.cjs',
+    'scripts/ci-hosted/pgtap.cjs',
+    'scripts/ci-hosted/pgtap-exceptions.cjs',
+    'scripts/ci-hosted/pgtap-timings.json',
+    'scripts/ci-hosted/process.cjs',
+    'scripts/ci-hosted/stack-diagnostics.cjs',
+    'scripts/ci-hosted/target-policy.cjs',
+    'scripts/ci-hosted/tasks.cjs',
+    'scripts/ops/ci/cloud-pool-db-local.js',
+    'scripts/ops/ci/require-cli-version.js',
+    'scripts/ops/ci/supabase-cli-asset.js',
+    'scripts/ops/workspace/edge-db-jwt.js',
+    'supabase/config.toml',
+    'supabase/functions/synthetic.js',
+    'supabase/migrations/synthetic.js',
+    'tests/integration/helpers/synthetic.js',
+    'tests/utils/synthetic.js',
+    'apps/fieldops/synthetic.js',
+    'scripts/ci-hosted/fieldops-fixture.cjs',
+    'scripts/ops/mobile/synthetic.js',
+  ]],
+  [['signed_in_browser'], [
+    '.github/actions/ci-workspace-dependencies/synthetic.js',
+    '.github/workflows/signed-in-browser.yml',
+    'playwright.fieldops.config.ts',
+    'scripts/frontend/prepare-map-worker.js',
+    'scripts/utils/synthetic.js',
+    'tsconfig.base.json',
+    'tsconfig.json',
+    'tests/e2e/utils/synthetic.js',
+    'apps/console/synthetic.js',
+    'apps/portal/synthetic.js',
+    'apps/shared/synthetic.js',
+    'config/ci/deploy-surfaces.json',
+    'scripts/frontend/serve-landing.js',
+    'scripts/ops/ci/release-verify-preview.js',
+    'scripts/ops/ci/deploy-surface-registry.js',
+    'scripts/ops/preview/shared.js',
+    'scripts/ops/workspace/docker-runtime/git-metadata.js',
+    'tests/fieldops-e2e/synthetic.js',
+  ]],
+  [['fieldops_android_detox_writes'], [
+    '.github/workflows/fieldops-android-detox.yml',
+    'config/ci/fieldops-android.json',
+    'tests/e2e/fieldops-e2e-detox/synthetic.js',
+  ]],
+  [[], ['docs/guides/synthetic.md', 'apps/landing/src/synthetic.ts', 'scripts/ops/workspace/edge-db-jwt.js.bak',
+    'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']],
+]) {
+  for (const file of files) {
+    assert.deepEqual(selectedJourneys(file, 'pull_request'), expected, file);
+    assert.deepEqual(selectedJourneys(file, 'merge_group'), scopedJourneys, file);
+    assert.deepEqual(selectedJourneys(file, 'push'), scopedJourneys, file);
+  }
+}
+assert.ok(scopedJourneys.every(gate => select()[gate]));
 for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'apps/shared/synthetic.ts',
   'apps/portal/package.json', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']) {
-  assert.deepEqual(select(['README.md', file]), fullWithoutJourneys, file);
+  assert.deepEqual(affected(['README.md', file]), affected(), file);
 }
-for (const file of ['packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs']) {
-  assert.deepEqual(select(['README.md', file]), select(), file);
-}
-for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
-  '.github/workflows/fieldops-android-detox.yml', 'tests/e2e/fieldops-e2e-detox/fixture.e2e.js']) {
-  assert.deepEqual(select(['README.md', file]), { ...fullWithoutJourneys, fieldops_android_detox: true }, file);
-}
-assert.equal(affected().length, 10);
+assert.equal(affected().length, 8);
 const cdWorkflows = ['.github/workflows/deploy.yml', '.github/workflows/release-on-tag.yml'];
 const cdTests = ['tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js'];
 const cdChanges = [...cdWorkflows, ...cdTests];
-assert.deepEqual(select(cdChanges, 'pull_request'), { ...fullWithoutJourneys, database: false });
+const withoutJourneys = Object.fromEntries(journeyGates.map(gate => [gate, false]));
+assert.deepEqual(select(cdChanges, 'pull_request'), { ...select(), ...withoutJourneys, database: false });
 assert.deepEqual(select(cdChanges, 'merge_group'), select());
 assert.deepEqual(select(cdTests, 'pull_request'), select(['tests/unit/synthetic.test.js']));
-for (const [files, expected] of [
-  [['.github/workflows/public-ci.yml'], { ...fullWithoutJourneys, fieldops_android_detox: true }],
-  [['.github/workflows/verify-prebuilt.yml', 'CODEOWNERS', 'tests/unit/ops/synthetic.test.js',
-    'docs/guides/synthetic.md', 'apps/console/app/page.tsx'], fullWithoutJourneys],
-  [['scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql', 'package-lock.json'], select()],
-]) {
-  for (const file of files) {
-    assert.deepEqual(select([...cdChanges, file], 'pull_request'), expected, file);
-    assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
-  }
+for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/verify-prebuilt.yml',
+  'CODEOWNERS', 'tests/unit/ops/synthetic.test.js', 'docs/guides/synthetic.md',
+  'apps/console/app/page.tsx', 'scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql',
+  'package-lock.json']) {
+  assert.deepEqual(select([...cdChanges, file], 'pull_request'), {
+    ...select(), ...Object.fromEntries(journeyGates.map(gate => [gate, select([file])[gate]])),
+  }, file);
+  assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
+}
+for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
+  '.github/workflows/fieldops-android-detox.yml', 'tests/e2e/fieldops-e2e-detox/fixture.e2e.js']) {
+  assert.equal(select([file]).fieldops_android_detox, true, file);
 }
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
