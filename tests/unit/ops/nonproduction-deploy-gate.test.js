@@ -64,6 +64,28 @@ test.each([
   expect(sqlRisk(`${computedHelper}\n${invocation}`)).toContain('dynamic SQL could not be screened');
 });
 
+describe.each([
+  ['declared directly', computedHelper],
+  ['declared by dollar-quoted EXECUTE', 'EXECUTE $ddl$' + computedHelper + '$ddl$;'],
+  ['declared by single-quoted EXECUTE', "EXECUTE '" + computedHelper.replaceAll("'", "''") + "';"],
+])('helper %s inside DO', (_shape, definition) => {
+  test.each([
+    ['called inside the block', "PERFORM pg_temp.run_fixture('SELECT 1');", '',
+      'same-file routine: dynamic SQL could not be screened'],
+    ['called after the block', '', "SELECT pg_temp.run_fixture('SELECT 1');",
+      'same-file routine: dynamic SQL could not be screened'],
+    ['left uncalled', '', '', ''],
+  ])('%s', (_timing, inside, after, risk) => {
+    const sql = `DO $block$
+      BEGIN
+        IF true THEN ${definition} END IF;
+        ${inside}
+      END $block$;
+      ${after}`;
+    expect(sqlRisk(sql)).toBe(risk);
+  });
+});
+
 test('holds computed execution in a procedure reached through CALL', () => {
   const procedure = `CREATE PROCEDURE pg_temp.run_fixture(command text)
     LANGUAGE plpgsql AS $$ BEGIN EXECUTE command; END; $$;`;

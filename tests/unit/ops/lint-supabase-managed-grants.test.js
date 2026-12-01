@@ -209,6 +209,24 @@ END;$$;
 CALL pg_temp.apply_example_procedure();`,
     lines: [3, 8],
   },
+  ...[
+    ['declared directly', catalogApplyFunction],
+    ['declared by dollar-quoted EXECUTE', 'EXECUTE $ddl$' + catalogApplyFunction + '$ddl$;'],
+    ['declared by single-quoted EXECUTE', "EXECUTE '" + catalogApplyFunction.replaceAll("'", "''") + "';"],
+  ].flatMap(([shape, definition]) => [
+    ['called inside the block', 'PERFORM pg_temp.apply_example();', '', [5]],
+    ['called after the block', '', 'SELECT pg_temp.apply_example();', [5]],
+    ['left uncalled', '', '', []],
+  ].map(([timing, inside, after, lines]) => ({
+    name: `checks a helper ${shape} in DO and ${timing}`,
+    source: `DO $block$
+BEGIN
+  IF true THEN ${definition} END IF;
+  ${inside}
+END $block$;
+${after}`,
+    lines,
+  }))),
   {
     name: 'rejects a transitive call to a same-file function',
     source: `${catalogApplyFunction}

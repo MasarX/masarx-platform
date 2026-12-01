@@ -127,7 +127,7 @@ function catalogExecuteLines(source) {
   for (const block of doBlocks) addCatalogExecuteLines(block.line, block.lexed, lines);
   for (const routine of routines) {
     if (routine.language === 'plpgsql' && routine.lexed) {
-      addCatalogExecuteLines(routine.body.line, routine.lexed, lines, catalogTargets.has(routine));
+      addCatalogExecuteLines(routine.bodyLine, routine.lexed, lines, catalogTargets.has(routine));
     }
   }
   return [...lines].sort((left, right) => left - right);

@@ -6,6 +6,10 @@ const isWord = (token, word) => token?.type === 'identifier' && token.value === 
 const isLiteral = token => token?.type === 'string' || token?.type === 'dollar_body';
 const baseName = name => name.split('.').pop();
 
+function startsBlockStatement(tokens, index) {
+  return index === 0 || ['begin', 'then', 'else', 'loop'].some(word => isWord(tokens[index - 1], word));
+}
+
 function isRoutineMetadata(tokens, index) {
   const token = tokens[index];
   const next = tokens[index + 1];
@@ -38,67 +42,85 @@ function callArguments({ tokens, index }) {
 }
 
 // Follow calls written in SQL. Calls inside EXECUTE strings or through defaults,
-// operators, aggregates or triggers are outside the routine tracker.
+// operators, aggregates or triggers are outside the routine tracker. A CASE
+// expression that uses revoke as a result can resemble routine metadata.
 function trackMigrationRoutines(lexed) {
   const definitions = new Map();
   const doBlocks = [];
   const migrationStatements = [];
-  const statements = splitTopLevelSqlStatements(lexed);
 
-  for (let index = 0; index < statements.length; index += 1) {
-    const { tokens } = statements[index];
-    if (isWord(tokens[0], 'do')) {
-      const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
-      const language = tokens[languageAt + 1];
-      if (languageAt >= 0 && (language?.literal ?? language?.value) !== 'plpgsql') continue;
-      const body = tokens[languageAt === 1 ? 3 : 1];
-      if (!isLiteral(body)) continue;
-      const block = { line: body.line, lexed: decodeBody(body) };
-      doBlocks.push(block);
-      for (const { tokens: part } of splitTopLevelSqlStatements(block.lexed)) migrationStatements.push(part);
-      continue;
-    }
+  function collect(lexed, { lineOffset = 0, inBlock = false, definitionsOnly = false } = {}) {
+    const statements = splitTopLevelSqlStatements(lexed);
 
-    const kind = tokens[isWord(tokens[1], 'or') ? 3 : 1];
-    if (isWord(tokens[0], 'create') && (isWord(kind, 'function') || isWord(kind, 'procedure'))) {
-      const [declaration] = calledFunctions(tokens, { completeNamesOnly: true });
-      if (!declaration) continue;
-      const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
-      const languageToken = languageAt >= 0 ? tokens[languageAt + 1] : undefined;
-      const language = languageToken?.literal ?? languageToken?.value;
-      const bodyAt = clauseIndex(tokens, (token, offset) => isWord(token, 'as') && isLiteral(tokens[offset + 1]));
-      const body = bodyAt >= 0 ? tokens[bodyAt + 1] : undefined;
-      let inlineStatements = null;
-      if (!body) {
-        const start = clauseIndex(tokens, (token, offset) => isWord(token, 'return') ||
-          (isWord(token, 'begin') && isWord(tokens[offset + 1], 'atomic')));
-        if (isWord(tokens[start], 'return')) inlineStatements = [tokens.slice(start)];
-        if (isWord(tokens[start], 'begin')) {
-          inlineStatements = [tokens.slice(start + 2)];
-          // The shared lexer splits the semicolons inside BEGIN ATOMIC too.
-          while (index + 1 < statements.length) {
-            const { tokens: part } = statements[++index];
-            if (part.length === 1 && isWord(part[0], 'end')) break;
-            inlineStatements.push(part);
-          }
+    for (let index = 0; index < statements.length; index += 1) {
+      let { tokens } = statements[index];
+      if (inBlock) {
+        const start = tokens.findIndex((token, offset) =>
+          (isWord(token, 'create') || isWord(token, 'execute')) && startsBlockStatement(tokens, offset));
+        if (start > 0) {
+          // Conditions before the statement may themselves call a helper.
+          migrationStatements.push(tokens.slice(0, start));
+          tokens = tokens.slice(start);
+        }
+        if (isWord(tokens[0], 'execute') && tokens.length === 2 && isLiteral(tokens[1])) {
+          collect(decodeBody(tokens[1]), { lineOffset: lineOffset + tokens[1].line - 1, definitionsOnly: true });
+          continue;
         }
       }
-      const { name } = declaration;
-      const key = baseName(name);
-      const overloads = definitions.get(key) ?? [];
-      overloads.push({ name, language, body, inlineStatements });
-      definitions.set(key, overloads);
-      continue;
-    }
+      if (!inBlock && !definitionsOnly && isWord(tokens[0], 'do')) {
+        const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
+        const language = tokens[languageAt + 1];
+        if (languageAt >= 0 && (language?.literal ?? language?.value) !== 'plpgsql') continue;
+        const body = tokens[languageAt === 1 ? 3 : 1];
+        if (!isLiteral(body)) continue;
+        const block = { line: lineOffset + body.line, lexed: decodeBody(body) };
+        doBlocks.push(block);
+        collect(block.lexed, { lineOffset: block.line - 1, inBlock: true });
+        continue;
+      }
 
-    migrationStatements.push(tokens);
+      const kind = tokens[isWord(tokens[1], 'or') ? 3 : 1];
+      if (isWord(tokens[0], 'create') && (isWord(kind, 'function') || isWord(kind, 'procedure'))) {
+        const [declaration] = calledFunctions(tokens, { completeNamesOnly: true });
+        if (!declaration) continue;
+        const languageAt = clauseIndex(tokens, token => isWord(token, 'language'));
+        const languageToken = languageAt >= 0 ? tokens[languageAt + 1] : undefined;
+        const language = languageToken?.literal ?? languageToken?.value;
+        const bodyAt = clauseIndex(tokens, (token, offset) => isWord(token, 'as') && isLiteral(tokens[offset + 1]));
+        const body = bodyAt >= 0 ? tokens[bodyAt + 1] : undefined;
+        let inlineStatements = null;
+        if (!body) {
+          const start = clauseIndex(tokens, (token, offset) => isWord(token, 'return') ||
+            (isWord(token, 'begin') && isWord(tokens[offset + 1], 'atomic')));
+          if (isWord(tokens[start], 'return')) inlineStatements = [tokens.slice(start)];
+          if (isWord(tokens[start], 'begin')) {
+            inlineStatements = [tokens.slice(start + 2)];
+            // The shared lexer splits the semicolons inside BEGIN ATOMIC too.
+            while (index + 1 < statements.length) {
+              const { tokens: part } = statements[++index];
+              if (part.length === 1 && isWord(part[0], 'end')) break;
+              inlineStatements.push(part);
+            }
+          }
+        }
+        const { name } = declaration;
+        const key = baseName(name);
+        const overloads = definitions.get(key) ?? [];
+        overloads.push({ name, language, body, bodyLine: body && lineOffset + body.line, inlineStatements });
+        definitions.set(key, overloads);
+        continue;
+      }
+
+      if (!definitionsOnly) migrationStatements.push(tokens);
+    }
   }
+
+  collect(lexed);
 
   function references(tokens) {
     // Routine signatures are inert, but a preceding block condition can call a routine.
-    const metadataAt = tokens.findIndex((_, offset) => (offset === 0 ||
-      ['begin', 'then', 'else', 'loop'].some(word => isWord(tokens[offset - 1], word))) &&
-      isRoutineMetadata(tokens, offset));
+    const metadataAt = tokens.findIndex((_, offset) =>
+      startsBlockStatement(tokens, offset) && isRoutineMetadata(tokens, offset));
     const executable = metadataAt < 0 ? tokens : tokens.slice(0, metadataAt);
     return calledFunctions(executable, { completeNamesOnly: true }).flatMap(({ name, index }) => {
       const key = baseName(name);
