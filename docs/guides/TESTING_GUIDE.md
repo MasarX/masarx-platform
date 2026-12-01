@@ -61,6 +61,11 @@ The [CI workflow](../../.github/workflows/public-ci.yml) calls
 and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
+
+Both jobs verify the pinned Emulator and system-image archives against Google's
+published checksums before unpacking them. An invalid download stops setup before
+the APK build or installation and identifies the affected package in the job log.
+
 The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
 then installs both APKs and checks that a clean launch using the system theme opens
 the native sign-in screen. Its record includes the stored theme mode or its absence
