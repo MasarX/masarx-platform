@@ -7,12 +7,15 @@ const { createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt');
 const { getSupabaseMgmtUrl, isCanonicalSupabasePoolerHost } = require('../ops/workspace/supabase-api');
 
 function isPublishedDevCandidate(env) {
+  const publication = /^([a-f0-9]{40}):([1-9][0-9]*)$/.exec(env.API_CALLER_PUBLICATION || '');
   return env.GITHUB_ACTIONS === 'true'
     && env.DEPLOY_ENV === 'dev'
     && env.GITHUB_REF === 'refs/heads/main'
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '')
     && /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')
-    && env.API_CALLER_PUBLICATION === env.GITHUB_SHA + ':' + env.GITHUB_RUN_ATTEMPT;
+    && publication?.[1] === env.GITHUB_SHA
+    // A failed-job rerun keeps successful dependencies from an earlier attempt of this run.
+    && BigInt(publication[2]) <= BigInt(env.GITHUB_RUN_ATTEMPT);
 }
 
 function readDeployedMode(listed) {

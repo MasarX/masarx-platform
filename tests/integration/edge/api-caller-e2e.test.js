@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const { loadEnv } = require('../../../scripts/utils/load-env');
-const { createWorkflowContext } = require('../helpers/tenant-utils');
+const { createWorkflowContext, createWorkflowTemplate } = require('../helpers/tenant-utils');
 
 loadEnv();
 
@@ -344,17 +344,18 @@ describe('API Caller deployed receipt component contract', () => {
   });
 });
 
-const countedTables = [
-  'organizations', 'clients', 'outbound_calls', 'workflow_runs', 'workflow_run_steps',
-  'workflow_templates', 'workflow_template_steps', 'workflow_run_triggers', 'workflow_trigger_fires',
-  'settings', 'settings_versions', 'settings_cache', 'operation_templates', 'providers', 'webhook_inbox',
-];
-
-async function readTableCounts(db) {
-  const fields = countedTables.map(table => `
-    (SELECT count(*)::text FROM public.${table}) AS ${table}`);
-  const { rows: [counts] } = await db.query(`SELECT ${fields.join(',')}`);
-  return counts;
+async function readProofRowCounts(db, proofRunId, workflowRunIds = []) {
+  const { rows: [{ observed_at: observedAt, ...counts }] } = await db.query(`
+    WITH proof_runs AS (
+      SELECT id FROM public.workflow_runs WHERE context->>'proof_run_id' = $1
+    )
+    SELECT (SELECT count(*)::int FROM public.outbound_calls WHERE context->>'proof_run_id' = $1) AS jobs,
+      (SELECT count(*)::int FROM proof_runs) AS runs,
+      (SELECT count(*)::int FROM public.workflow_run_steps
+        WHERE workflow_run_id IN (SELECT id FROM proof_runs) OR workflow_run_id = ANY($2::uuid[])) AS steps,
+      clock_timestamp()::text AS observed_at`,
+  [proofRunId, workflowRunIds]);
+  return { counts, observedAt };
 }
 
 async function verifyRetainedAudit(db, fixture, startedAt, endedAt) {
@@ -397,6 +398,52 @@ async function verifyRetainedAudit(db, fixture, startedAt, endedAt) {
        WHERE item.id IS NOT NULL OR audit.correlation_id = $1) AS row_audit_ok`,
   [jobId, clientId, runId, stepId, organizationId, resolutionId, startedAt, endedAt]);
   expect(result).toEqual({ policy_ok: true, decisions_ok: true, api_calls_ok: true, row_audit_ok: true });
+}
+
+if (!deployedProofEnabled && process.env.DATABASE_URL) {
+  test('ignores untagged workflow rows added between proof snapshots', async () => {
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, connectionTimeoutMillis: 8000 });
+    const db = await pool.connect();
+    let templateId;
+    let unrelatedRunId;
+    try {
+      await db.query('BEGIN');
+      ({ templateId } = await createWorkflowTemplate(db, { scopeType: 'global' }));
+      await db.query('COMMIT');
+      await db.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+      const proofRunId = crypto.randomUUID();
+      const { counts: before } = await readProofRowCounts(db, proofRunId);
+      const { runId } = await createWorkflowContext(db, {
+        templateId, context: { proof_run_id: proofRunId },
+      });
+      const { counts: tagged } = await readProofRowCounts(db, proofRunId);
+      expect(tagged).toEqual({ jobs: 0, runs: 1, steps: 1 });
+
+      const { rows } = await pool.query(
+        'SELECT public.start_workflow_run($1::uuid) AS run_id', [templateId],
+      );
+      unrelatedRunId = rows[0].run_id;
+      const { rowCount } = await db.query(
+        'SELECT id FROM public.workflow_run_steps WHERE workflow_run_id = $1', [unrelatedRunId],
+      );
+      expect(rowCount).toBe(1);
+      expect((await readProofRowCounts(db, proofRunId, [runId])).counts).toEqual(tagged);
+      await db.query('DELETE FROM public.workflow_runs WHERE id = $1', [runId]);
+      expect((await readProofRowCounts(db, proofRunId, [runId])).counts).toEqual(before);
+    } finally {
+      try {
+        await db.query('ROLLBACK');
+        if (unrelatedRunId) await db.query('DELETE FROM public.workflow_runs WHERE id = $1', [unrelatedRunId]);
+        if (templateId) {
+          await db.query('DELETE FROM public.workflow_template_steps WHERE workflow_template_id = $1', [templateId]);
+          await db.query('DELETE FROM public.workflow_templates WHERE id = $1', [templateId]);
+        }
+      } finally {
+        db.release();
+        await pool.end();
+      }
+    }
+  });
 }
 
 runIfDeployedProof('API Caller guarded egress deployed proof', () => {
@@ -442,7 +489,7 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
       if (!rows.length) throw new Error('[api-caller-e2e] No active client exists for proof scope');
       [target] = rows;
       startedAt = target.started_at;
-      beforeCounts = await readTableCounts(pool);
+      ({ counts: beforeCounts } = await readProofRowCounts(pool, proofRunId));
       proofSetupComplete = true;
     } catch (error) {
       await pool.end();
@@ -473,16 +520,13 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
         }
       }
       try {
-        const { rows: [remaining] } = await pool.query(`
-          SELECT (SELECT count(*)::int FROM public.outbound_calls WHERE context->>'proof_run_id' = $1) AS jobs,
-            (SELECT count(*)::int FROM public.workflow_runs WHERE context->>'proof_run_id' = $1) AS runs,
-            (SELECT count(*)::int FROM public.workflow_run_steps WHERE workflow_run_id = ANY($2::uuid[])) AS steps,
-            clock_timestamp()::text AS ended_at`,
-        [proofRunId, cleanupTargets.map(fixture => fixture.runId)]);
+        const { counts: remaining, observedAt: endedAt } = await readProofRowCounts(
+          pool, proofRunId, cleanupTargets.map(fixture => fixture.runId),
+        );
         expect(remaining).toMatchObject({ jobs: 0, runs: 0, steps: 0 });
-        expect(await readTableCounts(pool)).toEqual(beforeCounts);
+        expect(remaining).toEqual(beforeCounts);
         for (const fixture of cleanupTargets) {
-          await verifyRetainedAudit(pool, fixture, startedAt, remaining.ended_at);
+          await verifyRetainedAudit(pool, fixture, startedAt, endedAt);
         }
       } catch {
         cleanupFailed = true;
