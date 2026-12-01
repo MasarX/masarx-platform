@@ -119,6 +119,10 @@ The nightly also runs extended calendar property cases with a recorded seed, Edg
 
 Store private hosting account and project identifiers used by DEV deploys as `dev` environment secrets. Reference them at step scope so GitHub masks their values in logs. The [deploy surface registry](config/ci/deploy-surfaces.json) classifies those keys for each surface and its preview prerequisites.
 
+### Hosted Landing endpoints
+
+The [shared Landing build](.github/workflows/deploy.yml) derives the contact, tenant signup, driver signup, driver application status and documents, and public tracking endpoints from the environment's browser-public `NEXT_PUBLIC_SUPABASE_URL`. Tracking uses `/functions/v1/public-shipment-tracking`, and the build step fails before building if `LANDING_TRACKING_ENDPOINT` is blank. DEV accepts explicit endpoint variables as overrides. Staging uses the derived endpoints after ingress has verified the staging Supabase origin. The build derives the client feed from the contact endpoint.
+
 ### DEV Management API credentials
 
 Use fine-grained tokens scoped to the single DEV project. The DEV environment secret `SUPABASE_DIAGNOSTICS_ACCESS_TOKEN` serves the API schema and Edge log diagnostics with Data API Config Read (`data_api_config_read`) and Logs Read (`analytics_logs_read`) only.
