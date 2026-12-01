@@ -15,6 +15,7 @@ import { Select } from "./select";
 import { useToast } from "./use-toast";
 import { resolveOrganizationDisplayLabel, resolveScopeDisplayLabel } from "./shipment-create-lookup-options";
 import { formatUiError, UiMessageError } from "./utils";
+import { createUiTranslator } from "./i18n";
 import { resolveUiRpcTimeoutMs, withTimeout } from "./promise-timeout";
 import { useUnsavedChangesGuard } from "./use-unsaved-changes";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
@@ -89,6 +90,7 @@ export function ShipmentManualCreateForm({
 }: ShipmentManualCreateFormProps) {
   const router = useRouter();
   const { toast } = useToast();
+  const t = React.useMemo(() => createUiTranslator("ui.shipmentCreate"), []);
   const scopeType = String(accessScope?.scope_type ?? "").trim().toLowerCase();
   const scopeId = String(accessScope?.scope_id ?? "").trim();
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "shipment-manual-create";
@@ -240,7 +242,7 @@ export function ShipmentManualCreateForm({
       }
 
       if (requirePersistedReadback) {
-        // Creation is confirmed from here on; only the persisted decision/audit readback can be pending.
+        // Creation is confirmed from here on; only the persisted decision and audit check can be pending.
         setCommittedResult(result);
         requestStarted = false;
         createConfirmed = true;
@@ -250,7 +252,7 @@ export function ShipmentManualCreateForm({
           p_correlation_id: result?.correlation_id ?? null,
         }), timeoutMs);
         if (readback?.visible !== true) {
-          throw new UiMessageError("Shipment was saved, but its persisted decision and audit readback is not yet available. Check again before continuing.");
+          throw new UiMessageError(t("savedUnconfirmed"));
         }
       }
 
@@ -267,7 +269,7 @@ export function ShipmentManualCreateForm({
     } catch (error) {
       const uncertain = requestStarted;
       if (uncertain) setSubmissionUncertain(true);
-      const detail = formatUiError(error, createConfirmed ? "Persisted readback failed." : "Shipment create failed.");
+      const detail = formatUiError(error, createConfirmed ? t("savedUnconfirmed") : "Shipment create failed.");
       const message = createConfirmed
         ? `Shipment was saved; persisted confirmation is pending. ${detail}`
         : uncertain
@@ -307,6 +309,7 @@ export function ShipmentManualCreateForm({
     serviceType,
     serviceOfferingId,
     status,
+    t,
     timeoutMs,
     toast,
     trackingNumber,
