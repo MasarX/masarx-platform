@@ -8,6 +8,7 @@
 import * as React from "react";
 import { Text, View } from "react-native";
 
+import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import type { FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
@@ -62,9 +63,7 @@ export function MobileV2StopDetailStateView(props: MobileV2StopDetailStateViewPr
       {/* Same two slots in every state, so the wizard below keeps its state. */}
       {staleError ? (
         <View
-          accessibilityRole="alert"
-          // Android announces only live regions; the alert role alone is silent there (WCAG 4.1.3).
-          accessibilityLiveRegion="assertive"
+          {...statusAnnouncementProps("assertive")}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -89,6 +88,7 @@ export function MobileV2StopDetailStateView(props: MobileV2StopDetailStateViewPr
             <Text style={{ color: theme.danger, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
               {props.errorMessage}
             </Text>
+            <StatusAnnouncer message={`${strings.stopRefreshFailed} ${props.errorMessage}`} />
           </View>
           <FxButton theme={theme} variant="soft" size="sm" onPress={retry} accessibilityLabel={strings.retry}>
             {strings.retry}

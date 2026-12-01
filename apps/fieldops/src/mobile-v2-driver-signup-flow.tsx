@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 
+import { StatusText } from "./mobile-status-announcement";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   buildMobileV2DriverApplicationFollowUp,
@@ -323,8 +324,8 @@ export function MobileV2DriverSignupFlow(
               ) : null}
 
               {errorMessage ? (
-                <Text
-                  accessibilityLiveRegion="polite"
+                <StatusText
+                  politeness="assertive"
                   style={{
                     color: props.theme.danger,
                     fontSize: 12,
@@ -332,7 +333,7 @@ export function MobileV2DriverSignupFlow(
                   }}
                 >
                   {errorMessage}
-                </Text>
+                </StatusText>
               ) : null}
 
               <FxButton

@@ -26,6 +26,7 @@ module.exports = defineConfig({
     { command: 'node scripts/frontend/serve-landing.js', url: 'http://127.0.0.1:3333',
       cwd: root, reuseExistingServer: false, timeout: 120000,
       env: { ENV_FILE: '/dev/null', ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
+        NEXT_PUBLIC_SUPABASE_URL: '',
         LANDING_HOST: '127.0.0.1', LANDING_PORT: '3333', LANDING_SITE_URL: 'http://127.0.0.1:3333',
         LANDING_APP_URL: 'https://app.example.com/login', LANDING_ENABLE_INTAKE_MOCKS: '1',
         LANDING_CONTACT_ENDPOINT: '/__landing-contact', LANDING_TENANT_SIGNUP_ENDPOINT: '/__tenant-signup',

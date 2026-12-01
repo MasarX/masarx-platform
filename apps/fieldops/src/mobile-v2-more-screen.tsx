@@ -7,6 +7,7 @@
 import * as React from "react";
 import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
@@ -109,6 +110,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const t = strings.more;
+  const readinessText = (status: string): string => t.readiness.replace("{status}", () => status);
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
@@ -163,12 +165,12 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
             </View>
             {props.identityState !== undefined ? (
               <FxCol gap={MOBILE_V2_SPACING.md} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-                <Text
-                  accessibilityLiveRegion="polite"
+                <StatusText
+                  politeness={props.identityState.kind === "error" ? "assertive" : "polite"}
                   style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, textAlign: "auto" }}
                 >
                   {props.identityState.kind === "loading" ? props.identityState.label : props.identityState.message}
-                </Text>
+                </StatusText>
                 {props.identityState.kind === "error" ? (
                   <FxButton
                     theme={theme}
@@ -318,7 +320,6 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                           : t.activeShift
                         : t.noActiveShift}
                     </Text>
-                    {/* shortcut: English prefix pinned under Arabic by mobile-v2-more-device-registration.test.ts (#1286); translate it with #912 once #1286 lands. */}
                     <Text
                       style={{
                         fontSize: 11,
@@ -326,7 +327,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.driverShift.readinessLabel}
+                      {readinessText(props.driverShift.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -345,8 +346,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       <FxIcon name="alert" size={16} color={theme.danger} />
                       <Text
                         testID="mobile-v2-more-device-registration-refusal"
-                        accessibilityRole="alert"
-                        accessibilityLiveRegion="assertive"
+                        {...statusAnnouncementProps("assertive")}
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -358,6 +358,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       >
                         {getStrings(locale).more.deviceRegistrationFailed}
                       </Text>
+                      <StatusAnnouncer message={getStrings(locale).more.deviceRegistrationFailed} />
                     </FxRow>
                   </FxCard>
                 ) : null}
@@ -427,7 +428,6 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         ? t.loaderSessionActive
                         : t.loaderSessionNone}
                     </Text>
-                    {/* shortcut: English prefix pinned under Arabic by mobile-v2-more-device-registration.test.ts (#1286); translate it with #912 once #1286 lands. */}
                     <Text
                       style={{
                         fontSize: 11,
@@ -435,7 +435,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.loaderSession.readinessLabel}
+                      {readinessText(props.loaderSession.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot

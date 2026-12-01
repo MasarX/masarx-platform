@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import * as React from "react";
 import { render, waitFor } from "@testing-library/react";
 
+import { getStrings, resolveLocaleCode } from "../../../apps/fieldops/src/i18n";
 import {
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
   MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
@@ -150,14 +151,22 @@ describe("Mobile V2 More device registration", () => {
     expect(mockStorage.setItem).not.toHaveBeenCalled();
     expect(registration.deviceId).toBeNull();
 
+    const readinessLabel = MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE;
     const nodes = renderMore(locale, {
       ...registration.driverShift,
-      readinessLabel: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+      readinessLabel,
     });
 
-    expect(nodes).toContainEqual(expect.objectContaining({
-      children: ["Readiness: ", MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE],
-    }));
+    const readinessText = nodes
+      .map(({ children }) => React.Children.toArray(children).join(""))
+      .find((text) => text.includes(readinessLabel));
+    const template = getStrings(resolveLocaleCode(locale)).more.readiness;
+    expect(readinessText).toBe(template.replace("{status}", () => readinessLabel));
+    if (locale === "en") {
+      expect(readinessText).toBe(`Readiness: ${readinessLabel}`);
+    } else {
+      expect(readinessText).not.toContain("Readiness");
+    }
     expect(nodes.find((node) => node.testID === NOTICE_ID)).toMatchObject({
       children: copy,
       accessibilityRole: "alert",
