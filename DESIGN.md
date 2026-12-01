@@ -68,6 +68,27 @@ Both `globals.css` files import the shared stylesheet, which imports the `--ui-*
 | Motion and stacking | Fast/base/drawer are 100/160/220ms with `cubic-bezier(0.2, 0.8, 0.2, 1)`. Rail/top bar/drawer/modal/palette/toast are 30/40/60/70/80/90. The notifications panel, navigation flyout and skip link use local z-index values 50, 100 and 1000. | `apps/console-v2/src/styles/tokens.css`, `apps/console-v2/src/styles/shell.css`, `apps/console-v2/src/styles/base.css` |
 | Breakpoints | Page headers reflow at max-width 720px. Module rules also use max-width 980px and 1100px. Split-table pages change at max-height 700px, and modules include a max-height 760px rule. | `apps/console-v2/src/styles/components.css`, `apps/console-v2/src/styles/modules.css` |
 
+### Console V2 to shared token mapping
+
+Console V2 keeps its own palette, type, radii and motion as a deliberate per-surface design, so the values below differ by design. Its label designer keeps the shared `--ui-*` tokens. A change to either side updates this table. Values use each file's own notation: OKLCH channels for Console V2 and RGB channels for the shared tokens. `apps/console-v2/src/styles/tokens.css`, `packages/ui/src/tokens.css` ([#162](https://github.com/MasarX/masarx-platform/issues/162))
+
+| Console V2 token | Shared counterpart | Console V2 light / dark (OKLCH) | Shared light / dark (RGB) |
+| --- | --- | --- | --- |
+| `--paper` | `--ui-paper` | `0.992 0.003 80` / `0.16 0.008 250` | `250 251 254` / `11 17 33` |
+| `--paper-raise` | `--ui-surface` | `1 0 0` / `0.19 0.009 250` | `255 255 255` / `17 24 42` |
+| `--ink` | `--ui-ink` | `0.20 0.012 250` / `0.92 0.005 250` | `15 23 42` / `241 245 249` |
+| `--ink-2` | `--ui-muted` | `0.38 0.012 250` / `0.74 0.008 250` | `71 85 105` / `148 163 184` |
+| `--line` | `--ui-border` | `0.91 0.005 80` / `0.26 0.010 250` | `226 232 240` / `45 55 80` |
+| `--accent-soft` | `--ui-accent-soft` | `0.94 0.05 158` / `0.28 0.06 158` | `224 231 255` / `30 27 75` |
+| `--warn` | `--ui-warning` | `0.68 0.14 60` / `0.78 0.14 70` | `151 92 1` / `221 139 76` |
+| `--danger` | `--ui-danger` | `0.58 0.18 28` / `0.70 0.16 28` | `200 38 39` / `241 88 86` |
+| `--info` | `--ui-info` | `0.55 0.13 245` / `0.70 0.12 245` | `28 100 213` / `96 165 250` |
+
+- Fonts: Console V2 uses Geist, IBM Plex Sans Arabic and Geist Mono; shared UI uses Inter, Noto Sans Arabic and IBM Plex Mono. `packages/ui/src/styles.css`
+- Radii: Console V2 `--r-1/2/3/4` are 3/4/6/8px; shared UI has no radius variables and uses Tailwind defaults.
+- Type scale: Console V2 `--text-*` runs 11–38px; shared UI has no type-scale variables and uses the Tailwind scale.
+- Motion: Console V2 `--dur-fast/base/drawer` are 100/160/220ms; shared UI has no motion variables and uses the durations in its stylesheet and preset. `packages/ui/tailwind-preset.js`
+
 ### Landing and public tracking
 
 The landing build prepends the shared `--ui-*` declarations from `packages/ui/src/tokens.css` to `app.css`. `--bg` aliases `paper`, `--text` aliases `ink`, `--brand` aliases the light `accent`, and light `--surface-strong` aliases `surface`, all with unchanged values. The other values below differ from the shared tokens and form the one landing override at the top of `app.css`: `--muted`, dark `--surface-strong` and `--brand`, `--accent`, `--accent-2`, the translucent `--surface`, the 12/16/20/28px radii and the system font stacks. `scripts/frontend/build-landing.js`, `scripts/frontend/landing-shared-tokens.js`, `docs/marketing/landing-v2/app.css`
@@ -240,7 +261,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ## 10. Known gaps
 
-2. Shared UI, Console V2 and landing use different palettes, type stacks, radii and theme storage keys. Only the shared provider follows live OS theme changes in system mode. `packages/ui/src/styles.css`, `packages/ui/src/theme.tsx`, `apps/console-v2/src/styles/tokens.css`, `apps/console-v2/src/lib/theme.tsx`, `docs/marketing/landing-v2/app.css`, `docs/marketing/landing-v2/app.js`.
+2. Whether the landing follows a live OS theme change during a visit is not yet checked. The per-surface palettes are a design choice mapped in section 2. `docs/marketing/landing-v2/app.js` [#162](https://github.com/MasarX/masarx-platform/issues/162)
 7. Shared reduced-motion handling is selective. The table shimmer, motion-safe overlays and the shared button's loading spinner respect it, while the print progress widget's spinner uses an unconditional spin utility. `packages/ui/src/styles.css`, `packages/ui/src/modal.tsx`, `packages/ui/src/button.tsx`, `packages/ui/src/print-progress-widget.tsx`. See also `docs/product/ux/i18n-rtl-a11y-requirements.md`.
 8. Console V2 disabled buttons use `var(--muted)`, which Console V2 never defines, so they keep the normal text colour instead of `--ink-3`. `apps/console-v2/src/styles/components.css`. [#508](https://github.com/MasarX/masarx-platform/issues/508)
 
