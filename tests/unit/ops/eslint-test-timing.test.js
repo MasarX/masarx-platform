@@ -30,7 +30,7 @@ const probes = [
 test('test timing lint rejects fixed waits and one-shot counts and accepts retrying checks', () => {
   const script = `
     import { ESLint } from 'eslint';
-    const eslint = new ESLint({ overrideConfigFile: 'config/tooling/eslint.test-timing.mjs' });
+    const eslint = new ESLint({ overrideConfigFile: 'config/lint/eslint-test-timing.mjs' });
     const results = [];
     for (const [filePath, code] of ${JSON.stringify(probes)}) {
       const [result] = await eslint.lintText('async function probe() {\\n' + code + '\\n}', { filePath });

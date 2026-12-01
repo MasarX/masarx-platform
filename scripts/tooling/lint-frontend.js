@@ -304,7 +304,7 @@ if (scanArgs.length === 0) {
   const eslint = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
   const result = spawnSync(process.execPath, [
     eslint,
-    '--config', 'config/tooling/eslint.test-timing.mjs',
+    '--config', 'config/lint/eslint-test-timing.mjs',
     '--no-error-on-unmatched-pattern',
     `tests/**/*.${extension}`,
     `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
