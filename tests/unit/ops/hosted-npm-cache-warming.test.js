@@ -32,6 +32,7 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         '.nvmrc',
         'scripts/ci-hosted/tasks.cjs',
         '.github/actions/ci-workspace-dependencies/action.yml',
+        '.github/actions/ci-chromium/action.yml',
         'config/ci/deploy-cli-contract.json',
         'scripts/edge/verify-label-renderer-preview.cjs',
         'scripts/edge/runtime-image-contract.cjs',

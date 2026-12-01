@@ -1131,7 +1131,8 @@ async function createWorkflowContext(client, params = {}) {
     operationName = 'workflow_control',
     handlerKey = 'workflow_control',
     handlerVersion = 'v1',
-    metadata = {}
+    metadata = {},
+    onWorkflowStart,
   } = params;
 
   let resolvedTemplateId = templateId;
@@ -1178,6 +1179,7 @@ async function createWorkflowContext(client, params = {}) {
     resolvedTemplateId = created.templateId;
   }
 
+  onWorkflowStart?.();
   const { rows: runRows } = await client.query(
     `SELECT start_workflow_run($1::uuid, $2::jsonb) AS run_id`,
     [resolvedTemplateId, JSON.stringify(context || {})]

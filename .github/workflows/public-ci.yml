@@ -554,11 +554,7 @@ jobs:
       - name: Install Chromium for signed-in checks
         id: sweep-browser
         if: ${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && github.event_name == 'pull_request' && (needs.append-only.result != 'success' || needs.append-only.outputs.preview_sweep != 'false') }}
-        run: |
-          if ! node scripts/ci-hosted/tasks.cjs browser-install >/dev/null 2>&1; then
-            echo 'Preview sweep browser setup failed'
-            exit 1
-          fi
+        uses: ./.github/actions/ci-chromium
       - name: Capture signed-in previews
         id: preview-sweep
         timeout-minutes: 15
@@ -657,7 +653,7 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
       - name: Build and measure Console V2
         run: node scripts/ci-hosted/tasks.cjs console-v2-speed
       - name: Build present console
@@ -721,7 +717,7 @@ jobs:
       - *timing_work
       - name: Install lockfile-selected Chromium
         if: steps.subject.outputs.portal == 'true'
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
       - name: Build present portal
         if: steps.subject.outputs.portal == 'true'
         env:
@@ -760,7 +756,7 @@ jobs:
       - *install_locked
       - name: Install lockfile-selected Chromium
         if: steps.subject.outputs.present == 'true' || steps.console.outputs.present == 'true'
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
       - *timing_work
       - name: 'Run browser tests: synthetic local landing suite'
         id: landing_e2e
@@ -841,7 +837,7 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
       - *timing_work
       - name: Regenerate visual baselines
         run: node scripts/ci-hosted/tasks.cjs visual

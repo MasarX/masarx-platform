@@ -246,7 +246,8 @@ export async function expectButtonEnabled(
  * that opens a row drawer.
  */
 export async function clickFirstDataTableRow(page: Page): Promise<void> {
-  const row = page.locator('.dt__table tbody tr').first();
+  // Only openable data rows take focus; loading and empty-state rows don't.
+  const row = page.locator('.dt__table tbody tr[tabindex="0"]').first();
   await expect(row, 'Expected at least one data-table row to be visible').toBeVisible();
   await row.click();
 }
