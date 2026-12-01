@@ -94,7 +94,7 @@ for (const [name, route] of ROUTES) {
         timeout: 15_000,
       })
       .catch(() => undefined);
-    await expect(page.locator('main .main__inner > *').first()).toBeVisible({ timeout: 1000 });
+    await expect(page.locator('main .main__inner > *').first()).toBeVisible();
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa'])

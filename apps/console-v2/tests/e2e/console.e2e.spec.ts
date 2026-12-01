@@ -108,7 +108,9 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   await gotoSurfaceBySidebar(page, /Shipments/, '/operate/shipments');
 
   // Verify the table renders so we know the surface is alive.
-  const initialRowCount = await page.locator('.dt__table tbody tr').count();
+  const initialRows = page.locator('.dt__table tbody tr[tabindex="0"]');
+  await expect(initialRows.first()).toBeVisible();
+  const initialRowCount = await initialRows.count();
   expect(initialRowCount, 'Expected shipments table to be populated').toBeGreaterThan(0);
 
   // Capability gate — "Create shipment" is gated on shipments.write.
@@ -453,7 +455,12 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
   // ops_alert with an Ack button. The seed catalog ships open alerts, but
   // they may not all live under the *first* rule — iterate to find the first
   // rule with an active Ack button so the story is deterministic.
-  const ruleRows = page.locator('.dt__table tbody tr');
+  const ruleRows = page.locator('.dt__table tbody tr[tabindex="0"]');
+  await expect(ruleRows.first()).toBeVisible();
+  // The list and each rule drawer use the same loaded ops-alert catalog.
+  await expect(
+    page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Ack', exact: true }).first(),
+  ).toBeVisible();
   const ruleCount = await ruleRows.count();
   expect(ruleCount, 'Expected at least one alert rule row').toBeGreaterThan(0);
 
@@ -461,15 +468,17 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
     .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Ack$/ })
     .first();
   for (let i = 0; i < Math.min(ruleCount, 8); i++) {
-    await ruleRows.nth(i).click();
-    await expect(page.locator('.drawer').first()).toBeVisible({ timeout: 500 });
-    ackBtn = page
-      .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Ack$/ })
-      .first();
+    const ruleName = ruleRows.nth(i).locator('td:not(.dt-checkbox) span').first();
+    const drawer = page.getByRole('dialog', { name: 'Rule · ' + (await ruleName.innerText()), exact: true });
+    await ruleName.click();
+    const activeAlerts = drawer.getByTestId('alerts-active-ops-alerts');
+    await expect(drawer).toBeVisible();
+    await expect(activeAlerts).toBeVisible();
+    ackBtn = activeAlerts.getByRole('button', { name: 'Ack', exact: true }).first();
     if ((await ackBtn.count()) > 0) break;
-    // Close the drawer with Escape and try the next rule.
+    // Close this rule's drawer before opening the next one.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.drawer').first()).toBeHidden({ timeout: 200 });
+    await expect(drawer).toBeHidden();
   }
 
   await expect(
