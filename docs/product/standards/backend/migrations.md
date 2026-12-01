@@ -11,6 +11,7 @@
 ## MasarX migration rules
 
 - Migrations are append-only. Never edit or delete a landed migration. Follow the [migration stamp and re-stamp rules](../../../../DELIVERY.md#branching-and-merging).
+- When a migration writes a versioned setting, call the actor-aware `public.upsert_settings_value_v1` overload and pass `p_system_actor` as `migration:<file name>`. User-initiated requests record the authenticated requester through the settings approval flow.
 - Release compatibility of the schema is a [hard limit in AGENTS.md](../../../../AGENTS.md#must-follow-coding-rules).
 - For a database function change, start from the live catalog body using `pg_get_functiondef`, or the catalog after replaying `main` from zero. Preserve later fixes. Write the full `CREATE OR REPLACE FUNCTION` statement and its explicit `REVOKE` and `GRANT` statements as static SQL in a new migration. Never `EXECUTE` SQL derived from the catalog at apply time.
 - Give new tables explicit `REVOKE` and `GRANT` statements and enable RLS with scoped policies. Give new functions explicit `REVOKE` and `GRANT` statements and verify their row access. State the effective grants for each new or changed function, such as `service_role` only.
