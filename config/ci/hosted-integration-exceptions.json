@@ -1,36 +1,6 @@
 [
   {
-    "file": "tests/integration/edge/api-caller-native-jwt.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/edge/driver-application-document-return-e2e.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/edge/public-shipment-tracking-e2e.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/f148-policy-alignment.integration.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/fieldops/fieldops-self-kyc.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/geocoding.webhook-intake.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
     "issue": "#486"
@@ -55,24 +25,6 @@
   },
   {
     "file": "tests/integration/onboarding-readiness-fixtures.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/webhook-ingest.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/workflows/labels-print-webhook-edge.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/workflows/labels-print-webhook.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
     "issue": "#486"
