@@ -49,6 +49,8 @@ export async function MarketplaceContractRoomPage({
   const settlements = normalizeArray(roomRecord?.settlements);
   const financeEvents = normalizeArray(roomRecord?.finance_events);
   const t = createUiTranslator(NAMESPACE);
+  // Strings shared with other marketplace pages are kept once under ui.marketplace.
+  const tMarketplace = createUiTranslator("ui.marketplace");
 
   // Server actions cannot capture the render translator, so each action creates its own.
   async function openDispute(
@@ -161,7 +163,7 @@ export async function MarketplaceContractRoomPage({
         </div>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
-            <div className="text-sm text-ui-muted">{stringValue(award?.award_reason) ?? t("noAwardReason")}</div>
+            <div className="text-sm text-ui-muted">{stringValue(award?.award_reason) ?? tMarketplace("providerWorkboard.awards.noReason")}</div>
             {renderJson(offer?.pricing)}
           </div>
           <div className="space-y-3">{renderJson(contract.terms)}</div>
@@ -217,11 +219,11 @@ export async function MarketplaceContractRoomPage({
               disputes.map((dispute) => (
                 <div key={stringValue(dispute.id) ?? "dispute"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
                   <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                    <Badge>{stringValue(dispute.status) ?? t("disputes.statusFallback")}</Badge>
+                    <Badge>{stringValue(dispute.status) ?? tMarketplace("requestWorkspace.disputes.statusFallback")}</Badge>
                     {stringValue(dispute.category) ? <Badge>{stringValue(dispute.category)}</Badge> : null}
                   </div>
-                  <div className="mt-3 font-medium text-ui-ink">{stringValue(dispute.title) ?? t("disputes.untitled")}</div>
-                  <div className="mt-2">{stringValue(dispute.description) ?? t("disputes.noDescription")}</div>
+                  <div className="mt-3 font-medium text-ui-ink">{stringValue(dispute.title) ?? tMarketplace("requestWorkspace.disputes.untitled")}</div>
+                  <div className="mt-2">{stringValue(dispute.description) ?? tMarketplace("requestWorkspace.disputes.noDescription")}</div>
                 </div>
               ))
             )}

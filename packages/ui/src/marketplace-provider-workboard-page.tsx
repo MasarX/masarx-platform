@@ -37,6 +37,8 @@ export async function MarketplaceProviderWorkboardPage({
   testIdPrefix,
 }: MarketplaceProviderWorkboardPageProps) {
   const t = workboardTranslator();
+  // Strings shared with other marketplace pages are kept once under ui.marketplace.
+  const tMarketplace = createUiTranslator("ui.marketplace");
   const ui = createUiServerClient();
   const workboard = await ui.marketplaceProviderWorkboard().catch(() => null);
   const workboardRecord = normalizeObject(workboard);
@@ -285,7 +287,7 @@ export async function MarketplaceProviderWorkboardPage({
                       {stringValue(request.request_kind_key) ? <Badge>{labelFromKey(String(request.request_kind_key))}</Badge> : null}
                     </div>
                     <div className="text-sm font-medium text-ui-ink">{stringValue(request.title) ?? requestId}</div>
-                    <div className="text-sm text-ui-muted">{stringValue(request.summary) ?? t("requests.noSummary")}</div>
+                    <div className="text-sm text-ui-muted">{stringValue(request.summary) ?? tMarketplace("requestWorkspace.noSummary")}</div>
                   </div>
                   <MarketplaceActionForm
                     action={submitOffer}
@@ -371,7 +373,7 @@ export async function MarketplaceProviderWorkboardPage({
                     </div>
                     <div className="mt-3">
                       <Link className="text-sm font-medium text-ui-ink underline-offset-4 hover:underline" href={`${appBasePath}/marketplace/contracts/${contractId}`}>
-                        {t("work.openContract")}
+                        {tMarketplace("requestWorkspace.contracts.open")}
                       </Link>
                     </div>
                   </div>

@@ -14,7 +14,7 @@ import { renderWithIntl } from './test-utils';
 type Messages = Record<string, unknown>;
 type MessagesImport = Messages | { default: Messages };
 type Tree = { [key: string]: string | Tree };
-type Ns = 'providerWorkboard' | 'contractRoom' | 'actionForm' | 'participantReview';
+type Ns = 'providerWorkboard' | 'contractRoom' | 'actionForm' | 'participantReview' | 'requestWorkspace';
 type Catalog = { ui: { marketplace: Record<Ns, Tree>; manualReview: { form: Tree } } };
 const en = unwrapMessagesImport(enRaw as MessagesImport) as Catalog;
 const ar = unwrapMessagesImport(arRaw as MessagesImport) as Catalog;
@@ -137,6 +137,7 @@ describe.each(locales)('$name marketplace provider and contracts', ({ locale, ca
   const af = catalog.ui.marketplace.actionForm;
   const rv = catalog.ui.marketplace.participantReview;
   const mr = catalog.ui.manualReview.form;
+  const rw = catalog.ui.marketplace.requestWorkspace;
   const render = (ui: React.ReactElement) => renderWithIntl(ui, messages ? { locale, messages } : { locale });
   const workboardProps = { appBasePath: '/portal', baseHref: '/portal/marketplace/provider', testIdPrefix: 'pw' };
   const workboard = {
@@ -152,9 +153,12 @@ describe.each(locales)('$name marketplace provider and contracts', ({ locale, ca
   test('provider workboard text comes from the catalog', () => inLocale(locale, async () => {
     client.marketplaceProviderWorkboard.mockResolvedValue(workboard);
     const view = render(await MarketplaceProviderWorkboardPage(workboardProps));
-    for (const key of ['title', 'description', 'availability.title', 'availability.empty', 'requests.title', 'requests.noSummary',
-      'awards.title', 'awards.noReason', 'work.title', 'work.openContract']) {
+    for (const key of ['title', 'description', 'availability.title', 'availability.empty', 'requests.title',
+      'awards.title', 'awards.noReason', 'work.title']) {
       expect(view.container.textContent).toContain(text(pw, key));
+    }
+    for (const key of ['noSummary', 'contracts.open']) {
+      expect(view.container.textContent).toContain(text(rw, key));
     }
     expect(formById('pw-availability')).toMatchObject({
       submitLabel: text(pw, 'availability.submit'),
@@ -235,10 +239,14 @@ describe.each(locales)('$name marketplace provider and contracts', ({ locale, ca
   test('contract room text comes from the catalog', () => inLocale(locale, async () => {
     client.marketplaceContractRoom.mockResolvedValue(room);
     const view = render(await MarketplaceContractRoomPage(roomProps));
-    for (const key of ['description', 'statusFallback', 'noAwardReason', 'sections.summary', 'sections.workPackages',
-      'sections.disputes', 'sections.ledger', 'workPackages.statusFallback', 'disputes.statusFallback', 'disputes.untitled',
-      'disputes.noDescription', 'ledger.batches', 'ledger.batchStatusFallback', 'ledger.financeEvents', 'ledger.noFinanceEvents']) {
+    for (const key of ['description', 'statusFallback', 'sections.summary', 'sections.workPackages',
+      'sections.disputes', 'sections.ledger', 'workPackages.statusFallback',
+      'ledger.batches', 'ledger.batchStatusFallback', 'ledger.financeEvents', 'ledger.noFinanceEvents']) {
       expect(view.container.textContent).toContain(text(cr, key));
+    }
+    expect(view.container.textContent).toContain(text(pw, 'awards.noReason'));
+    for (const key of ['disputes.statusFallback', 'disputes.untitled', 'disputes.noDescription']) {
+      expect(view.container.textContent).toContain(text(rw, key));
     }
     expect(formById('cr-finalize-wp-1').submitLabel).toBe(text(cr, 'finalize.submit'));
     expect(formById('cr-reverse-wp-1')).toMatchObject({
