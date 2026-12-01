@@ -532,6 +532,11 @@
     "toast": {
       "dismiss": "‏Dismiss"
     },
+    "mutationToast": {
+      "success": "اكتملت العملية بنجاح",
+      "failed": "فشلت العملية",
+      "retry": "أعد المحاولة"
+    },
     "datePicker": {
       "placeholder": "‏Select date",
       "ariaLabel": "‏Select date",
@@ -561,6 +566,12 @@
     },
     "timePicker": {
       "ariaLabel": "‏اختر الوقت"
+    },
+    "skeleton": {
+      "loading": "جارٍ التحميل",
+      "loadingMetrics": "جارٍ تحميل المقاييس",
+      "loadingDetails": "جارٍ تحميل التفاصيل",
+      "loadingTable": "جارٍ تحميل بيانات الجدول"
     },
     "copyField": {
       "copied": "‏تم النسخ",
@@ -852,6 +863,10 @@
         "openFile": "فتح ملف {index}",
         "imagePreviewAlt": "معاينة {label} {index}"
       }
+    },
+    "recordNavigation": {
+      "previous": "السجل السابق (Alt+←)",
+      "next": "السجل التالي (Alt+→)"
     },
     "context": {
       "nextStep": "‏Next step: {action}",
@@ -1871,6 +1886,16 @@
             "disabled": "تم تعطيل الجدول.",
             "runStarted": "بدأ تشغيل الجدولة."
           }
+        },
+        "contextPatch": {
+          "client": "العميل",
+          "noClient": "بدون سياق عميل",
+          "sender": "المرسِل",
+          "noSender": "بدون سياق مرسِل",
+          "serviceType": "نوع الخدمة",
+          "noServiceType": "بدون نوع خدمة",
+          "loading": "جارٍ تحميل قيم البحث الخاصة بالسياق…",
+          "loadFailed": "تعذّر تحميل قيم البحث الخاصة بالسياق."
         }
       },
       "overlaps": {
@@ -1904,6 +1929,13 @@
                 "title": "محرر الخطوة",
                 "close": "إغلاق المحرر"
               }
+            },
+            "nodes": {
+              "insertStep": "إدراج خطوة",
+              "trigger": "المحفّز",
+              "stepOff": "معطّلة",
+              "stepFallback": "خطوة",
+              "quickAdd": "إضافة سريعة"
             }
           },
           "emptyState": {
@@ -2543,7 +2575,8 @@
         "moveDown": "‏Move down",
         "widthTitle": "‏Width: {width}px",
         "resizeAria": "‏Resize {label}",
-        "resizeHint": "‏Drag or use arrow keys to resize"
+        "resizeHint": "‏Drag or use arrow keys to resize",
+        "widthPx": "{width} بكسل"
       },
       "density": {
         "title": "‏Density",
@@ -2607,6 +2640,11 @@
         "pin": "تثبيت العمود",
         "unpin": "إلغاء تثبيت العمود",
         "autoWidth": "عرض تلقائي"
+      },
+      "cell": {
+        "today": "اليوم",
+        "yesterday": "أمس",
+        "daysAgo": "{days, plural, zero {قبل # يوم} one {قبل يوم واحد} two {قبل يومين} few {قبل # أيام} many {قبل # يومًا} other {قبل # يوم}}"
       }
     },
     "resourceFilter": {
@@ -3646,7 +3684,8 @@
     "notificationCenter": {
       "title": "‏الإشعارات",
       "markAllRead": "‏تحديد الكل كمقروء",
-      "noNotifications": "‏لا توجد إشعارات"
+      "noNotifications": "‏لا توجد إشعارات",
+      "ariaUnread": "الإشعارات (غير المقروءة: {count})"
     },
     "keyboardShortcutsHelp": {
       "title": "‏اختصارات لوحة المفاتيح"
@@ -3665,7 +3704,8 @@
       "signature": "‏التوقيع",
       "signatureAlt": "‏توقيع التسليم",
       "notes": "‏ملاحظات",
-      "photoEnlarged": "‏صورة إثبات التسليم مكبرة"
+      "photoEnlarged": "‏صورة إثبات التسليم مكبرة",
+      "close": "إغلاق"
     },
     "integrationHealth": {
       "total": "‏الإجمالي",
@@ -3677,7 +3717,15 @@
       "status": "‏الحالة",
       "successPercent": "‏نسبة النجاح %",
       "calls": "‏الاستدعاءات",
-      "avgResponse": "‏متوسط الاستجابة"
+      "avgResponse": "‏متوسط الاستجابة",
+      "responseMs": "{ms} مللي ثانية"
+    },
+    "webhookTester": {
+      "requestFailed": "فشل الطلب",
+      "urlLabel": "عنوان URL للـ Webhook",
+      "payloadLabel": "الحمولة (JSON)",
+      "send": "إرسال Webhook تجريبي",
+      "durationMs": "{ms} مللي ثانية"
     },
     "pickupStatus": {
       "unknown": "غير معروف",

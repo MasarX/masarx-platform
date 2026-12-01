@@ -564,6 +564,11 @@
     "toast": {
       "dismiss": "Dismiss"
     },
+    "mutationToast": {
+      "success": "Operation completed successfully",
+      "failed": "Operation failed",
+      "retry": "Retry"
+    },
     "datePicker": {
       "placeholder": "Select date",
       "ariaLabel": "Select date",
@@ -593,6 +598,12 @@
     },
     "timePicker": {
       "ariaLabel": "Select time"
+    },
+    "skeleton": {
+      "loading": "Loading",
+      "loadingMetrics": "Loading metrics",
+      "loadingDetails": "Loading details",
+      "loadingTable": "Loading table data"
     },
     "copyField": {
       "copied": "Copied",
@@ -884,6 +895,10 @@
         "openFile": "Open file {index}",
         "imagePreviewAlt": "{label} preview {index}"
       }
+    },
+    "recordNavigation": {
+      "previous": "Previous record (Alt+←)",
+      "next": "Next record (Alt+→)"
     },
     "context": {
       "nextStep": "Next step: {action}",
@@ -1871,6 +1886,16 @@
             "disabled": "Schedule disabled.",
             "runStarted": "Schedule run started."
           }
+        },
+        "contextPatch": {
+          "client": "Client",
+          "noClient": "No client context",
+          "sender": "Sender",
+          "noSender": "No sender context",
+          "serviceType": "Service type",
+          "noServiceType": "No service type",
+          "loading": "Loading context lookup values...",
+          "loadFailed": "Unable to load context lookup values."
         }
       },
       "overlaps": {
@@ -1904,6 +1929,13 @@
                 "title": "Step editor",
                 "close": "Close editor"
               }
+            },
+            "nodes": {
+              "insertStep": "Insert step",
+              "trigger": "Trigger",
+              "stepOff": "off",
+              "stepFallback": "Step",
+              "quickAdd": "Quick add"
             }
           },
           "emptyState": {
@@ -2530,7 +2562,8 @@
         "moveDown": "Move down",
         "widthTitle": "Width: {width}px",
         "resizeAria": "Resize {label}",
-        "resizeHint": "Drag or use arrow keys to resize"
+        "resizeHint": "Drag or use arrow keys to resize",
+        "widthPx": "{width}px"
       },
       "density": {
         "title": "Density",
@@ -2607,6 +2640,11 @@
         "pin": "Pin column",
         "unpin": "Unpin column",
         "autoWidth": "Auto width"
+      },
+      "cell": {
+        "today": "Today",
+        "yesterday": "Yesterday",
+        "daysAgo": "{days}d ago"
       }
     },
     "resourceFilter": {
@@ -3646,7 +3684,8 @@
     "notificationCenter": {
       "title": "Notifications",
       "markAllRead": "Mark all read",
-      "noNotifications": "No notifications"
+      "noNotifications": "No notifications",
+      "ariaUnread": "Notifications ({count} unread)"
     },
     "keyboardShortcutsHelp": {
       "title": "Keyboard shortcuts"
@@ -3665,7 +3704,8 @@
       "signature": "Signature",
       "signatureAlt": "Delivery signature",
       "notes": "Notes",
-      "photoEnlarged": "POD photo enlarged"
+      "photoEnlarged": "POD photo enlarged",
+      "close": "Close"
     },
     "integrationHealth": {
       "total": "Total",
@@ -3677,7 +3717,15 @@
       "status": "Status",
       "successPercent": "Success %",
       "calls": "Calls",
-      "avgResponse": "Avg Response"
+      "avgResponse": "Avg Response",
+      "responseMs": "{ms}ms"
+    },
+    "webhookTester": {
+      "requestFailed": "Request failed",
+      "urlLabel": "Webhook URL",
+      "payloadLabel": "Payload (JSON)",
+      "send": "Send test webhook",
+      "durationMs": "{ms}ms"
     },
     "pickupStatus": {
       "unknown": "Unknown",
