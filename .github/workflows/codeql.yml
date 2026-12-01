@@ -48,7 +48,9 @@ jobs:
 
   cache-maintenance:
     name: Cap Actions cache usage
-    if: github.event_name == 'schedule'
+    # Each main push saves a TRAP cache of about 170 MB, so a weekly prune let usage pass the 10 GiB limit within a day.
+    needs: analyze
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'push')
     runs-on: ubuntu-24.04
     permissions:
       actions: write
