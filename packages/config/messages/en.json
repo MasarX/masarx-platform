@@ -3253,7 +3253,10 @@
         "description": "All values are resolved through the settings ladder for the selected scope.",
         "activeScope": "Active scope",
         "organization": "Organization",
-        "loading": "Loading…"
+        "loading": "Loading…",
+        "tenantOption": "Tenant • {id}",
+        "clientOption": "Client • {name}",
+        "senderOption": "Sender • {name}"
       },
       "draft": {
         "title": "Draft Workflow",
@@ -3275,7 +3278,8 @@
         "publishing": "Publishing…",
         "tabVisual": "Visual",
         "tabCode": "Code",
-        "loadingVisualEditor": "Loading visual editor…"
+        "loadingVisualEditor": "Loading visual editor…",
+        "visualEditorFailed": "Visual editor failed to load. Switch to Code tab to continue editing."
       },
       "preview": {
         "title": "Preview",
@@ -3300,7 +3304,9 @@
         "prevPage": "Prev",
         "nextPage": "Next",
         "showDebug": "Show raw response (debug)",
-        "hideDebug": "Hide raw response"
+        "hideDebug": "Hide raw response",
+        "pdfLoadFailed": "Failed to load PDF.",
+        "boxOption": "Box {number}"
       },
       "assets": {
         "title": "Assets",
@@ -3314,7 +3320,9 @@
         "fileTooLarge": "File \"{name}\" exceeds {size}MB limit.",
         "selectAsset": "Select asset",
         "searchAssets": "Search assets…",
-        "noAssetsFound": "No assets found."
+        "noAssetsFound": "No assets found.",
+        "close": "Close",
+        "readFileFailed": "Could not read file."
       },
       "effectiveConfig": {
         "title": "Effective Config",
@@ -3359,7 +3367,29 @@
         "hidden": "Hidden",
         "locked": "Locked",
         "unlocked": "Unlocked",
-        "keyboardShortcuts": "Keyboard Shortcuts"
+        "keyboardShortcuts": "Keyboard Shortcuts",
+        "blockCatalog": {
+          "text": "Text",
+          "barcode": "Barcode",
+          "qrCode": "QR Code",
+          "ean13": "EAN-13",
+          "image": "Image",
+          "line": "Line",
+          "rectangle": "Rectangle",
+          "assets": "Assets ({count})"
+        },
+        "shortcuts": {
+          "close": "Close",
+          "deleteSelected": "Delete selected",
+          "deselect": "Deselect",
+          "nudgeSmall": "Nudge 1px",
+          "nudgeLarge": "Nudge 10px",
+          "multiSelect": "Multi-select",
+          "doubleClickText": "Double-click text",
+          "inlineEdit": "Inline edit",
+          "panCanvas": "Pan canvas",
+          "zoom": "Zoom"
+        }
       },
       "blockProps": {
         "textBlock": "Text block",
@@ -3401,7 +3431,19 @@
         "dataMatrix": "DataMatrix",
         "barcodeDataInvalid": "Invalid",
         "barcodeDataValid": "Valid",
-        "advancedSettings": "Advanced"
+        "advancedSettings": "Advanced",
+        "valuePathPlaceholder": "e.g. shipment.tracking_number",
+        "assetRefPlaceholder": "e.g. logo_png",
+        "alignLeft": "Left",
+        "alignCenter": "Center",
+        "alignRight": "Right",
+        "valignTop": "Top",
+        "valignMiddle": "Middle",
+        "valignBottom": "Bottom",
+        "pickColor": "Pick color",
+        "loading": "Loading...",
+        "placeholderText": "Text",
+        "placeholderImage": "image"
       },
       "timeline": {
         "noDrafts": "No drafts yet."
