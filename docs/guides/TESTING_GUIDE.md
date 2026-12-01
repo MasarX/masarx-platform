@@ -158,6 +158,8 @@ Missing settings fail the affected suite. The hosted integration shards supply t
 
 ### 4) Edge Smoke Tests (cloud)
 
+Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
+
 Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. Each request has a 5-second timeout. Network failures and HTTP 502, 503 or 504 without `sb-error-code` allow up to two retries, after 250 ms and 500 ms. The tracing header is for diagnostics. The handler response check below provides invocation evidence.
 
 After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.

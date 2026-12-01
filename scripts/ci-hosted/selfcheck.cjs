@@ -12,6 +12,7 @@ const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./mig
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select } = require('./changes.cjs');
+const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
 const { installCommandPatternSource } = require('./install-policy.cjs');
@@ -230,6 +231,22 @@ assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'un
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 assert.deepEqual(affected(['tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 const fullWithoutJourneys = { ...select(), signed_in_browser: false, fieldops_android_detox: false };
+const edgeVerifierPaths = [
+  'scripts/qa/verify-dev-edge-startup.cjs',
+  'scripts/qa/verify-dev-edge-smoke.cjs',
+  'tests/unit/qa/verify-dev-edge-startup.test.js',
+  'tests/unit/qa/verify-dev-edge-smoke.test.js',
+  'tests/unit/ops/stg-health.test.js',
+];
+const { registry } = loadDeploySurfaceRegistry({});
+const impactRegistry = compileRegistry(registry);
+for (const file of edgeVerifierPaths) {
+  assert.deepEqual(affected([file]), ['unit'], file);
+  assert.deepEqual(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites,
+    ['lint_structure', 'test_unit'], file);
+  assert.deepEqual(select([file, 'scripts/qa/unclassified.cjs']), fullWithoutJourneys, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
 for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'apps/shared/synthetic.ts',
   'apps/portal/package.json', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']) {
   assert.deepEqual(select(['README.md', file]), fullWithoutJourneys, file);
