@@ -60,6 +60,8 @@ function buildTransferDetailHref(returnTo: string, transferId: string) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+// A transfer code format sample, the same in every language.
+const TRANSFER_CODE_EXAMPLE = "XFER-20260404-001";
 const SCOPE_TYPES = new Set(["tenant", "platform", "client", "sender"]);
 
 function scopeLabel(scope: UiScope | null | undefined, t: ManifestTranslator) {
@@ -381,7 +383,7 @@ export function WarehouseTransferManifestCreateForm({
             <Input id={fieldId} invalid={invalid} aria-describedby={describedBy}
               value={transferCode}
               onChange={(event) => setTransferCode(event.target.value)}
-              placeholder="XFER-20260404-001"
+              placeholder={TRANSFER_CODE_EXAMPLE}
               disabled={pending}
               data-testid={`${resolvedTestIdPrefix}-transfer-code`}
             />

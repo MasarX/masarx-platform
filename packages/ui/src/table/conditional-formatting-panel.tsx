@@ -16,16 +16,17 @@ type ConditionalFormattingPanelProps = {
   onRulesChange: (rules: ConditionalFormattingRule[]) => void;
 };
 
-const OPERATORS: { value: ConditionalFormattingRule["operator"]; label: string }[] = [
-  { value: "eq", label: "equals" },
-  { value: "ne", label: "not equals" },
-  { value: "gt", label: "greater than" },
-  { value: "gte", label: "≥" },
-  { value: "lt", label: "less than" },
-  { value: "lte", label: "≤" },
-  { value: "contains", label: "contains" },
-  { value: "empty", label: "is empty" },
-  { value: "notEmpty", label: "is not empty" },
+// Labels are catalog keys under conditionalFormatting.operators in the table's namespace.
+const OPERATORS: ConditionalFormattingRule["operator"][] = [
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "contains",
+  "empty",
+  "notEmpty",
 ];
 
 function makeRuleId() {
@@ -70,7 +71,7 @@ export function ConditionalFormattingPanel({
   return (
     <div className="space-y-3">
       <div className="text-xs font-medium text-ui-muted">
-        Conditional formatting
+        {t("conditionalFormatting.title")}
       </div>
       {rules.map((rule) => (
         <div key={rule.id} className="flex flex-wrap items-center gap-2 text-xs">
@@ -95,8 +96,8 @@ export function ConditionalFormattingPanel({
             className="h-7 min-h-0 w-auto min-w-[80px] text-xs"
           >
             {OPERATORS.map((op) => (
-              <option key={op.value} value={op.value}>
-                {op.label}
+              <option key={op} value={op}>
+                {t(`conditionalFormatting.operators.${op}`)}
               </option>
             ))}
           </Select>
@@ -105,7 +106,7 @@ export function ConditionalFormattingPanel({
               value={String(rule.value ?? "")}
               onChange={(e) => handleUpdateRule(rule.id, { value: e.target.value })}
               className="h-7 min-h-0 w-20 text-xs"
-              placeholder="Value"
+              placeholder={t("conditionalFormatting.valuePlaceholder")}
             />
           ) : null}
           <Input
@@ -117,7 +118,7 @@ export function ConditionalFormattingPanel({
               })
             }
             className="h-7 min-h-0 w-8 cursor-pointer p-0"
-            title="Background color"
+            title={t("conditionalFormatting.backgroundColor")}
           />
           <Select
             value={rule.scope}
@@ -128,8 +129,8 @@ export function ConditionalFormattingPanel({
             }
             className="h-7 min-h-0 w-auto text-xs"
           >
-            <option value="row">Row</option>
-            <option value="cell">Cell</option>
+            <option value="row">{t("conditionalFormatting.scopeRow")}</option>
+            <option value="cell">{t("conditionalFormatting.scopeCell")}</option>
           </Select>
           <Button
             type="button"
@@ -147,7 +148,7 @@ export function ConditionalFormattingPanel({
         className="h-7 px-3 text-xs"
         onClick={handleAddRule}
       >
-        + Add rule
+        {t("conditionalFormatting.addRule")}
       </Button>
     </div>
   );
