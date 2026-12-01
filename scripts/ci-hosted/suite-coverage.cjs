@@ -154,16 +154,19 @@ function ciCoverage(files) {
     addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
-  const fieldopsJourney = 'playwright.fieldops.config.ts';
-  const journey = ciStep(workflow('signed-in-browser'), 'fieldops',
-    `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
-  // The hosted mode covers this spec. The default mode still has its own inventory.
-  addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
-  const shipmentJourney = 'scripts/ci-hosted/playwright.shipment-changes.config.cjs';
-  ciStep(workflow('signed-in-browser'), 'shipment-changes',
-    `node node_modules/@playwright/test/cli.js test -c ${shipmentJourney}`);
-  addFiles(covered, playwrightFiles(shipmentJourney, process.env));
-  covered.add(shipmentJourney);
+  const signedInBrowser = workflow('signed-in-browser');
+  const journeyConfig = 'playwright.fieldops.config.ts';
+  const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
+  for (const [command, mode] of [
+    [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
+    [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],
+  ]) {
+    const journey = ciStep(signedInBrowser, 'fieldops', command);
+    if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
+    addFiles(covered, playwrightFiles(journeyConfig, {
+      ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
+    }));
+  }
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');

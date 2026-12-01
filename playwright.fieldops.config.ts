@@ -7,11 +7,14 @@ loadEnv();
 
 const isCi = Boolean(process.env.CI);
 const hostedJourney = process.env.FIELDOPS_HOSTED_JOURNEY === "1";
+const hostedShipmentJourney = process.env.SHIPMENT_HOSTED_JOURNEY === "1";
+const loopback = "127.0.0.1";
+const hostedBrowserDefaults = { forbidOnly: true, retries: 0, workers: 1 };
+const hostedBrowserUse = { browserName: "chromium", serviceWorkers: "block" } as const;
 
 function hostedJourneyConfig() {
   const temp = process.env.RUNNER_TEMP;
   if (!temp) throw new Error("FieldOps journey requires a runner temporary directory");
-  const loopback = "127.0.0.1";
   const port = 8081;
   const baseURL = `http://${loopback}:${port}`;
   const backend = path.join(temp, "disposable-backend");
@@ -20,9 +23,7 @@ function hostedJourneyConfig() {
   return defineConfig({
     testDir: "./tests/fieldops-e2e",
     testMatch: "**/fieldops-driver-smoke.spec.ts",
-    forbidOnly: true,
-    retries: 0,
-    workers: 1,
+    ...hostedBrowserDefaults,
     timeout: 90_000,
     expect: { timeout: 15_000 },
     reporter: "dot",
@@ -39,7 +40,7 @@ function hostedJourneyConfig() {
           } : undefined,
         },
       })))],
-    use: { baseURL, browserName: "chromium", serviceWorkers: "block", trace: "off", video: "off", screenshot: "off" },
+    use: { ...hostedBrowserUse, baseURL, trace: "off", video: "off", screenshot: "off" },
     webServer: {
       command: `node scripts/frontend/serve-landing.js --skip-build --out ${JSON.stringify(web)} --port ${port}`,
       cwd: __dirname,
@@ -50,6 +51,54 @@ function hostedJourneyConfig() {
       stdout: "ignore",
       stderr: "ignore",
     },
+  });
+}
+
+function hostedShipmentJourneyConfig() {
+  const temp = process.env.RUNNER_TEMP;
+  if (!temp) throw new Error("Shipment journeys require a runner temporary directory");
+  const egressGuard = `http://${loopback}:3334`;
+  const surfaces = [
+    { name: "console", baseURL: `http://${loopback}:3001` },
+    { name: "portal", baseURL: `http://${loopback}:3002` },
+  ];
+  const publicServerEnv = { DATABASE_URL: "", DATABASE_URL_DIRECT: "", SUPABASE_SERVICE_ROLE_KEY: "" };
+  return defineConfig({
+    ...hostedBrowserDefaults,
+    testDir: "./tests/e2e",
+    outputDir: path.join(temp, "shipment-journey-results"),
+    timeout: 60_000,
+    expect: { timeout: 10_000 },
+    reporter: "list",
+    use: {
+      ...hostedBrowserUse,
+      proxy: { server: egressGuard, bypass: "127.0.0.1,localhost,[::1]" },
+      trace: { mode: "retain-on-failure", snapshots: false, screenshots: false, sources: false },
+      screenshot: "only-on-failure",
+    },
+    projects: surfaces.map(({ name, baseURL }) => ({
+      name,
+      testMatch: `**/${name}-shipment-amend-cancel.spec.ts`,
+      use: { baseURL },
+    })),
+    webServer: [
+      {
+        command: "node scripts/ci-hosted/deny-egress.cjs",
+        cwd: __dirname,
+        url: egressGuard + "/healthz",
+        reuseExistingServer: false,
+        timeout: 10_000,
+        env: publicServerEnv,
+      },
+      ...surfaces.map(({ name, baseURL }) => ({
+        command: `npm run start -- --hostname ${loopback}`,
+        cwd: path.join(__dirname, "apps", name),
+        url: baseURL,
+        reuseExistingServer: false,
+        timeout: 180_000,
+        env: publicServerEnv,
+      })),
+    ],
   });
 }
 
@@ -124,7 +173,7 @@ function positiveTimeout(value: string | undefined, fallback: number): number {
 const globalTimeout = positiveTimeout(process.env.FIELDOPS_E2E_GLOBAL_TIMEOUT_MS, 0);
 const jsonReport = process.env.FIELDOPS_E2E_JSON_REPORT?.trim();
 
-export default hostedJourney ? hostedJourneyConfig() : defineConfig({
+export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJourney ? hostedJourneyConfig() : defineConfig({
   testDir: "./tests/fieldops-e2e",
   projects: runPwaSmoke ? [
     { name: "fieldops-android-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["Pixel 7"] } },

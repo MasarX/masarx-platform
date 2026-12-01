@@ -287,10 +287,12 @@ connection file, including the seeded accounts and records.
 The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
-cancellations, the expired cancellation guard and audit attribution. The job
-runs Portal cancellation ten times with zero retries. Failure artifacts retain
-the tested commit, screenshots and a Playwright action trace with network and
-credential-bearing fields removed for one day.
+cancellations, the expired cancellation guard and audit attribution. Both
+specs run once per selected run, with zero retries, in the same hosted job as
+the FieldOps driver journey. Repeated merge-group and nightly runs provide
+stability evidence. Failure artifacts retain the tested commit, screenshots
+and a Playwright action trace with network and credential-bearing fields
+removed for one day.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
