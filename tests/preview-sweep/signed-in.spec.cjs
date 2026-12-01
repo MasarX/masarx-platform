@@ -130,7 +130,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
           if (v2) {
             await screenshot(page, 'empty', main.locator('.state--empty'));
           } else {
-            const empty = main.getByTestId(app + '-resource-ready').locator('[data-state="empty"]').filter({
+            const empty = main.getByTestId(app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
               hasText: emptyMessage,
             });
             await screenshot(page, 'empty', empty, empty.getByText(emptyMessage, { exact: true }));
