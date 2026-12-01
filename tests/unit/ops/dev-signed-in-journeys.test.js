@@ -40,7 +40,7 @@ test('DEV journey accounts retain the original identities and bind two populated
 
 test('DEV journeys register a mask for each password before checking the deployment', async () => {
   const keys = ['finance_viewer', 'dispatcher', 'sender_user', 'sender_user_other', 'sender_user_empty'];
-  const passwords = keys.map(() => randomBytes(32).toString('base64url') + '%0A');
+  const passwords = keys.map(() => randomBytes(32).toString('base64url') + '%0A%25');
   const env = {
     GITHUB_ACTIONS: 'true',
     RUNNER_ENVIRONMENT: 'github-hosted',
@@ -58,7 +58,7 @@ test('DEV journeys register a mask for each password before checking the deploym
   try {
     await expect(run(env)).rejects.toThrow('Invalid DEV web alias configuration');
     expect(log.mock.calls.map(([line]) => line).sort()).toEqual(
-      passwords.map(password => '::add-mask::' + password.replace('%', '%25')).sort(),
+      passwords.map(password => '::add-mask::' + password.replaceAll('%', '%25')).sort(),
     );
   } finally {
     log.mockRestore();
