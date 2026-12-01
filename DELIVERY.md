@@ -86,7 +86,7 @@ QA supplies `scripts/ci-hosted/console-v2-auth-qa-fixture.cjs` and `scripts/ci-h
   - The Opus reviewer confirms, for each listed assertion, that it is no weaker. If any one is weaker, the review is NO_GO.
 
   Removing, skipping or weakening an assertion still needs a recorded Master exception, as do safety-rule, authorization, privacy, migration and concurrency tests. [Master standing rule](https://github.com/MasarX/masarx-platform/issues/486#issuecomment-7285630702)
-- Hosted Lint runs `lint:test-timing` on JavaScript and TypeScript test code. Wait for observable state or use a controlled clock. Use Playwright's retrying assertions for locator counts. An intentional deadline, bounded poll, pacing fixture, or count snapshot after a retrying wait on the same locator needs a line-level reason.
+- Hosted Lint runs the timing check in `lint:frontend` on JavaScript and TypeScript test code. Wait for observable state or use a controlled clock. Use Playwright's retrying assertions for locator counts. An intentional deadline, bounded poll, pacing fixture, or count snapshot after a retrying wait on the same locator needs a line-level reason.
 - Add property and edge-case tests for code that accepts untrusted or varied input. Exercise parsers, limits, boundaries, time zones and daylight saving transitions where they apply.
 - For every bug that reached `main`, add its failing case as a regression test or a row in the project's golden cases.
 - Fix failures at their source. New failures block landing. Never rerun an unchanged failure or use retries, skips or longer timeouts to turn a failing check green. The existing exceptions are listed under [Deviations](#deviations).

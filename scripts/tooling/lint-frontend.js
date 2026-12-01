@@ -1,4 +1,5 @@
 /* eslint-disable no-console */
+const { spawnSync } = require('node:child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -48,15 +49,10 @@ const allowMatchers = {
   appContextImport: (config.allow?.appContextImport || []).map((pattern) => new RegExp(pattern)),
 };
 
-function resolveScanRoots(argv) {
-  const args = (argv || []).slice(2).filter((arg) => arg && !arg.startsWith('-'));
-  const roots = args.length ? args : ['apps', 'packages'];
-  return roots
-    .map((dir) => (path.isAbsolute(dir) ? dir : path.join(repoRoot, dir)))
-    .filter((dir) => fs.existsSync(dir));
-}
-
-const scanRoots = resolveScanRoots(process.argv);
+const scanArgs = process.argv.slice(2).filter((arg) => arg && !arg.startsWith('-'));
+const scanRoots = (scanArgs.length ? scanArgs : ['apps', 'packages'])
+  .map((dir) => (path.isAbsolute(dir) ? dir : path.join(repoRoot, dir)))
+  .filter((dir) => fs.existsSync(dir));
 
 const allowedExtensions = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']);
 const ignoredDirs = new Set([
@@ -301,6 +297,23 @@ if (violations.length) {
   }
   console.error(`[lint:frontend] ${violations.length} issue(s) found.`);
   process.exit(1);
+}
+
+if (scanArgs.length === 0) {
+  const extension = '{js,jsx,cjs,mjs,ts,tsx,cts,mts}';
+  const eslint = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
+  const result = spawnSync(process.execPath, [
+    eslint,
+    '--config', 'config/tooling/eslint.test-timing.mjs',
+    '--no-error-on-unmatched-pattern',
+    `tests/**/*.${extension}`,
+    `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
+    `**/*.{test,spec,e2e}.${extension}`,
+    'config/tooling/jest*.{js,cjs,mjs,ts}',
+  ], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+  console.log('[lint:frontend] Test timing OK');
 }
 
 console.log('[lint:frontend] OK');
