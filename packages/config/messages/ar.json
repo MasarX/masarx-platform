@@ -313,6 +313,26 @@
         "noTask": "لا توجد مهمة"
       }
     },
+    "tenantSignup": {
+      "reviewForm": {
+        "unsavedWarning": "هل تريد مغادرة هذه المراجعة دون إرسال تغييراتك؟",
+        "blocked": "المراجعة محظورة لهذا الطلب.",
+        "toastSubmitted": "تم إرسال المراجعة",
+        "toastFailed": "فشلت المراجعة",
+        "decision": "القرار",
+        "selectDecision": "اختر القرار",
+        "approve": "اعتماد",
+        "reject": "رفض",
+        "reason": "السبب",
+        "reasonPlaceholder": "ملاحظات القرار وسياقه",
+        "inviteRedirect": "إعادة توجيه الدعوة (مطلوبة للاعتماد)",
+        "applying": "جارٍ التطبيق...",
+        "apply": "تطبيق القرار",
+        "approvalNote": "يؤدي الاعتماد إلى إنشاء حساب المؤسسة وتفعيله.",
+        "failed": "فشلت المراجعة.",
+        "updated": "تم تحديث الطلب."
+      }
+    },
     "tenantUsers": {
       "invite": "دعوة مستخدم",
       "resend": "إعادة إرسال الدعوة",

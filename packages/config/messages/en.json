@@ -313,6 +313,26 @@
         "noTask": "No task"
       }
     },
+    "tenantSignup": {
+      "reviewForm": {
+        "unsavedWarning": "Leave this review without submitting your changes?",
+        "blocked": "Review is blocked for this request.",
+        "toastSubmitted": "Review submitted",
+        "toastFailed": "Review failed",
+        "decision": "Decision",
+        "selectDecision": "Select decision",
+        "approve": "Approve",
+        "reject": "Reject",
+        "reason": "Reason",
+        "reasonPlaceholder": "Decision notes and context",
+        "inviteRedirect": "Invite redirect (required for approval)",
+        "applying": "Applying...",
+        "apply": "Apply decision",
+        "approvalNote": "Approval creates and activates the organization account.",
+        "failed": "Review failed.",
+        "updated": "Request updated."
+      }
+    },
     "tenantUsers": {
       "invite": "Invite user",
       "resend": "Resend invitation",
