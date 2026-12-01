@@ -354,10 +354,14 @@ describe('public CI workflow contract', () => {
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
   });
 
-  test('sets the Unit Jest timeout using the Lint completion-delay sample', () => {
+  test('sets the Unit Jest timeout for shard 1 with Lint and completion delay', () => {
     const { jobs: { unit } } = require('../../../.github/ci-timings.json');
-    const p95 = Math.max(unit.pre_lint_unit_sample.p95_minutes, unit.completion_delay_sample.p95_minutes);
-    expect(workflow.jobs.unit['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+    const { pre_lint_unit_sample: unitSample, standalone_lint_sample: lintSample, completion_delay_sample: completionSample } = unit;
+    const projectedMinutes = unitSample.p95_minutes + lintSample.p95_minutes
+      + completionSample.max_delay_seconds / 60;
+    const timeout = workflow.jobs.unit['timeout-minutes'];
+    expect(timeout).toBe(Math.ceil(projectedMinutes * 1.25));
+    expect(timeout).toBeGreaterThanOrEqual(completionSample.p95_minutes);
   });
 
   test('requires every producer and rejects unexpected skips', () => {

@@ -296,7 +296,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 13
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)

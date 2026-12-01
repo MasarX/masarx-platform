@@ -30,13 +30,22 @@
     "unit": {
       "runs": 0,
       "status": "unsampled",
-      "reason": "Lint now runs on Unit Jest shard 1. Sample the slowest leg after 25 runs.",
+      "reason": "No combined Unit Jest shard 1 and Lint timing sample exists yet. Sample the slowest leg after 25 selected runs.",
       "pre_lint_unit_sample": {
         "runs": 25,
         "p95_minutes": 4.4,
         "max_minutes": 4.616667
       },
+      "standalone_lint_sample": {
+        "measured_at": "2026-12-01",
+        "runs": 25,
+        "first_run": 46680339649,
+        "last_run": 46708941090,
+        "p95_minutes": 1.383333,
+        "max_minutes": 1.4
+      },
       "completion_delay_sample": {
+        "max_delay_seconds": 233,
         "runs": 27,
         "first_run": 46696421113,
         "last_run": 46708941090,
@@ -117,7 +126,7 @@
         "unit"
       ],
       "source": "https://github.com/MasarX/masarx-platform/issues/1467",
-      "reason": "The successful merge-group sample excludes jobs cancelled after their steps passed. Until the combined job is sampled, apply the standard margin to the larger p95 of the pre-Lint Unit Jest sample and the standalone Lint completion-delay sample."
+      "reason": "Shard 1 runs Unit Jest and Lint in sequence and sets the shared matrix limit. Until combined measurements exist, add the pre-Lint Unit Jest and successful standalone Lint p95s to the 233-second delay from the last completed step to job completion in run 46700615379. Apply the standard 25% margin and round up to whole minutes, keeping the observed incident p95 as a floor."
     },
     {
       "jobs": [
