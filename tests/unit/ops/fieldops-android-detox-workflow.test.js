@@ -8,23 +8,47 @@ const yaml = require('yaml');
 const root = path.resolve(__dirname, '../../..');
 const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
 const image = workflow.env.FIELDOPS_ANDROID_SYSTEM_IMAGE;
+const restore = workflow.jobs.detox.steps.find(step => step.id === 'android_sdk_cache');
 const install = workflow.jobs.detox.steps.find(step => step.name === 'Install verified Android emulator packages');
+const save = workflow.jobs.detox.steps.find(step => step.uses?.startsWith('actions/cache/save@'));
 const buildTools = workflow.jobs['fixture-detox'].env.ANDROID_BUILD_TOOLS;
 
-test('both Detox legs verify the same pinned emulator SDK before installing dependencies', () => {
+test('both Detox legs restore exact SDK pins and save verified misses only from trusted main runs', () => {
   for (const job of Object.values(workflow.jobs)) {
-    expect(job.steps[2]).toEqual(install);
+    expect(job.steps.slice(2, 5)).toEqual([restore, install, save]);
   }
-  for (const prefix of ['EMULATOR', 'SYSTEM_IMAGE']) {
-    expect(install.env[prefix + '_URL']).toMatch(/^https:\/\/dl\.google\.com\/.+-\w+\.zip$/);
-    expect(install.env[prefix + '_SHA1']).toMatch(/^[a-f0-9]{40}$/);
+  const packages = ['EMULATOR', 'SYSTEM_IMAGE', 'PLATFORM', 'BUILD_TOOLS', 'NDK', 'CMAKE'];
+  expect(restore.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+  expect(restore.with).toEqual({
+    path: install.env.SDK_ARCHIVES,
+    key: "${{ format('fieldops-sdk-v1-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}-{8}', " +
+      'runner.os, runner.arch, github.job, ' + packages.map(name => 'env.' + name + '_SHA1').join(', ') + ') }}',
+  });
+  for (const prefix of packages) {
+    expect(workflow.env[prefix + '_URL']).toMatch(/^https:\/\/dl\.google\.com\/.+-\w+\.zip$/);
+    expect(workflow.env[prefix + '_SHA1']).toMatch(/^[a-f0-9]{40}$/);
   }
+  expect(install.name).toBe('Install verified Android emulator packages');
+  expect(install.if).toBeUndefined();
+  expect(install.env.SDK_CACHE_HIT).toBe('${{ steps.android_sdk_cache.outputs.cache-hit }}');
+  expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
+  expect(save.with).toEqual({ path: restore.with.path, key: '${{ steps.android_sdk_cache.outputs.cache-primary-key }}' });
+  expect(save.if).toBe("${{ github.ref == 'refs/heads/main' && " +
+    "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && " +
+    "steps.android_sdk_cache.outputs.cache-hit != 'true' }}");
+  expect(install.env.KEEP_SDK_ARCHIVES).toBe(save.if);
 });
 
-function installWithFixtures(badPackage, job = 'detox') {
+function installWithFixtures(badPackage, job = 'detox', cacheHit = false) {
   const sdk = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-sdk-'));
   const digest = text => createHash('sha1').update(text).digest('hex');
   try {
+    if (cacheHit) {
+      const archives = path.join(sdk, 'archives');
+      fs.mkdirSync(archives);
+      fs.writeFileSync(path.join(archives, 'emulator.zip'), 'emulator');
+      fs.writeFileSync(path.join(archives, image.split(';').at(-1) + '.zip'), badPackage === 'image' ? 'truncated' : 'image');
+    }
     const existingBuildTools = path.join(sdk, 'build-tools', buildTools, 'source.properties');
     if (job === 'fixture-detox') {
       fs.mkdirSync(path.dirname(existingBuildTools), { recursive: true });
@@ -58,6 +82,9 @@ unzip() {
         ...process.env,
         BASH_ENV: '',
         ANDROID_HOME: '.',
+        SDK_ARCHIVES: 'archives',
+        SDK_CACHE_HIT: String(cacheHit),
+        KEEP_SDK_ARCHIVES: 'false',
         GITHUB_JOB: job,
         FIELDOPS_ANDROID_SYSTEM_IMAGE: image,
         EMULATOR_URL: 'https://example.invalid/emulator',
@@ -114,6 +141,20 @@ test('installs both archives in the SDK after their checksums match', () => {
   expect(result).toMatchObject({ status: 0, installedImage: true });
   expect(result.emulatorPackage).toContain('<localPackage path="emulator">');
   expect(result.emulatorPackage).toMatch(/<major>1<\/major>\s+<minor>2<\/minor>\s+<micro>3<\/micro>/);
+});
+
+test('installs both verified archives on a cache hit without downloading them', () => {
+  const result = installWithFixtures('', 'detox', true);
+  expect(result).toMatchObject({ status: 0, installedImage: true });
+  expect(result.output).not.toContain('downloaded ');
+});
+
+test('rejects a corrupted cached archive before unpacking it', () => {
+  const result = installWithFixtures('image', 'detox', true);
+  expect(result).toMatchObject({ status: 1, installedImage: false });
+  expect(result.output).toContain('Checksum mismatch for Android SDK package ' + image + '.');
+  expect(result.output).not.toContain('downloaded ');
+  expect(result.output).not.toContain('unpacked ' + image.split(';').at(-1));
 });
 
 test('rejects a truncated Build-Tools archive before unpacking or replacing the runner copy', () => {
