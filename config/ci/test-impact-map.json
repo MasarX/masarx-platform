@@ -344,6 +344,19 @@
         "mobile",
         "portal"
       ]
+    },
+    {
+      "id": "ui-jest",
+      "include_re": [
+        "^\\.github/workflows/public-ci\\.yml$",
+        "^config/tooling/jest\\.(?:config\\.ui\\.js|ui-environment\\.cjs)$",
+        "^scripts/ci-hosted/(?:jest|suite-coverage)\\.cjs$"
+      ],
+      "exclude_re": [],
+      "required_suites": [
+        "test_ui"
+      ],
+      "propagates_to": []
     }
   ]
 }

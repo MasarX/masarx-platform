@@ -1,4 +1,6 @@
 const fs = require('node:fs');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
@@ -61,13 +63,27 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
   });
 
-  test('keeps two unit shards, one UI job and grouped app checks', () => {
+  test('keeps grouped app checks and runs Ui Jest in two non-cancelling shards', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
     expect(jobs.unit.strategy.matrix.shard).toEqual([1, 2]);
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
-    expect(jobs.ui.strategy).toBeUndefined();
-    expect(jobs.ui.env?.JEST_SHARD).toBeUndefined();
+    expect(jobs.ui.name).toBe('Ui Jest (' + shard + ')');
+    expect(jobs.ui.strategy).toEqual({ 'fail-fast': false, matrix: { shard: [1, 2] } });
+    expect(jobs.ui.env.JEST_SHARD).toBe(shard);
+    expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
+    expect(jobs.ui['timeout-minutes']).toBe(20);
+    const run = jobs.ui.steps.find(step => step.name === 'Run subject');
+    const upload = jobs.ui.steps.find(step => step.name === 'Upload ui-summary');
+    expect(run.env.UI_JEST_PROGRESS).toBe('1');
+    expect(run['timeout-minutes']).toBeLessThan(jobs.ui['timeout-minutes']);
+    expect(upload.if).toBe("${{ always() && steps.jest.outputs.present == 'true' }}");
+    expect(upload.with.name).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
+    expect(jobs.ui.steps.indexOf(upload)).toBeLessThan(jobs.ui.steps.findIndex(step => step.id === 'sweep-browser'));
+    expect(jobs.ui.steps.find(step => step.name === 'Run Console v2 Vitest').if).toContain('matrix.shard == 1');
+    expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if).toContain('matrix.shard == 1');
+    expect(jobs.ui.steps.find(step => step.id === 'sweep-browser').if).toContain('matrix.shard == 2');
     expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
     expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
     const consoleSteps = jobs['build-console'].steps;
@@ -102,6 +118,7 @@ describe('public CI workflow contract', () => {
     // The largest PR also runs the single PR-only dependency review job.
     const largestGraphs = { pull_request: count + 1, merge_group: count };
     expect(largestGraphs).toEqual({ pull_request: 20, merge_group: 19 });
+    expect(workflow.jobs.lint).toBeUndefined();
     const jobLimit = 20;
     expect(jobLimit - largestGraphs.pull_request).toBe(0);
     expect(jobLimit - largestGraphs.merge_group).toBe(1);
@@ -132,7 +149,6 @@ describe('public CI workflow contract', () => {
     const affected = {
       'database-build': ['database'],
       'database-pgtap': ['database'],
-      unit: ['unit'],
       ui: ['ui', 'typecheck'],
       'build-console': ['build_console'],
       'build-portal-landing': ['build_portal', 'build_landing'],
@@ -167,7 +183,7 @@ describe('public CI workflow contract', () => {
 
   test('shares the locked workspace setup and keeps visual prerequisites first', () => {
     const { jobs } = workflow;
-    for (const name of ['lint', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines']) {
+    for (const name of ['unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines']) {
       const setup = jobs[name].steps.find(step => step.uses?.startsWith('actions/setup-node@'));
       const install = jobs[name].steps.find(step => step.id === 'install');
       expect(setup.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
@@ -181,6 +197,26 @@ describe('public CI workflow contract', () => {
     expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
+  });
+
+  test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
+    const { jobs } = workflow;
+    expect(jobs.lint).toBeUndefined();
+    expect(jobs.unit.if).toBe('${{ !cancelled() }}');
+    expect(jobs.unit.env.UNIT_REQUESTED)
+      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}");
+    expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("env.UNIT_REQUESTED == 'true'");
+    expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
+    const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
+    expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
+    expect(inventory.if).toContain('!cancelled() && matrix.shard == 1');
+    const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
+    expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
+    expect(jobs.unit.steps.find(step => step.id === 'lint_run').if).toContain('!cancelled() && matrix.shard == 1');
+    const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
+    expect(summary.env).toMatchObject({ UNIT: '${{ steps.unit_jest.outcome }}', LINT: '${{ steps.lint_run.outcome }}' });
+    expect(jobs['ci-gate'].needs).toContain('unit');
+    expect(jobs['ci-gate'].steps[0].run).not.toContain("'unit': ('unit',)");
   });
 
   test('sets the ci-gate timeout from its measured p95', () => {
@@ -223,6 +259,39 @@ describe('public CI workflow contract', () => {
     expect(body).toContain('node scripts/ci-hosted/backend.cjs');
   });
 
+  test('rejects a missing, failed or overlapping Ui Jest shard even when the matrix reports success', () => {
+    const gate = workflow.jobs['ci-gate'];
+    const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
+    expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
+    const code = check.run.split('\n').slice(1, -2).join('\n');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
+    const sha = 'a'.repeat(40);
+    const execute = () => spawnSync('python3', ['-I', '-c', code], {
+      cwd, encoding: 'utf8', env: { ...process.env, UI_SHARD_COUNT: '2', GITHUB_RUN_ID: '1', GITHUB_SHA: sha },
+    });
+    function writeShard(index, file, ok = true, attempt = 1) {
+      const directory = path.join(cwd, 'ci-reports', 'ui-result', 'ui-summary-' + index + '-1-' + attempt);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'jest-results.ui.' + index + '-of-2.json'),
+        JSON.stringify({ lane: 'ui', shard: index + '/2', sha, ok, suites: [{ file }] }));
+      fs.writeFileSync(path.join(directory, 'ui-progress.jsonl'),
+        ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
+    }
+    try {
+      writeShard(1, 'tests/ui/first.test.tsx');
+      expect(execute().stderr).toContain('Missing Ui Jest report for shard 2/2');
+      writeShard(2, 'tests/ui/first.test.tsx');
+      expect(execute().stderr).toContain('Empty or overlapping Ui Jest results for shard 2/2');
+      writeShard(2, 'tests/ui/second.test.tsx');
+      expect(execute().status).toBe(0);
+      writeShard(2, 'tests/ui/second.test.tsx', false, 2);
+      expect(execute().stderr).toContain('Invalid Ui Jest report for shard 2/2');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('requires selected database coverage inside ci-gate after the trusted review verdict', () => {
     const gate = workflow.jobs['ci-gate'];
     const base = gate.steps.find(step => step.id === 'verdict-base');
@@ -250,6 +319,7 @@ describe('public CI workflow contract', () => {
     expect(setupNode.with.cache).toBeUndefined();
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
     expect(downloads.map(step => step.with.pattern)).toEqual([
+      'ui-summary-*-${{ github.run_id }}-*',
       'backend-summary-${{ github.run_id }}-*',
       'pgtap-summary-*-${{ github.run_id }}-*',
     ]);
@@ -272,7 +342,7 @@ describe('public CI workflow contract', () => {
     expect(ui.env.UI_REQUESTED)
       .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}");
     expect(detect.if)
-      .toBe("${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)
       .toBe("env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'");

@@ -37,14 +37,16 @@ The [delivery checks](../../DELIVERY.md#checks) describe affected PR runs and th
 
 Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
-The required CI lint job inventories tracked test files, runner configurations and
+The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted
 runners, the post-DEV browser report and the
 [suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
 uses the runners' file-listing mode.
 
-The UI job shares its locked dependency setup with Typecheck. Each runs for its
-own set of affected inputs, and a failure in either fails the required gate.
+The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
+runs for its own set of affected inputs. The suite inventory checks that the
+Ui Jest shards partition the whole suite, and the gate requires every selected
+shard to finish and report its test files.
 
 Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.

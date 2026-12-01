@@ -27,20 +27,15 @@
       "p95_minutes": 0.35,
       "max_minutes": 0.383333
     },
-    "lint": {
-      "runs": 25,
-      "p95_minutes": 1.233333,
-      "max_minutes": 1.466667
-    },
     "unit": {
-      "runs": 25,
-      "p95_minutes": 4.4,
-      "max_minutes": 4.616667
+      "runs": 0,
+      "status": "unsampled",
+      "reason": "Lint now runs on Unit Jest shard 1. Sample the slowest leg after 25 runs."
     },
     "ui": {
       "runs": 0,
       "status": "unsampled",
-      "reason": "The historical sample predates typechecking in Ui Jest. The interim 20-minute limit adds the earlier ui p95 (12.55 min) and typecheck p95 (2.12 min) plus margin; a pull request run with signed-in captures took 16.0 min. Resample after 25 runs, #1149."
+      "reason": "The single Ui Jest job measured 16.65 minutes at p95 on 192 successful first-attempt pull request runs. Sample the slowest matrix leg after 25 selected runs."
     },
     "build-console": {
       "runs": 25,

@@ -16,7 +16,9 @@ module.exports = {
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),
   ...JEST_SCRIPT_WORKERS,
   roots: WORKTREE_JEST_ROOTS,
-  testEnvironment: "jsdom",
+  testEnvironment: process.env.UI_JEST_PROGRESS === "1"
+    ? "<rootDir>/config/tooling/jest.ui-environment.cjs"
+    : "jsdom",
   testTimeout: 15000,
   testMatch: ["**/tests/ui/**/*.test.ts?(x)"],
   testPathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,

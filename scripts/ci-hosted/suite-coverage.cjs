@@ -59,7 +59,24 @@ function coverageErrors(discovered, covered, quarantine, today) {
   return errors;
 }
 
+function checkUiShards(inventory, shards) {
+  const remaining = new Set(inventory);
+  assert(remaining.size && remaining.size === inventory.length, 'Invalid Ui Jest unsharded inventory');
+  assert(Array.isArray(shards) && shards.length > 1, 'Missing Ui Jest shards');
+  for (const files of shards) {
+    assert(files.length, 'Empty Ui Jest shard inventory');
+    for (const file of files) {
+      assert(remaining.delete(file), 'Duplicate or unexpected Ui Jest file: ' + path.relative(process.cwd(), file));
+    }
+  }
+  assert.equal(remaining.size, 0, 'Unassigned Ui Jest files: ' + [...remaining].map(file => path.relative(process.cwd(), file)).join(', '));
+}
+
 function selfCheck() {
+  checkUiShards(['a', 'b'], [['a'], ['b']]);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], ['a']]), /Duplicate or unexpected/);
+  assert.throws(() => checkUiShards(['a', 'b', 'c'], [['a'], ['b']]), /Unassigned/);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], []]), /Empty/);
   const row = { owner: 'MasarX QA', reason: 'Example', expires: '2000-01-02', match: ['tests/example/*.test.js'] };
   const file = 'tests/example/new.test.js';
   assert.deepEqual(coverageErrors([file], new Set(), [], '2000-01-02'), ['No CI job or quarantine: ' + file]);
@@ -125,7 +142,13 @@ function ciCoverage(files) {
     ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
   ]) {
     step(job, command);
-    addFiles(covered, listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand']));
+    const listJest = (...args) => listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand', ...args]);
+    const inventory = listJest();
+    if (kind === 'ui') {
+      const shards = ci.jobs[job].strategy.matrix.shard;
+      checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)));
+    }
+    addFiles(covered, inventory);
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
   }

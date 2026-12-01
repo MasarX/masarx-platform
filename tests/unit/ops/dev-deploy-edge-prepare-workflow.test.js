@@ -25,12 +25,12 @@ test('installs the root lockfile with scripts disabled before preparing deploy e
 });
 
 test('runs the deploy edge commands after locked dependencies are ready in CI lint', () => {
-  const steps = ci.jobs.lint.steps;
+  const steps = ci.jobs.unit.steps;
   const install = steps.find(step => step.id === 'install');
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
   const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-  expect(check.if).toBe(install.if);
+  expect(check.if).toContain("matrix.shard == 1 && steps.install.outcome == 'success'");
   expect(ci.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(check));
   expect(edgeCommands(check)).toEqual(edgeCommands(prepare));

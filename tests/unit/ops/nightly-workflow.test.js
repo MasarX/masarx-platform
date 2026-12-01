@@ -39,9 +39,9 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
 });
 
 test('runs full lint on a schedule without needing an event base SHA', () => {
-  const lint = publicCi.jobs.lint;
+  const lint = publicCi.jobs.unit;
   const base = lint.steps.find(step => step.name === 'Fetch lint base');
-  expect(base.if).toBe("github.event_name != 'schedule'");
+  expect(base.if).toContain("matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule'");
 
   const prep = lint.steps.find(step => step.id === 'edge_prep');
   const result = spawnSync('bash', ['--noprofile', '--norc', '-ec', `
@@ -57,7 +57,7 @@ test('runs full lint on a schedule without needing an event base SHA', () => {
 });
 
 test('checks managed grants across active migrations when the schedule has no diff base', () => {
-  const lint = publicCi.jobs.lint.steps.find(step => step.name === 'Run lint');
+  const lint = publicCi.jobs.unit.steps.find(step => step.name === 'Run lint');
   expect(lint.env.MANAGED_GRANTS_LINT_MODE)
     .toBe("${{ github.event_name == 'schedule' && 'full' || 'changed' }}");
   const result = spawnSync(process.execPath, ['scripts/ops/ci/lint-supabase-managed-grants.js'], {
