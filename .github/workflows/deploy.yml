@@ -594,6 +594,20 @@ jobs:
             fi
             echo "::notice::$GITHUB_JOB skipped: not configured"
           fi
+      - name: Require hosted Landing Turnstile configuration
+        id: turnstile-config
+        env:
+          LANDING_TURNSTILE_SITE_KEY: &landing-turnstile-site-key ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
+          HAS_MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}
+        run: |
+          if [[ ! "$LANDING_TURNSTILE_SITE_KEY" =~ [^[:space:]] ]]; then
+            echo '::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
+          if [[ "$HAS_MARKETING_TURNSTILE_SECRET_KEY" != true ]]; then
+            echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -665,10 +679,15 @@ jobs:
           LABEL_RENDERER_CORS_ALLOW_ORIGINS: ${{ vars.LABEL_RENDERER_CORS_ALLOW_ORIGINS }}
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
+          MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.DEPLOY_ENV == 'dev' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
+          if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
+            echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
           mapfile -t edge_deploy < edge-deploy.tsv
           if (( ${#edge_deploy[@]} == 0 )); then
             echo '::error::The Edge deployment list is empty.'
@@ -730,6 +749,8 @@ jobs:
             exit 1
           fi
           node scripts/deploy/append-function-cors.mjs
+          printf 'MARKETING_TURNSTILE_SECRET_KEY=%s\n' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"
+          unset MARKETING_TURNSTILE_SECRET_KEY
           if [[ "$DEPLOY_ENV" == dev ]]; then
             printf 'EDGE_ENVIRONMENT=%s\n' "$DEPLOY_ENV" >> "$secret_file"
           fi
@@ -1433,6 +1454,7 @@ jobs:
       - name: Build landing and install locked CLIs
         if: steps.guard.outputs.configured == 'true'
         env:
+          LANDING_TURNSTILE_SITE_KEY: *landing-turnstile-site-key
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_CONTACT_ENDPOINT }}
