@@ -83,7 +83,7 @@ import {
   resolveSafeAppBasePath,
   resolveSafeHref,
 } from "./url-guard";
-import { hasCapability, resolveCapabilitySet, isResourceReadScopeAllowed } from "./capabilities";
+import { canCreateResource, hasCapability, resolveCapabilitySet, isResourceReadScopeAllowed } from "./capabilities";
 
 type SortDirection = "asc" | "desc";
 type ResourceViewEntry = UiTableView & {
@@ -1091,6 +1091,11 @@ export async function ResourcePage({
   const importConfigured = resolveImportEnabled(resource);
   const importAllowed =
     importConfigured && hasCapability(capabilitySet, importCapability);
+  const portalImportCreateCapability =
+    resourceKey === "recipients" ? "recipients.write" : resource?.capability_write;
+  const showImportAction =
+    appKey !== "portal" || (resourceKey !== "shipments" && resourceKey !== "recipients") ||
+    (importAllowed && canCreateResource(capabilitySet, me?.org?.id, portalImportCreateCapability));
   const importDisabledReason =
     resource && !importConfigured
       ? t("actions.importDisabled")
@@ -1111,7 +1116,7 @@ export async function ResourcePage({
       })
     : null;
   const importAction =
-    resource && importHref ? (
+    showImportAction && resource && importHref ? (
       <ResourceImportLauncher
         appBasePath={appBasePath}
         resourceKey={resourceKey}

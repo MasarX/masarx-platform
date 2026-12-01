@@ -139,24 +139,25 @@ function sqlRisk(sql) {
   return '';
 }
 
-function pendingRisks(directory, appliedRevision, approvals) {
+function inspectPendingMigrations(directory, appliedRevision, approvals) {
   if (!/^\d{10,14}$/.test(appliedRevision)) throw new Error('Invalid applied migration revision');
   if (!validateApprovals(approvals)) {
     const [, index, field] = validateApprovals.errors[0].instancePath.split('/');
-    if (index === undefined) return [`${approvalPath} must contain an array of approval rows.`];
+    if (index === undefined) return { risks: [`${approvalPath} must contain an array of approval rows.`] };
     const file = approvals[index]?.file;
     const row = `approval row ${Number(index) + 1}${field ? ` (${field})` : ''}`;
     const name = typeof file === 'string' && migrationName.test(file) ? `${file}: ` : '';
-    return [`${name}${row} is invalid in ${approvalPath}.`];
+    return { risks: [`${name}${row} is invalid in ${approvalPath}.`] };
   }
   const approvalsByFile = new Map();
   for (const [index, { file, sha256 }] of approvals.entries()) {
     const row = index + 1;
     const previous = approvalsByFile.get(file);
-    if (previous) return [`${file}: duplicate approval rows ${previous.row} and ${row} in ${approvalPath}.`];
+    if (previous) return { risks: [`${file}: duplicate approval rows ${previous.row} and ${row} in ${approvalPath}.`] };
     approvalsByFile.set(file, { sha256, row });
   }
   const risks = [];
+  let receiptGuardPending = false;
   const versions = new Set();
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const name = entry.name;
@@ -168,6 +169,8 @@ function pendingRisks(directory, appliedRevision, approvals) {
     if (revision <= appliedRevision) continue;
     const bytes = readFileSync(join(directory, name));
     const sql = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // Receipt guards compare the live plan against this predecessor row.
+    receiptGuardPending ||= /\bmarketplace_review_readback_state_v1\b/i.test(sql) && /'plan_after'/i.test(sql);
     const risk = sqlRisk(sql);
     if (!risk) continue;
     const approval = approvalsByFile.get(name);
@@ -177,32 +180,38 @@ function pendingRisks(directory, appliedRevision, approvals) {
       risks.push(`${name} (${risk}; SHA-256 mismatch for approval row ${approval.row} in ${approvalPath})`);
     }
   }
-  return risks.sort();
+  return { risks: risks.sort(), receiptGuardPending };
 }
 
-function deployRisks() {
+function pendingRisks(directory, appliedRevision, approvals) {
+  return inspectPendingMigrations(directory, appliedRevision, approvals).risks;
+}
+
+function inspectDeployMigrations() {
   let approvals;
   try {
     approvals = JSON.parse(readFileSync(join(__dirname, '../..', approvalPath), 'utf8'));
   } catch {
-    return [`${approvalPath} is missing, unreadable or invalid JSON.`];
+    return { risks: [`${approvalPath} is missing, unreadable or invalid JSON.`] };
   }
-  return pendingRisks('supabase/migrations', process.env.APPLIED_MIGRATION_REVISION, approvals);
+  return inspectPendingMigrations('supabase/migrations', process.env.APPLIED_MIGRATION_REVISION, approvals);
 }
 
 if (require.main === module) {
-  let reasons;
+  let result;
   try {
-    reasons = deployRisks();
+    result = inspectDeployMigrations();
   } catch {
-    reasons = ['The linked migration history or local migration inventory could not be verified.'];
+    result = { risks: ['The linked migration history or local migration inventory could not be verified.'] };
   }
-  if (reasons.length) {
-    const lines = reasons.map(reason => `- ${reason}`);
+  if (result.risks.length) {
+    const lines = result.risks.map(reason => `- ${reason}`);
     const summary = ['## Deployment held by the pending migration screen', '', ...lines, ''].join('\n');
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
     process.exitCode = 1;
+  } else {
+    console.log(result.receiptGuardPending ? 'receipt_guarded' : 'passed');
   }
 }
 
-module.exports = { pendingRisks, sqlRisk };
+module.exports = { inspectPendingMigrations, pendingRisks, sqlRisk };

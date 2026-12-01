@@ -90,10 +90,28 @@ SELECT NOT EXISTS (
 \endif
 \else
 \setenv APPLIED_MIGRATION_REVISION :applied_revision
-\! node scripts/deploy/check-pending-migrations.cjs
-\if :SHELL_ERROR
+\set screen_result `node scripts/deploy/check-pending-migrations.cjs`
+SELECT :'screen_result' IN ('passed', 'receipt_guarded') AS screen_passed \gset
+\if :screen_passed
+\else
 \echo pending_migrations_held
 \quit
+\endif
+\if :screen_only
+-- The first receipt is created by 20261114121000. Earlier targets have no sealed predecessor to compare.
+SELECT :'screen_result' = 'receipt_guarded' AND :'applied_revision' >= '20261114121000'
+  AS receipt_preflight_required \gset
+\if :receipt_preflight_required
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\i scripts/deploy/dev-executor-plan-diagnostic.sql
+ROLLBACK;
+\echo :executor_plan_report
+\if :executor_plan_ok
+\else
+\echo executor_plan_held
+\quit
+\endif
+\endif
 \endif
 \endif
 \! printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
@@ -144,7 +162,18 @@ SELECT EXISTS (
 SQL
 )" || refuse
 
+# The read-only diagnostic emits catalog evidence before the final pre-apply state.
+if [[ "$mode" == screen && "$state" == *$'\n'* ]]; then
+  report="${state%$'\n'*}"
+  state="${state##*$'\n'}"
+  [[ "$state" == screened || "$state" == executor_plan_held ]] || refuse
+  printf '%s\n' "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+fi
+
 case "$state" in
+  executor_plan_held)
+    echo '::error::DEV executor receipt preflight failed (#1351). See the seal status and missing or extra plan rows in the summary.' >&2
+    exit 1 ;;
   screened) printf 'pending_migration_screen=passed\n' ;;
   fresh|closure_applied|ready) printf 'executor_plan_preapply=%s\n' "$state" ;;
   renderer_fresh) printf 'renderer_upgrade_preapply=fresh\n' ;;
