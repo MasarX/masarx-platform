@@ -6,6 +6,8 @@ import * as arRaw from "../../packages/config/messages/ar.json";
 import * as enRaw from "../../packages/config/messages/en.json";
 import { TrendChart } from "../../packages/ui/src/charts/trend-chart";
 import { CustomerShipmentChangeReviewForm } from "../../packages/ui/src/customer-shipment-change-review-form";
+import { CustomerShipmentChangesPage } from "../../packages/ui/src/customer-shipment-changes-page";
+import { createUiServerClient } from "@masarx/api/server";
 import { renderWithIntl } from "./test-utils";
 
 let mockLocale = "en";
@@ -28,12 +30,16 @@ jest.mock("@masarx/api/server", () => ({ createUiServerClient: jest.fn() }));
 
 jest.mock("../../packages/ui/src/command-registry", () => ({ fetchCommandRegistry: jest.fn() }));
 
+// The page test reads the props the page hands to ResourcePage, so the list itself is not rendered.
+jest.mock("../../packages/ui/src/resource-page", () => ({ ResourcePage: () => null }));
+
 type Messages = Record<string, unknown>;
 type Catalog = {
   ui: {
     customerShipmentChanges: Record<string, string>;
     charts: Record<string, string>;
     commandCatalog: { fields: Record<string, string> };
+    shipmentAmendCancel: Record<string, string>;
   };
 };
 const catalogs = {
@@ -232,5 +238,147 @@ describe("Command catalog text", () => {
     const fields = catalogs[locale].ui.commandCatalog.fields;
     expect(markup).toMatch(new RegExp(`<dt[^>]*>${fields.bindingStage}</dt><dd[^>]*>binding-1/stage-1</dd>`));
     if (locale === "ar") expect(markup).not.toContain(catalogs.en.ui.commandCatalog.fields.bindingStage);
+  });
+});
+
+type PageText = Record<"tabs" | "requestTypes" | "columns" | "sections" | "decisions" | "fields", Record<string, string>>;
+type PageProps = {
+  description: string;
+  headerActions: React.ReactElement;
+  renderDetailFooter: (args: { detail: Record<string, unknown>; detailError: null; detailId: string }) => React.ReactElement;
+};
+
+const pageText = (locale: Locale) => catalogs[locale].ui.customerShipmentChanges as unknown as PageText;
+
+const pendingDetail = {
+  status: "open",
+  request_type_key: "reschedule_date",
+  request_outcome: "pending_review",
+  shipment_status_snapshot: "out_for_delivery",
+  changed_fields: ["promised_delivery_date", "address.landmark", "notes"],
+  metadata: {
+    before_snapshot: { promised_delivery_date: "2026-12-02", address: { landmark: "Blue gate" } },
+    requested_snapshot: { promised_delivery_date: "2026-12-04", address: { landmark: "Blue gate" } },
+    current_snapshot: { promised_delivery_date: "2026-12-02" },
+  },
+};
+
+const appliedDetail = {
+  status: "resolved",
+  status_reason: "applied",
+  request_type_key: "location_change",
+  changed_fields: ["address.map_pin.lat", "address.map_pin.lng"],
+  metadata: {
+    request_outcome: "applied",
+    review_reason: "Synthetic reason",
+    last_apply_error: { code: "E1", message: "synthetic" },
+    before_snapshot: { address: { map_pin: { lat: "24.70", lng: "46.60" } } },
+    requested_snapshot: { address: { map_pin: { lat: "24.71", lng: "46.61" } } },
+    current_snapshot: { address: { map_pin: { lat: "24.71", lng: "46.61" } } },
+  },
+};
+
+async function loadPage(locale: Locale, me: () => Promise<unknown>) {
+  mockLocale = locale;
+  (createUiServerClient as unknown as jest.Mock).mockReturnValue({ me: jest.fn(me) });
+  const element = await CustomerShipmentChangesPage({
+    appKey: "console",
+    searchParams: {},
+    appBasePath: "/console",
+    baseHref: "/console/operations/customer-shipment-changes",
+    testIdPrefix: "changes",
+  });
+  return element.props as PageProps;
+}
+
+function renderFooter(locale: Locale, props: PageProps, detail: Record<string, unknown>) {
+  return renderWithIntl(
+    <>
+      {props.headerActions}
+      {props.renderDetailFooter({ detail, detailError: null, detailId: "case-1" })}
+    </>,
+    { locale, messages: catalogs[locale] as unknown as Messages },
+  );
+}
+
+const reviewer = async () => ({ capabilities: ["manual_review.resolve"] });
+
+describe("Customer shipment changes page text", () => {
+  test.each(locales)("tabs, sections, columns, fields and decisions come from the catalog in %s", async (locale) => {
+    const text = catalogs[locale].ui.customerShipmentChanges;
+    const page = pageText(locale);
+    const props = await loadPage(locale, reviewer);
+    expect(props.description).toBe(text.pageDescription);
+    renderFooter(locale, props, pendingDetail);
+
+    for (const key of ["needsReview", "applied", "rejected", "all"]) {
+      expect(screen.getByRole("link", { name: page.tabs[key] })).toBeInTheDocument();
+    }
+    expect(screen.getAllByText(page.tabs.needsReview)).toHaveLength(2);
+    expect(screen.getByText(page.requestTypes.rescheduleDate)).toBeInTheDocument();
+    for (const key of ["changeReview", "changeReviewDescription", "reviewerAction", "reviewerActionDescription"]) {
+      expect(screen.getByText(page.sections[key])).toBeInTheDocument();
+    }
+    for (const key of ["before", "requested", "current"]) expect(screen.getByText(page.columns[key])).toBeInTheDocument();
+    // Each changed field labels its badge and one row in each of the three columns.
+    expect(screen.getAllByText(catalogs[locale].ui.shipmentAmendCancel.promisedDeliveryDate)).toHaveLength(4);
+    expect(screen.getAllByText(page.fields.landmark)).toHaveLength(4);
+    expect(screen.getAllByText(page.fields.customerNotes)).toHaveLength(4);
+    expect(screen.getAllByText(text.notAvailable)).toHaveLength(4);
+    expect(screen.getByText(fill(text.shipmentStatus, { status: "out_for_delivery" }))).toBeInTheDocument();
+    expect(screen.getByTestId("changes-review-approve")).toHaveTextContent(page.decisions.approve);
+    expect(screen.getByTestId("changes-review-reject")).toHaveTextContent(page.decisions.reject);
+
+    if (locale === "ar") {
+      const en = pageText("en");
+      for (const english of [en.sections.changeReview, en.columns.before, en.tabs.needsReview, en.decisions.approve, en.fields.landmark, catalogs.en.ui.customerShipmentChanges.notAvailable]) {
+        expect(document.body).not.toHaveTextContent(english);
+      }
+    }
+  });
+
+  test.each(locales)("an applied change shows the catalog outcome, reason and last error in %s", async (locale) => {
+    const text = catalogs[locale].ui.customerShipmentChanges;
+    const page = pageText(locale);
+    renderFooter(locale, await loadPage(locale, reviewer), appliedDetail);
+
+    expect(screen.getAllByText(page.tabs.applied)).toHaveLength(2);
+    expect(screen.getByText(page.requestTypes.locationChange)).toBeInTheDocument();
+    expect(screen.getByText(page.columns.currentApplied)).toBeInTheDocument();
+    expect(screen.getAllByText(page.fields.mapPin)).toHaveLength(4);
+    expect(screen.getByText(fill(text.reviewReasonValue, { reason: "Synthetic reason" }))).toBeInTheDocument();
+    expect(screen.getByText(`${text.lastApplyError} (E1): synthetic`)).toBeInTheDocument();
+    expect(screen.getByTestId("changes-review-blocked")).toHaveTextContent(text.alreadyResolved);
+  });
+
+  test.each(locales)("a reviewer without access or profile gets the catalog message in %s", async (locale) => {
+    const text = catalogs[locale].ui.customerShipmentChanges;
+    const denied = renderFooter(locale, await loadPage(locale, async () => ({ capabilities: [] })), pendingDetail);
+    expect(screen.getByTestId("changes-review-blocked")).toHaveTextContent(text.noReviewPermission);
+    denied.unmount();
+
+    renderFooter(
+      locale,
+      await loadPage(locale, async () => {
+        throw new Error("synthetic profile failure");
+      }),
+      pendingDetail,
+    );
+    const blocked = screen.getByTestId("changes-review-blocked");
+    expect(blocked).toHaveTextContent(fill(text.reviewerUnavailable, { error: text.profileLoadFailed }));
+    expect(blocked).not.toHaveTextContent("synthetic profile failure");
+  });
+});
+
+describe("Customer shipment change wording", () => {
+  const values = (tree: unknown): string[] =>
+    typeof tree === "string" ? [tree] : Object.values(tree as Record<string, unknown>).flatMap(values);
+
+  test("user-facing text names no internal terms", () => {
+    // readbackMessage keeps its English until the e2e specs that assert "Backend readback:" change.
+    const text = Object.entries(catalogs.en.ui.customerShipmentChanges).filter(([key]) => key !== "readbackMessage");
+    for (const value of values(Object.fromEntries(text))) {
+      expect(value).not.toMatch(/canonical|readback|backend|engine|capability|manual_review/i);
+    }
   });
 });

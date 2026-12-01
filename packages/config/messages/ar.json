@@ -3430,15 +3430,58 @@
       "alreadyResolved": "تمت معالجة تغيير الشحنة هذا مسبقًا.",
       "reviewBlocked": "المراجعة محظورة لطلب التغيير هذا.",
       "chooseValidDecision": "اختر قرار مراجعة صالحًا.",
-      "readbackMismatch": "لم تُرجع مراجعة تغيير شحنة العميل قراءة معتمدة مطابقة.",
+      "readbackMismatch": "أُرسلت المراجعة، لكن تعذّر تأكيد التغيير المحفوظ. أعد التحميل للتحقق من حالته.",
       "reviewFailed": "فشلت مراجعة تغيير شحنة العميل.",
       "reviewReason": "سبب المراجعة",
       "reviewReasonPlaceholder": "ملاحظات القرار وسياقه",
       "applying": "جارٍ التطبيق...",
       "approveAndApply": "الموافقة والتطبيق",
       "reject": "رفض",
-      "approvalsHint": "تستخدم الموافقات محرك التطبيق المعتمد نفسه المستخدم في التطبيق التلقائي.",
-      "reviewFailedShort": "فشلت المراجعة."
+      "approvalsHint": "تُطبَّق التغييرات الموافق عليها بالطريقة نفسها التي تُطبَّق بها التغييرات التلقائية.",
+      "reviewFailedShort": "فشلت المراجعة.",
+      "pageDescription": "راجع تغييرات الشحنات التي طلبها العملاء، وقارن القيم السابقة والمطلوبة والحالية، ثم طبّقها أو ارفضها.",
+      "profileLoadFailed": "تعذّر تحميل ملف المراجع الخاص بك. أعد تحميل الصفحة للمحاولة مجددًا.",
+      "reviewerUnavailable": "المراجعة غير متاحة: {error}",
+      "noReviewPermission": "ليس لديك صلاحية لمراجعة تغييرات الشحنات.",
+      "shipmentStatus": "حالة الشحنة: {status}",
+      "notAvailable": "غير متاح",
+      "lastApplyError": "آخر خطأ في التطبيق",
+      "reviewReasonValue": "سبب المراجعة: {reason}",
+      "tabs": {
+        "needsReview": "بحاجة إلى مراجعة",
+        "applied": "مطبَّق",
+        "rejected": "مرفوض",
+        "all": "الكل"
+      },
+      "requestTypes": {
+        "rescheduleDate": "إعادة جدولة الموعد",
+        "locationChange": "تغيير الموقع",
+        "shipmentChange": "تغيير الشحنة"
+      },
+      "columns": {
+        "before": "قبل التغيير",
+        "requested": "المطلوب",
+        "current": "الحالي",
+        "currentApplied": "الحالي / المطبَّق"
+      },
+      "sections": {
+        "changeReview": "مراجعة التغيير",
+        "changeReviewDescription": "قارن ما طلبه العميل بحالة الشحنة الأصلية والحالية.",
+        "reviewerAction": "إجراء المراجعة",
+        "reviewerActionDescription": "وافق لتطبيق تغيير الشحنة، أو ارفضه مع ذكر السبب."
+      },
+      "decisions": {
+        "approve": "الموافقة على التغيير وتطبيقه",
+        "reject": "رفض تغيير العميل"
+      },
+      "fields": {
+        "requestedAddress": "العنوان المطلوب",
+        "shortNationalAddress": "العنوان الوطني المختصر",
+        "landmark": "معلم مميز",
+        "dropPoint": "تفاصيل نقطة التسليم",
+        "mapPin": "الموقع على الخريطة",
+        "customerNotes": "ملاحظات العميل"
+      }
     },
     "shipmentStepper": {
       "ariaLabel": "تقدم حالة الشحنة",
