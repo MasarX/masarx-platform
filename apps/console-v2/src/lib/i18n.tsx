@@ -24,9 +24,10 @@ interface I18nCtx {
   t: Translate;
   /** IANA zone used for date/time display; see TenantTimeZoneSync. */
   timeZone: string;
-  fmtDateTime: (iso: string | number | Date) => string;
-  /** Clock time (hours, minutes, seconds) in the app locale. */
-  fmtTime: (iso: string | number | Date) => string;
+  /** Date and time in the app locale and display zone; `fields` replaces the default date and time fields. */
+  fmtDateTime: (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => string;
+  /** Clock time (hours, minutes, seconds) in the app locale; `fields` replaces the default time fields. */
+  fmtTime: (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => string;
   fmtCurrency: (amount: number, currency?: string) => string;
   fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string;
   tCount: (path: string, count: number) => string;
@@ -37,6 +38,11 @@ interface I18nCtx {
 // Display zone, decided here only: the tenant's `tenant_default_timezone.iana`
 // once identity has loaded (TenantTimeZoneSync), else the user's own zone below.
 export const DISPLAY_TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+// Field sets for fmtDateTime/fmtTime that keep the English shapes of the browser's
+// toLocaleString() and toLocaleTimeString([], { hour, minute }).
+export const NUMERIC_DATE_TIME: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' };
+export const HOUR_MINUTE: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
 
 /** True for a zone name Intl accepts; a bad settings row must not break date display. */
 export function isValidTimeZone(zone: unknown): zone is string {
@@ -82,22 +88,22 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   );
 
   const fmtDateTime = useCallback(
-    (iso: string | number | Date) => {
+    (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return '—';
       return new Intl.DateTimeFormat(intlLocale, {
-        month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+        ...(fields ?? { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
         timeZone,
       }).format(d);
     },
     [intlLocale, timeZone]
   );
   const fmtTime = useCallback(
-    (iso: string | number | Date) => {
+    (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return '—';
       return new Intl.DateTimeFormat(intlLocale, {
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        ...(fields ?? { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         timeZone,
       }).format(d);
     },

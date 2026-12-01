@@ -29,9 +29,8 @@ REWRITE_RULES_JSON = """[
 ]"""
 
 [env.stg]
-routes = [
-  { pattern = "imhhoxsrwptitgpnuruogxsn.example.invalid/*", zone_name = "nzxmhryhtqlzoshjkyozkpup.example.invalid" },
-]
+workers_dev = true
+preview_urls = false
 
 [env.stg.vars]
 ALLOW_QUERY_TOKEN = "1"

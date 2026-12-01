@@ -42,13 +42,14 @@ function readPublication(surface, receipt, token, env) {
 
 class HealthCheckFailure extends Error {}
 
-async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait) {
+async function checkHealth({ origin, path = '/', apiKey, protectionBypass }, request = fetch, wait) {
   const start = URL.canParse(origin) && new URL(origin);
   if (!start || start.protocol !== 'https:' || start.origin !== origin || start.port ||
       !['/', '/healthz', '/auth/v1/health'].includes(path)) {
     throw new HealthCheckFailure('invalid-target');
   }
   const headers = apiKey ? { apikey: apiKey } : {};
+  if (protectionBypass) headers['x-vercel-protection-bypass'] = protectionBypass;
   if (path === '/') headers.Accept = 'text/html';
   return retry('dev health check', async () => {
     let url = new URL(path, start);

@@ -101,7 +101,8 @@ const GUARDED_EGRESS_PROXY_ENV = {
 const GUARDED_EGRESS_PROXY_URL = readEnv(GUARDED_EGRESS_PROXY_ENV.url, []);
 const GUARDED_EGRESS_PROXY_USERNAME = readEnv(GUARDED_EGRESS_PROXY_ENV.username, []);
 const GUARDED_EGRESS_PROXY_PASSWORD = readEnv(GUARDED_EGRESS_PROXY_ENV.password, []);
-const ALLOW_DEV_DIRECT_EGRESS = Deno.env?.get("EDGE_ENVIRONMENT") === "dev" &&
+const EDGE_ENVIRONMENT = Deno.env?.get("EDGE_ENVIRONMENT");
+const ALLOW_DEV_DIRECT_EGRESS = EDGE_ENVIRONMENT === "dev" &&
   Object.values(GUARDED_EGRESS_PROXY_ENV).every((key) => Deno.env.get(key) === undefined);
 const RENDERER_TRANSPORT_HEADER = "x-masarx-renderer-transport";
 const createWorkerClient = (headers: Record<string, string>) =>
@@ -319,6 +320,9 @@ const runFetch = async (
 
   if (!egressPolicy) {
     throw new Error("Egress policy violation: effective policy is missing or disabled");
+  }
+  if (EDGE_ENVIRONMENT === "stg" && egressPolicy.transportMode === "direct_trusted_host") {
+    throw new Error("Egress policy violation: staging requires guarded proxy transport");
   }
   enforceEgressPolicy(payload, method, timeoutSeconds, requestBody.payloadBytes, egressPolicy);
 

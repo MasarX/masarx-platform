@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "file": "20261130173718_public_tracking_live_cell_expiry_v1.sql",
+    "sha256": "631e067bddc7a3bf426f120f11d5a71aaf83ea2e7dd837aaf2fd7ddad5fbc013",
+    "issue": 1197,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-11-30T21:58:57Z",
+    "reason": "The dynamic SQL recreates public_tracking_live_payload_v1 from its catalog definition using checked replacements and sets one table comment."
+  },
+  {
+    "file": "20261130195156_webhook_followup_source_scope_v1.sql",
+    "sha256": "535992c9c3fc184b4b1bc14b36b176b77cf07c0e5b02a92a5da298c4d930382f",
+    "issue": 1301,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-11-30T21:58:57Z",
+    "reason": "The dynamic SQL recreates workflow_intake_webhook_core_v1 from its catalog definition using a checked replacement for the follow-up selector."
+  },
+  {
+    "file": "20261130203609_resolve_shipment_webhook_mapping_on_read.sql",
+    "sha256": "668201592daab7f9142e98f925f1bca76ed28c35426a6d67453429d952632ebc",
+    "issue": 1197,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-11-30T23:09:17Z",
+    "reason": "The write-time trigger gives way to read-time normalization through evaluator, scoped getter, sender guard and binding changes, with temporary role and schema grants revoked and the executor receipt resealed for four scoped EXECUTE grants."
+  }
+]

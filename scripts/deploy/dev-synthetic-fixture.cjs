@@ -159,10 +159,18 @@ async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { ma
   return errors;
 }
 
+function isStagingDeployRef(env) {
+  return env.DEPLOY_ENV === 'stg' && env.DEPLOY_TARGET_ENV === 'stg'
+    && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)
+    && Boolean(env.STG_RELEASE_REF_PATTERN && env.GITHUB_REF?.match(env.STG_RELEASE_REF_PATTERN));
+}
+
 async function withDevFixture(env, options, use) {
-  const { prefix, marker, appMetadata, exit } = options;
+  const { prefix, marker, appMetadata, exit, allowStaging } = options;
   const projectRef = env.SUPABASE_PROJECT_REF;
-  requireFixture(env.GITHUB_ACTIONS === 'true' && env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main'
+  const allowedRef = (env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main')
+    || (allowStaging === true && isStagingDeployRef(env));
+  requireFixture(env.GITHUB_ACTIONS === 'true' && allowedRef
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && supabase.isCanonicalSupabaseProjectRef(projectRef)
     && env.GITHUB_STEP_SUMMARY && !env.SUPABASE_MGMT_URL, exit.configuration);
   mask(env.SUPABASE_ACCESS_TOKEN, exit.configuration);
@@ -265,4 +273,4 @@ async function withDevFixture(env, options, use) {
   return { result, error, cleanupErrors, cleaned: createAttempted && cleanupErrors.length === 0 };
 }
 
-module.exports = { FixtureError, insertSyntheticShipment, requireFixture, request, withDevFixture };
+module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, requireFixture, request, withDevFixture };

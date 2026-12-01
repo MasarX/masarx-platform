@@ -4,6 +4,7 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { shardOption } = require('./jest.cjs');
+const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -48,17 +49,31 @@ function integrationFunctionConfig() {
   });
 }
 
-function integrationShards(inventory, { jobs, seconds, fallbackSeconds, jobBudgetSeconds, workflowBudgetSeconds, tailSeconds } = timing) {
+function integrationShards(inventory, { jobs, seconds, fallbackSeconds } = timing) {
   const weight = file => seconds[file] ?? fallbackSeconds;
-  const shards = jobs.map(({ baseSeconds, startSeconds }) => ({ load: baseSeconds, startSeconds, files: [] }));
-  const cost = (shard, file) => Math.max(
-    (shard.load + weight(file)) / jobBudgetSeconds,
-    (shard.startSeconds + shard.load + weight(file)) / (workflowBudgetSeconds - tailSeconds),
-  );
+  // The deadline helper needs a positive job timestamp. Only elapsed time matters here.
+  const jobStartSeconds = 1;
+  const shards = jobs.map(({ baseSeconds, overheadSeconds }, index) => {
+    const stageStartMs = (jobStartSeconds + baseSeconds) * 1000;
+    const remainingSeconds = (pgtapDeadline(stageStartMs, jobStartSeconds) - stageStartMs) / 1000;
+    const capacity = remainingSeconds * 0.85;
+    if (!Number.isFinite(baseSeconds) || baseSeconds < 0 || !(capacity > 0)
+      || !Number.isFinite(overheadSeconds) || overheadSeconds < 0 || overheadSeconds > capacity) {
+      throw new Error(`Invalid integration timing or insufficient headroom for shard ${index + 1}`);
+    }
+    return { load: overheadSeconds, capacity, files: [] };
+  });
+  if (!shards.length) throw new Error('Missing integration shard timings');
+  const cost = (shard, fileSeconds) => (shard.load + fileSeconds) / shard.capacity;
   for (const file of [...inventory].sort().sort((a, b) => weight(b) - weight(a))) {
-    const shard = shards.reduce((best, row) => cost(row, file) < cost(best, file) ? row : best);
+    const fileSeconds = weight(file);
+    if (!Number.isFinite(fileSeconds) || fileSeconds <= 0) throw new Error('Invalid integration timing for ' + file);
+    const shard = shards.reduce((best, row) => cost(row, fileSeconds) < cost(best, fileSeconds) ? row : best);
+    if (shard.load + fileSeconds > shard.capacity) {
+      throw new Error('Cannot place ' + file + ' with 15% integration shard headroom');
+    }
     shard.files.push(file);
-    shard.load += weight(file);
+    shard.load += fileSeconds;
   }
   return shards.map(shard => shard.files.sort());
 }

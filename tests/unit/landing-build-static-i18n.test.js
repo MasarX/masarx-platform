@@ -11,6 +11,7 @@ describe("landing build", () => {
 
     const env = {
       ...process.env,
+      NEXT_PUBLIC_SUPABASE_URL: "",
       LANDING_SITE_URL: "https://example.com",
       LANDING_DOCS_URL: "https://example.com/docs",
       LANDING_APP_URL: "https://example.com/app",
@@ -113,6 +114,7 @@ describe("landing build", () => {
 
     const env = {
       ...process.env,
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.com",
       LANDING_SITE_URL: "https://example.com/landing",
       LANDING_DOCS_URL: "https://example.com/docs",
       LANDING_APP_URL: "https://example.com/app",
@@ -155,6 +157,7 @@ describe("landing build", () => {
 
     const env = {
       ...process.env,
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.com",
       LANDING_SITE_URL: "https://example.com",
       LANDING_DOCS_URL: "https://example.com/docs",
       LANDING_APP_URL: "https://example.com/app",

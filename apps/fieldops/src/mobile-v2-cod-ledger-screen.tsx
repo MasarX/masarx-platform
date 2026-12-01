@@ -8,6 +8,7 @@
 import * as React from "react";
 import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 
+import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
@@ -417,8 +418,7 @@ export function MobileV2CodLedgerScreen(
               <FxIcon name="alert" size={16} color={theme.warning} />
               <Text
                 testID="mobile-v2-cod-ledger-mixed-currency-notice"
-                accessibilityRole="alert"
-                accessibilityLiveRegion="assertive"
+                {...statusAnnouncementProps("assertive")}
                 style={{
                   flex: 1,
                   minWidth: 0,
@@ -430,6 +430,7 @@ export function MobileV2CodLedgerScreen(
               >
                 {getStrings(locale).liveReads.codMixedCurrencyHandover}
               </Text>
+              <StatusAnnouncer message={getStrings(locale).liveReads.codMixedCurrencyHandover} />
             </FxRow>
           </FxCard>
         ) : null}

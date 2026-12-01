@@ -36,7 +36,7 @@ const expectedStatus = {
 
 const executionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-async function verifyStartup(projectRef, anonKey, probe = fetch) {
+function devFunctionsUrl(projectRef, anonKey) {
   assert(/^[a-z]{20}$/.test(projectRef), 'DEV project reference is missing or invalid');
   const jwt = typeof anonKey === 'string' && anonKey.match(/^([\w-]+)\.([\w-]+)\.([\w-]+)$/);
   let claims;
@@ -46,16 +46,23 @@ async function verifyStartup(projectRef, anonKey, probe = fetch) {
     // Report only the configuration error below.
   }
   assert(claims?.role === 'anon' && claims.ref === projectRef, 'A DEV legacy anon JWT is required');
+  return `https://${projectRef}.supabase.co/functions/v1`;
+}
 
-  const entries = functionsForDeploy(functions, 'dev');
-  assert.deepEqual(entries.map(entry => entry.name).sort(), Object.keys(expectedStatus).sort(),
+async function verifyStartup(projectRef, anonKey, probe = fetch, environment = 'dev') {
+  assert(['dev', 'stg'].includes(environment), 'Unsupported Edge startup target');
+  const baseUrl = devFunctionsUrl(projectRef, anonKey);
+  assert.deepEqual(functionsForDeploy(functions, 'dev').map(entry => entry.name).sort(), Object.keys(expectedStatus).sort(),
     'Define a read-only startup response for each enabled DEV function');
+  const entries = functionsForDeploy(functions, environment);
+  assert(entries.length && entries.every(({ name }) => Object.hasOwn(expectedStatus, name)),
+    'Define a read-only startup response for each deployed function');
 
   const results = [];
   for (let i = 0; i < entries.length; i += 4) {
     const batch = await Promise.all(entries.slice(i, i + 4).map(async ({ name, auth_mode }) => {
       try {
-        const response = await probe(`https://${projectRef}.supabase.co/functions/v1/${name}`, {
+        const response = await probe(`${baseUrl}/${name}`, {
           method: 'OPTIONS',
           headers: auth_mode === 'supabase_jwt' ? { authorization: `Bearer ${anonKey}` } : {},
           redirect: 'error',
@@ -75,7 +82,8 @@ async function verifyStartup(projectRef, anonKey, probe = fetch) {
 }
 
 if (require.main === module) {
-  verifyStartup(process.env.SUPABASE_PROJECT_REF, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).then(results => {
+  verifyStartup(process.env.SUPABASE_PROJECT_REF, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, fetch,
+    process.argv[2]).then(results => {
     for (const { name, status, executed, passed } of results) {
       console.log(`${name} status=${status} runtime=${executed ? 'present' : 'unavailable'} outcome=${passed ? 'PASS' : 'FAIL'}`);
     }
@@ -86,4 +94,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { verifyStartup };
+module.exports = { devFunctionsUrl, verifyStartup };
