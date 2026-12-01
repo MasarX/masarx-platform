@@ -20,7 +20,7 @@ import { MOBILE_V2_THEMES, MOBILE_V2_TYPE_LETTER_SPACING } from "../../../apps/f
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 // The app code must share the renderer's React instance.
-jest.mock(require.resolve("react", { paths: [path.resolve(__dirname, "../../../apps/fieldops")] }), () => jest.requireActual("react"));
+jest.mock(require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }), () => jest.requireActual("react"));
 jest.mock("react-native-svg", () => {
   const Shape = () => null;
   return { __esModule: true, default: Shape, Circle: Shape, Defs: Shape, G: Shape, Path: Shape, Pattern: Shape, Rect: Shape, Text: Shape };
