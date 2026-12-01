@@ -38,7 +38,8 @@ test('returns a correlated HTTP error without recording a malformed webhook', as
     expect(response.status).toBe(400);
     expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     await expect(response.json()).resolves.toMatchObject({
-      error: { code: 'invalid_json_payload' },
+      error: 'Invalid JSON payload',
+      code: 'invalid_json_payload',
     });
     const { rows } = await db.query(`
       SELECT id FROM public.webhook_inbox
