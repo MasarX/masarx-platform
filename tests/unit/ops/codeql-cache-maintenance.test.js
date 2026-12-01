@@ -3,6 +3,16 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
 
+test('cache prune runs after analysis on every main push and on the schedule', () => {
+  const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
+  const { on, jobs } = parse(readFileSync(workflow, 'utf8'));
+  expect(on.push.branches).toEqual(['main']);
+  expect(jobs['cache-maintenance'].needs).toBe('analyze');
+  expect(jobs['cache-maintenance'].if).toBe(
+    "always() && (github.event_name == 'schedule' || github.event_name == 'push')",
+  );
+});
+
 test('scheduled cache prune deletes only superseded main TRAP caches above the target', () => {
   const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
   const { jobs } = parse(readFileSync(workflow, 'utf8'));

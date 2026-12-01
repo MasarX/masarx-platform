@@ -149,6 +149,29 @@ describe("edge shared logging helpers", () => {
     });
   });
 
+  test("structured logs redact personal values and derive a trace from the request correlation", () => {
+    const correlationId = "550e8400-e29b-41d4-a716-446655440000";
+    const personalValue = ["Example", "Recipient"].join(" ");
+    const record = shared.buildStructuredLogRecord("warn", "edge.request.failed", {
+      correlation_id: correlationId,
+      recipient_name: personalValue,
+      payload: { label: personalValue },
+      headers: { "x-custom": personalValue },
+      upstream_path: `/sample/${encodeURIComponent(personalValue)}`,
+      nested: { emailAddress: personalValue, shipment_id: correlationId },
+    });
+
+    expect(record).toMatchObject({
+      trace_id: correlationId.replaceAll("-", ""),
+      recipient_name: "[redacted]",
+      payload: "[redacted]",
+      headers: "[redacted]",
+      upstream_path: "[redacted]",
+      nested: { emailAddress: "[redacted]", shipment_id: correlationId },
+    });
+    expect(JSON.stringify(record)).not.toContain(personalValue);
+  });
+
   test("buildErrorEnvelope normalizes fallback values", () => {
     const envelope = shared.buildErrorEnvelope({
       status: NaN,

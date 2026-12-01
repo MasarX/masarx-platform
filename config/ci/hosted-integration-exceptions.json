@@ -6,12 +6,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/geocoding.webhook-intake.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/integrations/plugin-export-concurrency.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
@@ -34,31 +28,6 @@
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
     "issue": "#486"
-  },
-  {
-    "file": "tests/integration/webhook-ingest.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/workflows/labels-print-webhook-edge.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/workflows/labels-print-webhook.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/workflows/labels-print-workflow.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486",
-    "maxSkipped": 1
   },
   {
     "file": "tests/integration/workspace/landing-intake-readback.test.js",

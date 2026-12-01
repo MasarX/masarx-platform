@@ -199,13 +199,6 @@ async function ensureConsoleAuthenticated(page: Page, credentials?: LiveAuthCred
   }
 
   await page.waitForSelector('header', { timeout: 30_000 });
-  await settle(page, 1_000);
-}
-
-/** Wait for the page to settle after navigation (toasts/data-source/queries). */
-export async function settle(page: Page, ms = 600): Promise<void> {
-  await page.waitForLoadState('domcontentloaded');
-  await page.waitForTimeout(ms);
 }
 
 /**
@@ -270,7 +263,6 @@ export async function gotoSurface(
   // I18nProvider are mounted — waiting for it gives a deterministic anchor
   // for "the surface is alive" rather than a fixed sleep.
   await page.waitForSelector('header', { timeout: 15_000 });
-  await settle(page, 1_000);
 }
 
 /**
@@ -296,5 +288,4 @@ export async function gotoSurfaceBySidebar(
   await link.click();
   const escapedPath = expectedPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   await expect(page).toHaveURL(new RegExp(`${escapedPath}(?:[?#].*)?$`));
-  await settle(page, 1_000);
 }
