@@ -5,7 +5,9 @@ const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 
 const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/release-on-tag.yml'), 'utf8'));
-const { verify, publish } = workflow.jobs;
+const { publish } = workflow.jobs;
+const verifier = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/verify-release-tag.yml'), 'utf8'));
+const { verify } = verifier.jobs;
 const tagChecks = verify.steps.find(step => step.id === 'verify').run.split('\nif ! sha=')[0];
 const stage = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy-stg.yml'), 'utf8'));
 const deploy = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
@@ -33,6 +35,9 @@ const formatError = 'requires a version tag or a numbered release-candidate tag'
 test.each([
   ['a version tag', 'v0.2.0', true, 0, 'kind=version'],
   ['a release-candidate tag', 'v0.2.0-rc.1', true, 0, 'kind=rc'],
+  ['a release candidate on staging', 'v0.2.0-rc.3', true, 0, 'kind=rc', { candidateOnly: 'true' }],
+  ['a version tag on staging', 'v0.2.7', true, 1, 'Staging requires a numbered release-candidate tag',
+    { candidateOnly: 'true' }],
   ['a lightweight tag', 'v0.2.1', false, 1, 'requires an annotated tag'],
   ['a version with a leading zero', 'v00.2.0', true, 1, formatError],
   ['an unnumbered candidate', 'v0.2.0-rc', true, 1, formatError],
@@ -46,7 +51,7 @@ test.each([
   ['an annotation with a different tag name', 'v0.2.5', true, 1, 'Annotated tag name must match',
     { ref: 'refs/tags/v0.2.6', refName: 'v0.2.6' }],
 ])('checks and classifies %s', (_label, tag, annotated, status, output, overrides = {}) => {
-  const { ref = `refs/tags/${tag}`, refName = tag } = overrides;
+  const { ref = `refs/tags/${tag}`, refName = tag, candidateOnly = 'false' } = overrides;
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'tag.gpgSign=false',
     'tag', ...(annotated ? ['-a', tag, '-m', 'fixture tag'] : [tag]));
   if (ref !== `refs/tags/${tag}`) {
@@ -55,7 +60,7 @@ test.each([
   const result = spawnSync(bash, ['-e', '-o', 'pipefail', '-c', `${tagChecks}\nprintf 'kind=%s\\n' "$kind"`], {
     cwd: repo,
     encoding: 'utf8',
-    env: { ...process.env, GITHUB_REF: ref, GITHUB_REF_NAME: refName },
+    env: { ...process.env, GITHUB_REF: ref, GITHUB_REF_NAME: refName, CANDIDATE_ONLY: candidateOnly },
     windowsHide: true,
   });
   expect(result.error).toBeUndefined();

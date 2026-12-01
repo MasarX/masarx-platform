@@ -17,7 +17,17 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
+  verify:
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    uses: ./.github/workflows/verify-release-tag.yml
+    with:
+      candidate_only: true
+
   deploy:
+    needs: verify
     permissions:
       actions: read
       checks: read

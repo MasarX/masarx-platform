@@ -7,7 +7,11 @@ const yaml = require('yaml');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/release-on-tag.yml'), 'utf8');
 const workflow = yaml.parse(body);
-const { verify, publish } = workflow.jobs;
+const { verify: admission, publish } = workflow.jobs;
+const verifierPath = '.github/workflows/verify-release-tag.yml';
+const verifierBody = fs.readFileSync(path.resolve(__dirname, '../../..', verifierPath), 'utf8');
+const verifier = yaml.parse(verifierBody);
+const { verify } = verifier.jobs;
 const stagingPath = '.github/workflows/deploy-stg.yml';
 const staging = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../', stagingPath), 'utf8'));
 const deploy = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
@@ -27,7 +31,7 @@ function jq(args, input) {
 
 describe('release workflow contract', () => {
   test('runs only on version tag pushes', () => {
-    expect(workflow.on).toEqual({ push: { tags: ['v*'] } });
+    expect(workflow.on).toEqual({ push: { tags: ['v*', '!v*-rc.*'] } });
     expect(workflow.on.workflow_dispatch).toBeUndefined();
     expect(workflow.concurrency).toEqual({
       group: 'release-${{ github.ref }}',
@@ -39,6 +43,8 @@ describe('release workflow contract', () => {
   test('gives the two bounded jobs only the permissions they use', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(Object.keys(workflow.jobs)).toEqual(['verify', 'publish']);
+    expect(admission).toEqual({ uses: './' + verifierPath, permissions: { contents: 'read', checks: 'read', actions: 'read' } });
+    expect(Object.keys(verifier.jobs)).toEqual(['verify']);
     expect(verify.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
     expect(publish.permissions).toEqual({ contents: 'write', attestations: 'read', actions: 'read' });
     for (const job of [verify, publish]) {
@@ -48,6 +54,10 @@ describe('release workflow contract', () => {
   });
 
   test('binds candidate selection and public CI queries to the verified tag commit', () => {
+    expect(verifier.on.workflow_call.outputs).toEqual({
+      sha: { value: '${{ jobs.verify.outputs.sha }}' },
+      kind: { value: '${{ jobs.verify.outputs.kind }}' },
+    });
     expect(gate).toContain('git rev-parse --verify "$GITHUB_REF^{commit}"');
     expect(gate).toContain('"$sha" != "$(git rev-parse HEAD)"');
     expect(gate).toContain(`bash ${sharedPath} "$GITHUB_REPOSITORY" "$sha"`);
@@ -61,7 +71,8 @@ describe('release workflow contract', () => {
 
   test('pins GitHub-owned actions and verifies the staging attestation before publishing', () => {
     const pinnedJobs = [
-      ['.github/workflows/release-on-tag.yml', [verify, publish]],
+      ['.github/workflows/release-on-tag.yml', [publish]],
+      [verifierPath, [verify]],
       [stagingPath, [staging.jobs['qualify-landing']]],
     ];
     for (const [workflowPath, jobs] of pinnedJobs) {
@@ -94,7 +105,7 @@ describe('release workflow contract', () => {
   });
 
   test('avoids deployment, environment bindings and repository secrets', () => {
-    const source = body.replaceAll(sharedPath, 'require-ci-gate.sh')
+    const source = [body, verifierBody].join('\n').replaceAll(sharedPath, 'require-ci-gate.sh')
       .replaceAll(stagingPath, 'staging-workflow.yml').replaceAll('/deploy-stg.yml/runs', '/staging-workflow.yml/runs');
     expect(source)
       .not.toMatch(/\b(?:deploy(?:ment)?|npm\s+publish|gh-pages|pages\s+deploy|vercel|cloudflare|wrangler|secrets)\b|^\s*environment:/im);
