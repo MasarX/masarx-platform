@@ -1,5 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { readEgressMode } = require('./guarded-egress.cjs');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
@@ -24,6 +25,36 @@ function readDeployedMode(listed) {
   if (environment?.value !== devDigest) return null;
   const mode = readEgressMode(listed, 'dev');
   return mode === 'proxy' ? 'guarded_proxy' : mode;
+}
+
+function readEvidence(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    // Missing or partial evidence must never reveal raw file contents.
+    return null;
+  }
+}
+
+function summarizeProof(receipt, jestReport) {
+  const receiptChecks = Array.isArray(receipt?.checks) ? receipt.checks : [];
+  const checks = receiptChecks
+    .filter(check => ['private_target_denial', 'controlled_public_probe', 'exact_test_cleanup'].includes(check?.id)
+      && ['passed', 'failed', 'not_run'].includes(check.status))
+    .map(({ id, status }) => ({ id, status }));
+  const suites = Array.isArray(jestReport?.testResults) ? jestReport.testResults : [];
+  const failedTests = suites
+    .flatMap(suite => Array.isArray(suite?.assertionResults) ? suite.assertionResults : [])
+    // The selected suite builds its titles from source literals and synthetic fixture labels.
+    .filter(test => test?.status === 'failed' && typeof test.fullName === 'string'
+      && test.fullName.length > 0 && !/[^a-z0-9 ,_-]/i.test(test.fullName))
+    .map(test => test.fullName);
+  return { checks, failedTests };
+}
+
+function printProofFailure(summary, log = console.error) {
+  for (const { id, status } of summary.checks) log('Check ' + id + ': ' + status);
+  for (const title of summary.failedTests) log('Failed test: ' + title);
 }
 
 async function run(env, request = fetch, runTests = spawnSync) {
@@ -77,9 +108,11 @@ async function run(env, request = fetch, runTests = spawnSync) {
   databaseUrl.searchParams.set('sslrootcert', join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt'));
   const invokeToken = createEdgeDbJwt({ secret: env.SUPABASE_JWT_SECRET, role: 'edge_api_caller_role', ttlSec: 300 });
   const receiptPath = join(env.RUNNER_TEMP, 'api-caller-egress-receipt.json');
+  const rawResultsPath = join(env.RUNNER_TEMP, 'api-caller-jest-raw.json');
+  const resultsPath = join(env.RUNNER_TEMP, 'api-caller-proof-results.json');
   const result = runTests('npm', ['run', 'test:integration', '--', '--runTestsByPath',
-    'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default'], {
-    // Assertion diffs may contain outbound response data. The suite writes a redacted receipt.
+    'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default', '--json', '--outputFile=' + rawResultsPath], {
+    // Assertion diffs may contain outbound response data. Publish only projected evidence.
     stdio: 'ignore',
     env: {
       ...env,
@@ -94,6 +127,14 @@ async function run(env, request = fetch, runTests = spawnSync) {
       API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH: receiptPath,
     },
   });
+  const summary = summarizeProof(readEvidence(receiptPath), readEvidence(rawResultsPath));
+  if (result.status !== 0) printProofFailure(summary);
+  try {
+    rmSync(rawResultsPath, { force: true });
+    writeFileSync(resultsPath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
+  } catch {
+    throw new Error('DEV API proof results could not be saved');
+  }
   if (result.status !== 0) throw new Error('Deployed DEV API caller proof failed');
 }
 
@@ -104,4 +145,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { isPublishedDevCandidate, readDeployedMode, run };
+module.exports = { isPublishedDevCandidate, readDeployedMode, run, summarizeProof, printProofFailure };

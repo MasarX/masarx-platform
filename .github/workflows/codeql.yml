@@ -35,20 +35,22 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.3 (Node24)
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         env:
           # Use full analysis to avoid saving an overlay-base cache for every main commit.
           CODEQL_OVERLAY_DATABASE_MODE: 'none'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.3 (Node24)
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         with:
           category: /language:${{ matrix.language }}
 
   cache-maintenance:
     name: Cap Actions cache usage
-    if: github.event_name == 'schedule'
+    # Each main push saves a TRAP cache of about 170 MB, so a weekly prune let usage pass the 10 GiB limit within a day.
+    needs: analyze
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'push')
     runs-on: ubuntu-24.04
     permissions:
       actions: write

@@ -6,7 +6,6 @@ import {
   normalizeHeaderKey,
   parseRequestBody,
   readEnv,
-  redactIngressSecretText,
   resolveIngressDbAuth,
   resolveCorrelationId,
   resolveTraceContext,
@@ -524,7 +523,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ...(isErrorResponse
         ? {
           error: responseBody.error,
-          error_code: responseBody.code,
         }
         : {}),
     });
@@ -570,10 +568,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const parsed = parseGatewayUrl(req);
   if ("error" in parsed) {
-    return jsonResponse(parsed.status, { error: parsed.error }, "edge.request.invalid", "warn", {
-      method: req.method,
-      path: redactIngressSecretText(req.url),
-    });
+    return jsonResponse(parsed.status, { error: parsed.error }, "edge.request.invalid", "warn");
   }
 
   const { token, upstreamPath, queryString } = parsed;
@@ -589,10 +584,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         body = parsedBody.json;
       } catch (err) {
         const message = err instanceof Error ? err.message : "Invalid JSON payload";
-        return jsonResponse(400, { error: message }, "edge.request.invalid_json", "warn", {
-          method: req.method,
-          path: redactIngressSecretText(req.url),
-        });
+        return jsonResponse(400, { error: message }, "edge.request.invalid_json", "warn");
       }
     } else {
       const raw = await req.text();
@@ -602,11 +594,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
           { error: "Unsupported content type. Expected application/json." },
           "edge.request.unsupported_content_type",
           "warn",
-          {
-            method: req.method,
-            path: redactIngressSecretText(req.url),
-            content_type: contentType || null,
-          },
         );
       }
     }
@@ -632,10 +619,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       },
       "edge.config.invalid",
       "error",
-      {
-        method: req.method,
-        path: redactIngressSecretText(req.url),
-      },
     );
   }
 
@@ -645,8 +628,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     request_id: requestId,
     trace_id: trace.trace_id,
     span_id: trace.span_id,
-    method: req.method,
-    upstream_path: upstreamPath,
+    method: API_GATEWAY_CORS_METHODS.includes(req.method) ? req.method : "other",
   });
 
   const rpcResult = await invokeSupabaseRpcWithAuthFallback({
@@ -664,7 +646,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const data = rpcResult?.body;
   if (!rpcResult?.ok || !data || typeof data !== "object") {
-    const debug = typeof data === "string" || data === null || data === undefined ? data : JSON.stringify(data);
     return jsonResponse(
       500,
       {
@@ -673,10 +654,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       "edge.rpc.intake_failed",
       "error",
       {
-        method: req.method,
-        upstream_path: upstreamPath,
         rpc_status: rpcResult?.response?.status ?? 500,
-        rpc_error: debug ?? null,
       },
     );
   }
@@ -748,16 +726,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       span_id: trace.span_id,
       action,
       status,
-      upstream_path: upstreamPath,
     });
     return new Response(responseBody, { status, headers: responseHeaders });
   }
 
   if (action !== "proxy") {
-    return jsonResponse(500, { error: "Unsupported action", action: action ?? null }, "edge.response.unsupported_action", "error", {
-      action: action ?? null,
-      upstream_path: upstreamPath,
-    });
+    return jsonResponse(500, { error: "Unsupported action", action: action ?? null }, "edge.response.unsupported_action");
   }
 
   const jobId = typeof (data as any).outbound_call_id === "string" ? (data as any).outbound_call_id : "";
@@ -766,7 +740,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!jobId) {
     return jsonResponse(500, { error: "Missing outbound_call_id from intake" }, "edge.dispatch.missing_job_id", "error", {
       action,
-      upstream_path: upstreamPath,
     });
   }
 

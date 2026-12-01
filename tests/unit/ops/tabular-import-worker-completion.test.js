@@ -60,7 +60,10 @@ function harness(runs, once = true, runId) {
     }
     return { data: snapshot(run), error: null };
   });
-  const upload = jest.fn(async () => ({ error: state.uploadError ? { message: 'Upload unavailable' } : null }));
+  const upload = jest.fn(async () => {
+    const message = state.uploadError === true ? 'Upload unavailable' : state.uploadError;
+    return { error: message ? { message } : null };
+  });
   const links = [];
   const queries = [];
   function pgClient() {
@@ -155,6 +158,20 @@ test('an exact run skips an earlier queued run', async () => {
     { p_worker_id: 'tabular-import-worker-1', p_run_id: target.id });
   expect(target.status).toBe('completed');
   expect(earlier.status).toBe('queued');
+});
+
+test('import worker completion logs an opaque run ID without imported row values', async () => {
+  const run = makeRun('ac59b6cf-e2d2-4fb8-98bf-187ccffccc86', 1);
+  const personalValue = ['Example', 'Recipient'].join(' ');
+  run.rows[0].original_row['External ID'] = personalValue;
+  const h = harness([run]);
+
+  await h.worker.main();
+
+  expect(h.trace).toHaveBeenCalledWith({ correlationId: 'correlation' }, 'info', {
+    event: 'tabular_import.completed', run_id: run.id,
+  });
+  expect(JSON.stringify(h.trace.mock.calls)).not.toContain(personalValue);
 });
 
 test('an unavailable exact run leaves unrelated terminal exports alone', async () => {
@@ -315,4 +332,19 @@ test('idle once logs an export failure and returns after its single bounded atte
   expect(h.upload).toHaveBeenCalledTimes(1);
   expect(h.links).toHaveLength(0);
   expect(h.trace).toHaveBeenCalledWith(expect.anything(), 'error', expect.objectContaining({ event: 'tabular_import.finalize_failed' }));
+});
+
+test('export upload failures preserve a fixed diagnostic and exclude provider error text', async () => {
+  const run = makeRun('idle-once', 0, 1);
+  const h = harness([run]);
+  await h.rpc('process_tabular_import_run_v1', { p_run_id: run.id, p_batch_size: 100 });
+  const personalValue = ['Example', 'Recipient'].join(' ');
+  h.state.uploadError = `Unable to upload export for ${personalValue}`;
+
+  await h.worker.main();
+
+  expect(h.trace).toHaveBeenCalledWith(expect.anything(), 'error', {
+    event: 'tabular_import.finalize_failed', error_message: 'Upload unavailable',
+  });
+  expect(JSON.stringify(h.trace.mock.calls)).not.toContain(personalValue);
 });

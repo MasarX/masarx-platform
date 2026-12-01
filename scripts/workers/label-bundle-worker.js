@@ -78,7 +78,6 @@ const main = async () => {
   emitTraceWithContext(ctx, 'info', {
     event: 'worker.start',
     worker: 'label-bundle-worker',
-    output_path: outputPath,
     jobs_count: jobIds.length,
   });
   const client = new Client({ connectionString: DATABASE_URL });
@@ -110,16 +109,15 @@ const main = async () => {
     emitTraceWithContext(ctx, 'info', {
       event: 'worker.completed',
       status: 'ok',
-      output: outputPath,
       merged_pages: merged.getPageCount(),
-      jobs: jobIds,
+      jobs_count: jobIds.length,
     });
   } finally {
     await client.end();
   }
 };
 
-main().catch((err) => {
-  emitTraceWithContext(ctx, 'error', { event: 'worker.failed', error_message: err?.message || String(err) });
+main().catch(() => {
+  emitTraceWithContext(ctx, 'error', { event: 'worker.failed' });
   process.exit(1);
 });

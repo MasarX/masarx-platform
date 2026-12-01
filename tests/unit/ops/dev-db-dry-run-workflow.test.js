@@ -1,9 +1,10 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { createHash } = require('node:crypto');
 const yaml = require('yaml');
-const { isPublishedDevCandidate, readDeployedMode, run } = require('../../../scripts/deploy/dev-api-caller-proof.cjs');
+const { isPublishedDevCandidate, readDeployedMode, run, summarizeProof, printProofFailure } = require('../../../scripts/deploy/dev-api-caller-proof.cjs');
 
 const workflowDir = path.resolve(__dirname, '../../../.github/workflows');
 const workflowSource = fs.readFileSync(path.join(workflowDir, 'deploy.yml'), 'utf8');
@@ -58,13 +59,21 @@ test('runs the API proof only after successful DEV health and Edge publication f
     "needs.dev-health.result == 'success' && needs.database.result == 'success'",
     "needs.database.outputs.edge_deployed == 'true'",
   ].join(' && '));
-  const [check, upload] = proof.steps.slice(-2);
+  const [check, upload, results] = proof.steps.slice(-3);
   expect(check.run).toBe('node scripts/deploy/dev-api-caller-proof.cjs');
   expect(check.env.API_CALLER_PUBLICATION).toBe('${{ needs.database.outputs.api_caller_publication }}');
   expect(check.env.SUPABASE_PROJECT_REF).toBe('${{ vars.SUPABASE_PROJECT_REF }}');
   expect(upload.with).toEqual({
     name: 'dev-api-caller-egress-receipt-${{ github.run_id }}-${{ github.run_attempt }}',
     path: '${{ runner.temp }}/api-caller-egress-receipt.json',
+    'if-no-files-found': 'error',
+  });
+  expect(upload.if).toBe('${{ !cancelled() }}');
+  expect(results.if).toBe('${{ !cancelled() }}');
+  expect(results.uses).toBe(upload.uses);
+  expect(results.with).toEqual({
+    name: 'dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}',
+    path: '${{ runner.temp }}/api-caller-proof-results.json',
     'if-no-files-found': 'error',
   });
   expect(workflow.jobs.summary.needs).toContain('api-caller-proof');
@@ -86,6 +95,45 @@ test('runs the API proof only after successful DEV health and Edge publication f
   ]) {
     expect(isPublishedDevCandidate({ ...binding, ...override })).toBe(false);
   }
+});
+
+test('publishes only check IDs, statuses and failing Jest titles from a failed API proof', () => {
+  const fullName = 'API Caller guarded egress deployed proof rejects a private target at queue insertion without leaving a job';
+  const privateDetail = 'Synthetic assertion diff with a response body from https://proof.example.test';
+  const receipt = {
+    status: 'failed',
+    checks: [
+      { id: 'private_target_denial', status: 'failed', evidence: { body: privateDetail } },
+      { id: 'exact_test_cleanup', status: 'passed' },
+      { id: privateDetail, status: 'failed' },
+    ],
+  };
+  const jestReport = {
+    testResults: [{
+      name: '/tmp/api-caller-e2e.test.js',
+      message: privateDetail,
+      assertionResults: [
+        { fullName, status: 'failed', failureMessages: [privateDetail] },
+        { fullName: 'Some passing test', status: 'passed' },
+        { fullName: privateDetail, status: 'failed' },
+      ],
+    }],
+  };
+  const summary = summarizeProof(receipt, jestReport);
+  expect(summary).toEqual({
+    checks: [
+      { id: 'private_target_denial', status: 'failed' },
+      { id: 'exact_test_cleanup', status: 'passed' },
+    ],
+    failedTests: [fullName],
+  });
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  expect(log.mock.calls).toEqual([
+    ['Check private_target_denial: failed'],
+    ['Check exact_test_cleanup: passed'],
+    ['Failed test: ' + fullName],
+  ]);
 });
 
 test('accepts the first attempt publication when rerunning the proof on attempt two', () => {
@@ -145,7 +193,14 @@ test('starts the proof with the measured live SHA when the publication matches',
     ]))
     .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: 'fixture.pooler.supabase.com' }]));
   const runTests = jest.fn().mockReturnValue({ status: 0 });
-  await run(rerun, request, runTests);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
+  try {
+    await run({ ...rerun, RUNNER_TEMP: temp }, request, runTests);
+    const results = JSON.parse(fs.readFileSync(path.join(temp, 'api-caller-proof-results.json'), 'utf8'));
+    expect(results).toEqual({ checks: [], failedTests: [] });
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
   expect(request).toHaveBeenNthCalledWith(1, expect.stringMatching(/\/functions\/api-caller$/),
     expect.objectContaining({ cache: 'no-store', redirect: 'error' }));
   expect(runTests).toHaveBeenCalledWith('npm', expect.any(Array), expect.objectContaining({
