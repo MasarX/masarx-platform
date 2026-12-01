@@ -103,7 +103,7 @@ export function ShipmentStatusStepper({
       className={cn("w-full", className)}
       data-testid={testIdPrefix ? `${testIdPrefix}-status-stepper` : undefined}
       role="group"
-      aria-label={t.has?.("ariaLabel") ? t("ariaLabel") : "Shipment status"}
+      aria-label={t("ariaLabel")}
     >
       <div className="flex items-center justify-between">
         {steps.map((step, index) => {
