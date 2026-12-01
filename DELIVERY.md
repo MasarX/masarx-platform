@@ -200,7 +200,7 @@ To release a held destructive migration, including `DROP … IF EXISTS`, submit 
 
 After a dev publication, the deploy workflow requests the main page of each published web app as an HTML document and checks ingress health and the backend health endpoint when the database job publishes. The backend check uses the public application key without a user session. Each probe has a five-second attempt limit and at most three attempts with backoff. The existing renderer and Console V2 checks still run. Dev runs serialize through health and recovery.
 
-When GitHub reruns only the failed API caller proof job, the proof verifies the publication SHA from the successful database job in the same run and records the current attempt in its receipt. The cleanup count tracks only proof-tagged jobs and workflow runs and their steps. Retained audit and decision records are checked against the proof client and database-clock window.
+When GitHub reruns only the failed API caller proof job, the proof verifies the publication SHA from the successful database job in the same run and records the current attempt in its receipt. The results artifact and failure log show each failed check's stage. For database failures they include the SQLSTATE and an allowlisted error code token or `other`. The cleanup count tracks only proof-tagged jobs and workflow runs and their steps. Retained audit and decision records are checked against the proof client and database-clock window.
 
 Failed probes log the surface and a safe reason such as an HTTP status, timeout or rejected redirect.
 
