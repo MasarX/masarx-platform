@@ -162,7 +162,7 @@
       "config/tooling/jest.config.unit.js",
       "config/tooling/jest.qa.reporter.js",
       "config/tooling/jest.runtime-env-isolation.js",
-      "config/tooling/jest.ui-environment.cjs",
+      "config/tooling/jest.ui-progress-runner.cjs",
       "config/tooling/jest.worker-url-transformer.js",
       "playwright.config.ts",
       "playwright.dev-report.config.ts",

@@ -79,6 +79,9 @@ describe('public CI workflow contract', () => {
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
     expect(jobs.ui['timeout-minutes']).toBe(20);
+    const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
+    expect(config).toContain('testEnvironment: "jsdom"');
+    expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
     const run = jobs.ui.steps.find(step => step.name === 'Run subject');
     const upload = jobs.ui.steps.find(step => step.name === 'Upload ui-summary');
     expect(run.env.UI_JEST_PROGRESS).toBe('1');
@@ -291,6 +294,8 @@ describe('public CI workflow contract', () => {
       expect(execute().stderr).toContain('Empty or overlapping Ui Jest results for shard 2/2');
       writeShard(2, 'tests/ui/second.test.tsx');
       expect(execute().status).toBe(0);
+      fs.writeFileSync(path.join(cwd, 'ci-reports/ui-result/ui-summary-2-1-1/ui-progress.jsonl'), '');
+      expect(execute().stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
       writeShard(2, 'tests/ui/second.test.tsx', false, 2);
       expect(execute().stderr).toContain('Invalid Ui Jest report for shard 2/2');
     } finally {
