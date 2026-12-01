@@ -5,9 +5,9 @@ import { NextIntlClientProvider } from 'next-intl';
 import { useIdentity } from './identity';
 import { useResolveSettings } from './queries';
 import { reportError } from './telemetry';
-import { englishT, fill, getConsoleCatalog, loadConsoleCatalog, readConsoleLocale, translateCatalog, type Locale, type Translate } from './i18n-catalog';
+import { englishT, fill, getConsoleCatalog, loadConsoleCatalog, readConsoleLocale, resolveIntlLocale, translateCatalog, type Locale, type Translate } from './i18n-catalog';
 
-export { englishT, fill, type Translate } from './i18n-catalog';
+export { englishT, fill, resolveIntlLocale, type Translate } from './i18n-catalog';
 
 /** Like `fill`, but each value stays a node, so callers can isolate data such as IDs and emails in `<bdi>`. */
 export function fillNodes(template: string, values: Record<string, ReactNode>): ReactNode[] {
@@ -55,11 +55,6 @@ export function isValidTimeZone(zone: unknown): zone is string {
   }
 }
 
-// The user's preferred regional variant of the active language (en-GB, ar-EG),
-// else the bare language tag.
-export function resolveIntlLocale(locale: Locale, preferred: readonly string[] = navigator.languages ?? []): string {
-  return preferred.find((tag) => tag.toLowerCase().split('-')[0] === locale) ?? locale;
-}
 const Ctx = createContext<I18nCtx | null>(null);
 const TenantTimeZoneCtx = createContext<((zone: string | null) => void) | null>(null);
 
