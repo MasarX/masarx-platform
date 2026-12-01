@@ -100,6 +100,11 @@ test.each([{ status: 404 }, { hasCloudflareError: true }])('reports an invisible
     .rejects.toThrow(new Error(`${missingDomainMessage}, account domains=0, worker visible=no.`));
 });
 
+test('pins the provider subdomain and preview URLs off in the Wrangler config', () => {
+  const deployScript = readFileSync(resolve(__dirname, '../../../scripts/deploy/console-v2-dev.mjs'), 'utf8');
+  expect(deployScript).toMatch(/^[ \t]+workers_dev: false,\r?\n[ \t]+preview_urls: false,$/m);
+});
+
 test('checks the subdomain without diagnostics when the custom domain matches', async () => {
   const cf = jest.fn().mockResolvedValueOnce([customDomain]).mockResolvedValueOnce({
     enabled: false,
@@ -109,6 +114,17 @@ test('checks the subdomain without diagnostics when the custom domain matches', 
   expect(cf.mock.calls.map(([path]) => path)).toEqual([
     `/domains?service=${customDomain.service}`, `/scripts/${customDomain.service}/subdomain`,
   ]);
+});
+
+test.each([
+  { enabled: true, previews_enabled: false },
+  { enabled: false, previews_enabled: true },
+  { enabled: false },
+  { enabled: 'false', previews_enabled: false },
+])('rejects a provider subdomain readback unless both flags are boolean false (%j)', async flags => {
+  const cf = jest.fn().mockResolvedValueOnce([customDomain]).mockResolvedValueOnce(flags);
+  await expect(checkDomain(cf, customDomain.hostname, customDomain.service))
+    .rejects.toThrow('Worker provider subdomain and preview URLs before deploying.');
 });
 
 test('rejects requests from a different origin before fetching assets', async () => {
