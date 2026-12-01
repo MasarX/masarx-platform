@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useTranslations } from "next-intl";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { Input } from "./input";
 import { Section } from "./section";
 import { Textarea } from "./textarea";
@@ -71,30 +71,41 @@ type ShipmentAmendCancelFormProps = {
 
 const initialState: ShipmentAmendCancelState = { status: "idle" };
 
-function formatStatuses(value: string[] | null | undefined) {
+type Translator = ReturnType<typeof createUiTranslator>;
+type ShipmentOperation = "modify" | "reschedule" | "address" | "cancel" | "return";
+
+// Data examples and the policy name are technical tokens, not translated copy.
+const DEFAULT_LOCK_SOURCE = "shipment_operation_policy";
+const METADATA_JSON_EXAMPLE = '{"priority":"vip"}';
+const REFERENCES_JSON_EXAMPLE = '{"logistics_reference_number":["REF-001"]}';
+
+function formatStatuses(value: string[] | null | undefined, t: Translator) {
   const items = Array.isArray(value) ? value.filter(Boolean) : [];
-  return items.length ? items.join(", ") : "No statuses configured";
+  return items.length ? items.join(", ") : t("noStatusesConfigured");
 }
 
 function blockedMessage(
-  operation: string,
+  operation: ShipmentOperation,
   state: OperationState | null | undefined,
   options: ShipmentAmendCancelOptions,
+  t: Translator,
 ) {
-  if (!state) return `Blocked by shipment_operation_policy: ${operation} availability was not returned by the backend.`;
+  const operationName = t(`operationNames.${operation}`);
+  if (!state) return t("blockedNotReturned", { operation: operationName });
   if (state.allowed === true) return null;
   if (state.reason === "shipment_delete_window_expired") {
     const hours = state.window_hours ?? options.policy?.delete_window_hours ?? null;
     return hours
-      ? `Blocked by shipment_operation_policy: cancel is limited to the first ${hours} hours after creation.`
-      : "Blocked by shipment_operation_policy: cancel window expired.";
+      ? t("blockedCancelWindowHours", { hours })
+      : t("blockedCancelWindowExpired");
   }
   if (state.reason === "shipment_status_not_allowed") {
-    return `Blocked by shipment_operation_policy: ${operation} is limited to statuses ${formatStatuses(
-      state.allowed_statuses,
-    )}.`;
+    return t("blockedStatuses", {
+      operation: operationName,
+      statuses: formatStatuses(state.allowed_statuses, t),
+    });
   }
-  return `Blocked by shipment_operation_policy: ${state.reason ?? "operation unavailable"}.`;
+  return t("blockedReason", { reason: state.reason ?? t("operationUnavailable") });
 }
 
 export function ShipmentAmendCancelForm({
@@ -112,32 +123,32 @@ export function ShipmentAmendCancelForm({
   const addressState = options.operations?.address ?? null;
   const cancelState = options.operations?.cancel ?? null;
   const returnState = options.operations?.return ?? null;
-  const t = useTranslations("ui.shipmentAmendCancel");
-  const returnBlocked = returnState && blockedMessage("return", returnState, options);
+  const t = createUiTranslator("ui.shipmentAmendCancel");
+  const returnBlocked = returnState && blockedMessage("return", returnState, options, t);
 
   return (
     <div className="space-y-4" data-testid={`${testIdPrefix}-panel`}>
       <Section
-        title="Amend / cancel"
-        description="Temporary pre-dispatch lock is enforced only from shipment_operation_policy until route-freeze SSOT lands."
+        title={t("sectionTitle")}
+        description={t("sectionDescription")}
         testId={`${testIdPrefix}-section`}
       >
         <div className="space-y-4">
           <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
             <div>
-              Tracking: <span className="font-medium text-ui-ink">{currentValues.trackingNumber ?? shipmentId}</span>
+              {t("tracking")}: <span className="font-medium text-ui-ink">{currentValues.trackingNumber ?? shipmentId}</span>
             </div>
-            <div>Current status: {currentValues.status ?? "Unknown"}</div>
-            <div>Lock source: {options.lock_source ?? "shipment_operation_policy"}</div>
+            <div>{t("currentStatus")}: {currentValues.status ?? t("unknown")}</div>
+            <div>{t("lockSource")}: {options.lock_source ?? DEFAULT_LOCK_SOURCE}</div>
           </div>
 
           <form action={formAction} className="space-y-3" data-testid={`${testIdPrefix}-modify-form`}>
             <input type="hidden" name="shipment_id" value={shipmentId} />
             <input type="hidden" name="operation" value="modify" />
-            <div className="text-sm font-semibold text-ui-ink">Modify shipment</div>
+            <div className="text-sm font-semibold text-ui-ink">{t("modifyShipment")}</div>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Service type</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("serviceType")}</span>
                 <Input
                   name="service_type"
                   defaultValue={currentValues.serviceType ?? ""}
@@ -146,7 +157,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Service level</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("serviceLevel")}</span>
                 <Input
                   name="service_level"
                   defaultValue={currentValues.serviceLevel ?? ""}
@@ -155,7 +166,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Client reference</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("clientReference")}</span>
                 <Input
                   name="client_reference_number"
                   defaultValue={currentValues.clientReferenceNumber ?? ""}
@@ -164,7 +175,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Carrier reference</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("carrierReference")}</span>
                 <Input
                   name="carrier_reference_number"
                   defaultValue={currentValues.carrierReferenceNumber ?? ""}
@@ -173,7 +184,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink md:col-span-2">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Special instructions</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("specialInstructions")}</span>
                 <Textarea
                   name="special_instructions"
                   rows={3}
@@ -183,7 +194,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">COD amount</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("codAmount")}</span>
                 <Input
                   name="cod_amount"
                   defaultValue={currentValues.codAmount ?? ""}
@@ -192,21 +203,21 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink md:col-span-2">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Metadata JSON</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("metadataJson")}</span>
                 <Textarea
                   name="metadata_json"
                   rows={4}
-                  placeholder='{"priority":"vip"}'
+                  placeholder={METADATA_JSON_EXAMPLE}
                   disabled={submissionLocked || modifyState?.allowed !== true || !modifyAllowedFields.has("metadata")}
                   data-testid={`${testIdPrefix}-modify-metadata`}
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink md:col-span-2">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">References JSON</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("referencesJson")}</span>
                 <Textarea
                   name="references_json"
                   rows={4}
-                  placeholder='{"logistics_reference_number":["REF-001"]}'
+                  placeholder={REFERENCES_JSON_EXAMPLE}
                   disabled={submissionLocked || modifyState?.allowed !== true || !modifyAllowedFields.has("references")}
                   data-testid={`${testIdPrefix}-modify-references`}
                 />
@@ -218,15 +229,15 @@ export function ShipmentAmendCancelForm({
                 disabled={submissionLocked || modifyState?.allowed !== true || modifyAllowedFields.size === 0}
                 data-testid={`${testIdPrefix}-modify-submit`}
               >
-                {isPending ? "Saving..." : "Apply modify"}
+                {isPending ? t("saving") : t("applyModify")}
               </Button>
               <span className="text-xs text-ui-muted">
-                Allowed statuses: {formatStatuses(modifyState?.allowed_statuses)}
+                {t("allowedStatuses")}: {formatStatuses(modifyState?.allowed_statuses, t)}
               </span>
             </div>
-            {blockedMessage("modify", modifyState, options) ? (
+            {blockedMessage("modify", modifyState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
-                {blockedMessage("modify", modifyState, options)}
+                {blockedMessage("modify", modifyState, options, t)}
               </div>
             ) : null}
           </form>
@@ -234,9 +245,9 @@ export function ShipmentAmendCancelForm({
           <form action={formAction} className="space-y-3" data-testid={`${testIdPrefix}-reschedule-form`}>
             <input type="hidden" name="shipment_id" value={shipmentId} />
             <input type="hidden" name="operation" value="reschedule" />
-            <div className="text-sm font-semibold text-ui-ink">Reschedule</div>
+            <div className="text-sm font-semibold text-ui-ink">{t("reschedule")}</div>
             <label className="space-y-1 text-sm text-ui-ink">
-              <span className="text-xs uppercase tracking-wide text-ui-muted">Promised delivery date</span>
+              <span className="text-xs uppercase tracking-wide text-ui-muted">{t("promisedDeliveryDate")}</span>
               <Input
                 type="date"
                 name="slot_date"
@@ -251,15 +262,15 @@ export function ShipmentAmendCancelForm({
                 disabled={submissionLocked || rescheduleState?.allowed !== true}
                 data-testid={`${testIdPrefix}-reschedule-submit`}
               >
-                {isPending ? "Saving..." : "Reserve slot"}
+                {isPending ? t("saving") : t("reserveSlot")}
               </Button>
               <span className="text-xs text-ui-muted">
-                Allowed statuses: {formatStatuses(rescheduleState?.allowed_statuses)}
+                {t("allowedStatuses")}: {formatStatuses(rescheduleState?.allowed_statuses, t)}
               </span>
             </div>
-            {blockedMessage("reschedule", rescheduleState, options) ? (
+            {blockedMessage("reschedule", rescheduleState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
-                {blockedMessage("reschedule", rescheduleState, options)}
+                {blockedMessage("reschedule", rescheduleState, options, t)}
               </div>
             ) : null}
           </form>
@@ -267,28 +278,28 @@ export function ShipmentAmendCancelForm({
           <form action={formAction} className="space-y-3" data-testid={`${testIdPrefix}-address-form`}>
             <input type="hidden" name="shipment_id" value={shipmentId} />
             <input type="hidden" name="operation" value="address" />
-            <div className="text-sm font-semibold text-ui-ink">Update address</div>
+            <div className="text-sm font-semibold text-ui-ink">{t("updateAddress")}</div>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Saudi short address (optional)</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("saShortAddressOptional")}</span>
                 <Input name="sa_short_code"
                   disabled={submissionLocked || addressState?.allowed !== true}
                   data-testid={`${testIdPrefix}-address-short-code`} />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Latitude (optional)</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("latitudeOptional")}</span>
                 <Input name="latitude" inputMode="decimal"
                   disabled={submissionLocked || addressState?.allowed !== true}
                   data-testid={`${testIdPrefix}-address-latitude`} />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Longitude (optional)</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("longitudeOptional")}</span>
                 <Input name="longitude" inputMode="decimal"
                   disabled={submissionLocked || addressState?.allowed !== true}
                   data-testid={`${testIdPrefix}-address-longitude`} />
               </label>
               <label className="space-y-1 text-sm text-ui-ink md:col-span-2">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Address line 1</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("addressLine1")}</span>
                 <Textarea
                   name="line1"
                   rows={2}
@@ -298,7 +309,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Address line 2</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("addressLine2")}</span>
                 <Input
                   name="line2"
                   defaultValue={currentValues.addressLine2 ?? ""}
@@ -307,7 +318,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">City</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("city")}</span>
                 <Input
                   name="city"
                   defaultValue={currentValues.addressCity ?? ""}
@@ -316,7 +327,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Province / region</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("provinceRegion")}</span>
                 <Input
                   name="province"
                   defaultValue={currentValues.addressProvince ?? ""}
@@ -325,7 +336,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Country</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("country")}</span>
                 <Input
                   name="country"
                   defaultValue={
@@ -336,7 +347,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Postal code</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("postalCode")}</span>
                 <Input
                   name="postal_code"
                   defaultValue={currentValues.addressPostalCode ?? ""}
@@ -345,7 +356,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">District</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("district")}</span>
                 <Input
                   name="district"
                   defaultValue={currentValues.addressDistrict ?? ""}
@@ -354,7 +365,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Building number</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("buildingNumber")}</span>
                 <Input
                   name="building_number"
                   defaultValue={currentValues.addressBuildingNumber ?? ""}
@@ -363,7 +374,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink md:col-span-2">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Raw input / operator notes</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("rawInputNotes")}</span>
                 <Textarea
                   name="raw_input"
                   rows={3}
@@ -372,7 +383,7 @@ export function ShipmentAmendCancelForm({
                 />
               </label>
               <label className="space-y-1 text-sm text-ui-ink md:col-span-2">
-                <span className="text-xs uppercase tracking-wide text-ui-muted">Additional directions</span>
+                <span className="text-xs uppercase tracking-wide text-ui-muted">{t("additionalDirections")}</span>
                 <Textarea
                   name="additional_directions"
                   rows={3}
@@ -388,15 +399,15 @@ export function ShipmentAmendCancelForm({
                 disabled={submissionLocked || addressState?.allowed !== true}
                 data-testid={`${testIdPrefix}-address-submit`}
               >
-                {isPending ? "Saving..." : "Apply address change"}
+                {isPending ? t("saving") : t("applyAddressChange")}
               </Button>
               <span className="text-xs text-ui-muted">
-                Allowed statuses: {formatStatuses(addressState?.allowed_statuses)}
+                {t("allowedStatuses")}: {formatStatuses(addressState?.allowed_statuses, t)}
               </span>
             </div>
-            {blockedMessage("address", addressState, options) ? (
+            {blockedMessage("address", addressState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
-                {blockedMessage("address", addressState, options)}
+                {blockedMessage("address", addressState, options, t)}
               </div>
             ) : null}
           </form>
@@ -404,9 +415,9 @@ export function ShipmentAmendCancelForm({
           <form action={formAction} className="space-y-3" data-testid={`${testIdPrefix}-cancel-form`}>
             <input type="hidden" name="shipment_id" value={shipmentId} />
             <input type="hidden" name="operation" value="cancel" />
-            <div className="text-sm font-semibold text-ui-ink">Soft-cancel shipment</div>
+            <div className="text-sm font-semibold text-ui-ink">{t("softCancelShipment")}</div>
             <label className="space-y-1 text-sm text-ui-ink">
-              <span className="text-xs uppercase tracking-wide text-ui-muted">Reason</span>
+              <span className="text-xs uppercase tracking-wide text-ui-muted">{t("reason")}</span>
               <Textarea
                 name="cancel_reason"
                 rows={3}
@@ -421,15 +432,15 @@ export function ShipmentAmendCancelForm({
                 disabled={submissionLocked || cancelState?.allowed !== true}
                 data-testid={`${testIdPrefix}-cancel-submit`}
               >
-                {isPending ? "Saving..." : "Soft-cancel"}
+                {isPending ? t("saving") : t("softCancel")}
               </Button>
               <span className="text-xs text-ui-muted">
-                Allowed statuses: {formatStatuses(cancelState?.allowed_statuses)}
+                {t("allowedStatuses")}: {formatStatuses(cancelState?.allowed_statuses, t)}
               </span>
             </div>
-            {blockedMessage("cancel", cancelState, options) ? (
+            {blockedMessage("cancel", cancelState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
-                {blockedMessage("cancel", cancelState, options)}
+                {blockedMessage("cancel", cancelState, options, t)}
               </div>
             ) : null}
           </form>
@@ -458,7 +469,7 @@ export function ShipmentAmendCancelForm({
                   {isPending ? t("saving") : t("returnToOrigin")}
                 </Button>
                 <span className="text-xs text-ui-muted">
-                  {t("allowedStatuses")}: {formatStatuses(returnState?.allowed_statuses)}
+                  {t("allowedStatuses")}: {formatStatuses(returnState?.allowed_statuses, t)}
                 </span>
               </div>
               {returnBlocked ? (
@@ -474,7 +485,7 @@ export function ShipmentAmendCancelForm({
               className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
               data-testid={`${testIdPrefix}-error`}
             >
-              {state.message ?? "Shipment amend/cancel failed."}
+              {state.message ?? t("amendCancelFailedMessage")}
             </div>
           ) : null}
 
@@ -483,7 +494,7 @@ export function ShipmentAmendCancelForm({
               className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm"
               data-testid={`${testIdPrefix}-success`}
             >
-              {state.message ?? "Shipment updated."}
+              {state.message ?? t("shipmentUpdated")}
             </div>
           ) : null}
         </div>
