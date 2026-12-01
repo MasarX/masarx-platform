@@ -84,7 +84,7 @@ export function IntegrationHealth({
                 </td>
                 <td className="px-3 py-2 text-center">
                   <Badge tone={statusTones[entry.status] ?? "neutral"} size="sm" dot>
-                    {entry.status}
+                    {t(entry.status)}
                   </Badge>
                 </td>
                 <td className={cn(
@@ -97,7 +97,7 @@ export function IntegrationHealth({
                   {formatResourceValue(entry.totalCalls, { renderType: "number" })}
                 </td>
                 <td className="px-3 py-2 text-end text-xs text-ui-muted">
-                  {entry.avgResponseMs != null ? `${entry.avgResponseMs}ms` : "-"}
+                  {entry.avgResponseMs != null ? t("responseMs", { ms: entry.avgResponseMs }) : "-"}
                 </td>
               </tr>
             ))}

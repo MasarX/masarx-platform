@@ -86,7 +86,7 @@ export function NotificationCenter({
         type="button"
         className="relative inline-flex items-center justify-center rounded-lg p-2 text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ""}`}
+        aria-label={unreadCount > 0 ? t("ariaUnread", { count: unreadCount }) : t("title")}
         aria-expanded={open}
       >
         <svg aria-hidden viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5">

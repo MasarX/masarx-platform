@@ -5,6 +5,7 @@ import type { NodeProps } from "@xyflow/react";
 import type { WorkflowStepData } from "../workflow-canvas-types";
 import { NodeHandle } from "./node-handle";
 import { NodeStatusBadge } from "./node-status-badge";
+import { createUiTranslator } from "../../i18n";
 
 /* ---------------------------------------------------------------------------
  * Helpers.
@@ -61,6 +62,7 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
   data,
   selected,
 }: WorkflowStepNodeProps) {
+  const t = createUiTranslator("ui.workflowStudio.steps.flow");
   const {
     stepId,
     operationName,
@@ -71,7 +73,7 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
     stepIndex,
   } = data;
 
-  const title = operationName ? humanizeKey(operationName) : handlerKey ? humanizeKey(handlerKey) : "Step";
+  const title = operationName ? humanizeKey(operationName) : handlerKey ? humanizeKey(handlerKey) : t("canvas.nodes.stepFallback");
   const subtitle = handlerKey ? humanizeKey(handlerKey) : null;
   const color = colorForKey(operationName || handlerKey);
 
@@ -125,7 +127,7 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
               </span>
               {!enabled ? (
                 <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-gray-400 dark:bg-gray-800 dark:text-gray-500">
-                  off
+                  {t("canvas.nodes.stepOff")}
                 </span>
               ) : null}
             </div>

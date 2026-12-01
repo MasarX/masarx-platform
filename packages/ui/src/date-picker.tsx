@@ -211,6 +211,7 @@ export function DateTimePicker({
   placeholder,
   ariaLabel,
 }: DateTimePickerProps) {
+  const timeT = useTranslations("ui.timePicker");
   const timeValue = value
     ? `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`
     : "";
@@ -263,7 +264,7 @@ export function DateTimePicker({
         value={timeValue}
         onChange={handleTimeChange}
         disabled={disabled}
-        ariaLabel="Select time"
+        ariaLabel={timeT("ariaLabel")}
       />
       {name ? <input type="hidden" name={name} value={value?.toISOString() ?? ""} disabled={disabled} /> : null}
     </div>

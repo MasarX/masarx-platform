@@ -272,7 +272,7 @@ export function Navigation({
   );
 
   return (
-    <nav className="space-y-6" aria-label={t.has?.("mainLabel") ? t("mainLabel") : "Navigation"} data-testid="navigation-list">
+    <nav className="space-y-6" aria-label={t("mainLabel")} data-testid="navigation-list">
       {sections.map((section) => {
         const isCollapsed = Boolean(
           collapsedSections?.includes(section.id)

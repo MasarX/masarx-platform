@@ -5,6 +5,7 @@ import type { OperationMatch } from "./group-operation-matches";
 import { resolveOperationLabel, resolveOperationDescription } from "./group-operation-matches";
 import { resolveTrustedOperationDocUrl } from "../../url-guard";
 import { focusRingClasses } from "../../form-classes";
+import { createUiTranslator } from "../../i18n";
 
 const notesStyle: React.CSSProperties = {
   display: "-webkit-box",
@@ -36,6 +37,7 @@ export const OperationPaletteItem = React.memo(function OperationPaletteItem({
   onDragStart,
   onDragEnd,
 }: OperationPaletteItemProps) {
+  const t = createUiTranslator("ui.workflowStudio.steps");
   const description = resolveOperationDescription(match);
   const trustedDocUrl = match.docUrl
     ? resolveTrustedOperationDocUrl(match.docUrl)
@@ -77,11 +79,11 @@ export const OperationPaletteItem = React.memo(function OperationPaletteItem({
             target="_blank"
             rel="noreferrer noopener"
           >
-            {docsLabel ?? "Docs"}
+            {docsLabel ?? t("builder.docs")}
           </a>
         ) : null}
         <span className="inline-flex rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
-          {quickAddLabel ?? "Quick add"}
+          {quickAddLabel ?? t("flow.canvas.nodes.quickAdd")}
         </span>
       </div>
     </div>
