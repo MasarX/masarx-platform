@@ -16,6 +16,11 @@ name: DEV design sweep users
 permissions:
   contents: read
 
+concurrency:
+  group: dev-release
+  queue: max
+  cancel-in-progress: false
+
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
@@ -44,6 +49,7 @@ jobs:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
           SWEEP_RECIPIENT_SHA256: '4D:68:AE:46:F3:73:91:F6:97:84:A6:4B:5A:CE:05:45:FC:7E:F8:18:7C:C5:6A:62:2E:C5:DC:4D:C7:64:65:FE'
           SWEEP_RECIPIENT_HOSTED_SHA256: '9A:2E:B0:84:DA:F7:70:2C:C6:3A:AC:21:55:A9:FE:42:78:71:DE:C6:E4:98:D7:E3:9D:86:48:36:26:69:96:8C'
         run: node scripts/deploy/dev-sweep-users.mjs

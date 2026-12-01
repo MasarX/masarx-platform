@@ -40,15 +40,18 @@ export const MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS = Object.freeze({
 
 // #1171: every driver-facing message of the save-location flow. The screen
 // passes its display catalog, so this has no English default.
-export type MobileV2SaveLocationMessageKind =
-  | "deviceMissing"
-  | "routeMissing"
-  | "stopMissing"
-  | "saving"
-  | "saved"
-  | "permissionRequired"
-  | "invalidCoordinates"
-  | "currentLocationUnavailable";
+const MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS = [
+  "deviceMissing",
+  "routeMissing",
+  "stopMissing",
+  "saving",
+  "saved",
+  "permissionRequired",
+  "invalidCoordinates",
+  "currentLocationUnavailable",
+] as const;
+
+export type MobileV2SaveLocationMessageKind = (typeof MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS)[number];
 
 export function formatMobileV2SaveLocationMessage(
   kind: MobileV2SaveLocationMessageKind,
@@ -102,18 +105,21 @@ export function createMobileV2SaveLocationError(kind: MobileV2SaveLocationMessag
   return error;
 }
 
-function readMobileV2SaveLocationErrorKind(error: unknown): MobileV2SaveLocationMessageKind | null {
-  return error instanceof Error && "saveLocationKind" in error
-    ? (error as MobileV2SaveLocationError).saveLocationKind
-    : null;
+function isMobileV2SaveLocationMessageKind(value: unknown): value is MobileV2SaveLocationMessageKind {
+  return (MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS as ReadonlyArray<unknown>).includes(value);
 }
 
 export function formatMobileV2RouteMapLocationError(
   error: unknown,
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  const kind = readMobileV2SaveLocationErrorKind(error);
-  if (kind !== null) return formatMobileV2SaveLocationMessage(kind, strings);
+  if (error instanceof Error && "saveLocationKind" in error) {
+    const kind: unknown = error.saveLocationKind;
+    // #1205: an unrecognised kind gets the generic failure, never no text or the English log message.
+    return isMobileV2SaveLocationMessageKind(kind)
+      ? formatMobileV2SaveLocationMessage(kind, strings)
+      : strings.routeMap.unableToSaveLocation;
+  }
   return redactDisplayErrorText(
     error instanceof Error && error.message.trim() !== "" ? error.message : undefined,
     strings.routeMap.unableToSaveLocation,

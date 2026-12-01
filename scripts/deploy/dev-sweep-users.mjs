@@ -7,6 +7,7 @@ import supabase from '../ops/workspace/supabase-api.js';
 import preview from '../ops/workspace/preview-project.js';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import { insertSyntheticShipment } from './dev-synthetic-fixture.cjs';
+import { journeyAccounts, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 
 const config = new URL('../../config/dev/', import.meta.url);
 const recipientPins = [
@@ -121,17 +122,21 @@ function ensureFixture(query, { slug, name, organizationKey, senderKey }, shipme
   'fixture_write');
 }
 
-async function provisionFixture(query, projectRef, { namespace, name, bindSender = false, shipments = 1 }) {
+function ownerFixture(projectRef) {
+  const namespace = 'owner-sandbox';
   const digest = createHash('sha256').update(`dev-${namespace}:${projectRef}`).digest('hex');
-  const suffix = digest.slice(0, 16);
-  const organizationKey = digest.slice(0, 32);
-  const senderKey = digest.slice(32);
+  const shipmentKeys = ['', ':1', ':2'].map(tag => createHash('sha256')
+    .update(`dev-${namespace}-shipment:${projectRef}${tag}`).digest('hex').slice(0, 32));
+  return {
+    namespace, name: 'Example Delivery', suffix: digest.slice(0, 16),
+    organizationKey: digest.slice(0, 32), senderKey: digest.slice(32), shipmentKeys, bindSender: true,
+  };
+}
+
+async function provisionFixture(query, { namespace, name, suffix, organizationKey, senderKey, shipmentKeys, bindSender = false }) {
   const fixture = { slug: `${namespace}-${suffix}`, name: `${name} ${suffix}`, organizationKey, senderKey };
   let ids;
-  for (let shipment = 0; shipment < shipments; shipment++) {
-    const shipmentTag = shipment === 0 ? '' : `:${shipment}`;
-    const shipmentKey = createHash('sha256').update(`dev-${namespace}-shipment:${projectRef}${shipmentTag}`)
-      .digest('hex').slice(0, 32);
+  for (const shipmentKey of shipmentKeys) {
     const rows = await ensureFixture(query, fixture, shipmentKey, bindSender);
     requireSweep(rows.length === 1 && [
       [rows[0].organization_id, organizationKey],
@@ -140,7 +145,68 @@ async function provisionFixture(query, projectRef, { namespace, name, bindSender
     ].every(([id, key]) => uuid.test(id) && id.replaceAll('-', '') === key), 'fixture_conflict');
     ids = rows[0];
   }
-  return { organizationId: ids.organization_id, senderId: ids.sender_id, suffix };
+  return { organizationId: ids.organization_id, senderId: ids.sender_id };
+}
+
+async function ensurePortalJourneyFixtures(query, organizationId, primarySenderId, accounts) {
+  const expected = Object.entries(accounts).filter(([, account]) => account.scopeId)
+    .map(([key, { scopeId, shipment }]) => ({
+      id: scopeId,
+      name: 'Design sweep ' + key,
+      shipment_id: shipment?.tracking_number,
+      tracking_number: shipment?.tracking_number,
+    }));
+  const rows = await query(`
+    WITH target_client AS (
+      SELECT c.id FROM public.clients c JOIN public.senders s ON s.client_id = c.id
+      WHERE c.organization_id = $1::uuid AND s.id = $2::uuid
+    ), expected AS (
+      SELECT * FROM jsonb_to_recordset($3::jsonb) AS fixture(id uuid, name text, shipment_id uuid, tracking_number text)
+    ), inserted_sender AS (
+      INSERT INTO public.senders (id, client_id, name)
+      SELECT e.id, c.id, e.name FROM expected e CROSS JOIN target_client c WHERE e.id <> $2::uuid
+      ON CONFLICT (id) DO NOTHING RETURNING id
+    ), sender AS (
+      SELECT id FROM inserted_sender
+      UNION ALL
+      SELECT s.id FROM public.senders s JOIN target_client c ON c.id = s.client_id JOIN expected e ON e.id = s.id
+      WHERE s.id = $2::uuid OR s.name = e.name
+    ), shipment_fixture AS (
+      SELECT e.shipment_id AS id, $1::uuid AS organization_id, c.id AS client_id,
+        s.id AS sender_id, e.tracking_number
+      FROM sender s JOIN expected e USING (id) CROSS JOIN target_client c WHERE e.shipment_id IS NOT NULL
+    ), existing_shipment AS (
+      SELECT sh.id, sh.organization_id, sh.client_id, sh.sender_id, sh.tracking_number
+      FROM public.shipments sh JOIN shipment_fixture f USING (id)
+    ), bound_primary AS (
+      UPDATE public.shipments sh SET sender_id = f.sender_id
+      FROM shipment_fixture f
+      WHERE f.sender_id = $2::uuid AND sh.id = f.id AND sh.organization_id = f.organization_id
+        AND sh.client_id = f.client_id AND sh.tracking_number = f.tracking_number AND sh.sender_id IS NULL
+        AND (SELECT count(*) FROM existing_shipment e WHERE e.id = f.id) = 1
+      RETURNING sh.id
+    ), inserted_shipment AS (
+      INSERT INTO public.shipments (id, organization_id, client_id, sender_id, tracking_number, service_type, status)
+      SELECT f.id, f.organization_id, f.client_id, f.sender_id, f.tracking_number, 'delivery', 'pending'
+      FROM shipment_fixture f WHERE NOT EXISTS (SELECT 1 FROM existing_shipment e WHERE e.id = f.id)
+      ON CONFLICT (id, client_id) DO NOTHING RETURNING id
+    ), shipment AS (
+      SELECT id FROM bound_primary
+      UNION ALL SELECT id FROM inserted_shipment
+      UNION ALL SELECT e.id FROM existing_shipment e
+        JOIN shipment_fixture USING (id, organization_id, client_id, sender_id, tracking_number)
+        WHERE (SELECT count(*) FROM existing_shipment prior WHERE prior.id = e.id) = 1
+    )
+    SELECT sender.id AS sender_id, shipment.id AS shipment_id
+    FROM sender JOIN expected USING (id) LEFT JOIN shipment ON shipment.id = expected.shipment_id
+    WHERE shipment.id IS NOT NULL OR (expected.shipment_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM public.shipments sh JOIN target_client c ON c.id = sh.client_id
+      WHERE sh.organization_id = $1::uuid AND sh.sender_id = sender.id
+    ))`,
+  [organizationId, primarySenderId, JSON.stringify(expected)], 'portal_fixture_write');
+  requireSweep(rows.length === expected.length && expected.every(fixture =>
+    rows.some(row => row.sender_id === fixture.id &&
+      row.shipment_id?.replaceAll('-', '').toUpperCase() === fixture.tracking_number)), 'portal_fixture_conflict');
 }
 
 async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId, required, optional }) {
@@ -189,25 +255,25 @@ async function ensureMembership(query, { id, email, organizationId, key, scope, 
 }
 
 async function provisionIdentity({ query, authUsers, authHeaders }, identity, createdOwners) {
-  const { email, key, marker, rotatePassword } = identity;
+  const { email, key, accountKey = key, marker, rotatePassword, password: configuredPassword } = identity;
   mask(email);
   const existing = await query(`
     SELECT id, role, raw_app_meta_data ->> $2 AS sweep
       FROM auth.users WHERE lower(email) = $1`, [email, marker], 'identity_read', true);
   requireSweep(existing.length === 0 || (existing.length === 1 && uuid.test(existing[0].id) &&
-    existing[0].role === 'authenticated' && existing[0].sweep === key), 'identity_conflict');
+    existing[0].role === 'authenticated' && existing[0].sweep === accountKey), 'identity_conflict');
   const prior = existing[0];
-  const password = !prior || rotatePassword
+  const password = configuredPassword ?? (!prior || rotatePassword
     ? `${randomBytes(rotatePassword ? 32 : 15).toString('base64url')}aA0!`
-    : undefined;
+    : undefined);
   if (password) mask(password);
 
   const response = prior ?? await request(authUsers, authHeaders, 'identity_create', 'POST', {
-    email, password, email_confirm: true, app_metadata: { [marker]: key },
+    email, password, email_confirm: true, app_metadata: { [marker]: accountKey },
   });
   const user = response?.user ?? response;
   requireSweep(uuid.test(user?.id) && user.role === 'authenticated' &&
-    (prior || (user.email === email && user.app_metadata?.[marker] === key)), 'identity_response');
+    (prior || (user.email === email && user.app_metadata?.[marker] === accountKey)), 'identity_response');
 
   const membership = { ...identity, id: user.id };
   if (!prior && !rotatePassword) createdOwners.push(membership);
@@ -222,7 +288,7 @@ async function provisionIdentity({ query, authUsers, authHeaders }, identity, cr
     const updated = await request(`${authUsers}/${user.id}`, authHeaders, 'password_rotate', 'PUT', { password });
     const rotated = updated?.user ?? updated;
     requireSweep(rotated?.id === user.id && rotated.email === email && rotated.role === 'authenticated' &&
-      rotated.app_metadata?.[marker] === key, 'identity_response');
+      rotated.app_metadata?.[marker] === accountKey, 'identity_response');
   }
   return password ? { email, password } : undefined;
 }
@@ -270,6 +336,9 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     (!role.provisionTenantRole || role.scope === 'tenant') &&
     [...role.required, ...role.optional].every(cap => /^(?:[a-z_]+\.read|labels\.download)$/.test(cap))), 'role_configuration');
 
+  const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
+    ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)
+    : null;
   const token = env.SUPABASE_ACCESS_TOKEN;
   mask(token);
   mask(projectRef);
@@ -294,24 +363,26 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     `${management}/database/query`, managementHeaders, reason, 'POST',
     { query: sql, parameters, read_only: readOnly },
   );
-  const { organizationId, senderId, suffix } = await provisionFixture(query, projectRef, {
-    namespace: 'design-sweep', name: 'Design sweep',
+  const { suffix, organizationKey, senderKey, shipmentKey } = sweepFixtureKeys(projectRef);
+  const { organizationId, senderId } = await provisionFixture(query, {
+    namespace: 'design-sweep', name: 'Design sweep', suffix, organizationKey, senderKey, shipmentKeys: [shipmentKey],
   });
+  if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
 
+  const accountKeys = protectedAccounts ? Object.keys(protectedAccounts) : roleKeys;
   const context = { authUsers, authHeaders, query };
   const credentials = {};
   const createdOwners = [];
   let ownerEnvelope;
   try {
     if (env.SWEEP_OWNER_ACCOUNTS === 'true') {
-      const owner = await provisionFixture(query, projectRef, {
-        namespace: 'owner-sandbox', name: 'Example Delivery', bindSender: true, shipments: 3,
-      });
+      const fixture = ownerFixture(projectRef);
+      const owner = await provisionFixture(query, fixture);
       const ownerCredentials = {};
       for (const [label, role] of Object.entries(ownerRoles)) {
         const account = await provisionIdentity(context, {
           ...role, organizationId: owner.organizationId, scopeId: role.scope === 'sender' ? owner.senderId : null,
-          email: `${label}-${owner.suffix}@${['example', 'test'].join('.')}`,
+          email: `${label}-${fixture.suffix}@${['example', 'test'].join('.')}`,
           marker: ownerMarker, rotatePassword: false,
         }, createdOwners);
         if (account) ownerCredentials[label] = account;
@@ -321,17 +392,21 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
         ownerEnvelope = encrypt(ownerCredentials, [recipients[0]]).toString('base64');
       }
     }
-    for (const [key, role] of Object.entries(roles)) {
+    for (const accountKey of accountKeys) {
+      const key = Object.hasOwn(roles, accountKey) ? accountKey : 'sender_user';
+      const role = roles[key];
+      const account = protectedAccounts?.[accountKey];
       if (role.provisionTenantRole) {
         // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
         const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
         await ensureTenantRole(query, organizationId, key, role.required, previous);
       }
-      credentials[key] = await provisionIdentity(context, {
-        ...role, key, organizationId, scopeId: role.scope === 'sender' ? senderId : null,
-        email: `${key}-${suffix}@${['sweep', 'invalid'].join('.')}`,
+      const provisioned = await provisionIdentity(context, {
+        ...role, key, accountKey, organizationId, scopeId: role.scope === 'sender' ? account?.scopeId ?? senderId : null,
+        email: account?.email ?? sweepEmail(accountKey, suffix), password: account?.password,
         fullName: `Design sweep ${key}`, marker: sweepMarker, rotatePassword: true,
       }, createdOwners);
+      credentials[accountKey] = account ?? provisioned;
     }
     if (ownerEnvelope) credentials.owner_accounts_cms = ownerEnvelope;
     const encrypted = encrypt(credentials, recipients);
@@ -340,8 +415,8 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     await cleanNewOwners(context, createdOwners);
     throw error;
   }
-  console.log(`users_ready=${roleKeys.length}`);
-  console.log(`roles=${roleKeys.join(',')}`);
+  console.log(`users_ready=${accountKeys.length}`);
+  console.log(`roles=${accountKeys.join(',')}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

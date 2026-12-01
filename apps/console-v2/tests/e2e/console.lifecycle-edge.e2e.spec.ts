@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 import {
   expectToastWithRpc,
   gotoSurfaceBySidebar,
-  settle,
   waitForLiveResourceList,
   waitForLiveRpc,
 } from './fixtures';
@@ -10,14 +9,14 @@ import {
 test('Lifecycle edge - Tenant signup reject path uses canonical review seam', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Organizations/i, '/platform/organizations');
 
-  await page.locator('[data-testid="signup-status-pending"]').click();
-  await settle(page, 200);
+  const pendingTab = page.getByTestId('signup-status-pending');
+  await pendingTab.click();
+  await expect(pendingTab).toHaveClass(/\bis-active\b/);
 
   const signupTable = page.locator('.dt__table tbody').nth(1);
   const rejectableRow = signupTable.locator('tr', { hasText: /Jazira Couriers/i }).first();
   await expect(rejectableRow, 'Expected a pending signup row with reject action coverage').toBeVisible();
   await rejectableRow.click();
-  await settle(page, 300);
 
   const drawer = page.locator('[data-testid="org-signup-drawer"]');
   await expect(drawer).toBeVisible();
@@ -48,7 +47,7 @@ test('Lifecycle edge - Basket UI rejects invalid local inputs before RPC submiss
   await expect(page.locator('.toast', { hasText: /basket_create_v1/i })).toHaveCount(0);
 
   await page.keyboard.press('Escape');
-  await settle(page, 200);
+  await expect(createModal).toBeHidden();
 
   await page.locator('button', { hasText: /^Basket policy$/ }).click();
   const policyModal = page.locator('[data-testid="basket-policy-modal"]');

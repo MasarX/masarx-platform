@@ -1,5 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { readEgressMode } = require('./guarded-egress.cjs');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
@@ -26,7 +27,69 @@ function readDeployedMode(listed) {
   return mode === 'proxy' ? 'guarded_proxy' : mode;
 }
 
-async function run(env) {
+function readEvidence(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    // Missing or partial evidence must never reveal raw file contents.
+    return null;
+  }
+}
+
+const PROOF_FAILURE_STAGES = [
+  'fixture_transaction', 'fixture_template', 'fixture_workflow_start',
+  'insert_error', 'insert_accepted', 'fixture_rollback', 'fixture_commit', 'fixture_policy',
+  'queue_row_verification', 'probe_response', 'probe_row_verification', 'cleanup_delete', 'cleanup_verify',
+];
+const PROOF_DATABASE_CODE_TOKENS = ['outbound_url_invalid'];
+const PROOF_WORKFLOW_CODE_TOKENS = ['workflow_run_missing', 'workflow_steps_missing'];
+
+function projectFailureReason(reason) {
+  const stage = PROOF_FAILURE_STAGES.includes(reason?.stage) ? reason.stage : 'other';
+  if (stage === 'fixture_workflow_start' && reason.sqlstate === undefined
+    && PROOF_WORKFLOW_CODE_TOKENS.includes(reason.code_token)) {
+    return { stage, code_token: reason.code_token };
+  }
+  if (stage === 'other' || typeof reason?.sqlstate !== 'string' || !/^[A-Z0-9]{5}$/.test(reason.sqlstate)) {
+    return { stage };
+  }
+  return {
+    stage,
+    sqlstate: reason.sqlstate,
+    // Only source-defined constants matching the lowercase code-token contract may be published.
+    code_token: PROOF_DATABASE_CODE_TOKENS.includes(reason.code_token) ? reason.code_token : 'other',
+  };
+}
+
+function summarizeProof(receipt, jestReport) {
+  const receiptChecks = Array.isArray(receipt?.checks) ? receipt.checks : [];
+  const checks = receiptChecks
+    .filter(check => ['private_target_denial', 'controlled_public_probe', 'exact_test_cleanup'].includes(check?.id)
+      && ['passed', 'failed', 'not_run'].includes(check.status))
+    .map(({ id, status, failure_reason }) => status === 'failed'
+      ? { id, status, failure_reason: projectFailureReason(failure_reason) }
+      : { id, status });
+  const suites = Array.isArray(jestReport?.testResults) ? jestReport.testResults : [];
+  const failedTests = suites
+    .flatMap(suite => Array.isArray(suite?.assertionResults) ? suite.assertionResults : [])
+    // The selected suite builds its titles from source literals and synthetic fixture labels.
+    .filter(test => test?.status === 'failed' && typeof test.fullName === 'string'
+      && test.fullName.length > 0 && !/[^a-z0-9 ,_-]/i.test(test.fullName))
+    .map(test => test.fullName);
+  return { checks, failedTests };
+}
+
+function printProofFailure(summary, log = console.error) {
+  for (const { id, status, failure_reason } of summary.checks) {
+    const reason = failure_reason
+      ? ' (' + [failure_reason.stage, failure_reason.sqlstate, failure_reason.code_token].filter(Boolean).join(', ') + ')'
+      : '';
+    log('Check ' + id + ': ' + status + reason);
+  }
+  for (const title of summary.failedTests) log('Failed test: ' + title);
+}
+
+async function run(env, request = fetch, runTests = spawnSync) {
   const projectRef = env.SUPABASE_PROJECT_REF;
   if (!isPublishedDevCandidate(env) || !/^[a-z]{20}$/.test(projectRef || '') || env.SUPABASE_MGMT_URL
     || !env.SUPABASE_ACCESS_TOKEN || !env.SUPABASE_DB_PASSWORD || !env.SUPABASE_JWT_SECRET || !env.RUNNER_TEMP) {
@@ -34,9 +97,10 @@ async function run(env) {
   }
 
   const management = getSupabaseMgmtUrl() + '/v1/projects/' + projectRef;
-  async function read(path) {
+  async function read(path, failure = 'DEV API proof configuration read failed') {
     try {
-      const response = await fetch(management + path, {
+      const response = await request(management + path, {
+        cache: 'no-store',
         headers: { authorization: 'Bearer ' + env.SUPABASE_ACCESS_TOKEN },
         redirect: 'error',
         signal: AbortSignal.timeout(15_000),
@@ -45,7 +109,19 @@ async function run(env) {
     } catch {
       // Report only a fixed failure message in the public run.
     }
-    throw new Error('DEV API proof configuration read failed');
+    throw new Error(failure);
+  }
+
+  const unreadable = 'DEV API proof could not read the live API caller SHA';
+  const deployed = await read('/functions/api-caller', unreadable);
+  const entrypoint = deployed?.slug === 'api-caller' && deployed.status === 'ACTIVE'
+    && typeof deployed.entrypoint_path === 'string'
+    && /(?:^|\/)index-([a-f0-9]{40})\.ts$/.exec(deployed.entrypoint_path);
+  if (!entrypoint) throw new Error(unreadable);
+  const [, liveSha] = entrypoint;
+  const publicationSha = env.API_CALLER_PUBLICATION.split(':')[0];
+  if (liveSha !== publicationSha) {
+    throw new Error(`DEV API proof SHA mismatch (publication ${publicationSha}, live ${liveSha})`);
   }
 
   const egressMode = readDeployedMode(await read('/secrets'));
@@ -64,9 +140,11 @@ async function run(env) {
   databaseUrl.searchParams.set('sslrootcert', join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt'));
   const invokeToken = createEdgeDbJwt({ secret: env.SUPABASE_JWT_SECRET, role: 'edge_api_caller_role', ttlSec: 300 });
   const receiptPath = join(env.RUNNER_TEMP, 'api-caller-egress-receipt.json');
-  const result = spawnSync('npm', ['run', 'test:integration', '--', '--runTestsByPath',
-    'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default'], {
-    // Assertion diffs may contain outbound response data. The suite writes a redacted receipt.
+  const rawResultsPath = join(env.RUNNER_TEMP, 'api-caller-jest-raw.json');
+  const resultsPath = join(env.RUNNER_TEMP, 'api-caller-proof-results.json');
+  const result = runTests('npm', ['run', 'test:integration', '--', '--runTestsByPath',
+    'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default', '--json', '--outputFile=' + rawResultsPath], {
+    // Assertion diffs may contain outbound response data. Publish only projected evidence.
     stdio: 'ignore',
     env: {
       ...env,
@@ -76,11 +154,19 @@ async function run(env) {
       RUN_EDGE_E2E: 'true',
       API_CALLER_GUARDED_EGRESS_PROOF_LANE: 'dev',
       API_CALLER_GUARDED_EGRESS_PROOF_SHA: env.GITHUB_SHA,
-      API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: env.API_CALLER_PUBLICATION.split(':')[0],
+      API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: liveSha,
       API_CALLER_DEPLOYED_EGRESS_MODE: egressMode,
       API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH: receiptPath,
     },
   });
+  const summary = summarizeProof(readEvidence(receiptPath), readEvidence(rawResultsPath));
+  if (result.status !== 0) printProofFailure(summary);
+  try {
+    rmSync(rawResultsPath, { force: true });
+    writeFileSync(resultsPath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
+  } catch {
+    throw new Error('DEV API proof results could not be saved');
+  }
   if (result.status !== 0) throw new Error('Deployed DEV API caller proof failed');
 }
 
@@ -91,4 +177,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { isPublishedDevCandidate, readDeployedMode };
+module.exports = { isPublishedDevCandidate, readDeployedMode, projectFailureReason, run, summarizeProof, printProofFailure };

@@ -138,9 +138,16 @@ describe('public CI workflow contract', () => {
       'build-portal-landing': ['build_portal', 'build_landing'],
       e2e: ['e2e'],
       'signed-in-browser': ['signed_in_browser'],
-      'fieldops-android-detox': ['fieldops_android_detox'],
+      'fieldops-android-detox': ['fieldops_android_detox', 'fieldops_android_detox_writes'],
     };
     expect(jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
+    for (const [job, inputs] of Object.entries({
+      'fieldops-android-detox': { run_smoke: 'fieldops_android_detox', run_writes: 'fieldops_android_detox_writes' },
+    })) {
+      for (const [input, gate] of Object.entries(inputs)) {
+        expect(jobs[job].with[input]).toBe(`\${{ needs.append-only.result != 'success' || needs.append-only.outputs.${gate} != 'false' }}`);
+      }
+    }
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect([jobs[name].needs].flat()).toContain('append-only');
@@ -155,13 +162,21 @@ describe('public CI workflow contract', () => {
     expect(call.permissions).toEqual({ actions: 'read', contents: 'read' });
     const detox = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', call.uses), 'utf8'));
     expect(detox.on).toEqual({
-      workflow_call: null,
+      workflow_call: { inputs: {
+        run_smoke: { type: 'boolean', default: true },
+        run_writes: { type: 'boolean', default: true },
+      } },
       workflow_run: { workflows: ['FieldOps Android CI'], branches: ['main'], types: ['completed'] },
     });
     expect(Object.keys(detox.jobs)).toEqual(['detox', 'fixture-detox']);
     expect(detox.jobs.detox.permissions).toEqual(call.permissions);
-    expect(detox.jobs.detox.if).toContain("github.event_name != 'workflow_run' ||");
-    expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run'");
+    expect(detox.jobs.detox.if).toBe(
+      "(github.event_name != 'workflow_run' && inputs.run_smoke) || "
+      + "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && "
+      + "github.event.workflow_run.event == 'workflow_dispatch' && "
+      + "github.event.workflow_run.head_repository.full_name == github.repository)"
+    );
+    expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run' && inputs.run_writes");
     for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
   });
 
@@ -183,6 +198,92 @@ describe('public CI workflow contract', () => {
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
 
+  test('shares the exact Chromium cache across browser jobs and keeps the portal speed check', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const readYaml = file => yaml.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    const setup = './.github/actions/ci-chromium';
+    const { jobs } = workflow;
+    const portal = jobs['build-portal-landing'];
+    const signedIn = readYaml(jobs['signed-in-browser'].uses).jobs.fieldops;
+    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, jobs['visual-baselines'], signedIn]) {
+      const browser = job.steps.find(step => step.uses === setup);
+      expect(browser?.name).toMatch(/^Install (lockfile-selected Chromium|Chromium for signed-in checks)$/);
+      expect(browser.with?.warm).toBeUndefined();
+      expect(job['runs-on']).toBe('ubuntu-24.04');
+    }
+    const portalBrowser = portal.steps.find(step => step.uses === setup);
+    const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
+    expect(portal['timeout-minutes']).toBe(3);
+    expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
+    expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
+    expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
+
+    const [version, restore, install, save] = readYaml(setup + '/action.yml').runs.steps;
+    expect(version.run).toContain("require('./package-lock.json').packages['node_modules/@playwright/test'].version");
+    const browserPath = '${{ runner.temp }}/ms-playwright';
+    expect(version.run).toContain(`echo "PLAYWRIGHT_BROWSERS_PATH=${browserPath}" >> "$GITHUB_ENV"`);
+    expect(restore.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+    expect(restore.with).toEqual({
+      path: browserPath,
+      key: 'playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium',
+      'lookup-only': '${{ inputs.warm }}',
+    });
+    expect(install.if).toBe("steps.chromium.outputs.cache-hit != 'true'");
+    expect(install.run).toBe('node node_modules/@playwright/test/cli.js install chromium');
+    expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
+    expect(save.if).toBe("inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'");
+    expect(save.with).toEqual({
+      path: restore.with.path,
+      key: '${{ steps.chromium.outputs.cache-primary-key }}',
+    });
+
+    const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
+    expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
+    expect(warmer.steps.at(-1)).toMatchObject({ uses: setup, with: { warm: 'true' } });
+  });
+
+  test('requires Chromium before running browser steps and reports installation failures', () => {
+    const signedIn = yaml.parse(fs.readFileSync(
+      path.resolve(__dirname, '../../..', workflow.jobs['signed-in-browser'].uses), 'utf8',
+    ));
+    const jobs = { ...workflow.jobs, ...signedIn.jobs };
+    const setup = './.github/actions/ci-chromium';
+    const gate = "steps.chromium.outcome == 'success'";
+    const gatedSteps = {
+      ui: {
+        'Capture signed-in previews': `\${{ !cancelled() && ${gate} }}`,
+        'Run Next.js Console and Portal signed-in journeys': `\${{ !cancelled() && ${gate} }}`,
+      },
+      'build-console': { 'Build and measure Console V2': gate },
+      'build-portal-landing': { 'Build present portal': `steps.subject.outputs.portal == 'true' && ${gate}` },
+      e2e: {
+        'Run browser tests: synthetic local landing suite': `steps.subject.outputs.present == 'true' && ${gate}`,
+        'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
+        'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
+      },
+      'visual-baselines': { 'Regenerate visual baselines': gate },
+      fieldops: { 'Run the FieldOps driver journey': gate },
+    };
+    expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))
+      .map(([name]) => name).sort()).toEqual(Object.keys(gatedSteps).sort());
+    for (const [job, conditions] of Object.entries(gatedSteps)) {
+      const { steps } = jobs[job];
+      const installIndex = steps.findIndex(step => step.uses === setup);
+      expect(steps[installIndex]).toMatchObject({ id: 'chromium', name: 'Install lockfile-selected Chromium' });
+      expect(steps[installIndex]['continue-on-error']).toBeUndefined();
+      expect(steps[installIndex + 1]).toEqual({
+        name: 'Report Chromium install failure',
+        if: "${{ failure() && steps.chromium.outcome == 'failure' }}",
+        run: "echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'\nexit 1\n",
+      });
+      for (const [name, condition] of Object.entries(conditions)) {
+        const index = steps.findIndex(step => step.name === name);
+        expect(index).toBeGreaterThan(installIndex + 1);
+        expect(steps[index].if).toBe(condition);
+      }
+    }
+  });
+
   test('sets the ci-gate timeout from its measured p95', () => {
     const { jobs } = require('../../../.github/ci-timings.json');
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
@@ -202,7 +303,7 @@ describe('public CI workflow contract', () => {
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("'signed-in-browser': ('signed_in_browser',)");
-    expect(command).toContain("'fieldops-android-detox': ('fieldops_android_detox',)");
+    expect(command).toContain("'fieldops-android-detox': ('fieldops_android_detox', 'fieldops_android_detox_writes')");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
     const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';

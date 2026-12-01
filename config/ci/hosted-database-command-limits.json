@@ -1,0 +1,4 @@
+{
+  "templateCopyMs": 31000,
+  "basis": "Nearest-rank p95 of the slowest template copy per first-attempt run: 24.170 s across runs 46522603396, 46527792836, 46585131107, 46586159037, 46618458755 and 46623460018. Successful integration snapshot stages bound their copy time. For the two client timeouts, use the PostgreSQL copy-session durations (24.170 s worker, 15.496 s snapshot). Add 25% headroom and round up to whole seconds."
+}

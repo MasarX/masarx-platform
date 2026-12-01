@@ -15,12 +15,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Text,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -39,6 +40,8 @@ import {
   formatMobileV2CurrencyCompact,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
 } from "./mobile-v2-ops-helpers";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2CashDropLastDrop {
   readonly decisionLogId: string;

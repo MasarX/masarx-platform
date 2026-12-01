@@ -144,8 +144,6 @@ describe('Domain events engine pipeline', () => {
       JSON.stringify({ role: 'service_role', organization_id: orgId })
     ]);
     await pool.query('select run_domain_events_worker();');
-    await sleep(250);
-    await pool.query('select run_domain_events_worker();');
 
     let updatedEvent = await waitForDomainEvent(eventId);
     if (updatedEvent && updatedEvent.status === 'pending') {
@@ -185,9 +183,6 @@ describe('Domain events engine pipeline', () => {
     // Allow worker-driven decisions to arrive (slow CI/preview environments).
     const decision = await waitForDecision(eventId, 15000);
     expect(decision).toBeTruthy();
-
-    // Avoid flaking cleanup if late decision_log writes land after we start deleting.
-    await sleep(300);
 
     if (!['completed', 'failed', 'skipped'].includes(terminalEvent?.status)) {
       // If the domain event is still processing, deleting the org can fail (decision_log FK) or

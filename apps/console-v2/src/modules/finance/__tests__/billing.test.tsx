@@ -537,7 +537,6 @@ describe('BillingModule (CLAIM-FINANCE-BILLING)', () => {
     expect(voidBtn).toBeDisabled();
     await user.click(voidBtn);
 
-    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(createSpy).not.toHaveBeenCalled();
     expect(updateSpy).not.toHaveBeenCalled();
     expect(sendSpy).not.toHaveBeenCalled();

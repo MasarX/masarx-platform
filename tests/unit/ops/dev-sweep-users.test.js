@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { buildSupabaseProjectUrl } = require('../../../scripts/ops/workspace/preview-project');
+const { journeyAccounts } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
 
 const root = resolve(__dirname, '../../..');
 const workflowPath = '.github/workflows/dev-sweep-users.yml';
@@ -172,6 +173,10 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
   const projectRef = 'a'.repeat(20);
   const projectUrl = buildSupabaseProjectUrl(projectRef);
   const token = randomBytes(24).toString('hex');
+  const journeyKeys = [...Object.keys(roles), 'sender_user_other', 'sender_user_empty'];
+  const journeyPasswords = JSON.stringify(Object.fromEntries(journeyKeys.map(key => [key, randomBytes(32).toString('base64url')])));
+  const protectedAccounts = journeyAccounts(projectRef, journeyPasswords);
+  let portalFixtureConflict = false;
   let orgId;
   let senderId;
   let shipment;
@@ -245,6 +250,23 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         expect(shipment).toEqual(expected);
         return response([{ organization_id: orgId, sender_id: senderId, shipment_id: shipment.id }]);
       }
+      if (query.includes('jsonb_to_recordset') && !readOnly) {
+        const [organizationId, primarySenderId, expected] = parameters;
+        expect([organizationId, primarySenderId]).toEqual([orgId, senderId]);
+        const fixtures = JSON.parse(expected);
+        expect(fixtures).toEqual(journeyKeys.filter(key => protectedAccounts[key].scopeId).map(key => {
+          const { scopeId, shipment } = protectedAccounts[key];
+          return {
+            id: scopeId, name: `Design sweep ${key}`,
+            ...(shipment && { shipment_id: shipment.tracking_number, tracking_number: shipment.tracking_number }),
+          };
+        }));
+        expect(query).toContain('sh.sender_id IS NULL');
+        expect(query).toContain('expected.shipment_id IS NULL AND NOT EXISTS');
+        return response((portalFixtureConflict ? fixtures.slice(0, -1) : fixtures).map(fixture => ({
+          sender_id: fixture.id, shipment_id: fixture.shipment_id ? toUuid(fixture.shipment_id).toLowerCase() : null,
+        })));
+      }
       if (query.includes('public.upsert_settings_value_v1') && !readOnly) {
         const [tenantId, patch, roleKey, previous] = parameters;
         const [role] = JSON.parse(patch);
@@ -257,7 +279,7 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         return response([{ settings_id: orgId }]);
       }
       if (query.includes('resolve_access_control_policy_v1') && !readOnly) {
-        const [scope, scopeId, , key, useDefault] = parameters;
+        const [scope, scopeId, id, key, useDefault] = parameters;
         if (scopeId === ownerOrgId || scopeId === ownerSenderId) {
           if (key === 'ops_admin') {
             expect([scope, scopeId, useDefault]).toEqual(['tenant', ownerOrgId, true]);
@@ -269,6 +291,9 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
           if (key === ownerDriftRole) capabilities.push('shipments.write');
           return response([{ roles: [key], capabilities }]);
         }
+        const user = [...users.values()].find(candidate => candidate.id === id);
+        const account = protectedAccounts[user.app_metadata.dev_design_sweep];
+        expect([scope, scopeId, useDefault]).toEqual([roles[key].scope, account.scopeId ?? orgId, false]);
         const configured = key === 'dispatcher' ? tenantRoles.get(key) : roles[key].required;
         const capabilities = [...configured, ...(key === driftRole ? ['system.write'] : [])];
         return response([{ roles: [key], capabilities }]);
@@ -283,8 +308,10 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
           profiles.add(id);
           return response([{ id }]);
         }
-        if (organizationId !== orgId || role !== users.get(email)?.app_metadata.dev_design_sweep ||
-            scope !== roles[role].scope || scopeId !== (scope === 'sender' ? senderId : null)) {
+        const accountKey = users.get(email)?.app_metadata.dev_design_sweep;
+        const expectedRole = Object.hasOwn(roles, accountKey) ? accountKey : 'sender_user';
+        if (organizationId !== orgId || role !== expectedRole || name !== `Design sweep ${expectedRole}` ||
+            scope !== roles[role].scope || scopeId !== (protectedAccounts[accountKey]?.scopeId ?? null)) {
           throw new Error('incorrect synthetic scope');
         }
         profiles.add(id);
@@ -475,6 +502,43 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         expect(writes).toHaveLength(3);
         expect(hosted).not.toHaveProperty('owner_accounts_cms');
       }
+      rmSync(artifact);
+    }
+
+    const protectedDispatch = { ...optedIn, DEV_SWEEP_JOURNEY_PASSWORDS: journeyPasswords };
+    portalFixtureConflict = true;
+    const beforeConflict = authWrites().length;
+    await expect(provisionSweep(protectedDispatch)).rejects.toBeDefined();
+    expect(authWrites()).toHaveLength(beforeConflict);
+    expect(readdirSync(directory)).toEqual([]);
+
+    portalFixtureConflict = false;
+    for (const firstRun of [true, false]) {
+      const begin = authWrites().length;
+      await provisionSweep(protectedDispatch);
+      const writes = authWrites().slice(begin);
+      expect(writes).toHaveLength(journeyKeys.length);
+      for (const [index, key] of journeyKeys.entries()) {
+        const { email, password } = protectedAccounts[key];
+        const [url, { method, body }] = writes[index];
+        if (firstRun && !Object.hasOwn(roles, key)) {
+          expect(method).toBe('POST');
+          expect(JSON.parse(body)).toEqual({ email, password, email_confirm: true, app_metadata: { dev_design_sweep: key } });
+        } else {
+          expect(method).toBe('PUT');
+          const segments = new URL(url).pathname.split('/');
+          expect(segments.slice(-3)).toEqual(['admin', 'users', users.get(email).id]);
+          expect(JSON.parse(body)).toEqual({ password });
+        }
+        expect(profiles.has(users.get(email).id)).toBe(true);
+      }
+      for (const recipient of recipients) {
+        const result = decryptArtifact(recipient, ['-in', artifact]);
+        expect(result.status).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual(protectedAccounts);
+      }
+      expect(ownerMemberships.size).toBe(2);
+      expect(ownerShipments.size).toBe(3);
       rmSync(artifact);
     }
   } finally {
