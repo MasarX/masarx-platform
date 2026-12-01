@@ -812,6 +812,9 @@
         }
       }
     },
+    "resourceDelete": {
+      "failed": "فشل الحذف"
+    },
     "resourceDownload": {
       "label": "‏Download labels",
       "labelWithCount": "‏Download labels ({count})",
@@ -2870,6 +2873,7 @@
           "empty": "‏No capabilities available."
         },
         "remove": "‏Remove role",
+        "assignedCount": "الصلاحيات المسندة: {count}",
         "selectHint": "‏Select a role to edit capabilities.",
         "errors": {
           "required": "‏Role key is required.",

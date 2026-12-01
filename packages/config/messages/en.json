@@ -844,6 +844,9 @@
         }
       }
     },
+    "resourceDelete": {
+      "failed": "Delete failed"
+    },
     "resourceDownload": {
       "label": "Download labels",
       "labelWithCount": "Download labels ({count})",
@@ -2870,6 +2873,7 @@
           "empty": "No capabilities available."
         },
         "remove": "Remove role",
+        "assignedCount": "{count} assigned",
         "selectHint": "Select a role to edit capabilities.",
         "errors": {
           "required": "Role key is required.",
