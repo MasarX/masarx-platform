@@ -208,7 +208,7 @@ jobs:
       fieldops_android_detox_writes: ${{ steps.changes.outputs.fieldops_android_detox_writes }}
       preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -231,6 +231,7 @@ jobs:
           printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
       - *timing_work
       - name: Migrations are append-only
+        timeout-minutes: 1
         env:
           EVENT: ${{ github.event_name }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -256,6 +257,7 @@ jobs:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
       - name: Check proposed helper behavior
+        timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
@@ -280,6 +282,7 @@ jobs:
         run: node scripts/ci-hosted/identity-guard.cjs
       # Last step: it fetches the full commit history without file contents and checks out the candidate head.
       - name: Check candidate commits and added content
+        timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           PRIVACY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -294,7 +297,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
@@ -402,6 +405,7 @@ jobs:
           EDGE_FROZEN_WORKDIR: ${{ steps.edge_prep.outputs.workdir }}
         run: node scripts/edge/verify-label-renderer-preview.cjs
       - name: Run lint
+        timeout-minutes: 1
         if: steps.subject.outputs.present == 'true'
         env:
           MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
@@ -412,7 +416,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -432,6 +436,7 @@ jobs:
         run: bash scripts/edge/install-pinned-deno.sh
       - *timing_work
       - name: Run subject
+        timeout-minutes: 5
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - *timing_report
@@ -484,7 +489,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -510,9 +515,11 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Run subject
+        timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Run Console v2 Vitest
+        timeout-minutes: 8
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
@@ -555,6 +562,7 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - name: Run Next.js Console and Portal signed-in journeys
+        timeout-minutes: 3
         id: console-journeys
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
@@ -626,7 +634,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_console != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -647,12 +655,15 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - name: Build and measure Console V2
+        timeout-minutes: 2
         if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs console-v2-speed
       - name: Build present console
+        timeout-minutes: 1
         if: ${{ !cancelled() && steps.subject.outputs.present == 'true' && steps.install.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs build apps/console
       - name: Build Console V2 in live mode
+        timeout-minutes: 2
         id: console-v2-build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
@@ -683,7 +694,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_portal != 'false' || needs.append-only.outputs.build_landing != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 8
     env:
       BUILD_PORTAL: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_portal || '' }}
       BUILD_LANDING: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_landing || '' }}
@@ -714,11 +725,13 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - name: Build present portal
+        timeout-minutes: 1
         if: steps.subject.outputs.portal == 'true' && steps.chromium.outcome == 'success'
         env:
           CI_PORTAL_SPEED: '1'
         run: node scripts/ci-hosted/tasks.cjs build apps/portal
       - name: Build present landing
+        timeout-minutes: 1
         if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.install.outcome == 'success' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
@@ -729,7 +742,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.e2e != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       SPEED_EVIDENCE_DIR: test-results/speed-evidence
     steps:
@@ -756,6 +769,7 @@ jobs:
       - *chromium_install_failure
       - *timing_work
       - name: 'Run browser tests: synthetic local landing suite'
+        timeout-minutes: 3
         id: landing_e2e
         if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs landing-e2e
@@ -774,12 +788,14 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
+        timeout-minutes: 3
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
         run: node scripts/ci-hosted/tasks.cjs console-a11y
       - name: 'Run browser tests: Console V2 seed-mode E2E'
+        timeout-minutes: 2
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
       - *timing_report
@@ -862,9 +878,11 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 5
     steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+      - name: Review dependency changes
+        timeout-minutes: 1
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
         with:
           fail-on-severity: high
 
