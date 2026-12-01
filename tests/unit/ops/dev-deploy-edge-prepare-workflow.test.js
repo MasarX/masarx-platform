@@ -30,7 +30,8 @@ test('runs the deploy edge commands after locked dependencies are ready in CI li
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
   const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-  expect(check.if).toContain("matrix.shard == 1 && steps.install.outcome == 'success'");
+  expect(check.if)
+    .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.deno.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(ci.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(check));
   expect(edgeCommands(check)).toEqual(edgeCommands(prepare));

@@ -55,7 +55,8 @@ describe('public CI workflow contract', () => {
       .toBe("steps.unit_subject.outputs.present == 'true' || steps.lint_subject.outputs.present == 'true'");
     expect(runUnit.if).toBe("steps.unit_subject.outputs.present == 'true'");
     const edgePrep = unit.find(step => step.id === 'edge_prep');
-    expect(edgePrep.if).toContain("steps.deno.outcome == 'success'");
+    expect(edgePrep.if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.deno.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     expect(edgePrep.run).not.toContain('deno.zip');
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(edgePrep));
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(runUnit));
@@ -90,9 +91,12 @@ describe('public CI workflow contract', () => {
     expect(upload.with.name).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
     expect(jobs.ui.steps.indexOf(upload)).toBeLessThan(jobs.ui.steps.findIndex(step => step.id === 'sweep-browser'));
-    expect(jobs.ui.steps.find(step => step.name === 'Run Console v2 Vitest').if).toContain('matrix.shard == 1');
-    expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if).toContain('matrix.shard == 1');
-    expect(jobs.ui.steps.find(step => step.id === 'sweep-browser').if).toContain('matrix.shard == 2');
+    expect(jobs.ui.steps.find(step => step.name === 'Run Console v2 Vitest').if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}");
+    expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}");
+    expect(jobs.ui.steps.find(step => step.id === 'sweep-browser').if)
+      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && github.event_name == 'pull_request' && (needs.append-only.result != 'success' || needs.append-only.outputs.preview_sweep != 'false') }}");
     expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
     expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
     const consoleSteps = jobs['build-console'].steps;
@@ -218,10 +222,12 @@ describe('public CI workflow contract', () => {
     expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
-    expect(inventory.if).toContain('!cancelled() && matrix.shard == 1');
+    expect(inventory.if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
     expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
-    expect(jobs.unit.steps.find(step => step.id === 'lint_run').if).toContain('!cancelled() && matrix.shard == 1');
+    expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
     expect(summary.env).toMatchObject({ UNIT: '${{ steps.unit_jest.outcome }}', LINT: '${{ steps.lint_run.outcome }}' });
     expect(jobs['ci-gate'].needs).toContain('unit');
