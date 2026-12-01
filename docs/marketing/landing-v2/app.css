@@ -2393,6 +2393,16 @@ button.pod-thumb {
   outline: none;
 }
 
+/* Tracking stage headings take script focus when a stage change hides the focused control (#1274). */
+[data-track-stage] h2[tabindex="-1"]:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+[data-theme="dark"] [data-track-stage] h2[tabindex="-1"]:focus-visible {
+  outline-color: var(--accent);
+}
+
 [data-theme="dark"] .choice:has(input:checked) {
   border-color: var(--accent);
 }

@@ -131,8 +131,8 @@ function QueueRow(props: {
         flexDirection: "row",
         alignItems: "flex-start",
         columnGap: MOBILE_V2_SPACING.lg,
-        borderLeftWidth: 3,
-        borderLeftColor: selected ? t.accent : "transparent",
+        borderStartWidth: 3,
+        borderStartColor: selected ? t.accent : "transparent",
       }}
     >
       <View

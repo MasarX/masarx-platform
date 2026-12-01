@@ -18,10 +18,12 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxChipButton, FxRow, FxStatusDot } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -126,21 +128,24 @@ export interface MobileV2RouteScreenProps {
   readonly isConfirmingDeparture?: boolean;
   readonly onSelectStop?: (id: string) => void;
   readonly onClearFilters?: () => void;
+  /** Display locale; defaults to English. */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
+type TaskViewStrings = FieldOpsStrings["taskViews"];
+
+// The status chip reuses the route status labels the group headers use.
 const STATUS_META: Readonly<
-  Record<MobileV2RouteStopStatus, { readonly label: string; readonly tone: FxChipTone }>
+  Record<MobileV2RouteStopStatus, { readonly labelKey: keyof TaskViewStrings; readonly tone: FxChipTone }>
 > = Object.freeze({
-  pending: Object.freeze({ label: "Pending", tone: "neutral" }),
-  // Aligned to design canvas ScrRoute artboard: the active stop chip
-  // reads "In progress" (not "Current"). Production cutover resolves
-  // this via i18n once cloud is wired.
-  current: Object.freeze({ label: "In progress", tone: "accent" }),
-  done: Object.freeze({ label: "Delivered", tone: "success" }),
-  failed: Object.freeze({ label: "Failed", tone: "danger" }),
-  partial: Object.freeze({ label: "Partial", tone: "warning" }),
-  sla: Object.freeze({ label: "SLA risk", tone: "warning" }),
+  pending: Object.freeze({ labelKey: "statusPending", tone: "neutral" }),
+  // Design canvas ScrRoute: the active stop chip reads "In progress", not "Current".
+  current: Object.freeze({ labelKey: "statusCurrent", tone: "accent" }),
+  done: Object.freeze({ labelKey: "statusDone", tone: "success" }),
+  failed: Object.freeze({ labelKey: "statusFailed", tone: "danger" }),
+  partial: Object.freeze({ labelKey: "statusPartial", tone: "warning" }),
+  sla: Object.freeze({ labelKey: "statusSla", tone: "warning" }),
 });
 
 function StopRow(props: {
@@ -148,9 +153,10 @@ function StopRow(props: {
   readonly stop: MobileV2RouteStop;
   readonly compact: boolean;
   readonly currency: string;
+  readonly strings: FieldOpsStrings;
   readonly onPress?: () => void;
 }): React.ReactElement {
-  const { theme: t, stop, compact, currency } = props;
+  const { theme: t, stop, compact, currency, strings } = props;
   const isCurrent = stop.status === "current";
   const isDone = stop.status === "done";
   const statusMeta = STATUS_META[stop.status];
@@ -159,13 +165,13 @@ function StopRow(props: {
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Stop ${stop.seq}, ${stop.customer}`}
+      accessibilityLabel={strings.route.stopA11y.replace("{seq}", String(stop.seq)).replace("{customer}", stop.customer)}
       style={{
         backgroundColor: isCurrent ? t.accentSoft : t.surface,
         paddingHorizontal: 16,
         paddingVertical: compact ? 8 : 14,
-        borderLeftWidth: 3,
-        borderLeftColor: isCurrent ? t.accent : "transparent",
+        borderStartWidth: 3,
+        borderStartColor: isCurrent ? t.accent : "transparent",
       }}
     >
       <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
@@ -230,7 +236,7 @@ function StopRow(props: {
           {!compact ? (
             <FxRow gap={MOBILE_V2_SPACING.sm} wrap style={{ marginTop: MOBILE_V2_SPACING.md }}>
               <FxChip theme={t} tone={statusMeta.tone} dense>
-                {statusMeta.label}
+                {strings.taskViews[statusMeta.labelKey]}
               </FxChip>
               {stop.cod > 0 ? (
                 <FxChip theme={t} tone="accent" icon="cash" dense mono>
@@ -242,12 +248,12 @@ function StopRow(props: {
               ) : null}
               {stop.fragile ? (
                 <FxChip theme={t} tone="info" icon="package" dense>
-                  Fragile
+                  {strings.route.fragile}
                 </FxChip>
               ) : null}
               {stop.attempts > 1 ? (
                 <FxChip theme={t} tone="warning" icon="refresh" dense mono>
-                  Try {stop.attempts}
+                  {strings.route.attempt.replace("{count}", String(stop.attempts))}
                 </FxChip>
               ) : null}
             </FxRow>
@@ -265,6 +271,7 @@ function StopRows(props: {
   readonly stops: ReadonlyArray<MobileV2RouteStop>;
   readonly compact: boolean;
   readonly currency: string;
+  readonly strings: FieldOpsStrings;
   readonly onSelectStop?: (id: string) => void;
 }): React.ReactElement {
   return (
@@ -276,6 +283,7 @@ function StopRows(props: {
           stop={s}
           compact={props.compact}
           currency={props.currency}
+          strings={props.strings}
           onPress={() => props.onSelectStop?.(s.id)}
         />
       ))}
@@ -286,10 +294,12 @@ function StopRows(props: {
 function RouteManifestStrip(props: {
   readonly theme: MobileV2Theme;
   readonly summary: MobileV2RouteManifestSummary;
+  readonly strings: FieldOpsStrings;
   readonly onConfirmDeparture?: () => void;
   readonly isConfirmingDeparture?: boolean;
 }): React.ReactElement {
   const { theme, summary } = props;
+  const s = props.strings.route;
   const scanTone: FxChipTone = summary.readyForDeparture ? "success" : "warning";
   const departureTone: FxChipTone = summary.departed
     ? "success"
@@ -298,7 +308,11 @@ function RouteManifestStrip(props: {
       : "neutral";
   return (
     <View
-      accessibilityLabel={`Route manifest ${summary.routeLabel}, ${summary.assignmentLabel}, ${summary.scanOutLabel}, ${summary.departureLabel}`}
+      accessibilityLabel={s.manifestA11y
+        .replace("{route}", summary.routeLabel)
+        .replace("{assignment}", summary.assignmentLabel)
+        .replace("{scanOut}", summary.scanOutLabel)
+        .replace("{departure}", summary.departureLabel)}
       style={{
         marginTop: MOBILE_V2_SPACING.md,
         padding: MOBILE_V2_SPACING.lg,
@@ -353,16 +367,16 @@ function RouteManifestStrip(props: {
             !summary.readyForDeparture
           }
           onPress={props.onConfirmDeparture}
-          accessibilityLabel="Confirm route departure"
+          accessibilityLabel={s.confirmDepartureA11y}
           testID="mobile-v2-route-confirm-departure"
         >
           {summary.departed
-            ? "Departure confirmed"
+            ? s.departureConfirmed
             : props.isConfirmingDeparture === true
-              ? "Confirming departure..."
+              ? s.confirmingDeparture
               : summary.readyForDeparture
-                ? "Confirm departure"
-                : "Scan-out required"}
+                ? s.confirmDeparture
+                : s.scanOutRequired}
         </FxButton>
       ) : null}
     </View>
@@ -375,6 +389,8 @@ export function MobileV2RouteScreen(
   const { theme, rows, groups, density, filterCount, dirty } = props;
   const currency = props.currency ?? "SAR";
   const compact = density === "compact";
+  const strings = getStrings(resolveLocaleCode(props.locale));
+  const s = strings.route;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -418,12 +434,12 @@ export function MobileV2RouteScreen(
             <TextInput
               value={props.searchValue}
               onChangeText={props.onSearchChange}
-              placeholder="Search name, address, parcel ID…"
+              placeholder={s.searchPlaceholder}
               placeholderTextColor={theme.muted}
               autoCorrect={false}
               returnKeyType="search"
               clearButtonMode="while-editing"
-              accessibilityLabel="Search route stops"
+              accessibilityLabel={s.searchLabel}
               style={{
                 flex: 1,
                 fontSize: 13,
@@ -438,7 +454,7 @@ export function MobileV2RouteScreen(
             <Pressable
               onPress={props.onOpenScan}
               accessibilityRole="button"
-              accessibilityLabel="Scan parcel"
+              accessibilityLabel={strings.detail.scanParcel}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -459,7 +475,7 @@ export function MobileV2RouteScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Scan parcel
+                {strings.detail.scanParcel}
               </Text>
             </Pressable>
           </View>
@@ -468,6 +484,7 @@ export function MobileV2RouteScreen(
             <RouteManifestStrip
               theme={theme}
               summary={props.manifestSummary}
+              strings={strings}
               onConfirmDeparture={props.onConfirmDeparture}
               isConfirmingDeparture={props.isConfirmingDeparture}
             />
@@ -486,40 +503,40 @@ export function MobileV2RouteScreen(
             <FxChipButton
               theme={theme}
               icon="filter"
-              label={filterCount > 0 ? `Filters · ${filterCount}` : "Filters"}
+              label={filterCount > 0 ? s.filtersCount.replace("{count}", String(filterCount)) : strings.tasksScreen.filters}
               active={filterCount > 0}
               onPress={props.onOpenFilters}
-              accessibilityLabel="Open filters"
+              accessibilityLabel={s.openFilters}
             />
             <FxChipButton
               theme={theme}
               icon="list"
-              label={`Group: ${props.groupLabel}`}
+              label={s.groupChip.replace("{label}", props.groupLabel)}
               onPress={props.onOpenGroup}
-              accessibilityLabel="Group by"
+              accessibilityLabel={s.groupBy}
             />
             <FxChipButton
               theme={theme}
               icon="chevron-down"
-              label={`Sort: ${props.sortLabel}`}
+              label={strings.tasksScreen.sortChip.replace("{label}", props.sortLabel)}
               onPress={props.onOpenSort}
-              accessibilityLabel="Sort by"
+              accessibilityLabel={s.sortBy}
             />
             <FxChipButton
               theme={theme}
               icon={compact ? "plus" : "minus"}
-              label={compact ? "Compact" : "Comfy"}
+              label={compact ? s.densityCompact : s.densityComfy}
               onPress={props.onToggleDensity}
-              accessibilityLabel={`Density, currently ${compact ? "compact" : "comfy"}`}
+              accessibilityLabel={compact ? s.densityCurrentCompact : s.densityCurrentComfy}
             />
             {dirty ? (
               <FxChipButton
                 theme={theme}
                 icon="star"
-                label="Save view"
+                label={s.saveView}
                 tone="accent"
                 onPress={props.onSaveView}
-                accessibilityLabel="Save current view"
+                accessibilityLabel={s.saveViewA11y}
               />
             ) : null}
           </ScrollView>
@@ -541,7 +558,8 @@ export function MobileV2RouteScreen(
             >
               <FxIcon name="search" size={26} color={theme.muted} />
             </View>
-            <Text
+            <StatusText
+              politeness="polite"
               style={{
                 fontSize: 15,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -549,8 +567,8 @@ export function MobileV2RouteScreen(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              No stops match this view
-            </Text>
+              {s.noMatchTitle}
+            </StatusText>
             <Text
               style={{
                 fontSize: 12,
@@ -560,7 +578,7 @@ export function MobileV2RouteScreen(
                 marginTop: MOBILE_V2_SPACING.sm,
               }}
             >
-              Clear filters or pick another saved view.
+              {strings.tasksScreen.noMatchBody}
             </Text>
             <FxButton
               theme={theme}
@@ -568,10 +586,10 @@ export function MobileV2RouteScreen(
               size="sm"
               icon="x"
               onPress={props.onClearFilters}
-              accessibilityLabel="Clear filters"
+              accessibilityLabel={strings.tasksScreen.clearFilters}
               style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}
             >
-              Clear filters
+              {strings.tasksScreen.clearFilters}
             </FxButton>
           </View>
         ) : groups !== undefined && groups.length > 0 ? (
@@ -614,6 +632,7 @@ export function MobileV2RouteScreen(
                   stops={group.rows}
                   compact={compact}
                   currency={currency}
+                  strings={strings}
                   onSelectStop={props.onSelectStop}
                 />
               </View>
@@ -625,6 +644,7 @@ export function MobileV2RouteScreen(
             stops={rows}
             compact={compact}
             currency={currency}
+            strings={strings}
             onSelectStop={props.onSelectStop}
           />
         )}

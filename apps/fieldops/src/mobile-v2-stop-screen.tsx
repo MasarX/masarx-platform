@@ -13,6 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { StatusText } from "./mobile-status-announcement";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -563,7 +564,8 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
 
         {props.intentReadback ? (
           <FxCard theme={theme}>
-            <Text
+            <StatusText
+              politeness="polite"
               style={{
                 ...sansSemibold,
                 color: props.intentReadback.status === "synced" ? theme.success : theme.warning,
@@ -571,7 +573,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               }}
             >
               {actionLoggedText}
-            </Text>
+            </StatusText>
           </FxCard>
         ) : null}
 

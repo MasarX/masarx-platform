@@ -13,6 +13,7 @@
 // the inline fail-reason flow (filterPodFailReasons / resolvePodSubmitGate).
 
 import * as React from "react";
+import { StatusText } from "./mobile-status-announcement";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
@@ -168,6 +169,8 @@ export interface MobileV2PodScreenProps {
   readonly handoverModes?: ReadonlyArray<MobileV2LookupValue>;
   readonly handoverModesLoading?: boolean;
   readonly handoverModesFailed?: boolean;
+  /** #1030: offline with no stored mode list, so a reload cannot help until the device connects. */
+  readonly handoverModesOffline?: boolean;
   readonly onRetryHandoverModes?: () => void;
   /**
    * The resolver's raw `stop_kind`. Only `delivery` requires a handover mode,
@@ -622,6 +625,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
               steps={steps}
               loading={handoverModesLoading}
               failed={props.handoverModesFailed === true}
+              offline={props.handoverModesOffline === true}
               onSelect={setPickedHandoverMode}
               onRetry={props.onRetryHandoverModes}
             />
@@ -900,6 +904,7 @@ function PodHandoverCard(props: {
   readonly steps: ReadonlyArray<MobileV2PodMethod>;
   readonly loading: boolean;
   readonly failed: boolean;
+  readonly offline: boolean;
   readonly onSelect: (value: string) => void;
   readonly onRetry?: () => void;
 }): React.ReactElement {
@@ -913,9 +918,9 @@ function PodHandoverCard(props: {
         {props.loading || props.modes.length === 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {/* One status line that stays mounted from loading to failed, so the change is announced once. */}
-            <Text style={textStyle} accessibilityLiveRegion="polite">
-              {props.loading ? pod.handoverLoading : pod.handoverUnavailable}
-            </Text>
+            <StatusText style={textStyle} politeness="polite">
+              {props.loading ? pod.handoverLoading : props.offline ? pod.handoverOffline : pod.handoverUnavailable}
+            </StatusText>
             {!props.loading && props.onRetry !== undefined ? (
               <FxButton theme={props.theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetry}>
                 {pod.handoverRetry}
@@ -964,10 +969,10 @@ function PodHandoverCard(props: {
               );
             })}
             {props.selected !== null ? (
-              <Text style={textStyle} accessibilityLiveRegion="polite">
+              <StatusText style={textStyle} politeness="polite">
                 {pod.handoverRequires.replace("{list}", () =>
                   props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]).join(", "))}
-              </Text>
+              </StatusText>
             ) : null}
           </View>
         )}
@@ -1107,8 +1112,8 @@ function PodArtifactGateMessage(props: {
   return (
     <FxRow gap={MOBILE_V2_SPACING.sm} align="center" style={{ marginTop: MOBILE_V2_SPACING.md }}>
       <FxIcon name="alert" size={15} color={t.warning} />
-      <Text
-        accessibilityRole="alert"
+      <StatusText
+        politeness="assertive"
         style={{
           flex: 1,
           color: t.warning,
@@ -1117,7 +1122,7 @@ function PodArtifactGateMessage(props: {
         }}
       >
         {props.message}
-      </Text>
+      </StatusText>
     </FxRow>
   );
 }
@@ -1379,11 +1384,16 @@ function PodCameraCapturePanel(props: {
           >
             {props.strings.confirm.cancelButton}
           </FxButton>
-          {props.busy ? <ActivityIndicator color={t.accent} /> : null}
+          {props.busy ? <PodBusyIndicator theme={t} label={props.strings.pod.registering} /> : null}
         </FxRow>
       </View>
     </FxCard>
   );
+}
+
+/** Busy spinner with a translated name, so screen readers say what is running (WCAG 4.1.3). */
+function PodBusyIndicator(props: { readonly theme: MobileV2Theme; readonly label: string }): React.ReactElement {
+  return <ActivityIndicator color={props.theme.accent} accessibilityLabel={props.label} accessibilityState={{ busy: true }} />;
 }
 
 function PodCaptureError(props: {
@@ -1391,7 +1401,8 @@ function PodCaptureError(props: {
   readonly message: string;
 }): React.ReactElement {
   return (
-    <Text
+    <StatusText
+      politeness="assertive"
       style={{
         color: props.theme.danger,
         fontSize: MOBILE_V2_TYPE_SIZES.body,
@@ -1400,7 +1411,7 @@ function PodCaptureError(props: {
       }}
     >
       {props.message}
-    </Text>
+    </StatusText>
   );
 }
 
@@ -1551,7 +1562,7 @@ function PodSigBody(props: {
         >
           {props.busy ? props.strings.pod.registering : props.captured ? props.strings.pod.signatureRegistered : props.strings.pod.registerSignature}
         </FxButton>
-        {props.busy ? <ActivityIndicator color={t.accent} /> : null}
+        {props.busy ? <PodBusyIndicator theme={t} label={props.strings.pod.registering} /> : null}
       </FxRow>
       {props.captureError !== null ? <PodCaptureError theme={t} message={props.captureError} /> : null}
     </View>

@@ -21,6 +21,7 @@ const { legacyCmdShimTargetPatternFlags, legacyCmdShimTargetPatternSource } = re
 const { generate } = require('./generate-migration-exceptions.cjs');
 const { rewrite, policyDecision } = require('./docker-images.cjs');
 const { sanitize, outputTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
+const { gradleFailureTail } = require('../../tests/e2e/fieldops-e2e-detox/gradle-failure.cjs');
 const { detect } = require('./tasks.cjs');
 assert.equal(
   installCommandPatternSource,
@@ -57,6 +58,25 @@ assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.i
 
 assert.equal(outputTail('safe\n'.repeat(200)).split('\n').length <= 80, true);
 assert.equal(outputTail('x'.repeat(20000)).length, 16384);
+const gradleLog = [
+  '* What went wrong:',
+  "Execution failed for task ':app:packageRelease'.",
+  '> A failure occurred while executing IncrementalSplitterRunnable',
+  '* Try:',
+  'Run with --info for more log output.',
+  '* Exception is:',
+  'Caused by: org.gradle.workers.WorkerExecutionException: Packaging failed',
+  `Caused by: java.io.IOException: Synthetic file could not be written (${sensitive[0]})`,
+  ...Array(100).fill('    at synthetic.PackageWorker.run(PackageWorker.java:12)'),
+  'BUILD FAILED',
+].join('\r\n');
+const gradleTail = gradleFailureTail(gradleLog, sensitive);
+assert.match(gradleTail, /Execution failed for task ':app:packageRelease'/);
+assert.match(gradleTail, /Caused by: java\.io\.IOException: Synthetic file could not be written \(\[REDACTED\]\)$/);
+const manyCauses = gradleFailureTail(`${'Caused by: synthetic wrapper\n'.repeat(30)}Caused by: synthetic root`);
+assert.equal(manyCauses.split('\n').length, 24);
+assert.ok(manyCauses.endsWith('Caused by: synthetic root'));
+assert.equal(Buffer.byteLength(gradleFailureTail(`Caused by: ${'x'.repeat(5000)}`)), 4096);
 assert.deepEqual(environmentSecrets({ TOKEN: 'synthetic-value', ORDINARY: 'visible' }), ['synthetic-value']);
 const failure = failureDetails({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' }, stderr: rawDiagnostic }, [sensitive[0]]);
 assert.equal(failure.timeout, true); assert.equal(failure.signal, 'SIGTERM'); assert.equal(failure.exitCode, null);
@@ -241,6 +261,89 @@ for (const [files, expected] of [
 }
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
+
+const hostedJobLimit = 20;
+
+function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
+  let count = 0;
+  for (const [id, job] of Object.entries(jobs)) {
+    const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+    // A reusable call inherits the event but can only read its declared inputs.
+    const eventGuard = /^github\.event_name == '([a-z_]+)'(?: && inputs\.([a-z_]+))?$/.exec(condition);
+    if (eventGuard && (eventGuard[1] !== event ||
+      (eventGuard[2] && callInputs && !Object.hasOwn(callInputs, eventGuard[2])))) continue;
+
+    const matrix = job.strategy?.matrix;
+    let legs = 1;
+    if (matrix !== undefined) {
+      const axes = Object.entries(matrix ?? {});
+      if (!axes.length || axes.some(([axis, values]) =>
+        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
+        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
+      }
+      legs = axes.reduce((product, [, values]) => product * values.length, 1);
+    }
+
+    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
+      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+    }
+    const called = job.uses ? readWorkflow(job.uses) : null;
+    count += legs * (called
+      ? countHostedJobs(called.jobs, event, readWorkflow, called.on.workflow_call?.inputs ?? {})
+      : 1);
+  }
+  return count;
+}
+
+function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
+  const count = countHostedJobs(jobs, event, readWorkflow);
+  assert.ok(count <= hostedJobLimit,
+    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
+}
+
+// The hosted runner has Ruby before the workspace dependencies are installed.
+const hostedWorkflows = JSON.parse(require('node:child_process').execFileSync('ruby', [
+  '-rjson', '-ryaml', '-e', `
+    print JSON.generate(Dir.glob("./.github/workflows/*.{yml,yaml}").to_h do |file|
+      workflow = YAML.safe_load_file(file, aliases: true)
+      [file, { on: workflow.fetch("on"), jobs: workflow.fetch("jobs") }]
+    end)
+  `,
+], { cwd: root, encoding: 'utf8', timeout: 5000 }));
+function readHostedWorkflow(file) {
+  const workflow = hostedWorkflows[file];
+  if (!workflow) throw new Error(`Cannot find reusable workflow ${file}`);
+  return workflow;
+}
+for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
+  const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
+  for (const event of events) {
+    if (event !== 'workflow_call') checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
+  }
+}
+
+const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
+const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };
+const syntheticReadJobs = (length, extraJobs = {}) => () => ({
+  on: { workflow_call: null },
+  jobs: {
+    shard: { strategy: { matrix: { index: Array.from({ length }, (_, index) => index + 1) } } },
+    ...extraJobs,
+  },
+});
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit)));
+assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit + 1)),
+  /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
+
+const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
+const readSyntheticNightlyCall = syntheticReadJobs(19, {
+  visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
+});
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
+assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
+  /schedule can select 21 hosted CI jobs \(limit 20\)/);
+
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
   assert.deepEqual(args, ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--']);

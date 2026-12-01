@@ -1,3 +1,4 @@
+import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 
 export type MobileV2MoreSupportActionId = "report-incident" | "diagnostics" | "sign-out";
@@ -9,23 +10,30 @@ export interface MobileV2MoreSupportAction {
   readonly icon: MobileV2IconName;
 }
 
-export const MOBILE_V2_MORE_SUPPORT_ACTIONS = Object.freeze<ReadonlyArray<MobileV2MoreSupportAction>>([
-  Object.freeze({
-    id: "report-incident",
-    label: "Report incident",
-    accessibilityLabel: "Report incident",
-    icon: "alert",
-  }),
-  Object.freeze({
-    id: "diagnostics",
-    label: "Support tools",
-    accessibilityLabel: "Open support tools",
-    icon: "settings",
-  }),
-  Object.freeze({
-    id: "sign-out",
-    label: "Sign out",
-    accessibilityLabel: "Sign out",
-    icon: "logout",
-  }),
-]);
+/** The More support actions, labelled from the given locale catalog (English by default). */
+export function resolveMobileV2MoreSupportActions(
+  strings: FieldOpsStrings = EN_STRINGS,
+): ReadonlyArray<MobileV2MoreSupportAction> {
+  return Object.freeze<ReadonlyArray<MobileV2MoreSupportAction>>([
+    Object.freeze({
+      id: "report-incident",
+      label: strings.more.reportIncident,
+      accessibilityLabel: strings.more.reportIncident,
+      icon: "alert",
+    }),
+    Object.freeze({
+      id: "diagnostics",
+      label: strings.more.supportTools,
+      accessibilityLabel: strings.more.openSupportTools,
+      icon: "settings",
+    }),
+    Object.freeze({
+      id: "sign-out",
+      label: strings.more.signOut,
+      accessibilityLabel: strings.more.signOut,
+      icon: "logout",
+    }),
+  ]);
+}
+
+export const MOBILE_V2_MORE_SUPPORT_ACTIONS = resolveMobileV2MoreSupportActions();

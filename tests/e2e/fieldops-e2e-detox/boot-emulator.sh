@@ -3,7 +3,7 @@ set -euo pipefail
 
 # https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md#android
 sdk_tools="${ANDROID_HOME:?Missing Android SDK}/cmdline-tools/latest/bin"
-image='system-images;android-35;google_apis;x86_64'
+image="${FIELDOPS_ANDROID_SYSTEM_IMAGE:?Missing FieldOps Android system image configuration}"
 avd=fieldops-api-35
 emulator_output="$RUNNER_TEMP/fieldops-emulator-live.log"
 boot_log="$RUNNER_TEMP/fieldops-emulator.log"
@@ -26,7 +26,6 @@ trap record_boot_log EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-"$sdk_tools/sdkmanager" --install platform-tools emulator "$image"
 # Use the same directory for AVD creation and discovery.
 # https://developer.android.com/tools/variables#android_avd_home
 export ANDROID_AVD_HOME="$RUNNER_TEMP/fieldops-avd"

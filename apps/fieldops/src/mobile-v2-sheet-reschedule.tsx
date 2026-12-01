@@ -14,6 +14,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { StatusText } from "./mobile-status-announcement";
 import type { MobileV2RescheduleReadback } from "./mobile-v2-reschedule-policy";
 import { FxButton, FxChip, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -181,8 +182,8 @@ export function MobileV2RescheduleSheet(
         ) : null}
 
         {props.readbackError !== null && props.readbackError !== undefined ? (
-          <Text
-            accessibilityRole="alert"
+          <StatusText
+            politeness="assertive"
             style={{
               color: theme.danger,
               fontFamily: MOBILE_V2_FONT_SANS,
@@ -191,7 +192,7 @@ export function MobileV2RescheduleSheet(
             }}
           >
             {props.readbackError}
-          </Text>
+          </StatusText>
         ) : null}
 
         {props.suggestedWindows.length === 0 ? (

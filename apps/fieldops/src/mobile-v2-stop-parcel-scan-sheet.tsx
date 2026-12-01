@@ -8,6 +8,7 @@ import * as React from "react";
 import { Linking, Pressable, Text, TextInput, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
+import { StatusText } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import type { MobilePlatform } from "./mobile-shell-policy";
 import {
@@ -234,17 +235,16 @@ export function MobileV2StopParcelScanSheet(
             />
             <Text style={{ ...textStyle, color: theme.ink }}>{copy.manualReasonLabel}</Text>
             {props.reasonsState === "loading" ? (
-              <Text style={textStyle} accessibilityLiveRegion="polite">{copy.reasonsLoading}</Text>
+              <StatusText style={textStyle} politeness="polite">{copy.reasonsLoading}</StatusText>
             ) : props.reasonsState === "error" || props.reasons.length === 0 ? (
               <FxCol gap={MOBILE_V2_SPACING.md}>
-                <Text
+                <StatusText
                   style={{ ...textStyle, color: theme.danger }}
-                  accessibilityRole="alert"
-                  accessibilityLiveRegion="assertive"
+                  politeness="assertive"
                   testID="mobile-v2-stop-scan-reasons-error"
                 >
                   {copy.reasonsUnavailable}
-                </Text>
+                </StatusText>
                 <FxButton theme={theme} variant="soft" onPress={props.onRetryReasons}>
                   {copy.reasonsRetry}
                 </FxButton>
@@ -294,16 +294,15 @@ export function MobileV2StopParcelScanSheet(
         ) : null}
 
         {props.busy ? (
-          <Text style={textStyle} accessibilityLiveRegion="polite">{copy.recording}</Text>
+          <StatusText style={textStyle} politeness="polite">{copy.recording}</StatusText>
         ) : props.status ? (
-          <Text
+          <StatusText
             style={{ ...textStyle, color: statusColor }}
-            accessibilityRole={props.status.tone === "error" ? "alert" : "text"}
-            accessibilityLiveRegion={props.status.tone === "error" ? "assertive" : "polite"}
+            politeness={props.status.tone === "error" ? "assertive" : "polite"}
             testID="mobile-v2-stop-scan-status"
           >
             {props.status.text}
-          </Text>
+          </StatusText>
         ) : null}
       </FxCol>
     </MobileV2BottomSheet>
