@@ -107,7 +107,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, 1, $5, now()
          )`,
-        [boxId, shipmentId, orgId, clientId, `EDGEBOX:${Date.now()}`],
+        [boxId, shipmentId, orgId, clientId, `EDGEBOX:${boxId}`],
       );
       return { shipmentId, boxId };
     };
@@ -199,22 +199,24 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
         await client.query(`DELETE FROM metrics_webhook_events WHERE metric LIKE 'label_bundle.%'`);
 
         const { shipmentId: shipmentA, boxId: boxA } = await createShipmentWithBox(client, a.orgId, a.clientId, a.addressId);
+        const { shipmentId: shipmentA2, boxId: boxA2 } = await createShipmentWithBox(client, a.orgId, a.clientId, a.addressId);
         const { shipmentId: shipmentB, boxId: boxB } = await createShipmentWithBox(client, b.orgId, b.clientId, b.addressId);
 
-        await client.query(`DELETE FROM label_jobs WHERE shipment_id IN ($1::uuid, $2::uuid)`, [shipmentA, shipmentB]);
+        await client.query(`DELETE FROM label_jobs WHERE shipment_id = ANY($1::uuid[])`, [[shipmentA, shipmentB, shipmentA2]]);
 
         const jobA = await triggerRenderViaWorkflow(shipmentA, boxA, 'e2e_internal_shipping', a.orgId, a.clientId, workflowRuns);
         const jobB = await triggerRenderViaWorkflow(shipmentB, boxB, 'e2e_internal_shipping', b.orgId, b.clientId, workflowRuns);
-        jobIds.push(jobA, jobB);
+        const jobA2 = await triggerRenderViaWorkflow(shipmentA2, boxA2, 'e2e_internal_shipping', a.orgId, a.clientId, workflowRuns);
+        jobIds.push(jobA, jobB, jobA2);
 
         const { rows: snapshotRows } = await client.query(
           `SELECT template_snapshot
              FROM label_jobs
-            WHERE id IN ($1::uuid, $2::uuid)
+            WHERE id = ANY($1::uuid[])
             ORDER BY id`,
-          [jobA, jobB],
+          [jobIds],
         );
-        expect(snapshotRows).toHaveLength(2);
+        expect(snapshotRows).toHaveLength(3);
         for (const row of snapshotRows) {
           expect(row.template_snapshot.template_key).toBe('e2e_internal_shipping');
           expect(row.template_snapshot.renderer_config.blocks).toEqual(design.templates.shipping.blocks);
@@ -223,8 +225,8 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
         await client.query(
           `UPDATE label_jobs
               SET status = 'pending', attempts = 0, lease_expires_at = now()
-            WHERE id IN ($1::uuid, $2::uuid)`,
-          [jobA, jobB],
+            WHERE id = ANY($1::uuid[])`,
+          [jobIds],
         );
 
         // Render both jobs through the edge renderer with a fresh signed request per job
@@ -250,10 +252,56 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
           return json.file_url;
         };
 
-        const [fileUrlA, fileUrlB] = await Promise.all([
-          renderJob(jobA, a.orgId),
-          renderJob(jobB, b.orgId),
-        ]);
+        const { rows: [catalog] } = await client.query(
+          "SELECT pg_get_functiondef('public.complete_label_jobs(jsonb)'::regprocedure) AS definition",
+        );
+        // eslint-disable-next-line no-console
+        console.log('LABEL_COMPLETION_BASE_CATALOG', catalog.definition);
+
+        // Reproduce the worker's run-first order while the Edge requests enter completion.
+        await client.query('BEGIN');
+        let renders;
+        try {
+          const { rows: [worker] } = await client.query(
+            'SELECT pg_backend_pid() AS pid FROM workflow_runs WHERE id = $1::uuid FOR UPDATE',
+            [workflowRuns[0]],
+          );
+
+          renders = Promise.allSettled([
+            renderJob(jobA, a.orgId),
+            renderJob(jobB, b.orgId),
+            renderJob(jobA2, a.orgId),
+          ]);
+
+          const deadline = Date.now() + 15000;
+          let completionBlocked = false;
+          while (!completionBlocked && Date.now() < deadline) {
+            const { rows: [activity] } = await pool.query(
+              `SELECT EXISTS (
+                 SELECT 1
+                 FROM pg_stat_activity
+                 WHERE query LIKE '%"api"."complete_label_jobs"%'
+                   AND $1::int = ANY(pg_blocking_pids(pid))
+               ) AS blocked`,
+              [worker.pid],
+            );
+            completionBlocked = activity.blocked;
+          }
+          expect(completionBlocked).toBe(true);
+
+          await client.query('SELECT id FROM label_jobs WHERE id = $1::uuid FOR UPDATE', [jobA]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          await renders;
+          throw error;
+        }
+
+        const [fileUrlA, fileUrlB, fileUrlA2] = (await renders).map((render) => {
+          if (render.status === 'rejected') throw render.reason;
+          return render.value;
+        });
+        expect(fileUrlA2).toBeTruthy();
 
         // eslint-disable-next-line no-console
         console.log('[bundle-e2e] rendered files', { fileUrlA, fileUrlB });
@@ -261,6 +309,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
         await Promise.all([
           waitForJobFile(jobA, 10, 500),
           waitForJobFile(jobB, 10, 500),
+          waitForJobFile(jobA2, 10, 500),
         ]);
 
         // Bundle only tenant A (client A) labels
