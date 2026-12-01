@@ -51,19 +51,19 @@ let jobIdsRaw = getArg('--job-ids');
 const downloadConcurrency = parseIntArg('--download-concurrency', 8);
 const downloadRetries = parseIntArg('--download-retries', 3);
 const uploadRetries = parseIntArg('--upload-retries', 2);
+const ctx = resolveExecutionContext({ operation: 'worker.bundle_merge_cli', correlationId: getArg('--correlation-id') });
 
 if (jobFile && !jobIdsRaw) {
   try {
     jobIdsRaw = fs.readFileSync(jobFile, 'utf8').trim();
-  } catch (err) {
-    console.error('Failed to read job file', jobFile, err.message);
+  } catch {
+    emitTraceWithContext(ctx, 'error', { event: 'worker.job_file_read_failed' });
     process.exit(1);
   }
 }
 
 const outputPath = getArg('--output');
 const recordDecision = args.includes('--record');
-const correlationIdArg = getArg('--correlation-id');
 if ((!jobIdsRaw && !jobFile) || !outputPath) {
   console.error('Usage: node scripts/workers/run-bundle-merge.js --job-ids <id1,id2,...> | --job-file <path> --output <path>.pdf [--record] [--download-concurrency N] [--download-retries N]');
   process.exit(1);
@@ -74,7 +74,6 @@ if (!jobIds.length) {
   process.exit(1);
 }
 
-const ctx = resolveExecutionContext({ operation: 'worker.bundle_merge_cli', correlationId: correlationIdArg });
 const supabase = createClient(SUPABASE_URL, STORAGE_ADMIN_KEY, {
   auth: { persistSession: false },
   global: { headers: buildTraceHeaders(ctx) },
@@ -100,7 +99,6 @@ const retry = async (fn, opts = {}) => {
         attempt,
         attempts,
         delay_ms: delay,
-        error_message: err?.message || String(err),
       });
       if (delay > 0) await sleep(delay);
     }
@@ -114,7 +112,7 @@ const downloadPdf = async (key) => (
     if (error) throw new Error(`Download failed for ${key}: ${error.message}`);
     if (!data) throw new Error(`Download failed for ${key}: empty body`);
     return new Uint8Array(await data.arrayBuffer());
-  }, { attempts: downloadRetries + 1, baseDelayMs: 250, label: `download:${key}` })
+  }, { attempts: downloadRetries + 1, baseDelayMs: 250, label: 'download' })
 );
 
 const uploadPdf = async (key, bytes) => {
@@ -124,7 +122,7 @@ const uploadPdf = async (key, bytes) => {
       contentType: 'application/pdf',
     });
     if (error) throw new Error(`Upload failed for ${key}: ${error.message}`);
-  }, { attempts: uploadRetries + 1, baseDelayMs: 250, label: `upload:${key}` });
+  }, { attempts: uploadRetries + 1, baseDelayMs: 250, label: 'upload' });
 };
 
 const mapWithConcurrency = async (items, limit, fn) => {
@@ -147,7 +145,6 @@ const main = async () => {
   emitTraceWithContext(ctx, 'info', {
     event: 'worker.start',
     worker: 'run-bundle-merge',
-    output: outputPath,
     jobs_count: jobIds.length,
     record_decision: recordDecision,
     options: {
@@ -249,7 +246,6 @@ const main = async () => {
     emitTraceWithContext(ctx, 'info', {
       event: 'worker.completed',
       status: 'ok',
-      output: result.output,
       merged_pages: result.merged_pages,
       jobs_count: jobIds.length,
       timings: result.timings,
@@ -263,7 +259,7 @@ const main = async () => {
   }
 };
 
-main().catch((err) => {
-  emitTraceWithContext(ctx, 'error', { event: 'worker.failed', error_message: err?.message || String(err) });
+main().catch(() => {
+  emitTraceWithContext(ctx, 'error', { event: 'worker.failed' });
   process.exit(1);
 });

@@ -3,7 +3,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
 const { journeyAccounts, sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
-const { readServedSha } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
+const { readServedSha, run } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
 
 test('DEV journeys require both verified publications and use only the protected sweep secret', () => {
   const path = resolve(__dirname, '../../../.github/workflows/deploy.yml');
@@ -36,6 +36,33 @@ test('DEV journey accounts retain the original identities and bind two populated
   expect(() => journeyAccounts(projectRef, JSON.stringify({ ...passwords, sender_user_empty: passwords.sender_user })))
     .toThrow('Invalid DEV sweep journey passwords');
   expect(() => journeyAccounts(projectRef, '{}')).toThrow('Invalid DEV sweep journey passwords');
+});
+
+test('DEV journeys register a mask for each password before checking the deployment', async () => {
+  const keys = ['finance_viewer', 'dispatcher', 'sender_user', 'sender_user_other', 'sender_user_empty'];
+  const passwords = keys.map(() => randomBytes(32).toString('base64url') + '%0A');
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_EVENT_NAME: 'push',
+    DEPLOY_ENV: 'dev',
+    RUNNER_TEMP: 'unused',
+    GITHUB_STEP_SUMMARY: 'unused',
+    GITHUB_OUTPUT: 'unused',
+    SUPABASE_PROJECT_REF: 'a'.repeat(20),
+    DEV_SWEEP_JOURNEY_PASSWORDS: JSON.stringify(Object.fromEntries(keys.map((key, index) => [key, passwords[index]]))),
+  };
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await expect(run(env)).rejects.toThrow('Invalid DEV web alias configuration');
+    expect(log.mock.calls.map(([line]) => line).sort()).toEqual(
+      passwords.map(password => '::add-mask::' + password.replace('%', '%25')).sort(),
+    );
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test('DEV journey marker checks use the served commit and reject mismatches without following redirects', async () => {

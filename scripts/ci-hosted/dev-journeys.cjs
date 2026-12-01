@@ -34,12 +34,16 @@ async function run(env) {
     throw new Error('Invalid DEV signed-in job context');
   }
 
+  const accounts = journeyAccounts(env.SUPABASE_PROJECT_REF, env.DEV_SWEEP_JOURNEY_PASSWORDS);
+  for (const { password } of Object.values(accounts)) {
+    console.log(`::add-mask::${password.replaceAll('%', '%25')}`);
+  }
+
   const origins = surfaces.map(surface => 'https://' + getDevWebAlias(surface, env.DEV_WEB_ORIGINS));
   const markers = [env.CONSOLE_BUILD_MARKER, env.PORTAL_BUILD_MARKER];
   const readShas = () => Promise.all(origins.map((origin, index) =>
     readServedSha(origin, markers[index], env.GITHUB_RUN_ID, env.GITHUB_SHA)));
   const [consoleSha, portalSha] = await readShas();
-  const accounts = journeyAccounts(env.SUPABASE_PROJECT_REF, env.DEV_SWEEP_JOURNEY_PASSWORDS);
   const privateDir = mkdtempSync(join(env.RUNNER_TEMP, 'dev-journey-auth-'));
   try {
     const credentials = join(privateDir, 'accounts.json');
@@ -77,4 +81,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readServedSha };
+module.exports = { readServedSha, run };
