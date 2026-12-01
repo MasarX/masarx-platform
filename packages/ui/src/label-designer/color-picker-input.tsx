@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createUiTranslator } from "../i18n";
 
 type ColorPickerInputProps = {
   value: string | undefined;
@@ -16,6 +17,7 @@ const LazyHexColorPicker = React.lazy(() =>
 );
 
 export function ColorPickerInput({ value, onChange, id, label, disabled = false }: ColorPickerInputProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
   const [open, setOpen] = React.useState(false);
   const popoverRef = React.useRef<HTMLDivElement>(null);
   const color = value && value.startsWith("#") ? value : value ? `#${value}` : "#000000";
@@ -46,7 +48,7 @@ export function ColorPickerInput({ value, onChange, id, label, disabled = false 
           style={{ backgroundColor: color }}
           onClick={() => { if (!disabled) setOpen((value) => !value); }}
           disabled={disabled}
-          aria-label="Pick color"
+          aria-label={t("pickColor")}
           data-testid={id ? `${id}-swatch` : "color-swatch"}
         />
         <input

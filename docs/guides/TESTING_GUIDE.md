@@ -57,8 +57,8 @@ uncovered entries, expired quarantines and selectors that no longer cover a suit
 ### FieldOps native Android
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
-[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on affected pull requests
-and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on pull requests when each job’s inputs change
+and runs both jobs on every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
 
@@ -153,6 +153,11 @@ The cloud integration runner keeps caller-provided `RUN_*` values when loading a
 The RLS and Data API boundary tests run whenever Jest selects their files. Use an isolated backend.
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
+
+The [Studio integration test](../../tests/integration/integrations/studio-server-native.test.js)
+signs in, parses a nested webhook sample, and checks that no draft was saved.
+Studio uses the Edge worker's configured gateway for signed-in RPCs. On
+projection failure, find the structured log by correlation ID.
 
 ---
 

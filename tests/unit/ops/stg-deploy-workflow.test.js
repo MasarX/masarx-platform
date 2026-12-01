@@ -14,6 +14,15 @@ const deploy = database.steps.find(step => step.id === 'deploy');
 const refGuard = summary.steps[0].run;
 const deployJobs = ['database', 'console', 'portal', 'landing', 'ingress'];
 
+function runPython(step, env, directory) {
+  const [, script] = step.run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/);
+  return spawnSync('python3', ['-c', script], {
+    cwd: directory,
+    env: { ...process.env, RUNNER_TEMP: directory, ...env },
+    encoding: 'utf8',
+  });
+}
+
 test('release candidate pushes and exact-SHA dispatches share the serialized staging caller', () => {
   expect(staging.on).toEqual({
     push: { tags: ['v*-rc.*'] },
@@ -127,6 +136,7 @@ test('DEV and staging build Landing with the configured site key and publish the
   expect(guard.env).toEqual({
     LANDING_TURNSTILE_SITE_KEY: '${{ vars.LANDING_TURNSTILE_SITE_KEY }}',
     HAS_MARKETING_TURNSTILE_SECRET_KEY: "${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}",
+    HAS_MARKETING_IP_HASH_SALT: "${{ secrets.MARKETING_IP_HASH_SALT != '' }}",
   });
   expect(guard.if).toBeUndefined();
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
@@ -139,6 +149,7 @@ test('DEV and staging build Landing with the configured site key and publish the
     expect(job.if).toContain("needs.database.result == 'success'");
     expect(build.env.LANDING_TURNSTILE_SITE_KEY).toBe(guard.env.LANDING_TURNSTILE_SITE_KEY);
     expect(Object.keys(build.env)).not.toContain('MARKETING_TURNSTILE_SECRET_KEY');
+    expect(Object.keys(build.env)).not.toContain('MARKETING_IP_HASH_SALT');
   }
 
   expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe('${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}');
@@ -147,18 +158,30 @@ test('DEV and staging build Landing with the configured site key and publish the
   expect(publish).toHaveLength(1);
   expect(deploy.run.indexOf(writeSecret)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
   expect(deploy.run.indexOf(writeSecret)).toBeLessThan(deploy.run.indexOf(publish[0]));
+
+  expect(deploy.env.MARKETING_IP_HASH_SALT).toBe('${{ secrets.MARKETING_IP_HASH_SALT }}');
+  const writeSalt = 'printf \'MARKETING_IP_HASH_SALT=%s\\n\' "$MARKETING_IP_HASH_SALT" >> "$secret_file"';
+  expect(deploy.run.indexOf(writeSalt)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
+  expect(deploy.run.indexOf(writeSalt)).toBeLessThan(deploy.run.indexOf(publish[0]));
 });
 
 test.each([
-  ['fixture-site', 'true', null],
-  ['', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
-  ['  ', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
-  ['fixture-site', 'false', 'MARKETING_TURNSTILE_SECRET_KEY'],
-  ['fixture-site', '', 'MARKETING_TURNSTILE_SECRET_KEY'],
-])('hosted Turnstile configuration checks site key %j and secret presence %j', (siteKey, hasSecret, missing) => {
+  ['fixture-site', 'true', 'true', null],
+  ['', 'true', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['  ', 'true', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['fixture-site', 'false', 'true', 'MARKETING_TURNSTILE_SECRET_KEY'],
+  ['fixture-site', '', 'true', 'MARKETING_TURNSTILE_SECRET_KEY'],
+  ['fixture-site', 'true', 'false', 'MARKETING_IP_HASH_SALT'],
+  ['fixture-site', 'true', '', 'MARKETING_IP_HASH_SALT'],
+])('hosted Landing configuration checks site key %j, Turnstile secret presence %j, and IP salt presence %j', (siteKey, hasSecret, hasSalt, missing) => {
   const guard = database.steps.find(step => step.id === 'turnstile-config');
   const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
-    env: { PATH: process.env.PATH, LANDING_TURNSTILE_SITE_KEY: siteKey, HAS_MARKETING_TURNSTILE_SECRET_KEY: hasSecret },
+    env: {
+      PATH: process.env.PATH,
+      LANDING_TURNSTILE_SITE_KEY: siteKey,
+      HAS_MARKETING_TURNSTILE_SECRET_KEY: hasSecret,
+      HAS_MARKETING_IP_HASH_SALT: hasSalt,
+    },
     encoding: 'utf8',
   });
   expect(result.error).toBeUndefined();
@@ -278,11 +301,10 @@ test.each([undefined, ''])('a tag dispatch with expected_sha=%j refuses before r
   expect(get.mock.calls.flat()).toEqual(['/git/ref/heads/main', tagPath, annotationPath]);
 });
 
-test('staging ingress mirrors DEV routes and Landing endpoints use the staging Supabase origin', () => {
+test('staging ingress mirrors DEV routes and verifies the staging Supabase origin', () => {
   const { ingress, landing, 'landing-stg': stagingLanding } = workflow.jobs;
   const prepare = ingress.steps.find(step => step.id === 'prepare');
   const publish = ingress.steps.find(step => step.id === 'deploy');
-  const build = stagingLanding.steps.find(step => step.name === 'Build landing and install locked CLIs');
   const directory = mkdtempSync(join(tmpdir(), 'stg-ingress-'));
   try {
     const worker = 'tooling/apps/api-ingress-worker';
@@ -294,14 +316,6 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
       .split('[env.stg]')[1].split('[env.stg.vars]')[0];
     expect(stgConfig).not.toMatch(/\b(?:route|routes)\s*=/);
 
-    const runPython = (step, env) => {
-      const [, script] = step.run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/);
-      return spawnSync('python3', ['-c', script], {
-        cwd: directory,
-        env: { ...process.env, RUNNER_TEMP: directory, ...env },
-        encoding: 'utf8',
-      });
-    };
     const refs = { dev: 'd'.repeat(20), stg: 's'.repeat(20) };
     const supabaseOrigin = target => `https://${refs[target]}.supabase.co`;
     const prepareEnv = target => ({
@@ -309,7 +323,6 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
       SUPABASE_PROJECT_REF: refs[target],
       CORS_ALLOW_ORIGIN: `https://${target}.example.test`,
       NEXT_PUBLIC_SUPABASE_URL: `${supabaseOrigin(target)}/`,
-      GITHUB_OUTPUT: join(directory, `${target}-prepare`),
     });
     const refusedOutput = join(directory, 'refused');
     for (const url of ['', supabaseOrigin('dev'), `${supabaseOrigin('stg')}/functions/v1`]) {
@@ -317,7 +330,7 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
         ...prepareEnv('stg'),
         NEXT_PUBLIC_SUPABASE_URL: url,
         GITHUB_OUTPUT: refusedOutput,
-      });
+      }, directory);
       expect(result.status).toBe(1);
       expect(result.stderr.trim()).toBe(
         '::error::NEXT_PUBLIC_SUPABASE_URL must match the staging SUPABASE_PROJECT_REF origin.',
@@ -327,7 +340,7 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
     }
 
     const render = target => {
-      const result = runPython(prepare, prepareEnv(target));
+      const result = runPython(prepare, prepareEnv(target), directory);
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
       return JSON.parse(readFileSync(join(directory, worker, 'deploy.json'), 'utf8'));
@@ -343,23 +356,9 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
       UPSTREAM_ORIGIN: supabaseOrigin('stg'),
       REWRITE_RULES_JSON: expect.any(String),
     });
-    const endpoints = {
-      LANDING_CONTACT_ENDPOINT: '/functions/v1/marketing-lead-intake',
-      LANDING_TENANT_SIGNUP_ENDPOINT: '/functions/v1/tenant-signup-intake',
-      LANDING_DRIVER_SIGNUP_ENDPOINT: '/functions/v1/driver-signup-intake',
-      LANDING_DRIVER_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
-      LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
-      LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: '/functions/v1/driver-application-documents',
-    };
     expect(JSON.parse(stg.vars.REWRITE_RULES_JSON)).toEqual(JSON.parse(dev.vars.REWRITE_RULES_JSON));
 
     expect(prepare.env.NEXT_PUBLIC_SUPABASE_URL).toBe('${{ vars.NEXT_PUBLIC_SUPABASE_URL }}');
-    expect(ingress.outputs.landing_endpoints).toBe('${{ steps.prepare.outputs.landing_endpoints }}');
-    const endpointsLine = readFileSync(prepareEnv('stg').GITHUB_OUTPUT, 'utf8').trim();
-    expect(JSON.parse(endpointsLine.slice('landing_endpoints='.length))).toEqual(
-      Object.fromEntries(Object.entries(endpoints).map(([key, path]) => [key, supabaseOrigin('stg') + path])),
-    );
-
     const origin = `https://${stg.name}.account.workers.dev`;
     const record = { type: 'deploy', worker_name: stg.name };
     const receipt = join(directory, 'ingress-deploy.ndjson');
@@ -370,13 +369,13 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
       [origin, 'https://ingress.example.test'],
     ]) {
       writeFileSync(receipt, JSON.stringify({ ...record, targets }));
-      const refused = runPython(publish, publishEnv);
+      const refused = runPython(publish, publishEnv, directory);
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain('Wrangler staging targets must contain only the Worker workers.dev URL.');
     }
 
     writeFileSync(receipt, JSON.stringify({ ...record, targets: [origin] }));
-    const published = runPython(publish, publishEnv);
+    const published = runPython(publish, publishEnv, directory);
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);
     expect(readFileSync(output, 'utf8').trim()).toBe(`url=${origin}`);
@@ -384,17 +383,70 @@ test('staging ingress mirrors DEV routes and Landing endpoints use the staging S
     expect(landing.if).toContain("inputs.environment != 'stg'");
     expect(stagingLanding.needs).toEqual(['database', 'ingress']);
     expect(stagingLanding.if).toContain("inputs.environment == 'stg'");
-    expect(stagingLanding.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != ''");
-    expect(stagingLanding.env.LANDING_ENDPOINTS).toBe('${{ needs.ingress.outputs.landing_endpoints }}');
+    expect(stagingLanding.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true'");
+    expect(ingress.outputs.configured).toBe('${{ steps.guard.outputs.configured }}');
     expect(stagingLanding.env.DEPLOY_TARGET_ENV).toBe(landing.env.DEPLOY_TARGET_ENV);
     expect(stagingLanding.environment).toBe(landing.environment);
     expect(stagingLanding.concurrency).toEqual(landing.concurrency);
     expect(stagingLanding.steps).toEqual(landing.steps);
     expect(summary.needs).toContain('landing-stg');
-    for (const key of Object.keys(endpoints)) {
-      expect(build.env[key]).toContain(`fromJSON(env.LANDING_ENDPOINTS || '{}').${key}`);
-    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test.each([['dev', 'landing'], ['stg', 'landing-stg']])(
+  '%s Landing derives its intake endpoints and refuses a build without tracking',
+  (environment, job) => {
+    const { steps } = workflow.jobs[job];
+    const resolveEndpoints = steps.find(step => step.id === 'landing-endpoints');
+    const build = steps.find(step => step.name === 'Build landing and install locked CLIs');
+    const directory = mkdtempSync(join(tmpdir(), 'landing-endpoints-'));
+    try {
+      const origin = `https://${environment}.example.invalid`;
+      const output = join(directory, 'endpoints');
+      expect(resolveEndpoints.env.NEXT_PUBLIC_SUPABASE_URL).toBe('${{ vars.NEXT_PUBLIC_SUPABASE_URL }}');
+      const resolved = runPython(resolveEndpoints, {
+        NEXT_PUBLIC_SUPABASE_URL: origin + '/',
+        GITHUB_OUTPUT: output,
+      }, directory);
+      expect(resolved.status).toBe(0);
+      const endpoints = JSON.parse(readFileSync(output, 'utf8').trim().slice('endpoints='.length));
+      expect(endpoints).toEqual(Object.fromEntries(Object.entries({
+        LANDING_CONTACT_ENDPOINT: '/functions/v1/marketing-lead-intake',
+        LANDING_TENANT_SIGNUP_ENDPOINT: '/functions/v1/tenant-signup-intake',
+        LANDING_DRIVER_SIGNUP_ENDPOINT: '/functions/v1/driver-signup-intake',
+        LANDING_DRIVER_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
+        LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: '/functions/v1/driver-application-status',
+        LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: '/functions/v1/driver-application-documents',
+        LANDING_TRACKING_ENDPOINT: '/functions/v1/public-shipment-tracking',
+      }).map(([key, path]) => [key, origin + path])));
+      for (const key of Object.keys(endpoints)) {
+        expect(build.env[key]).toContain(`fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').${key}`);
+      }
+      const runBuildStep = trackingEndpoint => spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', [
+        'npm() { printf "%s\\n" "$*"; }',
+        build.run,
+      ].join('\n')], {
+        env: {
+          ...process.env,
+          CLOUDFLARE_PAGES_PROJECT_LANDING: 'landing-example',
+          DEPLOY_ENV: environment,
+          LANDING_TRACKING_ENDPOINT: trackingEndpoint,
+        },
+        encoding: 'utf8',
+      });
+      const configured = runBuildStep(endpoints.LANDING_TRACKING_ENDPOINT);
+      expect(configured.status).toBe(0);
+      expect(configured.stdout).toContain('run build:landing');
+      for (const value of ['', '   ']) {
+        const missing = runBuildStep(value);
+        expect(missing.status).toBe(1);
+        expect(missing.stderr).toContain('LANDING_TRACKING_ENDPOINT is required');
+        expect(missing.stdout).toBe('');
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

@@ -14,14 +14,14 @@ export type BarcodeTypeConfig = {
 export const BARCODE_REGISTRY: Record<string, BarcodeTypeConfig> = {
   code128: {
     encoder: "code128",
-    label: "Code 128",
+    label: "Code 128", // i18n-literal-ok: symbology name
     validate: new RegExp(`^[\\x20-\\x7E]{1,${BARCODE_MAX_CHARS.code128}}$`),
     defaultWidth: 180,
     defaultHeight: 60,
   },
   qr: {
     encoder: "qrcode",
-    label: "QR Code",
+    label: "QR Code", // i18n-literal-ok: symbology name
     validate: new RegExp(`^.{1,${BARCODE_MAX_CHARS.qr}}$`, "s"),
     is2D: true,
     defaultWidth: 72,
@@ -43,7 +43,7 @@ export const BARCODE_REGISTRY: Record<string, BarcodeTypeConfig> = {
   },
   code39: {
     encoder: "code39",
-    label: "Code 39",
+    label: "Code 39", // i18n-literal-ok: symbology name
     validate: new RegExp(`^[A-Z0-9\\-. $/+%]{1,${BARCODE_MAX_CHARS.code39}}$`),
     defaultWidth: 180,
     defaultHeight: 60,
@@ -58,7 +58,7 @@ export const BARCODE_REGISTRY: Record<string, BarcodeTypeConfig> = {
   },
   datamatrix: {
     encoder: "datamatrix",
-    label: "DataMatrix",
+    label: "DataMatrix", // i18n-literal-ok: symbology name
     validate: new RegExp(`^.{1,${BARCODE_MAX_CHARS.datamatrix}}$`, "s"),
     is2D: true,
     defaultWidth: 72,

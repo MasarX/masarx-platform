@@ -41,6 +41,7 @@ const pageImports = {
   './tenant-signup-review-form': { TenantSignupReviewForm: 'review-form' },
   './tenant-signup-request-create-form': { TenantSignupRequestCreateForm: 'create-form' },
   './utils': { formatUiError: (_error, fallback) => fallback },
+  './i18n': require('./utils/ui-translator'),
   './capabilities': {
     resolveCapabilitySet: (caps) => caps,
     hasCapability: (caps, key) => caps.includes(key),
@@ -186,6 +187,7 @@ test.each([
   const { TenantSignupRequestCreateForm } = loadComponent('packages/ui/src/tenant-signup-request-create-form.tsx', {
     react: { useActionState: () => [state, '/action', pending] },
     './input': { Input: 'input' }, './textarea': { Textarea: 'textarea' }, './button': { Button: 'button' },
+    './i18n': require('./utils/ui-translator'),
   });
   const markup = renderToStaticMarkup(TenantSignupRequestCreateForm({ action: jest.fn(), testIdPrefix: 'create' }));
   for (const name of ['email', 'full_name', 'organization_name']) {
