@@ -183,6 +183,51 @@ describe('public CI workflow contract', () => {
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
 
+  test('shares the exact Chromium cache across browser jobs and keeps the portal speed check', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const readYaml = file => yaml.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    const setup = './.github/actions/ci-chromium';
+    const { jobs } = workflow;
+    const portal = jobs['build-portal-landing'];
+    const signedIn = readYaml(jobs['signed-in-browser'].uses).jobs.fieldops;
+    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, jobs['visual-baselines'], signedIn]) {
+      const browser = job.steps.find(step => step.uses === setup);
+      expect(browser?.name).toMatch(/^Install (lockfile-selected Chromium|Chromium for signed-in checks)$/);
+      expect(browser.with?.warm).toBeUndefined();
+      expect(job['runs-on']).toBe('ubuntu-24.04');
+    }
+    const portalBrowser = portal.steps.find(step => step.uses === setup);
+    const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
+    expect(portal['timeout-minutes']).toBe(3);
+    expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
+    expect(portalBrowser.if).toBe(portalBuild.if);
+    expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
+    expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
+
+    const [version, restore, install, save] = readYaml(setup + '/action.yml').runs.steps;
+    expect(version.run).toContain("require('./package-lock.json').packages['node_modules/@playwright/test'].version");
+    const browserPath = '${{ runner.temp }}/ms-playwright';
+    expect(version.run).toContain(`echo "PLAYWRIGHT_BROWSERS_PATH=${browserPath}" >> "$GITHUB_ENV"`);
+    expect(restore.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+    expect(restore.with).toEqual({
+      path: browserPath,
+      key: 'playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium',
+      'lookup-only': '${{ inputs.warm }}',
+    });
+    expect(install.if).toBe("steps.chromium.outputs.cache-hit != 'true'");
+    expect(install.run).toBe('node node_modules/@playwright/test/cli.js install chromium');
+    expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
+    expect(save.if).toBe("inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'");
+    expect(save.with).toEqual({
+      path: restore.with.path,
+      key: '${{ steps.chromium.outputs.cache-primary-key }}',
+    });
+
+    const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
+    expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
+    expect(warmer.steps.at(-1)).toMatchObject({ uses: setup, with: { warm: 'true' } });
+  });
+
   test('sets the ci-gate timeout from its measured p95', () => {
     const { jobs } = require('../../../.github/ci-timings.json');
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
