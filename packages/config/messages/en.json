@@ -947,7 +947,8 @@
         "route": "Route",
         "workflow": "Workflow",
         "schema": "Schema",
-        "backendReference": "Backend reference"
+        "backendReference": "Backend reference",
+        "bindingStage": "Binding stage"
       },
       "statusLabel": "Command catalog status",
       "readStatusLabel": "Command catalog read registry status",
@@ -3414,7 +3415,73 @@
     },
     "charts": {
       "noData": "No data",
-      "noDataAvailable": "No data available"
+      "noDataAvailable": "No data available",
+      "trendValues": "Trend values"
+    },
+    "customerShipmentChanges": {
+      "outcomeApplied": "Shipment change approved and applied.",
+      "outcomeRejected": "Shipment change rejected.",
+      "outcomeUpdated": "Shipment change updated.",
+      "readbackTracking": "tracking {value}",
+      "readbackStatus": "status {value}",
+      "readbackDelivery": "delivery {value}",
+      "readbackCase": "case {value}",
+      "readbackMessage": "{message} Backend readback: {facts}.",
+      "alreadyResolved": "This shipment change is already resolved.",
+      "reviewBlocked": "Review is blocked for this change request.",
+      "chooseValidDecision": "Choose a valid review decision.",
+      "readbackMismatch": "Customer shipment change review did not return a matching canonical readback.",
+      "reviewFailed": "Customer shipment change review failed.",
+      "reviewReason": "Review reason",
+      "reviewReasonPlaceholder": "Decision notes and context",
+      "applying": "Applying...",
+      "approveAndApply": "Approve and apply",
+      "reject": "Reject",
+      "approvalsHint": "Approved changes are applied the same way as automatic ones.",
+      "reviewFailedShort": "Review failed.",
+      "pageDescription": "Review customer-requested shipment changes, compare before/requested/current values, and apply or reject them.",
+      "profileLoadFailed": "Your reviewer profile could not be loaded. Reload the page to try again.",
+      "reviewerUnavailable": "Review is unavailable: {error}",
+      "noReviewPermission": "Your account is missing manual_review.resolve capability.",
+      "shipmentStatus": "Shipment status: {status}",
+      "notAvailable": "Not available",
+      "lastApplyError": "Last apply error",
+      "reviewReasonValue": "Review reason: {reason}",
+      "tabs": {
+        "needsReview": "Needs review",
+        "applied": "Applied",
+        "rejected": "Rejected",
+        "all": "All"
+      },
+      "requestTypes": {
+        "rescheduleDate": "Reschedule date",
+        "locationChange": "Location change",
+        "shipmentChange": "Shipment change"
+      },
+      "columns": {
+        "before": "Before",
+        "requested": "Requested",
+        "current": "Current",
+        "currentApplied": "Current / Applied"
+      },
+      "sections": {
+        "changeReview": "Change review",
+        "changeReviewDescription": "Compare what the customer requested against the original and current shipment state.",
+        "reviewerAction": "Reviewer action",
+        "reviewerActionDescription": "Approve to apply the shipment change, or reject it with a reason."
+      },
+      "decisions": {
+        "approve": "Approve and apply change",
+        "reject": "Reject customer change"
+      },
+      "fields": {
+        "requestedAddress": "Requested address",
+        "shortNationalAddress": "Short national address",
+        "landmark": "Landmark",
+        "dropPoint": "Drop-point details",
+        "mapPin": "Map pin",
+        "customerNotes": "Customer notes"
+      }
     },
     "shipmentStepper": {
       "ariaLabel": "Shipment status progress",
