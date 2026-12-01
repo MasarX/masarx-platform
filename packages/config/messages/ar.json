@@ -3253,7 +3253,10 @@
         "description": "‏يتم حل جميع القيم من خلال سلم الإعدادات للنطاق المحدد.",
         "activeScope": "‏النطاق النشط",
         "organization": "‏المؤسسة",
-        "loading": "‏جارٍ التحميل…"
+        "loading": "‏جارٍ التحميل…",
+        "tenantOption": "المستأجر • {id}",
+        "clientOption": "العميل • {name}",
+        "senderOption": "المرسِل • {name}"
       },
       "draft": {
         "title": "‏سير عمل المسودات",
@@ -3275,7 +3278,8 @@
         "publishing": "‏جارٍ النشر…",
         "tabVisual": "‏مرئي",
         "tabCode": "‏كود",
-        "loadingVisualEditor": "‏جارٍ تحميل المحرر المرئي…"
+        "loadingVisualEditor": "‏جارٍ تحميل المحرر المرئي…",
+        "visualEditorFailed": "تعذّر تحميل المحرر المرئي. انتقل إلى تبويب «كود» لمتابعة التحرير."
       },
       "preview": {
         "title": "‏المعاينة",
@@ -3300,7 +3304,9 @@
         "prevPage": "‏السابق",
         "nextPage": "‏التالي",
         "showDebug": "‏إظهار الاستجابة الخام (تصحيح)",
-        "hideDebug": "‏إخفاء الاستجابة الخام"
+        "hideDebug": "‏إخفاء الاستجابة الخام",
+        "pdfLoadFailed": "تعذّر تحميل ملف PDF.",
+        "boxOption": "الصندوق {number}"
       },
       "assets": {
         "title": "‏الأصول",
@@ -3314,7 +3320,9 @@
         "fileTooLarge": "‏الملف \"{name}\" يتجاوز حد {size} ميغابايت.",
         "selectAsset": "‏اختر أصل",
         "searchAssets": "‏البحث في الأصول…",
-        "noAssetsFound": "‏لم يتم العثور على أصول."
+        "noAssetsFound": "‏لم يتم العثور على أصول.",
+        "close": "إغلاق",
+        "readFileFailed": "تعذّرت قراءة الملف."
       },
       "effectiveConfig": {
         "title": "‏التهيئة الفعّالة",
@@ -3359,7 +3367,29 @@
         "hidden": "‏مخفي",
         "locked": "‏مقفل",
         "unlocked": "‏غير مقفل",
-        "keyboardShortcuts": "‏اختصارات لوحة المفاتيح"
+        "keyboardShortcuts": "‏اختصارات لوحة المفاتيح",
+        "blockCatalog": {
+          "text": "نص",
+          "barcode": "باركود",
+          "qrCode": "رمز QR",
+          "ean13": "باركود EAN-13",
+          "image": "صورة",
+          "line": "خط",
+          "rectangle": "مستطيل",
+          "assets": "الأصول ({count})"
+        },
+        "shortcuts": {
+          "close": "إغلاق",
+          "deleteSelected": "حذف المحدد",
+          "deselect": "إلغاء التحديد",
+          "nudgeSmall": "تحريك 1px",
+          "nudgeLarge": "تحريك 10px",
+          "multiSelect": "تحديد متعدد",
+          "doubleClickText": "نقر مزدوج على النص",
+          "inlineEdit": "تحرير مباشر",
+          "panCanvas": "تحريك اللوحة",
+          "zoom": "التكبير"
+        }
       },
       "blockProps": {
         "textBlock": "‏كتلة نص",
@@ -3401,7 +3431,19 @@
         "dataMatrix": "‏DataMatrix",
         "barcodeDataInvalid": "‏غير صالح",
         "barcodeDataValid": "‏صالح",
-        "advancedSettings": "‏متقدم"
+        "advancedSettings": "‏متقدم",
+        "valuePathPlaceholder": "مثال: shipment.tracking_number",
+        "assetRefPlaceholder": "مثال: logo_png",
+        "alignLeft": "يسار",
+        "alignCenter": "وسط",
+        "alignRight": "يمين",
+        "valignTop": "أعلى",
+        "valignMiddle": "منتصف",
+        "valignBottom": "أسفل",
+        "pickColor": "اختيار اللون",
+        "loading": "جارٍ التحميل…",
+        "placeholderText": "نص",
+        "placeholderImage": "صورة"
       },
       "timeline": {
         "noDrafts": "‏لا توجد مسودات بعد."
