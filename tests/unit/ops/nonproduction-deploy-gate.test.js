@@ -93,6 +93,19 @@ test('permits an uncalled helper and a called helper with static safe SQL', () =
   expect(sqlRisk(sql)).toBe('');
 });
 
+test('distinguishes a grant signature from a helper call in the same DO block', () => {
+  const guard = "EXISTS (SELECT FROM pg_roles WHERE rolname = 'fixture_reader')";
+  const sql = `${computedHelper}
+    DO $$ BEGIN
+      IF ${guard} THEN
+        GRANT EXECUTE ON FUNCTION pg_temp.run_fixture(text) TO fixture_reader;
+      END IF;
+    END $$;`;
+  expect(sqlRisk(sql)).toBe('');
+  expect(sqlRisk(sql.replace(guard, "pg_temp.run_fixture('SELECT 1') > 0")))
+    .toContain('dynamic SQL could not be screened');
+});
+
 test('holds RETURN QUERY EXECUTE in a called helper when the query is computed', () => {
   const sql = `CREATE FUNCTION pg_temp.read_fixture(command text) RETURNS SETOF int
     LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY EXECUTE command; END; $$;

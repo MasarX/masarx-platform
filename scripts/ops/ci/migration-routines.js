@@ -6,6 +6,16 @@ const isWord = (token, word) => token?.type === 'identifier' && token.value === 
 const isLiteral = token => token?.type === 'string' || token?.type === 'dollar_body';
 const baseName = name => name.split('.').pop();
 
+function isRoutineMetadata(tokens, index) {
+  const token = tokens[index];
+  const next = tokens[index + 1];
+  return ['grant', 'revoke'].some(word => isWord(token, word)) ||
+    (isWord(token, 'comment') && isWord(next, 'on')) ||
+    (isWord(token, 'security') && isWord(next, 'label')) ||
+    (['alter', 'drop'].some(word => isWord(token, word)) &&
+      ['function', 'procedure', 'routine'].some(word => isWord(next, word)));
+}
+
 // A parameter or result column can have the same name as a declaration clause.
 function clauseIndex(tokens, matches) {
   let depth = 0;
@@ -45,7 +55,7 @@ function trackMigrationRoutines(lexed) {
       if (!isLiteral(body)) continue;
       const block = { line: body.line, lexed: decodeBody(body) };
       doBlocks.push(block);
-      migrationStatements.push(block.lexed.tokens);
+      for (const { tokens: part } of splitTopLevelSqlStatements(block.lexed)) migrationStatements.push(part);
       continue;
     }
 
@@ -81,19 +91,20 @@ function trackMigrationRoutines(lexed) {
       continue;
     }
 
-    // Routine signatures in grants and other metadata do not invoke the routine.
-    if (['grant', 'revoke', 'comment', 'security'].some(word => isWord(tokens[0], word))) continue;
-    if (['alter', 'drop'].some(word => isWord(tokens[0], word)) &&
-        ['function', 'procedure', 'routine'].some(word => isWord(tokens[1], word))) continue;
     migrationStatements.push(tokens);
   }
 
   function references(tokens) {
-    return calledFunctions(tokens, { completeNamesOnly: true }).flatMap(({ name, index }) => {
+    // Routine signatures are inert, but a preceding block condition can call a routine.
+    const metadataAt = tokens.findIndex((_, offset) => (offset === 0 ||
+      ['begin', 'then', 'else', 'loop'].some(word => isWord(tokens[offset - 1], word))) &&
+      isRoutineMetadata(tokens, offset));
+    const executable = metadataAt < 0 ? tokens : tokens.slice(0, metadataAt);
+    return calledFunctions(executable, { completeNamesOnly: true }).flatMap(({ name, index }) => {
       const key = baseName(name);
       return (definitions.get(key) ?? [])
         .filter(routine => name === routine.name || name === key || routine.name === key)
-        .map(routine => ({ routine, tokens, index }));
+        .map(routine => ({ routine, tokens: executable, index }));
     });
   }
 
