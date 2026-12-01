@@ -283,6 +283,8 @@ for (const [expected, files] of [
     'scripts/ops/fieldops-release-contract.js',
     'scripts/ops/mobile/synthetic.js',
     'apps/console-v2/package.json',
+    'apps/portal/package.json',
+    'apps/console/package.json',
     'config/ci/fieldops-android.json',
     'scripts/ci-hosted/fieldops-case-evidence.cjs',
     'scripts/frontend/prepare-map-worker.js',
@@ -321,8 +323,6 @@ for (const [expected, files] of [
   [['fieldops_android_detox_writes'], [
     '.github/workflows/fieldops-android-detox.yml',
     'tests/e2e/fieldops-e2e-detox/synthetic.js',
-    'apps/console/package.json',
-    'apps/portal/package.json',
   ]],
   [[], ['docs/guides/synthetic.md', 'apps/landing/src/synthetic.ts', 'scripts/ops/workspace/edge-db-jwt.js.bak',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']],
