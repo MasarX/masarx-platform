@@ -3483,6 +3483,31 @@
         "customerNotes": "Customer notes"
       }
     },
+    "marketplace": {
+      "privatePools": {
+        "title": "Private pools",
+        "description": "Private-pool memberships are projected from canonical marketplace requests and stay visible to eligible tenant and platform users.",
+        "summary": {
+          "requestCount": "Requests with private pools",
+          "membershipCount": "Private-pool memberships"
+        },
+        "empty": "No private-pool memberships are visible for the current scope.",
+        "openRequestWorkspace": "Open request workspace",
+        "sections": {
+          "summary": "Summary",
+          "memberships": "Memberships"
+        },
+        "referenceKinds": {
+          "request": "Request",
+          "organization": "Organization"
+        },
+        "requestFallback": "Marketplace request",
+        "requesterLabel": "Requester:",
+        "supplierLabel": "Supplier:",
+        "unknownRequester": "Unknown requester",
+        "unknownSupplier": "Unknown supplier"
+      }
+    },
     "shipmentStepper": {
       "ariaLabel": "Shipment status progress",
       "steps": {

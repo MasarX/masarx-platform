@@ -3483,6 +3483,31 @@
         "customerNotes": "ملاحظات العميل"
       }
     },
+    "marketplace": {
+      "privatePools": {
+        "title": "المجموعات الخاصة",
+        "description": "تُستمد عضويات المجموعات الخاصة من طلبات السوق المعتمدة، وتبقى مرئية لمستخدمي المستأجر والمنصة المؤهلين.",
+        "summary": {
+          "requestCount": "الطلبات ذات المجموعات الخاصة",
+          "membershipCount": "عضويات المجموعات الخاصة"
+        },
+        "empty": "لا توجد عضويات مجموعات خاصة مرئية للنطاق الحالي.",
+        "openRequestWorkspace": "فتح مساحة عمل الطلب",
+        "sections": {
+          "summary": "الملخص",
+          "memberships": "العضويات"
+        },
+        "referenceKinds": {
+          "request": "طلب",
+          "organization": "مؤسسة"
+        },
+        "requestFallback": "طلب السوق",
+        "requesterLabel": "مقدّم الطلب:",
+        "supplierLabel": "المورّد:",
+        "unknownRequester": "مقدّم طلب غير معروف",
+        "unknownSupplier": "مورّد غير معروف"
+      }
+    },
     "shipmentStepper": {
       "ariaLabel": "تقدم حالة الشحنة",
       "steps": {
