@@ -199,13 +199,6 @@ async function ensureConsoleAuthenticated(page: Page, credentials?: LiveAuthCred
   }
 
   await page.waitForSelector('header', { timeout: 30_000 });
-  await settle(page, 1_000);
-}
-
-/** Wait for the page to settle after navigation (toasts/data-source/queries). */
-export async function settle(page: Page, ms = 600): Promise<void> {
-  await page.waitForLoadState('domcontentloaded');
-  await page.waitForTimeout(ms);
 }
 
 /**
@@ -253,7 +246,8 @@ export async function expectButtonEnabled(
  * that opens a row drawer.
  */
 export async function clickFirstDataTableRow(page: Page): Promise<void> {
-  const row = page.locator('.dt__table tbody tr').first();
+  // Only openable data rows take focus; loading and empty-state rows don't.
+  const row = page.locator('.dt__table tbody tr[tabindex="0"]').first();
   await expect(row, 'Expected at least one data-table row to be visible').toBeVisible();
   await row.click();
 }
@@ -270,7 +264,6 @@ export async function gotoSurface(
   // I18nProvider are mounted — waiting for it gives a deterministic anchor
   // for "the surface is alive" rather than a fixed sleep.
   await page.waitForSelector('header', { timeout: 15_000 });
-  await settle(page, 1_000);
 }
 
 /**
@@ -296,5 +289,4 @@ export async function gotoSurfaceBySidebar(
   await link.click();
   const escapedPath = expectedPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   await expect(page).toHaveURL(new RegExp(`${escapedPath}(?:[?#].*)?$`));
-  await settle(page, 1_000);
 }
