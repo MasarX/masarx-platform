@@ -14,7 +14,12 @@ const recipientPins = [
   ['sweep-recipient-hosted.crt', 'SWEEP_RECIPIENT_HOSTED_SHA256'],
 ];
 const roles = JSON.parse(readFileSync(new URL('sweep-roles.json', config), 'utf8'));
-const marker = 'dev_design_sweep';
+const sweepMarker = 'dev_design_sweep';
+const ownerMarker = 'dev_owner_sandbox';
+const ownerRoles = {
+  operator: { key: 'ops_admin', scope: 'tenant', fullName: 'Example Operator' },
+  sender: { key: 'sender_user', ...roles.sender_user, fullName: 'Example Sender' },
+};
 const failure = Symbol('sweep failure');
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -67,7 +72,7 @@ async function request(url, headers, reason, method = 'GET', body) {
   requireSweep(false, reason);
 }
 
-function ensureFixture(query, suffix, organizationId, senderId, shipmentId) {
+function ensureFixture(query, { slug, name, organizationKey, senderKey }, shipmentKey, bindSender) {
   // The regular organization insert trigger bootstraps tenant settings.
   return query(`
     WITH inserted_org AS (
@@ -93,10 +98,11 @@ function ensureFixture(query, suffix, organizationId, senderId, shipmentId) {
       UNION ALL SELECT s.id FROM public.senders s JOIN client c ON s.client_id = c.id
         WHERE s.id = $4::uuid AND s.name = $2
     ), shipment_fixture AS (
-      SELECT $5::uuid AS id, org.id AS organization_id, client.id AS client_id, $6::text AS tracking_number
+      SELECT $5::uuid AS id, org.id AS organization_id, client.id AS client_id, $6::text AS tracking_number,
+        CASE WHEN $7::boolean THEN sender.id END AS sender_id
       FROM org CROSS JOIN client CROSS JOIN sender
     ), existing_shipment AS (
-      SELECT id, organization_id, client_id, tracking_number FROM public.shipments WHERE id = $5::uuid
+      SELECT id, organization_id, client_id, tracking_number, sender_id FROM public.shipments WHERE id = $5::uuid
     ), inserted_shipment AS (
       ${insertSyntheticShipment}
       WHERE NOT EXISTS (SELECT 1 FROM existing_shipment)
@@ -107,29 +113,65 @@ function ensureFixture(query, suffix, organizationId, senderId, shipmentId) {
       SELECT existing.id FROM existing_shipment existing
       JOIN shipment_fixture USING (id, organization_id, client_id, tracking_number)
       WHERE (SELECT count(*) FROM existing_shipment) = 1
+        AND (NOT $7::boolean OR existing.sender_id = shipment_fixture.sender_id)
     )
     SELECT org.id AS organization_id, sender.id AS sender_id, shipment.id AS shipment_id
     FROM org CROSS JOIN sender CROSS JOIN shipment`,
-  [`design-sweep-${suffix}`, `Design sweep ${suffix}`, organizationId, senderId, shipmentId, shipmentId.toUpperCase()],
+  [slug, name, organizationKey, senderKey, shipmentKey, shipmentKey.toUpperCase(), bindSender],
   'fixture_write');
+}
+
+async function provisionFixture(query, projectRef, { namespace, name, bindSender = false, shipments = 1 }) {
+  const digest = createHash('sha256').update(`dev-${namespace}:${projectRef}`).digest('hex');
+  const suffix = digest.slice(0, 16);
+  const organizationKey = digest.slice(0, 32);
+  const senderKey = digest.slice(32);
+  const fixture = { slug: `${namespace}-${suffix}`, name: `${name} ${suffix}`, organizationKey, senderKey };
+  let ids;
+  for (let shipment = 0; shipment < shipments; shipment++) {
+    const shipmentTag = shipment === 0 ? '' : `:${shipment}`;
+    const shipmentKey = createHash('sha256').update(`dev-${namespace}-shipment:${projectRef}${shipmentTag}`)
+      .digest('hex').slice(0, 32);
+    const rows = await ensureFixture(query, fixture, shipmentKey, bindSender);
+    requireSweep(rows.length === 1 && [
+      [rows[0].organization_id, organizationKey],
+      [rows[0].sender_id, senderKey],
+      [rows[0].shipment_id, shipmentKey],
+    ].every(([id, key]) => uuid.test(id) && id.replaceAll('-', '') === key), 'fixture_conflict');
+    ids = rows[0];
+  }
+  return { organizationId: ids.organization_id, senderId: ids.sender_id, suffix };
 }
 
 async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId, required, optional }) {
   // Not read_only: the resolvers grant EXECUTE only to authenticated and service_role, so the read-only
   // principal gets 42501 (#790). p_log = false keeps the policy resolver free of writes.
   const [policy] = await query(`
-    SELECT roles, public.resolve_capabilities_v1(policy, roles) AS capabilities
+    SELECT roles, public.resolve_capabilities_v1(policy, roles) AS capabilities,
+      CASE WHEN $5::boolean THEN (
+        SELECT public.resolve_capabilities_v1(default_policy.policy, ARRAY[$4]::text[])
+        FROM public.resolve_access_control_policy_v1('global', NULL, false) AS default_policy
+      ) END AS default_capabilities
       FROM public.resolve_access_control_policy_v1($1, $2::uuid, false)
       CROSS JOIN LATERAL public.resolve_role_keys_v1(policy, $3::uuid, $4) AS resolved(roles)
       WHERE NOT EXISTS (
         SELECT 1 FROM public.rbac_user_role_assignments WHERE user_id = $3::uuid AND revoked_at IS NULL
-      )`, [scope, scopeId ?? organizationId, id, key], 'role_read');
+      )`, [scope, scopeId ?? organizationId, id, key, required === undefined], 'role_read');
   requireSweep(policy?.roles?.length === 1 && policy.roles[0] === key &&
-    Array.isArray(policy.capabilities) && required.every(cap => policy.capabilities.includes(cap)) &&
-    policy.capabilities.every(cap => required.includes(cap) || optional.includes(cap)), 'role_policy');
+    Array.isArray(policy.capabilities), 'role_policy');
+  const { capabilities, default_capabilities: defaults } = policy;
+  if (required === undefined) {
+    // The operator inherits the built-in tenant role without any scoped grants or wildcard.
+    requireSweep(Array.isArray(defaults) && defaults.length > 0 &&
+      !capabilities.includes('*') && capabilities.length === defaults.length &&
+      defaults.every(cap => capabilities.includes(cap)), 'role_policy');
+  } else {
+    requireSweep(required.every(cap => capabilities.includes(cap)) &&
+      capabilities.every(cap => required.includes(cap) || optional.includes(cap)), 'role_policy');
+  }
 }
 
-async function ensureMembership(query, { id, email, organizationId, key, scope, scopeId }) {
+async function ensureMembership(query, { id, email, organizationId, key, scope, scopeId, fullName }) {
   // ui_me_v1 resolves this scoped user_type through access_control_policy.
   const rows = await query(`
     WITH inserted AS (
@@ -142,14 +184,72 @@ async function ensureMembership(query, { id, email, organizationId, key, scope, 
       WHERE id = $1::uuid AND organization_id = $2::uuid AND email = $3 AND full_name = $4
         AND user_type = $5 AND status = 'active' AND access_scope_type = $6
         AND access_scope_id IS NOT DISTINCT FROM $7::uuid`,
-  [id, organizationId, email, `Design sweep ${key}`, key, scope, scopeId], 'membership_write');
+  [id, organizationId, email, fullName, key, scope, scopeId], 'membership_write');
   requireSweep(rows.length === 1 && rows[0].id === id, 'membership_conflict');
+}
+
+async function provisionIdentity({ query, authUsers, authHeaders }, identity, createdOwners) {
+  const { email, key, marker, rotatePassword } = identity;
+  mask(email);
+  const existing = await query(`
+    SELECT id, role, raw_app_meta_data ->> $2 AS sweep
+      FROM auth.users WHERE lower(email) = $1`, [email, marker], 'identity_read', true);
+  requireSweep(existing.length === 0 || (existing.length === 1 && uuid.test(existing[0].id) &&
+    existing[0].role === 'authenticated' && existing[0].sweep === key), 'identity_conflict');
+  const prior = existing[0];
+  const password = !prior || rotatePassword
+    ? `${randomBytes(rotatePassword ? 32 : 15).toString('base64url')}aA0!`
+    : undefined;
+  if (password) mask(password);
+
+  const response = prior ?? await request(authUsers, authHeaders, 'identity_create', 'POST', {
+    email, password, email_confirm: true, app_metadata: { [marker]: key },
+  });
+  const user = response?.user ?? response;
+  requireSweep(uuid.test(user?.id) && user.role === 'authenticated' &&
+    (prior || (user.email === email && user.app_metadata?.[marker] === key)), 'identity_response');
+
+  const membership = { ...identity, id: user.id };
+  if (!prior && !rotatePassword) createdOwners.push(membership);
+  try {
+    await checkRolePolicy(query, membership);
+  } catch (error) {
+    if (!prior && rotatePassword) await request(`${authUsers}/${user.id}`, authHeaders, 'identity_cleanup', 'DELETE');
+    throw error;
+  }
+  await ensureMembership(query, membership);
+  if (prior && rotatePassword) {
+    const updated = await request(`${authUsers}/${user.id}`, authHeaders, 'password_rotate', 'PUT', { password });
+    const rotated = updated?.user ?? updated;
+    requireSweep(rotated?.id === user.id && rotated.email === email && rotated.role === 'authenticated' &&
+      rotated.app_metadata?.[marker] === key, 'identity_response');
+  }
+  return password ? { email, password } : undefined;
+}
+
+async function cleanNewOwners({ query, authUsers, authHeaders }, memberships) {
+  for (const { id, email, organizationId, key } of memberships) {
+    await query(`DELETE FROM public.users
+      WHERE id = $1::uuid AND email = $2 AND organization_id = $3::uuid AND user_type = $4
+      RETURNING id`, [id, email, organizationId, key], 'owner_membership_cleanup');
+    await request(`${authUsers}/${id}`, authHeaders, 'identity_cleanup', 'DELETE');
+  }
+}
+
+function encrypt(credentials, recipients) {
+  const encrypted = spawnSync('openssl', [
+    'cms', '-encrypt', '-aes256', '-binary', '-outform', 'DER',
+    ...recipients.flatMap(path => ['-recip', path]),
+  ], { input: JSON.stringify(credentials), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], timeout: 15_000 });
+  requireSweep(encrypted.status === 0 && encrypted.stdout?.length > 0, 'encryption');
+  return encrypted.stdout;
 }
 
 export async function provisionSweep(env, recipientDirectory = fileURLToPath(config)) {
   requireSweep(env.GITHUB_ACTIONS === 'true' && env.DEPLOY_ENV === 'dev' &&
     env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main' &&
     env.GITHUB_REPOSITORY === 'MasarX/masarx-platform', 'dispatch_guard');
+  requireSweep([undefined, 'false', 'true'].includes(env.SWEEP_OWNER_ACCOUNTS), 'owner_input');
 
   const projectRef = env.SUPABASE_PROJECT_REF;
   const projectUrl = preview.buildSupabaseProjectUrl(projectRef);
@@ -194,69 +294,52 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     `${management}/database/query`, managementHeaders, reason, 'POST',
     { query: sql, parameters, read_only: readOnly },
   );
-  const digest = createHash('sha256').update(`dev-design-sweep:${projectRef}`).digest('hex');
-  const suffix = digest.slice(0, 16);
-  const organizationKey = digest.slice(0, 32);
-  const senderKey = digest.slice(32);
-  const shipmentKey = createHash('sha256').update(`dev-design-sweep-shipment:${projectRef}`).digest('hex').slice(0, 32);
-  const fixture = await ensureFixture(query, suffix, organizationKey, senderKey, shipmentKey);
-  requireSweep(fixture.length === 1 && [
-    [fixture[0].organization_id, organizationKey],
-    [fixture[0].sender_id, senderKey],
-    [fixture[0].shipment_id, shipmentKey],
-  ].every(([id, key]) => uuid.test(id) && id.replaceAll('-', '') === key), 'fixture_conflict');
-  const { organization_id: organizationId, sender_id: senderId } = fixture[0];
+  const { organizationId, senderId, suffix } = await provisionFixture(query, projectRef, {
+    namespace: 'design-sweep', name: 'Design sweep',
+  });
 
+  const context = { authUsers, authHeaders, query };
   const credentials = {};
-  for (const [key, role] of Object.entries(roles)) {
-    if (role.provisionTenantRole) {
-      // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
-      const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
-      await ensureTenantRole(query, organizationId, key, role.required, previous);
+  const createdOwners = [];
+  let ownerEnvelope;
+  try {
+    if (env.SWEEP_OWNER_ACCOUNTS === 'true') {
+      const owner = await provisionFixture(query, projectRef, {
+        namespace: 'owner-sandbox', name: 'Example Delivery', bindSender: true, shipments: 3,
+      });
+      const ownerCredentials = {};
+      for (const [label, role] of Object.entries(ownerRoles)) {
+        const account = await provisionIdentity(context, {
+          ...role, organizationId: owner.organizationId, scopeId: role.scope === 'sender' ? owner.senderId : null,
+          email: `${label}-${owner.suffix}@${['example', 'test'].join('.')}`,
+          marker: ownerMarker, rotatePassword: false,
+        }, createdOwners);
+        if (account) ownerCredentials[label] = account;
+      }
+      if (createdOwners.length) {
+        // Keep the sweep payload readable by both recipients and the owner payload local-only.
+        ownerEnvelope = encrypt(ownerCredentials, [recipients[0]]).toString('base64');
+      }
     }
-    const email = `${key}-${suffix}@${['sweep', 'invalid'].join('.')}`;
-    const password = `${randomBytes(32).toString('base64url')}aA0!`;
-    mask(email);
-    mask(password);
-
-    const existing = await query(`
-      SELECT id, role, raw_app_meta_data ->> $2 AS sweep
-        FROM auth.users WHERE lower(email) = $1`, [email, marker], 'identity_read', true);
-    requireSweep(existing.length === 0 || (existing.length === 1 && uuid.test(existing[0].id) &&
-      existing[0].role === 'authenticated' && existing[0].sweep === key), 'identity_conflict');
-    const prior = existing[0];
-    const response = prior ?? await request(authUsers, authHeaders, 'identity_create', 'POST', {
-      email, password, email_confirm: true, app_metadata: { [marker]: key },
-    });
-    const user = response?.user ?? response;
-    requireSweep(uuid.test(user?.id) && user.role === 'authenticated' &&
-      (prior || (user.email === email && user.app_metadata?.[marker] === key)), 'identity_response');
-
-    const identity = {
-      ...role, id: user.id, email, organizationId, key, scopeId: role.scope === 'sender' ? senderId : null,
-    };
-    try {
-      await checkRolePolicy(query, identity);
-    } catch (error) {
-      if (!prior) await request(`${authUsers}/${user.id}`, authHeaders, 'identity_cleanup', 'DELETE');
-      throw error;
+    for (const [key, role] of Object.entries(roles)) {
+      if (role.provisionTenantRole) {
+        // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
+        const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
+        await ensureTenantRole(query, organizationId, key, role.required, previous);
+      }
+      credentials[key] = await provisionIdentity(context, {
+        ...role, key, organizationId, scopeId: role.scope === 'sender' ? senderId : null,
+        email: `${key}-${suffix}@${['sweep', 'invalid'].join('.')}`,
+        fullName: `Design sweep ${key}`, marker: sweepMarker, rotatePassword: true,
+      }, createdOwners);
     }
-    await ensureMembership(query, identity);
-    if (prior) {
-      const updated = await request(`${authUsers}/${user.id}`, authHeaders, 'password_rotate', 'PUT', { password });
-      const rotated = updated?.user ?? updated;
-      requireSweep(rotated?.id === user.id && rotated.email === email && rotated.role === 'authenticated' &&
-        rotated.app_metadata?.[marker] === key, 'identity_response');
-    }
-    credentials[key] = { email, password };
+    if (ownerEnvelope) credentials.owner_accounts_cms = ownerEnvelope;
+    const encrypted = encrypt(credentials, recipients);
+    writeFileSync(join(env.RUNNER_TEMP, 'dev-sweep-credentials.cms'), encrypted, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    await cleanNewOwners(context, createdOwners);
+    throw error;
   }
-
-  const encrypted = spawnSync('openssl', [
-    'cms', '-encrypt', '-aes256', '-binary', '-outform', 'DER',
-    ...recipients.flatMap(path => ['-recip', path]),
-  ], { input: JSON.stringify(credentials), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], timeout: 15_000 });
-  requireSweep(encrypted.status === 0 && encrypted.stdout?.length > 0, 'encryption');
-  writeFileSync(join(env.RUNNER_TEMP, 'dev-sweep-credentials.cms'), encrypted.stdout, { flag: 'wx', mode: 0o600 });
   console.log(`users_ready=${roleKeys.length}`);
   console.log(`roles=${roleKeys.join(',')}`);
 }

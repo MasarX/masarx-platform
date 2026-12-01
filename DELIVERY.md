@@ -131,6 +131,10 @@ Dispatch [DEV design sweep users](.github/workflows/dev-sweep-users.yml) from `m
 
 Run `node scripts/dev/fetch-sweep-credentials.mjs --run <id> --key <path> --out <path>` with an authorized GitHub CLI and OpenSSL on `PATH`. Set `GH_CLI` to the GitHub CLI executable if needed. Choose a new output file outside Git worktrees, feed it directly to the sweep runner and remove it after the sweep. Keep credential entry and the file out of logs, captures and issues.
 
+For stable DEV owner sign-ins, opt in with `owner_accounts=true` on the same dispatch. The workflow provisions a dedicated synthetic tenant with a sender and sample shipments. The operator uses the built-in tenant-scoped `ops_admin` role for Console and Console V2, and the sender uses sender-scoped `sender_user` for Portal. The three sweep accounts still rotate as usual.
+
+Add `--owner` to the fetch command and use a separate private local output file. Only newly created owner accounts appear in this output, inside a second CMS envelope for the local recipient alone. Keep that local file private for future sign-ins. A later dispatch leaves existing owner passwords alone and cannot retrieve them. Without `--owner`, the command saves the rotating sweep credentials for the sweep runner.
+
 The sweep covers the deployed Console and Portal from the `console` and `portal` jobs in [Deploy DEV](.github/workflows/deploy.yml). Sign in with the normal email and password forms. Start at the Console dashboard with `finance_viewer` and Portal Shipments with `sender_user`.
 
 Use the sweep `dispatcher` to sign in to Console V2 on DEV and open Shipments. Get its credentials through the same encrypted artifact as the other sweep users.
