@@ -170,7 +170,12 @@ describe('public CI workflow contract', () => {
     });
     expect(Object.keys(detox.jobs)).toEqual(['detox', 'fixture-detox']);
     expect(detox.jobs.detox.permissions).toEqual(call.permissions);
-    expect(detox.jobs.detox.if).toContain("github.event_name != 'workflow_run' && inputs.run_smoke");
+    expect(detox.jobs.detox.if).toBe(
+      "(github.event_name != 'workflow_run' && inputs.run_smoke) || "
+      + "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && "
+      + "github.event.workflow_run.event == 'workflow_dispatch' && "
+      + "github.event.workflow_run.head_repository.full_name == github.repository)"
+    );
     expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run' && inputs.run_writes");
     for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
   });

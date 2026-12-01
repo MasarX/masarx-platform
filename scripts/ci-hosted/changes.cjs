@@ -24,6 +24,7 @@ const disposableBackendInputs = [
   '.github/workflows/public-ci.yml',
   '.nvmrc',
   '.npmrc',
+  'apps/console-v2/package.json',
   'config/ci/cloud-pool-db-local.json',
   'config/ci/deploy-cli-contract.json',
   'config/ci/hosted-integration-images.json',
@@ -54,21 +55,27 @@ const disposableBackendInputs = [
   'scripts/ops/ci/cloud-pool-db-local.js',
   'scripts/ops/ci/require-cli-version.js',
   'scripts/ops/ci/supabase-cli-asset.js',
+  'scripts/ops/db-connect-smoke.js',
   'scripts/ops/workspace/edge-db-jwt.js',
+  'scripts/ops/workspace/preview-supabase-config.js',
+  'scripts/ops/workspace/supabase-api.js',
+  'scripts/ops/workspace/trace-log.js',
+  'scripts/tests/bootstrap/lib/integration-fixtures.js',
   'scripts/utils/',
   'supabase/config.toml',
   'supabase/functions/',
   'supabase/migrations/',
+  'tests/fixtures/builders/hosts.js',
+  'tests/fixtures/carrier/vendor-account.synthetic.json',
   'tests/integration/helpers/',
   'tests/utils/',
+  'tsconfig.base.json',
 ];
 const signedInBrowserInputs = [
   ...disposableBackendInputs,
   '.github/actions/ci-workspace-dependencies/',
   '.github/workflows/signed-in-browser.yml',
   'playwright.fieldops.config.ts',
-  'scripts/frontend/prepare-map-worker.js',
-  'tsconfig.base.json',
   'tsconfig.json',
   'tests/e2e/utils/',
   'apps/console/',
@@ -77,27 +84,37 @@ const signedInBrowserInputs = [
 ];
 const fieldopsInputs = [
   'apps/fieldops/',
+  'config/ci/fieldops-android.json',
   'config/ci/mobile-fieldops-release-env-contract.json',
+  'scripts/ci-hosted/fieldops-case-evidence.cjs',
   'scripts/ci-hosted/fieldops-fixture.cjs',
+  'scripts/frontend/prepare-map-worker.js',
+  'scripts/ops/ci/github-api.js',
   'scripts/ops/fieldops-release-contract.js',
   'scripts/ops/mobile/',
+  'scripts/ops/workspace/bounded-sync-command.js',
+  'scripts/ops/workspace/docker-runtime/git-metadata.js',
 ];
 const fieldopsDriverInputs = [
   ...signedInBrowserInputs,
   ...fieldopsInputs,
   'config/ci/deploy-surfaces.json',
+  'config/dev/sweep-roles.json',
   'scripts/frontend/serve-landing.js',
   'scripts/ops/ci/release-verify-preview.js',
   'scripts/ops/ci/deploy-surface-registry.js',
+  'scripts/ops/ci/stage-contract.js',
   'scripts/ops/preview/shared.js',
-  'scripts/ops/workspace/docker-runtime/git-metadata.js',
+  'scripts/ops/vercel/fieldops-dev-hosting.js',
+  'scripts/ops/workspace/with-full-preview-stack.js',
   'tests/fieldops-e2e/',
 ];
 const fieldopsAndroidWritesInputs = [
   ...disposableBackendInputs,
   ...fieldopsInputs,
   '.github/workflows/fieldops-android-detox.yml',
-  'config/ci/fieldops-android.json',
+  'apps/console/package.json',
+  'apps/portal/package.json',
   'tests/e2e/fieldops-e2e-detox/',
 ];
 const fieldopsAndroidDetoxInputs = [
@@ -192,4 +209,4 @@ if (require.main === module) {
   }
   console.log('preview_sweep=' + selectPreviewSweep(files, process.env.GITHUB_EVENT_NAME));
 }
-module.exports = { changedPaths, select, selectPreviewSweep };
+module.exports = { changedPaths, journeyInputs, select, selectPreviewSweep };

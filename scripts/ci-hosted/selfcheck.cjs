@@ -282,13 +282,26 @@ for (const [expected, files] of [
     'scripts/ci-hosted/fieldops-fixture.cjs',
     'scripts/ops/fieldops-release-contract.js',
     'scripts/ops/mobile/synthetic.js',
+    'apps/console-v2/package.json',
+    'config/ci/fieldops-android.json',
+    'scripts/ci-hosted/fieldops-case-evidence.cjs',
+    'scripts/frontend/prepare-map-worker.js',
+    'scripts/ops/ci/github-api.js',
+    'scripts/ops/db-connect-smoke.js',
+    'scripts/ops/workspace/bounded-sync-command.js',
+    'scripts/ops/workspace/docker-runtime/git-metadata.js',
+    'scripts/ops/workspace/preview-supabase-config.js',
+    'scripts/ops/workspace/supabase-api.js',
+    'scripts/ops/workspace/trace-log.js',
+    'scripts/tests/bootstrap/lib/integration-fixtures.js',
+    'tests/fixtures/builders/hosts.js',
+    'tests/fixtures/carrier/vendor-account.synthetic.json',
+    'tsconfig.base.json',
   ]],
   [['signed_in_browser'], [
     '.github/actions/ci-workspace-dependencies/synthetic.js',
     '.github/workflows/signed-in-browser.yml',
     'playwright.fieldops.config.ts',
-    'scripts/frontend/prepare-map-worker.js',
-    'tsconfig.base.json',
     'tsconfig.json',
     'tests/e2e/utils/synthetic.js',
     'apps/console/synthetic.js',
@@ -299,13 +312,17 @@ for (const [expected, files] of [
     'scripts/ops/ci/release-verify-preview.js',
     'scripts/ops/ci/deploy-surface-registry.js',
     'scripts/ops/preview/shared.js',
-    'scripts/ops/workspace/docker-runtime/git-metadata.js',
     'tests/fieldops-e2e/synthetic.js',
+    'config/dev/sweep-roles.json',
+    'scripts/ops/ci/stage-contract.js',
+    'scripts/ops/vercel/fieldops-dev-hosting.js',
+    'scripts/ops/workspace/with-full-preview-stack.js',
   ]],
   [['fieldops_android_detox_writes'], [
     '.github/workflows/fieldops-android-detox.yml',
-    'config/ci/fieldops-android.json',
     'tests/e2e/fieldops-e2e-detox/synthetic.js',
+    'apps/console/package.json',
+    'apps/portal/package.json',
   ]],
   [[], ['docs/guides/synthetic.md', 'apps/landing/src/synthetic.ts', 'scripts/ops/workspace/edge-db-jwt.js.bak',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']],
@@ -316,30 +333,44 @@ for (const [expected, files] of [
     assert.deepEqual(selectedJourneys(file, 'push'), scopedJourneys, file);
   }
 }
-assert.ok(scopedJourneys.every(gate => select()[gate]));
-for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'apps/shared/synthetic.ts',
-  'apps/portal/package.json', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']) {
-  assert.deepEqual(affected(['README.md', file]), affected(), file);
+assert.ok(journeyGates.every(gate => select()[gate]));
+const withoutJourneys = Object.fromEntries(journeyGates.map(gate => [gate, false]));
+for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx',
+  'docs/synthetic/manifest.yaml', 'config/synthetic.json']) {
+  assert.deepEqual(select(['README.md', file]), { ...select(), ...withoutJourneys }, file);
+}
+assert.deepEqual(select(['README.md', 'apps/shared/synthetic.ts']), {
+  ...select(), ...withoutJourneys, signed_in_browser: true,
+});
+assert.deepEqual(select(['README.md', 'apps/portal/package.json']), {
+  ...select(), fieldops_android_detox: false,
+});
+for (const file of ['packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs']) {
+  assert.deepEqual(select(['README.md', file]), select(), file);
 }
 assert.equal(affected().length, 8);
 const cdWorkflows = ['.github/workflows/deploy.yml', '.github/workflows/release-on-tag.yml'];
 const cdTests = ['tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js'];
 const cdChanges = [...cdWorkflows, ...cdTests];
-const withoutJourneys = Object.fromEntries(journeyGates.map(gate => [gate, false]));
 assert.deepEqual(select(cdChanges, 'pull_request'), { ...select(), ...withoutJourneys, database: false });
 assert.deepEqual(select(cdChanges, 'merge_group'), select());
 assert.deepEqual(select(cdTests, 'pull_request'), select(['tests/unit/synthetic.test.js']));
-for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/verify-prebuilt.yml',
-  'CODEOWNERS', 'tests/unit/ops/synthetic.test.js', 'docs/guides/synthetic.md',
-  'apps/console/app/page.tsx', 'scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql',
-  'package-lock.json']) {
-  assert.deepEqual(select([...cdChanges, file], 'pull_request'), {
-    ...select(), ...Object.fromEntries(journeyGates.map(gate => [gate, select([file])[gate]])),
-  }, file);
-  assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
+for (const [files, expected] of [
+  [['.github/workflows/public-ci.yml', 'scripts/ci-hosted/changes.cjs',
+    'supabase/migrations/synthetic.sql', 'package-lock.json'], select()],
+  [['.github/workflows/verify-prebuilt.yml', 'CODEOWNERS', 'tests/unit/ops/synthetic.test.js',
+    'docs/guides/synthetic.md'], { ...select(), ...withoutJourneys }],
+  [['apps/console/app/page.tsx'], { ...select(), ...withoutJourneys, signed_in_browser: true }],
+]) {
+  for (const file of files) {
+    assert.deepEqual(select([...cdChanges, file], 'pull_request'), expected, file);
+    assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
+  }
 }
 for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
-  '.github/workflows/fieldops-android-detox.yml', 'tests/e2e/fieldops-e2e-detox/fixture.e2e.js']) {
+  '.github/workflows/fieldops-android-detox.yml', 'tests/e2e/fieldops-e2e-detox/fixture.e2e.js',
+  'supabase/migrations/synthetic.sql', 'apps/fieldops/src/synthetic.ts',
+  'packages/ui/src/synthetic.ts', 'scripts/ci-hosted/changes.cjs']) {
   assert.equal(select([file]).fieldops_android_detox, true, file);
 }
 assert.deepEqual(affected([]), []);
