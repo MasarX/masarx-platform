@@ -108,9 +108,11 @@ function readMobileV2SaveLocationErrorKind(error: unknown): MobileV2SaveLocation
     : null;
 }
 
+// #1202: the catalog is required, so a caller that drops it fails the type
+// check instead of silently showing English.
 export function formatMobileV2RouteMapLocationError(
   error: unknown,
-  strings: FieldOpsStrings = EN_STRINGS,
+  strings: FieldOpsStrings,
 ): string {
   const kind = readMobileV2SaveLocationErrorKind(error);
   if (kind !== null) return formatMobileV2SaveLocationMessage(kind, strings);
@@ -129,12 +131,12 @@ export function buildMobileV2RouteStopStoredLabel(
 }
 
 // #1153: routeStopLabel is the stored value; the map shows routeStop
-// through the display catalog instead.
+// through the display catalog instead. #1202: the catalog is required.
 export function buildMobileV2RouteMapReadback(
   readback: MobileV2LocationPingReadback,
   routeStopLabel: string | null,
-  routeStop?: Pick<MobileV2MapStop, "seq" | "customer"> | null,
-  strings: FieldOpsStrings = EN_STRINGS,
+  routeStop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  strings: FieldOpsStrings,
 ): MobileV2MapLocationReadback {
   return Object.freeze({
     status: "saved",
