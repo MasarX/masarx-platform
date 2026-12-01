@@ -152,6 +152,20 @@ describe('public CI workflow contract', () => {
     }
   });
 
+  test('keeps pgTAP summary upload failures separate from shard test failures', () => {
+    const steps = workflow.jobs['database-pgtap'].steps;
+    const qualification = steps.find(step => step.id === 'qualification');
+    const upload = steps.find(step => step.id === 'pgtap-summary-upload');
+    const report = steps.find(step => step.name === 'Report pgTAP summary upload failure');
+    expect(qualification['continue-on-error']).toBeUndefined();
+    expect(upload).toMatchObject({ if: 'always()', 'continue-on-error': true });
+    expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(qualification));
+    expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(upload));
+    expect(report.if).toBe("${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}");
+    expect(report.run).toContain('echo "::warning::$message"');
+    expect(report.run).toContain('echo "$message" >> "$GITHUB_STEP_SUMMARY"');
+  });
+
   test('selects affected jobs from the pull request base and runs every gate when selection is unavailable', () => {
     const { jobs } = workflow;
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');
@@ -340,6 +354,12 @@ describe('public CI workflow contract', () => {
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
   });
 
+  test('sets the Unit Jest timeout using the Lint completion-delay sample', () => {
+    const { jobs: { unit } } = require('../../../.github/ci-timings.json');
+    const p95 = Math.max(unit.pre_lint_unit_sample.p95_minutes, unit.completion_delay_sample.p95_minutes);
+    expect(workflow.jobs.unit['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+  });
+
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
     expect(result.name).toBe('ci-gate');
@@ -359,6 +379,7 @@ describe('public CI workflow contract', () => {
     expect(command).toContain('sys.exit(0 if good else 1)');
     const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';
     const optionalTransfers = {
+      'database-pgtap/Upload pgTAP summary': 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
       'ci-gate/Download build report': downloadAction,
       'ci-gate/Download all pgTAP reports': downloadAction,
     };

@@ -12,12 +12,6 @@
     "issue": "#486"
   },
   {
-    "file": "tests/integration/integrations/studio-server-native.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/marketing/lead-duplicate-recovery.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",

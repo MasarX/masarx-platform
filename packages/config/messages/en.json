@@ -313,6 +313,94 @@
         "noTask": "No task"
       }
     },
+    "tenantSignup": {
+      "reviewForm": {
+        "unsavedWarning": "Leave this review without submitting your changes?",
+        "blocked": "Review is blocked for this request.",
+        "toastSubmitted": "Review submitted",
+        "toastFailed": "Review failed",
+        "decision": "Decision",
+        "selectDecision": "Select decision",
+        "approve": "Approve",
+        "reject": "Reject",
+        "reason": "Reason",
+        "reasonPlaceholder": "Decision notes and context",
+        "inviteRedirect": "Invite redirect (required for approval)",
+        "applying": "Applying...",
+        "apply": "Apply decision",
+        "approvalNote": "Approval creates and activates the organization account.",
+        "failed": "Review failed.",
+        "updated": "Request updated."
+      },
+      "createForm": {
+        "fields": {
+          "email": "Email (required)",
+          "full_name": "Full name (required)",
+          "organization_name": "Organization name (required)",
+          "organization_slug": "Organization slug",
+          "website_url": "Website",
+          "phone": "Phone",
+          "locale": "Locale"
+        },
+        "legend": "Organization signup request",
+        "notes": "Notes",
+        "queuing": "Queuing...",
+        "submit": "Queue request for review",
+        "note": "This only queues a request. Approval and account activation remain separate.",
+        "viewRequest": "View organization request"
+      },
+      "page": {
+        "errors": {
+          "profile": "Unable to load current reviewer profile.",
+          "invalidRequestId": "Invalid request id.",
+          "invalidDecision": "Select a valid decision.",
+          "inviteRedirectInvalid": "Invite redirect must be a hosted non-localhost http/https URL.",
+          "inviteRedirectRequired": "Invite redirect is required for approvals and must use a hosted callback URL.",
+          "serviceUnavailable": "Review service is unavailable. Try again later.",
+          "signInAgain": "Sign in again before reviewing this request.",
+          "sendFailed": "Unable to send the review. Check your connection and try again.",
+          "reviewForbidden": "You do not have permission to review this request. Contact your administrator.",
+          "reviewFailed": "Unable to complete the review. Try again or contact your administrator.",
+          "createInvalid": "Enter a valid email, full name, and organization name.",
+          "createSession": "Authenticated reviewer session is required.",
+          "createFailed": "Unable to queue organization request.",
+          "creationFailed": "Organization request creation failed."
+        },
+        "messages": {
+          "approved": "Organization request approved and activated.",
+          "rejected": "Organization request rejected.",
+          "reused": "Existing organization request reused ({status}).",
+          "queued": "Organization request queued for review."
+        },
+        "create": {
+          "title": "Queue organization request",
+          "description": "Create a pending request for the platform review queue; no account is activated."
+        },
+        "description": "Review and decide incoming organization signup requests.",
+        "blocked": {
+          "reviewerContext": "Reviewer context unavailable: {error}",
+          "noPermission": "You do not have permission to review organization requests. Contact your administrator.",
+          "notPending": "Only pending requests can be reviewed."
+        },
+        "review": {
+          "title": "Review request",
+          "description": "Approve to activate tenant onboarding and send invite access, or reject with a reason.",
+          "status": "Status",
+          "reviewer": "Reviewer: {value}",
+          "reviewedAt": "Reviewed at: {value}",
+          "inviteSent": "Invite sent: {value}",
+          "reason": "Review reason: {value}",
+          "lastAttempt": "Last review attempt: {message}",
+          "lastAttemptFallback": "Unable to complete the review. Contact your administrator."
+        },
+        "statuses": {
+          "pending": "Pending",
+          "approved": "Approved",
+          "rejected": "Rejected",
+          "unknown": "Unknown"
+        }
+      }
+    },
     "tenantUsers": {
       "invite": "Invite user",
       "resend": "Resend invitation",
@@ -3253,7 +3341,10 @@
         "description": "All values are resolved through the settings ladder for the selected scope.",
         "activeScope": "Active scope",
         "organization": "Organization",
-        "loading": "Loading…"
+        "loading": "Loading…",
+        "tenantOption": "Tenant • {id}",
+        "clientOption": "Client • {name}",
+        "senderOption": "Sender • {name}"
       },
       "draft": {
         "title": "Draft Workflow",
@@ -3275,7 +3366,8 @@
         "publishing": "Publishing…",
         "tabVisual": "Visual",
         "tabCode": "Code",
-        "loadingVisualEditor": "Loading visual editor…"
+        "loadingVisualEditor": "Loading visual editor…",
+        "visualEditorFailed": "Visual editor failed to load. Switch to Code tab to continue editing."
       },
       "preview": {
         "title": "Preview",
@@ -3300,7 +3392,9 @@
         "prevPage": "Prev",
         "nextPage": "Next",
         "showDebug": "Show raw response (debug)",
-        "hideDebug": "Hide raw response"
+        "hideDebug": "Hide raw response",
+        "pdfLoadFailed": "Failed to load PDF.",
+        "boxOption": "Box {number}"
       },
       "assets": {
         "title": "Assets",
@@ -3314,7 +3408,9 @@
         "fileTooLarge": "File \"{name}\" exceeds {size}MB limit.",
         "selectAsset": "Select asset",
         "searchAssets": "Search assets…",
-        "noAssetsFound": "No assets found."
+        "noAssetsFound": "No assets found.",
+        "close": "Close",
+        "readFileFailed": "Could not read file."
       },
       "effectiveConfig": {
         "title": "Effective Config",
@@ -3359,7 +3455,29 @@
         "hidden": "Hidden",
         "locked": "Locked",
         "unlocked": "Unlocked",
-        "keyboardShortcuts": "Keyboard Shortcuts"
+        "keyboardShortcuts": "Keyboard Shortcuts",
+        "blockCatalog": {
+          "text": "Text",
+          "barcode": "Barcode",
+          "qrCode": "QR Code",
+          "ean13": "EAN-13",
+          "image": "Image",
+          "line": "Line",
+          "rectangle": "Rectangle",
+          "assets": "Assets ({count})"
+        },
+        "shortcuts": {
+          "close": "Close",
+          "deleteSelected": "Delete selected",
+          "deselect": "Deselect",
+          "nudgeSmall": "Nudge 1px",
+          "nudgeLarge": "Nudge 10px",
+          "multiSelect": "Multi-select",
+          "doubleClickText": "Double-click text",
+          "inlineEdit": "Inline edit",
+          "panCanvas": "Pan canvas",
+          "zoom": "Zoom"
+        }
       },
       "blockProps": {
         "textBlock": "Text block",
@@ -3401,7 +3519,19 @@
         "dataMatrix": "DataMatrix",
         "barcodeDataInvalid": "Invalid",
         "barcodeDataValid": "Valid",
-        "advancedSettings": "Advanced"
+        "advancedSettings": "Advanced",
+        "valuePathPlaceholder": "e.g. shipment.tracking_number",
+        "assetRefPlaceholder": "e.g. logo_png",
+        "alignLeft": "Left",
+        "alignCenter": "Center",
+        "alignRight": "Right",
+        "valignTop": "Top",
+        "valignMiddle": "Middle",
+        "valignBottom": "Bottom",
+        "pickColor": "Pick color",
+        "loading": "Loading...",
+        "placeholderText": "Text",
+        "placeholderImage": "image"
       },
       "timeline": {
         "noDrafts": "No drafts yet."
@@ -3481,6 +3611,146 @@
         "dropPoint": "Drop-point details",
         "mapPin": "Map pin",
         "customerNotes": "Customer notes"
+      }
+    },
+    "marketplace": {
+      "requestCreate": {
+        "title": "Marketplace request",
+        "description": "Create demand through the request-kind registry and schema-driven payloads.",
+        "sectionTitle": "Create request",
+        "sectionDescription": "Fields, labels, and payload shape come from marketplace request-kind rows.",
+        "errors": {
+          "kindRequired": "Request kind is required.",
+          "titleRequired": "Title is required.",
+          "payloadNotObject": "Payload must be a JSON object.",
+          "poolNotCanonical": "Private pool selection must come from the canonical lookup.",
+          "poolInvalid": "Private pool selection is invalid.",
+          "unreachable": "Request creation failed before reaching the API.",
+          "failed": "Request creation failed."
+        },
+        "success": {
+          "created": "Request created.",
+          "published": "Request created and published."
+        },
+        "form": {
+          "defaultTitle": "New marketplace request",
+          "empty": "No request kinds are currently available for this scope.",
+          "kind": "Request kind",
+          "title": "Title",
+          "summary": "Summary",
+          "summaryPlaceholder": "Scope, SLA, and key execution notes",
+          "privatePool": "Private pool organizations",
+          "privatePoolPlaceholder": "Select visible marketplace suppliers",
+          "privatePoolIds": "Private pool organization IDs",
+          "privatePoolIdsPlaceholder": "org-id-1, org-id-2",
+          "payload": "Request payload",
+          "publishNow": "Publish immediately after create",
+          "saving": "Saving...",
+          "submit": "Create request",
+          "fieldsHint": "The exact fields change by request kind and schema rows."
+        }
+      },
+      "requestWorkspace": {
+        "description": "Offer comparison, release controls, contracts, and execution all stay on the canonical marketplace request.",
+        "unknownStatus": "Unknown",
+        "noSummary": "No summary recorded.",
+        "unavailable": {
+          "title": "Marketplace request",
+          "description": "The request workspace could not be loaded for this user and request.",
+          "section": "Unavailable",
+          "fallback": "Request workspace unavailable."
+        },
+        "sections": {
+          "overview": "Request overview",
+          "privatePool": "Private pool",
+          "offers": "Offers",
+          "contracts": "Contracts and execution",
+          "disputes": "Disputes"
+        },
+        "release": {
+          "submit": "Update release",
+          "stateLabel": "Release state",
+          "failed": "Release failed.",
+          "updated": "Release updated to {releaseState}."
+        },
+        "privatePool": {
+          "empty": "No private-pool members are configured for this request.",
+          "supplierOrganization": "Supplier organization",
+          "unknownSupplier": "Unknown supplier"
+        },
+        "offers": {
+          "empty": "No offers have been submitted yet.",
+          "statusFallback": "submitted",
+          "noMessage": "No offer message provided."
+        },
+        "counter": {
+          "submit": "Counter offer",
+          "messageLabel": "Message",
+          "messagePlaceholder": "Counter terms",
+          "termsLabel": "Terms JSON",
+          "pricingLabel": "Pricing JSON",
+          "failed": "Counter offer failed.",
+          "submitted": "Counter offer submitted."
+        },
+        "award": {
+          "submit": "Award offer",
+          "reasonLabel": "Award reason",
+          "reasonPlaceholder": "Best SLA / preferred provider",
+          "termsLabel": "Award terms JSON",
+          "failed": "Award failed.",
+          "awarded": "Offer awarded."
+        },
+        "contracts": {
+          "heading": "Contracts",
+          "empty": "No contracts exist yet.",
+          "statusFallback": "pending",
+          "open": "Open contract room"
+        },
+        "workPackages": {
+          "heading": "Work packages",
+          "empty": "No work packages have been generated yet.",
+          "statusFallback": "unknown",
+          "label": "Work Package",
+          "reference": "Work Package {reference}"
+        },
+        "disputes": {
+          "empty": "No disputes are attached to this request.",
+          "statusFallback": "open",
+          "untitled": "Untitled dispute",
+          "noDescription": "No dispute description recorded."
+        }
+      },
+      "participantRequests": {
+        "description": "Review freelancer-driver and provider-tenant marketplace onboarding requests.",
+        "meError": "Unable to load current reviewer profile.",
+        "errors": {
+          "invalidId": "Invalid request id.",
+          "invalidDecision": "Select a valid decision.",
+          "documentTooLong": "Each requested document type must be at most 100 characters.",
+          "invalidRedirect": "Invite redirect must be a hosted non-localhost http/https URL.",
+          "redirectRequired": "Freelancer-driver approvals require a hosted invite redirect.",
+          "configUnavailable": "Supabase runtime configuration is unavailable.",
+          "urlMissing": "Supabase runtime URL is missing.",
+          "sessionRequired": "Authenticated reviewer session is required.",
+          "unreachable": "Review request failed before reaching the API.",
+          "failedStatus": "Review request failed with status {status}.",
+          "documentsNotConfirmed": "The API did not confirm a pending additional-document review. Reload the request before retrying."
+        },
+        "success": {
+          "approved": "Marketplace participant approved.",
+          "documentsRequested": "Additional documents requested. The application remains pending.",
+          "rejected": "Marketplace participant rejected."
+        },
+        "reviewStatus": "Review status",
+        "reviewedAtBy": "Reviewed at {at} by {by}.",
+        "reviewedAt": "Reviewed at {at}.",
+        "reviewedBy": "Reviewed by {by}.",
+        "requestedDocuments": "Requested documents",
+        "provisioningError": "Provisioning error",
+        "errorCode": "Code: {code}",
+        "applyReview": "Apply review",
+        "alreadyProcessed": "This request has already been processed.",
+        "capabilityRequired": "Marketplace participant review capability is required."
       }
     },
     "shipmentStepper": {
@@ -3635,13 +3905,47 @@
       "fieldHeightCm": "Height (cm)",
       "fieldContentsDescription": "Contents description",
       "fieldType": "Type",
-      "fieldValue": "Value"
+      "fieldValue": "Value",
+      "unsavedDraftWarning": "You have an unsaved shipment draft.",
+      "serviceOfferingRequired": "Service offering is required.",
+      "destinationAddressRequired": "Destination address line 1 and city are required when entering an address.",
+      "creationNotCompleted": "Shipment creation did not complete successfully.",
+      "requestAcceptedPending": "Shipment request accepted; creation and address capture are still pending.",
+      "creationCompleted": "Shipment creation completed. Open the shipment details to continue.",
+      "savedConfirmationPending": "Shipment was saved; persisted confirmation is pending. {detail}",
+      "outcomeUnverifiedDetail": "{detail} The shipment outcome is unverified. Check shipments before trying again; do not resubmit this draft.",
+      "savedConfirmationPendingTitle": "Shipment saved; confirmation pending",
+      "outcomeUnverifiedTitle": "Shipment outcome unverified",
+      "clientIdLabel": "Client ID",
+      "clientIdPlaceholder": "client UUID",
+      "senderIdLabel": "Sender ID",
+      "senderIdPlaceholder": "optional sender UUID",
+      "serviceOffering": "Service offering",
+      "selectActiveOffering": "Select an active offering",
+      "noActiveOfferings": "No active offerings available",
+      "statusOptions": {
+        "pending": "pending",
+        "created": "created"
+      },
+      "trackingNumberPlaceholder": "leave blank to reserve from tracking policy",
+      "clientReferencePlaceholder": "optional client reference",
+      "carrierReferencePlaceholder": "optional carrier reference",
+      "destinationAddressCapture": "Destination address capture",
+      "destinationLine1": "Destination address line 1",
+      "destinationCity": "Destination city",
+      "saShortAddressOptional": "Saudi short address (optional)",
+      "latitudeOptional": "Latitude (optional)",
+      "longitudeOptional": "Longitude (optional)",
+      "checking": "Checking...",
+      "checkPersistedShipment": "Check persisted shipment"
     },
     "shipmentCreatePage": {
       "title": "Create shipment",
       "description": "Create a shipment with all related details — recipient, addresses, boxes, and references — in a single form.",
       "sectionTitle": "Shipment details",
-      "sectionDescription": "Fill in the shipment core fields. Expand additional sections to add recipient, addresses, boxes, and reference numbers."
+      "sectionDescription": "Fill in the shipment core fields. Expand additional sections to add recipient, addresses, boxes, and reference numbers.",
+      "manualDescription": "Create shipments from Console or Portal through the authoritative reserve/create workflow path.",
+      "manualSectionDescription": "Manual create resolves scope at submit time, reserves tracking when omitted, and reuses existing shipments when duplicate keys match."
     },
     "notificationCenter": {
       "title": "Notifications",

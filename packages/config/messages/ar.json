@@ -313,6 +313,94 @@
         "noTask": "لا توجد مهمة"
       }
     },
+    "tenantSignup": {
+      "reviewForm": {
+        "unsavedWarning": "هل تريد مغادرة هذه المراجعة دون إرسال تغييراتك؟",
+        "blocked": "لا يمكن مراجعة هذا الطلب.",
+        "toastSubmitted": "تم إرسال المراجعة",
+        "toastFailed": "تعذّر إرسال المراجعة",
+        "decision": "القرار",
+        "selectDecision": "اختر القرار",
+        "approve": "اعتماد",
+        "reject": "رفض",
+        "reason": "السبب",
+        "reasonPlaceholder": "ملاحظات القرار وسياقه",
+        "inviteRedirect": "إعادة توجيه الدعوة (مطلوبة للاعتماد)",
+        "applying": "جارٍ التطبيق...",
+        "apply": "تطبيق القرار",
+        "approvalNote": "يؤدي الاعتماد إلى إنشاء حساب المؤسسة وتفعيله.",
+        "failed": "تعذّر تطبيق المراجعة.",
+        "updated": "تم تحديث الطلب."
+      },
+      "createForm": {
+        "fields": {
+          "email": "البريد الإلكتروني (مطلوب)",
+          "full_name": "الاسم الكامل (مطلوب)",
+          "organization_name": "اسم المؤسسة (مطلوب)",
+          "organization_slug": "المعرّف المختصر للمؤسسة",
+          "website_url": "الموقع الإلكتروني",
+          "phone": "الهاتف",
+          "locale": "اللغة"
+        },
+        "legend": "طلب تسجيل مؤسسة",
+        "notes": "ملاحظات",
+        "queuing": "جارٍ الإضافة إلى قائمة الانتظار...",
+        "submit": "إضافة الطلب إلى قائمة المراجعة",
+        "note": "يضيف هذا الطلب إلى قائمة الانتظار فقط. يظل الاعتماد وتفعيل الحساب خطوتين منفصلتين.",
+        "viewRequest": "عرض طلب المؤسسة"
+      },
+      "page": {
+        "errors": {
+          "profile": "تعذّر تحميل الملف الشخصي للمراجع الحالي.",
+          "invalidRequestId": "معرّف الطلب غير صالح.",
+          "invalidDecision": "اختر قرارًا صالحًا.",
+          "inviteRedirectInvalid": "يجب أن يكون عنوان إعادة التوجيه للدعوة عنوان http/https مستضافًا غير localhost.",
+          "inviteRedirectRequired": "عنوان إعادة التوجيه للدعوة مطلوب للاعتماد ويجب أن يكون عنوان استدعاء مستضافًا.",
+          "serviceUnavailable": "خدمة المراجعة غير متاحة. حاول مرة أخرى لاحقًا.",
+          "signInAgain": "سجّل الدخول مرة أخرى قبل مراجعة هذا الطلب.",
+          "sendFailed": "تعذّر إرسال المراجعة. تحقق من اتصالك وحاول مرة أخرى.",
+          "reviewForbidden": "ليست لديك صلاحية مراجعة هذا الطلب. تواصل مع المسؤول.",
+          "reviewFailed": "تعذّر إكمال المراجعة. حاول مرة أخرى أو تواصل مع المسؤول.",
+          "createInvalid": "أدخل بريدًا إلكترونيًا واسمًا كاملًا واسم مؤسسة صالحين.",
+          "createSession": "تلزم جلسة مراجع موثّقة.",
+          "createFailed": "تعذّر إضافة طلب المؤسسة إلى قائمة الانتظار.",
+          "creationFailed": "فشل إنشاء طلب المؤسسة."
+        },
+        "messages": {
+          "approved": "تم اعتماد طلب المؤسسة وتفعيله.",
+          "rejected": "تم رفض طلب المؤسسة.",
+          "reused": "تمت إعادة استخدام طلب مؤسسة موجود ({status, select, pending {قيد الانتظار} approved {معتمد} rejected {مرفوض} other {غير معروف}}).",
+          "queued": "تمت إضافة طلب المؤسسة إلى قائمة المراجعة."
+        },
+        "create": {
+          "title": "إضافة طلب مؤسسة إلى قائمة الانتظار",
+          "description": "أنشئ طلبًا قيد الانتظار لقائمة مراجعة المنصة؛ لن يُفعَّل أي حساب."
+        },
+        "description": "راجع طلبات تسجيل المؤسسات الواردة واتخذ قرارًا بشأنها.",
+        "blocked": {
+          "reviewerContext": "سياق المراجع غير متاح: {error}",
+          "noPermission": "ليست لديك صلاحية مراجعة طلبات المؤسسات. تواصل مع المسؤول.",
+          "notPending": "لا يمكن مراجعة إلا الطلبات قيد الانتظار."
+        },
+        "review": {
+          "title": "مراجعة الطلب",
+          "description": "اعتمد الطلب لتفعيل إعداد المستأجر وإرسال دعوة الوصول، أو ارفضه مع ذكر السبب.",
+          "status": "الحالة",
+          "reviewer": "المراجع: {value}",
+          "reviewedAt": "تاريخ المراجعة: {value}",
+          "inviteSent": "تاريخ إرسال الدعوة: {value}",
+          "reason": "سبب المراجعة: {value}",
+          "lastAttempt": "آخر محاولة مراجعة: {message}",
+          "lastAttemptFallback": "تعذّر إكمال المراجعة. تواصل مع المسؤول."
+        },
+        "statuses": {
+          "pending": "قيد الانتظار",
+          "approved": "معتمد",
+          "rejected": "مرفوض",
+          "unknown": "غير معروف"
+        }
+      }
+    },
     "tenantUsers": {
       "invite": "دعوة مستخدم",
       "resend": "إعادة إرسال الدعوة",
@@ -361,7 +449,7 @@
     },
     "common": {
       "errorReference": "المرجع: ⁦{id}⁩",
-      "workflowFirst": "‏Workflow-first",
+      "workflowFirst": "‏قائم على سير العمل",
       "remove": "‏Remove",
       "invalidJson": "‏أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
     },
@@ -569,7 +657,7 @@
       "copyAria": "‏نسخ {label}"
     },
     "contextStrip": {
-      "copyAria": "‏Copy {label}",
+      "copyAria": "‏نسخ {label}",
       "labels": {
         "signedIn": "تم تسجيل الدخول",
         "org": "المؤسسة",
@@ -1428,8 +1516,8 @@
         }
       },
       "blocked": {
-        "title": "‏Resource view is not available for your role.",
-        "action": "‏Request access from your organization admin, then refresh."
+        "title": "‏عرض المورد غير متاح لدورك.",
+        "action": "‏اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "sort": {
         "label": "‏Sort by",
@@ -2436,7 +2524,7 @@
         "gotoAria": "‏Go to page",
         "size": "‏Page size",
         "summary": "‏Showing {start}-{end} of {total}",
-        "title": "‏Paging"
+        "title": "‏ترقيم الصفحات"
       },
       "export": {
         "metrics": "‏Export metrics",
@@ -3253,7 +3341,10 @@
         "description": "‏يتم حل جميع القيم من خلال سلم الإعدادات للنطاق المحدد.",
         "activeScope": "‏النطاق النشط",
         "organization": "‏المؤسسة",
-        "loading": "‏جارٍ التحميل…"
+        "loading": "‏جارٍ التحميل…",
+        "tenantOption": "المستأجر • {id}",
+        "clientOption": "العميل • {name}",
+        "senderOption": "المرسِل • {name}"
       },
       "draft": {
         "title": "‏سير عمل المسودات",
@@ -3275,7 +3366,8 @@
         "publishing": "‏جارٍ النشر…",
         "tabVisual": "‏مرئي",
         "tabCode": "‏كود",
-        "loadingVisualEditor": "‏جارٍ تحميل المحرر المرئي…"
+        "loadingVisualEditor": "‏جارٍ تحميل المحرر المرئي…",
+        "visualEditorFailed": "تعذّر تحميل المحرر المرئي. انتقل إلى تبويب «كود» لمتابعة التحرير."
       },
       "preview": {
         "title": "‏المعاينة",
@@ -3300,7 +3392,9 @@
         "prevPage": "‏السابق",
         "nextPage": "‏التالي",
         "showDebug": "‏إظهار الاستجابة الخام (تصحيح)",
-        "hideDebug": "‏إخفاء الاستجابة الخام"
+        "hideDebug": "‏إخفاء الاستجابة الخام",
+        "pdfLoadFailed": "تعذّر تحميل ملف PDF.",
+        "boxOption": "الصندوق {number}"
       },
       "assets": {
         "title": "‏الأصول",
@@ -3314,7 +3408,9 @@
         "fileTooLarge": "‏الملف \"{name}\" يتجاوز حد {size} ميغابايت.",
         "selectAsset": "‏اختر أصل",
         "searchAssets": "‏البحث في الأصول…",
-        "noAssetsFound": "‏لم يتم العثور على أصول."
+        "noAssetsFound": "‏لم يتم العثور على أصول.",
+        "close": "إغلاق",
+        "readFileFailed": "تعذّرت قراءة الملف."
       },
       "effectiveConfig": {
         "title": "‏التهيئة الفعّالة",
@@ -3359,7 +3455,29 @@
         "hidden": "‏مخفي",
         "locked": "‏مقفل",
         "unlocked": "‏غير مقفل",
-        "keyboardShortcuts": "‏اختصارات لوحة المفاتيح"
+        "keyboardShortcuts": "‏اختصارات لوحة المفاتيح",
+        "blockCatalog": {
+          "text": "نص",
+          "barcode": "باركود",
+          "qrCode": "رمز QR",
+          "ean13": "باركود EAN-13",
+          "image": "صورة",
+          "line": "خط",
+          "rectangle": "مستطيل",
+          "assets": "الأصول ({count})"
+        },
+        "shortcuts": {
+          "close": "إغلاق",
+          "deleteSelected": "حذف المحدد",
+          "deselect": "إلغاء التحديد",
+          "nudgeSmall": "تحريك بمقدار بكسل واحد",
+          "nudgeLarge": "تحريك بمقدار 10 بكسل",
+          "multiSelect": "تحديد متعدد",
+          "doubleClickText": "نقر مزدوج على النص",
+          "inlineEdit": "تحرير مباشر",
+          "panCanvas": "تحريك اللوحة",
+          "zoom": "التكبير"
+        }
       },
       "blockProps": {
         "textBlock": "‏كتلة نص",
@@ -3401,7 +3519,19 @@
         "dataMatrix": "‏DataMatrix",
         "barcodeDataInvalid": "‏غير صالح",
         "barcodeDataValid": "‏صالح",
-        "advancedSettings": "‏متقدم"
+        "advancedSettings": "‏متقدم",
+        "valuePathPlaceholder": "مثال: shipment.tracking_number",
+        "assetRefPlaceholder": "مثال: logo_png",
+        "alignLeft": "يسار",
+        "alignCenter": "وسط",
+        "alignRight": "يمين",
+        "valignTop": "أعلى",
+        "valignMiddle": "منتصف",
+        "valignBottom": "أسفل",
+        "pickColor": "اختيار اللون",
+        "loading": "جارٍ التحميل…",
+        "placeholderText": "نص",
+        "placeholderImage": "صورة"
       },
       "timeline": {
         "noDrafts": "‏لا توجد مسودات بعد."
@@ -3481,6 +3611,146 @@
         "dropPoint": "تفاصيل نقطة التسليم",
         "mapPin": "الموقع على الخريطة",
         "customerNotes": "ملاحظات العميل"
+      }
+    },
+    "marketplace": {
+      "requestCreate": {
+        "title": "طلب السوق",
+        "description": "أنشئ الطلب عبر سجل أنواع الطلبات والحمولات المبنية على المخطط.",
+        "sectionTitle": "إنشاء طلب",
+        "sectionDescription": "تأتي الحقول والتسميات وبنية الحمولة من صفوف أنواع طلبات السوق.",
+        "errors": {
+          "kindRequired": "نوع الطلب مطلوب.",
+          "titleRequired": "العنوان مطلوب.",
+          "payloadNotObject": "يجب أن تكون الحمولة كائن JSON.",
+          "poolNotCanonical": "يجب أن يأتي اختيار المجموعة الخاصة من قائمة البحث المعتمدة.",
+          "poolInvalid": "اختيار المجموعة الخاصة غير صالح.",
+          "unreachable": "تعذّر إنشاء الطلب قبل الوصول إلى واجهة برمجة التطبيقات.",
+          "failed": "تعذّر إنشاء الطلب."
+        },
+        "success": {
+          "created": "تم إنشاء الطلب.",
+          "published": "تم إنشاء الطلب ونشره."
+        },
+        "form": {
+          "defaultTitle": "طلب سوق جديد",
+          "empty": "لا تتوفر حاليًا أنواع طلبات لهذا النطاق.",
+          "kind": "نوع الطلب",
+          "title": "العنوان",
+          "summary": "الملخص",
+          "summaryPlaceholder": "النطاق واتفاقية مستوى الخدمة وملاحظات التنفيذ الرئيسية",
+          "privatePool": "مؤسسات المجموعة الخاصة",
+          "privatePoolPlaceholder": "اختر موردي السوق المرئيين",
+          "privatePoolIds": "معرّفات مؤسسات المجموعة الخاصة",
+          "privatePoolIdsPlaceholder": "org-id-1, org-id-2",
+          "payload": "حمولة الطلب",
+          "publishNow": "النشر فور الإنشاء",
+          "saving": "جارٍ الحفظ...",
+          "submit": "إنشاء طلب",
+          "fieldsHint": "تتغير الحقول الدقيقة حسب نوع الطلب وصفوف المخطط."
+        }
+      },
+      "requestWorkspace": {
+        "description": "تبقى مقارنة العروض وضوابط الطرح والعقود والتنفيذ كلها على طلب السوق المعتمد.",
+        "unknownStatus": "غير معروف",
+        "noSummary": "لا يوجد ملخص مسجل.",
+        "unavailable": {
+          "title": "طلب السوق",
+          "description": "تعذّر تحميل مساحة عمل الطلب لهذا المستخدم وهذا الطلب.",
+          "section": "غير متاح",
+          "fallback": "مساحة عمل الطلب غير متاحة."
+        },
+        "sections": {
+          "overview": "نظرة عامة على الطلب",
+          "privatePool": "المجموعة الخاصة",
+          "offers": "العروض",
+          "contracts": "العقود والتنفيذ",
+          "disputes": "النزاعات"
+        },
+        "release": {
+          "submit": "تحديث الطرح",
+          "stateLabel": "حالة الطرح",
+          "failed": "تعذّر الطرح.",
+          "updated": "تم تحديث الطرح إلى {releaseState}."
+        },
+        "privatePool": {
+          "empty": "لا يوجد أعضاء في المجموعة الخاصة لهذا الطلب.",
+          "supplierOrganization": "مؤسسة المورّد",
+          "unknownSupplier": "مورّد غير معروف"
+        },
+        "offers": {
+          "empty": "لم تُقدَّم أي عروض بعد.",
+          "statusFallback": "مقدَّم",
+          "noMessage": "لم تُرفق رسالة بالعرض."
+        },
+        "counter": {
+          "submit": "عرض مضاد",
+          "messageLabel": "الرسالة",
+          "messagePlaceholder": "الشروط المضادة",
+          "termsLabel": "الشروط بصيغة JSON",
+          "pricingLabel": "التسعير بصيغة JSON",
+          "failed": "تعذّر تقديم العرض المضاد.",
+          "submitted": "تم تقديم العرض المضاد."
+        },
+        "award": {
+          "submit": "ترسية العرض",
+          "reasonLabel": "سبب الترسية",
+          "reasonPlaceholder": "أفضل اتفاقية مستوى خدمة / مزوّد مفضّل",
+          "termsLabel": "شروط الترسية بصيغة JSON",
+          "failed": "تعذّرت الترسية.",
+          "awarded": "تمت ترسية العرض."
+        },
+        "contracts": {
+          "heading": "العقود",
+          "empty": "لا توجد عقود بعد.",
+          "statusFallback": "قيد الانتظار",
+          "open": "فتح غرفة العقد"
+        },
+        "workPackages": {
+          "heading": "حزم العمل",
+          "empty": "لم تُنشأ أي حزم عمل بعد.",
+          "statusFallback": "غير معروفة",
+          "label": "حزمة عمل",
+          "reference": "حزمة عمل {reference}"
+        },
+        "disputes": {
+          "empty": "لا توجد نزاعات مرتبطة بهذا الطلب.",
+          "statusFallback": "مفتوح",
+          "untitled": "نزاع بلا عنوان",
+          "noDescription": "لا يوجد وصف مسجل للنزاع."
+        }
+      },
+      "participantRequests": {
+        "description": "راجع طلبات الانضمام إلى السوق من السائقين المستقلين والمستأجرين المزوّدين.",
+        "meError": "تعذّر تحميل ملف المراجع الحالي.",
+        "errors": {
+          "invalidId": "معرّف الطلب غير صالح.",
+          "invalidDecision": "اختر قرارًا صالحًا.",
+          "documentTooLong": "يجب ألا يتجاوز كل نوع مستند مطلوب 100 حرف.",
+          "invalidRedirect": "يجب أن تكون إعادة توجيه الدعوة عنوان URL مستضافًا بصيغة http/https وليس localhost.",
+          "redirectRequired": "يتطلب اعتماد السائقين المستقلين إعادة توجيه دعوة مستضافة.",
+          "configUnavailable": "إعدادات تشغيل Supabase غير متاحة.",
+          "urlMissing": "عنوان URL لتشغيل Supabase مفقود.",
+          "sessionRequired": "تلزم جلسة مراجع موثّقة.",
+          "unreachable": "تعذّر طلب المراجعة قبل الوصول إلى واجهة برمجة التطبيقات.",
+          "failedStatus": "تعذّر طلب المراجعة (رمز الحالة {status}).",
+          "documentsNotConfirmed": "لم تؤكد واجهة برمجة التطبيقات مراجعة معلّقة للمستندات الإضافية. أعد تحميل الطلب قبل إعادة المحاولة."
+        },
+        "success": {
+          "approved": "تم اعتماد المشارك في السوق.",
+          "documentsRequested": "تم طلب مستندات إضافية. يبقى الطلب معلّقًا.",
+          "rejected": "تم رفض المشارك في السوق."
+        },
+        "reviewStatus": "حالة المراجعة",
+        "reviewedAtBy": "تمت المراجعة في {at} بواسطة {by}.",
+        "reviewedAt": "تمت المراجعة في {at}.",
+        "reviewedBy": "تمت المراجعة بواسطة {by}.",
+        "requestedDocuments": "المستندات المطلوبة",
+        "provisioningError": "خطأ في التهيئة",
+        "errorCode": "الرمز: {code}",
+        "applyReview": "تطبيق المراجعة",
+        "alreadyProcessed": "تمت معالجة هذا الطلب مسبقًا.",
+        "capabilityRequired": "تلزم صلاحية مراجعة المشاركين في السوق."
       }
     },
     "shipmentStepper": {
@@ -3635,13 +3905,47 @@
       "fieldHeightCm": "‏الارتفاع (سم)",
       "fieldContentsDescription": "‏وصف المحتويات",
       "fieldType": "‏النوع",
-      "fieldValue": "‏القيمة"
+      "fieldValue": "‏القيمة",
+      "unsavedDraftWarning": "لديك مسودة شحنة غير محفوظة.",
+      "serviceOfferingRequired": "عرض الخدمة مطلوب.",
+      "destinationAddressRequired": "سطر عنوان الوجهة 1 والمدينة مطلوبان عند إدخال عنوان.",
+      "creationNotCompleted": "لم يكتمل إنشاء الشحنة بنجاح.",
+      "requestAcceptedPending": "تم قبول طلب الشحنة؛ الإنشاء وتسجيل العنوان لا يزالان قيد الانتظار.",
+      "creationCompleted": "اكتمل إنشاء الشحنة. افتح تفاصيل الشحنة للمتابعة.",
+      "savedConfirmationPending": "تم حفظ الشحنة؛ تأكيد الحفظ قيد الانتظار. {detail}",
+      "outcomeUnverifiedDetail": "{detail} نتيجة الشحنة غير مؤكدة. تحقق من الشحنات قبل إعادة المحاولة؛ لا تُعِد إرسال هذه المسودة.",
+      "savedConfirmationPendingTitle": "تم حفظ الشحنة؛ التأكيد قيد الانتظار",
+      "outcomeUnverifiedTitle": "نتيجة الشحنة غير مؤكدة",
+      "clientIdLabel": "معرّف العميل",
+      "clientIdPlaceholder": "معرّف UUID للعميل",
+      "senderIdLabel": "معرّف المرسل",
+      "senderIdPlaceholder": "معرّف UUID للمرسل (اختياري)",
+      "serviceOffering": "عرض الخدمة",
+      "selectActiveOffering": "اختر عرضًا نشطًا",
+      "noActiveOfferings": "لا توجد عروض نشطة متاحة",
+      "statusOptions": {
+        "pending": "قيد الانتظار",
+        "created": "تم الإنشاء"
+      },
+      "trackingNumberPlaceholder": "اتركه فارغًا للحجز من سياسة التتبع",
+      "clientReferencePlaceholder": "مرجع العميل (اختياري)",
+      "carrierReferencePlaceholder": "مرجع الناقل (اختياري)",
+      "destinationAddressCapture": "تسجيل عنوان الوجهة",
+      "destinationLine1": "سطر عنوان الوجهة 1",
+      "destinationCity": "مدينة الوجهة",
+      "saShortAddressOptional": "العنوان الوطني المختصر (اختياري)",
+      "latitudeOptional": "خط العرض (اختياري)",
+      "longitudeOptional": "خط الطول (اختياري)",
+      "checking": "جارٍ التحقق...",
+      "checkPersistedShipment": "التحقق من الشحنة المحفوظة"
     },
     "shipmentCreatePage": {
       "title": "‏إنشاء شحنة",
       "description": "‏أنشئ شحنة بجميع التفاصيل — المستلم، العناوين، الصناديق، والمراجع — في نموذج واحد.",
       "sectionTitle": "‏تفاصيل الشحنة",
-      "sectionDescription": "‏املأ الحقول الأساسية للشحنة. وسّع الأقسام الإضافية لإضافة المستلم والعناوين والصناديق وأرقام المراجع."
+      "sectionDescription": "‏املأ الحقول الأساسية للشحنة. وسّع الأقسام الإضافية لإضافة المستلم والعناوين والصناديق وأرقام المراجع.",
+      "manualDescription": "أنشئ الشحنات من وحدة التحكم أو البوابة عبر مسار سير عمل الحجز/الإنشاء المعتمد.",
+      "manualSectionDescription": "يحدد الإنشاء اليدوي النطاق عند الإرسال، ويحجز رقم التتبع عند عدم إدخاله، ويعيد استخدام الشحنات الموجودة عند تطابق المفاتيح المكررة."
     },
     "notificationCenter": {
       "title": "‏الإشعارات",

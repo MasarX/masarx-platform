@@ -7,6 +7,7 @@ import { JsonSchemaForm } from "./json-schema-form";
 import { RelationField } from "./relation-field";
 import { Select } from "./select";
 import { Textarea } from "./textarea";
+import { createUiTranslator } from "./i18n";
 
 export type MarketplaceRequestCreateState = {
   status: "idle" | "error" | "success";
@@ -51,6 +52,7 @@ export function MarketplaceRequestCreateForm({
   defaultKindKey,
   testIdPrefix,
 }: MarketplaceRequestCreateFormProps) {
+  const t = createUiTranslator("ui.marketplace.requestCreate");
   const [state, formAction, isPending] = React.useActionState(action, initialState);
   const [kindKey, setKindKey] = React.useState(
     defaultKindKey || requestKinds[0]?.kindKey || "",
@@ -87,7 +89,7 @@ export function MarketplaceRequestCreateForm({
   const formTitle =
     typeof selectedKind?.uiConfig?.["form_title"] === "string"
       ? String(selectedKind.uiConfig?.["form_title"])
-      : selectedKind?.label || "New marketplace request";
+      : selectedKind?.label || t("form.defaultTitle");
 
   if (requestKinds.length === 0) {
     return (
@@ -95,7 +97,7 @@ export function MarketplaceRequestCreateForm({
         className="rounded-2xl border border-ui-border bg-ui-surface/80 p-4 text-sm text-ui-muted"
         data-testid={`${testIdPrefix}-empty`}
       >
-        No request kinds are currently available for this scope.
+        {t("form.empty")}
       </div>
     );
   }
@@ -107,7 +109,7 @@ export function MarketplaceRequestCreateForm({
       <div className="grid gap-4 lg:grid-cols-2">
         <label className="space-y-2 text-sm text-ui-ink">
           <span className="text-xs uppercase tracking-wide text-ui-muted">
-            Request kind
+            {t("form.kind")}
           </span>
           <Select
             name="request_kind_key"
@@ -126,7 +128,7 @@ export function MarketplaceRequestCreateForm({
 
         <label className="space-y-2 text-sm text-ui-ink">
           <span className="text-xs uppercase tracking-wide text-ui-muted">
-            Title
+            {t("form.title")}
           </span>
           <Input
             name="title"
@@ -140,12 +142,12 @@ export function MarketplaceRequestCreateForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs uppercase tracking-wide text-ui-muted">
-          Summary
+          {t("form.summary")}
         </span>
         <Textarea
           name="summary"
           rows={3}
-          placeholder={selectedKind?.description || "Scope, SLA, and key execution notes"}
+          placeholder={selectedKind?.description || t("form.summaryPlaceholder")}
           disabled={isPending}
           data-testid={`${testIdPrefix}-summary`}
         />
@@ -153,7 +155,7 @@ export function MarketplaceRequestCreateForm({
 
       {privatePoolOptions ? (
         <fieldset className="space-y-2 text-sm text-ui-ink" data-testid={`${testIdPrefix}-private-pool`}>
-          <legend className="text-xs tracking-wide text-ui-muted">Private pool organizations</legend>
+          <legend className="text-xs tracking-wide text-ui-muted">{t("form.privatePool")}</legend>
           <input type="hidden" name="private_pool_json" value={JSON.stringify(privatePoolIds)} />
           <RelationField
             mode="multi"
@@ -161,18 +163,18 @@ export function MarketplaceRequestCreateForm({
             onChange={(value) => setPrivatePoolIds(Array.isArray(value) ? value : [])}
             options={privatePoolOptions.map(({ organizationId, label }) => ({ value: organizationId, label }))}
             disabled={isPending || privatePoolOptions.length === 0}
-            placeholder="Select visible marketplace suppliers"
+            placeholder={t("form.privatePoolPlaceholder")}
           />
         </fieldset>
       ) : (
         <label className="space-y-2 text-sm text-ui-ink">
           <span className="text-xs uppercase tracking-wide text-ui-muted">
-            Private pool organization IDs
+            {t("form.privatePoolIds")}
           </span>
           <Textarea
             name="private_pool_csv"
             rows={3}
-            placeholder="org-id-1, org-id-2"
+            placeholder={t("form.privatePoolIdsPlaceholder")}
             disabled={isPending}
             data-testid={`${testIdPrefix}-private-pool`}
           />
@@ -181,7 +183,7 @@ export function MarketplaceRequestCreateForm({
 
       <div className="space-y-3">
         <div className="text-xs uppercase tracking-wide text-ui-muted">
-          Request payload
+          {t("form.payload")}
         </div>
         <div className="rounded-2xl border border-ui-border bg-ui-surface/70 p-4">
           <JsonSchemaForm
@@ -203,15 +205,15 @@ export function MarketplaceRequestCreateForm({
           disabled={isPending}
           data-testid={`${testIdPrefix}-publish-now`}
         />
-        <span>Publish immediately after create</span>
+        <span>{t("form.publishNow")}</span>
       </label>
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={isPending} data-testid={`${testIdPrefix}-submit`}>
-          {isPending ? "Saving..." : "Create request"}
+          {isPending ? t("form.saving") : t("form.submit")}
         </Button>
         <span className="text-xs text-ui-muted">
-          The exact fields change by request kind and schema rows.
+          {t("form.fieldsHint")}
         </span>
       </div>
 
@@ -220,7 +222,7 @@ export function MarketplaceRequestCreateForm({
           className="rounded-2xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
           data-testid={`${testIdPrefix}-error`}
         >
-          {state.message ?? "Request creation failed."}
+          {state.message ?? t("errors.failed")}
         </div>
       ) : null}
 
@@ -229,7 +231,7 @@ export function MarketplaceRequestCreateForm({
           className="rounded-2xl border border-ui-border bg-ui-surface/80 p-3 text-sm"
           data-testid={`${testIdPrefix}-success`}
         >
-          {state.message ?? "Request created."}
+          {state.message ?? t("success.created")}
         </div>
       ) : null}
     </form>

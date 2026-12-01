@@ -72,6 +72,12 @@ export function readConsoleLocale(): Locale {
   return globalThis.localStorage?.getItem('console-v2.locale') === 'ar' ? 'ar' : 'en';
 }
 
+// The user's preferred regional variant of the active language (en-GB, ar-EG),
+// else the bare language tag. Lives here so data adapters format numbers like the UI.
+export function resolveIntlLocale(locale: Locale, preferred: readonly string[] = globalThis.navigator?.languages ?? []): string {
+  return preferred.find((tag) => tag.toLowerCase().split('-')[0] === locale) ?? locale;
+}
+
 function lookup(catalog: Catalog | undefined, path: string): string | undefined {
   const parts = path.split('.');
   let cur: unknown = catalog;

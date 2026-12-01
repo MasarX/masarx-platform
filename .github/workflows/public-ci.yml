@@ -171,7 +171,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       - name: Upload pgTAP summary
+        id: pgtap-summary-upload
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: pgtap-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -183,6 +185,12 @@ jobs:
             ci-reports/pgtap.log
           if-no-files-found: warn
           retention-days: 1
+      - name: Report pgTAP summary upload failure
+        if: ${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}
+        run: |
+          message="pgTAP shard ${PGTAP_SHARD} summary upload failed. See the upload step for details."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
   append-only:
     name: Append-only migrations
@@ -250,6 +258,7 @@ jobs:
       - name: Check proposed helper behavior
         run: |
           node scripts/ci-hosted/selfcheck.cjs
+          python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js

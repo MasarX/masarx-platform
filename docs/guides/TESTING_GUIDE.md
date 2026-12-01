@@ -156,6 +156,11 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
+The [Studio integration test](../../tests/integration/integrations/studio-server-native.test.js)
+signs in, parses a nested webhook sample, and checks that no draft was saved.
+Studio uses the Edge worker's configured gateway for signed-in RPCs. On
+projection failure, find the structured log by correlation ID.
+
 ---
 
 ### 4) Edge Smoke Tests (cloud)

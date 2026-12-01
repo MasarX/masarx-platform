@@ -4,7 +4,7 @@ const os = require('os');
 const crypto = require('crypto');
 const ts = require('typescript');
 const {
-  readArtifact, publishArtifact, validateBundle, validatePackages, collectNotices, DECLARATIONS,
+  generate, readArtifact, publishArtifact, validateBundle, validatePackages, collectNotices, DECLARATIONS,
 } = require('../../../scripts/edge/prepare-resource-import-exceljs');
 const { buildEdgeRuntimeCacheContract } = require('../../../scripts/edge/verify-npm-import-lock');
 
@@ -24,8 +24,7 @@ function syntheticArtifact() {
     integrity: 'sha512-synthetic-test-integrity', resolved: `https://registry.npmjs.org/${name}/synthetic.tgz`,
   }));
   const lock = { packages: Object.fromEntries(packages.map(entry => [entry.lock_path, entry])) };
-  const lockBytes = Buffer.from(JSON.stringify(lock));
-  fs.writeFileSync(path.join(root, 'package-lock.json'), lockBytes);
+  fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify(lock));
   fs.writeFileSync(path.join(root, 'deno.lock'), JSON.stringify({ remote: {} }));
   fs.writeFileSync(path.join(root, 'supabase/functions/resource-import-studio/index.ts'), 'import { Workbook } from "./_vendor/exceljs.mjs";');
   const files = {
@@ -35,7 +34,7 @@ function syntheticArtifact() {
     'THIRD-PARTY-NOTICES.txt': Buffer.from('Synthetic upstream notices fixture'),
   };
   const manifest = {
-    schema: 'masarx.resource-import-exceljs.v1', package_lock_sha256: sha256(lockBytes),
+    schema: 'masarx.resource-import-exceljs.v1',
     generator_sha256: sha256(fs.readFileSync(generator)), esbuild_version: '0.25.0', packages,
     inputs: packages.map(entry => ({ path: entry.lock_path + '/synthetic.js', sha256: sha256('synthetic input') })),
     files: Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, sha256(bytes)])),
@@ -121,15 +120,62 @@ test('publishes a complete synthetic fixture, reuses identical bytes, and preser
   expect(() => readArtifact(root)).toThrow('Artifact bytes differ: THIRD-PARTY-NOTICES.txt');
 });
 
-test('rejects tampered artifact bytes and stale lock inputs', () => {
+test('rejects tampered artifact bytes and stale generator inputs', () => {
   const { files } = syntheticArtifact();
   publishArtifact(root, files);
   const file = path.join(root, 'supabase/functions/resource-import-studio/_vendor/exceljs.mjs');
   fs.writeFileSync(file, 'changed');
   expect(() => readArtifact(root)).toThrow('Artifact bytes differ');
   fs.writeFileSync(file, files['exceljs.mjs']);
-  fs.appendFileSync(path.join(root, 'package-lock.json'), '\n');
+  const manifest = path.join(path.dirname(file), 'manifest.json');
+  const proof = JSON.parse(files['manifest.json']);
+  proof.generator_sha256 = sha256('stale generator');
+  fs.writeFileSync(manifest, JSON.stringify(proof));
   expect(() => readArtifact(root)).toThrow('stale');
+});
+
+test.each([
+  ['name', 'different-uuid'],
+  ['version', '11.1.0'],
+  ['resolved', 'https://registry.npmjs.org/uuid/different.tgz'],
+  ['integrity', 'sha512-different-synthetic-integrity'],
+])('rejects a change to a bundled package lock entry %s', (field, value) => {
+  const { files, lock } = syntheticArtifact();
+  publishArtifact(root, files);
+  lock.packages['node_modules/uuid'][field] = value;
+  fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify(lock));
+  expect(() => readArtifact(root)).toThrow('Artifact package proof differs from npm lock');
+});
+
+test('reuses the artifact after an unrelated lock change and rejects changed bundled input bytes', async () => {
+  const { lock, packages } = syntheticArtifact();
+  const lockFile = path.join(root, 'package-lock.json');
+  const esbuild = require('esbuild');
+  lock.packages['node_modules/esbuild'] = { version: esbuild.version };
+  fs.writeFileSync(lockFile, JSON.stringify(lock));
+
+  for (const entry of packages) {
+    const directory = path.join(root, entry.lock_path);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: entry.name, version: entry.version }));
+    fs.writeFileSync(path.join(directory, 'LICENSE'), 'Synthetic upstream license');
+  }
+  fs.symlinkSync(path.dirname(require.resolve('esbuild/package.json')), path.join(root, 'node_modules/esbuild'), 'junction');
+  const workbook = path.join(root, 'node_modules/exceljs/lib/doc/workbook.js');
+  fs.mkdirSync(path.dirname(workbook), { recursive: true });
+  fs.writeFileSync(workbook, 'module.exports = require("uuid");\n');
+  fs.writeFileSync(path.join(root, 'node_modules/exceljs/index.d.ts'), 'export declare class Workbook {}');
+  fs.writeFileSync(path.join(root, 'node_modules/uuid/index.js'), 'module.exports = {};');
+
+  const artifact = await generate(root);
+  lock.packages['node_modules/unrelated'] = { version: '1.0.1' };
+  fs.writeFileSync(lockFile, JSON.stringify(lock));
+  expect(readArtifact(root)).toEqual(artifact);
+  await expect(generate(root)).resolves.toEqual(artifact);
+
+  fs.appendFileSync(workbook, '// A changed input comment leaves the emitted module unchanged.\n');
+  await expect(generate(root)).rejects.toThrow('Existing artifact differs; preserve and reconcile');
+  expect(readArtifact(root)).toEqual(artifact);
 });
 
 test('generated module declarations resolve Workbook values and Worksheet types', () => {
