@@ -1,11 +1,11 @@
 const { spawnSync } = require('node:child_process');
-const { randomBytes, X509Certificate } = require('node:crypto');
+const { createHash, randomBytes, X509Certificate } = require('node:crypto');
 const { existsSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { buildSupabaseProjectUrl } = require('../../../scripts/ops/workspace/preview-project');
-const { journeyAccounts } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
+const { journeyAccounts, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
 
 const root = resolve(__dirname, '../../..');
 const workflowPath = '.github/workflows/dev-sweep-users.yml';
@@ -180,6 +180,7 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
   let orgId;
   let senderId;
   let shipment;
+  let recipient;
   let ownerOrgId;
   let ownerSenderId;
   let ownerDriftRole;
@@ -187,6 +188,11 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
   const ownerMemberships = new Map();
   const operatorCapabilities = ['organizations.read', 'shipments.read', 'shipments.write', 'console_metadata.read'];
   const shipmentWrites = jest.fn();
+  const recipientWrites = jest.fn();
+  const { shipmentKey: designShipmentKey } = sweepFixtureKeys(projectRef);
+  const designReference = designShipmentKey.toUpperCase();
+  const designRecipientKey = createHash('sha256').update(`dev-design-sweep-recipient:${designShipmentKey}`).digest('hex').slice(0, 32);
+  const verifyDigits = String(100 + Number.parseInt(designRecipientKey.slice(0, 8), 16) % 100);
   const toUuid = key => key.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
   const serviceKey = ['synthetic', Buffer.from(JSON.stringify({ role: 'service_role', ref: projectRef })).toString('base64url'), 'synthetic'].join('.');
   const masked = new Set();
@@ -219,12 +225,13 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         return response(user ? [{ id: user.id, role: user.role, sweep: user.app_metadata[parameters[1]] }] : []);
       }
       if (query.includes('INSERT INTO public.organizations') && !readOnly) {
-        const [slug, name, orgKey, senderKey, shipmentKey, tracking, bindSender] = parameters;
+        const [slug, name, orgKey, senderKey, shipmentKey, tracking, bindSender, recipientKey, phone] = parameters;
         if (bindSender) {
+          expect([recipientKey, phone]).toEqual([null, null]);
           expect(slug).toMatch(/^owner-sandbox-[a-f0-9]{16}$/);
           expect(name).toMatch(/^Example Delivery [a-f0-9]{16}$/);
           expect(query).toContain('CASE WHEN $7::boolean THEN sender.id END AS sender_id');
-          expect(query).toContain('existing.sender_id = shipment_fixture.sender_id');
+          expect(query).toContain('AND (NOT $7::boolean OR e.sender_id = f.sender_id)');
           ownerOrgId = toUuid(orgKey);
           ownerSenderId = toUuid(senderKey);
           expect(ownerOrgId).not.toBe(orgId);
@@ -238,12 +245,35 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         }
         orgId = toUuid(orgKey);
         senderId = toUuid(senderKey);
-        const expected = { id: toUuid(shipmentKey), organizationId: orgId, tracking };
-        expect(query).toContain('INSERT INTO public.shipments');
-        expect(query).toContain('ON CONFLICT (id, client_id) DO NOTHING RETURNING id');
-        expect(query).toContain('JOIN shipment_fixture USING (id, organization_id, client_id, tracking_number)');
         expect(tracking).toMatch(/^[A-F0-9]{32}$/);
-        if (!shipment) {
+        expect(tracking).toBe(designReference);
+        expect(recipientKey).toBe(designRecipientKey);
+        const reservedPrefix = ['+1', '202', '555', '01'].join('');
+        expect(phone.startsWith(reservedPrefix)).toBe(true);
+        expect(phone).toHaveLength(reservedPrefix.length + 2);
+        expect(phone.slice(reservedPrefix.length)).toMatch(/^[0-9]{2}$/);
+        expect(phone.replace(/\D/g, '').slice(-3)).toBe(verifyDigits);
+        expect(query).toContain('INSERT INTO public.recipients (id, organization_id, client_id, name, phone_number)');
+        expect(query).toContain('JOIN recipient_fixture USING (id, organization_id, client_id, name, phone_number)');
+        expect(query).toContain('AND ($8::uuid IS NULL OR e.recipient_id IS NULL OR e.recipient_id = $8::uuid)');
+        expect(query).toContain('WHERE $8::uuid IS NULL OR recipient.id IS NOT NULL');
+        expect(query).toContain('INSERT INTO public.shipments');
+        expect(query).toContain('tracking_number, sender_id, recipient_id, service_type, status');
+        expect(query).toContain('ON CONFLICT (id, client_id) DO NOTHING RETURNING id');
+        expect(query).toContain('(e.organization_id, e.client_id, e.tracking_number) = (f.organization_id, f.client_id, f.tracking_number)');
+        expect(query).toContain('UPDATE public.shipments sh SET recipient_id = f.recipient_id');
+        expect(query).toContain('AND sh.recipient_id IS NULL AND f.recipient_id IS NOT NULL AND f.already_exists');
+        const recipientId = toUuid(recipientKey);
+        const expected = { id: toUuid(shipmentKey), organizationId: orgId, tracking, recipientId };
+        if ((shipment?.recipientId && shipment.recipientId !== recipientId) ||
+            (recipient && (recipient.id !== recipientId || recipient.phone !== phone))) {
+          return response([]);
+        }
+        if (!recipient) {
+          recipient = { id: recipientId, phone };
+          recipientWrites(recipient);
+        }
+        if (!shipment || shipment.recipientId === null) {
           shipment = expected;
           shipmentWrites(shipment);
         }
@@ -385,6 +415,8 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
     expect(profiles.size).toBe(2);
     expect(tenantRoles.get('dispatcher')).toEqual(roles.dispatcher.required);
     expect(readdirSync(directory)).toEqual([]);
+    expect(recipientWrites).toHaveBeenCalledTimes(1);
+    expect(shipmentWrites).toHaveBeenCalledWith(expect.objectContaining({ recipientId: recipient.id }));
 
     driftRole = null;
     for (const _run of [1, 2]) {
@@ -414,6 +446,7 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
     expect(profiles.size).toBe(3);
     expect(new Set(passwords).size).toBe(9);
     expect(shipmentWrites).toHaveBeenCalledTimes(1);
+    expect(recipientWrites).toHaveBeenCalledTimes(1);
     expect(tenantRoles.get('dispatcher')).toContain('console_metadata.read');
 
     driftRole = 'finance_viewer';
@@ -441,6 +474,36 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
     const decryptArtifact = ({ cert, key }, source, input) => spawnSync('openssl', [
       'cms', '-decrypt', '-binary', '-inform', 'DER', ...source, '-inkey', key, '-recip', cert,
     ], { input, encoding: 'utf8', stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'], windowsHide: true });
+
+    // A dispatch upgrades an older sweep shipment that predates the recipient.
+    shipment.recipientId = null;
+    recipient = undefined;
+    await provisionSweep(env);
+    expect(shipmentWrites).toHaveBeenCalledTimes(2);
+    expect(recipientWrites).toHaveBeenCalledTimes(2);
+    expect(shipment.recipientId).toBe(recipient.id);
+    rmSync(artifact);
+
+    const matchingShipment = shipment;
+    const matchingRecipient = recipient;
+    const beforeRecipientConflict = authWrites().length;
+    for (const [existingShipment, existingRecipient] of [
+      [{ ...matchingShipment, recipientId: senderId }, matchingRecipient],
+      [matchingShipment, { ...matchingRecipient, phone: matchingRecipient.phone.slice(0, -1) + ((Number(verifyDigits.at(-1)) + 1) % 10) }],
+    ]) {
+      shipment = existingShipment;
+      recipient = existingRecipient;
+      const reason = await provisionSweep(env).then(() => null, error => Object.getOwnPropertySymbols(error).map(key => error[key]));
+      expect(reason).toEqual(['fixture_conflict']);
+      expect(shipment).toBe(existingShipment);
+      expect(recipient).toBe(existingRecipient);
+    }
+    expect(shipmentWrites).toHaveBeenCalledTimes(2);
+    expect(recipientWrites).toHaveBeenCalledTimes(2);
+    expect(authWrites()).toHaveLength(beforeRecipientConflict);
+    expect(readdirSync(directory)).toEqual([]);
+    shipment = matchingShipment;
+    recipient = matchingRecipient;
 
     // A rejected owner sender policy discards both new identities before any credentials are published.
     ownerDriftRole = 'sender_user';

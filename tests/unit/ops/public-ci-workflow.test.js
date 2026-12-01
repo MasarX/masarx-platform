@@ -426,6 +426,38 @@ describe('public CI workflow contract', () => {
     expect(ui.steps.at(-1)['continue-on-error']).toBeUndefined();
   });
 
+  test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
+    const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
+    const landing = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs landing-e2e');
+    const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
+    const screen = steps.find(step => step.name === 'Screen Playwright failure output');
+    const upload = steps.find(step => step.name === 'Upload Playwright failure output');
+    expect(timeout).toBe(8);
+    expect(landing.id).toBe('landing_e2e');
+    expect(consoleSeed.id).toBe('console_seed_e2e');
+    expect(screen).toEqual({
+      name: 'Screen Playwright failure output',
+      id: 'playwright_failure_screen',
+      if: "${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}",
+      run: 'node scripts/ci-hosted/privacy-check.cjs --stage-artifacts "$RUNNER_TEMP/playwright-failures" ' +
+        "'test-results/landing/**/error-context.md' 'test-results/console-seed/**/error-context.md'",
+    });
+    expect(upload).toEqual({
+      name: 'Upload Playwright failure output',
+      if: "${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}",
+      uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+      with: {
+        name: 'playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}',
+        path: '${{ runner.temp }}/playwright-failures',
+        'if-no-files-found': 'ignore',
+        'retention-days': 1,
+        'include-hidden-files': false,
+      },
+    });
+    expect(steps.indexOf(screen)).toBeGreaterThan(steps.indexOf(consoleSeed));
+    expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(screen));
+  });
+
   test('reviews pull request dependencies at high severity with a read-only token', () => {
     const review = workflow.jobs['dependency-review'];
     expect(review.if).toBe("github.event_name == 'pull_request'");

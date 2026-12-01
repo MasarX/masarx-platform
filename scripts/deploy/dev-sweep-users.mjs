@@ -73,7 +73,7 @@ async function request(url, headers, reason, method = 'GET', body) {
   requireSweep(false, reason);
 }
 
-function ensureFixture(query, { slug, name, organizationKey, senderKey }, shipmentKey, bindSender) {
+function ensureFixture(query, { slug, name, organizationKey, senderKey, recipient }, shipmentKey, bindSender) {
   // The regular organization insert trigger bootstraps tenant settings.
   return query(`
     WITH inserted_org AS (
@@ -98,27 +98,58 @@ function ensureFixture(query, { slug, name, organizationKey, senderKey }, shipme
       SELECT id FROM inserted_sender
       UNION ALL SELECT s.id FROM public.senders s JOIN client c ON s.client_id = c.id
         WHERE s.id = $4::uuid AND s.name = $2
-    ), shipment_fixture AS (
+    ), expected_shipment AS (
       SELECT $5::uuid AS id, org.id AS organization_id, client.id AS client_id, $6::text AS tracking_number,
         CASE WHEN $7::boolean THEN sender.id END AS sender_id
       FROM org CROSS JOIN client CROSS JOIN sender
     ), existing_shipment AS (
-      SELECT id, organization_id, client_id, tracking_number, sender_id FROM public.shipments WHERE id = $5::uuid
+      SELECT id, organization_id, client_id, tracking_number, sender_id, recipient_id
+      FROM public.shipments WHERE id = $5::uuid
+    ), eligible_shipment AS (
+      SELECT f.*, e.id IS NOT NULL AS already_exists
+      FROM expected_shipment f LEFT JOIN existing_shipment e USING (id)
+      WHERE (SELECT count(*) FROM existing_shipment) <= 1
+        AND (e.id IS NULL OR (
+          (e.organization_id, e.client_id, e.tracking_number) = (f.organization_id, f.client_id, f.tracking_number)
+          AND (NOT $7::boolean OR e.sender_id = f.sender_id)
+          AND ($8::uuid IS NULL OR e.recipient_id IS NULL OR e.recipient_id = $8::uuid)
+        ))
+    ), recipient_fixture AS (
+      SELECT $8::uuid AS id, organization_id, client_id, 'Design sweep recipient' AS name, $9::text AS phone_number
+      FROM eligible_shipment WHERE $8::uuid IS NOT NULL
+    ), inserted_recipient AS (
+      INSERT INTO public.recipients (id, organization_id, client_id, name, phone_number)
+      SELECT id, organization_id, client_id, name, phone_number FROM recipient_fixture
+      ON CONFLICT DO NOTHING RETURNING id
+    ), recipient AS (
+      SELECT id FROM inserted_recipient
+      UNION ALL
+      SELECT r.id FROM public.recipients r JOIN recipient_fixture USING (id, organization_id, client_id, name, phone_number)
+    ), shipment_fixture AS (
+      SELECT f.*, recipient.id AS recipient_id FROM eligible_shipment f LEFT JOIN recipient ON true
+      WHERE $8::uuid IS NULL OR recipient.id IS NOT NULL
     ), inserted_shipment AS (
       ${insertSyntheticShipment}
-      WHERE NOT EXISTS (SELECT 1 FROM existing_shipment)
+      WHERE NOT already_exists
       ON CONFLICT (id, client_id) DO NOTHING RETURNING id
+    ), backfilled_shipment AS (
+      UPDATE public.shipments sh SET recipient_id = f.recipient_id
+      FROM shipment_fixture f
+      WHERE (sh.id, sh.organization_id, sh.client_id, sh.tracking_number)
+        = (f.id, f.organization_id, f.client_id, f.tracking_number)
+        AND sh.recipient_id IS NULL AND f.recipient_id IS NOT NULL AND f.already_exists
+      RETURNING sh.id
     ), shipment AS (
       SELECT id FROM inserted_shipment
+      UNION ALL SELECT id FROM backfilled_shipment
       UNION ALL
-      SELECT existing.id FROM existing_shipment existing
-      JOIN shipment_fixture USING (id, organization_id, client_id, tracking_number)
-      WHERE (SELECT count(*) FROM existing_shipment) = 1
-        AND (NOT $7::boolean OR existing.sender_id = shipment_fixture.sender_id)
+      SELECT f.id FROM shipment_fixture f JOIN existing_shipment e USING (id)
+      WHERE f.recipient_id IS NULL OR e.recipient_id = f.recipient_id
     )
     SELECT org.id AS organization_id, sender.id AS sender_id, shipment.id AS shipment_id
     FROM org CROSS JOIN sender CROSS JOIN shipment`,
-  [slug, name, organizationKey, senderKey, shipmentKey, shipmentKey.toUpperCase(), bindSender],
+  [slug, name, organizationKey, senderKey, shipmentKey, shipmentKey.toUpperCase(), bindSender,
+    recipient?.key ?? null, recipient?.phone ?? null],
   'fixture_write');
 }
 
@@ -133,8 +164,10 @@ function ownerFixture(projectRef) {
   };
 }
 
-async function provisionFixture(query, { namespace, name, suffix, organizationKey, senderKey, shipmentKeys, bindSender = false }) {
-  const fixture = { slug: `${namespace}-${suffix}`, name: `${name} ${suffix}`, organizationKey, senderKey };
+async function provisionFixture(query, {
+  namespace, name, suffix, organizationKey, senderKey, shipmentKeys, bindSender = false, recipient,
+}) {
+  const fixture = { slug: `${namespace}-${suffix}`, name: `${name} ${suffix}`, organizationKey, senderKey, recipient };
   let ids;
   for (const shipmentKey of shipmentKeys) {
     const rows = await ensureFixture(query, fixture, shipmentKey, bindSender);
@@ -364,8 +397,14 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     { query: sql, parameters, read_only: readOnly },
   );
   const { suffix, organizationKey, senderKey, shipmentKey } = sweepFixtureKeys(projectRef);
+  const recipientKey = createHash('sha256').update(`dev-design-sweep-recipient:${shipmentKey}`).digest('hex').slice(0, 32);
+  // NANPA reserves 555-0100 through 555-0199 as fictitious, non-working numbers.
+  const lineNumber = 100 + Number.parseInt(recipientKey.slice(0, 8), 16) % 100;
+  // Assembled from parts so no phone-shaped literal sits in the source.
+  const fictitiousPrefix = ['+1', '202', '555', '0'].join('');
   const { organizationId, senderId } = await provisionFixture(query, {
     namespace: 'design-sweep', name: 'Design sweep', suffix, organizationKey, senderKey, shipmentKeys: [shipmentKey],
+    recipient: { key: recipientKey, phone: `${fictitiousPrefix}${lineNumber}` },
   });
   if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
 

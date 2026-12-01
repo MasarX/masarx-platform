@@ -4133,6 +4133,87 @@
         "assignmentFailed": "Pickup wave assignment failed."
       }
     },
+    "pickupRequests": {
+      "eyebrow": "Operations / Pickup",
+      "title": "Pickup requests",
+      "description": "Capture pickup requests, keep the requested window explicit, and read the live request ledger from the pickup_requests view.",
+      "unavailable": {
+        "description": "Capture first-mile pickup requests and review the canonical request ledger.",
+        "title": "Pickup requests unavailable",
+        "action": "Check the pickup request view and database read permissions.",
+        "fallback": "Unable to load pickup requests."
+      },
+      "create": {
+        "title": "Create pickup request",
+        "submit": "Create pickup request",
+        "pending": "Creating...",
+        "helper": "The form accepts structured pickup address data and optional idempotency metadata."
+      },
+      "choicesUnavailable": {
+        "title": "Pickup choices unavailable",
+        "action": "Reload to retry; your saved requests are unchanged."
+      },
+      "blocked": {
+        "title": "Pickup request creation is blocked",
+        "action": "You can still review the pickup request ledger below.",
+        "capabilityDenied": "Capability denied: {capability}"
+      },
+      "errors": {
+        "senderNoClient": "Your sender has no visible client binding. Reload to retry.",
+        "senderLoadFailed": "Your sender client could not be loaded. Reload to retry."
+      },
+      "messages": {
+        "created": "Pickup request {trackingNumber}.",
+        "createdFallback": "Pickup request created.",
+        "createFailed": "Pickup request creation failed."
+      },
+      "fields": {
+        "organizationId": "Organization ID",
+        "requestedWindowStart": "Requested window start",
+        "requestedWindowEnd": "Requested window end",
+        "boxCount": "Box count",
+        "trackingNumber": "Tracking number",
+        "trackingNumberPlaceholder": "Optional tracking number",
+        "clientReferenceNumber": "Client reference number",
+        "carrierReferenceNumber": "Carrier reference number",
+        "originAddressJson": "Origin address JSON",
+        "originAddressHelp": "Keep the payload dynamic. The pickup contract stores the address object exactly as submitted.",
+        "metadataJson": "Metadata JSON"
+      },
+      "ledger": {
+        "title": "Pickup request ledger",
+        "description": "Loaded from pickup_requests. {count} row(s) on this page.",
+        "emptyTitle": "No pickup requests yet",
+        "emptyDescription": "Create the first pickup request to seed the ledger.",
+        "noOrigin": "No origin address captured.",
+        "noWindow": "No requested window.",
+        "routeRun": "Route run",
+        "plannedDate": "Planned date",
+        "failedAt": "Failed at",
+        "failureReason": "Failure reason"
+      }
+    },
+    "pickupFailures": {
+      "eyebrow": "Operations / Pickup",
+      "title": "Pickup failures",
+      "description": "Monitor the pickup failure ledger, the latest failure reason, and any generated reschedule or escalation follow-up tasks.",
+      "unavailable": {
+        "description": "Review pickup failures and follow-up tasks for reschedule or escalation.",
+        "title": "Pickup failures unavailable",
+        "action": "Check the pickup failure view and database read permissions.",
+        "fallback": "Unable to load pickup failures."
+      },
+      "ledger": {
+        "title": "Pickup failure ledger",
+        "description": "Loaded from pickup_failures. {count} row(s) on this page.",
+        "emptyTitle": "No pickup failures yet",
+        "emptyDescription": "Failures will appear here once a pickup stops with pickup_failed status or follow-up tasks are generated.",
+        "followupTasks": "{count, plural, one {# follow-up task} other {# follow-up tasks}}",
+        "noTimestamp": "No failure timestamp.",
+        "organization": "Organization",
+        "taskFallback": "task"
+      }
+    },
     "transferManifestCreate": {
       "page": {
         "title": "Create transfer manifest",
