@@ -56,13 +56,16 @@ function trackMigrationRoutines(lexed) {
       let { tokens } = statements[index];
       if (inBlock) {
         const start = tokens.findIndex((token, offset) =>
-          (isWord(token, 'create') || isWord(token, 'execute')) && startsBlockStatement(tokens, offset));
+          startsBlockStatement(tokens, offset) &&
+          (isWord(token, 'create') || (
+            isWord(token, 'execute') && tokens.length === offset + 2 && isLiteral(tokens[offset + 1])
+          )));
         if (start > 0) {
           // Conditions before the statement may themselves call a helper.
           migrationStatements.push(tokens.slice(0, start));
           tokens = tokens.slice(start);
         }
-        if (isWord(tokens[0], 'execute') && tokens.length === 2 && isLiteral(tokens[1])) {
+        if (start >= 0 && isWord(tokens[0], 'execute')) {
           collect(decodeBody(tokens[1]), { lineOffset: lineOffset + tokens[1].line - 1, definitionsOnly: true });
           continue;
         }
