@@ -122,7 +122,6 @@ describe('public CI workflow contract', () => {
     }
   });
 
-<<<<<<< origin/main
   test('keeps pgTAP summary upload failures separate from shard test failures', () => {
     const steps = workflow.jobs['database-pgtap'].steps;
     const qualification = steps.find(step => step.id === 'qualification');
@@ -135,7 +134,8 @@ describe('public CI workflow contract', () => {
     expect(report.if).toBe("${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}");
     expect(report.run).toContain('echo "::warning::$message"');
     expect(report.run).toContain('echo "$message" >> "$GITHUB_STEP_SUMMARY"');
-=======
+  });
+
   test('restores warmed dependency caches before pgTAP without moving cold installs out of the backend', () => {
     const steps = workflow.jobs['database-pgtap'].steps;
     const setup = steps.find(step => step.uses?.startsWith('actions/setup-node@'));
@@ -160,7 +160,6 @@ describe('public CI workflow contract', () => {
     expect(action.outputs['workspace-cache-hit'].value).toContain('steps.workspace.outputs.cache-hit');
     expect(install.if).toBe("inputs.restore-only != 'true'");
     expect(save.if).toContain("inputs.restore-only != 'true'");
->>>>>>> f629779e7d03e6c92f18e1b712c1788dfacefb68
   });
 
   test('selects affected jobs from the pull request base and runs every gate when selection is unavailable', () => {
