@@ -176,6 +176,23 @@ test.each([
   if (expectedCode === 'other') expect(published).not.toContain(codeToken);
 });
 
+test.each([
+  ['fixture_workflow_start', 'workflow_run_missing', 'workflow_run_missing'],
+  ['fixture_workflow_start', 'workflow_steps_missing', 'workflow_steps_missing'],
+  ['fixture_workflow_start', 'synthetic_private_value', undefined],
+  ['insert_error', 'workflow_steps_missing', undefined],
+])('publishes only approved workflow setup tokens for %s / %s', (stage, codeToken, expectedCode) => {
+  const id = 'private_target_denial';
+  const status = 'failed';
+  const failure_reason = { stage, code_token: codeToken, message: 'synthetic private message' };
+  const summary = summarizeProof({ checks: [{ id, status, failure_reason }] });
+  const reason = expectedCode ? { stage, code_token: expectedCode } : { stage };
+  expect(summary.checks).toEqual([{ id, status, failure_reason: reason }]);
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  expect(log.mock.calls).toEqual([['Check private_target_denial: failed (' + Object.values(reason).join(', ') + ')']]);
+});
+
 test('projects unknown stages to other and omits reasons on passing checks', () => {
   const failure_reason = { stage: 'unknown_stage', sqlstate: '22023', code_token: 'outbound_url_invalid' };
   const checks = [
