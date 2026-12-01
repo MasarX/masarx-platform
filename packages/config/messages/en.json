@@ -947,7 +947,8 @@
         "route": "Route",
         "workflow": "Workflow",
         "schema": "Schema",
-        "backendReference": "Backend reference"
+        "backendReference": "Backend reference",
+        "bindingStage": "Binding stage"
       },
       "statusLabel": "Command catalog status",
       "readStatusLabel": "Command catalog read registry status",
@@ -3414,7 +3415,30 @@
     },
     "charts": {
       "noData": "No data",
-      "noDataAvailable": "No data available"
+      "noDataAvailable": "No data available",
+      "trendValues": "Trend values"
+    },
+    "customerShipmentChanges": {
+      "outcomeApplied": "Shipment change approved and applied.",
+      "outcomeRejected": "Shipment change rejected.",
+      "outcomeUpdated": "Shipment change updated.",
+      "readbackTracking": "tracking {value}",
+      "readbackStatus": "status {value}",
+      "readbackDelivery": "delivery {value}",
+      "readbackCase": "case {value}",
+      "readbackMessage": "{message} Backend readback: {facts}.",
+      "alreadyResolved": "This shipment change is already resolved.",
+      "reviewBlocked": "Review is blocked for this change request.",
+      "chooseValidDecision": "Choose a valid review decision.",
+      "readbackMismatch": "Customer shipment change review did not return a matching canonical readback.",
+      "reviewFailed": "Customer shipment change review failed.",
+      "reviewReason": "Review reason",
+      "reviewReasonPlaceholder": "Decision notes and context",
+      "applying": "Applying...",
+      "approveAndApply": "Approve and apply",
+      "reject": "Reject",
+      "approvalsHint": "Approvals use the same canonical apply engine as auto-apply.",
+      "reviewFailedShort": "Review failed."
     },
     "shipmentStepper": {
       "ariaLabel": "Shipment status progress",

@@ -947,7 +947,8 @@
         "route": "المسار",
         "workflow": "‏Workflow",
         "schema": "‏Schema",
-        "backendReference": "المرجع الخلفي"
+        "backendReference": "المرجع الخلفي",
+        "bindingStage": "مرحلة الارتباط"
       },
       "statusLabel": "حالة دليل الأوامر",
       "readStatusLabel": "حالة سجل القراءة لدليل الأوامر",
@@ -3414,7 +3415,30 @@
     },
     "charts": {
       "noData": "لا توجد بيانات",
-      "noDataAvailable": "لا تتوفر بيانات"
+      "noDataAvailable": "لا تتوفر بيانات",
+      "trendValues": "قيم الاتجاه"
+    },
+    "customerShipmentChanges": {
+      "outcomeApplied": "تمت الموافقة على تغيير الشحنة وتطبيقه.",
+      "outcomeRejected": "تم رفض تغيير الشحنة.",
+      "outcomeUpdated": "تم تحديث تغيير الشحنة.",
+      "readbackTracking": "التتبع {value}",
+      "readbackStatus": "الحالة {value}",
+      "readbackDelivery": "التسليم {value}",
+      "readbackCase": "طلب الدعم {value}",
+      "readbackMessage": "{message} قراءة الخادم: {facts}.",
+      "alreadyResolved": "تمت معالجة تغيير الشحنة هذا مسبقًا.",
+      "reviewBlocked": "المراجعة محظورة لطلب التغيير هذا.",
+      "chooseValidDecision": "اختر قرار مراجعة صالحًا.",
+      "readbackMismatch": "لم تُرجع مراجعة تغيير شحنة العميل قراءة معتمدة مطابقة.",
+      "reviewFailed": "فشلت مراجعة تغيير شحنة العميل.",
+      "reviewReason": "سبب المراجعة",
+      "reviewReasonPlaceholder": "ملاحظات القرار وسياقه",
+      "applying": "جارٍ التطبيق...",
+      "approveAndApply": "الموافقة والتطبيق",
+      "reject": "رفض",
+      "approvalsHint": "تستخدم الموافقات محرك التطبيق المعتمد نفسه المستخدم في التطبيق التلقائي.",
+      "reviewFailedShort": "فشلت المراجعة."
     },
     "shipmentStepper": {
       "ariaLabel": "تقدم حالة الشحنة",
