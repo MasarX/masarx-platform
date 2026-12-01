@@ -129,6 +129,36 @@ describe('landing form with a missing endpoint', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  test.each([['', true], ['/driver-documents', false]])(
+    'requested-documents step with documents endpoint "%s" is disabled: %s',
+    async (documentsEndpoint, disabled) => {
+      const html = DRIVER_STATUS_HTML + '<form data-driver-documents-form hidden><div data-driver-documents-fields></div>'
+        + '<textarea name="note"></textarea><button type="submit">Send</button>'
+        + '<button type="button" data-driver-documents-abandon hidden>Abandon</button>'
+        + '<p data-driver-documents-status></p></form>';
+      const fetchMock = load({ page: '', html, runtime: {
+        ...OTHER_ENDPOINTS, driverApplicationDocumentsEndpoint: documentsEndpoint } });
+      fetchMock.mockResolvedValue({ ok: true, text: async () => JSON.stringify({
+        ok: true, application_state: 'additional_documents_requested', requested_documents: ['driving_licence'] }) });
+      document.querySelector('[data-driver-status-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+      await flush();
+      await flush();
+
+      const form = document.querySelector('[data-driver-documents-form]');
+      expect(form.hidden).toBe(false);
+      expect(form.querySelector('input[type="file"]')).not.toBeNull();
+      expect(controlsOf('[data-driver-documents-form]').map((control) => control.disabled))
+        .toEqual(controlsOf('[data-driver-documents-form]').map(() => disabled));
+      expect(document.querySelector('[data-driver-documents-status]').textContent)
+        .toBe(disabled ? window.MASARX_LANDING.i18n.driver_status_missing_endpoint.en : '');
+      if (!disabled) return;
+      form.querySelector('button[type="submit"]').click();
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await flush();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
   test('a form the DEV build already disabled does not repeat the unavailable message', () => {
     const html = DRIVER_HTML.replace('<input', '<fieldset class="dev-form-disabled" disabled><input')
       .replace('</form>', '</fieldset></form>');

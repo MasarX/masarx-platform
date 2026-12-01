@@ -1062,6 +1062,11 @@
       setDriverDocumentsStatus('driver_documents_pending');
     }
     lockDriverDocumentPayload();
+    // The documents step has its own endpoint; without it the step shows as unavailable.
+    if (!String(runtime.driverApplicationDocumentsEndpoint || '').trim()) {
+      driverDocumentsForm.querySelectorAll('input, textarea, button').forEach((control) => { control.disabled = true; });
+      setDriverDocumentsStatus('driver_status_missing_endpoint');
+    }
   }
   async function submitDriverDocuments(mode = 'submit') {
     if (!driverDocumentsForm || driverDocumentsInFlight || state.driverSignupInFlight || state.driverStatusLookupInFlight || !driverDocumentsToken) return;
