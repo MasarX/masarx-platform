@@ -1,0 +1,11 @@
+[
+  ["archive.api_call_log_2025_w41_p0", "SELECT"],
+  ["archive.api_call_log_2025_w42_p0", "SELECT"],
+  ["archive.api_call_log_2025_w43_p0", "SELECT"],
+  ["archive.api_call_log_2025_w44_p0", "SELECT"],
+  ["archive.decision_log_2025_10_p0", "SELECT"],
+  ["archive.webhook_log_2025_w41_p0", "SELECT"],
+  ["archive.webhook_log_2025_w42_p0", "SELECT"],
+  ["archive.webhook_log_2025_w43_p0", "SELECT"],
+  ["archive.webhook_log_2025_w44_p0", "SELECT"]
+]

@@ -6,6 +6,7 @@ WITH receipt AS (
   FROM public.marketplace_review_readback_state_v1
 ), seal AS (
   SELECT COALESCE(c.relowner = current_user::regrole::oid
+    AND jsonb_typeof(receipt.contents->'plan_before') = 'array'
     AND jsonb_typeof(receipt.contents->'plan_after') = 'array'
     AND d.description = 'marketplace_review_readback_state_v1:sha256:' ||
       encode(sha256(convert_to(receipt.contents::text, 'UTF8')), 'hex'), false) AS valid,
