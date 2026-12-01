@@ -36,12 +36,34 @@ function readEvidence(path) {
   }
 }
 
+const PROOF_FAILURE_STAGES = [
+  'fixture_transaction', 'fixture_template', 'fixture_workflow_start',
+  'insert_error', 'insert_accepted', 'fixture_rollback', 'fixture_commit', 'fixture_policy',
+  'queue_row_verification', 'probe_response', 'probe_row_verification', 'cleanup_delete', 'cleanup_verify',
+];
+const PROOF_DATABASE_CODE_TOKENS = ['outbound_url_invalid'];
+
+function projectFailureReason(reason) {
+  const stage = PROOF_FAILURE_STAGES.includes(reason?.stage) ? reason.stage : 'other';
+  if (stage === 'other' || typeof reason?.sqlstate !== 'string' || !/^[A-Z0-9]{5}$/.test(reason.sqlstate)) {
+    return { stage };
+  }
+  return {
+    stage,
+    sqlstate: reason.sqlstate,
+    // Only source-defined constants matching the lowercase code-token contract may be published.
+    code_token: PROOF_DATABASE_CODE_TOKENS.includes(reason.code_token) ? reason.code_token : 'other',
+  };
+}
+
 function summarizeProof(receipt, jestReport) {
   const receiptChecks = Array.isArray(receipt?.checks) ? receipt.checks : [];
   const checks = receiptChecks
     .filter(check => ['private_target_denial', 'controlled_public_probe', 'exact_test_cleanup'].includes(check?.id)
       && ['passed', 'failed', 'not_run'].includes(check.status))
-    .map(({ id, status }) => ({ id, status }));
+    .map(({ id, status, failure_reason }) => status === 'failed'
+      ? { id, status, failure_reason: projectFailureReason(failure_reason) }
+      : { id, status });
   const suites = Array.isArray(jestReport?.testResults) ? jestReport.testResults : [];
   const failedTests = suites
     .flatMap(suite => Array.isArray(suite?.assertionResults) ? suite.assertionResults : [])
@@ -53,7 +75,12 @@ function summarizeProof(receipt, jestReport) {
 }
 
 function printProofFailure(summary, log = console.error) {
-  for (const { id, status } of summary.checks) log('Check ' + id + ': ' + status);
+  for (const { id, status, failure_reason } of summary.checks) {
+    const reason = failure_reason
+      ? ' (' + [failure_reason.stage, failure_reason.sqlstate, failure_reason.code_token].filter(Boolean).join(', ') + ')'
+      : '';
+    log('Check ' + id + ': ' + status + reason);
+  }
   for (const title of summary.failedTests) log('Failed test: ' + title);
 }
 
@@ -132,4 +159,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { isPublishedDevCandidate, readDeployedMode, summarizeProof, printProofFailure };
+module.exports = { isPublishedDevCandidate, readDeployedMode, projectFailureReason, summarizeProof, printProofFailure };

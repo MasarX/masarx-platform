@@ -38,7 +38,7 @@ jobs:
           node scripts/ci-hosted/disposable-backend.cjs start
       - name: Install lockfile-selected Chromium
         id: browser
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
       - name: Seed generated drivers and read back the tenant attestation policy
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
