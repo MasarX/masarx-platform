@@ -259,6 +259,9 @@
 
       theme_dark: { en: 'Dark', ar: 'داكن' },
       theme_light: { en: 'Light', ar: 'فاتح' },
+      theme_dark_aria: { en: 'Switch to dark theme', ar: 'التبديل إلى الوضع الداكن' },
+      theme_light_aria: { en: 'Switch to light theme', ar: 'التبديل إلى الوضع الفاتح' },
+      lang_toggle_aria: { en: 'AR, switch to Arabic', ar: 'EN، التبديل إلى الإنجليزية' },
       motion_pause: { en: 'Pause motion', ar: 'إيقاف الحركة' },
       motion_play: { en: 'Play motion', ar: 'تشغيل الحركة' },
 
