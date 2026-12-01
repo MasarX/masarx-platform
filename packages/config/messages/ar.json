@@ -369,7 +369,7 @@
         "messages": {
           "approved": "تم اعتماد طلب المؤسسة وتفعيله.",
           "rejected": "تم رفض طلب المؤسسة.",
-          "reused": "تمت إعادة استخدام طلب مؤسسة موجود ({status, select, pending {قيد الانتظار} approved {معتمد} rejected {مرفوض} other {{status}}}).",
+          "reused": "تمت إعادة استخدام طلب مؤسسة موجود ({status, select, pending {قيد الانتظار} approved {معتمد} rejected {مرفوض} other {غير معروف}}).",
           "queued": "تمت إضافة طلب المؤسسة إلى قائمة المراجعة."
         },
         "create": {
