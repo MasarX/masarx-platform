@@ -76,7 +76,7 @@ caller review resolved the pending-audit entries in PR #1060.
 | `api.create_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.create_support_case_v1(jsonb)` | authenticated | Console V2 new case form (support.write) |
 | `api.engage_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | service_role | Typed overload exercised by pgTAP as service_role. Console V2 uses the separate jsonb overload. |
+| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | EXECUTE revoked from authenticated in #1377. Only the function owner and service_role retain EXECUTE on the typed overload. |
 | `api.release_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.reopen_support_case_v1(jsonb)` | authenticated | Console V2 reopen action (support.write) |
 | `api.resolve_support_case_v1(jsonb)` | authenticated | Console V2 resolve action (support.write) |

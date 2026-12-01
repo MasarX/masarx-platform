@@ -719,23 +719,23 @@ BEGIN
   PERFORM set_config(
     'request.jwt.claims',
     jsonb_build_object(
-      'role', 'service_role',
+      'role', 'authenticated',
       'sub', v_ops::text,
       'organization_id', v_org::text,
       'access_scope_type', 'tenant'
     )::text,
     true
   );
-  EXECUTE 'SET LOCAL ROLE service_role';
+  EXECUTE 'SET LOCAL ROLE authenticated';
 
   BEGIN
-    v_result := api.integration_plugin_rotate_credentials_v1(
-      v_plugin_version,
-      'api_key',
-      jsonb_build_object('key', 'pgtap-secret-rotated'),
-      now() + INTERVAL '365 days',
-      'pgtap rotate'
-    );
+    v_result := api.integration_plugin_rotate_credentials_v1(jsonb_build_object(
+      'plugin_version_id', v_plugin_version,
+      'auth_type', 'api_key',
+      'credentials', jsonb_build_object('key', 'pgtap-secret-rotated'),
+      'expires_at', now() + INTERVAL '365 days',
+      'reason', 'pgtap rotate'
+    ));
     v_rotated_config_id := NULLIF(v_result->>'auth_config_id', '')::uuid;
     EXECUTE 'SET LOCAL ROLE postgres';
     RETURN NEXT ok(
