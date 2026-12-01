@@ -19,6 +19,7 @@ import {
   type MobileDisplayPolicy,
   type MobileThemeMode,
   normalizeMobileDisplayPolicy,
+  resolveEffectiveTheme,
   toAppearanceColorScheme,
 } from "../../../apps/fieldops/src/mobile-shell-display";
 
@@ -51,14 +52,41 @@ beforeAll(() => {
 
 beforeEach(() => mockSetColorScheme.mockClear());
 
-/** The shell's native appearance effect, run from App.tsx without its native dependencies. */
-function loadShellAppearanceEffect(): (selectedThemeMode: MobileThemeMode) => void {
+/** MobileThemeBoot as parsed from App.tsx. */
+function shellBoot() {
   const appPath = join(FIELDOPS, "App.tsx");
   const app = ts.createSourceFile(appPath, readFileSync(appPath, "utf8"), ts.ScriptTarget.Latest, true);
   const boot = app.statements.find(
     (statement): statement is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(statement) && statement.name?.text === "MobileThemeBoot",
   );
+  return { app, boot };
+}
+
+/** The shell boot's theme choice (its selectedThemeMode memo), run from App.tsx. */
+function loadShellThemeSelection(): (
+  cacheReady: boolean,
+  reportedThemeMode: MobileThemeMode | null,
+  displayPolicy: MobileDisplayPolicy,
+) => MobileThemeMode {
+  const { app, boot } = shellBoot();
+  let factory: ts.Expression | undefined;
+  for (const statement of boot?.body?.statements ?? []) {
+    if (!ts.isVariableStatement(statement)) continue;
+    const declaration = statement.declarationList.declarations[0];
+    if (declaration.name.getText(app) !== "selectedThemeMode") continue;
+    if (declaration.initializer && ts.isCallExpression(declaration.initializer)) factory = declaration.initializer.arguments[0];
+  }
+  if (!factory) throw new Error("MobileThemeBoot selectedThemeMode memo is missing");
+  const select = ts.transpileModule(`(cacheReady, reportedThemeMode, displayPolicy) => (${factory.getText(app)})()`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return runInNewContext(select, { resolveEffectiveTheme });
+}
+
+/** The shell's native appearance effect, run from App.tsx without its native dependencies. */
+function loadShellAppearanceEffect(): (selectedThemeMode: MobileThemeMode) => void {
+  const { app, boot } = shellBoot();
   const effect = boot?.body?.statements.find((statement) => {
     if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return false;
     const callee = statement.expression.expression;
@@ -241,6 +269,25 @@ describe("FieldOps V2 has one theme key and one pipeline (#992)", () => {
     expect(locked.ctx().themeKey).toBe("dark");
     await expectNative("dark");
     locked.close();
+  });
+
+  test("signed out, the shell uses the tenant policy default, not a reported theme", async () => {
+    const selectShellTheme = loadShellThemeSelection();
+    const forcedDark = tenantPolicy({ allow_theme_select: false, allowed_themes: ["dark"], default_theme: "dark" });
+    const lightDefault = tenantPolicy({ allow_theme_select: true, allowed_themes: ["light", "dark"], default_theme: "light" });
+    expect(selectShellTheme(false, "light", forcedDark)).toBe("dark");
+    expect(selectShellTheme(false, "dark", lightDefault)).toBe("light");
+    expect(selectShellTheme(false, null, lightDefault)).toBe("light");
+    expect(selectShellTheme(true, "dark", lightDefault)).toBe("dark");
+    expect(selectShellTheme(true, null, forcedDark)).toBe("dark");
+
+    function SignedOut(): null {
+      useShellAppearance(selectShellTheme(false, "light", forcedDark));
+      return null;
+    }
+    const view = render(React.createElement(SignedOut));
+    await expectNative("dark");
+    view.unmount();
   });
 
   test("the old key is no longer read or written, except by the one carry-over", async () => {
