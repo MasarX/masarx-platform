@@ -113,6 +113,13 @@ test('rejects malformed event base identity and leaves local-gate fallback avail
   expect(() => eventBaseSha({ merge_group: { base_sha: 'dev' } })).toThrow('Invalid exact base SHA');
 });
 
+const catalogApplyFunction = `CREATE FUNCTION pg_temp.apply_example() RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+  RETURN 1;
+END;
+$$;`;
+
 test.each([
   {
     name: 'allows static function SQL and catalog verification',
@@ -202,6 +209,56 @@ END;$$;
 CALL pg_temp.apply_example_procedure();`,
     lines: [3, 8],
   },
+  {
+    name: 'rejects a transitive call to a same-file function',
+    source: `${catalogApplyFunction}
+CREATE FUNCTION pg_temp.apply_group() RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN pg_temp.apply_example();
+END;
+$$;
+SELECT PG_TEMP."apply_group"();`,
+    lines: [3],
+  },
+  {
+    name: 'rejects a same-file call through an inline SQL function',
+    source: `${catalogApplyFunction}
+CREATE FUNCTION pg_temp.apply_group() RETURNS int
+BEGIN ATOMIC
+  SELECT 1;
+  SELECT pg_temp.apply_example();
+END;
+SELECT pg_temp.apply_group();`,
+    lines: [3],
+  },
+  {
+    name: 'allows a same-file call inside an uninvoked function body',
+    source: `${catalogApplyFunction}
+CREATE FUNCTION pg_temp.apply_later() RETURNS int
+BEGIN ATOMIC
+  SELECT 1;
+  SELECT pg_temp.apply_example();
+END;`,
+    lines: [],
+  },
+  ...[
+    'WITH x AS (SELECT pg_temp.apply_example()) SELECT 1;',
+    'INSERT INTO example SELECT pg_temp.apply_example();',
+    'VALUES (pg_temp.apply_example());',
+    '(SELECT pg_temp.apply_example());',
+    'CREATE TEMP TABLE example AS SELECT pg_temp.apply_example();',
+  ].map(statement => ({
+    name: `rejects a same-file call in ${statement}`,
+    source: `${catalogApplyFunction}\n${statement}`,
+    lines: [3],
+  })),
+  {
+    name: 'rejects computed execution of a catalog SQL body',
+    source: `DO $$BEGIN
+  EXECUTE pg_catalog.pg_get_function_sqlbody('public.example()'::regprocedure);
+END;$$;`,
+    lines: [2],
+  },
 ])('$name in a changed migration', ({ source, lines }) => {
   const file = 'supabase/migrations/20990101000000_example.sql';
   const absoluteFile = path.resolve(__dirname, '../../..', file);
@@ -219,7 +276,7 @@ CALL pg_temp.apply_example_procedure();`,
       if (lines.length === 0) {
         expect(() => main(['--base', 'test-base'])).not.toThrow();
       } else {
-        const expected = lines.map(line => `${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md:15).`);
+        const expected = lines.map(line => `${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
         expect(() => main(['--base', 'test-base'])).toThrow(expected.join('\n'));
       }
     });

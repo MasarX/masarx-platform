@@ -96,7 +96,7 @@ const isPlpgsql = token => (token?.literal ?? token?.value) === 'plpgsql';
 function readsCatalogDefinition(token, index, tokens) {
   if (token.type !== 'identifier' && token.type !== 'quoted_identifier') return false;
   const next = tokens[index + 1]?.value;
-  if (/^pg_get_(?:[a-z_]+def(?:_[a-z_]+)?|expr)$/.test(token.value)) return next === '(';
+  if (/^pg_get_(?:[a-z_]+def(?:_[a-z_]+)?|expr|function_sqlbody)$/.test(token.value)) return next === '(';
   return catalogDefinitionRelations.has(token.value) || (token.value === 'information_schema' && next === '.');
 }
 
@@ -115,27 +115,25 @@ function addCatalogExecuteLines(body, lexedBody, lines) {
   }
 }
 
-// The lint follows direct calls by name and does not trace values passed between blocks.
+// The lint follows same-file calls by name. It does not trace catalog values passed
+// between blocks or read by SQL inside an EXECUTEd string.
 // The pending-migration deploy screen still holds DO blocks with dynamic SQL for approval.
 function catalogExecuteLines(source) {
   const lines = new Set();
   const routines = new Map();
-  const checkedBodies = new Set();
+  const migrationStatements = [];
+  const statements = splitTopLevelSqlStatements(lexSqlForIsolation(source));
 
-  function inspectCalls(tokens) {
-    if (!routines.size) return;
-    for (const { name } of calledFunctions(tokens, { completeNamesOnly: true })) {
+  function referencedRoutines(tokens) {
+    return calledFunctions(tokens, { completeNamesOnly: true }).flatMap(({ name }) => {
       const baseName = name.split('.').pop();
-      for (const routine of routines.get(baseName) ?? []) {
-        if (name !== routine.name && name !== baseName && routine.name !== baseName) continue;
-        if (checkedBodies.has(routine.body)) continue;
-        checkedBodies.add(routine.body);
-        addCatalogExecuteLines(routine.body, lexSqlForIsolation(routine.body.body ?? routine.body.literal), lines);
-      }
-    }
+      return (routines.get(baseName) ?? []).filter(routine =>
+        name === routine.name || name === baseName || routine.name === baseName);
+    });
   }
 
-  for (const { tokens } of splitTopLevelSqlStatements(lexSqlForIsolation(source))) {
+  for (let index = 0; index < statements.length; index += 1) {
+    const { tokens } = statements[index];
     if (isWord(tokens[0], 'do')) {
       const languageIndex = tokens.findIndex(token => isWord(token, 'language'));
       if (languageIndex >= 0 && !isPlpgsql(tokens[languageIndex + 1])) continue;
@@ -143,21 +141,75 @@ function catalogExecuteLines(source) {
       if (!isLiteral(body)) continue;
       const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
       addCatalogExecuteLines(body, lexedBody, lines);
-      inspectCalls(lexedBody.tokens);
-    } else if (isWord(tokens[0], 'create')) {
-      const kind = tokens[isWord(tokens[1], 'or') ? 3 : 1];
-      if (!isWord(kind, 'function') && !isWord(kind, 'procedure')) continue;
-      if (!tokens.some((token, index) => isWord(token, 'language') && isPlpgsql(tokens[index + 1]))) continue;
-      const body = tokens.find((token, index) => isLiteral(token) && isWord(tokens[index - 1], 'as'));
-      const routine = calledFunctions(tokens, { completeNamesOnly: true })[0];
-      if (!body || !routine) continue;
-      const { name } = routine;
+      migrationStatements.push(lexedBody.tokens);
+      continue;
+    }
+
+    const kind = tokens[isWord(tokens[1], 'or') ? 3 : 1];
+    if (isWord(tokens[0], 'create') && (isWord(kind, 'function') || isWord(kind, 'procedure'))) {
+      const [declaration] = calledFunctions(tokens, { completeNamesOnly: true });
+      if (!declaration) continue;
+      const body = tokens.find((token, offset) => isLiteral(token) && isWord(tokens[offset - 1], 'as'));
+      const executeLines = new Set();
+      const bodyStatements = [];
+      if (body) {
+        const languageIndex = tokens.findIndex(token => isWord(token, 'language'));
+        const token = languageIndex >= 0 ? tokens[languageIndex + 1] : undefined;
+        const language = token?.literal ?? token?.value;
+        if (language === 'plpgsql' || language === 'sql') {
+          const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
+          bodyStatements.push(lexedBody.tokens);
+          if (language === 'plpgsql') addCatalogExecuteLines(body, lexedBody, executeLines);
+        }
+      } else {
+        const bodyStart = tokens.findIndex((token, offset) => isWord(token, 'return') ||
+          (isWord(token, 'begin') && isWord(tokens[offset + 1], 'atomic')));
+        if (bodyStart >= 0) bodyStatements.push(tokens.slice(bodyStart));
+        // Semicolons inside an inline SQL body do not end its CREATE statement.
+        if (isWord(tokens[bodyStart], 'begin')) {
+          while (index + 1 < statements.length) {
+            const { tokens: part } = statements[++index];
+            if (part.length === 1 && isWord(part[0], 'end')) break;
+            bodyStatements.push(part);
+          }
+        }
+      }
+      const { name } = declaration;
       const baseName = name.split('.').pop();
       const definitions = routines.get(baseName) ?? [];
-      definitions.push({ name, body });
+      definitions.push({ name, bodyStatements, executeLines });
       routines.set(baseName, definitions);
-    } else if (isWord(tokens[0], 'select') || isWord(tokens[0], 'call')) {
-      inspectCalls(tokens);
+      continue;
+    }
+
+    // Routine signatures in grants and other metadata statements do not run the routine.
+    if (['grant', 'revoke', 'comment', 'security'].some(word => isWord(tokens[0], word))) continue;
+    if (['alter', 'drop'].some(word => isWord(tokens[0], word)) &&
+        ['function', 'procedure', 'routine'].some(word => isWord(tokens[1], word))) continue;
+    migrationStatements.push(tokens);
+  }
+
+  const definitions = [...routines.values()].flat();
+  for (const routine of definitions) routine.calls = routine.bodyStatements.flatMap(referencedRoutines);
+
+  // Propagate the original EXECUTE locations even through mutually recursive routines.
+  let changed;
+  do {
+    changed = false;
+    for (const { calls, executeLines } of definitions) {
+      const previousSize = executeLines.size;
+      for (const called of calls) {
+        for (const line of called.executeLines) executeLines.add(line);
+      }
+      if (executeLines.size > previousSize) changed = true;
+    }
+  } while (changed);
+
+  if (definitions.some(routine => routine.executeLines.size)) {
+    for (const tokens of migrationStatements) {
+      for (const { executeLines } of referencedRoutines(tokens)) {
+        for (const line of executeLines) lines.add(line);
+      }
     }
   }
   return [...lines].sort((left, right) => left - right);
@@ -190,7 +242,7 @@ function main(argv = process.argv.slice(2)) {
     const result = scanFile(file, source);
     if (!result.allowed) for (const finding of result.findings) failures.push(`${file}:${finding.line}: ${finding.kind}: ${finding.statement}`);
     if (!full) for (const line of catalogExecuteLines(source)) {
-      failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md:15).`);
+      failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
     }
   }
   if (failures.length) throw new Error(failures.join('\n'));
