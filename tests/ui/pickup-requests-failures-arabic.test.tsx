@@ -132,7 +132,7 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
       expect(screen.getAllByText(text(fail, path)).length).toBeGreaterThan(0);
     }
     expect(screen.getByText(text(fail, 'ledger.description').replace('{count}', '1'))).toBeInTheDocument();
-    expect(screen.getByText(locale === 'ar' ? '‏مهمتا متابعة' : '2 follow-up tasks')).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar' ? 'مهمتا متابعة' : '2 follow-up tasks')).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(view.container);
     view.unmount();
   }));
@@ -154,3 +154,15 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     view.unmount();
   }));
 });
+
+test('Arabic failure ledger renders the follow-up task count in its dual and many forms', () => inLocale('ar', async () => {
+  for (const [count, expected] of [[2, 'مهمتا متابعة'], [11, `${new Intl.NumberFormat('ar').format(11)} مهمة متابعة`]] as const) {
+    (loadPickupFailureRows as jest.Mock).mockResolvedValue({ error: null, rows: [{
+      shipment_id: 'ship-1', tracking_number: 'TRK-1', status: 'pickup_failed', organization_id: 'tenant',
+      followup_tasks: Array.from({ length: count }, (_, i) => ({ task_id: `f-${i}`, task_type_key: 'reschedule' })),
+    }] });
+    const view = renderWithIntl(await PickupFailuresPage(failureProps), { locale: 'ar', messages: arMessages });
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    view.unmount();
+  }
+}));
