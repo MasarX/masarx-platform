@@ -3928,6 +3928,30 @@
     if (reducedMotionQuery.addEventListener) reducedMotionQuery.addEventListener('change', onReducedMotionChange);
     else if (reducedMotionQuery.addListener) reducedMotionQuery.addListener(onReducedMotionChange);
   }
+
+  // A form whose own endpoint is unset shows its unavailable message on load and cannot be used.
+  function disableFormWithoutEndpoint(form, statusEl, messageKey) {
+    // The DEV build already disables every form and shows its notice when no endpoint is set.
+    if (!form || form.querySelector('.dev-form-disabled')) return;
+    form.querySelectorAll('input, select, textarea, button').forEach((control) => { control.disabled = true; });
+    if (!statusEl) return;
+    statusEl.dataset.i18n = messageKey; // setLang renders it now and again on each language switch.
+    statusEl.classList.add('is-error');
+  }
+  // The contact form also carries tenant signup, so it is unavailable only when neither endpoint is set.
+  if (!resolveContactEndpoint() && !String(runtime.tenantSignupEndpoint || '').trim()) {
+    disableFormWithoutEndpoint(contactForm, contactStatus, 'form_status_missing_endpoint');
+  }
+  if (!resolveDriverSignupEndpoint()) {
+    disableFormWithoutEndpoint(driverForm, driverStatus, 'driver_form_status_missing_endpoint');
+  }
+  if (!resolveDriverStatusEndpoint()) {
+    disableFormWithoutEndpoint(driverStatusForm, driverStatusLookup, 'driver_status_missing_endpoint');
+  }
+  if (!resolveTrackingEndpoint()) {
+    disableFormWithoutEndpoint(trackLookupForm, trackLookupStatus, 'track_status_missing_endpoint');
+    disableFormWithoutEndpoint(trackVerifyForm, trackVerifyStatus, 'track_status_missing_endpoint');
+  }
   setLang(initialLang);
 
   applyRuntimeLinks();
