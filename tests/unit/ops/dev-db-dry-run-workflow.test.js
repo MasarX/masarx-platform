@@ -97,7 +97,7 @@ test('runs the API proof only after successful DEV health and Edge publication f
   }
 });
 
-test('publishes only check IDs, statuses and failing Jest titles from a failed API proof', () => {
+test('publishes only check IDs, statuses, redacted reasons and failing Jest titles from a failed API proof', () => {
   const fullName = 'API Caller guarded egress deployed proof rejects a private target at queue insertion without leaving a job';
   const privateDetail = 'Synthetic assertion diff with a response body from https://proof.example.test';
   const receipt = {
@@ -122,7 +122,7 @@ test('publishes only check IDs, statuses and failing Jest titles from a failed A
   const summary = summarizeProof(receipt, jestReport);
   expect(summary).toEqual({
     checks: [
-      { id: 'private_target_denial', status: 'failed' },
+      { id: 'private_target_denial', status: 'failed', failure_reason: { stage: 'other' } },
       { id: 'exact_test_cleanup', status: 'passed' },
     ],
     failedTests: [fullName],
@@ -130,9 +130,61 @@ test('publishes only check IDs, statuses and failing Jest titles from a failed A
   const log = jest.fn();
   printProofFailure(summary, log);
   expect(log.mock.calls).toEqual([
-    ['Check private_target_denial: failed'],
+    ['Check private_target_denial: failed (other)'],
     ['Check exact_test_cleanup: passed'],
     ['Failed test: ' + fullName],
+  ]);
+});
+
+test.each([
+  'fixture_transaction', 'fixture_template', 'fixture_workflow_start',
+  'insert_error', 'insert_accepted', 'fixture_rollback', 'fixture_commit', 'fixture_policy',
+  'queue_row_verification', 'probe_response', 'probe_row_verification', 'cleanup_delete', 'cleanup_verify',
+])('publishes the approved failure stage %s in the results and failure log', (stage) => {
+  const id = 'private_target_denial';
+  const status = 'failed';
+  const summary = summarizeProof({ checks: [{ id, status, failure_reason: { stage } }] });
+  expect(summary.checks).toEqual([{ id, status, failure_reason: { stage } }]);
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  expect(log.mock.calls).toEqual([['Check private_target_denial: failed (' + stage + ')']]);
+});
+
+test.each([
+  ['22023', 'outbound_url_invalid', 'outbound_url_invalid'],
+  ['P0001', 'Synthetic private message', 'other'],
+  ['P0001', 'synthetic_private_value', 'other'],
+  ['P0001', 'outbound_url_invalid\n', 'other'],
+  ['bad_state', 'outbound_url_invalid', undefined],
+])('publishes only safe database diagnostics for a failed check %#', (sqlstate, codeToken, expectedCode) => {
+  const id = 'private_target_denial';
+  const status = 'failed';
+  const stage = 'insert_error';
+  const privateText = 'synthetic private text';
+  const summary = summarizeProof({ checks: [{
+    id, status,
+    failure_reason: { stage, sqlstate, code_token: codeToken, message: privateText, detail: privateText, hint: privateText },
+  }] });
+  const reason = expectedCode === undefined ? { stage } : { stage, sqlstate, code_token: expectedCode };
+  expect(summary.checks).toEqual([{ id, status, failure_reason: reason }]);
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  const labels = Object.values(reason).join(', ');
+  expect(log.mock.calls).toEqual([['Check private_target_denial: failed (' + labels + ')']]);
+  const published = JSON.stringify([summary, log.mock.calls]);
+  expect(published).not.toContain(privateText);
+  if (expectedCode === 'other') expect(published).not.toContain(codeToken);
+});
+
+test('projects unknown stages to other and omits reasons on passing checks', () => {
+  const failure_reason = { stage: 'unknown_stage', sqlstate: '22023', code_token: 'outbound_url_invalid' };
+  const checks = [
+    { id: 'private_target_denial', status: 'failed', failure_reason },
+    { id: 'exact_test_cleanup', status: 'passed', failure_reason },
+  ];
+  expect(summarizeProof({ checks }).checks).toEqual([
+    { id: 'private_target_denial', status: 'failed', failure_reason: { stage: 'other' } },
+    { id: 'exact_test_cleanup', status: 'passed' },
   ]);
 });
 

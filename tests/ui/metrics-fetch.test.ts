@@ -1,3 +1,4 @@
+import { waitFor } from "@testing-library/react";
 import { fetchResourceMetrics, type MetricsClient } from "../../packages/ui/src/metrics-fetch";
 
 describe("fetchResourceMetrics", () => {
@@ -20,10 +21,6 @@ describe("fetchResourceMetrics", () => {
     expect(counts.has("unrequested")).toBe(false);
     expect([...counts]).toEqual(keys.map((key) => [key, null]));
   });
-
-  function flushAsyncWork() {
-    return new Promise<void>((resolve) => setTimeout(resolve, 0));
-  }
 
   test("chunks dashboard metrics requests before falling back", async () => {
     const dashboardMetrics = jest
@@ -172,16 +169,13 @@ describe("fetchResourceMetrics", () => {
       { bulkChunkSize: 1 },
     );
 
-    await flushAsyncWork();
-    expect(dashboardMetrics).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(dashboardMetrics).toHaveBeenCalledTimes(1));
 
     deferreds[0]?.resolve({ metrics: [{ resource: "shipments", total: 3 }] });
-    await flushAsyncWork();
-    expect(dashboardMetrics).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(dashboardMetrics).toHaveBeenCalledTimes(2));
 
     deferreds[1]?.resolve({ metrics: [{ resource: "routes", total: 5 }] });
-    await flushAsyncWork();
-    expect(dashboardMetrics).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(dashboardMetrics).toHaveBeenCalledTimes(3));
 
     deferreds[2]?.resolve({ metrics: [{ resource: "workflow_runs", total: 7 }] });
     await expect(pending).resolves.toEqual(
