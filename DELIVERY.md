@@ -167,6 +167,8 @@ Delivery configures a distinct `MARKETING_IP_HASH_SALT` environment secret for `
 
 Dispatch [DEV design sweep users](.github/workflows/dev-sweep-users.yml) from `main` with `environment=dev`. With the `DEV_SWEEP_JOURNEY_PASSWORDS` secret configured in the protected `dev` environment, the dispatch applies those passwords to the existing Console sweep accounts and three Portal sender accounts in the same synthetic tenant. Two senders each have one known shipment and the third has none. Before setup, the dispatch provisions the original three sweep accounts with generated passwords. The workflow checks both recipient certificate fingerprints before provisioning and produces one CMS artifact encrypted for the local and hosted recipients. Use the successful run ID before the encrypted artifact expires after one day.
 
+The primary sweep shipment carries a synthetic recipient for the public tracking check, and the [sweep test](tests/unit/ops/dev-sweep-users.test.js) shows how to derive its reference and verification digits from the fixture keys.
+
 Run `node scripts/dev/fetch-sweep-credentials.mjs --run <id> --key <path> --out <path>` with an authorized GitHub CLI and OpenSSL on `PATH`. Set `GH_CLI` to the GitHub CLI executable if needed. Choose a new output file outside Git worktrees, feed it directly to the sweep runner and remove it after the sweep. Keep credential entry and the file out of logs, captures and issues.
 
 For stable DEV owner sign-ins, opt in with `owner_accounts=true` on the same dispatch. The workflow provisions a dedicated synthetic tenant with a sender and sample shipments. The operator uses the built-in tenant-scoped `ops_admin` role for Console and Console V2, and the sender uses sender-scoped `sender_user` for Portal.
