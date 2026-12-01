@@ -3483,6 +3483,146 @@
         "customerNotes": "ملاحظات العميل"
       }
     },
+    "marketplace": {
+      "requestCreate": {
+        "title": "طلب السوق",
+        "description": "أنشئ الطلب عبر سجل أنواع الطلبات والحمولات المبنية على المخطط.",
+        "sectionTitle": "إنشاء طلب",
+        "sectionDescription": "تأتي الحقول والتسميات وبنية الحمولة من صفوف أنواع طلبات السوق.",
+        "errors": {
+          "kindRequired": "نوع الطلب مطلوب.",
+          "titleRequired": "العنوان مطلوب.",
+          "payloadNotObject": "يجب أن تكون الحمولة كائن JSON.",
+          "poolNotCanonical": "يجب أن يأتي اختيار المجموعة الخاصة من قائمة البحث المعتمدة.",
+          "poolInvalid": "اختيار المجموعة الخاصة غير صالح.",
+          "unreachable": "تعذّر إنشاء الطلب قبل الوصول إلى واجهة برمجة التطبيقات.",
+          "failed": "تعذّر إنشاء الطلب."
+        },
+        "success": {
+          "created": "تم إنشاء الطلب.",
+          "published": "تم إنشاء الطلب ونشره."
+        },
+        "form": {
+          "defaultTitle": "طلب سوق جديد",
+          "empty": "لا تتوفر حاليًا أنواع طلبات لهذا النطاق.",
+          "kind": "نوع الطلب",
+          "title": "العنوان",
+          "summary": "الملخص",
+          "summaryPlaceholder": "النطاق واتفاقية مستوى الخدمة وملاحظات التنفيذ الرئيسية",
+          "privatePool": "مؤسسات المجموعة الخاصة",
+          "privatePoolPlaceholder": "اختر موردي السوق المرئيين",
+          "privatePoolIds": "معرّفات مؤسسات المجموعة الخاصة",
+          "privatePoolIdsPlaceholder": "org-id-1, org-id-2",
+          "payload": "حمولة الطلب",
+          "publishNow": "النشر فور الإنشاء",
+          "saving": "جارٍ الحفظ...",
+          "submit": "إنشاء طلب",
+          "fieldsHint": "تتغير الحقول الدقيقة حسب نوع الطلب وصفوف المخطط."
+        }
+      },
+      "requestWorkspace": {
+        "description": "تبقى مقارنة العروض وضوابط الطرح والعقود والتنفيذ كلها على طلب السوق المعتمد.",
+        "unknownStatus": "غير معروف",
+        "noSummary": "لا يوجد ملخص مسجل.",
+        "unavailable": {
+          "title": "طلب السوق",
+          "description": "تعذّر تحميل مساحة عمل الطلب لهذا المستخدم وهذا الطلب.",
+          "section": "غير متاح",
+          "fallback": "مساحة عمل الطلب غير متاحة."
+        },
+        "sections": {
+          "overview": "نظرة عامة على الطلب",
+          "privatePool": "المجموعة الخاصة",
+          "offers": "العروض",
+          "contracts": "العقود والتنفيذ",
+          "disputes": "النزاعات"
+        },
+        "release": {
+          "submit": "تحديث الطرح",
+          "stateLabel": "حالة الطرح",
+          "failed": "تعذّر الطرح.",
+          "updated": "تم تحديث الطرح إلى {releaseState}."
+        },
+        "privatePool": {
+          "empty": "لا يوجد أعضاء في المجموعة الخاصة لهذا الطلب.",
+          "supplierOrganization": "مؤسسة المورّد",
+          "unknownSupplier": "مورّد غير معروف"
+        },
+        "offers": {
+          "empty": "لم تُقدَّم أي عروض بعد.",
+          "statusFallback": "مقدَّم",
+          "noMessage": "لم تُرفق رسالة بالعرض."
+        },
+        "counter": {
+          "submit": "عرض مضاد",
+          "messageLabel": "الرسالة",
+          "messagePlaceholder": "الشروط المضادة",
+          "termsLabel": "الشروط بصيغة JSON",
+          "pricingLabel": "التسعير بصيغة JSON",
+          "failed": "تعذّر تقديم العرض المضاد.",
+          "submitted": "تم تقديم العرض المضاد."
+        },
+        "award": {
+          "submit": "ترسية العرض",
+          "reasonLabel": "سبب الترسية",
+          "reasonPlaceholder": "أفضل اتفاقية مستوى خدمة / مزوّد مفضّل",
+          "termsLabel": "شروط الترسية بصيغة JSON",
+          "failed": "تعذّرت الترسية.",
+          "awarded": "تمت ترسية العرض."
+        },
+        "contracts": {
+          "heading": "العقود",
+          "empty": "لا توجد عقود بعد.",
+          "statusFallback": "قيد الانتظار",
+          "open": "فتح غرفة العقد"
+        },
+        "workPackages": {
+          "heading": "حزم العمل",
+          "empty": "لم تُنشأ أي حزم عمل بعد.",
+          "statusFallback": "غير معروفة",
+          "label": "حزمة عمل",
+          "reference": "حزمة عمل {reference}"
+        },
+        "disputes": {
+          "empty": "لا توجد نزاعات مرتبطة بهذا الطلب.",
+          "statusFallback": "مفتوح",
+          "untitled": "نزاع بلا عنوان",
+          "noDescription": "لا يوجد وصف مسجل للنزاع."
+        }
+      },
+      "participantRequests": {
+        "description": "راجع طلبات الانضمام إلى السوق من السائقين المستقلين والمستأجرين المزوّدين.",
+        "meError": "تعذّر تحميل ملف المراجع الحالي.",
+        "errors": {
+          "invalidId": "معرّف الطلب غير صالح.",
+          "invalidDecision": "اختر قرارًا صالحًا.",
+          "documentTooLong": "يجب ألا يتجاوز كل نوع مستند مطلوب 100 حرف.",
+          "invalidRedirect": "يجب أن تكون إعادة توجيه الدعوة عنوان URL مستضافًا بصيغة http/https وليس localhost.",
+          "redirectRequired": "يتطلب اعتماد السائقين المستقلين إعادة توجيه دعوة مستضافة.",
+          "configUnavailable": "إعدادات تشغيل Supabase غير متاحة.",
+          "urlMissing": "عنوان URL لتشغيل Supabase مفقود.",
+          "sessionRequired": "تلزم جلسة مراجع موثّقة.",
+          "unreachable": "تعذّر طلب المراجعة قبل الوصول إلى واجهة برمجة التطبيقات.",
+          "failedStatus": "تعذّر طلب المراجعة (رمز الحالة {status}).",
+          "documentsNotConfirmed": "لم تؤكد واجهة برمجة التطبيقات مراجعة معلّقة للمستندات الإضافية. أعد تحميل الطلب قبل إعادة المحاولة."
+        },
+        "success": {
+          "approved": "تم اعتماد المشارك في السوق.",
+          "documentsRequested": "تم طلب مستندات إضافية. يبقى الطلب معلّقًا.",
+          "rejected": "تم رفض المشارك في السوق."
+        },
+        "reviewStatus": "حالة المراجعة",
+        "reviewedAtBy": "تمت المراجعة في {at} بواسطة {by}.",
+        "reviewedAt": "تمت المراجعة في {at}.",
+        "reviewedBy": "تمت المراجعة بواسطة {by}.",
+        "requestedDocuments": "المستندات المطلوبة",
+        "provisioningError": "خطأ في التهيئة",
+        "errorCode": "الرمز: {code}",
+        "applyReview": "تطبيق المراجعة",
+        "alreadyProcessed": "تمت معالجة هذا الطلب مسبقًا.",
+        "capabilityRequired": "تلزم صلاحية مراجعة المشاركين في السوق."
+      }
+    },
     "shipmentStepper": {
       "ariaLabel": "تقدم حالة الشحنة",
       "steps": {
