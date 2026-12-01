@@ -15,6 +15,8 @@ name: Warm CI caches
       - scripts/edge/verify-label-renderer-preview.cjs
       - scripts/edge/runtime-image-contract.cjs
       - .github/actions/label-renderer-runtime/action.yml
+      - scripts/edge/install-pinned-deno.sh
+      - .github/actions/pinned-deno/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -52,6 +54,11 @@ jobs:
         uses: ./.github/actions/ci-chromium
         with:
           warm: 'true'
+      - name: Populate the pinned Deno cache
+        if: github.event_name == 'push'
+        uses: ./.github/actions/pinned-deno
+        with:
+          save: 'true'
 
   warm-label-renderer:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
