@@ -1233,22 +1233,29 @@ describe("ResourceImportPage", () => {
     renderPage();
 
     await screen.findByText("Universal import");
-    const file = new File(["xlsx"], "recipients.xlsx", {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    Object.defineProperty(file, "arrayBuffer", {
-      value: async () => new ArrayBuffer(16),
-    });
+    jest.useFakeTimers();
+    try {
+      const file = new File(["xlsx"], "recipients.xlsx", {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () => new ArrayBuffer(16),
+      });
 
-    fireEvent.change(screen.getByTestId("resource-import-file-input"), {
-      target: { files: [file] },
-    });
+      fireEvent.change(screen.getByTestId("resource-import-file-input"), {
+        target: { files: [file] },
+      });
 
-    await waitFor(() =>
-      expect(uiClient.resourceImports.prepare).toHaveBeenCalledTimes(1),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    expect(uiClient.resourceImports.prepare).toHaveBeenCalledTimes(1);
+      await waitFor(() =>
+        expect(uiClient.resourceImports.prepare).toHaveBeenCalledTimes(1),
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1000);
+      });
+      expect(uiClient.resourceImports.prepare).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("uses a scoped reference picker for shared values when the import field references another resource", async () => {

@@ -165,7 +165,6 @@ describe('i18n area catalogs', () => {
       expect(view.result.current.mountId).toBe(1);
       expect(mounts).toBe(1);
 
-      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(consoleError.mock.calls.flat().join('\n')).not.toMatch(/suspended inside an `act` scope/);
     } finally {
       consoleError.mockRestore();

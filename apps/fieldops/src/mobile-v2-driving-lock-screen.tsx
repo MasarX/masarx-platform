@@ -6,7 +6,8 @@
 // explicit safety bypass is logged via decision_log."
 
 import * as React from "react";
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxRow } from "./mobile-v2-primitives";
@@ -24,6 +25,8 @@ import {
   formatMobileV2Speed,
   type MobileV2UnitSystem,
 } from "./mobile-v2-ops-helpers";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2DrivingLockNextStop {
   readonly tracking: string;

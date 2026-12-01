@@ -4,7 +4,7 @@
 // per-screen PNGs into __screenshots__/visual-diff/ for side-by-side
 // review. Run only when both dev servers are up.
 
-import { test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 
 const DESIGN_URL = "http://localhost:8090/canvas.html"; // canvas-mode copy with showCanvas=true
@@ -117,9 +117,10 @@ for (const [id, label] of IMPL_SCREENS) {
   test(`impl screen · ${id}`, async ({ page, baseURL }) => {
     // Use the real impl base URL (8082) since baseURL is set up for it.
     await page.goto(`${baseURL}${IMPL_GALLERY_URL}`, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(800);
-    await page.getByText(new RegExp(`^${label}$`)).first().click();
-    await page.waitForTimeout(400);
+    const screen = page.getByText(new RegExp(`^${label}$`)).first();
+    await screen.click();
+    // The active rail entry uses the gallery's semibold weight.
+    await expect(screen).toHaveCSS("font-weight", "600");
     await shotFrame(page, `impl-${id}`);
   });
 }
@@ -150,14 +151,13 @@ const IMPL_SHEETS: ReadonlyArray<readonly [string, string]> = Object.freeze([
 for (const [id, chipLabel] of IMPL_SHEETS) {
   test(`impl sheet · ${id}`, async ({ page, baseURL }) => {
     await page.goto(`${baseURL}${IMPL_GALLERY_URL}`, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(800);
     await page
       .getByRole("button", { name: new RegExp(`Open ${chipLabel} sheet`, "i") })
       .first()
       .click();
     // Wait for the bottom sheet primitive to render (it always exposes a
     // "Close sheet" button when open).
-    await page.waitForTimeout(600);
+    await expect(page.getByRole("button", { name: /Close sheet/i }).first()).toBeVisible();
     await shotFrame(page, `impl-sheet-${id}`);
   });
 }
