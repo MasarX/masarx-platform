@@ -6,6 +6,7 @@ const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { evaluate, summarize } = require('../../../scripts/deploy/apply-guard.cjs');
 const { inspectPendingMigrations, pendingRisks, sqlRisk } = require('../../../scripts/deploy/check-pending-migrations.cjs');
+const { MAX_SQL_NESTING_DEPTH } = require('../../../scripts/ops/ci/migration-routines');
 
 const root = resolve(__dirname, '../../..');
 const source = path => readFileSync(join(root, path), 'utf8');
@@ -46,6 +47,153 @@ test.each([
   'CREATE FUNCTION clean_fixture() RETURNS void LANGUAGE sql AS $$ DELETE FROM fixture; $$;',
 ])('permits additive, scoped or inert fixture SQL %s', sql => {
   expect(sqlRisk(sql)).toBe('');
+});
+
+const computedHelper = `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS int
+LANGUAGE plpgsql AS $$ BEGIN EXECUTE command; RETURN 1; END; $$;`;
+
+test.each([
+  ['SELECT', "SELECT pg_temp.run_fixture('SELECT 1');"],
+  ['PERFORM in DO', "DO $$ BEGIN PERFORM pg_temp.run_fixture('SELECT 1'); END; $$;"],
+  ['WITH', "WITH x AS (SELECT pg_temp.run_fixture('SELECT 1')) SELECT * FROM x;"],
+  ['INSERT SELECT', "INSERT INTO fixture SELECT pg_temp.run_fixture('SELECT 1');"],
+  ['catalog argument', "SELECT pg_temp.run_fixture(pg_get_functiondef('public.example()'::regprocedure));"],
+  ['transitive call', `CREATE FUNCTION pg_temp.forward_fixture() RETURNS int LANGUAGE sql
+    AS $$ SELECT pg_temp.run_fixture('SELECT 1'); $$;
+    SELECT pg_temp.forward_fixture();`],
+])('holds computed execution in a same-file helper reached through %s', (_name, invocation) => {
+  expect(sqlRisk(`${computedHelper}\n${invocation}`)).toContain('dynamic SQL could not be screened');
+});
+
+describe.each([
+  ['declared directly', computedHelper],
+  ['declared by dollar-quoted EXECUTE', 'EXECUTE $ddl$' + computedHelper + '$ddl$;'],
+  ['declared by single-quoted EXECUTE', "EXECUTE '" + computedHelper.replaceAll("'", "''") + "';"],
+  ['declared by EXECUTE format with a schema placeholder',
+    `EXECUTE format($ddl$${computedHelper.replace('pg_temp.', '%I.')}$ddl$, 'pg_temp');`],
+  ['declared by EXECUTE format with a routine name placeholder',
+    `EXECUTE format($ddl$${computedHelper.replace('run_fixture', '%I')}$ddl$, 'run_fixture');`],
+  ['declared by EXECUTE format without placeholders', `EXECUTE format($ddl$${computedHelper}$ddl$);`],
+])('helper %s inside DO', (_shape, definition) => {
+  test.each([
+    ['called inside the block', "PERFORM pg_temp.run_fixture('SELECT 1');", '',
+      'same-file routine: dynamic SQL could not be screened'],
+    ['called after the block', '', "SELECT pg_temp.run_fixture('SELECT 1');",
+      'same-file routine: dynamic SQL could not be screened'],
+    ['left uncalled', '', '', ''],
+  ])('%s', (_timing, inside, after, risk) => {
+    const sql = `DO $block$
+      BEGIN
+        IF true THEN ${definition} END IF;
+        ${inside}
+      END $block$;
+      ${after}`;
+    expect(sqlRisk(sql)).toBe(risk);
+  });
+});
+
+test('holds a called helper created inside another routine', () => {
+  const sql = `CREATE FUNCTION pg_temp.make_fixture() RETURNS void LANGUAGE plpgsql AS $outer$
+    BEGIN
+      ${computedHelper}
+    END; $outer$;
+    SELECT pg_temp.make_fixture();
+    SELECT pg_temp.run_fixture('SELECT 1');`;
+  expect(sqlRisk(sql)).toBe('same-file routine: dynamic SQL could not be screened');
+});
+
+test('follows calls from a rendered routine body through a schema placeholder', () => {
+  const sql = `${computedHelper}
+    DO $block$ BEGIN
+      EXECUTE format($ddl$CREATE FUNCTION pg_temp.forward_fixture() RETURNS int
+        LANGUAGE sql AS $$ SELECT %I.run_fixture('SELECT 1'); $$;$ddl$, 'pg_temp');
+    END $block$;
+    SELECT pg_temp.forward_fixture();`;
+  expect(sqlRisk(sql)).toBe('same-file routine: dynamic SQL could not be screened');
+});
+
+test('holds migrations that exceed the routine collection depth limit', () => {
+  let sql = 'PERFORM 1;';
+  const wrap = (depth, body) => `CREATE FUNCTION pg_temp.fixture_${depth}() RETURNS void
+    LANGUAGE plpgsql AS $body_${depth}$ BEGIN ${body} END; $body_${depth}$;`;
+  for (let depth = 1; depth <= MAX_SQL_NESTING_DEPTH; depth += 1) sql = wrap(depth, sql);
+  expect(sqlRisk(sql)).toBe('');
+  expect(sqlRisk(wrap(MAX_SQL_NESTING_DEPTH + 1, sql))).toContain('SQL routine collection exceeded the nesting limit');
+});
+
+test('holds computed execution in a procedure reached through CALL', () => {
+  const procedure = `CREATE PROCEDURE pg_temp.run_fixture(command text)
+    LANGUAGE plpgsql AS $$ BEGIN EXECUTE command; END; $$;`;
+  expect(sqlRisk(`${procedure}\nCALL pg_temp.run_fixture('SELECT 1');`))
+    .toContain('dynamic SQL could not be screened');
+});
+
+test('holds destructive SQL in a called helper', () => {
+  const procedure = `CREATE PROCEDURE pg_temp.clear_fixture() LANGUAGE sql
+    BEGIN ATOMIC TRUNCATE TABLE fixture; END;`;
+  expect(sqlRisk(`${procedure}\nCALL pg_temp.clear_fixture();`)).toContain('destructive schema change');
+});
+
+test('holds a called helper whose body cannot be screened', () => {
+  const sql = `CREATE FUNCTION pg_temp.foreign_fixture(integer) RETURNS integer
+    LANGUAGE internal AS 'int4abs'; SELECT pg_temp.foreign_fixture(1);`;
+  expect(sqlRisk(sql)).toContain('SQL routine body could not be screened');
+});
+
+test('permits an uncalled helper and a called helper with static safe SQL', () => {
+  const sql = `${computedHelper}
+    GRANT EXECUTE ON FUNCTION pg_temp.run_fixture(text) TO fixture_reader;
+    CREATE FUNCTION pg_temp.read_fixture() RETURNS int LANGUAGE sql RETURN 1;
+    CREATE FUNCTION pg_temp.static_fixture() RETURNS void LANGUAGE plpgsql
+      AS $$ BEGIN EXECUTE 'SELECT 1'; END; $$;
+    SELECT pg_temp.read_fixture(), pg_temp.static_fixture();`;
+  expect(sqlRisk(sql)).toBe('');
+});
+
+test('distinguishes a grant signature from a helper call in the same DO block', () => {
+  const guard = "EXISTS (SELECT FROM pg_roles WHERE rolname = 'fixture_reader')";
+  const sql = `${computedHelper}
+    DO $$ BEGIN
+      IF ${guard} THEN
+        GRANT EXECUTE ON FUNCTION pg_temp.run_fixture(text) TO fixture_reader;
+      END IF;
+    END $$;`;
+  expect(sqlRisk(sql)).toBe('');
+  expect(sqlRisk(sql.replace(guard, "pg_temp.run_fixture('SELECT 1') > 0")))
+    .toContain('dynamic SQL could not be screened');
+});
+
+test('holds RETURN QUERY EXECUTE in a called helper when the query is computed', () => {
+  const sql = `CREATE FUNCTION pg_temp.read_fixture(command text) RETURNS SETOF int
+    LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY EXECUTE command; END; $$;
+    SELECT pg_temp.read_fixture('SELECT 1');`;
+  expect(sqlRisk(sql)).toContain('dynamic SQL could not be screened');
+});
+
+test('releases a called helper only for an approval of the migration bytes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pending-helper-'));
+  const file = '20260101000100_pending.sql';
+  const sql = `${computedHelper}\nSELECT pg_temp.run_fixture('SELECT 1');\n`;
+  const screen = approvals => pendingRisks(dir, '20260101000000', approvals);
+  try {
+    writeFileSync(join(dir, file), sql);
+    expect(screen([])).toEqual([expect.stringContaining(`${file} (same-file routine:`)]);
+    expect(screen([{
+      file, sha256: createHash('sha256').update(sql).digest('hex'), issue: 1,
+      actor: 'fixture-bot', approvedAt: '2026-01-01T00:00:00Z', reason: 'Fixture helper',
+    }])).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('screens the full migration inventory for newly required helper approvals', () => {
+  const approvalFile = 'config/deploy/destructive-migrations.json';
+  const approvals = JSON.parse(source(approvalFile));
+  const risks = pendingRisks(join(root, 'supabase/migrations'), '0000000000', approvals);
+  // Earlier holds keep their existing scope. Every newly held file needs a hash-bound row.
+  expect(risks.filter(risk => risk.includes(' (same-file routine:') ||
+    !risk.endsWith(`; no approval row in ${approvalFile})`))).toEqual([]);
 });
 
 test('reads only migrations newer than the linked applied revision', () => {

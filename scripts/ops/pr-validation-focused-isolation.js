@@ -751,4 +751,5 @@ module.exports = {
   lexSqlForIsolation,
   splitTopLevelSqlStatements,
   calledFunctions,
+  findMatchingCloseParen,
 };

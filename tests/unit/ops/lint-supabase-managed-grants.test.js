@@ -209,6 +209,39 @@ END;$$;
 CALL pg_temp.apply_example_procedure();`,
     lines: [3, 8],
   },
+  ...[
+    ['declared directly', catalogApplyFunction],
+    ['declared by dollar-quoted EXECUTE', 'EXECUTE $ddl$' + catalogApplyFunction + '$ddl$;'],
+    ['declared by single-quoted EXECUTE', "EXECUTE '" + catalogApplyFunction.replaceAll("'", "''") + "';"],
+    ['declared by EXECUTE format with a schema placeholder',
+      `EXECUTE format($ddl$${catalogApplyFunction.replace('pg_temp.', '%I.')}$ddl$, 'pg_temp');`,
+      'CREATE FUNCTION %I.apply_example'],
+    ['declared by EXECUTE format without placeholders', `EXECUTE format($ddl$${catalogApplyFunction}$ddl$);`],
+  ].flatMap(([shape, definition, dynamicTarget]) => [
+    ['called inside the block', 'PERFORM pg_temp.apply_example();', '', [5]],
+    ['called after the block', '', 'SELECT pg_temp.apply_example();', [5]],
+    ['left uncalled', '', '', []],
+  ].map(([timing, inside, after, lines]) => ({
+    name: `checks a helper ${shape} in DO and ${timing}`,
+    source: `DO $block$
+BEGIN
+  IF true THEN ${definition} END IF;
+  ${inside}
+END $block$;
+${after}`,
+    lines,
+    dynamicTarget,
+  }))),
+  {
+    name: 'rejects catalog execution in a called helper created inside another function',
+    source: `CREATE FUNCTION pg_temp.make_fixture() RETURNS void LANGUAGE plpgsql AS $outer$
+BEGIN
+  ${catalogApplyFunction}
+END; $outer$;
+SELECT pg_temp.make_fixture();
+SELECT pg_temp.apply_example();`,
+    lines: [5],
+  },
   {
     name: 'rejects a transitive call to a same-file function',
     source: `${catalogApplyFunction}
@@ -259,6 +292,24 @@ END;`,
 END;$$;`,
     lines: [2],
   },
+  {
+    name: 'rejects a catalog definition passed directly to a same-file helper',
+    source: `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE command;
+END;$$;
+SELECT pg_temp.run_fixture(pg_get_functiondef('public.example()'::regprocedure));`,
+    lines: [3],
+  },
+  {
+    name: 'permits a catalog read outside the invoked helper arguments',
+    source: `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE command;
+END;$$;
+SELECT pg_get_functiondef('public.example()'::regprocedure), pg_temp.run_fixture('SELECT 1');`,
+    lines: [],
+  },
   ...[
     'pg_temp.apply_example(language text) RETURNS int',
     'pg_temp.apply_example() RETURNS TABLE(language text)',
@@ -283,7 +334,7 @@ BEGIN
 END $$;`,
     lines: [6],
   })),
-])('$name in a changed migration', ({ source, lines }) => {
+])('$name in a changed migration', ({ source, lines, dynamicTarget }) => {
   const file = 'supabase/migrations/20990101000000_example.sql';
   const absoluteFile = path.resolve(__dirname, '../../..', file);
   const originalRead = fs.readFileSync;
@@ -297,10 +348,11 @@ END $$;`,
         listChangedActiveMigrations: () => [file],
       }));
       const { main } = require('../../../scripts/ops/ci/lint-supabase-managed-grants');
-      if (lines.length === 0) {
+      if (lines.length === 0 && !dynamicTarget) {
         expect(() => main(['--base', 'test-base'])).not.toThrow();
       } else {
         const expected = lines.map(line => `${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
+        if (dynamicTarget) expected.unshift(`${file}:3: unresolved-dynamic-target: ${dynamicTarget}`);
         expect(() => main(['--base', 'test-base'])).toThrow(expected.join('\n'));
       }
     });
