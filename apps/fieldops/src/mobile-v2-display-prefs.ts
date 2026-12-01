@@ -1,7 +1,7 @@
 // Mobile V2 display preferences — user-controlled (theme, locale, direction,
-// density) persisted in canonical KV. Per AGENTS.md Mobile Field Ops Policy
-// Contract these are user preferences, NOT policy-governed; ux_safety_policy
-// governs accessibility floors only (motion-reduce, contrast minimum, etc).
+// density) persisted in canonical KV. Locale and density are user
+// preferences; the theme is the driver's choice within the tenant display
+// policy (#992, resolveMobileV2ThemeChoices below).
 //
 // Coexists with mobile-shell-display.ts which serves V1 screens (light/dark
 // only). V2 introduces a third "hivis" theme and the design's locale catalog
@@ -12,8 +12,10 @@
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
+import { type MobileDisplayPolicy, resolveEffectiveTheme } from "./mobile-shell-display";
 import {
   MOBILE_V2_DEFAULT_THEME,
+  MOBILE_V2_THEME_KEYS,
   resolveMobileV2ThemeKey,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
@@ -112,6 +114,41 @@ export function resolveMobileV2Density(candidate: unknown): MobileV2DensityMode 
     if (lowered === "comfy" || lowered === "compact") return lowered;
   }
   return MOBILE_V2_DEFAULT_DENSITY;
+}
+
+// ---------------------------------------------------------------------------
+// Tenant display policy (#992)
+// ---------------------------------------------------------------------------
+
+/**
+ * The V2 themes the tenant display policy offers, in Display order. A locked
+ * policy offers only its forced theme, from the shell's own resolver. A free
+ * choice offers the permitted light and dark, plus Hi-Vis, which has no policy
+ * value; "system" has no V2 theme and is ignored (Design decision on #992).
+ */
+export function resolveMobileV2ThemeChoices(
+  policy: MobileDisplayPolicy,
+): ReadonlyArray<MobileV2ThemeKey> {
+  if (!policy.enabled || !policy.allowThemeSelect) {
+    const forced = resolveEffectiveTheme({ storedValue: null, policy });
+    return Object.freeze([forced === "system" ? MOBILE_V2_DEFAULT_THEME : forced]);
+  }
+  const permitted: ReadonlyArray<string> = policy.allowedThemes;
+  return Object.freeze(
+    MOBILE_V2_THEME_KEYS.filter((key) => key === "hivis" || permitted.includes(key)),
+  );
+}
+
+/**
+ * The theme the shell applies: the saved one when offered, else the V2
+ * default when offered (a free choice), else the forced theme.
+ */
+export function resolveMobileV2EffectiveTheme(
+  saved: MobileV2ThemeKey,
+  choices: ReadonlyArray<MobileV2ThemeKey>,
+): MobileV2ThemeKey {
+  if (choices.includes(saved)) return saved;
+  return choices.includes(MOBILE_V2_DEFAULT_THEME) ? MOBILE_V2_DEFAULT_THEME : choices[0];
 }
 
 // ---------------------------------------------------------------------------
