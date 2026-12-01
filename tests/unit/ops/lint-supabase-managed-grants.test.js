@@ -259,6 +259,30 @@ END;`,
 END;$$;`,
     lines: [2],
   },
+  ...[
+    'pg_temp.apply_example(language text) RETURNS int',
+    'pg_temp.apply_example() RETURNS TABLE(language text)',
+  ].map(signature => ({
+    name: `rejects a same-file call when ${signature} names a parameter or column language`,
+    source: `CREATE FUNCTION ${signature} LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$;
+SELECT * FROM pg_temp.apply_example(${signature.startsWith('pg_temp.apply_example(language') ? "'x'" : ''});`,
+    lines: [3],
+  })),
+  ...['routine_definition FROM routines', 'view_definition FROM views'].map(read => ({
+    name: `rejects computed execution of an unqualified information_schema ${read.split(' ')[0]}`,
+    source: `SET search_path = information_schema, pg_catalog;
+DO $$
+DECLARE definition text;
+BEGIN
+  SELECT ${read} LIMIT 1 INTO definition;
+  EXECUTE definition;
+END $$;`,
+    lines: [6],
+  })),
 ])('$name in a changed migration', ({ source, lines }) => {
   const file = 'supabase/migrations/20990101000000_example.sql';
   const absoluteFile = path.resolve(__dirname, '../../..', file);

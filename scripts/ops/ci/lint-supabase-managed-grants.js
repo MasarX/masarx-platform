@@ -86,12 +86,24 @@ function scanFile(filePath, source, rules = policy) {
 const catalogDefinitionRelations = new Set([
   'pg_proc', 'pg_attrdef', 'pg_constraint', 'pg_index', 'pg_trigger', 'pg_rewrite', 'pg_policy',
   'pg_views', 'pg_matviews', 'pg_indexes', 'pg_rules', 'pg_policies',
+  // Definition columns catch information_schema reads made unqualified through search_path.
+  'routine_definition', 'view_definition',
 ]);
 const executePrefixes = new Set(['begin', 'then', 'else', 'loop', 'in', 'for', 'query']);
 const executeClauses = new Set(['into', 'using', 'loop']);
 const isLiteral = token => token?.type === 'string' || token?.type === 'dollar_body';
 const isWord = (token, word) => token?.type === 'identifier' && token.value === word;
 const isPlpgsql = token => (token?.literal ?? token?.value) === 'plpgsql';
+
+// The LANGUAGE clause sits outside parentheses; a parameter or result column may be named language.
+function languageIndex(tokens) {
+  let depth = 0;
+  return tokens.findIndex(token => {
+    if (token.value === '(') depth += 1;
+    else if (token.value === ')') depth -= 1;
+    return depth === 0 && isWord(token, 'language');
+  });
+}
 
 function readsCatalogDefinition(token, index, tokens) {
   if (token.type !== 'identifier' && token.type !== 'quoted_identifier') return false;
@@ -116,7 +128,8 @@ function addCatalogExecuteLines(body, lexedBody, lines) {
 }
 
 // The lint follows same-file calls by name. It does not trace catalog values passed
-// between blocks or read by SQL inside an EXECUTEd string.
+// between blocks, catalog reads or calls written inside an EXECUTEd string, calls made
+// through a parameter default, operator or aggregate, or calls fired by triggers.
 // The pending-migration deploy screen still holds DO blocks with dynamic SQL for approval.
 function catalogExecuteLines(source) {
   const lines = new Set();
@@ -135,9 +148,9 @@ function catalogExecuteLines(source) {
   for (let index = 0; index < statements.length; index += 1) {
     const { tokens } = statements[index];
     if (isWord(tokens[0], 'do')) {
-      const languageIndex = tokens.findIndex(token => isWord(token, 'language'));
-      if (languageIndex >= 0 && !isPlpgsql(tokens[languageIndex + 1])) continue;
-      const body = tokens[languageIndex === 1 ? 3 : 1];
+      const languageAt = languageIndex(tokens);
+      if (languageAt >= 0 && !isPlpgsql(tokens[languageAt + 1])) continue;
+      const body = tokens[languageAt === 1 ? 3 : 1];
       if (!isLiteral(body)) continue;
       const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
       addCatalogExecuteLines(body, lexedBody, lines);
@@ -153,8 +166,8 @@ function catalogExecuteLines(source) {
       const executeLines = new Set();
       const bodyStatements = [];
       if (body) {
-        const languageIndex = tokens.findIndex(token => isWord(token, 'language'));
-        const token = languageIndex >= 0 ? tokens[languageIndex + 1] : undefined;
+        const languageAt = languageIndex(tokens);
+        const token = languageAt >= 0 ? tokens[languageAt + 1] : undefined;
         const language = token?.literal ?? token?.value;
         if (language === 'plpgsql' || language === 'sql') {
           const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
