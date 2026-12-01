@@ -284,6 +284,14 @@ connection file, including the seeded accounts and records.
 [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
 [Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
 
+The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
+starts Console and Portal against the disposable backend. Each case generates a
+tenant operator and shipments. The tests check persisted amendments, soft
+cancellations, the expired cancellation guard and audit attribution. The job
+runs Portal cancellation ten times with zero retries. Failure artifacts retain
+the tested commit, screenshots and a Playwright action trace with network and
+credential-bearing fields removed for one day.
+
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
 and parcel scans in the exported FieldOps web app. Its run artifact contains
