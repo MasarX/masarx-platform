@@ -2187,6 +2187,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           appliedTheme={appliedTheme}
           localStores={{ outboxStore, cacheStore, appQueryClient: queryClient }}
           lookupCache={cacheStore}
+          displayPolicy={displayPolicy}
         />
         </FieldOpsV2Gate>
       );

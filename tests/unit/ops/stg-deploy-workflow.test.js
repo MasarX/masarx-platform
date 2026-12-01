@@ -122,6 +122,51 @@ test.each([
     }
   });
 
+test('DEV and staging build Landing with the configured site key and publish the matching Edge secret', () => {
+  const guard = database.steps.find(step => step.id === 'turnstile-config');
+  expect(guard.env).toEqual({
+    LANDING_TURNSTILE_SITE_KEY: '${{ vars.LANDING_TURNSTILE_SITE_KEY }}',
+    HAS_MARKETING_TURNSTILE_SECRET_KEY: "${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}",
+  });
+  expect(guard.if).toBeUndefined();
+  expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
+
+  for (const name of ['landing', 'landing-stg']) {
+    const job = workflow.jobs[name];
+    const build = job.steps.find(step => step.name === 'Build landing and install locked CLIs');
+    expect(job.environment).toBe(database.environment);
+    expect(job.needs).toContain('database');
+    expect(job.if).toContain("needs.database.result == 'success'");
+    expect(build.env.LANDING_TURNSTILE_SITE_KEY).toBe(guard.env.LANDING_TURNSTILE_SITE_KEY);
+    expect(Object.keys(build.env)).not.toContain('MARKETING_TURNSTILE_SECRET_KEY');
+  }
+
+  expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe('${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}');
+  const writeSecret = 'printf \'MARKETING_TURNSTILE_SECRET_KEY=%s\\n\' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"';
+  const publish = deploy.run.match(/^"\$cli" secrets set .* --env-file "\$secret_file"$/gm);
+  expect(publish).toHaveLength(1);
+  expect(deploy.run.indexOf(writeSecret)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
+  expect(deploy.run.indexOf(writeSecret)).toBeLessThan(deploy.run.indexOf(publish[0]));
+});
+
+test.each([
+  ['fixture-site', 'true', null],
+  ['', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['  ', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['fixture-site', 'false', 'MARKETING_TURNSTILE_SECRET_KEY'],
+  ['fixture-site', '', 'MARKETING_TURNSTILE_SECRET_KEY'],
+])('hosted Turnstile configuration checks site key %j and secret presence %j', (siteKey, hasSecret, missing) => {
+  const guard = database.steps.find(step => step.id === 'turnstile-config');
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
+    env: { PATH: process.env.PATH, LANDING_TURNSTILE_SITE_KEY: siteKey, HAS_MARKETING_TURNSTILE_SECRET_KEY: hasSecret },
+    encoding: 'utf8',
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(missing ? 1 : 0);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe(missing ? `::error::${missing} is required for the hosted Landing deploy.\n` : '');
+});
+
 test.each([
   ['stg', 'true', 0],
   ['dev', 'true', 1],
