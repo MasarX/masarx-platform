@@ -1,3 +1,4 @@
+import { StatusText } from "./src/mobile-status-announcement";
 import { createPendingEvidence, encodeEvidenceBytes, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear, type PendingEvidence, type EvidenceScope } from "./src/mobile-pending-evidence";
 import { MobileRealMap } from "./src/mobile-real-map";
 import { ContactlessPodQR } from "./src/components/ContactlessPodQR";
@@ -857,9 +858,9 @@ function ComposerReadiness({ result, pending, strings, styles }: {
   return (
     <View testID="mobile-composer-readiness" style={styles.noticeCard}>
       <Text accessibilityRole="header" style={styles.noticeText}>{copy.title}</Text>
-      <Text accessibilityLiveRegion="polite" style={styles.noticeSubtext}>
+      <StatusText politeness="polite" style={styles.noticeSubtext}>
         {pending ? copy.pending : result.error ? copy.needed : copy.ready}
-      </Text>
+      </StatusText>
       {result.checks.map(check => (
         <Text key={check.key} testID={`mobile-composer-readiness-${check.key}`} style={styles.noticeSubtext}>
           {strings.composerReadinessLabels[check.key]}{": "}{strings.composerReadinessStates[pending ? "pending" : check.status]}
@@ -1759,12 +1760,12 @@ function SignInScreen({
           <Text style={styles.subtitle}>{strings.auth.signupBrowser}</Text>
         </Pressable>
         <Text style={styles.subtitle}>{driverSignupUrl ? strings.auth.signupPending : strings.auth.signupUnavailable}</Text>
-        {errorMessage ? <Text style={styles.authError}>{errorMessage}</Text> : null}
+        {errorMessage ? <StatusText politeness="assertive" style={styles.authError}>{errorMessage}</StatusText> : null}
 
         {status === "loading" ? (
           <View style={styles.loadingRow}>
             <ActivityIndicator />
-            <Text style={styles.subtitle}>{strings.auth.pleaseWait}</Text>
+            <StatusText politeness="polite" style={styles.subtitle}>{strings.auth.pleaseWait}</StatusText>
           </View>
         ) : null}
       </AuthFormContainer>
@@ -5889,9 +5890,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   </>
                 ) : null}
                 {signingScope && contactlessSigningAvailable.data === true && customerSigningResults.data === true ? (
-                  <Text accessibilityLiveRegion="polite" style={styles.noticeSubtext}>
+                  <StatusText politeness="polite" style={styles.noticeSubtext}>
                     {strings.customerSigning.received}
-                  </Text>
+                  </StatusText>
                 ) : null}
                 {composerOtpRequired ? (
                   <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
@@ -6094,8 +6095,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             {composerEvidenceRows.filter(row => row.phase !== "registered").map(row => (
               <View key={row.id} style={styles.detailRow}>
                 <Text>{row.kind === "signature" ? strings.pendingEvidence.signature : strings.pendingEvidence.photo}</Text>
-                <Text accessibilityRole="alert">{row.phase === "uploading" ? strings.pendingEvidence.uploadUnconfirmed
-                  : row.errorCode ? strings.pendingEvidence.failed : strings.pendingEvidence.pending}</Text>
+                <StatusText politeness={row.errorCode ? "assertive" : "polite"}>{row.phase === "uploading" ? strings.pendingEvidence.uploadUnconfirmed
+                  : row.errorCode ? strings.pendingEvidence.failed : strings.pendingEvidence.pending}</StatusText>
                 <Pressable accessibilityRole="button" testID={`evidence-retry-${row.id}`}
                   disabled={composerEvidenceBusy || composerSubmitting || row.permanent || row.phase === "uploading"}
                   onPress={() => { void recoverComposerEvidence(row.id); }} style={styles.secondaryButton}>
@@ -6110,7 +6111,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             ))}
           </View>
         ) : null}
-        {composerError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{composerError}</Text> : null}
+        {composerError ? <StatusText politeness="assertive" style={styles.error}>{composerError}</StatusText> : null}
 
         <View style={styles.screenActionsRow}>
           <Pressable
@@ -6336,9 +6337,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             </View>
           ) : null}
           {isRouteSurface && !drivingModeLocked && routeOfferUiMode !== "suppressed" && (pendingRouteOffers.data ?? 0) > 0 ? (
-            <Text accessibilityLiveRegion="polite" style={styles.noticeSubtext}>
+            <StatusText politeness="polite" style={styles.noticeSubtext}>
               {strings.route.offerPending}
-            </Text>
+            </StatusText>
           ) : null}
           {routeSummary && routeSummary.totalStops > 0 && !drivingModeLocked ? (
             <View
@@ -10075,8 +10076,8 @@ function RouteSurfaceDetailExtensions({
                 </>
               ) : null}
               {routeLoadMessage ? (
-                <Text accessibilityLiveRegion="polite" accessibilityRole={routeLoadError ? "alert" : undefined}
-                  style={[styles.noticeSubtext, routeLoadError && styles.error, { marginTop: 8 }]}>{routeLoadMessage}</Text>
+                <StatusText politeness={routeLoadError ? "assertive" : "polite"}
+                  style={[styles.noticeSubtext, routeLoadError && styles.error, { marginTop: 8 }]}>{routeLoadMessage}</StatusText>
               ) : null}
             </>
           )}

@@ -3,6 +3,9 @@
 // files so unit tests can import them without pulling react-native into
 // the jest unit runner.
 
+import { getStrings, resolveLocaleCode } from "./i18n";
+import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
+
 /**
  * Format an amount + currency code into a locale-aware string. Per the
  * MasarX AGENTS.md zero-hardcoding rule, screens must never embed the
@@ -65,16 +68,22 @@ export function formatMobileV2Currency(
  * the raw value (`flow-route.jsx` `{s.cod} ﷼`). Defaults to `true`
  * (grouped) for backward compatibility; pass `grouped: false` for the
  * route/map raw-value chips.
+ *
+ * `options.locale` is the app locale: digits and separators follow it
+ * (DESIGN.md section 9). Without one the value is English, never the
+ * device locale.
  */
 export function formatMobileV2CurrencyCompact(
   amount: number,
   currency: string,
-  options?: { readonly grouped?: boolean },
+  options?: { readonly grouped?: boolean; readonly locale?: string },
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const code = (currency ?? "").trim().toUpperCase();
   const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  const value = options?.grouped === false ? String(safe) : safe.toLocaleString();
+  const value = formatNumber(STATIC_NUMERAL_SYSTEM, safe, options?.locale ?? "en", {
+    useGrouping: options?.grouped !== false,
+  });
   return `${value} ${sym}`;
 }
 
@@ -98,9 +107,11 @@ export function totalMobileV2CodByCurrency(
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }
 
+export const MOBILE_V2_LEGACY_CASH_DROP_CURRENCY = "SAR";
+
 interface MobileV2CodHandover {
   readonly amount: number;
-  readonly currency?: string | undefined;
+  readonly currency: string;
 }
 
 /** Resolve the amount for a handover, which can record only one currency. */
@@ -163,16 +174,21 @@ export function formatMobileV2Speed(
 
 
 /**
- * Format an integer minute count as "Xh Ym" / "Ym" / "Now".
+ * Format an integer minute count as "Xh Ym" / "Ym" / "Now" in the app
+ * locale: words and units from the `trips` catalog, digits from Intl.
  * Used by mobile-v2-trip-nav-screen for the ETA hero label.
  */
-export function formatMobileV2Eta(etaMin: number): string {
-  if (!Number.isFinite(etaMin) || etaMin <= 0) return "Now";
-  const total = Math.max(0, Math.floor(etaMin));
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  if (h === 0) return `${m}m`;
-  return `${h}h ${m}m`;
+export function formatMobileV2Eta(etaMin: number, locale?: string): string {
+  const t = getStrings(resolveLocaleCode(locale)).trips;
+  if (!Number.isFinite(etaMin) || etaMin <= 0) return t.etaNow;
+  const total = Math.floor(etaMin);
+  const digits = (n: number): string =>
+    formatNumber(STATIC_NUMERAL_SYSTEM, n, locale ?? "en", { useGrouping: false });
+  const minutes = digits(total % 60);
+  if (total < 60) return t.etaMinutes.replace("{minutes}", () => minutes);
+  return t.etaDuration
+    .replace("{hours}", () => digits(Math.floor(total / 60)))
+    .replace("{minutes}", () => minutes);
 }
 
 /**

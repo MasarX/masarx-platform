@@ -46,6 +46,7 @@ import {
   collectMobileV2Capabilities,
   filterMobileV2Navigation,
   hasMobileV2Capability,
+  localizeMobileV2Navigation,
   resolveMobileV2GatedTabAccess,
   parseMobileV2NavigationPayload,
   type MobileV2NavigationItem,
@@ -279,7 +280,11 @@ import {
   projectMobileV2CodLedgerTotals,
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
-import { resolveMobileV2CodHandover } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2CurrencyCompact,
+  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  resolveMobileV2CodHandover,
+} from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
 import {
   MobileV2EorScreen,
@@ -795,7 +800,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // fails closed on backend nav errors or malformed payloads.
   const navigationFallback = isShowcase ? SAMPLE_NAV : EMPTY_MOBILE_V2_NAVIGATION;
   const navigationRpc = useFieldopsNavigationRpc({ fallback: navigationFallback });
-  const resolvedNav = navigationRpc.data ?? navigationFallback;
+  const navigationLocale = resolveLocaleCode(ctx.locale);
+  const resolvedNav = React.useMemo(
+    () => localizeMobileV2Navigation(navigationRpc.data ?? navigationFallback, navigationLocale),
+    [navigationRpc.data, navigationFallback, navigationLocale],
+  );
   // F5 fix: capabilities that gate the drawer + bottom tabs are derived
   // from the resolved `ui_navigation` payload (the canonical access
   // surface) - `collectMobileV2Capabilities` unions every item's
@@ -1313,10 +1322,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   });
   const liveHold = holdRpc.data ?? EMPTY_MOBILE_V2_HOLD;
 
+  const activeRouteRunId = routeRpc.data?.routeRunId ?? null;
   const SAMPLE_CASH_DROP: MobileV2CashDropEnvelope = MOBILE_V2_PREVIEW_CASH_DROP;
   const cashDropRpc = useFieldopsCashDropRpc({
     fallback: SAMPLE_CASH_DROP,
     enabled: cashDropAccessEnabled,
+    routeRunId: activeRouteRunId,
   });
   const liveCashDrop: MobileV2CashDropEnvelope = cashDropRpc.data ?? EMPTY_MOBILE_V2_CASH_DROP;
   const [cashCounted, setCashCounted] = React.useState<number | null>(null);
@@ -1343,6 +1354,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const liveCodLedgerMixed = liveCodLedgerTotals.length > 1;
   const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
+  const liveCashDropCurrency = liveCodLedgerSingle?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const latestDrop = liveCashDrop.lastDrop;
+  const sameCurrencyDrop = latestDrop &&
+    (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === liveCashDropCurrency
+      ? latestDrop
+      : null;
   const liveCodLedgerRouteExpected = liveCodLedgerSingle?.expected ?? 0;
   const liveCodLedgerRoutePaid = liveCodLedgerSingle?.collected ?? 0;
   const liveCodLedgerExpected = isShowcase
@@ -1352,10 +1369,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       : liveCashDrop.expectedSar;
   const liveCodLedgerCollected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
-    : liveCashDrop.lastDrop?.actualSar ?? liveCodLedgerRoutePaid;
+    : sameCurrencyDrop?.actualSar ?? liveCodLedgerRoutePaid;
   const liveCodLedgerArmedExpected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
-    : liveCashDrop.lastDrop?.expectedSar ?? liveCodLedgerRoutePaid;
+    : sameCurrencyDrop?.expectedSar ?? liveCodLedgerRoutePaid;
   const SAMPLE_SETTLEMENTS = MOBILE_V2_PREVIEW_SETTLEMENTS;
   const settlementsRpc = useFieldopsSettlementsRpc({ fallback: SAMPLE_SETTLEMENTS });
   const liveSettlements = resolveFieldopsSettlementsDisplayEnvelope(
@@ -1364,7 +1381,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     isShowcase,
   );
 
-  const activeRouteRunId = routeRpc.data?.routeRunId ?? null;
   const preShiftShiftId = isShowcase
     ? MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId
     : activeRouteRunId ?? props.driverShift?.activeOpsSessionId ?? null;
@@ -1634,7 +1650,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const liveCodLedgerCurrency = isShowcase
     ? SAMPLE_COD_LEDGER.currency
-    : liveCodLedgerSingle?.currency ?? profile.currency;
+    : liveCashDropCurrency;
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => `${t.expected} ${t.currency}`).join(" · ")
     : `${liveCodLedgerExpected} ${liveCodLedgerCurrency}`;
@@ -3366,9 +3382,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             app: "fieldops",
             surface: "mobile_v2_cash_drop",
             active_role: activeRole,
-            expected_sar: liveCashDrop.expectedSar,
-            actual_sar: countedSar,
-            variance_sar: countedSar - liveCashDrop.expectedSar,
+            expected_amount: liveCashDrop.expectedSar,
+            actual_amount: countedSar,
+            variance_amount: countedSar - liveCashDrop.expectedSar,
+            currency: liveCashDropCurrency,
             proof_type: "cash_drop_envelope",
             artifact_kind: "cash_drop_envelope",
             captured_at: capturedAt,
@@ -3405,6 +3422,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     cashCountedEffective,
     isShowcase,
     liveCashDrop.expectedSar,
+    liveCashDropCurrency,
     mobileRpc.policyContext,
     mobileRpc.supabase,
   ]);
@@ -4541,7 +4559,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           ) : activeTabId === "mobile-cash-drop" ? (
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {`${liveCashDrop.expectedSar} SAR expected`}
+              {strings.cashDrop.expectedAmount.replace("{amount}", () =>
+                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency)
+              )}
             </FxChip>
             )
           ) : activeTabId === "mobile-cod-ledger" ? (
@@ -4759,6 +4779,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -4881,6 +4902,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2TripNavScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 trip={{
                   id: tr.id,
                   vehicle: tr.vehicle,
@@ -5082,8 +5104,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               const handoffAmount = handover.amount;
               signCashDropMutation.mutate(
                 {
-                  p_expected_sar: handoffAmount,
-                  p_actual_sar: handoffAmount,
+                  p_expected_amount: handoffAmount,
+                  p_actual_amount: handoffAmount,
+                  p_currency: handover.currency,
+                  p_route_run_id: activeRouteRunId,
                   p_supervisor_name: null,
                   p_photo_id: null,
                 },
@@ -5111,7 +5135,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     }
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
-                      message: `COD handoff saved - ${handoffAmount} SAR`,
+                      message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency)
+                      ),
                       kind: "success",
                     });
                   },
@@ -5131,10 +5157,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2ListStateView
             theme={ctx.theme}
             locale={ctx.locale}
-            isLoading={isMobileV2ListLoading(cashDropRpc)}
-            isError={cashDropRpc.isError}
-            errorMessage={formatMobileV2UserError(cashDropRpc.error, "Unable to load cash drop")}
-            onRetry={() => { void cashDropRpc.refetch(); }}
+            isLoading={isMobileV2ListLoading(cashDropRpc) || isMobileV2ListLoading(routeRpc)}
+            isError={cashDropRpc.isError || routeRpc.isError}
+            errorMessage={formatMobileV2UserError(cashDropRpc.error ?? routeRpc.error, "Unable to load cash drop")}
+            onRetry={() => {
+              void cashDropRpc.refetch();
+              void routeRpc.refetch();
+            }}
           >
           <MobileV2CashDropScreen
             theme={ctx.theme}
@@ -5144,6 +5173,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             supervisorName={cashSupervisor}
             safeLocation={liveCashDrop.safeLocation}
             lastDrop={liveCashDrop.lastDrop ?? null}
+            currency={liveCashDropCurrency}
             photoCaptured={cashPhotoArtifactId !== null || cashPhotoCaptured}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
@@ -5162,10 +5192,20 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onSubmit={() => {
               const countedSar = cashCountedEffective;
               if (countedSar === null) return;
+              if (liveCodLedgerMixed) {
+                setToast({
+                  id: `cd-mixed-${Date.now()}`,
+                  message: strings.liveReads.codMixedCurrencyHandover,
+                  kind: "warning",
+                });
+                return;
+              }
               signCashDropMutation.mutate(
                 {
-                  p_expected_sar: liveCashDrop.expectedSar,
-                  p_actual_sar: countedSar,
+                  p_expected_amount: liveCashDrop.expectedSar,
+                  p_actual_amount: countedSar,
+                  p_currency: liveCashDropCurrency,
+                  p_route_run_id: activeRouteRunId,
                   // Variance writes require a supervisor name + photo id;
                   // pass-through preserves the migration's CHECK contract.
                   p_supervisor_name: cashSupervisor.trim().length > 0 ? cashSupervisor : null,
@@ -5200,7 +5240,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     }
                     setToast({
                       id: `cd-sub-${Date.now()}`,
-                      message: `Cash drop submitted · ${countedSar} SAR`,
+                      message: strings.cashDrop.submitted.replace("{amount}", () =>
+                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency)
+                      ),
                       kind: "success",
                     });
                     setCashSupervisor("");
@@ -5720,6 +5762,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           {routeRpc.data !== undefined ? (
           <MobileV2TodayScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -6724,6 +6767,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RouteScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               // F8: the saved-view list + active view are the real
               // design SSOT route views (app-store.jsx DEFAULT_VIEWS).
               activeView={
@@ -7714,6 +7758,7 @@ function PreviewLoginGate({ children }: { readonly children: React.ReactNode }):
   return (
     <MobileV2LoginScreen
       theme={ctx.theme}
+      locale={ctx.locale}
       brandGlyph="M"
       step={step}
       employeeId={employeeId}

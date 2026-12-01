@@ -1,7 +1,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
+const { createHash } = require('node:crypto');
 const yaml = require('yaml');
+const { isPublishedDevCandidate, readDeployedMode } = require('../../../scripts/deploy/dev-api-caller-proof.cjs');
 
 const workflowDir = path.resolve(__dirname, '../../../.github/workflows');
 const workflowSource = fs.readFileSync(path.join(workflowDir, 'deploy.yml'), 'utf8');
@@ -20,9 +22,11 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
   expect(inputs.project_ref).toMatchObject({ type: 'string' });
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(Object.keys(workflow.jobs).sort()).toEqual([
+    'api-caller-proof',
     'api-schemas',
     'console',
     'console-v2',
+    'console-v2-stg',
     'database',
     'database-dry-run',
     'dev-health',
@@ -30,6 +34,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
     'ingress',
     'label-render-probe',
     'landing',
+    'landing-stg',
     'portal',
     'summary',
   ]);
@@ -41,6 +46,76 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
   expect(job.steps.filter(step => step.uses).map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
   ]);
+});
+
+test('runs the API proof only after successful DEV health and Edge publication from main', () => {
+  const proof = workflow.jobs['api-caller-proof'];
+  expect(proof.needs).toEqual(['database', 'dev-health']);
+  expect(proof.environment).toEqual({ name: 'dev', deployment: false });
+  expect(proof.if.trim()).toBe([
+    "(inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main'",
+    "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'))",
+    "needs.dev-health.result == 'success' && needs.database.result == 'success'",
+    "needs.database.outputs.edge_deployed == 'true'",
+  ].join(' && '));
+  const [check, upload] = proof.steps.slice(-2);
+  expect(check.run).toBe('node scripts/deploy/dev-api-caller-proof.cjs');
+  expect(check.env.API_CALLER_PUBLICATION).toBe('${{ needs.database.outputs.api_caller_publication }}');
+  expect(check.env.SUPABASE_PROJECT_REF).toBe('${{ vars.SUPABASE_PROJECT_REF }}');
+  expect(upload.with).toEqual({
+    name: 'dev-api-caller-egress-receipt-${{ github.run_id }}-${{ github.run_attempt }}',
+    path: '${{ runner.temp }}/api-caller-egress-receipt.json',
+    'if-no-files-found': 'error',
+  });
+  expect(workflow.jobs.summary.needs).toContain('api-caller-proof');
+
+  const sha = 'a'.repeat(40);
+  const binding = {
+    GITHUB_ACTIONS: 'true',
+    DEPLOY_ENV: 'dev',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: sha,
+    GITHUB_RUN_ATTEMPT: '2',
+    API_CALLER_PUBLICATION: sha + ':2',
+  };
+  expect(isPublishedDevCandidate(binding)).toBe(true);
+  for (const override of [
+    { DEPLOY_ENV: 'stg' }, { DEPLOY_ENV: 'prod' }, { GITHUB_REF: 'refs/heads/topic' },
+    { API_CALLER_PUBLICATION: 'b'.repeat(40) + ':2' }, { GITHUB_RUN_ATTEMPT: '1' },
+    { API_CALLER_PUBLICATION: '' },
+  ]) {
+    expect(isPublishedDevCandidate({ ...binding, ...override })).toBe(false);
+  }
+});
+
+test('accepts the first attempt publication when rerunning the proof on attempt two', () => {
+  const sha = 'a'.repeat(40);
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    DEPLOY_ENV: 'dev',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: sha,
+    GITHUB_RUN_ATTEMPT: '2',
+    API_CALLER_PUBLICATION: sha + ':1',
+  };
+  expect(isPublishedDevCandidate(env)).toBe(true);
+  expect(isPublishedDevCandidate({ ...env, API_CALLER_PUBLICATION: 'b'.repeat(40) + ':1' })).toBe(false);
+  for (const publication of [sha, `${sha}:0`, `${sha}:01`, `${sha}:1:2`]) {
+    expect(isPublishedDevCandidate({ ...env, API_CALLER_PUBLICATION: publication })).toBe(false);
+  }
+});
+
+test('reads egress mode from deployed settings and fails closed on an absent or invalid environment', () => {
+  const setting = (name, value) => ({ name, value: createHash('sha256').update(value).digest('hex') });
+  const dev = setting('EDGE_ENVIRONMENT', 'dev');
+  const proxy = ['URL', 'USERNAME', 'PASSWORD'].map(suffix =>
+    setting('API_CALLER_GUARDED_EGRESS_PROXY_' + suffix, 'synthetic'));
+  expect(readDeployedMode([dev])).toBe('dev_direct');
+  expect(readDeployedMode([dev, ...proxy])).toBe('guarded_proxy');
+  expect(readDeployedMode([])).toBeNull();
+  expect(readDeployedMode([setting('EDGE_ENVIRONMENT', 'stg')])).toBeNull();
+  expect(readDeployedMode([dev, proxy[0]])).toBeNull();
+  expect(readDeployedMode([dev, ...proxy.slice(0, 2), { ...proxy[2], value: 'invalid' }])).toBeNull();
 });
 
 test('keeps deploy and its summary on push and on the normal dispatch mode', () => {

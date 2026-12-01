@@ -17,8 +17,8 @@ for (const resource of ["recipients", "shipments"]) {
       password,
     });
 
-    const button = page.getByRole("button", { name: "Import", exact: true }).first();
-    await expect(button).toBeVisible();
-    await expect(button).toBeDisabled();
+    await expect(page.getByTestId("portal-resource-ready")).toBeVisible();
+    const buttons = page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true });
+    await expect(buttons).toHaveCount(0);
   });
 }

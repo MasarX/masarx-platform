@@ -46,18 +46,20 @@ if ! node ../../node_modules/expo/bin/cli prebuild --platform android --no-insta
   echo '::error::FieldOps Expo Android prebuild failed.'
   exit 1
 fi
-if ! android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
+report_build_resources() {
+  printf 'Gradle resources %s: disk free 1 KiB blocks and inodes (workspace, runner temp, home)\n' "$1"
+  df -k --output=avail,iavail -- "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$HOME" ||
+    echo '::warning::Could not measure free disk space for the Gradle build.'
+  awk '/^MemAvailable:/ { print }' /proc/meminfo ||
+    echo '::warning::Could not measure available runner memory for the Gradle build.'
+}
+
+report_build_resources 'before build'
+if ! android/gradlew -p android --no-daemon --console=plain --stacktrace --init-script "$DETOX_PROJECT/android.init.gradle" \
   -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
   :app:assembleRelease :app:assembleAndroidTest :fieldopsLocationFixture:assembleDebug > "$log" 2>&1; then
-  node - "$log" <<'NODE'
-const { readFileSync } = require('node:fs');
-const { environmentSecrets, outputTail } = require('../../scripts/ci-hosted/diagnostics.cjs');
-const log = readFileSync(process.argv[2], 'utf8');
-const gradleError = log.split(/^\* What went wrong:\r?$/m)[1]?.split(/^\* (?:Try|Exception is):/m)[0].trim();
-const compilerErrors = log.split(/\r?\n/).filter(line => /(?:\.java:\d+: error:|^e: .*\.kt:)/.test(line));
-const secrets = [...environmentSecrets(), process.env.RUNNER_TEMP, process.env.GITHUB_WORKSPACE, process.env.HOME];
-process.stderr.write(outputTail([...compilerErrors, gradleError ?? 'Gradle did not report a failure section.'].join('\n'), secrets, 24, 4096) + '\n');
-NODE
+  node "$DETOX_PROJECT/gradle-failure.cjs" "$log"
+  report_build_resources 'after failure'
   echo '::error::FieldOps Android release bundle or Detox instrumentation build failed.'
   exit 1
 fi

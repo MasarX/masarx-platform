@@ -8,11 +8,12 @@
 import * as React from "react";
 import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 
+import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
-import { formatMobileV2CurrencyCompact, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -126,6 +127,7 @@ export function MobileV2CodLedgerScreen(
 ): React.ReactElement {
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
+  const lastHandoffCurrency = lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const currency = props.currency ?? "SAR";
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
@@ -273,9 +275,12 @@ export function MobileV2CodLedgerScreen(
                     color: theme.ink,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     fontFamily: MOBILE_V2_FONT_MONO,
+                    writingDirection: "ltr",
                   }}
+                  // @ts-expect-error RN Web Text supports dir.
+                  dir="ltr"
                 >
-                  {formatMobileV2CurrencyCompact(lastHandoff.actualSar, currency)}
+                  {formatMobileV2CurrencyCompact(lastHandoff.actualSar, lastHandoffCurrency)}
                 </Text>
               </FxRow>
               <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
@@ -286,7 +291,14 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Expected {formatMobileV2CurrencyCompact(lastHandoff.expectedSar, currency)}
+                  {strings.codLedger.expected}{" "}
+                  <Text
+                    style={{ writingDirection: "ltr" }}
+                    // @ts-expect-error RN Web Text supports dir.
+                    dir="ltr"
+                  >
+                    {formatMobileV2CurrencyCompact(lastHandoff.expectedSar, lastHandoffCurrency)}
+                  </Text>
                 </Text>
                 <Text
                   style={{
@@ -417,8 +429,7 @@ export function MobileV2CodLedgerScreen(
               <FxIcon name="alert" size={16} color={theme.warning} />
               <Text
                 testID="mobile-v2-cod-ledger-mixed-currency-notice"
-                accessibilityRole="alert"
-                accessibilityLiveRegion="assertive"
+                {...statusAnnouncementProps("assertive")}
                 style={{
                   flex: 1,
                   minWidth: 0,
@@ -430,6 +441,7 @@ export function MobileV2CodLedgerScreen(
               >
                 {getStrings(locale).liveReads.codMixedCurrencyHandover}
               </Text>
+              <StatusAnnouncer message={getStrings(locale).liveReads.codMixedCurrencyHandover} />
             </FxRow>
           </FxCard>
         ) : null}

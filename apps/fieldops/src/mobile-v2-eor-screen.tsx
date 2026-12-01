@@ -314,7 +314,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                   <FxMetric
                     theme={theme}
                     label={copy.cashVariance}
-                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency)}
+                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency, { locale: props.locale })}
                     tone={lastRecon.cashVariance === 0 ? "success" : "warning"}
                   />
                 </FxCard> : null}
@@ -328,8 +328,8 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 }}
               >
                 {copy.cashLine
-                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency))
-                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency))
+                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale: props.locale }))
+                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale: props.locale }))
                   .replace("{wallet}", () => lastRecon.walletStatus)}
               </Text> : (
                 <FxCol gap={MOBILE_V2_SPACING.xs}>

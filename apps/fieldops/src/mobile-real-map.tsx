@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Linking, Platform, Pressable, Text, View } from "react-native";
+import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import type { MobileRealMapModel } from "./mobile-real-map-model";
 import { resolveMobileMapConfiguration, type MobileOpenMapPolicy } from "./mobile-open-map-policy";
 import { MobileRealMapRenderer } from "./mobile-real-map-renderer";
@@ -60,7 +61,7 @@ export function MobileRealMap({ model, policy, strings, onSelect, interactionLoc
   return (
     <View testID="mobile-real-map" accessibilityLabel={strings.title}>
       {model.excludedCount > 0 ? <Text>{strings.excluded(model.excludedCount)}</Text> : null}
-      {!config.ok ? <Text accessibilityRole="alert">{strings.blocked}</Text> : !model.count ? <Text>{strings.empty}</Text> : (
+      {!config.ok ? <StatusText politeness="assertive">{strings.blocked}</StatusText> : !model.count ? <Text>{strings.empty}</Text> : (
         <>
           {status !== "error" ? (
             <View style={{ height: 400 }} pointerEvents={interactionLocked ? "none" : "auto"} accessibilityState={{ disabled: interactionLocked, busy: status === "loading" }}>
@@ -95,10 +96,11 @@ export function MobileRealMap({ model, policy, strings, onSelect, interactionLoc
               })}
             </View>
           ) : null}
-          {status === "loading" ? <Text accessibilityLiveRegion="polite">{strings.loading}</Text> : null}
+          {status === "loading" ? <StatusText politeness="polite">{strings.loading}</StatusText> : null}
           {status === "error" ? (
-            <View accessibilityRole="alert">
+            <View {...statusAnnouncementProps("assertive")}>
               <Text>{strings.error}</Text>
+              <StatusAnnouncer message={strings.error} />
               <Pressable accessibilityRole="button" accessibilityLabel={strings.retry} disabled={interactionLocked} accessibilityState={{ disabled: interactionLocked }} onPress={() => setAttempt((value) => value + 1)}>
                 <Text>{strings.retry}</Text>
               </Pressable>

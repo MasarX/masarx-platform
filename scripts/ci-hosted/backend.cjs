@@ -11,7 +11,7 @@ const { sanitize, environmentSecrets } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
-const { shardFiles, shardEnvironment, shardResults, hostedBatches } = require('./pgtap.cjs');
+const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
@@ -313,16 +313,6 @@ function availableMemory() {
 const PGTAP_MEMORY_FLOOR = 2 * 2 ** 30;
 const PGTAP_WORKER_HEADROOM = 512 * 2 ** 20;
 const PGTAP_WORKER_CAP = 4;
-const PGTAP_TIMEOUT = 18 * 60000;
-const DATABASE_JOB_TIMEOUT = 20 * 60000;
-const LOG_CAPTURE_MARGIN = 120000;
-
-function pgtapDeadline(shardStartedAt, jobStartedAt) {
-  const shardDeadline = shardStartedAt + PGTAP_TIMEOUT;
-  const jobStartedAtMs = Number(jobStartedAt) * 1000;
-  if (!Number.isSafeInteger(jobStartedAtMs) || jobStartedAtMs <= 0) return shardDeadline;
-  return Math.min(shardDeadline, jobStartedAtMs + DATABASE_JOB_TIMEOUT - LOG_CAPTURE_MARGIN);
-}
 
 function hostedWorkerLimit(value, cores) {
   if (value === 'nproc') return Math.min(cores, PGTAP_WORKER_CAP);
@@ -758,6 +748,9 @@ async function qualify(diagnostic) {
         throw new Error('pg_cron launch isolation failed during migration replay');
       }
       console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
+      // Use the migration login so new leaves have the same owner as the RLS helper.
+      if (shard) await timed('partition-lookback', () =>
+        db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8')));
     } finally { await db.end(); }
     if (shard) {
       const templateAdmin = (...commands) => stackAdminFor('template1', CLONE_COMMAND_TIMEOUT, ...commands);

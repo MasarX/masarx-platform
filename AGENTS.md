@@ -6,7 +6,7 @@ Where this file and the code or configuration disagree, the code wins; fix this 
 
 - Repository: https://github.com/MasarX/masarx-platform · main branch: main
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Project brief: the board README
-- Environments: `ci` and `dev` are active; `stg`, `prod` and the deploy target: [DELIVERY.md](DELIVERY.md#environments).
+- Environments: `ci` and `dev` are active. The owner gave the go for staging on 30 Nov. See [delivery environments](DELIVERY.md#environments) for `stg` and `prod`.
 - Release plan: [repository milestones](https://github.com/MasarX/masarx-platform/milestones).
 - Leads (thread titles): "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - UI project: yes
@@ -31,7 +31,7 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 - **State, reason and next action.** Operators see the current state, the decision that produced it and the actions their role allows. Integration staff see the mapping, the workflow run and its retries. Customers see only their own shipment's status and delivery options.
 - **Arabic and English everywhere.** Every screen, message and document supports both, including right-to-left layouts.
 
-**Current goal.** Prove the core jobs end to end on DEV, then ship the first staging release ([v0.2.0](https://github.com/MasarX/masarx-platform/milestone/1)) once the owner is satisfied with DEV:
+**Current goal.** Prove the core jobs end to end on DEV and staging, and ship [v0.2.0](https://github.com/MasarX/masarx-platform/milestone/1) (first staging release, due 2 Dec) and [v0.3.0](https://github.com/MasarX/masarx-platform/milestone/3) (production readiness proven on staging, due 4 Dec):
 
 - operators create and dispatch shipments;
 - drivers run an attested shift in FieldOps;
@@ -65,7 +65,7 @@ Read affected code and callers first. Give each PR one purpose and update docs w
 
 Keep each rule or value in one source. See [configuration, contracts and runtime](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime) and [UI design rules](DESIGN.md#9-rules).
 
-The owner's approval is required only for production deploys, spending money or using paid services, access only the owner can grant, destructive operations on real data, and making private things public.
+The owner's approval is required only for production deploys, moving a release date later, spending money or using paid services, access only the owner can grant, destructive operations on real data, making private things public, and closing the project.
 
 ## Critical changes (the only changes that get a review)
 
@@ -86,6 +86,7 @@ Documentation changes that alter a manual or automated merge or deploy gate, or 
 ## Data safety
 
 See the [personal data inventory and retention rules](docs/guides/DATA_SAFETY.md) and [production backup requirement](DELIVERY.md#deploys).
+Follow the [migration rules for database function changes](docs/product/standards/backend/migrations.md#masarx-migration-rules).
 
 ## Privacy
 

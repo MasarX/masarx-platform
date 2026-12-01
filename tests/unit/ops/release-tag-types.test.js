@@ -5,8 +5,10 @@ const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 
 const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/release-on-tag.yml'), 'utf8'));
-const { verify, build } = workflow.jobs;
+const { verify, publish } = workflow.jobs;
 const tagChecks = verify.steps.find(step => step.id === 'verify').run.split('\nif ! sha=')[0];
+const stage = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy-stg.yml'), 'utf8'));
+const deploy = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
 const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 let repo;
 
@@ -62,15 +64,30 @@ test.each([
 });
 
 test('routes the attested candidate archive separately from version publication', () => {
-  const attestation = build.steps.findIndex(step => step.uses?.startsWith('actions/attest-build-provenance@'));
-  const staging = build.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
-  expect(attestation).toBeGreaterThanOrEqual(0);
-  expect(staging).toBeGreaterThan(attestation);
+  const landing = deploy.jobs.landing.steps;
+  const readback = landing.findIndex(step => step.name === 'Verify that staging serves the archived Landing index');
+  const retained = landing.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
+  const qualification = stage.jobs['qualify-landing'];
+  const attestation = qualification.steps.findIndex(step => step.uses?.startsWith('actions/attest-build-provenance@'));
+  expect(readback).toBeGreaterThan(landing.findIndex(step => step.id === 'deploy'));
+  expect(retained).toBeGreaterThan(readback);
+  expect(attestation).toBeGreaterThan(qualification.steps.findIndex(step => step.name === 'Check the staged archive digest'));
   expect(verify.outputs.kind).toBe('${{ steps.verify.outputs.kind }}');
   expect(verify.steps.find(step => step.id === 'verify').run).toContain(`printf 'kind=%s\\n' "$kind" >> "$GITHUB_OUTPUT"`);
-  expect(build.steps[staging]).toMatchObject({
-    if: "needs.verify.outputs.kind == 'rc'",
-    with: { name: 'landing-${{ github.ref_name }}', path: 'release/', 'if-no-files-found': 'error' },
+  expect(landing[retained]).toMatchObject({
+    if: "steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'",
+    with: {
+      name: 'landing-candidate-${{ github.run_attempt }}',
+      path: 'release/landing.tar.gz\nrelease/SHA256SUMS\n',
+      'if-no-files-found': 'error', 'retention-days': 90,
+    },
   });
-  expect(build.steps.at(-1).if).toBe("needs.verify.outputs.kind == 'version'");
+  expect(qualification.steps[0].with.name).toBe(landing[retained].with.name);
+  expect(publish.if).toBe("needs.verify.outputs.kind == 'version'");
+  expect(publish.steps[1].with).toEqual({
+    'github-token': '${{ github.token }}',
+    'run-id': '${{ steps.candidate.outputs.run }}',
+    name: 'landing-candidate-${{ steps.candidate.outputs.attempt }}',
+    path: 'release',
+  });
 });

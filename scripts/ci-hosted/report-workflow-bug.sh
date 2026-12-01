@@ -57,7 +57,7 @@ case "${1:-}" in
       failures="$(jq -r --arg timeout_job_id "$timeout_job_id" '
         .[].jobs[]
         | select(.conclusion == "failure" or .conclusion == "timed_out" or (.id | tostring) == $timeout_job_id)
-        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","summary"))
+        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","api-caller-proof","summary"))
         | .name as $job
         | [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out")] as $steps
         | if (.id | tostring) == $timeout_job_id then "- `\($job)` / job timed out"
@@ -69,8 +69,17 @@ case "${1:-}" in
     fi
     ;;
   nightly)
-    title='Nightly full suite failed'
-    marker='<!-- masarx-nightly-full-suite-failure -->'
+    case "${WORKFLOW_RUN_PATH:-}" in
+      .github/workflows/nightly.yml)
+        title='Nightly full suite failed'
+        marker='<!-- masarx-nightly-full-suite-failure -->'
+        ;;
+      .github/workflows/renderer-upgrade-rehearsal.yml)
+        title='Renderer upgrade rehearsal failed'
+        marker='<!-- masarx-renderer-upgrade-rehearsal-failure -->'
+        ;;
+      *) exit 2 ;;
+    esac
     owner='MasarX QA'
     [[ "${RUN_CREATED_AT:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
     failures="$(jq -r '

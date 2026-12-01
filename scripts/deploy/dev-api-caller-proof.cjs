@@ -1,0 +1,94 @@
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { join } = require('node:path');
+const { readEgressMode } = require('./guarded-egress.cjs');
+const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
+const { createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt');
+const { getSupabaseMgmtUrl, isCanonicalSupabasePoolerHost } = require('../ops/workspace/supabase-api');
+
+function isPublishedDevCandidate(env) {
+  const publication = /^([a-f0-9]{40}):([1-9][0-9]*)$/.exec(env.API_CALLER_PUBLICATION || '');
+  return env.GITHUB_ACTIONS === 'true'
+    && env.DEPLOY_ENV === 'dev'
+    && env.GITHUB_REF === 'refs/heads/main'
+    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '')
+    && /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')
+    && publication?.[1] === env.GITHUB_SHA
+    // A failed-job rerun keeps successful dependencies from an earlier attempt of this run.
+    && BigInt(publication[2]) <= BigInt(env.GITHUB_RUN_ATTEMPT);
+}
+
+function readDeployedMode(listed) {
+  const devDigest = createHash('sha256').update('dev').digest('hex');
+  const environment = Array.isArray(listed) && listed.find(entry => entry?.name === 'EDGE_ENVIRONMENT');
+  if (environment?.value !== devDigest) return null;
+  const mode = readEgressMode(listed, 'dev');
+  return mode === 'proxy' ? 'guarded_proxy' : mode;
+}
+
+async function run(env) {
+  const projectRef = env.SUPABASE_PROJECT_REF;
+  if (!isPublishedDevCandidate(env) || !/^[a-z]{20}$/.test(projectRef || '') || env.SUPABASE_MGMT_URL
+    || !env.SUPABASE_ACCESS_TOKEN || !env.SUPABASE_DB_PASSWORD || !env.SUPABASE_JWT_SECRET || !env.RUNNER_TEMP) {
+    throw new Error('Invalid DEV API proof binding or credentials');
+  }
+
+  const management = getSupabaseMgmtUrl() + '/v1/projects/' + projectRef;
+  async function read(path) {
+    try {
+      const response = await fetch(management + path, {
+        headers: { authorization: 'Bearer ' + env.SUPABASE_ACCESS_TOKEN },
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok) return await response.json();
+    } catch {
+      // Report only a fixed failure message in the public run.
+    }
+    throw new Error('DEV API proof configuration read failed');
+  }
+
+  const egressMode = readDeployedMode(await read('/secrets'));
+  if (!egressMode) throw new Error('Deployed DEV egress mode is absent or invalid');
+  if (egressMode !== 'dev_direct') throw new Error('DEV API proof requires the approved direct egress lane');
+
+  const poolers = await read('/config/database/pooler');
+  const primary = Array.isArray(poolers) ? poolers.filter(pooler => pooler?.database_type === 'PRIMARY') : [];
+  if (primary.length !== 1 || !isCanonicalSupabasePoolerHost(primary[0].db_host)) {
+    throw new Error('DEV API proof database pooler is absent or invalid');
+  }
+  const databaseUrl = new URL('postgresql://' + primary[0].db_host.trim() + ':5432/postgres');
+  databaseUrl.username = 'postgres.' + projectRef;
+  databaseUrl.password = encodeURIComponent(env.SUPABASE_DB_PASSWORD);
+  databaseUrl.searchParams.set('sslmode', 'verify-full');
+  databaseUrl.searchParams.set('sslrootcert', join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt'));
+  const invokeToken = createEdgeDbJwt({ secret: env.SUPABASE_JWT_SECRET, role: 'edge_api_caller_role', ttlSec: 300 });
+  const receiptPath = join(env.RUNNER_TEMP, 'api-caller-egress-receipt.json');
+  const result = spawnSync('npm', ['run', 'test:integration', '--', '--runTestsByPath',
+    'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default'], {
+    // Assertion diffs may contain outbound response data. The suite writes a redacted receipt.
+    stdio: 'ignore',
+    env: {
+      ...env,
+      DATABASE_URL: databaseUrl.href,
+      SUPABASE_URL: buildSupabaseProjectUrl(projectRef),
+      EDGE_TASK_TOKEN: invokeToken,
+      RUN_EDGE_E2E: 'true',
+      API_CALLER_GUARDED_EGRESS_PROOF_LANE: 'dev',
+      API_CALLER_GUARDED_EGRESS_PROOF_SHA: env.GITHUB_SHA,
+      API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: env.API_CALLER_PUBLICATION.split(':')[0],
+      API_CALLER_DEPLOYED_EGRESS_MODE: egressMode,
+      API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH: receiptPath,
+    },
+  });
+  if (result.status !== 0) throw new Error('Deployed DEV API caller proof failed');
+}
+
+if (require.main === module) {
+  run(process.env).catch(error => {
+    console.error('::error::' + error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { isPublishedDevCandidate, readDeployedMode };

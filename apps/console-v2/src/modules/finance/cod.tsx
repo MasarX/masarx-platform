@@ -224,7 +224,7 @@ function codEntryLifecycle(status: unknown): CodEntryLifecycleMetadata | null {
 export function CodModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.COD_READ);
-  const { t, fmtCurrency } = useI18n();
+  const { t, fmtCurrency, fmtNumber } = useI18n();
   const identity = useIdentity();
   const { scope } = identity;
   const activeTenantId = scope.tenant?.id ?? identity.currentTenantId();
@@ -427,7 +427,7 @@ export function CodModule() {
   function ageOf(r: CodEntryRow) {
     const anchor = r.collected_at ?? r.created_at;
     if (!anchor) return null;
-    return agingBucket(anchor, now, handoverSlaHours ?? 0);
+    return agingBucket(anchor, now, handoverSlaHours ?? 0, fmtNumber);
   }
 
   function outstandingRemittanceOf(row: CodEntryRow): number {
@@ -1247,13 +1247,13 @@ export function CodModule() {
           label={t('cod.columns.collected')}
           value={fmtCurrency(collected)}
           tone="good"
-          delta={`${collectedPct}%`}
+          delta={fmtNumber(collectedPct / 100, { style: 'percent' })}
         />
         <KPICard
           label={t('cod.columns.remitted')}
           value={fmtCurrency(remitted)}
           tone="info"
-          delta={`${remittedPct}%`}
+          delta={fmtNumber(remittedPct / 100, { style: 'percent' })}
         />
         <KPICard
           label={t('cod.kpi.variance')}
