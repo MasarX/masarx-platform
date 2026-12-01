@@ -164,7 +164,10 @@ describe.each(locales)('$name marketplace provider and contracts', ({ locale, ca
         { label: text(pw, 'fields.capacityJson') }],
     });
     expect(formById('pw-offer-request-1')).toMatchObject({ submitLabel: text(pw, 'requests.submitOffer'),
-      fields: [{}, { label: text(pw, 'fields.message'), placeholder: text(pw, 'fields.messagePlaceholder') }] });
+      // Without lookups, main renders the hidden request id, the message and the two JSON fallbacks.
+      fields: [{ name: 'request_id', kind: 'hidden' },
+        { name: 'message', label: text(pw, 'fields.message'), placeholder: text(pw, 'fields.messagePlaceholder') },
+        { name: 'terms_json', label: text(pw, 'fields.termsJson') }, { name: 'pricing_json', label: text(pw, 'fields.pricingJson') }] });
     expect(labelsOf('pw-offer-request-1')).toEqual([text(pw, 'fields.message'), text(pw, 'fields.termsJson'), text(pw, 'fields.pricingJson')]);
     expect(formById('pw-award-accept-award-1').submitLabel).toBe(text(pw, 'awards.accept'));
     expect(formById('pw-award-reject-award-1').submitLabel).toBe(text(pw, 'awards.reject'));
