@@ -18,10 +18,12 @@
 // mode / a genuinely-absent resolver (covered by the hook, not here).
 
 import {
+  fieldopsEodReconRequest,
   fieldopsSurfaceQuery,
   mapFieldopsEorEnvelope,
   type MobileV2EorEnvelope,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 import type {
   MobileV2EorChecklistItem,
   MobileV2EorSummary,
@@ -74,6 +76,127 @@ function realResolverEnvelope(
     ...overrides,
   };
 }
+
+describe("FieldOps end-of-route cash by currency", () => {
+  const routeRunId = "046b311e-33d2-4d07-802f-694d8698a1eb";
+  const key = "650fd731-b661-43b2-8d7c-7cd3380db95f";
+  const buckets = [
+    { currency: "AED", declared: 40.25, counted: 35.25 },
+    { currency: "SAR", declared: 125.5, counted: 130.5 },
+  ];
+  const rawRecon = {
+    route_run_id: routeRunId,
+    parcels_count: 21,
+    mismatch_count: 0,
+    cash_declared: 165.75,
+    cash_counted: 165.75,
+    wallet_status: "synced",
+  };
+
+  test("the submission uses each currency entry and the route, without the legacy sum", () => {
+    const { recon } = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: buckets },
+    }), FIXTURE);
+    expect(recon).not.toBeNull();
+    expect(fieldopsEodReconRequest(recon!, key)).toEqual({
+      rpc: "submit_fieldops_eod_recon_v2",
+      params: {
+        p_parcels_count: 21,
+        p_mismatch_count: 0,
+        p_cash_by_currency: buckets,
+        p_wallet_status: "synced",
+        p_route_run_id: routeRunId,
+        p_idempotency_key: key,
+      },
+    });
+  });
+
+  test("an older resolver still uses the legacy write, but invalid currency entries cannot fall through to it", () => {
+    const legacy = mapFieldopsEorEnvelope(realResolverEnvelope({ recon: rawRecon }), FIXTURE);
+    expect(fieldopsEodReconRequest(legacy.recon!, key).rpc).toBe("submit_fieldops_eod_recon_v1");
+    const malformed = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: [buckets[0], buckets[0]] },
+    }), FIXTURE);
+    expect(malformed.recon?.cashByCurrency).toBeNull();
+    expect(() => fieldopsEodReconRequest(malformed.recon!, key)).toThrow(/malformed payload/);
+  });
+
+  test.each([
+    ["en", "Hand over COD cash", "collected", "ltr"],
+    ["ar", "سلّم نقد الدفع عند الاستلام", "تم تحصيل", "rtl"],
+  ])("the %s checklist labels both currency amounts in its reading direction", (locale, title, collected, direction) => {
+    const mockNative = () => ({ Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", View: "View" });
+    jest.doMock("react-native", mockNative);
+    jest.doMock("../../../apps/fieldops/node_modules/react-native", mockNative, { virtual: true });
+    jest.doMock("../../../apps/fieldops/src/mobile-v2-icon", () => ({ FxIcon: "FxIcon" }));
+    jest.doMock("../../../apps/fieldops/src/mobile-v2-primitives", () => ({
+      FxButton: "FxButton", FxCard: "FxCard", FxCol: "FxCol", FxMetric: "FxMetric", FxRow: "FxRow", FxSectionHead: "FxSectionHead",
+    }));
+    const { MobileV2EorScreen } = require("../../../apps/fieldops/src/mobile-v2-eor-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-eor-screen");
+    const { recon, checklist, summary, lastRecon } = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: buckets },
+      last_recon: {
+        ...rawRecon, cash_declared: 0, cash_counted: 0, cash_variance: 0,
+        decision_log_id: key, state: "with_variances", cash_by_currency: buckets,
+      },
+    }), FIXTURE);
+    const screen = MobileV2EorScreen({
+      theme: MOBILE_V2_THEMES.light, locale, checklist, summary, lastRecon,
+      cashByCurrency: recon?.cashByCurrency, checked: new Set(), onToggle: () => {},
+    });
+    function findCashText(node: unknown): { children: string; style: { writingDirection: string } } | undefined {
+      if (Array.isArray(node)) return node.map(findCashText).find(Boolean);
+      const { props } = (node ?? {}) as { props?: { children: unknown; style: { writingDirection: string } } };
+      if (props && typeof props.children === "string" && props.children.includes("AED")) {
+        return { ...props, children: props.children };
+      }
+      return props && findCashText(props.children);
+    }
+    const subtitle = findCashText(screen);
+    const [aed, sar] = subtitle?.children.split("\n") ?? [];
+    expect(subtitle?.style.writingDirection).toBe(direction);
+    expect(aed).toContain(collected);
+    const amount = (currency: string, value: number) =>
+      `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency, currencyDisplay: "code" }).format(value)}\u2069`;
+    expect(aed).toContain(amount("AED", 40.25));
+    expect(sar).toContain(amount("SAR", 125.5));
+    const rendered = JSON.stringify(screen);
+    expect(rendered).toContain(title);
+    expect(rendered).toContain(amount("AED", -5));
+    expect(rendered).toContain(amount("SAR", 5));
+    expect(rendered).not.toContain("165.75");
+
+    const { recon: missingCurrency } = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: null },
+    }), FIXTURE);
+    const blocked = MobileV2EorScreen({
+      theme: MOBILE_V2_THEMES.light, locale, checklist, summary,
+      cashByCurrency: missingCurrency?.cashByCurrency,
+      checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
+    });
+    expect(JSON.stringify(blocked)).toContain('"disabled":true');
+    expect(JSON.stringify(blocked)).toContain(locale === "ar"
+      ? "اطلب من فريق التوزيع تصحيح عملة المبلغ المحصّل"
+      : "Ask dispatch to correct the collection currency");
+
+    const unknownCounts = buckets.map((bucket) => ({ ...bucket, counted: null }));
+    const { recon: historical, lastRecon: historicalReadback } = mapFieldopsEorEnvelope(realResolverEnvelope({
+      recon: { ...rawRecon, cash_by_currency: unknownCounts, legacy_cash_counted: 120.75 },
+      last_recon: {
+        ...rawRecon, cash_counted: 120.75, cash_variance: -45,
+        decision_log_id: key, state: "with_variances",
+        cash_by_currency: unknownCounts, legacy_cash_counted: 120.75,
+      },
+    }), FIXTURE);
+    const historicalScreen = MobileV2EorScreen({
+      theme: MOBILE_V2_THEMES.light, locale, checklist, summary, lastRecon: historicalReadback,
+      cashByCurrency: historical?.cashByCurrency, legacyCashCounted: historical?.legacyCashCounted,
+      checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
+    });
+    expect(JSON.stringify(historicalScreen)).toContain('"disabled":false');
+    expect(JSON.stringify(historicalScreen).match(/"children":"[^"]*120\.75/g)).toHaveLength(2);
+  });
+});
 
 describe("mapFieldopsEorEnvelope — E7 honest-degrade", () => {
   test("a real resolver envelope does NOT return the fixture route label", () => {

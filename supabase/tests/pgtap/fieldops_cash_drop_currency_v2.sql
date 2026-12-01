@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(20);
+SELECT plan(22);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -46,6 +46,7 @@ DECLARE
   v_sar_stop UUID := gen_random_uuid();
   v_key UUID := gen_random_uuid();
   v_write JSONB;
+  v_sar_write JSONB;
   v_stored JSONB;
   v_context JSONB := jsonb_build_object('route_run_id', v_route);
 BEGIN
@@ -151,6 +152,22 @@ BEGIN
     $expected$VALUES ('AED'::text, 100::numeric), ('SAR'::text, 50::numeric)$expected$,
     'mixed-route collections are totalled in separate currency buckets'
   );
+
+  v_sar_write := api.sign_fieldops_cash_drop_v2(50, 50, 'SAR', v_route, NULL, NULL, gen_random_uuid());
+  PERFORM is(
+    (SELECT jsonb_object_agg(decision_inputs->>'currency', decision_inputs->'route_run_id')
+       FROM public.decision_log
+      WHERE organization_id = v_org
+        AND id IN ((v_write->>'decision_log_id')::uuid, (v_sar_write->>'decision_log_id')::uuid)),
+    jsonb_build_object('AED', v_route, 'SAR', v_route),
+    'both signed handovers store their currency and route run'
+  );
+  PERFORM is(
+    api.resolve_fieldops_eor_v1('driver', v_context) #> '{recon,cash_by_currency}',
+    '[{"currency":"AED","declared":100,"counted":80},{"currency":"SAR","declared":50,"counted":50}]'::jsonb,
+    'end-of-route reconciliation reads each signed amount in its own currency'
+  );
+
   PERFORM is(
     api.sign_fieldops_cash_drop_v2(100, 100, 'AED', v_route, NULL, NULL, gen_random_uuid())->>'currency',
     'AED', 'v2 accepts AED for a mixed route'

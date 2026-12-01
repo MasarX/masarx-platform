@@ -4975,6 +4975,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 locale={ctx.locale}
                 summary={liveEor.summary}
                 checklist={liveEor.checklist}
+                cashByCurrency={liveEor.recon?.cashByCurrency}
+                legacyCashCounted={liveEor.recon?.legacyCashCounted}
                 checked={eorChecked}
                 lastRecon={liveEor.lastRecon}
                 currency={profile.currency}
@@ -5022,15 +5024,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     });
                     return;
                   }
+                  const routeRunId = recon.routeRunId ?? activeRouteRunId;
                   submitEodReconMutation.mutate(
-                    {
-                      p_parcels_count: recon.parcelsCount,
-                      p_mismatch_count: recon.mismatchCount,
-                      p_cash_declared: recon.cashDeclared,
-                      p_cash_counted: recon.cashCounted,
-                      p_wallet_status: recon.walletStatus,
-                      p_route_run_id: recon.routeRunId ?? activeRouteRunId,
-                    },
+                    routeRunId == null ? recon : { ...recon, routeRunId },
                     {
                       onSuccess: () => {
                         setToast({
@@ -5120,6 +5116,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     const [cashDropReadback] = await Promise.all([
                       cashDropRpc.refetch(),
                       routeRpc.refetch(),
+                      eorRpc.refetch(),
                     ]);
                     if (
                       !isShowcase &&
@@ -5222,7 +5219,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 },
                 {
                   onSuccess: async (write) => {
-                    const cashDropReadback = await cashDropRpc.refetch();
+                    const [cashDropReadback] = await Promise.all([
+                      cashDropRpc.refetch(),
+                      eorRpc.refetch(),
+                    ]);
                     if (
                       !isShowcase &&
                       !mobileV2CashDropMatchesWrite(

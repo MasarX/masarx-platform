@@ -73,6 +73,7 @@ import {
 } from "./mobile-v2-settlements-screen";
 import {
   type MobileV2EorChecklistItem,
+  type MobileV2EorCash,
   type MobileV2EorSummary,
 } from "./mobile-v2-eor-screen";
 import {
@@ -112,7 +113,7 @@ export interface MobileV2CashDropEnvelope {
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
 }
 
-/** End-of-day reconciliation inputs for submit_fieldops_eod_recon_v1. */
+/** End-of-day reconciliation inputs from the route resolver. */
 export interface MobileV2EorRecon {
   /** Parcels handled this shift (delivered + failed + returned). */
   readonly parcelsCount: number;
@@ -122,6 +123,8 @@ export interface MobileV2EorRecon {
   readonly cashDeclared: number;
   /** COD cash the hub desk counted. */
   readonly cashCounted: number;
+  readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
+  readonly legacyCashCounted?: number;
   /** Wallet posting status string for the recon row. */
   readonly walletStatus: string;
   /** Backend route run that supplied these inputs, when available. */
@@ -137,6 +140,8 @@ export interface MobileV2EorLastRecon {
   readonly cashDeclared: number;
   readonly cashCounted: number;
   readonly cashVariance: number;
+  readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
+  readonly legacyCashCounted?: number;
   readonly walletStatus: string;
   readonly submittedAt: string | null;
 }
@@ -2912,6 +2917,26 @@ export interface UseFieldopsEorOptions {
   readonly routeRunId?: string | null;
 }
 
+function mapEorCashByCurrency(value: unknown): ReadonlyArray<MobileV2EorCash> | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const totals: MobileV2EorCash[] = [];
+  for (const entry of value) {
+    const row = asRecord(entry);
+    const currency = row?.currency;
+    const declared = asJsonNumber(row?.declared);
+    const counted = asJsonNumber(row?.counted);
+    if (
+      typeof currency !== "string" || !/^[A-Z]{3}$/u.test(currency) || seen.has(currency) ||
+      declared === null || declared < 0 ||
+      (row?.counted !== null && (counted === null || counted < 0))
+    ) return null;
+    seen.add(currency);
+    totals.push({ currency, declared, counted });
+  }
+  return totals;
+}
+
 /**
  * Pure mapper for the `resolve_fieldops_eor_v1` envelope. `raw` is the
  * resolver response; `fallback` supplies only the typed shape for the
@@ -2948,14 +2973,22 @@ export function mapFieldopsEorEnvelope(
     typeof reconRaw.wallet_status === "string"
       ? (() => {
           const routeRunId = asNonEmpty(reconRaw.route_run_id);
+          const legacyCashCounted = asJsonNumber(reconRaw.legacy_cash_counted);
           const base = {
             parcelsCount: asJsonNumber(reconRaw.parcels_count) ?? 0,
             mismatchCount: asJsonNumber(reconRaw.mismatch_count) ?? 0,
             cashDeclared: asJsonNumber(reconRaw.cash_declared) ?? 0,
             cashCounted: asJsonNumber(reconRaw.cash_counted) ?? 0,
             walletStatus: reconRaw.wallet_status,
+            ...("cash_by_currency" in reconRaw
+              ? { cashByCurrency: mapEorCashByCurrency(reconRaw.cash_by_currency) }
+              : {}),
           };
-          return Object.freeze(routeRunId === null ? base : { ...base, routeRunId });
+          return Object.freeze({
+            ...base,
+            ...(routeRunId === null ? {} : { routeRunId }),
+            ...(legacyCashCounted === null ? {} : { legacyCashCounted }),
+          });
         })()
       : null;
   const lastRecon: MobileV2EorLastRecon | null =
@@ -2970,6 +3003,7 @@ export function mapFieldopsEorEnvelope(
     asNonEmpty(lastReconRaw.wallet_status) !== null
       ? (() => {
           const routeRunId = asNonEmpty(lastReconRaw.route_run_id);
+          const legacyCashCounted = asJsonNumber(lastReconRaw.legacy_cash_counted);
           const base = {
             decisionLogId: asNonEmpty(lastReconRaw.decision_log_id) ?? "",
             state: asNonEmpty(lastReconRaw.state) ?? "",
@@ -2980,8 +3014,15 @@ export function mapFieldopsEorEnvelope(
             cashVariance: asJsonNumber(lastReconRaw.cash_variance) ?? 0,
             walletStatus: asNonEmpty(lastReconRaw.wallet_status) ?? "",
             submittedAt: asNonEmpty(lastReconRaw.submitted_at),
+            ...("cash_by_currency" in lastReconRaw
+              ? { cashByCurrency: mapEorCashByCurrency(lastReconRaw.cash_by_currency) }
+              : {}),
           };
-          return Object.freeze(routeRunId === null ? base : { ...base, routeRunId });
+          return Object.freeze({
+            ...base,
+            ...(routeRunId === null ? {} : { routeRunId }),
+            ...(legacyCashCounted === null ? {} : { legacyCashCounted }),
+          });
         })()
       : null;
   return Object.freeze({
@@ -5109,36 +5150,43 @@ export function useFieldopsSubmitDamageHoldMutation(
   });
 }
 
-// 19) submit_fieldops_eod_recon_v1 — end-of-day reconciliation.
-export interface SubmitFieldopsEodReconInput {
-  readonly p_parcels_count: number;
-  readonly p_mismatch_count: number;
-  readonly p_cash_declared: number;
-  readonly p_cash_counted: number;
-  readonly p_wallet_status: string;
-  readonly p_route_run_id?: string | null;
+// 19) End-of-day reconciliation.
+export function fieldopsEodReconRequest(input: MobileV2EorRecon, key: string) {
+  if (input.cashByCurrency === null) throw mobileV2MalformedPayload("resolve_fieldops_eor_v1");
+  const params = {
+    p_parcels_count: input.parcelsCount,
+    p_mismatch_count: input.mismatchCount,
+    p_wallet_status: input.walletStatus,
+    p_route_run_id: input.routeRunId ?? null,
+    p_idempotency_key: key,
+  };
+  return input.cashByCurrency === undefined
+    ? {
+        rpc: "submit_fieldops_eod_recon_v1",
+        params: { ...params, p_cash_declared: input.cashDeclared, p_cash_counted: input.cashCounted },
+      }
+    : {
+        rpc: "submit_fieldops_eod_recon_v2",
+        params: { ...params, p_cash_by_currency: input.cashByCurrency },
+      };
 }
 
 export function useFieldopsSubmitEodReconMutation(
-  options?: WriteMutationOptions<SubmitFieldopsEodReconInput>,
-): UseMutationResult<MobileV2WriteEnvelope, Error, SubmitFieldopsEodReconInput> {
+  options?: WriteMutationOptions<MobileV2EorRecon>,
+): UseMutationResult<MobileV2WriteEnvelope, Error, MobileV2EorRecon> {
   const ctx = useMobileV2Rpc();
-  return useMutation<MobileV2WriteEnvelope, Error, SubmitFieldopsEodReconInput>({
+  return useMutation<MobileV2WriteEnvelope, Error, MobileV2EorRecon>({
     ...(options ?? {}),
     mutationFn: async (input) => {
-      const key = newIdempotencyKey();
-      const variance = input.p_cash_counted - input.p_cash_declared;
+      const { rpc, params } = fieldopsEodReconRequest(input, newIdempotencyKey());
+      const hasVariance = input.cashByCurrency === undefined
+        ? input.cashCounted !== input.cashDeclared
+        : input.cashByCurrency?.some((entry) => entry.counted !== entry.declared);
+      const state = hasVariance ? "eod-variance" : "eod-balanced";
       if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope(variance === 0 ? "eod-balanced" : "eod-variance", {
-          variance,
-        });
+        return previewEnvelope(state);
       }
-      const raw = await callRpcOrEnqueue(ctx, "submit_fieldops_eod_recon_v1", {
-        ...input,
-        p_route_run_id: input.p_route_run_id ?? null,
-        p_idempotency_key: key,
-      });
-      return parseWriteEnvelope(raw, variance === 0 ? "eod-balanced" : "eod-variance");
+      return parseWriteEnvelope(await callRpcOrEnqueue(ctx, rpc, params), state);
     },
   });
 }
