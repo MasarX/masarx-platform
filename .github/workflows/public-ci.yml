@@ -166,10 +166,10 @@ jobs:
       - name: 'Run tests: pgTAP and integration shards on a database built from zero'
         id: qualification
         if: steps.subject.outputs.present == 'true'
+        run: node scripts/ci-hosted/backend.cjs
         env:
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
           WORKSPACE_CACHE_HIT: ${{ steps.install.outputs.workspace-cache-hit }}
-        run: node scripts/ci-hosted/backend.cjs
       - *timing_report
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
