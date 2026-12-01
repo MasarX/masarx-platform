@@ -1037,6 +1037,13 @@ input:user-invalid:not(:focus):not(:placeholder-shown) {
   transform: translateY(0);
   pointer-events: auto;
 }
+/* Focus inside the float shows it at once, with no fade (WCAG 2.4.11, #1427). */
+.float-cta:focus-within {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: none;
+}
 .float-cta .btn { box-shadow: var(--shadow-md); }
 
 /* --- Footer --- */
