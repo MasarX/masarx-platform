@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
-const { createHash, webcrypto } = require('node:crypto');
+const { createHash, randomUUID, webcrypto } = require('node:crypto');
 const { inspect } = require('node:util');
 
 const edgeRoot = path.resolve(__dirname, '../../../supabase/functions');
@@ -219,6 +219,13 @@ describe('public shipment tracking siteverify', () => {
     expect(JSON.stringify(entry)).not.toMatch(/fixture (internal detail|details|hint)/);
     expect(app.rpc).toHaveBeenCalledTimes(1);
     expect(app.from).not.toHaveBeenCalled();
+  });
+
+  test('returns the exact allowed origin for a reopened session', async () => {
+    const app = setup();
+    const response = await app.handler(request({ session_token: randomUUID() }, 'session'));
+
+    await expectResponse(response, app.log, 200, { ...rpcResult, turnstile_error_codes: null });
   });
 
   test('redacts the session token in RPC diagnostics on the session route', async () => {

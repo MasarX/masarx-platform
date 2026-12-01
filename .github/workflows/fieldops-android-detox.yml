@@ -2,6 +2,13 @@ name: FieldOps Android Detox
 
 'on':
   workflow_call:
+    inputs:
+      run_smoke:
+        type: boolean
+        default: true
+      run_writes:
+        type: boolean
+        default: true
   workflow_run:
     workflows: [FieldOps Android CI]
     branches: [main]
@@ -38,8 +45,8 @@ jobs:
   detox:
     name: FieldOps Android emulator
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name != 'workflow_run' && inputs.run_smoke) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -260,7 +267,7 @@ jobs:
 
   fixture-detox:
     name: FieldOps Android persisted writes
-    if: github.event_name != 'workflow_run'
+    if: github.event_name != 'workflow_run' && inputs.run_writes
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:

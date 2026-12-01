@@ -1,9 +1,12 @@
 import * as React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+
+const Text = createFieldOpsText(NativeText);
 
 // Development builds can re-run the accessibility check from the diagnostics panel.
 

@@ -3,12 +3,15 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
+  Text as NativeText,
   View,
 } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import { runA11yAudit, type A11yFinding } from "../mobile-a11y-audit";
 import { A11yDiagnosticsPanel } from "./A11yDiagnosticsPanel";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MoreDashboardStats = {
   stopsCompletedToday: number;
