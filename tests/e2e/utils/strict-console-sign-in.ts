@@ -98,6 +98,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
         .and(page.locator('[data-hydrated="true"]'))
         .locator("form");
       await form.waitFor({ state: "visible", timeout });
+      if (new URL(page.url()).origin !== url.origin) throw new Error();
       const method = form.locator('input[type="radio"][name="method"][value="password"]');
       if (await method.count()) await method.check({ timeout });
       await Promise.all([

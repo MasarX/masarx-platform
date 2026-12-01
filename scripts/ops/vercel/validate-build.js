@@ -116,19 +116,24 @@ async function restoreDevAlias(surface, { origin, previous, candidate }, env, re
   return 'restored';
 }
 
-async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, request = fetch, record = () => {}) {
-  const { DEV_WEB_ORIGINS = '', VERCEL_PROJECT_ID, GITHUB_SHA, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
-  const shaPattern = /^[a-f0-9]{40}$/;
-  const aliases = new Set(DEV_WEB_ORIGINS.split(',').map(origin =>
+function getDevWebAlias(surface, origins = '') {
+  const aliases = new Set(origins.split(',').map(origin =>
     origin.trim().match(/^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/)?.[1],
   ).filter(host => host?.startsWith(`${surface}-dev.`)));
-  if (aliases.size !== 1 || !shaPattern.test(GITHUB_SHA) ||
+  if (aliases.size !== 1) throw new Error('Invalid DEV web alias configuration');
+  return [...aliases][0];
+}
+
+async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, request = fetch, record = () => {}) {
+  const { DEV_WEB_ORIGINS, VERCEL_PROJECT_ID, GITHUB_SHA, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
+  const shaPattern = /^[a-f0-9]{40}$/;
+  const alias = getDevWebAlias(surface, DEV_WEB_ORIGINS);
+  if (!shaPattern.test(GITHUB_SHA) ||
       !GITHUB_API_URL || !GITHUB_REPOSITORY || !GH_TOKEN ||
       !/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(deploymentUrl) ||
       !/^_next\/static\/dev-build-\d+-\d+\.txt$/.test(marker)) {
     throw new Error('Invalid DEV web alias configuration');
   }
-  const [alias] = aliases;
   const { assignAlias, currentAlias, getDeployment, verifyDomain } = devAliasApi(surface, alias, env, request);
 
   async function github(endpoint) {
@@ -215,6 +220,7 @@ async function main() {
         if (current && !publication.previous) throw new Error('Could not identify the previous DEV web deployment');
         recordPublication(surface, publication, process.env.VERCEL_TOKEN);
       })) {
+        if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'served_build_marker=' + process.argv[5] + '\n');
         console.log('Verified stable DEV alias serves the new build');
       }
     } else throw new Error('Usage: validate-build.js public-key|prebuilt|dev-alias <surface> <deployment-url> <build-marker>');
@@ -224,5 +230,5 @@ async function main() {
   }
 }
 
-module.exports = { validatePublicKey, verifyPrebuilt, assignAndVerifyDevAlias, restoreDevAlias };
+module.exports = { validatePublicKey, verifyPrebuilt, assignAndVerifyDevAlias, restoreDevAlias, getDevWebAlias };
 if (require.main === module) main();
