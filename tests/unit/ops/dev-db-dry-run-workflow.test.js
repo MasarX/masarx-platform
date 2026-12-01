@@ -37,6 +37,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
     'landing',
     'landing-stg',
     'portal',
+    'signed-in-journeys',
     'summary',
   ]);
   expect(job.permissions).toBeUndefined();

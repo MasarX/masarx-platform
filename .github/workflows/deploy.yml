@@ -1066,6 +1066,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
+      served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1272,6 +1273,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
+      served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1755,6 +1757,55 @@ jobs:
           name: dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/api-caller-proof-results.json
           if-no-files-found: error
+
+  signed-in-journeys:
+    needs: [console, portal, dev-health, api-caller-proof]
+    if: >-
+      ${{ !cancelled() && (inputs.environment || 'dev') == 'dev' &&
+      github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
+      needs.dev-health.result == 'success' && needs.console.result == 'success' && needs.portal.result == 'success' &&
+      (needs.api-caller-proof.result == 'success' || needs.api-caller-proof.result == 'skipped') &&
+      needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: dev
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Run signed-in Console and Portal specs
+        id: journeys
+        env:
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+          DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+        run: node scripts/ci-hosted/dev-journeys.cjs
+      - name: Upload masked screenshots and redacted results
+        if: ${{ !cancelled() && steps.journeys.outputs.evidence_ready == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: dev-signed-in-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dev-journey-report.json
+            ${{ runner.temp }}/dev-journey-results/*/*.png
+            ${{ runner.temp }}/dev-journey-results/*/*.json
+          if-no-files-found: error
+          retention-days: 1
 
   summary:
     needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof]

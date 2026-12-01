@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { createHash, randomBytes, X509Certificate } from 'node:crypto';
+import { randomBytes, X509Certificate } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,6 +7,7 @@ import supabase from '../ops/workspace/supabase-api.js';
 import preview from '../ops/workspace/preview-project.js';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import { insertSyntheticShipment } from './dev-synthetic-fixture.cjs';
+import { journeyAccounts, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 
 const config = new URL('../../config/dev/', import.meta.url);
 const recipientPins = [
@@ -114,6 +115,67 @@ function ensureFixture(query, suffix, organizationId, senderId, shipmentId) {
   'fixture_write');
 }
 
+async function ensurePortalJourneyFixtures(query, organizationId, primarySenderId, accounts) {
+  const expected = Object.entries(accounts).filter(([, account]) => account.scopeId)
+    .map(([key, { scopeId, shipment }]) => ({
+      id: scopeId,
+      name: 'Design sweep ' + key,
+      shipment_id: shipment?.tracking_number,
+      tracking_number: shipment?.tracking_number,
+    }));
+  const rows = await query(`
+    WITH target_client AS (
+      SELECT c.id FROM public.clients c JOIN public.senders s ON s.client_id = c.id
+      WHERE c.organization_id = $1::uuid AND s.id = $2::uuid
+    ), expected AS (
+      SELECT * FROM jsonb_to_recordset($3::jsonb) AS fixture(id uuid, name text, shipment_id uuid, tracking_number text)
+    ), inserted_sender AS (
+      INSERT INTO public.senders (id, client_id, name)
+      SELECT e.id, c.id, e.name FROM expected e CROSS JOIN target_client c WHERE e.id <> $2::uuid
+      ON CONFLICT (id) DO NOTHING RETURNING id
+    ), sender AS (
+      SELECT id FROM inserted_sender
+      UNION ALL
+      SELECT s.id FROM public.senders s JOIN target_client c ON c.id = s.client_id JOIN expected e ON e.id = s.id
+      WHERE s.id = $2::uuid OR s.name = e.name
+    ), shipment_fixture AS (
+      SELECT e.shipment_id AS id, $1::uuid AS organization_id, c.id AS client_id,
+        s.id AS sender_id, e.tracking_number
+      FROM sender s JOIN expected e USING (id) CROSS JOIN target_client c WHERE e.shipment_id IS NOT NULL
+    ), existing_shipment AS (
+      SELECT sh.id, sh.organization_id, sh.client_id, sh.sender_id, sh.tracking_number
+      FROM public.shipments sh JOIN shipment_fixture f USING (id)
+    ), bound_primary AS (
+      UPDATE public.shipments sh SET sender_id = f.sender_id
+      FROM shipment_fixture f
+      WHERE f.sender_id = $2::uuid AND sh.id = f.id AND sh.organization_id = f.organization_id
+        AND sh.client_id = f.client_id AND sh.tracking_number = f.tracking_number AND sh.sender_id IS NULL
+        AND (SELECT count(*) FROM existing_shipment e WHERE e.id = f.id) = 1
+      RETURNING sh.id
+    ), inserted_shipment AS (
+      INSERT INTO public.shipments (id, organization_id, client_id, sender_id, tracking_number, service_type, status)
+      SELECT f.id, f.organization_id, f.client_id, f.sender_id, f.tracking_number, 'delivery', 'pending'
+      FROM shipment_fixture f WHERE NOT EXISTS (SELECT 1 FROM existing_shipment e WHERE e.id = f.id)
+      ON CONFLICT (id, client_id) DO NOTHING RETURNING id
+    ), shipment AS (
+      SELECT id FROM bound_primary
+      UNION ALL SELECT id FROM inserted_shipment
+      UNION ALL SELECT e.id FROM existing_shipment e
+        JOIN shipment_fixture USING (id, organization_id, client_id, sender_id, tracking_number)
+        WHERE (SELECT count(*) FROM existing_shipment prior WHERE prior.id = e.id) = 1
+    )
+    SELECT sender.id AS sender_id, shipment.id AS shipment_id
+    FROM sender JOIN expected USING (id) LEFT JOIN shipment ON shipment.id = expected.shipment_id
+    WHERE shipment.id IS NOT NULL OR (expected.shipment_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM public.shipments sh JOIN target_client c ON c.id = sh.client_id
+      WHERE sh.organization_id = $1::uuid AND sh.sender_id = sender.id
+    ))`,
+  [organizationId, primarySenderId, JSON.stringify(expected)], 'portal_fixture_write');
+  requireSweep(rows.length === expected.length && expected.every(fixture =>
+    rows.some(row => row.sender_id === fixture.id &&
+      row.shipment_id?.replaceAll('-', '').toUpperCase() === fixture.tracking_number)), 'portal_fixture_conflict');
+}
+
 async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId, required, optional }) {
   // Not read_only: the resolvers grant EXECUTE only to authenticated and service_role, so the read-only
   // principal gets 42501 (#790). p_log = false keeps the policy resolver free of writes.
@@ -170,6 +232,9 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     (!role.provisionTenantRole || role.scope === 'tenant') &&
     [...role.required, ...role.optional].every(cap => /^(?:[a-z_]+\.read|labels\.download)$/.test(cap))), 'role_configuration');
 
+  const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
+    ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)
+    : null;
   const token = env.SUPABASE_ACCESS_TOKEN;
   mask(token);
   mask(projectRef);
@@ -194,11 +259,7 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     `${management}/database/query`, managementHeaders, reason, 'POST',
     { query: sql, parameters, read_only: readOnly },
   );
-  const digest = createHash('sha256').update(`dev-design-sweep:${projectRef}`).digest('hex');
-  const suffix = digest.slice(0, 16);
-  const organizationKey = digest.slice(0, 32);
-  const senderKey = digest.slice(32);
-  const shipmentKey = createHash('sha256').update(`dev-design-sweep-shipment:${projectRef}`).digest('hex').slice(0, 32);
+  const { suffix, organizationKey, senderKey, shipmentKey } = sweepFixtureKeys(projectRef);
   const fixture = await ensureFixture(query, suffix, organizationKey, senderKey, shipmentKey);
   requireSweep(fixture.length === 1 && [
     [fixture[0].organization_id, organizationKey],
@@ -207,15 +268,21 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
   ].every(([id, key]) => uuid.test(id) && id.replaceAll('-', '') === key), 'fixture_conflict');
   const { organization_id: organizationId, sender_id: senderId } = fixture[0];
 
+  if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
+
   const credentials = {};
-  for (const [key, role] of Object.entries(roles)) {
+  const accountKeys = protectedAccounts ? Object.keys(protectedAccounts) : roleKeys;
+  for (const key of accountKeys) {
+    const roleKey = Object.hasOwn(roles, key) ? key : 'sender_user';
+    const role = roles[roleKey];
+    const account = protectedAccounts?.[key];
     if (role.provisionTenantRole) {
       // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
       const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
       await ensureTenantRole(query, organizationId, key, role.required, previous);
     }
-    const email = `${key}-${suffix}@${['sweep', 'invalid'].join('.')}`;
-    const password = `${randomBytes(32).toString('base64url')}aA0!`;
+    const email = account?.email ?? sweepEmail(key, suffix);
+    const password = account?.password ?? `${randomBytes(32).toString('base64url')}aA0!`;
     mask(email);
     mask(password);
 
@@ -233,7 +300,8 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
       (prior || (user.email === email && user.app_metadata?.[marker] === key)), 'identity_response');
 
     const identity = {
-      ...role, id: user.id, email, organizationId, key, scopeId: role.scope === 'sender' ? senderId : null,
+      ...role, id: user.id, email, organizationId, key: roleKey,
+      scopeId: role.scope === 'sender' ? account?.scopeId ?? senderId : null,
     };
     try {
       await checkRolePolicy(query, identity);
@@ -248,7 +316,7 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
       requireSweep(rotated?.id === user.id && rotated.email === email && rotated.role === 'authenticated' &&
         rotated.app_metadata?.[marker] === key, 'identity_response');
     }
-    credentials[key] = { email, password };
+    credentials[key] = account ?? { email, password };
   }
 
   const encrypted = spawnSync('openssl', [
@@ -257,8 +325,8 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
   ], { input: JSON.stringify(credentials), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], timeout: 15_000 });
   requireSweep(encrypted.status === 0 && encrypted.stdout?.length > 0, 'encryption');
   writeFileSync(join(env.RUNNER_TEMP, 'dev-sweep-credentials.cms'), encrypted.stdout, { flag: 'wx', mode: 0o600 });
-  console.log(`users_ready=${roleKeys.length}`);
-  console.log(`roles=${roleKeys.join(',')}`);
+  console.log(`users_ready=${accountKeys.length}`);
+  console.log(`roles=${accountKeys.join(',')}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
