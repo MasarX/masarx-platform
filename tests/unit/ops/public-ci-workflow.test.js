@@ -200,7 +200,6 @@ describe('public CI workflow contract', () => {
     const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
     expect(portal['timeout-minutes']).toBe(3);
     expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
-    expect(portalBrowser.if).toBe(portalBuild.if);
     expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
     expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
 
@@ -226,6 +225,48 @@ describe('public CI workflow contract', () => {
     const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
     expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
     expect(warmer.steps.at(-1)).toMatchObject({ uses: setup, with: { warm: 'true' } });
+  });
+
+  test('requires Chromium before running browser steps and reports installation failures', () => {
+    const signedIn = yaml.parse(fs.readFileSync(
+      path.resolve(__dirname, '../../..', workflow.jobs['signed-in-browser'].uses), 'utf8',
+    ));
+    const jobs = { ...workflow.jobs, ...signedIn.jobs };
+    const setup = './.github/actions/ci-chromium';
+    const gate = "steps.chromium.outcome == 'success'";
+    const gatedSteps = {
+      ui: {
+        'Capture signed-in previews': `\${{ !cancelled() && ${gate} }}`,
+        'Run Next.js Console and Portal signed-in journeys': `\${{ !cancelled() && ${gate} }}`,
+      },
+      'build-console': { 'Build and measure Console V2': gate },
+      'build-portal-landing': { 'Build present portal': `steps.subject.outputs.portal == 'true' && ${gate}` },
+      e2e: {
+        'Run browser tests: synthetic local landing suite': `steps.subject.outputs.present == 'true' && ${gate}`,
+        'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
+        'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
+      },
+      'visual-baselines': { 'Regenerate visual baselines': gate },
+      fieldops: { 'Run the FieldOps driver journey': gate },
+    };
+    expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))
+      .map(([name]) => name).sort()).toEqual(Object.keys(gatedSteps).sort());
+    for (const [job, conditions] of Object.entries(gatedSteps)) {
+      const { steps } = jobs[job];
+      const installIndex = steps.findIndex(step => step.uses === setup);
+      expect(steps[installIndex]).toMatchObject({ id: 'chromium', name: 'Install lockfile-selected Chromium' });
+      expect(steps[installIndex]['continue-on-error']).toBeUndefined();
+      expect(steps[installIndex + 1]).toEqual({
+        name: 'Report Chromium install failure',
+        if: "${{ failure() && steps.chromium.outcome == 'failure' }}",
+        run: "echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'\nexit 1\n",
+      });
+      for (const [name, condition] of Object.entries(conditions)) {
+        const index = steps.findIndex(step => step.name === name);
+        expect(index).toBeGreaterThan(installIndex + 1);
+        expect(steps[index].if).toBe(condition);
+      }
+    }
   });
 
   test('sets the ci-gate timeout from its measured p95', () => {
