@@ -62,7 +62,45 @@ test('the signed-in Studio parses a nested webhook sample without saving a draft
       const { access_token, refresh_token } = signedIn.data.session;
       const secrets = [...environmentSecrets(), password, access_token, refresh_token];
       const diagnostic = outputTail(body, secrets, 15, 1200);
-      throw new Error(`Studio parse expected HTTP 200, received ${response.status}. Response: ${JSON.stringify(diagnostic)}`);
+      let projectionDiagnostic = '';
+      if (response.status === 500) {
+        const { status, data, error } = await operator.schema('api').rpc('integration_plugin_redact_projection_v1', {
+          p_value: {
+            ok: true,
+            endpoint: 'parse',
+            normalized_contract: {
+              source_type: 'webhook_sample',
+              plugin_kind: 'webhook',
+              webhook: { sample_payload: sample },
+              sample_schema: { type: 'object', properties: { shipment: {
+                type: 'object', properties: { waybill: { type: 'string' }, status: { type: 'string' } },
+              } } },
+              metadata: {},
+            },
+            mapping_suggestion: {
+              version: 1,
+              mode: 'deterministic',
+              plugin_kind: 'webhook',
+              target: 'shipments.create',
+              enabled: true,
+              fields: [
+                { target_field: 'tracking_number', source_path: '$.shipment.waybill', confidence: 0.75, source: 'deterministic' },
+                { target_field: 'status', source_path: '$.shipment.status', confidence: 0.75, source: 'deterministic' },
+              ],
+            },
+            draft: null,
+            correlation_id: marker,
+          },
+        });
+        const result = outputTail(JSON.stringify({
+          status,
+          code: error?.code ?? null,
+          message: error?.message ?? null,
+          returned_object: data !== null && typeof data === 'object' && !Array.isArray(data),
+        }), secrets, 15, 1200);
+        projectionDiagnostic = ` Projection RPC: ${JSON.stringify(result)}`;
+      }
+      throw new Error(`Studio parse expected HTTP 200, received ${response.status}. Response: ${JSON.stringify(diagnostic)}${projectionDiagnostic}`);
     }
     expect(await response.json()).toMatchObject({
       ok: true,
