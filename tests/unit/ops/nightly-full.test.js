@@ -268,6 +268,32 @@ test('nightly prints only a bounded, sanitized tail of a failed Supabase start',
   expect(fs.readFileSync(path.join(root, 'nightly.log'), 'utf8')).toContain('earliest-startup-output');
 });
 
+test('nightly caps the published setup output at 4096 UTF-8 bytes', () => {
+  const output = 'é'.repeat(3000) + '!';
+  const run = runNightlyShell(':', "printf '%s\\n' '" + output + "'; exit 17");
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(1);
+  const tail = run.stderr.split(/\r?\n/).find(line => line.startsWith('| '));
+  // The unformatted tail fits 2047 two-byte characters, the marker, and the final newline.
+  expect(tail).toBe('| ' + 'é'.repeat(2047) + '!');
+});
+
+test('nightly TERM during Supabase startup preserves captured setup output', () => {
+  const start = [
+    'echo interrupted-startup-stdout',
+    'echo interrupted-startup-stderr >&2',
+    'kill -TERM "$PPID"',
+  ].join('\n');
+  const run = runNightlyShell(':', start);
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(143);
+  const log = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
+  expect(log).toContain('interrupted-startup-stdout');
+  expect(log).toContain('interrupted-startup-stderr');
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+  expect(result.suites).toContainEqual(expect.objectContaining({ name: 'Nightly interrupted', status: 'error' }));
+});
+
 function runNightlyShell(signal, supabase = 'exit 1') {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],

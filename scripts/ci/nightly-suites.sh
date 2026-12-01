@@ -15,9 +15,18 @@ result=0
 stack=
 network=
 interrupted=0
+step_output="$NIGHTLY_JOB/step-output"
+
+flush_step_output() {
+  cat -- "$step_output" >> nightly.log && rm -- "$step_output"
+}
+
 finish() {
   local code=$?
   trap - EXIT
+  if [[ $interrupted -ne 0 && -f $step_output ]]; then
+    flush_step_output || printf '[nightly] could not preserve interrupted setup output\n' >&2
+  fi
   if [[ -n $stack && -f $stack/supabase/config.toml ]] &&
      ! run_suite 'Stop local Supabase' error '' supabase stop --workdir "$stack" --no-backup; then
     code=1
@@ -45,15 +54,13 @@ run_suite() {
   shift 3
   printf '[nightly] start %s\n' "$name" >> nightly.log
   if [[ $status == error ]]; then
-    local output="$NIGHTLY_JOB/step-output"
-    if "$@" > "$output" 2>&1; then
+    if "$@" > "$step_output" 2>&1; then
       status=green
     else
-      node scripts/ci/nightly-result.cjs failure-output "$output" "$name" "$?" ||
+      node scripts/ci/nightly-result.cjs failure-output "$step_output" "$name" "$?" ||
         printf '[nightly] could not report output for %s\n' "$name" >&2
     fi
-    cat -- "$output" >> nightly.log
-    rm -- "$output"
+    flush_step_output
   elif "$@" >> nightly.log 2>&1; then
     status=green
   fi
