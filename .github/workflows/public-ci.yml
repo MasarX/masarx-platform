@@ -781,6 +781,7 @@ jobs:
       - name: 'Run browser tests: Console V2 seed-mode E2E'
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
+        id: console_seed_e2e
       - *timing_report
       - name: Upload Console V2 axe evidence
         if: ${{ !cancelled() && steps.console_a11y.outcome != 'skipped' }}
@@ -790,6 +791,22 @@ jobs:
           path: test-results/console-a11y/evidence
           if-no-files-found: error
           retention-days: 14
+          include-hidden-files: false
+      - name: Screen Playwright failure output
+        id: playwright_failure_screen
+        if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
+        run: >-
+          node scripts/ci-hosted/privacy-check.cjs --stage-artifacts "$RUNNER_TEMP/playwright-failures"
+          'test-results/landing/**/error-context.md'
+          'test-results/console-seed/**/error-context.md'
+      - name: Upload Playwright failure output
+        if: ${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/playwright-failures
+          if-no-files-found: ignore
+          retention-days: 1
           include-hidden-files: false
       - name: Explain full-app browser exclusion
         run: |
