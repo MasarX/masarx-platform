@@ -12,6 +12,7 @@ const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./mig
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select } = require('./changes.cjs');
+const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
 const { installCommandPatternSource } = require('./install-policy.cjs');
@@ -375,6 +376,25 @@ for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldo
 }
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
+
+const edgeVerifierPaths = [
+  'scripts/qa/verify-dev-edge-startup.cjs',
+  'scripts/qa/verify-dev-edge-smoke.cjs',
+  'tests/unit/qa/verify-dev-edge-startup.test.js',
+  'tests/unit/qa/verify-dev-edge-smoke.test.js',
+  'tests/unit/ops/stg-health.test.js',
+];
+const { registry } = loadDeploySurfaceRegistry({});
+const impactRegistry = compileRegistry(registry);
+for (const file of edgeVerifierPaths) {
+  const enabledGates = Object.entries(select([file]))
+    .filter(([, enabled]) => enabled).map(([gate]) => gate);
+  assert.deepEqual(enabledGates, ['unit'], file);
+  assert.deepEqual(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites,
+    ['lint_structure', 'test_unit'], file);
+  assert.deepEqual(select([file, 'scripts/qa/unclassified.cjs']), { ...select(), ...withoutJourneys }, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
 
 const hostedJobLimit = 20;
 
