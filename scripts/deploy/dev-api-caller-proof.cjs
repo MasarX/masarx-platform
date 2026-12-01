@@ -42,9 +42,14 @@ const PROOF_FAILURE_STAGES = [
   'queue_row_verification', 'probe_response', 'probe_row_verification', 'cleanup_delete', 'cleanup_verify',
 ];
 const PROOF_DATABASE_CODE_TOKENS = ['outbound_url_invalid'];
+const PROOF_WORKFLOW_CODE_TOKENS = ['workflow_run_missing', 'workflow_steps_missing'];
 
 function projectFailureReason(reason) {
   const stage = PROOF_FAILURE_STAGES.includes(reason?.stage) ? reason.stage : 'other';
+  if (stage === 'fixture_workflow_start' && reason.sqlstate === undefined
+    && PROOF_WORKFLOW_CODE_TOKENS.includes(reason.code_token)) {
+    return { stage, code_token: reason.code_token };
+  }
   if (stage === 'other' || typeof reason?.sqlstate !== 'string' || !/^[A-Z0-9]{5}$/.test(reason.sqlstate)) {
     return { stage };
   }
