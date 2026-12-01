@@ -1453,19 +1453,48 @@ jobs:
         run: |
           for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+      - name: Resolve Landing endpoints
+        id: landing-endpoints
+        if: steps.guard.outputs.configured == 'true'
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          supabase_origin = os.environ['NEXT_PUBLIC_SUPABASE_URL'].strip().rstrip('/')
+          functions = {
+              'LANDING_CONTACT_ENDPOINT': 'marketing-lead-intake',
+              'LANDING_TENANT_SIGNUP_ENDPOINT': 'tenant-signup-intake',
+              'LANDING_DRIVER_SIGNUP_ENDPOINT': 'driver-signup-intake',
+              'LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT': 'driver-application-status',
+              'LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT': 'driver-application-documents',
+              'LANDING_TRACKING_ENDPOINT': 'public-shipment-tracking',
+          }
+          endpoints = {}
+          if supabase_origin:
+              endpoints = {key: f'{supabase_origin}/functions/v1/{name}' for key, name in functions.items()}
+              endpoints['LANDING_DRIVER_STATUS_ENDPOINT'] = endpoints['LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'endpoints={json.dumps(endpoints)}\n')
+          PY
       - name: Build landing and install locked CLIs
         if: steps.guard.outputs.configured == 'true'
         env:
           LANDING_TURNSTILE_SITE_KEY: *landing-turnstile-site-key
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_CONTACT_ENDPOINT }}
-          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
+          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_CONTACT_ENDPOINT }}
+          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
+          LANDING_TRACKING_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TRACKING_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_TRACKING_ENDPOINT }}
         run: |
+          if [[ ! "$LANDING_TRACKING_ENDPOINT" =~ [^[:space:]] ]]; then
+            echo '::error::LANDING_TRACKING_ENDPOINT is required for a hosted Landing build.' >&2
+            exit 1
+          fi
           LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
@@ -1545,13 +1574,12 @@ jobs:
       ${{ !cancelled() && inputs.environment == 'stg' &&
       needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
       (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') &&
-      needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != '' }}
+      needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: ${{ inputs.environment || 'dev' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
-      LANDING_ENDPOINTS: ${{ needs.ingress.outputs.landing_endpoints }}
     concurrency: *landing-concurrency
     outputs: *landing-outputs
     steps: *landing-steps
@@ -1569,7 +1597,6 @@ jobs:
       cancel-in-progress: false
     outputs:
       url: ${{ steps.deploy.outputs.url }}
-      landing_endpoints: ${{ steps.prepare.outputs.landing_endpoints }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1617,17 +1644,6 @@ jobs:
               supabase_origin = os.environ.get('NEXT_PUBLIC_SUPABASE_URL', '').removesuffix('/')
               if not re.fullmatch(r'[a-z]{20}', project_ref) or supabase_origin != origin:
                   raise SystemExit('::error::NEXT_PUBLIC_SUPABASE_URL must match the staging SUPABASE_PROJECT_REF origin.')
-              functions = {
-                  'LANDING_CONTACT_ENDPOINT': 'marketing-lead-intake',
-                  'LANDING_TENANT_SIGNUP_ENDPOINT': 'tenant-signup-intake',
-                  'LANDING_DRIVER_SIGNUP_ENDPOINT': 'driver-signup-intake',
-                  'LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT': 'driver-application-status',
-                  'LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT': 'driver-application-documents',
-              }
-              endpoints = {key: f'{supabase_origin}/functions/v1/{name}' for key, name in functions.items()}
-              endpoints['LANDING_DRIVER_STATUS_ENDPOINT'] = endpoints['LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT']
-              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-                  output.write(f'landing_endpoints={json.dumps(endpoints)}\n')
           (root / 'deploy.json').write_text(json.dumps(config))
           PY
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
