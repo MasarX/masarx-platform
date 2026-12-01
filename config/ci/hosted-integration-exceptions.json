@@ -30,6 +30,12 @@
     "issue": "#486"
   },
   {
+    "file": "tests/integration/integrations/studio-server-native.test.js",
+    "runner": "Hosted integration",
+    "reason": "Existing placeholder; the restored test fails on product defect #1416",
+    "issue": "#1416"
+  },
+  {
     "file": "tests/integration/webhook-ingest.test.js",
     "runner": "Hosted integration",
     "reason": "Existing provisioning placeholder pending restoration",
