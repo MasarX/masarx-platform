@@ -142,6 +142,66 @@ BEGIN
 END $$;`,
     lines: [4, 10, 11],
   },
+  {
+    name: 'allows static replacement of a runtime metrics function',
+    source: `CREATE OR REPLACE FUNCTION public.example_metrics(p_table text)
+RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+  column_name_to_count text;
+  metric bigint;
+BEGIN
+  SELECT column_name INTO column_name_to_count FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = p_table LIMIT 1;
+  EXECUTE format('SELECT count(%I) FROM public.%I', column_name_to_count, p_table) INTO metric;
+  RETURN metric;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.example_metrics(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.example_metrics(text) TO authenticated;`,
+    lines: [],
+  },
+  {
+    name: 'rejects catalog execution in DO with a quoted language before or after the body',
+    source: `DO LANGUAGE 'plpgsql' $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$;
+DO $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$ LANGUAGE 'plpgsql';`,
+    lines: [3, 8],
+  },
+  {
+    name: 'rejects a same-file function with a quoted language when selected',
+    source: `CREATE FUNCTION pg_temp.apply_example() RETURNS void LANGUAGE 'plpgsql' AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$;
+SELECT pg_temp.apply_example();`,
+    lines: [3],
+  },
+  {
+    name: 'rejects direct PERFORM and CALL of same-file routines',
+    source: `CREATE FUNCTION pg_temp.apply_example() RETURNS void AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$ LANGUAGE plpgsql;
+CREATE PROCEDURE pg_temp.apply_example_procedure() AS $$
+BEGIN
+  EXECUTE pg_get_functiondef('public.example()'::regprocedure);
+END;
+$$ LANGUAGE plpgsql;
+DO $$BEGIN
+  PERFORM pg_temp.apply_example();
+END;$$;
+CALL pg_temp.apply_example_procedure();`,
+    lines: [3, 8],
+  },
 ])('$name in a changed migration', ({ source, lines }) => {
   const file = 'supabase/migrations/20990101000000_example.sql';
   const absoluteFile = path.resolve(__dirname, '../../..', file);

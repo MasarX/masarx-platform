@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { resolveBaseRef } = require('./changed-migrations-regex');
 const { listAllActiveMigrations, listChangedActiveMigrations } = require('./migration-fixture-guard');
-const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../pr-validation-focused-isolation');
+const { calledFunctions, lexSqlForIsolation, splitTopLevelSqlStatements } = require('../pr-validation-focused-isolation');
 const policy = require('../../../config/ci/supabase-managed-grants.json');
 
 function withoutComments(source) {
@@ -89,7 +89,9 @@ const catalogDefinitionRelations = new Set([
 ]);
 const executePrefixes = new Set(['begin', 'then', 'else', 'loop', 'in', 'for', 'query']);
 const executeClauses = new Set(['into', 'using', 'loop']);
-const isLiteral = token => token.type === 'string' || token.type === 'dollar_body';
+const isLiteral = token => token?.type === 'string' || token?.type === 'dollar_body';
+const isWord = (token, word) => token?.type === 'identifier' && token.value === word;
+const isPlpgsql = token => (token?.literal ?? token?.value) === 'plpgsql';
 
 function readsCatalogDefinition(token, index, tokens) {
   if (token.type !== 'identifier' && token.type !== 'quoted_identifier') return false;
@@ -98,34 +100,67 @@ function readsCatalogDefinition(token, index, tokens) {
   return catalogDefinitionRelations.has(token.value) || (token.value === 'information_schema' && next === '.');
 }
 
-function catalogExecuteLines(source) {
-  const lines = [];
-  for (const { tokens } of splitTopLevelSqlStatements(lexSqlForIsolation(source))) {
-    let body;
-    if (tokens[0].value === 'do') {
-      body = tokens.find(isLiteral);
-    } else if (tokens[0].value === 'create') {
-      const kind = tokens[1]?.value === 'or' ? tokens[3]?.value : tokens[1]?.value;
-      if (kind !== 'function' && kind !== 'procedure') continue;
-      if (!tokens.some((token, index) => token.value === 'language' && tokens[index + 1]?.value === 'plpgsql')) continue;
-      body = tokens[tokens.findIndex(token => token.value === 'as') + 1];
+function addCatalogExecuteLines(body, lexedBody, lines) {
+  if (!lexedBody.tokens.some(readsCatalogDefinition)) return;
+  // A computed query can use a catalog value indirectly through local variables or records.
+  for (const { tokens } of splitTopLevelSqlStatements(lexedBody)) {
+    for (const [index, token] of tokens.entries()) {
+      if (!isWord(token, 'execute')) continue;
+      if (index > 0 && !executePrefixes.has(tokens[index - 1].value)) continue;
+      const query = tokens[index + 1];
+      const afterQuery = tokens[index + 2];
+      if (isLiteral(query) && (!afterQuery || executeClauses.has(afterQuery.value))) continue;
+      lines.add(body.line + token.line - 1);
     }
-    if (!body || !isLiteral(body)) continue;
-    const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
-    if (!lexedBody.tokens.some(readsCatalogDefinition)) continue;
-    // A computed query can use a catalog value indirectly through local variables or records.
-    for (const statement of splitTopLevelSqlStatements(lexedBody)) {
-      for (const [index, token] of statement.tokens.entries()) {
-        if (token.type !== 'identifier' || token.value !== 'execute') continue;
-        if (index > 0 && !executePrefixes.has(statement.tokens[index - 1].value)) continue;
-        const query = statement.tokens[index + 1];
-        const afterQuery = statement.tokens[index + 2];
-        if (query && isLiteral(query) && (!afterQuery || executeClauses.has(afterQuery.value))) continue;
-        lines.push(body.line + token.line - 1);
+  }
+}
+
+// The lint follows direct calls by name and does not trace values passed between blocks.
+// The pending-migration deploy screen still holds DO blocks with dynamic SQL for approval.
+function catalogExecuteLines(source) {
+  const lines = new Set();
+  const routines = new Map();
+  const checkedBodies = new Set();
+
+  function inspectCalls(tokens) {
+    if (!routines.size) return;
+    for (const { name } of calledFunctions(tokens, { completeNamesOnly: true })) {
+      const baseName = name.split('.').pop();
+      for (const routine of routines.get(baseName) ?? []) {
+        if (name !== routine.name && name !== baseName && routine.name !== baseName) continue;
+        if (checkedBodies.has(routine.body)) continue;
+        checkedBodies.add(routine.body);
+        addCatalogExecuteLines(routine.body, lexSqlForIsolation(routine.body.body ?? routine.body.literal), lines);
       }
     }
   }
-  return lines;
+
+  for (const { tokens } of splitTopLevelSqlStatements(lexSqlForIsolation(source))) {
+    if (isWord(tokens[0], 'do')) {
+      const languageIndex = tokens.findIndex(token => isWord(token, 'language'));
+      if (languageIndex >= 0 && !isPlpgsql(tokens[languageIndex + 1])) continue;
+      const body = tokens[languageIndex === 1 ? 3 : 1];
+      if (!isLiteral(body)) continue;
+      const lexedBody = lexSqlForIsolation(body.body ?? body.literal);
+      addCatalogExecuteLines(body, lexedBody, lines);
+      inspectCalls(lexedBody.tokens);
+    } else if (isWord(tokens[0], 'create')) {
+      const kind = tokens[isWord(tokens[1], 'or') ? 3 : 1];
+      if (!isWord(kind, 'function') && !isWord(kind, 'procedure')) continue;
+      if (!tokens.some((token, index) => isWord(token, 'language') && isPlpgsql(tokens[index + 1]))) continue;
+      const body = tokens.find((token, index) => isLiteral(token) && isWord(tokens[index - 1], 'as'));
+      const routine = calledFunctions(tokens, { completeNamesOnly: true })[0];
+      if (!body || !routine) continue;
+      const { name } = routine;
+      const baseName = name.split('.').pop();
+      const definitions = routines.get(baseName) ?? [];
+      definitions.push({ name, body });
+      routines.set(baseName, definitions);
+    } else if (isWord(tokens[0], 'select') || isWord(tokens[0], 'call')) {
+      inspectCalls(tokens);
+    }
+  }
+  return [...lines].sort((left, right) => left - right);
 }
 
 function eventBaseSha(event) {
