@@ -2,7 +2,7 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard v1.29.27.
+Follows engineering standard v1.29.35.
 
 ## Branching and merging
 
@@ -115,6 +115,7 @@ The nightly also runs extended calendar property cases with a recorded seed, Edg
 - `ci` runs per change and creates an isolated database with generated fixtures when the database lane runs.
 - `dev` hosts the integration database and receives deployments on merges to `main`. Use generated fixtures for validation.
 - `stg` is the GitHub environment for production-like qualification with generated test data. The owner gave the go for staging on 30 Nov. The first deployment requires the staging configuration checks below.
+- Staging mode: `staging: ephemeral` ([Master ruling](https://github.com/MasarX/masarx-platform/issues/243#issuecomment-7324101846)). Each numbered release candidate gets a fresh staging in the fixed `stg` slot (the configured staging Supabase, Pages and Vercel projects): the database is reset, replayed to the previous release, upgraded with the candidate's migrations, deployed from the candidate's artifacts, checked by the release-candidate gates and wiped again, so it holds no data between candidates. Reason: a candidate needs gates DEV cannot give (an upgrade from the previous release's schema, smoke and signed-in journeys on the exact candidate artifacts, the rollback rehearsal), and no need was found that only an always-on staging meets. Reusing the slot keeps the project reference and its bound configuration stable. Until [#1492](https://github.com/MasarX/masarx-platform/issues/1492) lands, [Deploy staging](.github/workflows/deploy-stg.yml) deploys into the slot without the reset, replay and final wipe.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
 - Follow the [environment data isolation rules](docs/guides/DATA_SAFETY.md#handling-and-test-data) and the [non-production deploy gate policy](#deploys).
 
