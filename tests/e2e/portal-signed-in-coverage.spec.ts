@@ -32,6 +32,7 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
       const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
       await expect(blocker.filter({ visible: true })).toHaveCount(0);
       await expect(page.getByTestId("portal-resource-create-action")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
     } catch {
       throw new Error("ROUTE_ASSERTION_FAILED/portal-shipments-" + state);
     }

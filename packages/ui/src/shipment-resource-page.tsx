@@ -11,7 +11,7 @@ import { getPublicConfig } from "@masarx/config";
 import { Badge } from "./badge";
 import { ContextNotice } from "./context-notice";
 import { Button } from "./button";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { canCreateResource, hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 import { formatDateTime } from "./pickup-operations-utils";
 import { ResourcePage } from "./resource-page";
@@ -431,10 +431,7 @@ export async function ShipmentResourcePage({
       : null;
   const shipmentsResource = findRegistryResource(registry, "shipments");
   const capabilitySet = resolveCapabilitySet(me?.capabilities ?? []);
-  const canCreate =
-    Boolean(me?.org?.id) &&
-    Boolean(shipmentsResource?.capability_write) &&
-    hasCapability(capabilitySet, shipmentsResource?.capability_write ?? null);
+  const canCreate = canCreateResource(capabilitySet, me?.org?.id, shipmentsResource?.capability_write);
   const canViewTrace = hasCapability(capabilitySet, "audit_log.read");
   const canSearchCorrelation = canViewTrace || hasCapability(capabilitySet, "requests.read");
   const identifier = stringValue(firstValue(searchParams.identifier));

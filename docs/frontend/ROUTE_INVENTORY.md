@@ -281,6 +281,8 @@ The finance viewer opens `/` and verifies the Dashboard's Settlements link. [Das
 
 The dispatcher opens `/operations/routes` and checks the read-only ledgers at `/operations/pickups/waves` and `/operations/pickups/requests`. [Dispatch and pickup spec](../../tests/e2e/console-pickup-batch2.spec.ts)
 
+The Portal shipment and recipient lists show Import only for users with create permission and an enabled import configuration they can use. Shipment import preflight, prepare, and start each require `shipments.write` in the actor's scope. [Portal sender journey](../../tests/e2e/portal-signed-in-coverage.spec.ts) · [Server role tests](../../supabase/tests/pgtap/0zz_portal_shipment_import_permission.sql)
+
 ### Routes with Feature-Specific E2E Coverage
 
 | Route | Spec File(s) |
