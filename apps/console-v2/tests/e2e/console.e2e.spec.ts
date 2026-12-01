@@ -39,7 +39,6 @@ import {
   gotoSurface,
   gotoSurfaceBySidebar,
   isLiveConsoleE2E,
-  settle,
   waitForLiveRpc,
 } from './fixtures';
 
@@ -109,13 +108,14 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   await gotoSurfaceBySidebar(page, /Shipments/, '/operate/shipments');
 
   // Verify the table renders so we know the surface is alive.
-  const initialRowCount = await page.locator('.dt__table tbody tr').count();
+  const initialRows = page.locator('.dt__table tbody tr[tabindex="0"]');
+  await expect(initialRows.first()).toBeVisible();
+  const initialRowCount = await initialRows.count();
   expect(initialRowCount, 'Expected shipments table to be populated').toBeGreaterThan(0);
 
   // Capability gate — "Create shipment" is gated on shipments.write.
   const createBtn = await expectButtonEnabled(page, /^Create shipment$/);
   await createBtn.click();
-  await settle(page, 400);
 
   // Modal opens with a "Loading seed catalogs…" StateView; once the
   // useEffect-driven seed.clients/senders/recipients fetches resolve (a
@@ -170,7 +170,6 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   await expect(drawer).toContainText('Riyadh');
 
   // Post-success DOM state: modal closes after the drawer opens.
-  await settle(page, 400);
   await expect(page.locator('.modal__title', { hasText: 'New shipment' })).toHaveCount(0);
 });
 
@@ -195,11 +194,9 @@ test('Story 03 - Reschedule - pick date, review windows, apply fires shipment_am
 
   await gotoSurfaceBySidebar(page, /Shipments/, '/operate/shipments');
   await clickFirstDataTableRow(page);
-  await settle(page, 400);
 
   // Drawer footer carries the "Reschedule…" trigger.
   await page.locator('.drawer__footer button', { hasText: /Reschedule/ }).first().click();
-  await settle(page, 300);
 
   const dateInput = page.locator('[data-testid="reschedule-date"]');
   await expect(dateInput).toBeVisible({ timeout: 10_000 });
@@ -214,7 +211,6 @@ test('Story 03 - Reschedule - pick date, review windows, apply fires shipment_am
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
   // Wait for the windows to populate via list_delivery_slots_v1.
-  await settle(page, 800);
 
   // Window chips are readback only; the backend resolves the final window
   // from the selected slot_date through the canonical reschedule workflow.
@@ -264,7 +260,6 @@ test('Story 04 · Dispatch — assign driver fires ui_execute_route_run_assign_v
   await expect(assignBtn, 'Expected per-run "Assign driver…" button').toBeVisible();
   await expect(assignBtn).not.toBeDisabled(); // capability gate fired and passed
   await assignBtn.click();
-  await settle(page, 400);
 
   // ReferencePicker opens — pick a non-current driver row. The picker uses cmdk
   // list items; selecting any row dispatches onPick → handleAssignDriver →
@@ -320,7 +315,6 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
   const firstRow = page.locator('[data-testid^="queue-row-"]', { hasText: /Unassigned/i }).first();
   await expect(firstRow, 'Expected at least one unassigned support queue row').toBeVisible();
   await firstRow.click();
-  await settle(page, 300);
 
   // Assign — change assignee via the thread header select. Capability gate
   // surfaces as `disabled={!canWrite}` on the <select>; for super_admin it is
@@ -366,11 +360,9 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
 
   // First flag row → drawer/editor opens.
   await clickFirstDataTableRow(page);
-  await settle(page, 400);
 
   // Switch to the rollout tab.
   await page.locator('[data-testid="ff-tab-rollout"]').click();
-  await settle(page, 200);
 
   // Adjust the rollout slider to a known value (50%) so the post-success
   // assertion can verify the value rendered alongside the toast.
@@ -384,7 +376,6 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await settle(page, 200);
   // Visual rollout-value cell should reflect the slider position.
   await expect(page.locator('[data-testid="ff-rollout-value"]')).toHaveText(/50%/);
 
@@ -416,7 +407,7 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
   const pendingTab = page.locator('[data-testid="signup-status-pending"]');
   await expect(pendingTab).toBeVisible();
   await pendingTab.click();
-  await settle(page, 200);
+  await expect(pendingTab).toHaveClass(/\bis-active\b/);
 
   // Click the first pending signup row to open the review drawer.
   // The signup table renders below the orgs table — find within the page
@@ -430,7 +421,6 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
   const firstSignup = signupTable.locator('tr').first();
   await expect(firstSignup, 'Expected at least one signup row').toBeVisible();
   await firstSignup.click();
-  await settle(page, 400);
 
   // Capability gate — Approve is gated on tenant_signup_requests.review.
   // The drawer renders the action.
@@ -465,7 +455,12 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
   // ops_alert with an Ack button. The seed catalog ships open alerts, but
   // they may not all live under the *first* rule — iterate to find the first
   // rule with an active Ack button so the story is deterministic.
-  const ruleRows = page.locator('.dt__table tbody tr');
+  const ruleRows = page.locator('.dt__table tbody tr[tabindex="0"]');
+  await expect(ruleRows.first()).toBeVisible();
+  // The list and each rule drawer use the same loaded ops-alert catalog.
+  await expect(
+    page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Ack', exact: true }).first(),
+  ).toBeVisible();
   const ruleCount = await ruleRows.count();
   expect(ruleCount, 'Expected at least one alert rule row').toBeGreaterThan(0);
 
@@ -473,15 +468,17 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
     .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Ack$/ })
     .first();
   for (let i = 0; i < Math.min(ruleCount, 8); i++) {
-    await ruleRows.nth(i).click();
-    await settle(page, 500);
-    ackBtn = page
-      .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Ack$/ })
-      .first();
+    const ruleName = ruleRows.nth(i).locator('td:not(.dt-checkbox) span').first();
+    const drawer = page.getByRole('dialog', { name: 'Rule · ' + (await ruleName.innerText()), exact: true });
+    await ruleName.click();
+    const activeAlerts = drawer.getByTestId('alerts-active-ops-alerts');
+    await expect(drawer).toBeVisible();
+    await expect(activeAlerts).toBeVisible();
+    ackBtn = activeAlerts.getByRole('button', { name: 'Ack', exact: true }).first();
     if ((await ackBtn.count()) > 0) break;
-    // Close the drawer with Escape and try the next rule.
+    // Close this rule's drawer before opening the next one.
     await page.keyboard.press('Escape');
-    await settle(page, 200);
+    await expect(drawer).toBeHidden();
   }
 
   await expect(
@@ -513,14 +510,12 @@ test('Story 09 · Bank recon — Try match fires bank_recon_match_v1', async ({ 
     'Expected at least one bank-account card on the recon page',
   ).toBeVisible();
   await accountCard.click();
-  await settle(page, 400);
 
   // Account drawer footer → "Open items" closes the account drawer and
   // re-opens a fresh drawer with the open-items list. The transition is
   // drawer.close() -> drawer.open(), so we wait for the new drawer's
   // distinctive "Try match" footer button to anchor.
   await page.locator('.drawer__footer button', { hasText: /^Open items$/ }).first().click();
-  await settle(page, 700);
 
   // Open-items drawer → select the explicit statement line + settlement target
   // required by the production flow, then "Try match" fires the canonical RPC.
@@ -584,7 +579,6 @@ test('Story 10 · Client suspend — confirm fires client_suspend_v1, list refle
   const rowActionsBtn = firstRow.locator('.dt-row-actions button[aria-label="Row actions"]');
   await expect(rowActionsBtn, 'Expected per-row actions button').toBeVisible();
   await rowActionsBtn.click();
-  await settle(page, 300);
 
   // Palette is built on cmdk and exposes the action as an option.
   const suspendAction = page.getByRole('option', { name: /^Suspend\b/i }).first();
@@ -593,7 +587,6 @@ test('Story 10 · Client suspend — confirm fires client_suspend_v1, list refle
     'Expected "Suspend" entry in the row-actions palette',
   ).toBeVisible({ timeout: 6_000 });
   await suspendAction.click();
-  await settle(page, 300);
 
   // Suspend modal: status is pre-set to "suspended"; reason is mandatory.
   const reasonInput = page.locator('#suspend-reason');
@@ -608,7 +601,6 @@ test('Story 10 · Client suspend — confirm fires client_suspend_v1, list refle
 
   // Post-success DOM state — modal closes; the row's local `applyOverride`
   // patch updates its status to "suspended", which surfaces in the row text.
-  await settle(page, 400);
   const reopenedRow = page.locator('.dt__table tbody tr', { hasText: firstName }).first();
   await expect(reopenedRow).toBeVisible();
   await expect(
