@@ -60,11 +60,11 @@ const NEW_KEYS = [
   ...['requestFailed', 'urlLabel', 'payloadLabel', 'send', 'durationMs'].map((k) => `webhookTester.${k}`),
 ];
 
-// Strings the held files now read (QA ruling on #302, comment 7316420476); each needs real Arabic.
+// Strings the held files now read (QA rulings: #302 comment 7316420476, #1452 comment 7317451743); each needs real Arabic.
 const CF_OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'notEmpty'];
 const HELD_KEYS = [
   'resourceDetail.edit', 'resourceDetail.editor.save', 'resourceDetail.editor.saving', 'resourceDetail.editor.cancel',
-  ...['copied', 'copyFailed', 'copiedDescription', 'copyValue', 'copy'].map((k) => `copyField.${k}`),
+  ...['copied', 'copyFailed', 'copiedDescription', 'copyAria', 'copyValue', 'copy'].map((k) => `copyField.${k}`),
   ...['title', 'addRule', 'valuePlaceholder', 'backgroundColor', 'scopeRow', 'scopeCell', ...CF_OPERATORS.map((o) => `operators.${o}`)]
     .map((k) => `resourceTable.conditionalFormatting.${k}`),
 ];
@@ -196,6 +196,8 @@ describe.each([
     expect(screen.getByRole('button', { name: s('resourceDetail.editor.saving') })).toBeInTheDocument();
     intl(<CopyFieldButton value="x" />);
     expect(screen.getByRole('button', { name: s('copyField.copyValue') })).toHaveAttribute('title', s('copyField.copy'));
+    intl(<CopyFieldButton value="x" label="Name" />);
+    expect(screen.getByRole('button', { name: s('copyField.copyAria', { label: 'Name' }) })).toBeInTheDocument();
     const t = createUiTranslator('ui.resourceTable', { locale, messages: catalog });
     const rule = { id: 'r1', field: 'name', operator: 'eq' as const, value: '', style: { bgColor: null, textColor: null, bold: null }, scope: 'row' as const };
     render(<ConditionalFormattingPanel t={t as never} columns={[{ key: 'name', label: 'Name' }]} rules={[rule]} onRulesChange={jest.fn()} />);

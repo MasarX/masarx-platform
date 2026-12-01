@@ -33,13 +33,11 @@ export function CopyFieldButton({ value, label, className }: CopyFieldButtonProp
     [label, t, toast, value]
   );
 
-  // shortcut: the labelled name stays English while tests/ui/workflow-run-page.test.tsx:1-11 mocks next-intl to echo
-  // key paths and :161 pins "Copy <label>"; switch to t("copyAria", { label }) after a QA ruling on that mock.
   return (
     <button
       type="button"
       onClick={handleCopy}
-      aria-label={label ? `Copy ${label}` : t("copyValue")}
+      aria-label={label ? t("copyAria", { label }) : t("copyValue")}
       title={t("copy")}
       className={cn(
         "inline-flex h-6 w-6 items-center justify-center rounded text-ui-muted opacity-0 transition hover:bg-ui-highlight hover:text-ui-ink group-hover:opacity-100 focus-visible:opacity-100",

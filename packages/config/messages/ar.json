@@ -3749,9 +3749,9 @@
     },
     "webhookTester": {
       "requestFailed": "فشل الطلب",
-      "urlLabel": "عنوان URL للـ Webhook",
+      "urlLabel": "عنوان URL للويبهوك",
       "payloadLabel": "الحمولة (JSON)",
-      "send": "إرسال Webhook تجريبي",
+      "send": "إرسال ويبهوك تجريبي",
       "durationMs": "{ms} مللي ثانية"
     },
     "pickupStatus": {
