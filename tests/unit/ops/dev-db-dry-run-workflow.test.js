@@ -34,6 +34,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
     'ingress',
     'label-render-probe',
     'landing',
+    'landing-stg',
     'portal',
     'summary',
   ]);
