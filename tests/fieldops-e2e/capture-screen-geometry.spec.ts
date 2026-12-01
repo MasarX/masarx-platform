@@ -14,7 +14,7 @@
 // Drives the same Playwright config as `capture-design-vs-impl.spec.ts`
 // (design server 8090, impl server on baseURL).
 
-import { test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -199,20 +199,20 @@ test("impl — capture text-run geometry for every screen + sheet", async ({ pag
 
   for (const [name, label] of IMPL_SCREENS) {
     await page.goto(`${baseURL}${IMPL_GALLERY_URL}`, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(800);
-    await page.getByText(new RegExp(`^${label}$`)).first().click();
-    await page.waitForTimeout(400);
+    const screen = page.getByText(new RegExp(`^${label}$`)).first();
+    await screen.click();
+    // The active rail entry uses the gallery's semibold weight.
+    await expect(screen).toHaveCSS("font-weight", "600");
     await waitForFonts(page);
     out[name] = await page.evaluate(EXTRACT, null);
   }
   for (const [name, chip] of IMPL_SHEETS) {
     await page.goto(`${baseURL}${IMPL_GALLERY_URL}`, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(800);
     await page
       .getByRole("button", { name: new RegExp(`Open ${chip} sheet`, "i") })
       .first()
       .click();
-    await page.waitForTimeout(600);
+    await expect(page.getByRole("button", { name: /Close sheet/i }).first()).toBeVisible();
     await waitForFonts(page);
     out[name] = await page.evaluate(EXTRACT, null);
   }
