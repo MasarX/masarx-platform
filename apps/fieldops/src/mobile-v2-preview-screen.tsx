@@ -6147,6 +6147,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   setStopScanPickup({ id: p.id });
                   setStopScanSheetOpen(true);
                 } : undefined}
+                // isPending, not isLoading: offline with no stored policy is still "loading", never "not allowed".
+                scanPolicyLoading={scanPolicyQuery.isPending}
+                scanPolicyFailed={scanPolicyQuery.isError}
+                onRetryScanPolicy={() => { void scanPolicyQuery.refetch(); }}
                 onAddManually={stopScanModes.includes("manual_entry") ? () => {
                   setStopScanStatus(null);
                   setStopScanPickup({ id: p.id, mode: "manual_entry" });
