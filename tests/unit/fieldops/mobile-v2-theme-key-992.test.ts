@@ -84,6 +84,33 @@ function loadShellThemeSelection(): (
   return runInNewContext(select, { resolveEffectiveTheme });
 }
 
+/** The shell boot's reported-theme state and theme choice, run from App.tsx up to its selectedThemeMode memo. */
+function loadShellThemeState(): (cacheReady: boolean, displayPolicy: MobileDisplayPolicy) => {
+  selectedThemeMode: MobileThemeMode;
+  setReportedThemeMode: (mode: MobileThemeMode | null) => void;
+} {
+  const { app, boot } = shellBoot();
+  const statements = boot?.body?.statements ?? [];
+  const end = statements.findIndex(
+    (statement) =>
+      ts.isVariableStatement(statement) &&
+      statement.declarationList.declarations[0].name.getText(app) === "selectedThemeMode",
+  );
+  if (end < 0) throw new Error("MobileThemeBoot selectedThemeMode memo is missing");
+  const body = statements.slice(0, end + 1).map((statement) => statement.getText(app)).join("
+");
+  const hook = ts.transpileModule(
+    `(cacheReady, displayPolicy) => { ${body}
+return { selectedThemeMode, setReportedThemeMode }; }`,
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  return runInNewContext(hook, {
+    React: { useState: React.useState, useMemo: React.useMemo },
+    useColorScheme: () => null,
+    resolveEffectiveTheme,
+  });
+}
+
 /** The shell's native appearance effect, run from App.tsx without its native dependencies. */
 function loadShellAppearanceEffect(): (selectedThemeMode: MobileThemeMode) => void {
   const { app, boot } = shellBoot();
@@ -287,6 +314,41 @@ describe("FieldOps V2 has one theme key and one pipeline (#992)", () => {
     }
     const view = render(React.createElement(SignedOut));
     await expectNative("dark");
+    view.unmount();
+  });
+
+  test("a theme reported before a sign-out does not reach the next user's forced theme", async () => {
+    const useShellTheme = loadShellThemeState();
+    const forcedLight = tenantPolicy({ allow_theme_select: false, allowed_themes: ["light"], default_theme: "light" });
+    const shown: MobileThemeMode[] = [];
+    let report: (mode: MobileThemeMode | null) => void = () => undefined;
+    function Boot(props: { readonly cacheReady: boolean; readonly displayPolicy: MobileDisplayPolicy }): null {
+      const shell = useShellTheme(props.cacheReady, props.displayPolicy);
+      report = shell.setReportedThemeMode;
+      shown.push(shell.selectedThemeMode);
+      useShellAppearance(shell.selectedThemeMode);
+      return null;
+    }
+
+    // User A's tenant allows Dark and A picks it.
+    const view = render(React.createElement(Boot, { cacheReady: true, displayPolicy: FREE_CHOICE }));
+    act(() => report("dark"));
+    await expectNative("dark");
+
+    // A signs out; user B, whose tenant forces Light, signs in on the same mounted boot.
+    view.rerender(React.createElement(Boot, { cacheReady: false, displayPolicy: normalizeMobileDisplayPolicy(null) }));
+    const signedOutCalls = mockSetColorScheme.mock.calls.length;
+    const signedOutRenders = shown.length;
+    view.rerender(React.createElement(Boot, { cacheReady: true, displayPolicy: forcedLight }));
+    view.rerender(React.createElement(Boot, { cacheReady: true, displayPolicy: forcedLight }));
+    await expectNative("light");
+    expect(shown.slice(signedOutRenders)).toEqual(["light", "light"]);
+    expect(mockSetColorScheme.mock.calls.slice(signedOutCalls)).not.toContainEqual(["dark"]);
+
+    // B's own provider reports, and the shell takes that report.
+    act(() => report("light"));
+    expect(shown[shown.length - 1]).toBe("light");
+    await expectNative("light");
     view.unmount();
   });
 

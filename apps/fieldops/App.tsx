@@ -2208,6 +2208,9 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
   // applies the tenant policy and reports the result here through setMode; the
   // shell maps it to the native appearance below. Signed out, the policy applies.
   const [reportedThemeMode, setReportedThemeMode] = React.useState<MobileThemeMode | null>(null);
+  // The boot outlives a sign-out, so a report ends with its signed-in scope: the
+  // next user sees their tenant's policy until their own provider reports.
+  if (!cacheReady && reportedThemeMode !== null) setReportedThemeMode(null);
   const selectedThemeMode = React.useMemo<MobileThemeMode>(
     () => cacheReady && reportedThemeMode !== null
       ? reportedThemeMode
