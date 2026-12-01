@@ -748,6 +748,8 @@ async function qualify(diagnostic) {
         throw new Error('pg_cron launch isolation failed during migration replay');
       }
       console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
+      if (shard) await timed('partition-lookback', () =>
+        stackAdmin(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8')));
     } finally { await db.end(); }
     if (shard) {
       const templateAdmin = (...commands) => stackAdminFor('template1', CLONE_COMMAND_TIMEOUT, ...commands);

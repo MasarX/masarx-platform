@@ -116,6 +116,8 @@ coverage.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
+The hosted shard build [creates and verifies the previous UTC period](../../scripts/ci-hosted/partition-lookback.sql) for each time-partitioned table after migration replay. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary.
+
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap
 ```
