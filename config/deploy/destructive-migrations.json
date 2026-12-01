@@ -24,7 +24,7 @@
     "reason": "The write-time trigger gives way to read-time normalization through evaluator, scoped getter, sender guard and binding changes, with temporary role and schema grants revoked and the executor receipt resealed for four scoped EXECUTE grants."
   },
   {
-    "file": "20261201000250_fieldops_cash_drop_currency_v2.sql",
+    "file": "20261201030150_fieldops_cash_drop_currency_v2.sql",
     "sha256": "e8073d978c054cf8cde90735278ecfe27b5ad27caebf069ea8576ad21d05769d",
     "issue": 1064,
     "actor": "tree-publisher[bot]",
