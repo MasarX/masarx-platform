@@ -14,12 +14,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -57,6 +58,8 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+
+const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
 // Helpers

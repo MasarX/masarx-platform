@@ -1,11 +1,13 @@
 import * as React from "react";
-import { StyleSheet, TextInput, View } from "react-native";
-import { Text } from "../mobile-v2-text";
+import { StyleSheet, Text as NativeText, TextInput, View } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
 
 import type { FormFieldProps } from "./FormField.types";
+
+const Text = createFieldOpsText(NativeText);
 
 // Re-export the type surface from the JSX module so existing callers can
 // `import { FormField, type FormFieldProps } from ".../FormField"` without

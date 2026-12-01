@@ -9,12 +9,13 @@
 import * as React from "react";
 import {
   Pressable,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -32,6 +33,8 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2SupportSeverity = "high" | "med" | "low";
 

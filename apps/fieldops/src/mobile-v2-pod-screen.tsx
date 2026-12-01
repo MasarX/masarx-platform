@@ -22,12 +22,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 
@@ -71,6 +72,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
 // Per-step app-bar title — port of the `meta` map in design ScrPOD. The step

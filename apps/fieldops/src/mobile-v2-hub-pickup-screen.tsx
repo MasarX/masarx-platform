@@ -15,12 +15,13 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
@@ -31,6 +32,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2HubPickupPriority = "normal" | "high";
 

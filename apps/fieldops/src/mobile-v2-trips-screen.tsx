@@ -7,12 +7,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
@@ -29,6 +30,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2TripStage =
   | "assigned"

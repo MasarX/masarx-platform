@@ -1,9 +1,11 @@
 import * as React from "react";
-import { Pressable, StyleSheet, View } from "react-native";
-import { Text } from "../mobile-v2-text";
+import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+
+const Text = createFieldOpsText(NativeText);
 
 // The active-stop banner uses semantic theme tokens for the background and status chip.
 

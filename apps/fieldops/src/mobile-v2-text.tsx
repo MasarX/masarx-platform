@@ -3,14 +3,15 @@
 // run whose own text contains an Arabic letter renders with zero letter
 // spacing. Latin text, numbers and Arabic-Indic digits keep their tracking.
 
+// This module loads no "react-native" at run time: each caller passes the Text
+// it imports itself, so every file resolves "react-native" (and any test mock
+// of it) from its own path, as it did before this wrapper existed.
 import * as React from "react";
-import { Text as NativeText } from "react-native";
+import type { TextProps as NativeTextProps } from "react-native";
 
 // Arabic letters and presentation forms; digits and punctuation are left out.
 const ARABIC_LETTER = /[ؠ-ٟٮ-ۓە-ۯۺ-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-ﻼ]/;
 const NO_LETTER_SPACING = { letterSpacing: 0 } as const;
-
-type NativeTextProps = React.ComponentProps<typeof NativeText>;
 
 /** True when the run's own string children contain an Arabic letter. Nested Text runs check themselves. */
 export function hasArabicLetters(children: React.ReactNode): boolean {
@@ -27,6 +28,11 @@ export function resolveFieldOpsTextStyle(
   return Array.isArray(style) ? [...style, NO_LETTER_SPACING] : { ...(style as object), ...NO_LETTER_SPACING };
 }
 
-export function Text(props: NativeTextProps): React.ReactElement {
-  return <NativeText {...props} style={resolveFieldOpsTextStyle(props.style, props.children)} />;
+/** The FieldOps Text: the caller's React Native Text with the Arabic rule applied. */
+export function createFieldOpsText(
+  NativeText: React.ComponentType<NativeTextProps>,
+): (props: NativeTextProps) => React.ReactElement {
+  return function Text(props) {
+    return <NativeText {...props} style={resolveFieldOpsTextStyle(props.style, props.children)} />;
+  };
 }

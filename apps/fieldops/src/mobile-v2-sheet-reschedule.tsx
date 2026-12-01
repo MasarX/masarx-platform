@@ -8,11 +8,12 @@
 import * as React from "react";
 import {
   Pressable,
+  Text as NativeText,
   TextInput,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusText } from "./mobile-status-announcement";
 import type { MobileV2RescheduleReadback } from "./mobile-v2-reschedule-policy";
@@ -29,6 +30,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2RescheduleFit = "good" | "ok" | "poor";
 

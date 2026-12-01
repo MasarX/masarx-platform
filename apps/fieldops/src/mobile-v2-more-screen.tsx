@@ -5,8 +5,8 @@
 // stays render-pure.
 
 import * as React from "react";
-import { Pressable, ScrollView, View, type StyleProp, type ViewStyle } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
@@ -25,6 +25,8 @@ import {
   type MobileV2Theme,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2MoreOutboxEntry {
   readonly id: string;

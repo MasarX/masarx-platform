@@ -1,6 +1,6 @@
 import * as React from "react";
-import { StyleSheet, View } from "react-native";
-import { Text } from "../mobile-v2-text";
+import { StyleSheet, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
@@ -10,6 +10,8 @@ import type {
   StatusTimelineStep,
   StatusTimelineStepState,
 } from "./StatusTimeline.types";
+
+const Text = createFieldOpsText(NativeText);
 
 // Re-export the type surface from the JSX module so existing callers can
 // `import { StatusTimeline, type StatusTimelineProps } from ".../StatusTimeline"`

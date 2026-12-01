@@ -91,9 +91,19 @@ describe("FieldOps Arabic letter spacing (#1200)", () => {
     const offenders = files.filter((file) => {
       const source = fs.readFileSync(path.join(root, file), "utf8");
       const nativeImport = /import\s*\{([^}]*)\}\s*from\s*"react-native";/.exec(source)?.[1] ?? "";
-      return source.includes("letterSpacing") && /(^|[\s,])Text(\s*,|\s*$)/.test(nativeImport);
+      const bareText = /(^|[\s,])Text(\s*,|\s*$)/.test(nativeImport);
+      const unwrapped = /\bText as NativeText\b/.test(nativeImport) && !source.includes("const Text = createFieldOpsText(NativeText);");
+      return source.includes("letterSpacing") && (bareText || unwrapped);
     });
     expect(files.length).toBeGreaterThan(50);
     expect(offenders).toEqual([]);
+  });
+
+  test("the shared Text module loads no react-native itself, so each caller's own mock applies", () => {
+    // A shared module importing react-native would resolve it once per Jest worker and miss the
+    // virtual react-native mocks of other suites (app-button, form-field, status-timeline).
+    const source = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-text.tsx"), "utf8");
+    expect(source).not.toMatch(/^import (?!type )[^;]*from "react-native";/m);
+    expect(source).not.toMatch(/require\("react-native"\)/);
   });
 });

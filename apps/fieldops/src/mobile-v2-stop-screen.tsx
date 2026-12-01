@@ -9,8 +9,8 @@
 // the renderer; it's a pure function of theme + stop.
 
 import * as React from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { Text } from "./mobile-v2-text";
+import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
@@ -42,6 +42,8 @@ import {
   resolveMobileV2StopParcelStatus,
 } from "./mobile-v2-stop-parcel-status";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2StopChipTone =
   | "neutral"

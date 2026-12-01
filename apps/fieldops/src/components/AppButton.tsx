@@ -1,6 +1,6 @@
 import * as React from "react";
-import { Pressable, StyleSheet, View } from "react-native";
-import { Text } from "../mobile-v2-text";
+import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
@@ -10,6 +10,8 @@ import type {
   AppButtonSize,
   AppButtonVariant,
 } from "./AppButton.types";
+
+const Text = createFieldOpsText(NativeText);
 
 // Re-export the type surface from the JSX module so existing callers can
 // `import { AppButton, type AppButtonProps } from ".../AppButton"` without

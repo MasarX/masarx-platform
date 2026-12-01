@@ -1,9 +1,11 @@
 import * as React from "react";
-import { StyleSheet, View } from "react-native";
-import { Text } from "../mobile-v2-text";
+import { StyleSheet, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "../mobile-v2-text";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+
+const Text = createFieldOpsText(NativeText);
 
 export type ShellPillTone = "positive" | "neutral" | "warning" | "offline";
 
