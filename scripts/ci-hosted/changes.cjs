@@ -55,6 +55,7 @@ const disposableBackendInputs = [
   'scripts/ops/ci/require-cli-version.js',
   'scripts/ops/ci/supabase-cli-asset.js',
   'scripts/ops/workspace/edge-db-jwt.js',
+  'scripts/utils/',
   'supabase/config.toml',
   'supabase/functions/',
   'supabase/migrations/',
@@ -67,7 +68,6 @@ const signedInBrowserInputs = [
   '.github/workflows/signed-in-browser.yml',
   'playwright.fieldops.config.ts',
   'scripts/frontend/prepare-map-worker.js',
-  'scripts/utils/',
   'tsconfig.base.json',
   'tsconfig.json',
   'tests/e2e/utils/',
@@ -77,7 +77,9 @@ const signedInBrowserInputs = [
 ];
 const fieldopsInputs = [
   'apps/fieldops/',
+  'config/ci/mobile-fieldops-release-env-contract.json',
   'scripts/ci-hosted/fieldops-fixture.cjs',
+  'scripts/ops/fieldops-release-contract.js',
   'scripts/ops/mobile/',
 ];
 const fieldopsDriverInputs = [

@@ -58,7 +58,6 @@ test('pins every signed-in journey selection path', () => {
   '.github/workflows/signed-in-browser.yml',
   'playwright.fieldops.config.ts',
   'scripts/frontend/prepare-map-worker.js',
-  'scripts/utils/',
   'tsconfig.base.json',
   'tsconfig.json',
   'tests/e2e/utils/',
