@@ -48,6 +48,49 @@ test.each([
   expect(sqlRisk(sql)).toBe('');
 });
 
+const computedHelper = `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS int
+LANGUAGE plpgsql AS $$ BEGIN EXECUTE command; RETURN 1; END; $$;`;
+
+test.each([
+  ['SELECT', "SELECT pg_temp.run_fixture('SELECT 1');"],
+  ['PERFORM in DO', "DO $$ BEGIN PERFORM pg_temp.run_fixture('SELECT 1'); END; $$;"],
+  ['WITH', "WITH x AS (SELECT pg_temp.run_fixture('SELECT 1')) SELECT * FROM x;"],
+  ['INSERT SELECT', "INSERT INTO fixture SELECT pg_temp.run_fixture('SELECT 1');"],
+  ['catalog argument', "SELECT pg_temp.run_fixture(pg_get_functiondef('public.example()'::regprocedure));"],
+  ['transitive call', `CREATE FUNCTION pg_temp.forward_fixture() RETURNS int LANGUAGE sql
+    AS $$ SELECT pg_temp.run_fixture('SELECT 1'); $$;
+    SELECT pg_temp.forward_fixture();`],
+])('holds computed execution in a same-file helper reached through %s', (_name, invocation) => {
+  expect(sqlRisk(`${computedHelper}\n${invocation}`)).toContain('dynamic SQL could not be screened');
+});
+
+test('holds computed execution in a procedure reached through CALL', () => {
+  const procedure = `CREATE PROCEDURE pg_temp.run_fixture(command text)
+    LANGUAGE plpgsql AS $$ BEGIN EXECUTE command; END; $$;`;
+  expect(sqlRisk(`${procedure}\nCALL pg_temp.run_fixture('SELECT 1');`))
+    .toContain('dynamic SQL could not be screened');
+});
+
+test('holds destructive SQL in a called helper', () => {
+  const procedure = `CREATE PROCEDURE pg_temp.clear_fixture() LANGUAGE sql
+    BEGIN ATOMIC TRUNCATE TABLE fixture; END;`;
+  expect(sqlRisk(`${procedure}\nCALL pg_temp.clear_fixture();`)).toContain('destructive schema change');
+});
+
+test('holds a called helper whose body cannot be screened', () => {
+  const sql = `CREATE FUNCTION pg_temp.foreign_fixture(integer) RETURNS integer
+    LANGUAGE internal AS 'int4abs'; SELECT pg_temp.foreign_fixture(1);`;
+  expect(sqlRisk(sql)).toContain('SQL routine body could not be screened');
+});
+
+test('permits an uncalled helper and a called helper with static safe SQL', () => {
+  const sql = `${computedHelper}
+    GRANT EXECUTE ON FUNCTION pg_temp.run_fixture(text) TO fixture_reader;
+    CREATE FUNCTION pg_temp.read_fixture() RETURNS int LANGUAGE sql RETURN 1;
+    SELECT pg_temp.read_fixture();`;
+  expect(sqlRisk(sql)).toBe('');
+});
+
 test('reads only migrations newer than the linked applied revision', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pending-migrations-'));
   try {

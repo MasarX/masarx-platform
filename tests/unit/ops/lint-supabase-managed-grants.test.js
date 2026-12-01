@@ -259,6 +259,15 @@ END;`,
 END;$$;`,
     lines: [2],
   },
+  {
+    name: 'rejects a catalog definition passed directly to a same-file helper',
+    source: `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE command;
+END;$$;
+SELECT pg_temp.run_fixture(pg_get_functiondef('public.example()'::regprocedure));`,
+    lines: [3],
+  },
   ...[
     'pg_temp.apply_example(language text) RETURNS int',
     'pg_temp.apply_example() RETURNS TABLE(language text)',
