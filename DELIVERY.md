@@ -136,6 +136,10 @@ In each GitHub environment (`dev` and `stg`), set the public variable `LANDING_T
 
 Delivery [rotates the widget secret](https://developers.cloudflare.com/turnstile/troubleshooting/rotate-secret-key/), updates that environment's GitHub secret, and redeploys during Cloudflare's overlap window. When replacing a widget, update both settings together. Verify a protected form after deployment.
 
+### Edge IP hashing
+
+Delivery configures a distinct `MARKETING_IP_HASH_SALT` environment secret for `dev` and `stg`. The shared deploy stops before building if the secret is missing and uploads it with the Edge secrets for contact, demo, tenant signup, driver signup, and public shipment tracking.
+
 ### Signed-in DEV sweep
 
 Dispatch [DEV design sweep users](.github/workflows/dev-sweep-users.yml) from `main` with `environment=dev`. With the `DEV_SWEEP_JOURNEY_PASSWORDS` secret configured in the protected `dev` environment, the dispatch applies those passwords to the existing Console sweep accounts and three Portal sender accounts in the same synthetic tenant. Two senders each have one known shipment and the third has none. Before setup, the dispatch provisions the original three sweep accounts with generated passwords. The workflow checks both recipient certificate fingerprints before provisioning and produces one CMS artifact encrypted for the local and hosted recipients. Use the successful run ID before the encrypted artifact expires after one day.

@@ -594,11 +594,12 @@ jobs:
             fi
             echo "::notice::$GITHUB_JOB skipped: not configured"
           fi
-      - name: Require hosted Landing Turnstile configuration
+      - name: Require hosted Landing configuration
         id: turnstile-config
         env:
           LANDING_TURNSTILE_SITE_KEY: &landing-turnstile-site-key ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
           HAS_MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}
+          HAS_MARKETING_IP_HASH_SALT: ${{ secrets.MARKETING_IP_HASH_SALT != '' }}
         run: |
           if [[ ! "$LANDING_TURNSTILE_SITE_KEY" =~ [^[:space:]] ]]; then
             echo '::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.' >&2
@@ -606,6 +607,10 @@ jobs:
           fi
           if [[ "$HAS_MARKETING_TURNSTILE_SECRET_KEY" != true ]]; then
             echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
+          if [[ "$HAS_MARKETING_IP_HASH_SALT" != true ]]; then
+            echo '::error::MARKETING_IP_HASH_SALT is required for the hosted Landing deploy.' >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -680,12 +685,17 @@ jobs:
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
           MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
+          MARKETING_IP_HASH_SALT: ${{ secrets.MARKETING_IP_HASH_SALT }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.DEPLOY_ENV == 'dev' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
           if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
             echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
+          if [[ ! "$MARKETING_IP_HASH_SALT" =~ [^[:space:]] ]]; then
+            echo '::error::MARKETING_IP_HASH_SALT is required for the hosted Landing deploy.' >&2
             exit 1
           fi
           mapfile -t edge_deploy < edge-deploy.tsv
@@ -750,7 +760,8 @@ jobs:
           fi
           node scripts/deploy/append-function-cors.mjs
           printf 'MARKETING_TURNSTILE_SECRET_KEY=%s\n' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"
-          unset MARKETING_TURNSTILE_SECRET_KEY
+          printf 'MARKETING_IP_HASH_SALT=%s\n' "$MARKETING_IP_HASH_SALT" >> "$secret_file"
+          unset MARKETING_TURNSTILE_SECRET_KEY MARKETING_IP_HASH_SALT
           if [[ "$DEPLOY_ENV" == dev ]]; then
             printf 'EDGE_ENVIRONMENT=%s\n' "$DEPLOY_ENV" >> "$secret_file"
           fi
