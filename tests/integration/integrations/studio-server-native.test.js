@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { createClient } = require('@supabase/supabase-js');
 const { Client } = require('pg');
+const { environmentSecrets, outputTail } = require('../../../scripts/ci-hosted/diagnostics.cjs');
 const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
 const { getIntegrationFixtureProfile } = require('../helpers/integration-fixtures');
 const { buildPublicEdgeHeaders } = require('../helpers/public-edge-auth');
@@ -56,7 +57,13 @@ test('the signed-in Studio parses a nested webhook sample without saving a draft
         persist_draft: false,
       }),
     });
-    expect(response.status).toBe(200);
+    if (response.status !== 200) {
+      const body = await response.text().catch(() => '[unreadable]');
+      const { access_token, refresh_token } = signedIn.data.session;
+      const secrets = [...environmentSecrets(), password, access_token, refresh_token];
+      const diagnostic = outputTail(body, secrets, 15, 1200);
+      throw new Error(`Studio parse expected HTTP 200, received ${response.status}. Response: ${JSON.stringify(diagnostic)}`);
+    }
     expect(await response.json()).toMatchObject({
       ok: true,
       endpoint: 'parse',
