@@ -44,7 +44,19 @@ run_suite() {
   local name=$1 status=$2 report=$3
   shift 3
   printf '[nightly] start %s\n' "$name" >> nightly.log
-  if "$@" >> nightly.log 2>&1; then status=green; fi
+  if [[ $status == error ]]; then
+    local output="$NIGHTLY_JOB/step-output"
+    if "$@" > "$output" 2>&1; then
+      status=green
+    else
+      node scripts/ci/nightly-result.cjs failure-output "$output" "$name" "$?" ||
+        printf '[nightly] could not report output for %s\n' "$name" >&2
+    fi
+    cat -- "$output" >> nightly.log
+    rm -- "$output"
+  elif "$@" >> nightly.log 2>&1; then
+    status=green
+  fi
   if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report"); then
     echo 'Nightly could not record suite status.' >&2
     exit 1
@@ -86,7 +98,7 @@ start_local_stack() {
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1
-  supabase --network-id "$network" start --workdir "$stack" -x studio,inbucket,logflare,vector || return 1
+  supabase --network-id "$network" start --workdir "$stack" -x studio,inbucket,logflare,vector || return
   node scripts/ci/nightly-local.cjs bindings "$project" || return 1
   settings=$(supabase status --workdir "$stack" -o json | node scripts/ci/nightly-local.cjs env) || return 1
   while IFS= read -r setting; do export "$setting"; done <<< "$settings"

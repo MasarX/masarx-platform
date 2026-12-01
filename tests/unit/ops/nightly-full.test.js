@@ -245,14 +245,37 @@ test('nightly shell preserves later suite results after a test failure and recor
   ]));
 });
 
-function runNightlyShell(signal) {
+test('nightly prints only a bounded, sanitized tail of a failed Supabase start', () => {
+  const secret = Buffer.from('synthetic local fixture').toString('base64');
+  const start = [
+    'echo earliest-startup-output',
+    'for ((line = 0; line < 30; line++)); do echo image-pull-progress; done',
+    'echo "Authorization: Bearer ' + secret + '"',
+    'echo "::warning::Supabase service health check failed" >&2',
+    'echo "##[warning]Legacy runner command" >&2',
+    'exit 17',
+  ].join('\n');
+  const run = runNightlyShell(':', start);
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(1);
+  expect(run.stdout).toContain('[nightly] error Start local Supabase');
+  expect(run.stderr).toContain('[nightly] Start local Supabase exited with code 17');
+  expect(run.stderr).toContain('| ::warning::Supabase service health check failed');
+  expect(run.stderr).toContain('| # #[warning]Legacy runner command');
+  expect(run.stderr).toContain('Authorization: [REDACTED]');
+  expect(run.stderr).not.toContain(secret);
+  expect(run.stderr).not.toContain('earliest-startup-output');
+  expect(fs.readFileSync(path.join(root, 'nightly.log'), 'utf8')).toContain('earliest-startup-output');
+});
+
+function runNightlyShell(signal, supabase = 'exit 1') {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
       '../../bin/bash.exe')
     : 'bash';
   fs.mkdirSync(path.join(root, 'bin'));
   for (const file of ['config/ci/nightly-out-of-scope.json', 'scripts/ci/nightly-full.sh',
-    'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs']) {
+    'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs']) {
     const destination = path.join(root, file);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.resolve(__dirname, '../../..', file), destination);
@@ -282,7 +305,7 @@ function runNightlyShell(signal) {
     'esac\nexit 0');
   command('docker', 'case "$1" in info) echo name=rootless ;; esac');
   command('setsid', 'exit 0');
-  command('supabase', 'exit 1');
+  command('supabase', supabase);
   return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ci/nightly-full.sh'], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,
     env: { ...process.env, NIGHTLY_PRIVATE_FIXTURE: 'discarded' },
