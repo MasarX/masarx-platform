@@ -599,7 +599,8 @@ async function qualify(diagnostic) {
     diagnostic.stage = 'prepare-inputs';
     const [dependencies, images] = await Promise.allSettled([
       nightlyNetwork ? undefined : stage(summary, 'npm-install', () =>
-        install((command, args) => checked(command, args, env, undefined, { logPrefix: '[npm] ' }))),
+        install((command, args) => checked(command, args, env, undefined, { logPrefix: '[npm] ' }),
+          disposableShard && env.WORKSPACE_CACHE_HIT === 'true')),
       pinState.qualificationOnly ? undefined : stage(summary, 'image-pulls', () => prepareImages(pins, {
         env, checked, timed: (name, action) => stage(summary, name, action), summary, dockerRoot, logFile, checkDisk: () => diskFloor(dockerRoot),
       })),

@@ -122,6 +122,32 @@ describe('public CI workflow contract', () => {
     }
   });
 
+  test('restores warmed dependency caches before pgTAP without moving cold installs out of the backend', () => {
+    const steps = workflow.jobs['database-pgtap'].steps;
+    const setup = steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+    const restore = steps.find(step => step.id === 'install');
+    const qualify = steps.find(step => step.id === 'qualification');
+    expect(setup.with['node-version-file']).toBe('.nvmrc');
+    expect(setup.with['package-manager-cache']).toBe(false);
+    expect(restore.uses).toBe('./.github/actions/ci-workspace-dependencies');
+    expect(restore.if).toBe(qualify.if);
+    expect(restore.with).toEqual({ 'restore-only': 'true' });
+    expect(steps.indexOf(setup)).toBeLessThan(steps.indexOf(restore));
+    expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(qualify));
+    expect(qualify.env).toEqual({
+      NPM_CONFIG_CACHE: '${{ runner.temp }}/npm-cache',
+      WORKSPACE_CACHE_HIT: '${{ steps.install.outputs.workspace-cache-hit }}',
+    });
+    const action = yaml.parse(fs.readFileSync(path.resolve(__dirname,
+      '../../../.github/actions/ci-workspace-dependencies/action.yml'), 'utf8'));
+    const install = action.runs.steps.find(step => step.name === 'Ensure pinned npm and locked dependencies');
+    const save = action.runs.steps.find(step => step.uses?.startsWith('actions/cache/save@'));
+    expect(action.inputs['restore-only'].default).toBe('false');
+    expect(action.outputs['workspace-cache-hit'].value).toContain('steps.workspace.outputs.cache-hit');
+    expect(install.if).toBe("inputs.restore-only != 'true'");
+    expect(save.if).toContain("inputs.restore-only != 'true'");
+  });
+
   test('selects affected jobs from the pull request base and runs every gate when selection is unavailable', () => {
     const { jobs } = workflow;
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');

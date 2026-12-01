@@ -66,6 +66,22 @@ describe('jest.qa.reporter', () => {
     delete process.env.QA_SUITE_KEY;
     jest.restoreAllMocks();
     delete process.env.MASARX_JEST_CASE_EVIDENCE;
+    delete process.env.INTEGRATION_JEST_SUITE_PROGRESS;
+  });
+
+  test('reports suite start and completion even without a QA run', async () => {
+    process.env.INTEGRATION_JEST_SUITE_PROGRESS = '1';
+    delete process.env.QA_RUN_ID;
+    const suite = { testFilePath: path.join(process.cwd(), 'tests', 'integration', 'sample.test.js') };
+    const file = 'tests/integration/sample.test.js';
+    const write = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const reporter = new QaReporter();
+
+    reporter.onTestStart({ path: suite.testFilePath });
+    await reporter.onTestResult(null, suite);
+
+    expect(write.mock.calls).toEqual([[`START integration suite ${file}\n`], [`END integration suite ${file}\n`]]);
+    expect(__query).not.toHaveBeenCalled();
   });
 
   test('disables QA reporting on connectivity error without failing the suite', async () => {
