@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { createUiTranslator } from "./i18n";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import {
@@ -38,6 +39,7 @@ type ServiceCatalogPageProps = {
 };
 
 export async function ServiceCatalogPage({ testIdPrefix }: ServiceCatalogPageProps) {
+  const t = createUiTranslator("ui.serviceCatalog.page");
   const ui = createUiServerClient();
   const [meResult, registryResult, levelsResult, offeringsResult, branchesResult, zonesResult] =
     await Promise.allSettled([
@@ -50,27 +52,27 @@ export async function ServiceCatalogPage({ testIdPrefix }: ServiceCatalogPagePro
     ]);
 
   const failedReads = [
-    { label: "profile", result: meResult },
-    { label: "registry", result: registryResult },
-    { label: "service levels", result: levelsResult },
-    { label: "service offerings", result: offeringsResult },
-    { label: "branches", result: branchesResult },
-    { label: "branch zones", result: zonesResult },
-  ].filter(({ result }) => result.status === "rejected").map(({ label }) => label);
+    { read: "profile", result: meResult },
+    { read: "registry", result: registryResult },
+    { read: "serviceLevels", result: levelsResult },
+    { read: "serviceOfferings", result: offeringsResult },
+    { read: "branches", result: branchesResult },
+    { read: "branchZones", result: zonesResult },
+  ].filter(({ result }) => result.status === "rejected").map(({ read }) => t(`reads.${read}`));
 
   if (failedReads.length > 0) {
     return (
       <div className="space-y-6" data-testid={`${testIdPrefix}-error`}>
         <PageHeader
-          title="Service catalog"
-          description="Manage tenant service levels and branch or zone offerings from the canonical catalog."
+          title={t("title")}
+          description={t("description")}
         />
-        <Section title="Catalog unavailable" collapsible={false}>
+        <Section title={t("unavailableTitle")} collapsible={false}>
           <p role="alert" className="text-sm text-ui-danger">
-            Service catalog data could not be loaded. Try again or contact support if the problem continues.
+            {t("unavailable")}
           </p>
           <p className="text-xs text-ui-muted">
-            Failed reads: {failedReads.join(", ")}.
+            {t("failedReads", { reads: failedReads.join(", ") })}
           </p>
         </Section>
       </div>
@@ -116,12 +118,12 @@ export async function ServiceCatalogPage({ testIdPrefix }: ServiceCatalogPagePro
   return (
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
-        title="Service catalog"
-        description="Manage tenant service levels and branch or zone offerings from the canonical catalog."
+        title={t("title")}
+        description={t("description")}
       />
       <Section
-        title="Product context"
-        description="Shipment creation validates the selected active offering and derives its service-level, branch, and zone lineage on the workflow write."
+        title={t("contextTitle")}
+        description={t("contextDescription")}
         collapsible={false}
       >
         <ServiceCatalogForm
