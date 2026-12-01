@@ -289,6 +289,12 @@ describe('public CI workflow contract', () => {
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
   });
 
+  test('sets the Lint timeout from the measured completion delays', () => {
+    const { jobs: { lint } } = require('../../../.github/ci-timings.json');
+    const p95 = Math.max(lint.p95_minutes, lint.completion_delay_sample.p95_minutes);
+    expect(workflow.jobs.lint['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+  });
+
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
     expect(result.name).toBe('ci-gate');
