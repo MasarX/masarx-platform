@@ -990,6 +990,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     pickupHandoff: "تسليم الاستلام",
     continueScanning: "متابعة المسح · {n} متبقٍ",
     doneBackToPickups: "تم · العودة إلى الاستلامات",
+    scanPicked: "سُجّل الطرد · تم استلام {picked} من {expected}",
+    scanNotCounted: "أُرسل المسح، لكن عدد الطرود المستلمة لم يتغيّر. تحقّق من ملصق الطرد، ثم أعد فتح الاستلام.",
     failureReasons: {
       sender_unavailable: "المرسل غير متاح",
       pickup_not_ready: "الاستلام غير جاهز",

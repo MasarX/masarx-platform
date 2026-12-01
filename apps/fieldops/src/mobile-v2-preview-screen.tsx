@@ -512,11 +512,13 @@ import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import {
   buildMobileV2StopParcelScanArgs,
   MOBILE_V2_STOP_SCAN_REASON_CATEGORY,
+  mobileV2PickupScanTask,
   mobileV2StopScanTapTarget,
   parseMobileV2ScanPolicy,
   readMobileV2StopScanReasonCodes,
   resolveMobileV2StopScanModes,
   resolveMobileV2StopScanReasons,
+  submitMobileV2PickupParcelScan,
   submitMobileV2StopParcelScan,
 } from "./mobile-v2-stop-parcel-scan";
 import {
@@ -1161,7 +1163,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const sortationWaveNumber = 3;
   const [holdResolved, setHoldResolved] = React.useState<ReadonlySet<string>>(() => new Set<string>());
   const [hubPickupResolved, setHubPickupResolved] = React.useState<ReadonlySet<string>>(() => new Set<string>());
-  const [pickupPickedBoost, setPickupPickedBoost] = React.useState<ReadonlyMap<string, number>>(() => new Map<string, number>());
   const [pickupHandoffSheet, setPickupHandoffSheet] = React.useState<MobileV2Pickup | null>(null);
   const [pickupHandoffQuantity, setPickupHandoffQuantity] = React.useState("");
   const [pickupHandoffContactName, setPickupHandoffContactName] = React.useState("");
@@ -1726,6 +1727,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [stopScanBusy, setStopScanBusy] = React.useState(false);
   const [stopScanStatus, setStopScanStatus] = React.useState<MobileV2StopParcelScanStatus | null>(null);
   const stopScanInFlight = React.useRef(false);
+  // #678: set while the sheet scans a pickup's parcels instead of the active stop's.
+  const [stopScanPickup, setStopScanPickup] = React.useState<{
+    readonly id: string;
+    readonly mode?: MobileScanEntryMode;
+  } | null>(null);
   const handleStopParcelBarcode = React.useCallback(async (
     barcode: string,
     mode: MobileScanEntryMode,
@@ -1737,7 +1743,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setStopScanStatus({ tone: "error", text: copy.needsDevice });
       return;
     }
-    const task = (tasksRpc.data ?? []).find((entry) => entry.task_id === activeStopTaskId) ?? null;
+    const pickup = stopScanPickup === null
+      ? null
+      : livePickups.find((entry) => entry.id === stopScanPickup.id) ?? null;
+    const task = stopScanPickup !== null
+      ? pickup === null ? null : mobileV2PickupScanTask(pickup)
+      : (tasksRpc.data ?? []).find((entry) => entry.task_id === activeStopTaskId) ?? null;
     const args = task === null ? null : buildMobileV2StopParcelScanArgs({
       id: newIdempotencyKey(),
       task,
@@ -1755,18 +1766,33 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     stopScanInFlight.current = true;
     setStopScanBusy(true);
     try {
-      const outcome = await submitMobileV2StopParcelScan({
-        args,
-        record: recordStopParcelScanMutation.mutateAsync,
-        refetchStop: stopDetailRpc.refetch,
-        isRetryable: isRetryableRpcError,
-      });
+      const outcome = pickup === null
+        ? await submitMobileV2StopParcelScan({
+          args,
+          record: recordStopParcelScanMutation.mutateAsync,
+          refetchStop: stopDetailRpc.refetch,
+          isRetryable: isRetryableRpcError,
+        })
+        : await submitMobileV2PickupParcelScan({
+          args,
+          record: recordStopParcelScanMutation.mutateAsync,
+          refetchPickups: pickupsRpc.refetch,
+          pickup,
+          isRetryable: isRetryableRpcError,
+        });
       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
       setStopScanStatus(
         outcome.kind === "confirmed"
-          ? { tone: "success", text: copy.confirmed.replace("{code}", () => barcode) }
+          ? {
+            tone: "success",
+            text: pickup !== null && "picked" in outcome
+              ? strings.pickupDetail.scanPicked
+                .replace("{picked}", () => String(outcome.picked))
+                .replace("{expected}", () => String(pickup.expectedQty))
+              : copy.confirmed.replace("{code}", () => barcode),
+          }
           : outcome.kind === "unconfirmed"
-            ? { tone: "info", text: copy.notConfirmed }
+            ? { tone: "info", text: pickup === null ? copy.notConfirmed : strings.pickupDetail.scanNotCounted }
             : outcome.kind === "queued"
               ? { tone: "info", text: copy.queued }
               : { tone: "error", text: mode === "manual_entry" ? copy.manualRefused : copy.refused },
@@ -1778,9 +1804,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     activeStopTaskId,
+    livePickups,
+    pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
     registeredDeviceId,
     stopDetailRpc.refetch,
+    stopScanPickup,
+    strings.pickupDetail,
     strings.stopScan,
     tasksRpc.data,
   ]);
@@ -2180,12 +2210,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               throw new Error("Pickup update did not preserve workflow lineage");
             }
           }
-          setPickupPickedBoost((prev) => {
-            if (!prev.has(pickup.id)) return prev;
-            const next = new Map(prev);
-            next.delete(pickup.id);
-            return next;
-          });
           setPickupsTab("done");
           setToast({
             id: `pickup-closeout-${Date.now()}`,
@@ -6009,8 +6033,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-pickup-detail" ? (
           (() => {
-            const base = livePickups.find((x) => x.id === activePickupId) ?? livePickups[0];
-            if (base === undefined) {
+            const p = livePickups.find((x) => x.id === activePickupId) ?? livePickups[0];
+            if (p === undefined) {
               return (
                 <MobileV2ListStateView
                   theme={ctx.theme}
@@ -6023,16 +6047,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 </MobileV2ListStateView>
               );
             }
-            const boost = pickupPickedBoost.get(base.id) ?? 0;
-            const p = { ...base, picked: Math.min(base.expectedQty, base.picked + boost) };
-            const incPicked = (delta: number) =>
-              setPickupPickedBoost((prev) => {
-                const cur = prev.get(base.id) ?? 0;
-                const next = Math.max(0, Math.min(base.expectedQty - base.picked, cur + delta));
-                const m = new Map(prev);
-                m.set(base.id, next);
-                return m;
-              });
             return (
               <MobileV2PickupDetailScreen
                 theme={ctx.theme}
@@ -6091,22 +6105,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     { success: "Pickup note shared" },
                   )
                 }
-                onScanParcel={() => {
-                  incPicked(1);
-                  setToast({
-                    id: `scan-${Date.now()}`,
-                    message: `Picked ${Math.min(p.expectedQty, p.picked + 1)}/${p.expectedQty}`,
-                    kind: "success",
-                  });
-                }}
-                onAddManually={() => {
-                  incPicked(1);
-                  setToast({
-                    id: `manual-${Date.now()}`,
-                    message: `Manual add · ${Math.min(p.expectedQty, p.picked + 1)}/${p.expectedQty}`,
-                    kind: "info",
-                  });
-                }}
+                // #678: parcels go through the stop_parcel scan command in the
+                // scan sheet; the count shows only what the pickups read-back returns.
+                onScanParcel={mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet" ? () => {
+                  setStopScanStatus(null);
+                  setStopScanPickup({ id: p.id });
+                  setStopScanSheetOpen(true);
+                } : undefined}
+                onAddManually={stopScanModes.includes("manual_entry") ? () => {
+                  setStopScanStatus(null);
+                  setStopScanPickup({ id: p.id, mode: "manual_entry" });
+                  setStopScanSheetOpen(true);
+                } : undefined}
                 onConfirm={() => {
                   setPickupHandoffSheet(p);
                   setPickupHandoffQuantity(String(p.expectedQty));
@@ -7216,9 +7226,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       />
 
       <MobileV2StopParcelScanSheet
+        // #678: a new target (stop or pickup, scan or manual) opens a fresh sheet.
+        key={stopScanPickup === null ? "stop" : `pickup:${stopScanPickup.id}:${stopScanPickup.mode ?? "device"}`}
         theme={ctx.theme}
         locale={ctx.locale}
         visible={stopScanSheetOpen}
+        title={stopScanPickup === null ? undefined : strings.pickupDetail.scanParcels}
+        initialMode={stopScanPickup?.mode}
         platform={stopScanPlatform}
         modes={stopScanModes}
         busy={stopScanBusy}
@@ -7227,7 +7241,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         reasonsState={stopScanReasonRows.isError ? "error" : stopScanReasonRows.data === undefined ? "loading" : "ready"}
         onRetryReasons={() => { void stopScanReasonRows.refetch(); }}
         onBarcode={(barcode, mode, reasonCode) => { void handleStopParcelBarcode(barcode, mode, reasonCode); }}
-        onClose={() => setStopScanSheetOpen(false)}
+        onClose={() => {
+          setStopScanSheetOpen(false);
+          setStopScanPickup(null);
+        }}
       />
 
       <MobileV2DamageHoldSheet

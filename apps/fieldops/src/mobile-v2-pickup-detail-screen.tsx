@@ -412,7 +412,7 @@ export function MobileV2PickupDetailScreen(
             size="lg"
             icon="scan"
             onPress={props.onScanParcel}
-            disabled={!canCapture}
+            disabled={!canCapture || props.onScanParcel === undefined}
           >
             {strings.pickupDetail.scanParcelBarcode}
           </FxButton>
@@ -421,17 +421,20 @@ export function MobileV2PickupDetailScreen(
             <FxChip theme={theme} icon="qr" dense>
               {strings.pickupDetail.bulkQr}
             </FxChip>
-            <Pressable
-              onPress={canCapture ? props.onAddManually : undefined}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canCapture }}
-              disabled={!canCapture}
-              style={{ opacity: canCapture ? 1 : 0.45 }}
-            >
-              <FxChip theme={theme} icon="plus" dense>
-                {strings.pickupDetail.addManually}
-              </FxChip>
-            </Pressable>
+            {/* #678: shown only when the scan policy allows manual entry. */}
+            {props.onAddManually ? (
+              <Pressable
+                onPress={canCapture ? props.onAddManually : undefined}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canCapture }}
+                disabled={!canCapture}
+                style={{ opacity: canCapture ? 1 : 0.45 }}
+              >
+                <FxChip theme={theme} icon="plus" dense>
+                  {strings.pickupDetail.addManually}
+                </FxChip>
+              </Pressable>
+            ) : null}
             <FxChip
               theme={theme}
               icon="alert"

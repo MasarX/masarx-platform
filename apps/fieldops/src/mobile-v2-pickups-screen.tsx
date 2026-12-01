@@ -36,6 +36,7 @@ export interface MobileV2Pickup {
   readonly routeStopId?: string | null;
   readonly routeStopTaskId?: string | null;
   readonly shipmentId?: string | null;
+  readonly clientId?: string | null;
   readonly routeRunId?: string | null;
   readonly workflowRunId?: string | null;
   readonly failureReason?: string | null;

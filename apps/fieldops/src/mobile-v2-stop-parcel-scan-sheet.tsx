@@ -53,6 +53,9 @@ export interface MobileV2StopParcelScanSheetProps {
   readonly reasonsState: "loading" | "error" | "ready";
   readonly onRetryReasons: () => void;
   readonly onBarcode: (barcode: string, mode: MobileScanEntryMode, reasonCode?: string) => void;
+  /** #678: the pickup detail reuses this sheet with its own title and, for "Add manually", manual entry. */
+  readonly title?: string;
+  readonly initialMode?: MobileScanEntryMode;
   readonly onClose: () => void;
 }
 
@@ -62,7 +65,7 @@ export function MobileV2StopParcelScanSheet(
   const { theme } = props;
   const strings = getStrings(resolveLocaleCode(props.locale));
   const copy = strings.stopScan;
-  const [pickedMode, setPickedMode] = React.useState<MobileScanEntryMode | null>(null);
+  const [pickedMode, setPickedMode] = React.useState<MobileScanEntryMode | null>(props.initialMode ?? null);
   const manualAllowed = props.modes.includes("manual_entry");
   // A device mode stays the default; manual entry is the driver's pick.
   const mode: MobileScanEntryMode | null = pickedMode === "manual_entry" && manualAllowed
@@ -126,7 +129,7 @@ export function MobileV2StopParcelScanSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title={copy.title}
+      title={props.title ?? copy.title}
       primary={
         <FxButton theme={theme} variant="primary" full size="lg" onPress={props.onClose} testID="mobile-v2-stop-scan-done">
           {copy.done}

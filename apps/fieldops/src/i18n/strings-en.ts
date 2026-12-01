@@ -988,6 +988,8 @@ export const EN_STRINGS = {
     pickupHandoff: "Pickup handoff",
     continueScanning: "Continue scanning · {n} left",
     doneBackToPickups: "Done · back to pickups",
+    scanPicked: "Parcel recorded · {picked} of {expected} picked",
+    scanNotCounted: "Scan sent, but the picked count has not changed. Check the parcel label, then reopen the pickup.",
     failureReasons: {
       sender_unavailable: "Sender unavailable",
       pickup_not_ready: "Pickup not ready",

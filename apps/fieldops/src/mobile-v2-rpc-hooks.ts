@@ -2017,6 +2017,7 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
     if (typeof idRaw !== "string" || idRaw.length === 0) continue;
     const routeStopTaskId = readStringField(row, meta, ["route_stop_task_id", "task_uuid"]);
     const shipmentId = readStringField(row, meta, ["shipment_id"]);
+    const clientId = readStringField(row, meta, ["client_id"]);
     const routeRunId = readStringField(row, meta, ["route_run_id"]);
     const workflowRunId = readStringField(row, meta, ["workflow_run_id"]);
     const expectedQtyRaw = readNumberField(row, meta, ["expected_qty", "box_count"]);
@@ -2043,6 +2044,7 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
         routeStopId,
         routeStopTaskId,
         shipmentId,
+        clientId,
         routeRunId,
         workflowRunId,
         failureReason,
