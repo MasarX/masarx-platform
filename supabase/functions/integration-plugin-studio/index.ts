@@ -12,6 +12,7 @@ import {
   parseRequestBody,
   readEnv,
   resolveCorrelationId,
+  resolveSupabaseUrl,
   resolveTraceContext,
 } from "./_shared/mod.mjs";
 
@@ -232,14 +233,6 @@ const errorResponse = (
     correlationId,
     trace,
   );
-};
-
-const resolveSupabaseUrl = () => {
-  try {
-    return new URL(SUPABASE_URL).origin;
-  } catch {
-    return SUPABASE_URL.replace(/\/+$/g, "");
-  }
 };
 
 const resolveEndpoint = (req: Request, body: JsonRecord): StudioEndpoint | null => {
@@ -1732,8 +1725,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  // The inbound gateway and the worker's configured gateway can be on different networks.
-  const supabaseUrl = resolveSupabaseUrl();
+  const supabaseUrl = resolveSupabaseUrl(SUPABASE_URL);
   const userClient = createUserClient(supabaseUrl, token);
   const studioResponse = async (
     status: number, payload: JsonRecord, responseOrigin: string | null,
