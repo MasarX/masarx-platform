@@ -47,6 +47,8 @@ export function EmptyState({
     <div
       role="status"
       aria-live="polite"
+      // Stable hook in every language; Console V2's equivalent is `.state--empty`.
+      data-state="empty"
       data-testid={testId}
       className={cn(
         "flex flex-col items-center gap-3 text-center",
