@@ -46,6 +46,7 @@ Follows engineering standard v1.29.27.
 
 - Use the [job timing samples](.github/ci-timings.json) for measured CI and DEV deploy jobs. Set job and step limits in the workflow files from measured timings, plus a margin.
 - Run merge-blocking journey workflows only through [`public-ci.yml`](.github/workflows/public-ci.yml) and `ci-gate`. A standalone path-filtered workflow never reports a check outside its paths, so requiring that check would leave unrelated pull requests waiting.
+- A failed lockfile-selected Chromium install reports one CI error for the install step, fails the job and blocks its browser steps. After a successful install, the Console V2 browser suites still run when an earlier browser suite fails.
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
 - Root Markdown changes select Unit Jest, which runs the public-source boundary test.
 - Each Unit Jest shard lists per-file results and test counts in the run summary and in its `Report per-file Unit Jest results` step log.
