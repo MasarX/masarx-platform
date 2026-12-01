@@ -9,6 +9,7 @@ import * as React from "react";
 import { ActivityIndicator, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { FxButton, FxCard, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import {
@@ -59,7 +60,8 @@ export function MobileV2ListStateView(
           <FxCard theme={theme} padding={MOBILE_V2_SPACING["2xl"]}>
             <FxCol gap={MOBILE_V2_SPACING.lg} style={{ alignItems: "center" }}>
               <ActivityIndicator color={theme.accent} size="small" />
-              <Text
+              <StatusText
+                politeness="polite"
                 style={{
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
@@ -68,7 +70,7 @@ export function MobileV2ListStateView(
                 }}
               >
                 {copy.loading}
-              </Text>
+              </StatusText>
               <Text
                 style={{
                   color: theme.muted,
@@ -101,9 +103,13 @@ export function MobileV2ListStateView(
   }
 
   if (props.isError) {
+    const errorTitle = props.errorTitle ?? copy.errorTitle;
+    const errorMessage = props.errorMessage ?? copy.errorMessage;
     return (
       <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-        <View style={{ padding: MOBILE_V2_SPACING["3xl"] }}>
+        {/* One assertive alert holds the title, message and retry, so Android and the web read them together. */}
+        <View style={{ padding: MOBILE_V2_SPACING["3xl"] }} {...statusAnnouncementProps("assertive")}>
+          <StatusAnnouncer message={`${errorTitle}. ${errorMessage}`} />
           <FxCard theme={theme} padding={MOBILE_V2_SPACING["3xl"]}>
             <FxCol gap={MOBILE_V2_SPACING.lg} style={{ alignItems: "center" }}>
               <View
@@ -126,7 +132,7 @@ export function MobileV2ListStateView(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 }}
               >
-                {props.errorTitle ?? copy.errorTitle}
+                {errorTitle}
               </Text>
               <Text
                 style={{
@@ -137,7 +143,7 @@ export function MobileV2ListStateView(
                 }}
                 numberOfLines={3}
               >
-                {props.errorMessage ?? copy.errorMessage}
+                {errorMessage}
               </Text>
               {props.onRetry !== undefined ? (
                 <FxButton
