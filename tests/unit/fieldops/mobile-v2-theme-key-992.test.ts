@@ -97,11 +97,9 @@ function loadShellThemeState(): (cacheReady: boolean, displayPolicy: MobileDispl
       statement.declarationList.declarations[0].name.getText(app) === "selectedThemeMode",
   );
   if (end < 0) throw new Error("MobileThemeBoot selectedThemeMode memo is missing");
-  const body = statements.slice(0, end + 1).map((statement) => statement.getText(app)).join("
-");
+  const body = statements.slice(0, end + 1).map((statement) => statement.getText(app)).join("\n");
   const hook = ts.transpileModule(
-    `(cacheReady, displayPolicy) => { ${body}
-return { selectedThemeMode, setReportedThemeMode }; }`,
+    `(cacheReady, displayPolicy) => { ${body}\nreturn { selectedThemeMode, setReportedThemeMode }; }`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   return runInNewContext(hook, {
