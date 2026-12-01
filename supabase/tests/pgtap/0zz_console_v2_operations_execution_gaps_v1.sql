@@ -8,7 +8,14 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(35);
+
+SELECT ok(
+  NOT has_function_privilege(
+    'authenticated', 'api.integration_plugin_rotate_credentials_v1(uuid,text,jsonb,timestamptz,text)', 'EXECUTE'
+  ),
+  'authenticated cannot execute the typed API credential rotation overload'
+);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_console_v2_operations_execution_gaps_v1()
 RETURNS SETOF TEXT
@@ -712,14 +719,14 @@ BEGIN
   PERFORM set_config(
     'request.jwt.claims',
     jsonb_build_object(
-      'role', 'authenticated',
+      'role', 'service_role',
       'sub', v_ops::text,
       'organization_id', v_org::text,
       'access_scope_type', 'tenant'
     )::text,
     true
   );
-  EXECUTE 'SET LOCAL ROLE authenticated';
+  EXECUTE 'SET LOCAL ROLE service_role';
 
   BEGIN
     v_result := api.integration_plugin_rotate_credentials_v1(
