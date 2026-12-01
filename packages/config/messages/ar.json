@@ -3579,7 +3579,7 @@
         "return": "الإرجاع"
       },
       "blockedNotReturned": "محظور بموجب shipment_operation_policy: لم يُرجع الخادم مدى توفر عملية {operation}.",
-      "blockedCancelWindowHours": "محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول {hours} ساعة من الإنشاء.",
+      "blockedCancelWindowHours": "محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول {hours, plural, zero {# ساعة} one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} من الإنشاء.",
       "blockedCancelWindowExpired": "محظور بموجب shipment_operation_policy: انتهت مهلة الإلغاء.",
       "blockedStatuses": "محظور بموجب shipment_operation_policy: لا تُتاح عملية {operation} إلا للحالات {statuses}.",
       "blockedReason": "محظور بموجب shipment_operation_policy: {reason}.",
@@ -3614,7 +3614,7 @@
       "shipmentIdRequired": "معرّف الشحنة مطلوب.",
       "shipmentIdRequiredAction": "افتح شحنة ومرّر `shipment_id` الخاص بها إلى مساحة العمل هذه.",
       "shipmentIdRequiredDetail": "تعمل هذه الصفحة المدعومة بسير العمل على شحنة واحدة فقط في كل مرة.",
-      "openShipments": "فتح الشحنات",
+      "openShipments": "عرض الشحنات",
       "pageDescriptionLoadError": "عمليات تغيير الشحنات الموثّقة لوحدة التحكم والبوابة.",
       "loadOptionsFailed": "تعذّر تحميل خيارات تعديل/إلغاء الشحنة.",
       "loadOptionsAction": "تحقق من صلاحية الوصول إلى الشحنة وأعد المحاولة.",

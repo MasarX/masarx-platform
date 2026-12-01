@@ -67,6 +67,18 @@ const text = (tree: Tree, path: string) =>
 const fill = (template: string, values: Record<string, string>) =>
   Object.entries(values).reduce((acc, [key, value]) => acc.replace(`{${key}}`, value), template);
 
+// Arabic hour agreement: one and two are words, 3-10 take the plural, 11 and up the singular.
+const arNumber = new Intl.NumberFormat('ar');
+const arCancelWindow = (hours: string) =>
+  `محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول ${hours} من الإنشاء.`;
+const arHours: Array<[number, string]> = [
+  [1, 'ساعة واحدة'],
+  [2, 'ساعتين'],
+  [3, `${arNumber.format(3)} ساعات`],
+  [24, `${arNumber.format(24)} ساعة`],
+  [100, `${arNumber.format(100)} ساعة`],
+];
+
 const pageProps = (search: Record<string, string>) => ({
   appKey: 'console' as const, appBasePath: '/console', baseHref: '/console/operations/shipment-amend-cancel',
   searchParams: search, testIdPrefix: 'amend',
@@ -163,7 +175,9 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
     expect(screen.getByText(fill(text(sac, 'blockedReason'), { reason: text(sac, 'operationUnavailable') }))).toBeInTheDocument();
     expect(screen.getByText(fill(text(sac, 'blockedStatuses'), { operation: op('reschedule'), statuses: 'pending, created' }))).toBeInTheDocument();
     expect(screen.getByText(fill(text(sac, 'blockedNotReturned'), { operation: op('address') }))).toBeInTheDocument();
-    expect(screen.getByText(fill(text(sac, 'blockedCancelWindowHours'), { hours: '24' }))).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar'
+      ? arCancelWindow(`${arNumber.format(24)} ساعة`)
+      : fill(text(sac, 'blockedCancelWindowHours'), { hours: '24' }))).toBeInTheDocument();
     expect(screen.getByText(text(sac, 'blockedCancelWindowExpired'))).toBeInTheDocument();
     expect(view.container.textContent).toContain(`${text(sac, 'allowedStatuses')}: ${text(sac, 'noStatusesConfigured')}`);
     if (locale === 'ar') expectNoEnglish(view.container);
@@ -231,3 +245,15 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
     await expect(action({ status: 'idle' }, formData)).resolves.toMatchObject({ status: 'error', message: text(sac, 'policyUnavailable') });
   }));
 });
+
+test('Arabic cancel window hours agree with the count', () => inLocale('ar', async () => {
+  for (const [hours, phrase] of arHours) {
+    const options = { operations: { cancel: { allowed: false, reason: 'shipment_delete_window_expired', window_hours: hours } } };
+    const view = renderWithIntl(
+      <ShipmentAmendCancelForm action={jest.fn()} shipmentId={shipmentId} options={options} currentValues={{}} testIdPrefix="amend" />,
+      { locale: 'ar', messages: arMessages },
+    );
+    expect(screen.getByText(arCancelWindow(phrase))).toBeInTheDocument();
+    view.unmount();
+  }
+}));
