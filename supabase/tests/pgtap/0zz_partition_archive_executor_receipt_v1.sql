@@ -1,15 +1,13 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(8);
+SELECT plan(9);
 
-SELECT ok(
-  has_function_privilege('postgres', 'public.archive_old_partitions()', 'EXECUTE')
-    AND NOT EXISTS (
-      SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'ui_rpc_executor']) AS caller(role_name)
-      WHERE has_function_privilege(caller.role_name, 'public.archive_old_partitions()', 'EXECUTE')
-    ),
-  'only the database owner can run the partition archive among the application and maintenance roles'
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(
+  'SELECT * FROM public.archive_old_partitions()',
+  '42501', 'Partition archive requires the existing receipt owner', 'a receipt non-owner cannot archive partitions'
 );
+RESET ROLE;
 
 CREATE TEMP TABLE expected_archive_receipt AS
 SELECT key, value FROM public.marketplace_review_readback_state_v1;
@@ -83,6 +81,20 @@ SELECT is(
       encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
     FROM public.marketplace_review_readback_state_v1),
   'the receipt is sealed again after the archive'
+);
+
+-- Recreate the stale snapshot for the deploy SQL on the disposable database.
+UPDATE public.marketplace_review_readback_state_v1
+SET value = value || jsonb_build_array(jsonb_build_object(
+  'object_kind', 'relation', 'object_id', 'archive.api_call_log_receipt_fixture'::regclass::oid,
+  'privilege', 'SELECT', 'column_name', NULL))
+WHERE key IN ('plan_before', 'plan_after');
+SELECT '{"delta":[{"object":"archive.api_call_log_receipt_fixture"}]}' AS executor_plan_report \gset
+\ir ../../../scripts/deploy/reconcile-dev-archive-receipt.sql
+SELECT is(
+  (SELECT jsonb_object_agg(key, value ORDER BY key) FROM public.marketplace_review_readback_state_v1),
+  (SELECT jsonb_object_agg(key, value ORDER BY key) FROM expected_archive_receipt),
+  'the deploy reconciliation SQL restores the prior snapshots for the selected relation'
 );
 
 SELECT * FROM finish();

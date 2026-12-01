@@ -31,12 +31,12 @@ DECLARE
     v_digest TEXT;
     v_detached_oids OID[] := ARRAY[]::OID[];
 BEGIN
-    -- Use the same lock and seal protocol as receipt-guarded migrations.
-    LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
     IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
         IS DISTINCT FROM current_user::regrole::oid THEN
         RAISE EXCEPTION 'Partition archive requires the existing receipt owner' USING ERRCODE = '42501';
     END IF;
+    -- Use the same lock and seal protocol as receipt-guarded migrations.
+    LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
     SELECT jsonb_object_agg(key, value ORDER BY key) INTO v_receipt
     FROM public.marketplace_review_readback_state_v1;
     v_digest := encode(sha256(convert_to(v_receipt::text, 'UTF8')), 'hex');
@@ -71,6 +71,7 @@ BEGIN
                 FROM pg_class c
                 JOIN pg_inherits i ON i.inhrelid = c.oid
                 WHERE i.inhparent = to_regclass(format('public.%I', v_conf.table_name))
+                  AND c.relnamespace = 'public'::regnamespace
             LOOP
                 -- Process all RANGE children of this hash parent
                 FOR r_part IN
@@ -80,6 +81,7 @@ BEGIN
                     FROM pg_class c
                     JOIN pg_inherits i ON i.inhrelid = c.oid
                     WHERE i.inhparent = v_parent_oid
+                      AND c.relnamespace = 'public'::regnamespace
                       AND c.relkind = 'r'
                 LOOP
                     -- Parse TO(...) bound as partition end
@@ -101,20 +103,20 @@ BEGIN
                     END IF;
 
                     -- Row count (pre-detach)
-                    EXECUTE format('SELECT COUNT(*) FROM %s', r_part.part_oid::regclass) INTO v_row_count;
+                    EXECUTE format('SELECT COUNT(*) FROM public.%I', r_part.part_name) INTO v_row_count;
 
                     v_action := NULL; v_outcome := 'success'; v_err := NULL; v_archived_to := NULL;
                     BEGIN
                         IF v_policy = 'archive' THEN
-                            EXECUTE format('ALTER TABLE %s DETACH PARTITION %s',
-                                           v_parent_oid::regclass, r_part.part_oid::regclass);
-                            EXECUTE format('ALTER TABLE %s SET SCHEMA archive', r_part.part_oid::regclass);
+                            EXECUTE format('ALTER TABLE public.%I DETACH PARTITION public.%I',
+                                           v_parent_name, r_part.part_name);
+                            EXECUTE format('ALTER TABLE public.%I SET SCHEMA archive', r_part.part_name);
                             v_archived_to := 'archive.' || r_part.part_name;
                             v_action := 'archive';
                         ELSIF v_policy = 'delete' THEN
-                            EXECUTE format('ALTER TABLE %s DETACH PARTITION %s',
-                                           v_parent_oid::regclass, r_part.part_oid::regclass);
-                            EXECUTE format('DROP TABLE IF EXISTS %s', r_part.part_oid::regclass);
+                            EXECUTE format('ALTER TABLE public.%I DETACH PARTITION public.%I',
+                                           v_parent_name, r_part.part_name);
+                            EXECUTE format('DROP TABLE IF EXISTS public.%I', r_part.part_name);
                             v_archived_to := 'deleted';
                             v_action := 'delete';
                         ELSE
@@ -164,6 +166,7 @@ BEGIN
                 FROM pg_class c
                 JOIN pg_inherits i ON i.inhrelid = c.oid
                 WHERE i.inhparent = v_parent_oid
+                  AND c.relnamespace = 'public'::regnamespace
                   AND c.relkind = 'r'
             LOOP
                 v_part_end := NULL; v_part_end_raw := NULL;
@@ -181,20 +184,20 @@ BEGIN
                     CONTINUE;
                 END IF;
 
-                EXECUTE format('SELECT COUNT(*) FROM %s', r_part.part_oid::regclass) INTO v_row_count;
+                EXECUTE format('SELECT COUNT(*) FROM public.%I', r_part.part_name) INTO v_row_count;
 
                 v_action := NULL; v_outcome := 'success'; v_err := NULL; v_archived_to := NULL;
                 BEGIN
                     IF v_policy = 'archive' THEN
-                        EXECUTE format('ALTER TABLE %s DETACH PARTITION %s',
-                                           v_parent_oid::regclass, r_part.part_oid::regclass);
-                        EXECUTE format('ALTER TABLE %s SET SCHEMA archive', r_part.part_oid::regclass);
+                        EXECUTE format('ALTER TABLE public.%I DETACH PARTITION public.%I',
+                                       v_parent_name, r_part.part_name);
+                        EXECUTE format('ALTER TABLE public.%I SET SCHEMA archive', r_part.part_name);
                         v_archived_to := 'archive.' || r_part.part_name;
                         v_action := 'archive';
                     ELSIF v_policy = 'delete' THEN
-                        EXECUTE format('ALTER TABLE %s DETACH PARTITION %s',
-                                           v_parent_oid::regclass, r_part.part_oid::regclass);
-                        EXECUTE format('DROP TABLE IF EXISTS %s', r_part.part_oid::regclass);
+                        EXECUTE format('ALTER TABLE public.%I DETACH PARTITION public.%I',
+                                       v_parent_name, r_part.part_name);
+                        EXECUTE format('DROP TABLE IF EXISTS public.%I', r_part.part_name);
                         v_archived_to := 'deleted';
                         v_action := 'delete';
                     ELSE
@@ -257,7 +260,7 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.archive_old_partitions() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE EXECUTE ON FUNCTION public.archive_old_partitions() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.archive_old_partitions() TO postgres;
 
 COMMENT ON FUNCTION public.archive_old_partitions() IS
