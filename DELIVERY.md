@@ -2,7 +2,7 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard v1.29.27.
+Follows engineering standard v1.29.35.
 
 ## Branching and merging
 
@@ -138,6 +138,7 @@ The nightly also runs extended calendar property cases with a recorded seed, Edg
 - `ci` runs per change and creates an isolated database with generated fixtures when the database lane runs.
 - `dev` hosts the integration database and receives deployments on merges to `main`. Use generated fixtures for validation.
 - `stg` is the GitHub environment for production-like qualification with generated test data. The owner gave the go for staging on 30 Nov. The first deployment requires the staging configuration checks below.
+- Staging mode: `staging: ephemeral` ([Master ruling](https://github.com/MasarX/masarx-platform/issues/243#issuecomment-7324101846)). Each numbered release candidate gets a fresh staging in the fixed `stg` slot (the configured staging Supabase project, Landing Pages project, Console and Portal Vercel projects, and the Console V2 and ingress Workers): the database is reset, replayed to the previous release, upgraded with the candidate's migrations, deployed from the candidate's artifacts, checked by the release-candidate gates and wiped again, so it holds no data between candidates. Reason: a candidate needs gates DEV cannot give (an upgrade from the previous release's schema, smoke and signed-in journeys on the exact candidate artifacts, the rollback rehearsal), and no need was found that only an always-on staging meets. Reusing the slot keeps the project reference and its bound configuration stable. Until [#1492](https://github.com/MasarX/masarx-platform/issues/1492) lands, [Deploy staging](.github/workflows/deploy-stg.yml) deploys into the slot without the reset, replay and final wipe. Until then, [Staging backup and restore rehearsal](#staging-backup-and-restore-rehearsal) relies on the synthetic fixture stored in the slot.
 - `prod` is the GitHub environment for production data and approved releases. It has no deployed project, and production deployments are paused.
 - Follow the [environment data isolation rules](docs/guides/DATA_SAFETY.md#handling-and-test-data) and the [non-production deploy gate policy](#deploys).
 
@@ -336,6 +337,14 @@ Supabase Free includes 500 MB of database size and 5 GB of uncached egress, paus
 - Before pushing, screen the exact candidate, including each new commit's message and identities, paths, added content, binary names and hashes, and the branch name. Screen PR titles and bodies and issue or comment text before publishing or editing. Stop on a hit or push refusal and report the rule and affected path privately. Keep secret scanning and push protection enabled. Follow the [exposure response](#security).
 - CI runs the privacy check on pull requests and merge groups. The pre-push privacy hook still needs wiring.
 
+## Gaps against the one runtime way
+
+Engineering standard v1.29.35 allows no deviation from its one runtime way, managed hosting included. These gaps are being closed and are not accepted deviations:
+
+- **One artifact, by digest:** [Deploy DEV](.github/workflows/deploy.yml) still needs to consume, verify and record main-build artifacts. [Landing promotion](#releases) uses a staging build. Moving builds to `main` and promoting the other surfaces remains in [#285](https://github.com/MasarX/masarx-platform/issues/285), which depends on [#236](https://github.com/MasarX/masarx-platform/issues/236) and the staging deploy path ([#243](https://github.com/MasarX/masarx-platform/issues/243)). Until then, rollback can't return to the last good artifact by digest; [Deploys](#deploys) describes the current recovery limits.
+- **Config and secrets at run time:** [Deploy DEV](.github/workflows/deploy.yml) builds each environment's Console, Portal, Console V2 and Landing bundle with that environment's Supabase URL, anon key and site URL baked in, so one bundle can't serve every environment. [#285](https://github.com/MasarX/masarx-platform/issues/285) moves these values to run-time configuration with the single build.
+- **Private by default:** DEV serves public endpoints (the Supabase API, Auth and Edge Functions endpoints, the Landing site, the API ingress Worker, Console and Portal at their DEV domains and preview addresses, and the Console V2 Worker), and staging is configured the same way. No owner approval of public access is recorded. [#1494](https://github.com/MasarX/masarx-platform/issues/1494) records the owner's decision per endpoint, or makes each one private.
+
 ## Deviations
 
 | Engineering standard rule | Reason for the deviation | Review date |
@@ -343,7 +352,6 @@ Supabase Free includes 500 MB of database size and 5 GB of uncached egress, paus
 | Environments · A failed DEV deploy keeps the last good build running | Landing aliases and the database, Edge secrets and Edge Functions steps have the recovery limits described under [Deploys](#deploys). | 2026-12-15 |
 | Environments / Security and privacy · Staging rollback rehearsal | GitHub lists zero `stg` deploy runs. The staging deploy audit uses the workflow run summary. [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the staging rollback rehearsal. The deviation applies while production stays paused. Rehearse staging rollback and qualify the production rollback command before the first production deploy. | 2026-12-16 |
 | Environments / Security and privacy · Production deployment and rollback | GitHub lists zero `prod` deploy runs. The production deploy gate and audit recording still need implementation, and [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the production rollback command. The deviation applies while production stays paused. Qualify the production rollback command and rehearse staging rollback before the first production deploy. | 2026-12-16 |
-| Environments · Build and attest once on `main`, verify and record the same digest at each deployment | [Deploy DEV](.github/workflows/deploy.yml) still needs to consume, verify and record main-build artifacts. [Landing promotion](#releases) uses a staging build. Moving builds to `main` and promoting the other surfaces remains in [#285](https://github.com/MasarX/masarx-platform/issues/285), which depends on [#236](https://github.com/MasarX/masarx-platform/issues/236) and the staging deploy path ([#243](https://github.com/MasarX/masarx-platform/issues/243)). | 2026-12-15 |
 | Branches, merging and releases · Zero required human approvals | The ruleset still needs to turn off `require_extra_approval_for_unattributed_changes: true`. | 2026-12-15 |
 | Environments / CI/CD · Full CI on pushes to `main` | [Public CI](.github/workflows/public-ci.yml) exercises the full graph on the queue's combined tree before merge. A full suite after merge would repeat that coverage. | 2026-12-15 |
 | CI/CD · PR feedback and full queue suite timing | The November first-attempt sample missed both PR targets and the merge-group p50 target. More speed work is needed beyond timing-weighted pgTAP shards. | 2026-12-15 |
