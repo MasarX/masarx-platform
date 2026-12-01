@@ -3638,21 +3638,6 @@
         "failed": "Review failed.",
         "updated": "Request updated."
       },
-      "privatePools": {
-        "sections": {
-          "summary": "Summary",
-          "memberships": "Memberships"
-        },
-        "referenceKinds": {
-          "request": "Request",
-          "organization": "Organization"
-        },
-        "requestFallback": "Marketplace request",
-        "requesterLabel": "Requester:",
-        "supplierLabel": "Supplier:",
-        "unknownRequester": "Unknown requester",
-        "unknownSupplier": "Unknown supplier"
-      },
       "actionForm": {
         "saving": "Saving...",
         "failed": "Action failed.",

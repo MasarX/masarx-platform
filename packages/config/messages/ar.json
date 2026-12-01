@@ -3638,21 +3638,6 @@
         "failed": "تعذّرت المراجعة.",
         "updated": "تم تحديث الطلب."
       },
-      "privatePools": {
-        "sections": {
-          "summary": "الملخص",
-          "memberships": "العضويات"
-        },
-        "referenceKinds": {
-          "request": "طلب",
-          "organization": "مؤسسة"
-        },
-        "requestFallback": "طلب السوق",
-        "requesterLabel": "مقدّم الطلب:",
-        "supplierLabel": "المورّد:",
-        "unknownRequester": "مقدّم طلب غير معروف",
-        "unknownSupplier": "مورّد غير معروف"
-      },
       "actionForm": {
         "saving": "جارٍ الحفظ...",
         "failed": "تعذّر تنفيذ الإجراء.",

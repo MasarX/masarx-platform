@@ -3,7 +3,6 @@ import "server-only";
 import Link from "next/link";
 import { createUiServerClient } from "@masarx/api/server";
 import { Badge } from "./badge";
-import { createUiTranslator } from "./i18n";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import { marketplaceReferenceLabel, normalizeArray, normalizeObject, stringValue } from "./marketplace-page-utils";
@@ -21,7 +20,6 @@ export async function MarketplacePrivatePoolsPage({
   const workspaceRecord = normalizeObject(workspace);
   const summary = normalizeObject(workspaceRecord?.summary);
   const memberships = normalizeArray(workspaceRecord?.private_pools);
-  const t = createUiTranslator("ui.marketplace.privatePools");
 
   return (
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
@@ -30,7 +28,7 @@ export async function MarketplacePrivatePoolsPage({
         description="Private-pool memberships are projected from canonical marketplace requests and stay visible to eligible tenant and platform users."
       />
 
-      <Section title={t("sections.summary")} collapsible={false}>
+      <Section title="Summary" collapsible={false}>
         <div className="grid gap-4 md:grid-cols-2">
           <div className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4">
             <div className="text-xs uppercase tracking-wide text-ui-muted">Requests with private pools</div>
@@ -47,7 +45,7 @@ export async function MarketplacePrivatePoolsPage({
         </div>
       </Section>
 
-      <Section title={t("sections.memberships")} collapsible={false}>
+      <Section title="Memberships" collapsible={false}>
         {memberships.length === 0 ? (
           <div className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
             No private-pool memberships are visible for the current scope.
@@ -73,13 +71,13 @@ export async function MarketplacePrivatePoolsPage({
                       {stringValue(entry.request_kind_key) ? <Badge>{stringValue(entry.request_kind_key)}</Badge> : null}
                     </div>
                     <div className="text-sm font-medium text-ui-ink">
-                      {marketplaceReferenceLabel(t("referenceKinds.request"), requestId, entry.request_title) ?? t("requestFallback")}
+                      {marketplaceReferenceLabel("Request", requestId, entry.request_title) ?? "Marketplace request"}
                     </div>
                     <div className="text-sm text-ui-muted">
-                      {t("requesterLabel")} {marketplaceReferenceLabel(t("referenceKinds.organization"), entry.requester_organization_id, entry.requester_organization_name) ?? t("unknownRequester")}
+                      Requester: {marketplaceReferenceLabel("Organization", entry.requester_organization_id, entry.requester_organization_name) ?? "Unknown requester"}
                     </div>
                     <div className="text-sm text-ui-muted">
-                      {t("supplierLabel")} {marketplaceReferenceLabel(t("referenceKinds.organization"), supplierOrganizationId, entry.supplier_organization_name) ?? t("unknownSupplier")}
+                      Supplier: {marketplaceReferenceLabel("Organization", supplierOrganizationId, entry.supplier_organization_name) ?? "Unknown supplier"}
                     </div>
                   </div>
                   <div className="flex items-start justify-start lg:justify-end">

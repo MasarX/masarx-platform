@@ -7,7 +7,6 @@ import * as arRaw from '../../packages/config/messages/ar.json';
 import * as consoleArRaw from '../../apps/console/messages/ar.json';
 import { MarketplaceProviderWorkboardPage } from '../../packages/ui/src/marketplace-provider-workboard-page';
 import { MarketplaceContractRoomPage } from '../../packages/ui/src/marketplace-contract-room-page';
-import { MarketplacePrivatePoolsPage } from '../../packages/ui/src/marketplace-private-pools-page';
 import { MarketplaceParticipantReviewForm } from '../../packages/ui/src/marketplace-participant-review-form';
 import { ManualReviewResolveForm } from '../../packages/ui/src/manual-review-resolve-form';
 import { renderWithIntl } from './test-utils';
@@ -15,7 +14,7 @@ import { renderWithIntl } from './test-utils';
 type Messages = Record<string, unknown>;
 type MessagesImport = Messages | { default: Messages };
 type Tree = { [key: string]: string | Tree };
-type Ns = 'providerWorkboard' | 'contractRoom' | 'privatePools' | 'actionForm' | 'participantReview';
+type Ns = 'providerWorkboard' | 'contractRoom' | 'actionForm' | 'participantReview';
 type Catalog = { ui: { marketplace: Record<Ns, Tree>; manualReview: { form: Tree } } };
 const en = unwrapMessagesImport(enRaw as MessagesImport) as Catalog;
 const ar = unwrapMessagesImport(arRaw as MessagesImport) as Catalog;
@@ -67,7 +66,6 @@ const client = {
   marketplaceOpenDispute: jest.fn(),
   marketplaceSettlementFinalize: jest.fn(),
   marketplaceSettlementReverse: jest.fn(),
-  marketplacePrivatePoolsWorkspace: jest.fn(),
 };
 
 beforeEach(() => {
@@ -136,7 +134,6 @@ const lookups: Record<string, Array<{ value: string; label: string; is_default?:
 describe.each(locales)('$name marketplace provider and contracts', ({ locale, catalog, messages }: Locale) => {
   const pw = catalog.ui.marketplace.providerWorkboard;
   const cr = catalog.ui.marketplace.contractRoom;
-  const pp = catalog.ui.marketplace.privatePools;
   const af = catalog.ui.marketplace.actionForm;
   const rv = catalog.ui.marketplace.participantReview;
   const mr = catalog.ui.manualReview.form;
@@ -281,22 +278,6 @@ describe.each(locales)('$name marketplace provider and contracts', ({ locale, ca
       text(cr, 'finalize.failed'), text(cr, 'finalize.done'));
     await expectRpcMessages(client.marketplaceSettlementReverse, formById('cr-reverse-wp-1').action as Action, data,
       text(cr, 'reverse.failed'), text(cr, 'reverse.done'));
-  }));
-
-  test('private pool membership text comes from the catalog', () => inLocale(locale, async () => {
-    client.marketplacePrivatePoolsWorkspace.mockResolvedValue({
-      summary: {},
-      private_pools: [
-        { request_id: '00000000-0000-4000-8000-000000001111', requester_organization_id: '00000000-0000-4000-8000-000000002222' },
-        { request_id: '' },
-      ],
-    });
-    const view = render(await MarketplacePrivatePoolsPage({ appBasePath: '/portal', testIdPrefix: 'pp' }));
-    for (const key of ['sections.summary', 'sections.memberships', 'referenceKinds.request', 'referenceKinds.organization',
-      'requestFallback', 'requesterLabel', 'supplierLabel', 'unknownRequester', 'unknownSupplier']) {
-      expect(view.container.textContent).toContain(text(pp, key));
-    }
-    view.unmount();
   }));
 
   test('marketplace action form status text comes from the catalog', () => inLocale(locale, async () => {
