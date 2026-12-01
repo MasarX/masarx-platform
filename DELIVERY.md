@@ -125,6 +125,12 @@ Use fine-grained tokens scoped to the single DEV project. The DEV environment se
 
 `SUPABASE_ACCESS_TOKEN` is shared by [Deploy DEV](.github/workflows/deploy.yml), the [DEV outbound probe](.github/workflows/dev-outbound-probe.yml), and the [signed-in DEV sweep](.github/workflows/dev-sweep-users.yml). The shared credential needs Project Settings Read, API Keys Read, API Key Secrets Read, Connection Pooling Read, Edge Functions Read-write, Edge Function Secrets Read-write, Auth Config Read, and Database Read-write. The Delivery Lead rotates it before expiry, with a maximum validity of 90 days, and verifies the sweep and a subsequent DEV deploy before retiring the previous credential.
 
+### Turnstile
+
+In each GitHub environment (`dev` and `stg`), set the public variable `LANDING_TURNSTILE_SITE_KEY` and the environment secret `MARKETING_TURNSTILE_SECRET_KEY` from the same managed Cloudflare Turnstile widget. Use a separate widget for each environment. Contact, demo, tenant signup, driver signup, and shipment tracking share the Landing site key and its matching Edge secret. The hosted deploy requires both settings before building or publishing. Cloudflare dummy keys are reserved for isolated CI.
+
+Delivery [rotates the widget secret](https://developers.cloudflare.com/turnstile/troubleshooting/rotate-secret-key/), updates that environment's GitHub secret, and redeploys during Cloudflare's overlap window. When replacing a widget, update both settings together. Verify a protected form after deployment.
+
 ### Signed-in DEV sweep
 
 Dispatch [DEV design sweep users](.github/workflows/dev-sweep-users.yml) from `main` with `environment=dev`. Each successful dispatch refreshes the passwords for all three accounts. The workflow checks both recipient certificate fingerprints before provisioning and produces one CMS artifact encrypted for the local and hosted recipients. Use the successful run ID before the encrypted artifact expires after one day.
