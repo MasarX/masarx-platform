@@ -268,7 +268,7 @@ export async function CommandCatalogPage({
                       </div>
                       <div>
                         <dt className="uppercase tracking-wide text-ui-muted">
-                          Binding stage
+                          {t("fields.bindingStage")}
                         </dt>
                         <dd className="mt-1 text-ui-ink">
                           {formatValue(
