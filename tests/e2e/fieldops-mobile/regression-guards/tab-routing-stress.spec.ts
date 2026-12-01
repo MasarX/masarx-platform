@@ -62,9 +62,6 @@ const TAB_SPECS: TabSpec[] = [
 ];
 
 // Bounded grace window after a tab click before we check forbidden markers.
-// Routing transitions are synchronous in App.tsx but the React-Native-web
-// reconciliation needs a microtask to unmount the previous screen.
-const POST_CLICK_SETTLE_MS = 500;
 // Generous window for the expected screen marker to mount on first nav.
 const EXPECTED_VISIBLE_TIMEOUT_MS = 8_000;
 
@@ -105,13 +102,10 @@ async function assertTabInvariants(
     ).toBe(true);
   }
 
-  // Settle window before negative assertion — ensures any in-flight
-  // unmount of the prior screen has completed.
-  await page.waitForTimeout(POST_CLICK_SETTLE_MS);
-
   // Negative: no forbidden screen marker may be visible.
   for (const forbidden of spec.forbiddenPrefixes) {
     const wrongScreen = page.locator(`[data-testid^="${forbidden}"]`).first();
+    await expect(wrongScreen).toBeHidden({ timeout: 500 });
     const wrongVisible = await wrongScreen
       .isVisible()
       .catch(() => false);
@@ -241,8 +235,7 @@ test.describe(
       }
       await settlementsModule.click({ timeout: 5_000 });
 
-      // Brief settle to allow the resource swap to complete.
-      await page.waitForTimeout(POST_CLICK_SETTLE_MS);
+      await expect(settlementsModule).toBeHidden({ timeout: 500 });
 
       // Now click the Tasks bottom-tab. The routing state machine must
       // unconditionally land on the Tasks screen — the historical regression

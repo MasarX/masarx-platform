@@ -860,8 +860,7 @@ describe('AccessModule', () => {
       fireEvent.change(nameField, { target: { value: 'Ops Admin (renamed)' } });
       fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
       // Mutation called with the correct role_id.
-      await new Promise((r) => setTimeout(r, 50));
-      expect(spy).toHaveBeenCalled();
+      await waitFor(() => expect(spy).toHaveBeenCalled(), { timeout: 50 });
       const callArgs = spy.mock.calls[0]?.[0] as Record<string, unknown>;
       expect(callArgs?.role_id).toBe('rol_8a3c1f04-0001-4000-8000-000000000001');
       expect(callArgs?.name).toBe('Ops Admin (renamed)');
@@ -909,8 +908,7 @@ describe('AccessModule', () => {
       // Confirm dialog: click Deactivate to fire mutation.
       const confirmBtns = await screen.findAllByRole('button', { name: /^Deactivate$/i });
       fireEvent.click(confirmBtns[confirmBtns.length - 1]!);
-      await new Promise((r) => setTimeout(r, 50));
-      expect(spy).toHaveBeenCalled();
+      await waitFor(() => expect(spy).toHaveBeenCalled(), { timeout: 50 });
       const callArgs = spy.mock.calls[0]?.[0] as Record<string, unknown>;
       expect(callArgs?.role_id).toBe('rol_8a3c1f04-0001-4000-8000-000000000007');
       expect(callArgs?.organization_id).toBeDefined();
@@ -1362,8 +1360,7 @@ describe('AccessModule', () => {
       // Submit Apply.
       const allApplyBtns = screen.getAllByRole('button', { name: /^Apply$/i });
       fireEvent.click(allApplyBtns[allApplyBtns.length - 1]!);
-      await new Promise((r) => setTimeout(r, 50));
-      expect(spy).toHaveBeenCalled();
+      await waitFor(() => expect(spy).toHaveBeenCalled(), { timeout: 50 });
       const callArgs = spy.mock.calls[0]?.[0] as Record<string, unknown>;
       expect(Array.isArray(callArgs?.template_keys)).toBe(true);
       expect((callArgs?.template_keys as string[]).length).toBeGreaterThan(0);

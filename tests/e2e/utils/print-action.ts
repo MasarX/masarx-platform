@@ -347,8 +347,16 @@ export async function runPrintLabelsAction(params: {
       await maybeNewPage.close().catch(() => null);
     }
   }
-  await page.waitForTimeout(250);
-  expect(page.url()).not.toContain(`/workflows/runs/${workflowRunId}#outputs`);
+  const fallbackPath = `/workflows/runs/${workflowRunId}#outputs`;
+  await page
+    .waitForURL((url) => url.href.includes(fallbackPath), { timeout: 250, waitUntil: "commit" })
+    .then(
+      () => { throw new Error(`Unexpected print fallback redirect observed for ${contextLabel}.`); },
+      (error: unknown) => {
+        if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+      },
+    );
+  expect(page.url()).not.toContain(fallbackPath);
   if (progressSurfaceLost && !(progressObserved || downloadObserved)) {
     throw new Error(`Print progress widget disappeared before completion evidence for ${contextLabel}.`);
   }

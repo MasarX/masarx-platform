@@ -141,9 +141,14 @@ describe("mobile memory stores", () => {
     expect(generated.id.length).toBeGreaterThan(10);
     expect(generated.args).toEqual({});
 
-    await store.enqueue({ id: "s1", rpc: "rpc.sort", args: {} });
-    await new Promise((resolve) => setTimeout(resolve, 2));
-    await store.enqueue({ id: "s2", rpc: "rpc.sort", args: {} });
+    jest.useFakeTimers();
+    try {
+      await store.enqueue({ id: "s1", rpc: "rpc.sort", args: {} });
+      jest.advanceTimersByTime(2);
+      await store.enqueue({ id: "s2", rpc: "rpc.sort", args: {} });
+    } finally {
+      jest.useRealTimers();
+    }
 
     const listed = await store.list();
     expect(listed.length).toBeGreaterThanOrEqual(3);

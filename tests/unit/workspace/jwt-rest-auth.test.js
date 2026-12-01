@@ -277,7 +277,7 @@ function scopedBundle(overrides = {}) {
     const checkRestAuthFn = jest.fn(async () => {
       active += 1;
       peak = Math.max(peak, active);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await Promise.resolve();
       active -= 1;
       return { ok: true, status: 200, body: {} };
     });

@@ -38,9 +38,8 @@ async function tryReachSettlementsSurface(page: Page): Promise<boolean> {
       .isVisible()
       .catch(() => false);
     if (settlementsVisible) {
-      await settlementsNav.click().catch(() => undefined);
-      // Give the shell a short window to switch resource surfaces.
-      await page.waitForTimeout(1500);
+      await settlementsNav.click();
+      await expect(settlementsNav).toBeHidden({ timeout: 1500 });
       return true;
     }
   }
