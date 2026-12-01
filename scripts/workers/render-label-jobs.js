@@ -14,7 +14,7 @@ const { drawCode128 } = require('../render/draw-code128');
 const { evaluateBarcodeQualityPolicy } = require('../render/barcode-quality-policy');
 const { shouldRenderBlock } = require('../render/block-conditions');
 const { hasArabic, toBidiVisualOrder } = require('../render/text-shape');
-const { resolveExecutionContext, buildTraceHeaders, emitTraceWithContext } = require('../utils/trace-context');
+const { normalizeUuid, resolveExecutionContext, buildTraceHeaders, emitTraceWithContext } = require('../utils/trace-context');
 
 const args = process.argv.slice(2);
 const USAGE = [
@@ -157,7 +157,6 @@ const retry = async (fn, opts = {}) => {
         attempt,
         attempts,
         delay_ms: delay,
-        error_message: err?.message || String(err),
       });
       if (delay > 0) await sleep(delay);
     }
@@ -378,7 +377,7 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
     const bwipHeight = computeBwipHeightMm(opts.height_pt);
     const scale = computeBwipScale(opts.module_width);
     const assetPath = `${jobOrgId}/barcodes/${value}-h${bwipHeight}-s${scale}.png`;
-    renderStage('barcode_asset_lookup', { asset_path: assetPath });
+    renderStage('barcode_asset_lookup');
     // Prefer in-process cache; avoid round-trip download on the hot path.
     if (assetCache.has(assetPath)) {
       const cached = await assetCache.get(assetPath);
@@ -387,7 +386,7 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
     }
 
     const promise = (async () => {
-      renderStage('barcode_asset_generate', { asset_path: assetPath });
+      renderStage('barcode_asset_generate');
       const png = await bwipjs.toBuffer({
         bcid: 'code128',
         text: value,
@@ -400,12 +399,12 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
         barcolor: '000000',
       });
       // Best-effort upload for observability/debugging; label render does not depend on it.
-      renderStage('barcode_asset_upload_start', { asset_path: assetPath });
+      renderStage('barcode_asset_upload_start');
       await supabase.storage.from(ASSET_BUCKET).upload(assetPath, png, {
         contentType: 'image/png',
         upsert: true,
       }).catch(() => {});
-      renderStage('barcode_asset_upload_done', { asset_path: assetPath, size_bytes: png?.length });
+      renderStage('barcode_asset_upload_done', { size_bytes: png?.length });
       return png;
     })();
 
@@ -462,11 +461,11 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
   for (const block of blocks) {
     if (!block || typeof block !== 'object') continue;
     if (!shouldRenderBlock(block, payload, resolvePathValue)) {
-      renderStage('block_skip', { idx: blockIndex, type: block.type, section_key: block.section_key || null, value_path: block.value_path || null, asset_ref: block.asset_ref || null });
+      renderStage('block_skip', { idx: blockIndex });
       blockIndex += 1;
       continue;
     }
-    renderStage('block_start', { idx: blockIndex, type: block.type, section_key: block.section_key || null, value_path: block.value_path || null, asset_ref: block.asset_ref || null });
+    renderStage('block_start', { idx: blockIndex });
     blockIndex += 1;
     const x = typeof block.x === 'number' ? block.x : 0;
     const y = typeof block.y === 'number' ? block.y : 0;
@@ -527,7 +526,7 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
             }
           } catch (err) {
             vectorErrorCode = err?.code || 'vector_error';
-            renderStage('barcode_vector_failed', { value_path: block.value_path || null, error: err?.message || String(err) });
+            renderStage('barcode_vector_failed', { idx: blockIndex });
           }
           const asset = await ensureBarcodeAsset(barVal, { height_pt: block.height, module_width: block.module_width });
           if (asset && asset.bytes) {
@@ -549,9 +548,9 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
       }
       if (!embedBytes) {
         resolvedKey = resolveAssetKey(assetRef);
-        renderStage('image_asset_fetch', { asset_ref: assetRef || null, resolved_key: resolvedKey || null });
+        renderStage('image_asset_fetch');
         embedBytes = await fetchAsset(resolvedKey, assetCache);
-        renderStage('image_asset_fetched', { resolved_key: resolvedKey || null, size_bytes: embedBytes?.byteLength || embedBytes?.length || null });
+        renderStage('image_asset_fetched', { size_bytes: embedBytes?.byteLength || embedBytes?.length || null });
       }
       if (!embedBytes) continue;
       const contentType = typeof assetRef === 'string' ? assetContentTypeByName.get(assetRef.trim()) : null;
@@ -694,7 +693,7 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
         }
       } catch (err) {
         vectorErrorCode = err?.code || 'vector_error';
-        renderStage('barcode_vector_failed', { value_path: block.value_path || null, error: err?.message || String(err) });
+        renderStage('barcode_vector_failed', { idx: blockIndex });
       }
       const asset = await ensureBarcodeAsset(val, { height_pt: availableHeight || block.height, module_width: block.module_width });
       if (asset && asset.bytes) {
@@ -815,7 +814,7 @@ const composePayload = async (jobId) => {
 const processJob = async (job, sharedAssetCache) => {
   const stage = (name, extra = {}) => {
     if (!STAGE_LOGS) return;
-    console.log(JSON.stringify({ event: 'label_job_stage', stage: name, job_id: job?.id, org_id: job?.organization_id, ...extra }));
+    emitTraceWithContext(ctx, 'info', { event: 'label_job_stage', stage: name, job_id: job.id, org_id: job.organization_id, ...extra });
   };
   const t0 = Date.now();
   let composeMs = 0;
@@ -845,7 +844,7 @@ const processJob = async (job, sharedAssetCache) => {
     templateVersion = snapshot.version || snapshot.template_version || null;
     labelRenderPolicyResolutionId = payload?.label_render_policy_resolution?.settings_resolution_id || null;
     labelPrintProfileResolutionId = payload?.label_print_profile_resolution?.settings_resolution_id || null;
-    stage('render_start', { template_key: templateKey, template_version: templateVersion });
+    stage('render_start');
     const renderStart = Date.now();
     const rendered = await renderTemplate(payload, snapshot, job.organization_id, sharedAssetCache);
     const bytes = rendered.bytes;
@@ -876,7 +875,7 @@ const processJob = async (job, sharedAssetCache) => {
     // Align with complete_label_job path convention <org>/labels/<job>.pdf
     const filePath = `${job.organization_id}/labels/${job.id}.pdf`;
     const file = Buffer.from(bytes);
-    stage('upload_start', { file_path: filePath });
+    stage('upload_start');
     const uploadStart = Date.now();
     const uploadAttemptsRaw = Number(process.env.LABEL_WORKER_UPLOAD_RETRIES);
     const uploadAttempts = Number.isFinite(uploadAttemptsRaw) && uploadAttemptsRaw >= 0 ? Math.floor(uploadAttemptsRaw) + 1 : 4;
@@ -886,7 +885,7 @@ const processJob = async (job, sharedAssetCache) => {
         upsert: true,
       });
       if (error) throw new Error(`upload failed: ${error.message}`);
-    }, { attempts: uploadAttempts, baseDelayMs: 250, label: `upload:${filePath}` });
+    }, { attempts: uploadAttempts, baseDelayMs: 250, label: 'upload' });
     uploadMs = Date.now() - uploadStart;
     stage('upload_done', { upload_ms: uploadMs });
     stage('complete_start');
@@ -918,26 +917,25 @@ const processJob = async (job, sharedAssetCache) => {
     }, null);
     stage('complete_done');
     const totalMs = Date.now() - t0;
-    console.log(JSON.stringify({
+    emitTraceWithContext(ctx, 'info', {
       event: 'label_job_render',
       outcome: 'ok',
       job_id: job.id,
       org_id: job.organization_id,
-      template_key: templateKey,
       template_version: templateVersion,
       compose_ms: composeMs,
       render_ms: renderMs,
       upload_ms: uploadMs,
       total_ms: totalMs,
       size_bytes: bytes.byteLength
-    }));
+    });
   } catch (err) {
-    stage('error', { error: err?.message || String(err) });
+    stage('error');
     const totalMs = Date.now() - t0;
     const errCode = err?.code;
     const barcodeReasons = new Set(['barcode_unscannable', 'barcode_at_risk', 'barcode_non_vector', 'barcode_policy_violation']);
     const errorReason = errCode === 'layout_unfit' ? 'layout_unfit' : (barcodeReasons.has(errCode) ? errCode : 'render_failure');
-    console.error(JSON.stringify({
+    emitTraceWithContext(ctx, 'error', {
       event: 'label_job_render',
       outcome: 'error',
       job_id: job?.id,
@@ -946,8 +944,8 @@ const processJob = async (job, sharedAssetCache) => {
       render_ms: renderMs,
       upload_ms: uploadMs,
       total_ms: totalMs,
-      error: err?.message || String(err)
-    }));
+      error_code: errorReason,
+    });
     await completeJobDb(job.id, 'failed', null, null, {
       template: { key: job?.template_key || null, version: job?.template_version || null },
       settings_resolution: {
@@ -984,14 +982,14 @@ const processJob = async (job, sharedAssetCache) => {
 const main = async () => {
   emitTraceWithContext(ctx, 'info', {
     event: 'label_worker_start',
-    org_id: orgId,
+    org_id: normalizeUuid(orgId),
     limit,
     concurrency,
-    job_id: onlyJobId,
+    job_id: normalizeUuid(onlyJobId),
   });
   await pg.connect();
   await pg.query(`SELECT set_config('request.correlation_id', $1, false)`, [ctx.correlationId]);
-  emitTraceWithContext(ctx, 'info', { event: 'label_worker_connected', org_id: orgId });
+  emitTraceWithContext(ctx, 'info', { event: 'label_worker_connected', org_id: normalizeUuid(orgId) });
 
   try {
     const sharedAssetCache = new Map();
@@ -1014,7 +1012,7 @@ const main = async () => {
   }
 };
 
-main().catch((err) => {
-  emitTraceWithContext(ctx, 'error', { event: 'label_worker_failed', error_message: err?.message || String(err) });
+main().catch(() => {
+  emitTraceWithContext(ctx, 'error', { event: 'label_worker_failed' });
   process.exit(1);
 });
