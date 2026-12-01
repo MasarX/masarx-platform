@@ -616,9 +616,9 @@ async function main() {
     assert.equal(flat.stdout.includes('| 2324 | 0 | 0 |'), true);
     const missingPath = 'shards/pgtap-summary-1-123-1/pgtap.json';
     fs.unlinkSync(path.join(aggregateDir, 'ci-reports/database-result', missingPath));
-    const missing = aggregate();
-    assert.equal(missing.status, 1);
-    assert.match(missing.stdout, new RegExp(`\\| ${shardId(1)} \\| [^\\n]+ \\| FAIL / MISSING \\|`));
+    const missingShard = aggregate();
+    assert.equal(missingShard.status, 1);
+    assert.match(missingShard.stdout, new RegExp(`\\| ${shardId(1)} \\| [^\\n]+ \\| FAIL / MISSING \\|`));
     fixture(missingPath, shardReports[0]);
     fixture('build/backend.json', { ...built, ok: false, lint: { ok: false, findings: [finding], ignored: 1 } });
     const flatLint = aggregate();
