@@ -74,7 +74,7 @@ jobs:
           console.log('FieldOps export bound the disposable public backend configuration');
           NODE
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
       - name: Run the FieldOps driver journey
         id: journey
         env:
