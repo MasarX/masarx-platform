@@ -3,8 +3,6 @@
 import * as React from "react";
 import { createUiTranslator } from "../i18n";
 
-const t = createUiTranslator("ui.labelDesigner.canvas");
-
 type KeyboardShortcutsModalProps = {
   open: boolean;
   onClose: () => void;
@@ -13,28 +11,32 @@ type KeyboardShortcutsModalProps = {
 const isMac = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.userAgent);
 const mod = isMac ? "\u2318" : "Ctrl";
 
-const SHORTCUTS: { key: string; description: string }[] = [
-  { key: `${mod}+Z`, description: "Undo" },
-  { key: `${mod}+Shift+Z`, description: "Redo" },
-  { key: `${mod}+C`, description: "Copy" },
-  { key: `${mod}+V`, description: "Paste" },
-  { key: `${mod}+D`, description: "Duplicate" },
-  { key: "Delete / Backspace", description: "Delete selected" },
-  { key: "Escape", description: "Deselect" },
-  { key: "\u2190 \u2191 \u2192 \u2193", description: "Nudge 1px" },
-  { key: "Shift+Arrow", description: "Nudge 10px" },
-  { key: "Shift+Click", description: "Multi-select" },
-  { key: `${mod}+]`, description: "Bring forward" },
-  { key: `${mod}+[`, description: "Send backward" },
-  { key: `${mod}+Shift+]`, description: "Bring to front" },
-  { key: `${mod}+Shift+[`, description: "Send to back" },
-  { key: "Double-click text", description: "Inline edit" },
-  { key: "Space+Drag", description: "Pan canvas" },
-  { key: "Ctrl+Scroll", description: "Zoom" },
-  { key: `${mod}+/`, description: "Keyboard shortcuts" },
+// Key names stay as written; descriptions and the mouse gesture are catalog keys under ui.labelDesigner.canvas.
+type Shortcut = { descriptionKey: string } & ({ key: string } | { keyLabelKey: string });
+
+const SHORTCUTS: Shortcut[] = [
+  { key: `${mod}+Z`, descriptionKey: "undo" },
+  { key: `${mod}+Shift+Z`, descriptionKey: "redo" },
+  { key: `${mod}+C`, descriptionKey: "copy" },
+  { key: `${mod}+V`, descriptionKey: "paste" },
+  { key: `${mod}+D`, descriptionKey: "duplicate" },
+  { key: "Delete / Backspace", descriptionKey: "shortcuts.deleteSelected" },
+  { key: "Escape", descriptionKey: "shortcuts.deselect" },
+  { key: "\u2190 \u2191 \u2192 \u2193", descriptionKey: "shortcuts.nudgeSmall" },
+  { key: "Shift+Arrow", descriptionKey: "shortcuts.nudgeLarge" },
+  { key: "Shift+Click", descriptionKey: "shortcuts.multiSelect" },
+  { key: `${mod}+]`, descriptionKey: "bringForward" },
+  { key: `${mod}+[`, descriptionKey: "sendBackward" },
+  { key: `${mod}+Shift+]`, descriptionKey: "bringToFront" },
+  { key: `${mod}+Shift+[`, descriptionKey: "sendToBack" },
+  { keyLabelKey: "shortcuts.doubleClickText", descriptionKey: "shortcuts.inlineEdit" },
+  { key: "Space+Drag", descriptionKey: "shortcuts.panCanvas" },
+  { key: "Ctrl+Scroll", descriptionKey: "shortcuts.zoom" },
+  { key: `${mod}+/`, descriptionKey: "keyboardShortcuts" },
 ];
 
 export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModalProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
   // Close on Escape
   React.useEffect(() => {
     if (!open) return;
@@ -63,17 +65,17 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
             type="button"
             onClick={onClose}
             className="text-ui-muted hover:text-ui-ink text-lg leading-none"
-            aria-label="Close"
+            aria-label={t("shortcuts.close")}
           >
-            &times;
+            {"×"}
           </button>
         </div>
         <div className="space-y-1">
           {SHORTCUTS.map((shortcut) => (
-            <div key={shortcut.key} className="flex items-center justify-between py-1">
-              <span className="text-xs text-ui-muted">{shortcut.description}</span>
+            <div key={shortcut.descriptionKey} className="flex items-center justify-between py-1">
+              <span className="text-xs text-ui-muted">{t(shortcut.descriptionKey)}</span>
               <kbd className="rounded bg-ui-highlight px-2 py-0.5 text-[11px] font-mono text-ui-ink">
-                {shortcut.key}
+                {"key" in shortcut ? shortcut.key : t(shortcut.keyLabelKey)}
               </kbd>
             </div>
           ))}

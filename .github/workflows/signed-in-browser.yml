@@ -74,9 +74,16 @@ jobs:
           console.log('FieldOps export bound the disposable public backend configuration');
           NODE
       - name: Install lockfile-selected Chromium
+        id: chromium
         uses: ./.github/actions/ci-chromium
+      - name: Report Chromium install failure
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
+        run: |
+          echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
+          exit 1
       - name: Run the FieldOps driver journey
         id: journey
+        if: steps.chromium.outcome == 'success'
         env:
           FIELDOPS_HOSTED_JOURNEY: '1'
           FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}

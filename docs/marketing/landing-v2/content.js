@@ -21,6 +21,10 @@
       nav_track: { en: 'Track shipment', ar: 'تتبع الشحنة' },
       nav_contact_sales: { en: 'Contact sales', ar: 'تواصل مع المبيعات' },
       nav_faq: { en: 'FAQ', ar: 'الأسئلة' },
+      nav_menu_aria: { en: 'Menu', ar: 'القائمة' },
+      nav_primary_aria: { en: 'Primary', ar: 'التنقل الرئيسي' },
+      badge_row_aria: { en: 'Key highlights', ar: 'أبرز المزايا' },
+      lifecycle_aria: { en: 'Order lifecycle preview', ar: 'معاينة دورة حياة الطلب' },
 
       track_meta_title: { en: 'MasarX - Public shipment tracking', ar: 'MasarX - تتبع الشحنات العام' },
       track_meta_description: { en: 'Track your shipment, verify securely, and send reschedule or location-change requests to the MasarX operations team.', ar: 'تتبع شحنتك مع تحقق آمن، وأرسل طلبات إعادة الجدولة أو تغيير الموقع إلى فريق العمليات في MasarX.' },
@@ -35,6 +39,7 @@
       track_badge_masked: { en: 'Masked customer data', ar: 'بيانات العميل مخفية' },
       track_badge_verified: { en: 'Last-3 mobile verification', ar: 'تحقق بآخر 3 أرقام' },
       track_badge_requests: { en: 'Reschedule and location requests', ar: 'طلبات الجدولة والموقع' },
+      track_badge_row_aria: { en: 'Tracking highlights', ar: 'أبرز مزايا التتبع' },
       track_overview_title: { en: 'What you can do here', ar: 'ما الذي يمكنك فعله هنا' },
       track_overview_pill: { en: 'Public', ar: 'عام' },
       track_overview_item_1: { en: 'Track the latest shipment status and timeline', ar: 'تابع آخر حالة للشحنة وخطها الزمني' },

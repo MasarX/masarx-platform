@@ -5,8 +5,6 @@ import { Button } from "../button";
 import { createUiTranslator } from "../i18n";
 import type { BlockType, TemplateBlock } from "./canvas/canvas-types";
 
-const t = createUiTranslator("ui.labelDesigner.canvas");
-
 type BlockCatalogSidebarProps = {
   fieldCatalog: FieldCatalogItem[];
   assets: { name: string; path: string }[];
@@ -24,44 +22,45 @@ type FieldCatalogItem = {
 
 type BlockTemplate = {
   type: BlockType;
-  label: string;
+  /** Catalog key under ui.labelDesigner.canvas.blockCatalog. */
+  labelKey: string;
   defaults: Partial<TemplateBlock>;
 };
 
 const BLOCK_TEMPLATES: BlockTemplate[] = [
   {
     type: "text",
-    label: "Text",
+    labelKey: "text",
     defaults: { type: "text", x: 10, y: 10, width: 150, height: 20, font_size: 12, fallback: "Text" },
   },
   {
     type: "barcode",
-    label: "Barcode",
+    labelKey: "barcode",
     defaults: { type: "barcode", x: 10, y: 10, width: 180, height: 60, barcode_type: "code128", value_path: "barcode_value", fallback: "TRACKING", human_readable: false },
   },
   {
     type: "barcode",
-    label: "QR Code",
+    labelKey: "qrCode",
     defaults: { type: "barcode", x: 10, y: 10, width: 72, height: 72, barcode_type: "qr", value_path: "barcode_value", fallback: "TRACKING", human_readable: false },
   },
   {
     type: "barcode",
-    label: "EAN-13",
+    labelKey: "ean13",
     defaults: { type: "barcode", x: 10, y: 10, width: 180, height: 60, barcode_type: "ean13", value_path: "barcode_value", fallback: "590123412345", human_readable: false },
   },
   {
     type: "image",
-    label: "Image",
+    labelKey: "image",
     defaults: { type: "image", x: 10, y: 10, width: 80, height: 40 },
   },
   {
     type: "line",
-    label: "Line",
+    labelKey: "line",
     defaults: { type: "line", x: 10, y: 10, width: 200, height: 0, stroke_width: 1 },
   },
   {
     type: "rect",
-    label: "Rectangle",
+    labelKey: "rectangle",
     defaults: { type: "rect", x: 10, y: 10, width: 100, height: 60, stroke_width: 1 },
   },
 ];
@@ -82,6 +81,7 @@ export function BlockCatalogSidebar({
   readOnly = false,
   onAddBlock,
 }: BlockCatalogSidebarProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
   const prefix = testIdPrefix || "block-catalog";
   const [search, setSearch] = React.useState("");
 
@@ -159,7 +159,7 @@ export function BlockCatalogSidebar({
                 onDragStart={(e) => handleDragStart(e, block)}
                 onClick={() => { if (!readOnly) onAddBlock(block); }}
               >
-                {template.label}
+                {t(`blockCatalog.${template.labelKey}`)}
               </Button>
             );
           })}
@@ -221,7 +221,7 @@ export function BlockCatalogSidebar({
       {assets.length > 0 ? (
         <div className="space-y-1">
           <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
-            Assets ({assets.length})
+            {t("blockCatalog.assets", { count: assets.length })}
           </p>
           <div className="max-h-32 space-y-0.5 overflow-y-auto">
             {assets.map((asset) => {
