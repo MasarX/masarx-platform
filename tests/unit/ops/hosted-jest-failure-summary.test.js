@@ -32,6 +32,10 @@ test('the unit and UI jobs bind the reporter to the uploaded Jest result', () =>
     const report = job.steps[upload + 1];
     expect(upload).toBeGreaterThanOrEqual(0);
     expect(job.steps[upload].uses).toMatch(/^actions\/upload-artifact@/);
+    expect(job.steps[upload].with.name).toBe('${{ env.JEST_ARTIFACT_NAME }}');
+    expect(job.env.JEST_ARTIFACT_NAME).toMatch(new RegExp('^' + lane + '-summary-'));
+    expect(job.steps.find(step => step.id === 'jest_gate').name).toBe('Run subject');
+    expect(report.env.JEST_FAILURE_ROWS_REPORTED).toBe('${{ steps.jest_gate.outputs.jest_failure_rows_reported }}');
     expect(job.env.HOSTED_JEST_LANE).toBe(lane);
     expect(report.if).toBe('${{ always() && !cancelled() }}');
     expect(report.env.JEST_ARTIFACT_URL).toBe('${{ steps.jest_report.outputs.artifact-url }}');
@@ -68,17 +72,19 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     const pathTitle = 'reads "' + quotedPath + '"';
     const longTitle = 'case zero <details> ' + 'long '.repeat(80) + 'end of long title';
     const scope = 'delivery group';
+    const multilineTitle = 'unexpected\tcase\n8';
     const cases = [0, ...Array.from({ length: 11 }, (_, index) => index + 1)].map(index => ({
       fullName: scope + ' ' + (index === 0 ? longTitle
         : index <= privateValues.length ? runtimeTitle(privateValues[index - 1])
-        : index === privateValues.length + 1 ? pathTitle : 'unexpected case ' + index),
+        : index === privateValues.length + 1 ? pathTitle
+        : index === 8 ? multilineTitle : 'unexpected case ' + index),
       status: 'failed',
       failureMessages: ['assertion fixture message'],
     }));
     cases.push({ fullName: 'already expected', status: 'failed', failureMessages: ['baseline message'] });
     cases.push({ fullName: 'passed assertion', status: 'passed' });
     const addressTitles = privateValues.slice(0, 3).map(runtimeTitle);
-    const staticTitles = [longTitle, pathTitle, ...addressTitles, 'unexpected case 7', 'unexpected case 8', 'unexpected case 9'];
+    const staticTitles = [longTitle, pathTitle, ...addressTitles, 'unexpected case 7', multilineTitle, 'unexpected case 9'];
     const source = 'describe(' + JSON.stringify(scope) + ', () => {\n'
       + staticTitles.map(name => 'test(' + JSON.stringify(name) + ', () => {});').join('\n')
       + '\ndescribe.each([["pending"]])("%s", () => {\n'
@@ -97,7 +103,12 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     const stub = path.join(temp, 'stub.cjs');
     fs.writeFileSync(stub, [
       'const fs = require("node:fs");',
-      'require("node:child_process").spawnSync = (command, args) => {',
+      'const childProcess = require("node:child_process");',
+      'const spawn = childProcess.spawnSync;',
+      'childProcess.spawnSync = (command, args, options) => {',
+      '  if (command === process.execPath && args[0] === "scripts/ci-hosted/jest-failure-summary.cjs") {',
+      '    return spawn(command, ["--require", __filename, process.env.JEST_FIXTURE_REPORTER, ...args.slice(1)], options);',
+      '  }',
       '  if (command === "git") {',
       '    const fixture = { "rev-parse": "a".repeat(40), "ls-tree": "config/ci/known-failures.txt\\0",',
       '      show: args[3].endsWith(":config/ci/known-failures.txt") ? process.env.JEST_FIXTURE_BASELINE',
@@ -117,10 +128,18 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
       env: { ...process.env, GITHUB_EVENT_NAME: 'fixture', GITHUB_SHA: 'b'.repeat(40),
         JEST_SHARD: '', JEST_DIAGNOSTIC_PROPOSAL: '', JEST_FIXTURE_SECRET: secret,
         JEST_FIXTURE_BASELINE: baseline, JEST_FIXTURE_INPUT: fixture, JEST_FIXTURE_SOURCE: source,
+        JEST_FIXTURE_REPORTER: path.join(scripts, 'jest-failure-summary.cjs'),
         GITHUB_STEP_SUMMARY: path.join(temp, 'summary.md'),
-        JEST_ARTIFACT_URL: 'https://github.com/MasarX/masarx-platform/actions/runs/12/artifacts/34' },
+        JEST_ARTIFACT_URL: 'https://github.com/MasarX/masarx-platform/actions/runs/12/artifacts/34',
+        JEST_ARTIFACT_NAME: '', JEST_FAILURE_ROWS_REPORTED: '' },
     };
-    const gate = spawnSync(process.execPath, ['--require', stub, path.join(scripts, 'jest.cjs'), 'unit'], options);
+    const gateSummary = path.join(temp, 'gate-summary.md');
+    const gateOutput = path.join(temp, 'gate-output');
+    const artifactName = 'unit-summary-1-12-1';
+    const gate = spawnSync(process.execPath, ['--require', stub, path.join(scripts, 'jest.cjs'), 'unit'], {
+      ...options, env: { ...options.env, GITHUB_STEP_SUMMARY: gateSummary, GITHUB_OUTPUT: gateOutput,
+        JEST_ARTIFACT_NAME: artifactName },
+    });
     expect(gate.error).toBeUndefined();
     expect(gate.status).toBe(1);
     expect(gate.stderr).toContain('Jest gate failed: UNEXPECTED_ASSERTION_FAILURES');
@@ -148,11 +167,23 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     expect(rows).not.toContain(file + ' - ' + scope + ' ' + collision);
     expect(summary).toContain('delivery group case zero &lt;details&gt;');
     expect(rows).toContain(file + ' - delivery group unexpected case 7');
+    expect(rows).toContain(file + ' - delivery group unexpected case 8');
     expect(summary).toContain('2 additional unexpected failures omitted.');
     expect(summary).toContain('[Complete Jest result artifact](' + options.env.JEST_ARTIFACT_URL + ')');
     for (const value of [secret, temp, 'end of long title', 'already expected', 'passed assertion', 'assertion fixture message']) {
       expect(summary).not.toContain(value);
     }
+    const completeLink = '[Complete Jest result artifact](' + options.env.JEST_ARTIFACT_URL + ')';
+    const gateRows = fs.readFileSync(gateSummary, 'utf8');
+    expect(gateRows).toBe(summary.replace('\n' + completeLink + '\n', '')
+      .replace('2 additional unexpected failures omitted.', '2 additional unexpected failures omitted. See artifact `' + artifactName + '`.'));
+    expect(fs.readFileSync(gateOutput, 'utf8')).toBe('jest_failure_rows_reported=true\n');
+    const linked = spawnSync(process.execPath, [path.join(scripts, 'jest-failure-summary.cjs'), 'unit'], {
+      ...options, env: { ...options.env, GITHUB_STEP_SUMMARY: gateSummary, JEST_FAILURE_ROWS_REPORTED: 'true' },
+    });
+    expect(linked.error).toBeUndefined();
+    expect(linked.status).toBe(0);
+    expect(fs.readFileSync(gateSummary, 'utf8')).toBe(gateRows + '\n' + completeLink + '\n');
     const perFile = spawnSync(process.execPath, [path.join(scripts, 'jest-failure-summary.cjs'), 'unit', '--per-file'], options);
     expect(perFile.error).toBeUndefined();
     expect(perFile.status).toBe(0);
