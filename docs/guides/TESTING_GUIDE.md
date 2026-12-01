@@ -63,8 +63,10 @@ workspace Detox and Jest dependencies. A successful manual signed build on `main
 also runs the smoke against that build's artifact.
 
 Both jobs verify the pinned Emulator and system-image archives against Google's
-published checksums before unpacking them. An invalid download stops setup before
-the APK build or installation and identifies the affected package in the job log.
+published checksums before unpacking them. The persisted-writes job uses the same
+verification for its SDK Platform, Build-Tools, NDK and CMake archives. An invalid
+download stops setup before the APK build or installation and identifies the
+affected package in the job log.
 
 The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
 then installs both APKs and checks that a clean launch using the system theme opens
