@@ -413,7 +413,7 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
     const signIn = async (readSession) => {
       const session = await readSession();
       verifyFixtureSession(session, session?.user?.id, dispatcherError);
-      requireValue(session.user.email === credentials.email, dispatcherError);
+      requireFixture(session.user.email === credentials.email, dispatcherError);
       return session;
     };
     return readShipment({
