@@ -1,9 +1,13 @@
+jest.mock('node:child_process', () => ({ spawnSync: jest.fn() }));
+
+const { spawnSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const { readFileSync } = require('node:fs');
-const { resolve } = require('node:path');
+const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { journeyAccounts, sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
-const { readServedSha, run } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
+const { readServedSha, run, main } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
 
 test('DEV journeys require both verified publications and use only the protected sweep secret', () => {
   const readWorkflow = name => parse(readFileSync(resolve(__dirname, '../../../.github/workflows', name), 'utf8'));
@@ -41,10 +45,9 @@ test('DEV journey accounts retain the original identities and bind two populated
   expect(() => journeyAccounts(projectRef, '{}')).toThrow('Invalid DEV sweep journey passwords');
 });
 
-test('DEV journeys register a mask for each password before checking the deployment', async () => {
+function journeyEnv(passwords) {
   const keys = ['finance_viewer', 'dispatcher', 'sender_user', 'sender_user_other', 'sender_user_empty'];
-  const passwords = keys.map(() => randomBytes(32).toString('base64url') + '%0A%25');
-  const env = {
+  return {
     GITHUB_ACTIONS: 'true',
     RUNNER_ENVIRONMENT: 'github-hosted',
     GITHUB_REPOSITORY: 'MasarX/masarx-platform',
@@ -57,6 +60,11 @@ test('DEV journeys register a mask for each password before checking the deploym
     SUPABASE_PROJECT_REF: 'a'.repeat(20),
     DEV_SWEEP_JOURNEY_PASSWORDS: JSON.stringify(Object.fromEntries(keys.map((key, index) => [key, passwords[index]]))),
   };
+}
+
+test('DEV journeys register a mask for each password before checking the deployment', async () => {
+  const passwords = Array.from({ length: 5 }, () => randomBytes(32).toString('base64url') + '%0A%25');
+  const env = journeyEnv(passwords);
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
   try {
     await expect(run(env)).rejects.toThrow('Invalid DEV web alias configuration');
@@ -65,6 +73,51 @@ test('DEV journeys register a mask for each password before checking the deploym
     );
   } finally {
     log.mockRestore();
+  }
+});
+
+test.each([
+  { stage: 'sweep account setup', missingAccounts: true, browserRuns: false },
+  { stage: 'initial build verification', failingRequest: 1, browserRuns: false },
+  { stage: 'final build verification', failingRequest: 3, browserRuns: true },
+  { stage: 'evidence report', browserRuns: true },
+])('DEV journey CLI reports only the fixed $stage label', async ({ stage, missingAccounts, failingRequest, browserRuns }) => {
+  const temp = mkdtempSync(join(tmpdir(), 'dev-journey-test-'));
+  const passwords = Array.from({ length: 5 }, () => randomBytes(32).toString('base64url'));
+  const env = {
+    ...journeyEnv(passwords),
+    RUNNER_TEMP: temp,
+    GITHUB_OUTPUT: join(temp, 'output'),
+    GITHUB_RUN_ID: '41',
+    GITHUB_SHA: 'a'.repeat(40),
+    DEV_WEB_ORIGINS: 'https://console-dev.example.test,https://portal-dev.example.test',
+    CONSOLE_BUILD_MARKER: '_next/static/dev-build-41-1.txt',
+    PORTAL_BUILD_MARKER: '_next/static/dev-build-41-1.txt',
+  };
+  if (missingAccounts) delete env.DEV_SWEEP_JOURNEY_PASSWORDS;
+  let requestCount = 0;
+  const request = jest.spyOn(global, 'fetch').mockImplementation(async () => {
+    requestCount += 1;
+    if (requestCount === failingRequest) throw new Error('synthetic upstream detail');
+    return new Response(env.GITHUB_SHA + '\n');
+  });
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const previousExitCode = process.exitCode;
+  spawnSync.mockReturnValue({ status: 0 });
+  try {
+    await main(env);
+    expect(error.mock.calls).toEqual([['DEV signed-in journeys failed during ' + stage + '.']]);
+    expect(process.exitCode).toBe(1);
+    expect(spawnSync).toHaveBeenCalledTimes(browserRuns ? 1 : 0);
+    expect(readdirSync(temp)).toEqual([]);
+  } finally {
+    process.exitCode = previousExitCode;
+    spawnSync.mockReset();
+    error.mockRestore();
+    log.mockRestore();
+    request.mockRestore();
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 
