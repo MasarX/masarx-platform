@@ -1,5 +1,8 @@
 'use strict';
+const { isUtf8 } = require('node:buffer');
+const { globSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } = require('node:fs');
 const { isIPv4 } = require('node:net');
+const { dirname, join, resolve } = require('node:path');
 const { git } = require('./target-policy.cjs');
 
 const githubNoReply = /^(?:[^\s@<>]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
@@ -76,6 +79,37 @@ function scanCommit(sha, report) {
   }
 }
 
+function report(rule, path, line) {
+  process.exitCode = 1;
+  console.error(`${rule} ${path}:${line}`);
+}
+
+function stageArtifacts(output, patterns) {
+  if (!output || !patterns.length) throw new Error('Missing artifact paths');
+  const cwd = realpathSync('.');
+  const files = globSync(patterns).sort().map((file, index) => {
+    if (!lstatSync(file).isFile() || realpathSync(file) !== resolve(cwd, file)) {
+      throw new Error('Artifact must be a regular file');
+    }
+    const bytes = readFileSync(file);
+    if (!isUtf8(bytes) || bytes.includes(0)) throw new Error('Artifact must be UTF-8 text');
+    const location = `artifact/${index + 1}`;
+    for (const rule of contentRules(file)) report(rule, location, 1);
+    for (const [line, text] of bytes.toString('utf8').split(/\r?\n/).entries()) {
+      for (const rule of contentRules(text)) report(rule, location, line + 1);
+    }
+    return { file, bytes };
+  });
+  if (process.exitCode) return;
+  // Publish the screened bytes from a fresh directory, outside the test output tree.
+  mkdirSync(output);
+  for (const { file, bytes } of files) {
+    const target = join(output, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+  }
+}
+
 function main() {
   const [base, head] = process.argv.slice(2);
   const event = process.env.GITHUB_EVENT_NAME;
@@ -89,10 +123,6 @@ function main() {
   if (!commits) throw new Error('Empty candidate range');
   const rows = commits.split('\n').map(line => line.split(' '));
   const candidateShas = new Set(rows.map(([sha]) => sha));
-  const report = (rule, path, line) => {
-    process.exitCode = 1;
-    console.error(`${rule} ${path}:${line}`);
-  };
   for (const [sha, ...parents] of rows) {
     scanCommit(sha, report);
     // Prefer a base-side parent when a merge brings the target branch into the PR.
@@ -102,9 +132,12 @@ function main() {
   }
 }
 
+const [mode, output, ...patterns] = process.argv.slice(2);
+const stagingArtifacts = mode === '--stage-artifacts';
 try {
-  main();
+  if (stagingArtifacts) stageArtifacts(output, patterns);
+  else main();
 } catch {
-  console.error('privacy-range range:1');
-  process.exitCode = 1;
+  if (stagingArtifacts) report('privacy-artifact', 'artifact', 1);
+  else report('privacy-range', 'range', 1);
 }

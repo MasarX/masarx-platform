@@ -1,7 +1,6 @@
 {
   "schema": "masarx.resource-import-exceljs.v1",
-  "package_lock_sha256": "9bc15241c5cbc68a391bf69f0266b3e84e1c507070b50b72746c0a0e06e9aee5",
-  "generator_sha256": "7096138e75dc3c06907af6a16a46fd1bb98dfca15ca0f739481d262544781601",
+  "generator_sha256": "059a5c3257fb34f6894336766cf84e76316e99370f07b222fa5899f2a3aa9ac2",
   "esbuild_version": "0.28.2",
   "packages": [
     {

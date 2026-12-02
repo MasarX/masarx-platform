@@ -46,13 +46,16 @@ function loadResolver(javascript, filename, env) {
   return edgeModule.exports;
 }
 
-test.each(['resource-import-studio', 'integration-plugin-studio'])(
-  '%s: deployed Supabase URL never resolves to the request origin',
-  (studio) => {
+test.each([
+  ['resource-import-studio', true],
+  ['integration-plugin-studio', false],
+])(
+  '%s: uses the configured Supabase URL and permits local origin overrides only where supported',
+  (studio, allowsLocalOverride) => {
     const filename = path.resolve(__dirname, '../../../supabase/functions', studio, 'index.ts');
     const source = fs.readFileSync(filename, 'utf8');
     const javascript = ts.transpileModule(
-      source + '\nmodule.exports = { resolveSupabaseUrl, LOCAL_EDGE_SUPABASE_HOSTS };',
+      source + '\nmodule.exports = { resolveSupabaseUrl, localHosts: typeof LOCAL_EDGE_SUPABASE_HOSTS === "undefined" ? [] : [...LOCAL_EDGE_SUPABASE_HOSTS] };',
       { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
     ).outputText;
 
@@ -63,11 +66,13 @@ test.each(['resource-import-studio', 'integration-plugin-studio'])(
       }
     }
 
-    const { resolveSupabaseUrl, LOCAL_EDGE_SUPABASE_HOSTS } = loadResolver(javascript, filename, {
-      EDGE_SUPABASE_URL: dockerUrl,
-    });
-    expect(resolveSupabaseUrl(new Request('https://edge.example.test/x'))).toBe(dockerUrl);
-    expect(resolveSupabaseUrl(new Request('http://127.0.0.1:54321/x'))).toBe('http://127.0.0.1:54321');
-    expect([...LOCAL_EDGE_SUPABASE_HOSTS]).toEqual(['kong', dockerHost]);
+    for (const configuredUrl of [dockerUrl, 'http://kong:8000']) {
+      const { resolveSupabaseUrl, localHosts } = loadResolver(javascript, filename, { EDGE_SUPABASE_URL: configuredUrl });
+      expect(localHosts).toEqual(allowsLocalOverride ? ['kong', dockerHost] : []);
+      expect(resolveSupabaseUrl(new Request('https://edge.example.test/x'))).toBe(configuredUrl);
+      for (const url of loopbackRequests) {
+        expect(resolveSupabaseUrl(new Request(url))).toBe(allowsLocalOverride ? new URL(url).origin : configuredUrl);
+      }
+    }
   },
 );

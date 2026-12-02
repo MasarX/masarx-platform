@@ -5,7 +5,8 @@
 // dual-button action footer (Report incident / I have arrived).
 
 import * as React from "react";
-import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -18,6 +19,8 @@ import {
 } from "./mobile-v2-themes";
 import { formatMobileV2Eta } from "./mobile-v2-ops-helpers";
 import { getStrings, resolveLocaleCode } from "./i18n";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2TripNavTrip {
   readonly id: string;

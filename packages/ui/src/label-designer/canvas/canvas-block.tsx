@@ -4,6 +4,7 @@ import * as React from "react";
 import type { TemplateBlock } from "./canvas-types";
 import { POINTS_PER_INCH } from "./canvas-types";
 import { resolveFontFamily } from "../font-selector";
+import { createUiTranslator } from "../../i18n";
 
 const LazyCanvasBarcodeBlock = React.lazy(() =>
   import("./canvas-barcode-block").then((mod) => ({ default: mod.CanvasBarcodeBlock })),
@@ -42,6 +43,7 @@ export function CanvasBlock({
   onHover,
   onDoubleClick,
 }: CanvasBlockProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
   const x = s(block.x, scale);
   const y = s(block.y, scale);
   const w = s(block.width || 80, scale);
@@ -114,7 +116,7 @@ export function CanvasBlock({
             fontWeight={fontWeight}
             style={{ pointerEvents: "none", userSelect: "none" }}
           >
-            {block.value_path || block.fallback || "Text"}
+            {block.value_path || block.fallback || t("placeholderText")}
           </text>
         </g>
       );
@@ -148,7 +150,7 @@ export function CanvasBlock({
                 textAnchor="middle"
                 style={{ pointerEvents: "none", userSelect: "none" }}
               >
-                Loading...
+                {t("loading")}
               </text>
             }
           >
@@ -193,7 +195,7 @@ export function CanvasBlock({
             textAnchor="middle"
             style={{ pointerEvents: "none", userSelect: "none" }}
           >
-            {block.asset_ref || "image"}
+            {block.asset_ref || t("placeholderImage")}
           </text>
         </g>
       );

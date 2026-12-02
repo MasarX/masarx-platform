@@ -184,7 +184,7 @@ function AppShellLayout({
   const shellShortcuts: ShortcutDef[] = [{
     combo: "?",
     action: () => setShortcutHelpOpen((open) => !open),
-    description: "Show keyboard shortcuts",
+    description: t("shortcuts.showKeyboardShortcuts"),
   }];
   useKeyboardShortcuts(shellShortcuts);
   const {

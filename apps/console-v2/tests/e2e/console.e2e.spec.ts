@@ -361,11 +361,12 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
 test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Feature flags/i, '/platform/feature-flags');
 
-  // First flag row → drawer/editor opens.
-  await clickFirstDataTableRow(page);
+  // The URL can change before the dashboard gives way to the feature flags table.
+  await page.getByRole('cell', { name: 'unified_dispatch_v2', exact: true }).click();
 
-  // Switch to the rollout tab.
-  await page.locator('[data-testid="ff-tab-rollout"]').click();
+  const editor = page.getByRole('dialog', { name: 'Unified dispatch v2', exact: true });
+  await expect(editor, 'Expected the Unified dispatch v2 flag editor to open').toBeVisible();
+  await editor.getByTestId('ff-tab-rollout').click();
 
   // Adjust the rollout slider to a known value (50%) so the post-success
   // assertion can verify the value rendered alongside the toast.

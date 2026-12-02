@@ -1,6 +1,7 @@
 "use client";
 
 import type { ToastOptions } from "./use-toast";
+import { createUiTranslator } from "./i18n";
 
 type MutationToastOptions = {
   successMessage?: string;
@@ -26,9 +27,10 @@ export async function withMutationToast<T>(
   promise: Promise<T>,
   options: MutationToastOptions = {}
 ): Promise<T> {
+  const t = createUiTranslator("ui.mutationToast");
   const {
-    successMessage = "Operation completed successfully",
-    errorMessage = "Operation failed",
+    successMessage = t("success"),
+    errorMessage = t("failed"),
     onRetry,
   } = options;
 
@@ -47,7 +49,7 @@ export async function withMutationToast<T>(
       description: detail,
       tone: "error",
       durationMs: 10000,
-      action: onRetry ? { label: "Retry", onClick: onRetry } : undefined,
+      action: onRetry ? { label: t("retry"), onClick: onRetry } : undefined,
     });
     throw err;
   }

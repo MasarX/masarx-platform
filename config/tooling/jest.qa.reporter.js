@@ -5,12 +5,15 @@ const { loadEnv } = require('../../scripts/utils/load-env');
 const { shouldDisableOnConnectivityError, shouldDisableOnError } = require('../../scripts/qa/qa-log');
 const { redactRuntimeOutput } = require('../../scripts/ops/workspace/docker-runtime/redaction');
 
+const relativeTestFile = file => path.relative(process.cwd(), file).split(path.sep).join('/');
+
 class QaReporter {
   constructor() {
     loadEnv();
     this.enabled = Boolean(process.env.QA_RUN_ID && process.env.DATABASE_URL);
     this.runId = process.env.QA_RUN_ID;
     this.suiteKey = process.env.QA_SUITE_KEY || 'jest';
+    this.reportIntegrationProgress = process.env.INTEGRATION_JEST_SUITE_PROGRESS === '1';
     this.pool = null;
     this.warned = false;
   }
@@ -53,7 +56,12 @@ class QaReporter {
     }
   }
 
+  onTestStart(test) {
+    if (this.reportIntegrationProgress) process.stdout.write(`START integration suite ${relativeTestFile(test.path)}\n`);
+  }
+
   async onTestResult(_test, testResult) {
+    if (this.reportIntegrationProgress) process.stdout.write(`END integration suite ${relativeTestFile(testResult.testFilePath)}\n`);
     if (!this.enabled) return;
     const filePath = path.relative(process.cwd(), testResult.testFilePath);
     const fileStart = testResult.perfStats?.start ? new Date(testResult.perfStats.start) : null;
@@ -83,7 +91,7 @@ class QaReporter {
     // Keep one case per line so the existing bounded runtime redactor remains effective.
     if (process.env.MASARX_JEST_CASE_EVIDENCE === '1') {
       for (const suite of results?.testResults || []) {
-        const rawFile = path.relative(process.cwd(), suite.testFilePath).split(path.sep).join('/');
+        const rawFile = relativeTestFile(suite.testFilePath);
         const file = redactRuntimeOutput(rawFile) === rawFile ? rawFile : '[redacted-case-identity]';
         for (const testCase of suite.testResults || []) {
           const rawName = String(testCase.fullName || '');

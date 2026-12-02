@@ -15,6 +15,7 @@ import { Select } from "./select";
 import { useToast } from "./use-toast";
 import { resolveOrganizationDisplayLabel, resolveScopeDisplayLabel } from "./shipment-create-lookup-options";
 import { formatUiError, UiMessageError } from "./utils";
+import { createUiTranslator } from "./i18n";
 import { resolveUiRpcTimeoutMs, withTimeout } from "./promise-timeout";
 import { useUnsavedChangesGuard } from "./use-unsaved-changes";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
@@ -65,13 +66,16 @@ function buildShipmentDetailHref(returnTo: string, shipmentId: string) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-function scopeLabel(scope: UiScope | null | undefined) {
+// An example service_type key, not translated copy.
+const SERVICE_TYPE_EXAMPLE = "delivery";
+
+function scopeLabel(scope: UiScope | null | undefined, t: ReturnType<typeof createUiTranslator>) {
   const scopeType = String(scope?.scope_type ?? "").trim().toLowerCase();
-  if (scopeType === "client") return "Client scope";
-  if (scopeType === "sender") return "Sender scope";
-  if (scopeType === "tenant") return "Tenant scope";
-  if (scopeType === "platform") return "Platform scope";
-  return "Scoped session";
+  if (scopeType === "client") return t("clientScope");
+  if (scopeType === "sender") return t("senderScope");
+  if (scopeType === "tenant") return t("tenantScope");
+  if (scopeType === "platform") return t("platformScope");
+  return t("scopedSession");
 }
 
 export function ShipmentManualCreateForm({
@@ -89,6 +93,7 @@ export function ShipmentManualCreateForm({
 }: ShipmentManualCreateFormProps) {
   const router = useRouter();
   const { toast } = useToast();
+  const t = React.useMemo(() => createUiTranslator("ui.shipmentCreate"), []);
   const scopeType = String(accessScope?.scope_type ?? "").trim().toLowerCase();
   const scopeId = String(accessScope?.scope_id ?? "").trim();
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "shipment-manual-create";
@@ -149,7 +154,7 @@ export function ShipmentManualCreateForm({
     enabled: true,
     isSubmitting: pending,
     hasChanges: hasChanges && !acceptedMessage,
-    warningMessage: "You have an unsaved shipment draft.",
+    warningMessage: t("unsavedDraftWarning"),
   });
 
   const timeoutMs = React.useMemo(() => resolveUiRpcTimeoutMs(), []);
@@ -158,26 +163,26 @@ export function ShipmentManualCreateForm({
     setErrorMessage(null);
 
     if (!organizationId?.trim()) {
-      setErrorMessage("Shipment create requires an organization-scoped session.");
+      setErrorMessage(t("requiresOrgSession"));
       return;
     }
     if (!serviceType.trim()) {
-      setErrorMessage("Service type is required.");
+      setErrorMessage(t("serviceTypeRequired"));
       return;
     }
     if (!serviceOfferingId.trim()) {
-      setErrorMessage("Service offering is required.");
+      setErrorMessage(t("serviceOfferingRequired"));
       return;
     }
     if (scopeType !== "client" && scopeType !== "sender" && !clientId.trim()) {
-      setErrorMessage("Client ID is required for this scope.");
+      setErrorMessage(t("clientIdRequired"));
       return;
     }
     if (!canCreate) {
       setErrorMessage(
         canResolvePermissions
-          ? "You do not have permission to create shipments."
-          : "Shipment create permissions are unavailable."
+          ? t("noCreatePermission")
+          : t("permissionsUnavailable")
       );
       return;
     }
@@ -190,7 +195,7 @@ export function ShipmentManualCreateForm({
       const capture = normalizeShipmentAddressCapture(shortCode, latitude, longitude);
       const hasAddress = Boolean(capture || addressLine1.trim() || addressCity.trim());
       if (hasAddress && (!addressLine1.trim() || !addressCity.trim())) {
-        throw new UiMessageError("Destination address line 1 and city are required when entering an address.");
+        throw new UiMessageError(t("destinationAddressRequired"));
       }
       const destinationAddress = hasAddress ? {
         ...capture, line1: addressLine1.trim(), city: addressCity.trim(),
@@ -222,14 +227,15 @@ export function ShipmentManualCreateForm({
       const workflowStatus = String(result?.workflow_status ?? "").trim().toLowerCase();
       const resultStatus = String(result?.status ?? "").trim().toLowerCase();
       if ([workflowStatus, resultStatus].some((value) => ["failed", "error", "blocked", "cancelled", "canceled"].includes(value))) {
-        throw new UiMessageError("Shipment creation did not complete successfully.");
+        throw new UiMessageError(t("creationNotCompleted"));
       }
       const completed = workflowStatus === "completed" ||
         (!workflowStatus && !result?.workflow_run_id && !destinationAddress && Boolean(shipmentId));
       if (!completed) {
         const runId = String(result?.workflow_run_id ?? "").trim();
+        // Plain Error text is never shown: formatUiError replaces it with the fallback below.
         if (!runId) throw new Error("Shipment create returned no confirmed workflow outcome.");
-        const message = "Shipment request accepted; creation and address capture are still pending.";
+        const message = t("requestAcceptedPending");
         setAcceptedMessage(message);
         if (shipmentId) router.push(buildShipmentDetailHref(normalizedReturnTo, shipmentId));
         return;
@@ -240,7 +246,7 @@ export function ShipmentManualCreateForm({
       }
 
       if (requirePersistedReadback) {
-        // Creation is confirmed from here on; only the persisted decision/audit readback can be pending.
+        // Creation is confirmed from here on; only the persisted decision and audit check can be pending.
         setCommittedResult(result);
         requestStarted = false;
         createConfirmed = true;
@@ -250,34 +256,34 @@ export function ShipmentManualCreateForm({
           p_correlation_id: result?.correlation_id ?? null,
         }), timeoutMs);
         if (readback?.visible !== true) {
-          throw new UiMessageError("Shipment was saved, but its persisted decision and audit readback is not yet available. Check again before continuing.");
+          throw new UiMessageError(t("savedUnconfirmed"));
         }
       }
 
-      setAcceptedMessage("Shipment creation completed. Open the shipment details to continue.");
+      setAcceptedMessage(t("creationCompleted"));
       toast({
         tone: "success",
         title:
           String(result?.operation ?? "").trim() === "inserted"
-            ? "Shipment created"
-            : "Existing shipment reused",
+            ? t("shipmentCreated")
+            : t("existingShipmentReused"),
         description: String(result?.tracking_number ?? "").trim() || undefined,
       });
       router.push(buildShipmentDetailHref(normalizedReturnTo, shipmentId));
     } catch (error) {
       const uncertain = requestStarted;
       if (uncertain) setSubmissionUncertain(true);
-      const detail = formatUiError(error, createConfirmed ? "Persisted readback failed." : "Shipment create failed.");
+      const detail = formatUiError(error, createConfirmed ? t("savedUnconfirmed") : t("createFailed"));
       const message = createConfirmed
-        ? `Shipment was saved; persisted confirmation is pending. ${detail}`
+        ? t("savedConfirmationPending", { detail })
         : uncertain
-          ? `${detail} The shipment outcome is unverified. Check shipments before trying again; do not resubmit this draft.`
+          ? t("outcomeUnverifiedDetail", { detail })
           : detail;
       setErrorMessage(message);
       toast({
         tone: "error",
-        title: createConfirmed ? "Shipment saved; confirmation pending"
-          : uncertain ? "Shipment outcome unverified" : "Shipment create failed",
+        title: createConfirmed ? t("savedConfirmationPendingTitle")
+          : uncertain ? t("outcomeUnverifiedTitle") : t("createFailed"),
         description: message,
       });
     } finally {
@@ -307,6 +313,7 @@ export function ShipmentManualCreateForm({
     serviceType,
     serviceOfferingId,
     status,
+    t,
     timeoutMs,
     toast,
     trackingNumber,
@@ -320,15 +327,15 @@ export function ShipmentManualCreateForm({
     <div className="space-y-6" data-testid={`${resolvedTestIdPrefix}-form`}>
       <div className="grid gap-3 rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted md:grid-cols-2">
         <div>
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">Organization</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("organization")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-organization`}>
-            {resolveOrganizationDisplayLabel({ organizationId, organizationName }) || "Unavailable"}
+            {resolveOrganizationDisplayLabel({ organizationId, organizationName }) || t("unavailable")}
           </div>
         </div>
         <div>
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">Session scope</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("sessionScope")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-scope`}>
-            {scopeLabel(accessScope)}
+            {scopeLabel(accessScope, t)}
             {displayScope ? ` - ${displayScope}` : ""}
           </div>
         </div>
@@ -340,26 +347,26 @@ export function ShipmentManualCreateForm({
           data-testid={`${resolvedTestIdPrefix}-permissions`}
         >
           {canResolvePermissions
-            ? "You do not have permission to create shipments from this surface."
-            : "Shipment-create permissions are unavailable for this session."}
+            ? t("noCreatePermissionSurface")
+            : t("permissionsUnavailableSession")}
         </div>
       ) : null}
 
       <div className="grid gap-4 md:grid-cols-2">
         {showClientField ? (
           <label className="space-y-2 text-sm text-ui-ink">
-            <span className="text-xs uppercase tracking-wide text-ui-muted">Client ID</span>
+            <span className="text-xs uppercase tracking-wide text-ui-muted">{t("clientIdLabel")}</span>
             <Input
               value={clientId}
               onChange={(event) => setClientId(event.target.value)}
-              placeholder="client UUID"
+              placeholder={t("clientIdPlaceholder")}
               disabled={submissionLocked}
               data-testid={`${resolvedTestIdPrefix}-client-id`}
             />
           </label>
         ) : (
           <div className="space-y-2 text-sm text-ui-ink">
-            <div className="text-xs uppercase tracking-wide text-ui-muted">Client scope</div>
+            <div className="text-xs uppercase tracking-wide text-ui-muted">{t("clientScope")}</div>
             <div
               className="rounded-xl border border-ui-border bg-ui-surface/70 px-3 py-2"
               data-testid={`${resolvedTestIdPrefix}-client-scope-id`}
@@ -371,18 +378,18 @@ export function ShipmentManualCreateForm({
 
         {showSenderField ? (
           <label className="space-y-2 text-sm text-ui-ink">
-            <span className="text-xs uppercase tracking-wide text-ui-muted">Sender ID</span>
+            <span className="text-xs uppercase tracking-wide text-ui-muted">{t("senderIdLabel")}</span>
             <Input
               value={senderId}
               onChange={(event) => setSenderId(event.target.value)}
-              placeholder="optional sender UUID"
+              placeholder={t("senderIdPlaceholder")}
               disabled={submissionLocked}
               data-testid={`${resolvedTestIdPrefix}-sender-id`}
             />
           </label>
         ) : (
           <div className="space-y-2 text-sm text-ui-ink">
-            <div className="text-xs uppercase tracking-wide text-ui-muted">Sender scope</div>
+            <div className="text-xs uppercase tracking-wide text-ui-muted">{t("senderScope")}</div>
             <div
               className="rounded-xl border border-ui-border bg-ui-surface/70 px-3 py-2"
               data-testid={`${resolvedTestIdPrefix}-sender-scope-id`}
@@ -395,11 +402,11 @@ export function ShipmentManualCreateForm({
 
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Service type</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("fieldServiceType")}</span>
           <Input
             value={serviceType}
             onChange={(event) => setServiceType(event.target.value)}
-            placeholder="delivery"
+            placeholder={SERVICE_TYPE_EXAMPLE}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-service-type`}
           />
@@ -407,7 +414,7 @@ export function ShipmentManualCreateForm({
 
         <label className="space-y-2 text-sm text-ui-ink">
           <span className="text-xs uppercase tracking-wide text-ui-muted">
-            Service offering
+            {t("serviceOffering")}
           </span>
           <Select
             value={serviceOfferingId}
@@ -417,8 +424,8 @@ export function ShipmentManualCreateForm({
           >
             <option value="">
               {serviceOfferings?.length
-                ? "Select an active offering"
-                : "No active offerings available"}
+                ? t("selectActiveOffering")
+                : t("noActiveOfferings")}
             </option>
             {(serviceOfferings ?? []).map((offering) => (
               <option key={offering.id} value={offering.id}>
@@ -429,15 +436,15 @@ export function ShipmentManualCreateForm({
         </label>
 
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Status</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("fieldStatus")}</span>
           <Select
             value={status}
             onChange={(event) => setStatus(event.target.value)}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-status`}
           >
-            <option value="pending">pending</option>
-            <option value="created">created</option>
+            <option value="pending">{t("statusOptions.pending")}</option>
+            <option value="created">{t("statusOptions.created")}</option>
           </Select>
         </label>
       </div>
@@ -445,12 +452,12 @@ export function ShipmentManualCreateForm({
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-2 text-sm text-ui-ink">
           <span className="text-xs uppercase tracking-wide text-ui-muted">
-            Tracking number
+            {t("fieldTrackingNumber")}
           </span>
           <Input
             value={trackingNumber}
             onChange={(event) => setTrackingNumber(event.target.value)}
-            placeholder="leave blank to reserve from tracking policy"
+            placeholder={t("trackingNumberPlaceholder")}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-tracking-number`}
           />
@@ -458,12 +465,12 @@ export function ShipmentManualCreateForm({
 
         <label className="space-y-2 text-sm text-ui-ink">
           <span className="text-xs uppercase tracking-wide text-ui-muted">
-            Client reference
+            {t("fieldClientReference")}
           </span>
           <Input
             value={clientReferenceNumber}
             onChange={(event) => setClientReferenceNumber(event.target.value)}
-            placeholder="optional client reference"
+            placeholder={t("clientReferencePlaceholder")}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-client-reference`}
           />
@@ -472,47 +479,47 @@ export function ShipmentManualCreateForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs uppercase tracking-wide text-ui-muted">
-          Carrier reference
+          {t("fieldCarrierReference")}
         </span>
         <Input
           value={carrierReferenceNumber}
           onChange={(event) => setCarrierReferenceNumber(event.target.value)}
-          placeholder="optional carrier reference"
+          placeholder={t("carrierReferencePlaceholder")}
           disabled={submissionLocked}
           data-testid={`${resolvedTestIdPrefix}-carrier-reference`}
         />
       </label>
 
       <fieldset className="grid gap-4 md:grid-cols-3">
-        <legend className="text-sm text-ui-ink">Destination address capture</legend>
+        <legend className="text-sm text-ui-ink">{t("destinationAddressCapture")}</legend>
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Destination address line 1</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("destinationLine1")}</span>
           <Input name="destination_line1" value={addressLine1} autoComplete="address-line1"
             onChange={(event) => setAddressLine1(event.target.value)} disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-address-line1`} />
         </label>
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Destination city</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("destinationCity")}</span>
           <Input name="destination_city" value={addressCity} autoComplete="address-level2"
             onChange={(event) => setAddressCity(event.target.value)} disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-address-city`} />
         </label>
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Saudi short address (optional)</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("saShortAddressOptional")}</span>
           <Input name="short-code" value={shortCode}
             onChange={(event) => setShortCode(event.target.value)}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-short-code`} />
         </label>
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Latitude (optional)</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("latitudeOptional")}</span>
           <Input name="latitude" value={latitude} inputMode="decimal"
             onChange={(event) => setLatitude(event.target.value)}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-latitude`} />
         </label>
         <label className="space-y-2 text-sm text-ui-ink">
-          <span className="text-xs uppercase tracking-wide text-ui-muted">Longitude (optional)</span>
+          <span className="text-xs uppercase tracking-wide text-ui-muted">{t("longitudeOptional")}</span>
           <Input name="longitude" value={longitude} inputMode="decimal"
             onChange={(event) => setLongitude(event.target.value)}
             disabled={submissionLocked}
@@ -536,7 +543,7 @@ export function ShipmentManualCreateForm({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button asChild type="button" variant="ghost">
           <a href={normalizedReturnTo} data-testid={`${resolvedTestIdPrefix}-cancel`}>
-            Back to shipments
+            {t("backToShipments")}
           </a>
         </Button>
         <Button
@@ -545,7 +552,9 @@ export function ShipmentManualCreateForm({
           disabled={submitLocked || !organizationId?.trim()}
           data-testid={`${resolvedTestIdPrefix}-submit`}
         >
-          {pending ? (committedResult ? "Checking..." : "Creating...") : committedResult ? "Check persisted shipment" : "Create shipment"}
+          {pending
+            ? (committedResult ? t("checking") : t("creating"))
+            : committedResult ? t("checkPersistedShipment") : t("createShipment")}
         </Button>
       </div>
     </div>

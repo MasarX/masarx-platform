@@ -594,6 +594,25 @@ jobs:
             fi
             echo "::notice::$GITHUB_JOB skipped: not configured"
           fi
+      - name: Require hosted Landing configuration
+        id: turnstile-config
+        env:
+          LANDING_TURNSTILE_SITE_KEY: &landing-turnstile-site-key ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
+          HAS_MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}
+          HAS_MARKETING_IP_HASH_SALT: ${{ secrets.MARKETING_IP_HASH_SALT != '' }}
+        run: |
+          if [[ ! "$LANDING_TURNSTILE_SITE_KEY" =~ [^[:space:]] ]]; then
+            echo '::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
+          if [[ "$HAS_MARKETING_TURNSTILE_SECRET_KEY" != true ]]; then
+            echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
+          if [[ "$HAS_MARKETING_IP_HASH_SALT" != true ]]; then
+            echo '::error::MARKETING_IP_HASH_SALT is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -665,10 +684,20 @@ jobs:
           LABEL_RENDERER_CORS_ALLOW_ORIGINS: ${{ vars.LABEL_RENDERER_CORS_ALLOW_ORIGINS }}
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
+          MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
+          MARKETING_IP_HASH_SALT: ${{ secrets.MARKETING_IP_HASH_SALT }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.DEPLOY_ENV == 'dev' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
+          if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
+            echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
+          if [[ ! "$MARKETING_IP_HASH_SALT" =~ [^[:space:]] ]]; then
+            echo '::error::MARKETING_IP_HASH_SALT is required for the hosted Landing deploy.' >&2
+            exit 1
+          fi
           mapfile -t edge_deploy < edge-deploy.tsv
           if (( ${#edge_deploy[@]} == 0 )); then
             echo '::error::The Edge deployment list is empty.'
@@ -730,6 +759,9 @@ jobs:
             exit 1
           fi
           node scripts/deploy/append-function-cors.mjs
+          printf 'MARKETING_TURNSTILE_SECRET_KEY=%s\n' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"
+          printf 'MARKETING_IP_HASH_SALT=%s\n' "$MARKETING_IP_HASH_SALT" >> "$secret_file"
+          unset MARKETING_TURNSTILE_SECRET_KEY MARKETING_IP_HASH_SALT
           if [[ "$DEPLOY_ENV" == dev ]]; then
             printf 'EDGE_ENVIRONMENT=%s\n' "$DEPLOY_ENV" >> "$secret_file"
           fi
@@ -1045,6 +1077,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
+      served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1251,6 +1284,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
+      served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1430,18 +1464,48 @@ jobs:
         run: |
           for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+      - name: Resolve Landing endpoints
+        id: landing-endpoints
+        if: steps.guard.outputs.configured == 'true'
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          supabase_origin = os.environ['NEXT_PUBLIC_SUPABASE_URL'].strip().rstrip('/')
+          functions = {
+              'LANDING_CONTACT_ENDPOINT': 'marketing-lead-intake',
+              'LANDING_TENANT_SIGNUP_ENDPOINT': 'tenant-signup-intake',
+              'LANDING_DRIVER_SIGNUP_ENDPOINT': 'driver-signup-intake',
+              'LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT': 'driver-application-status',
+              'LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT': 'driver-application-documents',
+              'LANDING_TRACKING_ENDPOINT': 'public-shipment-tracking',
+          }
+          endpoints = {}
+          if supabase_origin:
+              endpoints = {key: f'{supabase_origin}/functions/v1/{name}' for key, name in functions.items()}
+              endpoints['LANDING_DRIVER_STATUS_ENDPOINT'] = endpoints['LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'endpoints={json.dumps(endpoints)}\n')
+          PY
       - name: Build landing and install locked CLIs
         if: steps.guard.outputs.configured == 'true'
         env:
+          LANDING_TURNSTILE_SITE_KEY: *landing-turnstile-site-key
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_CONTACT_ENDPOINT }}
-          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(env.LANDING_ENDPOINTS || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
+          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_CONTACT_ENDPOINT }}
+          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
+          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
+          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
+          LANDING_TRACKING_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TRACKING_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_TRACKING_ENDPOINT }}
         run: |
+          if [[ ! "$LANDING_TRACKING_ENDPOINT" =~ [^[:space:]] ]]; then
+            echo '::error::LANDING_TRACKING_ENDPOINT is required for a hosted Landing build.' >&2
+            exit 1
+          fi
           LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
@@ -1521,13 +1585,12 @@ jobs:
       ${{ !cancelled() && inputs.environment == 'stg' &&
       needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
       (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') &&
-      needs.ingress.result == 'success' && needs.ingress.outputs.landing_endpoints != '' }}
+      needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: ${{ inputs.environment || 'dev' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
-      LANDING_ENDPOINTS: ${{ needs.ingress.outputs.landing_endpoints }}
     concurrency: *landing-concurrency
     outputs: *landing-outputs
     steps: *landing-steps
@@ -1545,7 +1608,6 @@ jobs:
       cancel-in-progress: false
     outputs:
       url: ${{ steps.deploy.outputs.url }}
-      landing_endpoints: ${{ steps.prepare.outputs.landing_endpoints }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1593,17 +1655,6 @@ jobs:
               supabase_origin = os.environ.get('NEXT_PUBLIC_SUPABASE_URL', '').removesuffix('/')
               if not re.fullmatch(r'[a-z]{20}', project_ref) or supabase_origin != origin:
                   raise SystemExit('::error::NEXT_PUBLIC_SUPABASE_URL must match the staging SUPABASE_PROJECT_REF origin.')
-              functions = {
-                  'LANDING_CONTACT_ENDPOINT': 'marketing-lead-intake',
-                  'LANDING_TENANT_SIGNUP_ENDPOINT': 'tenant-signup-intake',
-                  'LANDING_DRIVER_SIGNUP_ENDPOINT': 'driver-signup-intake',
-                  'LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT': 'driver-application-status',
-                  'LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT': 'driver-application-documents',
-              }
-              endpoints = {key: f'{supabase_origin}/functions/v1/{name}' for key, name in functions.items()}
-              endpoints['LANDING_DRIVER_STATUS_ENDPOINT'] = endpoints['LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT']
-              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-                  output.write(f'landing_endpoints={json.dumps(endpoints)}\n')
           (root / 'deploy.json').write_text(json.dumps(config))
           PY
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
@@ -1733,6 +1784,55 @@ jobs:
           name: dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/api-caller-proof-results.json
           if-no-files-found: error
+
+  signed-in-journeys:
+    needs: [console, portal, dev-health, api-caller-proof]
+    if: >-
+      ${{ !cancelled() && (inputs.environment || 'dev') == 'dev' &&
+      github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
+      needs.dev-health.result == 'success' && needs.console.result == 'success' && needs.portal.result == 'success' &&
+      (needs.api-caller-proof.result == 'success' || needs.api-caller-proof.result == 'skipped') &&
+      needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: dev
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Run signed-in Console and Portal specs
+        id: journeys
+        env:
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+          DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+        run: node scripts/ci-hosted/dev-journeys.cjs
+      - name: Upload masked screenshots and redacted results
+        if: ${{ !cancelled() && steps.journeys.outputs.evidence_ready == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: dev-signed-in-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dev-journey-report.json
+            ${{ runner.temp }}/dev-journey-results/*/*.png
+            ${{ runner.temp }}/dev-journey-results/*/*.json
+          if-no-files-found: error
+          retention-days: 1
 
   summary:
     needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof]

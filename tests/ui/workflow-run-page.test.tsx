@@ -1,15 +1,3 @@
-jest.mock("next-intl", () => ({
-  NextIntlClientProvider: ({ children }: { children: unknown }) => children,
-  useTranslations:
-    (namespace?: string) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-  createTranslator:
-    ({ namespace }: { namespace?: string } = {}) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-}));
-
 jest.mock("@masarx/api/server", () => ({
   createUiServerClient: jest.fn(),
 }));
@@ -17,29 +5,6 @@ jest.mock("@masarx/api/server", () => ({
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
   useSearchParams: () => new URLSearchParams(),
-}));
-
-jest.mock("../../packages/ui/src/i18n", () => ({
-  ...jest.requireActual("../../packages/ui/src/i18n"),
-  createUiTranslator: () => (key: string) => {
-    if (key === "actions.testRun") return "Run test";
-    if (key === "actions.testRunModal.title") return "Run workflow";
-    if (key === "actions.testRunModal.description") return "Execute workflow run";
-    if (key === "actions.testRunModal.templateNotActive") return "Template is not active.";
-    if (key === "actions.testRunModal.payloadLabel") return "Payload";
-    if (key === "actions.testRunModal.payloadPlaceholder") return "{}";
-    if (key === "actions.testRunModal.allowInactiveLabel") return "Allow inactive template";
-    if (key === "actions.testRunModal.allowInactiveHint") return "Run even when inactive.";
-    if (key === "actions.testRunModal.cancel") return "Cancel";
-    if (key === "actions.testRunModal.run") return "Run";
-    if (key === "actions.testRunModal.running") return "Running...";
-    if (key === "toast.testRun.invalidJsonTitle") return "Invalid JSON";
-    if (key === "toast.testRun.invalidJsonDescription") return "Fix JSON and retry.";
-    if (key === "toast.testRun.errorTitle") return "Run failed";
-    if (key === "toast.testRun.errorMissingRun") return "Missing workflow run id.";
-    if (key === "toast.testRun.successTitle") return "Run started";
-    return key;
-  },
 }));
 
 import { screen } from "@testing-library/react";

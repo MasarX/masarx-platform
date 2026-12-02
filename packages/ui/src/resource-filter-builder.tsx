@@ -659,7 +659,7 @@ export function ResourceFilterBuilder({
           type: "ui.table.filters.sync.skip",
           timestamp: new Date().toISOString(),
           name: "guard",
-          message: "external signature unchanged; skipping reset",
+          message: "external signature unchanged; skipping reset", // i18n-literal-ok: UI event log diagnostic, never shown
         });
       }
       guardSkips.current += 1;

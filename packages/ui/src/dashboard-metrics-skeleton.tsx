@@ -1,12 +1,14 @@
 import { Skeleton } from "./skeleton";
+import { createUiTranslator } from "./i18n";
 
 /**
  * Skeleton placeholder matching the DashboardMetricsPanel layout
  * (KPI card grid + donut chart area).
  */
 export function DashboardMetricsSkeleton() {
+  const t = createUiTranslator("ui.skeleton");
   return (
-    <div role="status" aria-busy="true" aria-label="Loading metrics">
+    <div role="status" aria-busy="true" aria-label={t("loadingMetrics")}>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[1, 2, 3, 4].map((i) => (
           <div
