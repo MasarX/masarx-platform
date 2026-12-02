@@ -1,9 +1,10 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { createHash } = require('node:crypto');
 const yaml = require('yaml');
-const { isPublishedDevCandidate, readDeployedMode, summarizeProof, printProofFailure } = require('../../../scripts/deploy/dev-api-caller-proof.cjs');
+const { isPublishedDevCandidate, readDeployedMode, run, summarizeProof, printProofFailure } = require('../../../scripts/deploy/dev-api-caller-proof.cjs');
 
 const workflowDir = path.resolve(__dirname, '../../../.github/workflows');
 const workflowSource = fs.readFileSync(path.join(workflowDir, 'deploy.yml'), 'utf8');
@@ -36,6 +37,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
     'landing',
     'landing-stg',
     'portal',
+    'signed-in-journeys',
     'summary',
   ]);
   expect(job.permissions).toBeUndefined();
@@ -45,6 +47,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
   expect(job.concurrency.group).not.toBe(workflow.jobs.database.concurrency.group);
   expect(job.steps.filter(step => step.uses).map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
+    './.github/actions/pinned-deno',
   ]);
 });
 
@@ -96,7 +99,7 @@ test('runs the API proof only after successful DEV health and Edge publication f
   }
 });
 
-test('publishes only check IDs, statuses and failing Jest titles from a failed API proof', () => {
+test('publishes only check IDs, statuses, redacted reasons and failing Jest titles from a failed API proof', () => {
   const fullName = 'API Caller guarded egress deployed proof rejects a private target at queue insertion without leaving a job';
   const privateDetail = 'Synthetic assertion diff with a response body from https://proof.example.test';
   const receipt = {
@@ -121,7 +124,7 @@ test('publishes only check IDs, statuses and failing Jest titles from a failed A
   const summary = summarizeProof(receipt, jestReport);
   expect(summary).toEqual({
     checks: [
-      { id: 'private_target_denial', status: 'failed' },
+      { id: 'private_target_denial', status: 'failed', failure_reason: { stage: 'other' } },
       { id: 'exact_test_cleanup', status: 'passed' },
     ],
     failedTests: [fullName],
@@ -129,9 +132,78 @@ test('publishes only check IDs, statuses and failing Jest titles from a failed A
   const log = jest.fn();
   printProofFailure(summary, log);
   expect(log.mock.calls).toEqual([
-    ['Check private_target_denial: failed'],
+    ['Check private_target_denial: failed (other)'],
     ['Check exact_test_cleanup: passed'],
     ['Failed test: ' + fullName],
+  ]);
+});
+
+test.each([
+  'fixture_transaction', 'fixture_template', 'fixture_workflow_start',
+  'insert_error', 'insert_accepted', 'fixture_rollback', 'fixture_commit', 'fixture_policy',
+  'queue_row_verification', 'probe_response', 'probe_row_verification', 'cleanup_delete', 'cleanup_verify',
+])('publishes the approved failure stage %s in the results and failure log', (stage) => {
+  const id = 'private_target_denial';
+  const status = 'failed';
+  const summary = summarizeProof({ checks: [{ id, status, failure_reason: { stage } }] });
+  expect(summary.checks).toEqual([{ id, status, failure_reason: { stage } }]);
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  expect(log.mock.calls).toEqual([['Check private_target_denial: failed (' + stage + ')']]);
+});
+
+test.each([
+  ['22023', 'outbound_url_invalid', 'outbound_url_invalid'],
+  ['P0001', 'Synthetic private message', 'other'],
+  ['P0001', 'synthetic_private_value', 'other'],
+  ['P0001', 'outbound_url_invalid\n', 'other'],
+  ['bad_state', 'outbound_url_invalid', undefined],
+])('publishes only safe database diagnostics for a failed check %#', (sqlstate, codeToken, expectedCode) => {
+  const id = 'private_target_denial';
+  const status = 'failed';
+  const stage = 'insert_error';
+  const privateText = 'synthetic private text';
+  const summary = summarizeProof({ checks: [{
+    id, status,
+    failure_reason: { stage, sqlstate, code_token: codeToken, message: privateText, detail: privateText, hint: privateText },
+  }] });
+  const reason = expectedCode === undefined ? { stage } : { stage, sqlstate, code_token: expectedCode };
+  expect(summary.checks).toEqual([{ id, status, failure_reason: reason }]);
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  const labels = Object.values(reason).join(', ');
+  expect(log.mock.calls).toEqual([['Check private_target_denial: failed (' + labels + ')']]);
+  const published = JSON.stringify([summary, log.mock.calls]);
+  expect(published).not.toContain(privateText);
+  if (expectedCode === 'other') expect(published).not.toContain(codeToken);
+});
+
+test.each([
+  ['fixture_workflow_start', 'workflow_run_missing', 'workflow_run_missing'],
+  ['fixture_workflow_start', 'workflow_steps_missing', 'workflow_steps_missing'],
+  ['fixture_workflow_start', 'synthetic_private_value', undefined],
+  ['insert_error', 'workflow_steps_missing', undefined],
+])('publishes only approved workflow setup tokens for %s / %s', (stage, codeToken, expectedCode) => {
+  const id = 'private_target_denial';
+  const status = 'failed';
+  const failure_reason = { stage, code_token: codeToken, message: 'synthetic private message' };
+  const summary = summarizeProof({ checks: [{ id, status, failure_reason }] });
+  const reason = expectedCode ? { stage, code_token: expectedCode } : { stage };
+  expect(summary.checks).toEqual([{ id, status, failure_reason: reason }]);
+  const log = jest.fn();
+  printProofFailure(summary, log);
+  expect(log.mock.calls).toEqual([['Check private_target_denial: failed (' + Object.values(reason).join(', ') + ')']]);
+});
+
+test('projects unknown stages to other and omits reasons on passing checks', () => {
+  const failure_reason = { stage: 'unknown_stage', sqlstate: '22023', code_token: 'outbound_url_invalid' };
+  const checks = [
+    { id: 'private_target_denial', status: 'failed', failure_reason },
+    { id: 'exact_test_cleanup', status: 'passed', failure_reason },
+  ];
+  expect(summarizeProof({ checks }).checks).toEqual([
+    { id: 'private_target_denial', status: 'failed', failure_reason: { stage: 'other' } },
+    { id: 'exact_test_cleanup', status: 'passed' },
   ]);
 });
 
@@ -150,6 +222,73 @@ test('accepts the first attempt publication when rerunning the proof on attempt 
   for (const publication of [sha, `${sha}:0`, `${sha}:01`, `${sha}:1:2`]) {
     expect(isPublishedDevCandidate({ ...env, API_CALLER_PUBLICATION: publication })).toBe(false);
   }
+});
+
+const publicationSha = 'a'.repeat(40);
+const newerSha = 'b'.repeat(40);
+const rerun = {
+  GITHUB_ACTIONS: 'true',
+  DEPLOY_ENV: 'dev',
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_SHA: publicationSha,
+  GITHUB_RUN_ATTEMPT: '2',
+  API_CALLER_PUBLICATION: publicationSha + ':1',
+  SUPABASE_PROJECT_REF: fixtureRef,
+  SUPABASE_ACCESS_TOKEN: 'synthetic',
+  SUPABASE_DB_PASSWORD: 'synthetic',
+  SUPABASE_JWT_SECRET: 'synthetic',
+  RUNNER_TEMP: 'temp',
+};
+const deployment = sha => ({
+  slug: 'api-caller',
+  status: 'ACTIVE',
+  entrypoint_path: `supabase/functions/api-caller/index-${sha}.ts`,
+});
+const jsonResponse = data => ({ ok: true, json: async () => data });
+
+test('refuses an earlier run after a newer API caller publication', async () => {
+  const request = jest.fn().mockResolvedValue(jsonResponse(deployment(newerSha)));
+  const runTests = jest.fn();
+  await expect(run(rerun, request, runTests)).rejects.toThrow(
+    `DEV API proof SHA mismatch (publication ${publicationSha}, live ${newerSha})`,
+  );
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(runTests).not.toHaveBeenCalled();
+});
+
+test('starts the proof with the measured live SHA when the publication matches', async () => {
+  const request = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
+    .mockResolvedValueOnce(jsonResponse([
+      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
+    ]))
+    .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: 'fixture.pooler.supabase.com' }]));
+  const runTests = jest.fn().mockReturnValue({ status: 0 });
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
+  try {
+    await run({ ...rerun, RUNNER_TEMP: temp }, request, runTests);
+    const results = JSON.parse(fs.readFileSync(path.join(temp, 'api-caller-proof-results.json'), 'utf8'));
+    expect(results).toEqual({ checks: [], failedTests: [] });
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+  expect(request).toHaveBeenNthCalledWith(1, expect.stringMatching(/\/functions\/api-caller$/),
+    expect.objectContaining({ cache: 'no-store', redirect: 'error' }));
+  expect(runTests).toHaveBeenCalledWith('npm', expect.any(Array), expect.objectContaining({
+    env: expect.objectContaining({ API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: publicationSha }),
+  }));
+});
+
+test.each([
+  ['HTTP failure', { ok: false }],
+  ['unpublished', jsonResponse({ ...deployment(publicationSha), status: 'INACTIVE' })],
+  ['unmarked', jsonResponse({ ...deployment(publicationSha), entrypoint_path: 'index.ts' })],
+])('fails closed when the live API caller SHA is unreadable (%s)', async (_state, response) => {
+  const request = jest.fn().mockResolvedValue(response);
+  const runTests = jest.fn();
+  await expect(run(rerun, request, runTests)).rejects.toThrow('DEV API proof could not read the live API caller SHA');
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(runTests).not.toHaveBeenCalled();
 });
 
 test('reads egress mode from deployed settings and fails closed on an absent or invalid environment', () => {

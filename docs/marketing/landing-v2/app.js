@@ -4560,12 +4560,14 @@
       let contactVisible = false;
 
       const floatLink = floatCta.querySelector('a');
+      // Never hide the float while it holds focus (WCAG 2.4.11, #1427); focusout re-evaluates.
       const updateFloat = () => {
-        const show = !heroVisible && !contactVisible;
+        const show = (!heroVisible && !contactVisible) || floatCta.contains(document.activeElement);
         floatCta.classList.toggle('is-visible', show);
         floatCta.setAttribute('aria-hidden', String(!show));
         if (floatLink) floatLink.setAttribute('tabindex', show ? '0' : '-1');
       };
+      floatCta.addEventListener('focusout', updateFloat);
 
       const heroVisObs = new IntersectionObserver((entries) => {
         entries.forEach((e) => { heroVisible = e.isIntersecting; updateFloat(); });

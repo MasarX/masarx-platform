@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { createUiTranslator } from "./i18n";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import {
@@ -22,6 +23,7 @@ export async function ShipmentManualCreatePage({
   returnTo,
   testIdPrefix,
 }: ShipmentManualCreatePageProps) {
+  const t = createUiTranslator("ui.shipmentCreatePage");
   const ui = createUiServerClient();
   const [meResult, registryResult, offeringsResult] = await Promise.allSettled([
     ui.me(),
@@ -53,12 +55,12 @@ export async function ShipmentManualCreatePage({
   return (
     <div className="space-y-6" data-testid={`${resolvedTestIdPrefix}-ready`}>
       <PageHeader
-        title="Create shipment"
-        description="Create shipments from Console or Portal through the authoritative reserve/create workflow path."
+        title={t("title")}
+        description={t("manualDescription")}
       />
       <Section
-        title="Shipment details"
-        description="Manual create resolves scope at submit time, reserves tracking when omitted, and reuses existing shipments when duplicate keys match."
+        title={t("sectionTitle")}
+        description={t("manualSectionDescription")}
         collapsible={false}
       >
         <ShipmentManualCreateForm

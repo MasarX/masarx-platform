@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createUiTranslator } from "../i18n";
 
 type DeleteState = {
   isPending: boolean;
@@ -56,7 +57,7 @@ export function useResourceDelete({
       setConfirmOpen(false);
       onSuccess?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      setError(err instanceof Error ? err.message : createUiTranslator("ui.resourceDelete")("failed"));
     } finally {
       setIsPending(false);
     }

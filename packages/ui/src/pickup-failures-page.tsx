@@ -23,6 +23,8 @@ import {
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
+import { createUiTranslator } from "./i18n";
+import { pickupKindLabel } from "./pickup-text";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupFailureRow = Record<string, unknown>;
@@ -45,6 +47,8 @@ export async function PickupFailuresPage({
   searchParams: SearchParams;
   testIdPrefix: string;
 }) {
+  const t = createUiTranslator("ui.pickupFailures");
+  const unknownStatus = createUiTranslator("ui.pickupOperations")("unknownStatus");
   const ui = createUiServerClient();
   const meResult = await ui.me().catch(() => null);
   const me = normalizeObject(meResult) as PickupUserContext | null;
@@ -62,9 +66,9 @@ export async function PickupFailuresPage({
     return (
       <PageContainer className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
         <PageHeader
-          eyebrow="Operations / Pickup"
-          title="Pickup failures"
-          description="Review pickup failures and follow-up tasks for reschedule or escalation."
+          eyebrow={t("eyebrow")}
+          title={t("title")}
+          description={t("unavailable.description")}
           actions={
             <div className="flex flex-wrap gap-2">
               <PickupPageNavigation appBasePath={appBasePath} activePath={activePath} />
@@ -72,9 +76,9 @@ export async function PickupFailuresPage({
           }
         />
         <ContextNotice
-          title="Pickup failures unavailable"
-          action="Check the pickup failure view and database read permissions."
-          detail={pickupErrorMessage(failuresResult.error, "Unable to load pickup failures.")}
+          title={t("unavailable.title")}
+          action={t("unavailable.action")}
+          detail={pickupErrorMessage(failuresResult.error, t("unavailable.fallback"))}
           testId={buildTestId(testIdPrefix, "error")}
         />
       </PageContainer>
@@ -84,9 +88,9 @@ export async function PickupFailuresPage({
   return (
     <PageContainer className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
-        eyebrow="Operations / Pickup"
-        title="Pickup failures"
-        description="Monitor the pickup failure ledger, the latest failure reason, and any generated reschedule or escalation follow-up tasks."
+        eyebrow={t("eyebrow")}
+        title={t("title")}
+        description={t("description")}
         actions={
           <div className="flex flex-wrap gap-2">
             <PickupPageNavigation appBasePath={appBasePath} activePath={activePath} />
@@ -95,15 +99,15 @@ export async function PickupFailuresPage({
       />
 
       <Section
-        title="Pickup failure ledger"
-        description={`Loaded from pickup_failures. ${failuresResult.rows.length} row(s) on this page.`}
+        title={t("ledger.title")}
+        description={t("ledger.description", { count: failuresResult.rows.length })}
         collapsible={false}
       >
         {failuresResult.rows.length === 0 ? (
           <EmptyState
             variant="card"
-            title="No pickup failures yet"
-            description="Failures will appear here once a pickup stops with pickup_failed status or follow-up tasks are generated."
+            title={t("ledger.emptyTitle")}
+            description={t("ledger.emptyDescription")}
           />
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">
@@ -123,20 +127,20 @@ export async function PickupFailuresPage({
                       <Badge tone="danger">{resolveLookupOptionLabel(row.failure_reason, row.failure_reason_label)}</Badge>
                     ) : null}
                     {tasks.length > 0 ? (
-                      <Badge tone="warning">{`${tasks.length} follow-up task${tasks.length === 1 ? "" : "s"}`}</Badge>
+                      <Badge tone="warning">{t("ledger.followupTasks", { count: tasks.length })}</Badge>
                     ) : null}
                   </div>
                   <div className="mt-3 text-sm font-medium text-ui-ink">
                     {stringValue(row.tracking_number) ?? shipmentId}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
-                    {formatDateTime(row.failed_at, me?.locale, me?.timezone) ?? "No failure timestamp."}
+                    {formatDateTime(row.failed_at, me?.locale, me?.timezone) ?? t("ledger.noTimestamp")}
                   </div>
                   <div className="mt-3 space-y-3">
                     {renderFieldPairs([
-                      ["Organization", stringValue(row.organization_label) ?? stringValue(row.organization_id)],
-                      ["Client", stringValue(row.client_label) ?? stringValue(row.client_id)],
-                      ["Sender", stringValue(row.sender_label) ?? stringValue(row.sender_id)],
+                      [t("ledger.organization"), stringValue(row.organization_label) ?? stringValue(row.organization_id)],
+                      [pickupKindLabel("client"), stringValue(row.client_label) ?? stringValue(row.client_id)],
+                      [pickupKindLabel("sender"), stringValue(row.sender_label) ?? stringValue(row.sender_id)],
                     ])}
                     {tasks.length > 0 ? (
                       <div className="grid gap-2 md:grid-cols-2">
@@ -149,9 +153,9 @@ export async function PickupFailuresPage({
                               className="rounded-xl border border-ui-border bg-ui-surface/50 p-3 text-sm text-ui-muted"
                             >
                               <div className="font-medium text-ui-ink">
-                                {stringValue(taskRecord?.task_type_key) ?? "task"}
+                                {stringValue(taskRecord?.task_type_key) ?? t("ledger.taskFallback")}
                               </div>
-                              <div>{stringValue(taskRecord?.status) ?? "unknown"}</div>
+                              <div>{stringValue(taskRecord?.status) ?? unknownStatus}</div>
                               <div className="text-xs">{stringValue(taskRecord?.queue_key) ?? ""}</div>
                             </div>
                           );

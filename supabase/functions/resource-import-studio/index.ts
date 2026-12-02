@@ -12,12 +12,14 @@ import {
 import {
   buildErrorEnvelope,
   canonicalStorageKey,
+  databaseErrorCodeForLog,
   extractToken,
   isStorageBucketId,
   logStructured,
   parseRequestBody,
   readEnv,
   resolveCorrelationId,
+  resolveSupabaseUrl,
   resolveTraceContext,
 } from "./_shared/mod.mjs";
 
@@ -64,7 +66,6 @@ const maybeUuid = (value: unknown): string | null => {
 };
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
-const LOCAL_EDGE_SUPABASE_HOSTS = new Set(["kong", "rvzwwjlztwwisjthghnipgjr.example.invalid"]);
 
 const sanitizeFileName = (value: string, fallback = "import.csv") => {
   const normalized = value
@@ -207,26 +208,7 @@ const errorResponse = (
     trace,
   );
 
-const resolveSupabaseUrl = (req: Request) => {
-  const rawUrl = asString(SUPABASE_URL);
-  if (!rawUrl) return "";
-  try {
-    const configured = new URL(rawUrl);
-    const requestUrl = new URL(req.url);
-    if (
-      /^(127\.0\.0\.1|localhost)$/i.test(requestUrl.hostname) &&
-      LOCAL_EDGE_SUPABASE_HOSTS.has(configured.hostname.toLowerCase())
-    ) {
-      return requestUrl.origin;
-    }
-    return configured.origin;
-  } catch {
-    return rawUrl.replace(/\/+$/g, "");
-  }
-};
-
-const createUserClient = (req: Request, token: string) => {
-  const supabaseUrl = resolveSupabaseUrl(req);
+const createUserClient = (supabaseUrl: string, token: string) => {
   if (!supabaseUrl || !SUPABASE_ANON_KEY) {
     throw new Error("missing_supabase_public_configuration");
   }
@@ -241,10 +223,9 @@ const createUserClient = (req: Request, token: string) => {
   });
 };
 
-const createServiceClient = (req: Request) => {
+const createServiceClient = (supabaseUrl: string) => {
   const serviceKey = asString(EDGE_SUPABASE_SECRET_KEY) || asString(SUPABASE_SERVICE_KEY);
   const anonKey = asString(SUPABASE_ANON_KEY);
-  const supabaseUrl = resolveSupabaseUrl(req);
   if (!supabaseUrl || !serviceKey) {
     throw new Error("missing_supabase_service_configuration");
   }
@@ -293,7 +274,7 @@ const resolveAction = async (
 const loadCurrentUiContext = async (userClient: ReturnType<typeof createClient>) => {
   const { data, error } = await userClient.rpc("ui_me_v1");
   if (error) {
-    throw new Error(error.message || "Unable to load UI context");
+    throw new Error(error.message || "Unable to load UI context", { cause: error });
   }
   const me = asRecord(data) ?? {};
   const org = asRecord(me.org);
@@ -456,7 +437,7 @@ const uploadSourceArtifact = async (params: {
   });
 
   if (error) {
-    throw new Error(error.message || "Failed to register source artifact");
+    throw new Error(error.message || "Failed to register source artifact", { cause: error });
   }
 
   const artifact = firstRecord<{ artifact_id?: string | null }>(data);
@@ -508,8 +489,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let userClient;
   let serviceClient;
   try {
-    userClient = createUserClient(req, token);
-    serviceClient = createServiceClient(req);
+    const supabaseUrl = resolveSupabaseUrl(SUPABASE_URL);
+    userClient = createUserClient(supabaseUrl, token);
+    serviceClient = createServiceClient(supabaseUrl);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Supabase client configuration missing";
     return errorResponse(500, "server_misconfigured", message, origin, correlationId, trace);
@@ -589,7 +571,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       });
 
       if (error) {
-        throw new Error(error.message || "Failed to prepare import run");
+        throw new Error(error.message || "Failed to prepare import run", { cause: error });
       }
 
       const dryRun = asRecord(data) ?? {};
@@ -620,7 +602,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         p_save_profile: asRecord(actionPayload.body.save_profile) ?? null,
       });
       if (error) {
-        throw new Error(error.message || "Failed to start import run");
+        throw new Error(error.message || "Failed to start import run", { cause: error });
       }
 
       const processed = await processStartedImport(userClient, serviceClient, runId,
@@ -651,7 +633,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         p_run_id: runId,
       });
       if (error) {
-        throw new Error(error.message || "Failed to load import run");
+        throw new Error(error.message || "Failed to load import run", { cause: error });
       }
 
       const run = await hydrateArtifacts(serviceClient, asRecord(data) ?? {});
@@ -672,7 +654,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       p_cancel_reason: reason,
     });
     if (error) {
-      throw new Error(error.message || "Failed to cancel import run");
+      throw new Error(error.message || "Failed to cancel import run", { cause: error });
     }
 
     const run = await hydrateArtifacts(serviceClient, asRecord(data) ?? {});
@@ -689,12 +671,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "resource import request failed";
+    const upstreamCode = asRecord(error instanceof Error ? error.cause : error)?.code;
     logStructured("warn", "edge.resource_import_studio.failed", {
       service: SERVICE_NAME,
       correlation_id: correlationId,
       trace_id: trace.trace_id,
       action: actionPayload.action,
-      error: message,
+      rpc_error_code: databaseErrorCodeForLog(upstreamCode) ?? "unclassified",
     });
     return errorResponse(
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.status : 400,

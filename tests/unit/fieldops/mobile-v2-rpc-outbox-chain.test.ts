@@ -145,14 +145,6 @@ function ctxWith(
   return { supabase, activeRole: "driver", outbox };
 }
 
-/** `callRpcOrEnqueue` awaits `outbox.enqueue` before re-throwing, so the
- *  queued write is durably persisted by the time the rejection settles.
- *  `flushTasks` is a belt-and-braces drain of any trailing microtask (e.g.
- *  the trace-event emit) before assertions read the spy. */
-function flushTasks(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 // Representative param payloads for the 20 write RPCs every sheet submits.
 // callRpcOrEnqueue forwards `params` verbatim to the outbox, so this also
 // asserts no parameter is dropped/renamed in the offline path.
@@ -193,7 +185,6 @@ describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
       const ctx = ctxWith(offlineSupabase(), outbox);
 
       await expect(callRpcOrEnqueue(ctx, rpc, params)).rejects.toThrow(rpc);
-      await flushTasks();
 
       expect(outbox.calls).toHaveLength(1);
       const enqueued = outbox.calls[0];
@@ -213,7 +204,6 @@ describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
     await expect(
       callRpcOrEnqueue(ctx, "submit_fieldops_proof_v1", { p_stop_id: "s", p_idempotency_key: newIdempotencyKey() }),
     ).rejects.toThrow();
-    await flushTasks();
     expect(outbox.calls).toHaveLength(1);
   });
 
@@ -230,7 +220,6 @@ describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
     await expect(
       callRpcOrEnqueue(ctx, "ui_confirm_route_run_departure_v1", { p_input: pInput }),
     ).rejects.toThrow("ui_confirm_route_run_departure_v1");
-    await flushTasks();
 
     expect(outbox.calls).toEqual([
       { rpc: "ui_confirm_route_run_departure_v1", args: { p_input: pInput } },
@@ -245,6 +234,14 @@ describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
 // ---------------------------------------------------------------------------
 
 describe("callRpcOrEnqueue — deterministic failures surface without enqueue", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   const NON_RETRYABLE: ReadonlyArray<[string, string]> = [
     ["RLS denial 42501 (fieldops_v2_kyc_docs)", '42501: new row violates row-level security policy for table "fieldops_v2_kyc_docs"'],
     ["data exception 22001", "22001: value too long for type character varying(32)"],
@@ -268,7 +265,7 @@ describe("callRpcOrEnqueue — deterministic failures surface without enqueue", 
           p_idempotency_key: newIdempotencyKey(),
         }),
       ).rejects.toThrow();
-      await flushTasks();
+      await jest.advanceTimersByTimeAsync(0);
       expect(outbox.calls).toHaveLength(0);
     },
   );
@@ -279,6 +276,14 @@ describe("callRpcOrEnqueue — deterministic failures surface without enqueue", 
 // ---------------------------------------------------------------------------
 
 describe("callRpcOrEnqueue — success + resilience", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   test("success returns the server payload and enqueues nothing", async () => {
     const outbox = createOutboxSpy();
     const supabase = okSupabase();
@@ -289,7 +294,7 @@ describe("callRpcOrEnqueue — success + resilience", () => {
     })) as { decision_log_id?: unknown };
     expect(String(result.decision_log_id)).toMatch(/^dl-/);
     expect(supabase.__calls[0]?.schema).toBe("api");
-    await flushTasks();
+    await jest.advanceTimersByTimeAsync(0);
     expect(outbox.calls).toHaveLength(0);
   });
 
@@ -315,7 +320,7 @@ describe("callRpcOrEnqueue — success + resilience", () => {
         p_idempotency_key: newIdempotencyKey(),
       }),
     ).rejects.toThrow("schema('api')");
-    await flushTasks();
+    await jest.advanceTimersByTimeAsync(0);
     expect(rootCalls).toHaveLength(0);
     expect(outbox.calls).toHaveLength(0);
   });
@@ -333,7 +338,6 @@ describe("callRpcOrEnqueue — success + resilience", () => {
         p_idempotency_key: newIdempotencyKey(),
       }),
     ).rejects.toThrow(/requires a connected supabase client/);
-    await flushTasks();
     expect(outbox.calls).toHaveLength(1);
     expect(outbox.calls[0]?.rpc).toBe("submit_fieldops_proof_v1");
   });
@@ -359,7 +363,6 @@ describe("offline -> reconnect drain chain", () => {
     await expect(
       callRpcOrEnqueue(ctxWith(offlineSupabase(), outbox), "submit_fieldops_proof_v1", params),
     ).rejects.toThrow();
-    await flushTasks();
     expect(await outbox.countPending()).toBe(1);
 
     // Device reconnects — the drainer replays through a healthy client.
@@ -383,7 +386,6 @@ describe("offline -> reconnect drain chain", () => {
       p_route_run_id: "046b311e-33d2-4d07-802f-694d8698a1eb",
       p_idempotency_key: newIdempotencyKey(),
     }).catch(() => undefined);
-    await flushTasks();
     expect(await outbox.countPending()).toBe(1);
 
     const drain = await drainMobileV2Outbox({ supabase: offlineSupabase(), outbox });

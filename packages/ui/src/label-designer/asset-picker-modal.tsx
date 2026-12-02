@@ -6,8 +6,6 @@ import { createUiTranslator } from "../i18n";
 import type { AssetItem } from "./types";
 import { AssetThumbnail } from "./asset-thumbnail";
 
-const t = createUiTranslator("ui.labelDesigner.assets");
-
 type AssetPickerModalProps = {
   open: boolean;
   assets: AssetItem[];
@@ -23,6 +21,7 @@ export function AssetPickerModal({
   onSelect,
   onClose,
 }: AssetPickerModalProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.assets"), []);
   const prefix = testIdPrefix || "asset-picker";
   const [search, setSearch] = React.useState("");
 
@@ -49,7 +48,7 @@ export function AssetPickerModal({
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-ui-ink">{t("selectAsset")}</h3>
           <Button type="button" size="sm" variant="ghost" onClick={onClose}>
-            Close
+            {t("close")}
           </Button>
         </div>
 

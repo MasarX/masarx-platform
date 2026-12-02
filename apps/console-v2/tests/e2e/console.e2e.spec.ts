@@ -57,12 +57,14 @@ test('Story 01 · Login — dashboard renders with KPIs for seeded operator', as
   await gotoSurface(page, '/');
   // KPI strip is the load-bearing dashboard widget (kpi_strip in DEFAULT_VIEWS).
   // The DashboardModule renders >=4 KPI cards in the default view.
-  const kpiCount = await page.locator('.kpi').count();
-  expect(kpiCount, 'Expected dashboard to render >=4 KPI cards').toBeGreaterThanOrEqual(4);
+  // Retrying checks: the shell header can render before the KPI strip.
+  await expect(page.locator('.kpi').nth(3), 'Expected dashboard to render >=4 KPI cards').toBeAttached();
   // Sidebar nav is populated → the IdentityProvider resolved capabilities and
   // the navigation registry rendered.
-  const navItems = await page.locator('.sidenav .nav-item, .sidenav .nav-domain').count();
-  expect(navItems, 'Expected sidebar nav to be populated').toBeGreaterThanOrEqual(5);
+  await expect(
+    page.locator('.sidenav .nav-item, .sidenav .nav-domain').nth(4),
+    'Expected sidebar nav to be populated',
+  ).toBeAttached();
 });
 
 test('Story 01B @live-readiness - Tenant readiness proves onboarding defaults before first traffic', async ({
@@ -358,11 +360,12 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
 test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Feature flags/i, '/platform/feature-flags');
 
-  // First flag row → drawer/editor opens.
-  await clickFirstDataTableRow(page);
+  // The URL can change before the dashboard gives way to the feature flags table.
+  await page.getByRole('cell', { name: 'unified_dispatch_v2', exact: true }).click();
 
-  // Switch to the rollout tab.
-  await page.locator('[data-testid="ff-tab-rollout"]').click();
+  const editor = page.getByRole('dialog', { name: 'Unified dispatch v2', exact: true });
+  await expect(editor, 'Expected the Unified dispatch v2 flag editor to open').toBeVisible();
+  await editor.getByTestId('ff-tab-rollout').click();
 
   // Adjust the rollout slider to a known value (50%) so the post-success
   // assertion can verify the value rendered alongside the toast.

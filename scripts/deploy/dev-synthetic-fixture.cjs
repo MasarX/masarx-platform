@@ -6,8 +6,8 @@ const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
 
 const insertSyntheticShipment = `INSERT INTO public.shipments
-  (id, organization_id, client_id, tracking_number, service_type, status)
-  SELECT id, organization_id, client_id, tracking_number, 'delivery', 'pending' FROM shipment_fixture`;
+  (id, organization_id, client_id, tracking_number, sender_id, recipient_id, service_type, status)
+  SELECT id, organization_id, client_id, tracking_number, sender_id, recipient_id, 'delivery', 'pending' FROM shipment_fixture`;
 
 const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -70,8 +70,8 @@ async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
     await db.query('INSERT INTO public.clients (id, organization_id, name, slug) VALUES ($1, $2, $3, $3)',
       [clientId, organizationId, tag]);
     await seedUser(db, fixture, userId);
-    await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number) AS (
-      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text)
+    await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number, sender_id, recipient_id) AS (
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, NULL::uuid, NULL::uuid)
     ) ${insertSyntheticShipment}`, [shipmentId, organizationId, clientId, tracking]);
     await seedExtra?.(db, fixture, userId);
   });
@@ -266,7 +266,9 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) throw failure;
+        if (!cleanupErrors.length) {
+          throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
+        }
       }
     }
   }

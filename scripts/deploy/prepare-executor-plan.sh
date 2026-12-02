@@ -45,13 +45,6 @@ ca_file=config/certs/supabase-prod-ca-2021.crt
 printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' "$ca_file" |
   sha256sum --check --status 2>/dev/null || refuse
 
-if [[ $mode == screen ]]; then
-  printf '%s\n' \
-    '8c058adc29406ccde8ca90bb4ed4f13dab246d2067291d1ebe177c18e79f925a  config/deploy/dev-archive-receipt-delta.json' \
-    '04aa501a28a8c7645e4888b09c39d8def981e5d6cb3f750736dbc71cbd0b1e7d  scripts/deploy/reconcile-dev-archive-receipt.sql' |
-    sha256sum --check --status 2>/dev/null || refuse
-fi
-
 state="$(
   PGHOST="$pooler" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.$SUPABASE_PROJECT_REF" \
     PGPASSWORD="$SUPABASE_DB_PASSWORD" PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" \
@@ -113,36 +106,6 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 \i scripts/deploy/dev-executor-plan-diagnostic.sql
 ROLLBACK;
 \echo :executor_plan_report
-SELECT :'applied_revision' < '20261130173718' AS archive_reconciliation_pending \gset
-\if :executor_plan_ok
-\elif :archive_reconciliation_pending
-\setenv EXECUTOR_PLAN_REPORT :executor_plan_report
-\set archive_reconciliation_matches `node scripts/deploy/match-dev-archive-receipt-delta.cjs`
-\if :archive_reconciliation_matches
-\set original_executor_plan_report :executor_plan_report
--- Recheck under the same lock used by the archive job and receipt-guarded migrations.
-BEGIN ISOLATION LEVEL REPEATABLE READ;
-SET LOCAL lock_timeout = '8s';
-LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
-\i scripts/deploy/dev-executor-plan-diagnostic.sql
-SELECT :'executor_plan_report'::jsonb->'seal_valid' = 'true'::jsonb
-  AND :'executor_plan_report'::jsonb->'delta' = :'original_executor_plan_report'::jsonb->'delta'
-  AS archive_reconciliation_matches \gset
-\if :archive_reconciliation_matches
-\i scripts/deploy/reconcile-dev-archive-receipt.sql
-\i scripts/deploy/dev-executor-plan-diagnostic.sql
-\if :executor_plan_ok
-COMMIT;
-\echo dev_archive_receipt_reconciled
-\else
-ROLLBACK;
-\endif
-\else
-ROLLBACK;
-\endif
-\echo :executor_plan_report
-\endif
-\endif
 \if :executor_plan_ok
 \else
 \echo executor_plan_held

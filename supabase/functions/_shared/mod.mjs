@@ -30,6 +30,15 @@ export const readEnv = (primary, fallbacks = []) => {
   return "";
 };
 
+// The inbound gateway and the worker's configured gateway can be on different networks.
+export const resolveSupabaseUrl = (configuredUrl) => {
+  try {
+    return new URL(configuredUrl).origin;
+  } catch {
+    return configuredUrl.replace(/\/+$/g, "");
+  }
+};
+
 // Prefer over-redaction to prevent accidental credential leakage in structured logs.
 // Match common secret-bearing keys including prefixed header names (e.g. x-webhook-token, x-signature, x-hub-signature-256).
 const LOG_SENSITIVE_KEY_PATTERN =

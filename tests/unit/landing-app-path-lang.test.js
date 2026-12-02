@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { act, waitFor } = require('@testing-library/react');
 
 function loadLandingApp({
   url,
@@ -56,7 +57,7 @@ describe('landing app language routing', () => {
     }) });
     loadLandingApp({ url: 'http://localhost/?motion=on', runtime: { clientsEndpoint: '/clients' },
       fetchImpl: fetchMock, extraHtml: '<div data-clients-row></div>' });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelectorAll('.client-ref')).toHaveLength(6));
     const cards = [...document.querySelectorAll('.client-ref')];
     expect(cards).toHaveLength(6);
     expect(cards.slice(0, 3).every((card) => !card.hasAttribute('aria-hidden'))).toBe(true);
@@ -69,8 +70,8 @@ describe('landing app language routing', () => {
       fetchImpl: fetchMock, extraHtml: sharedIntakeHtml() });
     if (action === 'tenant') document.querySelector('[data-tenant-signup-submit]').click();
     else document.querySelector('[data-contact-form]').dispatchEvent(new Event('submit', { cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
     const status = document.querySelector(action === 'tenant' ? '[data-tenant-signup-status]' : '[data-contact-status]');
+    await waitFor(() => expect(status.textContent).toMatch(/timed out/i));
     expect(status.textContent).toMatch(/timed out/i);
     expect(document.querySelector('[name="email"]').value).toBe('qa@example.test');
   });
@@ -95,13 +96,13 @@ describe('landing app language routing', () => {
         + '<section data-track-stage="results"><div data-track-request-banner hidden><span data-track-request-banner-badge></span><p data-track-request-banner-text></p><p data-track-request-banner-case hidden></p></div>'
         + '<form data-track-reschedule-form><select name="requested_date" data-track-date-select></select><textarea name="notes"></textarea><button type="submit">Send</button></form>'
         + '<p data-track-reschedule-status></p><button type="button" data-track-reset>Reset</button></section></main>' });
-    for (const selector of ['[data-track-lookup-form]', '[data-track-verify-form]']) {
-      document.querySelector(selector).dispatchEvent(new Event('submit', { cancelable: true }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const [stage, nextStage] of [['lookup', 'verify'], ['verify', 'results']]) {
+      document.querySelector(`[data-track-${stage}-form]`).dispatchEvent(new Event('submit', { cancelable: true }));
+      await waitFor(() => expect(document.querySelector(`[data-track-stage="${nextStage}"]`).hidden).toBe(false));
     }
     document.querySelector('[data-track-date-select]').value = '2026-09-08';
     document.querySelector('[data-track-reschedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-track-request-banner]').hidden).toBe(false));
     expect(fetchMock).toHaveBeenCalledTimes(3);
     const reference = document.querySelector('[data-track-request-banner-case]');
     expect(reference.hidden).toBe(!caseId);
@@ -122,7 +123,7 @@ describe('landing app language routing', () => {
       loadLandingApp({ url: 'http://localhost/', runtime: { contactEndpoint: '/contact' },
         fetchImpl: fetchMock, extraHtml: sharedIntakeHtml() });
       document.querySelector('[data-contact-form]').dispatchEvent(new Event('submit', { cancelable: true }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await waitFor(() => expect(document.querySelector('[data-contact-status]').textContent).toContain('actual-reference'));
       const text = document.querySelector('[data-contact-status]').textContent;
       expect(text).toContain('actual-reference');
       expect(text).not.toContain('not-a-reference');
@@ -140,7 +141,7 @@ describe('landing app language routing', () => {
     loadLandingApp({ url: 'http://localhost/', runtime: { tenantSignupEndpoint: '/tenant' },
       fetchImpl: fetchMock, extraHtml: sharedIntakeHtml() });
     document.querySelector('[data-tenant-signup-submit]').click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-tenant-signup-status]').textContent).toContain('state-reference'));
     const text = document.querySelector('[data-tenant-signup-status]').textContent;
     expect(text).toContain(expected);
     expect(text).toContain('state-reference');
@@ -197,7 +198,7 @@ describe('landing app language routing', () => {
       htmlLang: lang, runtime: { contactEndpoint: '/contact', tenantSignupEndpoint: '/tenant' },
       fetchImpl: fetchMock, extraHtml: sharedIntakeHtml() });
     document.querySelector('[data-tenant-signup-submit]').click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-tenant-signup-status]').textContent).toContain('tenant-receipt-1'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/tenant');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
@@ -232,7 +233,7 @@ describe('landing app language routing', () => {
       request_context: 'first_tenant', website_url: 'https://edited.example.test' };
     Object.entries(edits).forEach(([name, value]) => { document.querySelector(`[name="${name}"]`).value = value; });
     document.querySelector('[data-tenant-signup-submit]').click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-tenant-signup-status]').textContent).toBe(message));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const status = document.querySelector('[data-tenant-signup-status]');
     expect(status.textContent).toBe(message);
@@ -258,7 +259,7 @@ describe('landing app language routing', () => {
       runtime: { tenantSignupEndpoint: '/tenant' }, fetchImpl: fetchMock, extraHtml: sharedIntakeHtml() });
     document.querySelector('[name="email"]').value = 'edited@example.test';
     document.querySelector('[data-tenant-signup-submit]').click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-tenant-signup-status]').textContent).toContain(receipt));
     const status = document.querySelector('[data-tenant-signup-status]');
     expect(status.textContent).toContain(receipt);
     expect(status.classList.contains('is-success')).toBe(true);
@@ -276,7 +277,7 @@ describe('landing app language routing', () => {
     document.querySelector('[data-tenant-signup-submit]').dispatchEvent(new Event('click'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     settle({ ok: true, text: async () => JSON.stringify({ ok: true, request_id: 'one' }) });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-tenant-signup-status]').textContent).toContain('one'));
   });
 
   test.each([
@@ -301,7 +302,7 @@ describe('landing app language routing', () => {
     loadLandingApp({ url: 'http://localhost/', runtime: { tenantSignupEndpoint: '/tenant' },
       fetchImpl: fetchMock, extraHtml: sharedIntakeHtml() });
     document.querySelector('[data-tenant-signup-submit]').click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-tenant-signup-status]').classList.contains('is-error')).toBe(true));
     expect(document.querySelector('[data-tenant-signup-status]').classList.contains('is-error')).toBe(true);
     expect(document.querySelector('[data-tenant-signup-submit]').disabled).toBe(false);
   });
@@ -317,7 +318,7 @@ describe('landing app language routing', () => {
     host.appendChild(input);
     const form = document.querySelector('[data-contact-form]');
     form.dispatchEvent(new Event('submit', { cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(form.querySelector('[type="submit"]').disabled).toBe(false));
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).turnstile_token).toBe('single-use-token');
     expect(input.getAttribute('value')).toBeNull();
     form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -360,7 +361,7 @@ describe('landing app language routing', () => {
         + '<button type="submit">Apply</button></form><p data-driver-status></p>'
         + '<form data-driver-status-form><input name="status_token"><button type="submit">Status</button></form><p data-driver-status-lookup></p>' });
     document.querySelector('[data-driver-form]').dispatchEvent(new Event('submit', { cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-status]').textContent).toMatch(/approved/i));
     expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(['/driver', '/status']);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).page_url).toBe(window.location.href);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).entry_key).toBe('fixture-driver-entry');
@@ -402,12 +403,11 @@ describe('landing app language routing', () => {
     submit(documents);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     finishFirst(response(order === 'status-first' ? oldStatus : accepted));
-    await new Promise((resolve) => setTimeout(resolve, 0));
     if (order === 'status-first') {
-      expect(documents.hidden).toBe(false);
+      await waitFor(() => expect(documents.hidden).toBe(false));
       submit(signup);
-      await new Promise((resolve) => setTimeout(resolve, 0));
     }
+    await waitFor(() => expect(document.querySelector('[data-driver-status]').textContent).toMatch(/approved/i));
     expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(order === 'status-first'
       ? ['/status', '/driver', '/status'] : ['/driver', '/status']);
     expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body)).toEqual({ token: 'new-token' });
@@ -434,7 +434,7 @@ describe('landing app language routing', () => {
       fetchImpl: fetchMock, extraHtml: driverIdentityHtml() });
     const submit = (selector) => document.querySelector(selector).dispatchEvent(new Event('submit', { cancelable: true }));
     submit('[data-driver-status-form]');
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-documents-form]').hidden).toBe(false));
     submit('[data-driver-documents-form]');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ token: 'old-token', mode: 'readback', retry_key: 'owned-retry' });
@@ -442,7 +442,7 @@ describe('landing app language routing', () => {
     submit('[data-driver-status-form]');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     finishDocuments(response({ ok: true, application_state: 'documents_resubmitted' }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-status-lookup]').classList.contains('is-success')).toBe(true));
     expect(document.querySelector('[data-driver-documents-form]').hidden).toBe(true);
     expect(document.querySelector('[data-driver-status]').textContent).not.toContain('new-request');
     } finally {
@@ -458,7 +458,7 @@ describe('landing app language routing', () => {
     loadLandingApp({ url: 'http://localhost/', runtime: { driverSignupEndpoint: '/driver', driverSignupEntryKey: 'fixture-driver-entry', driverApplicationStatusEndpoint: '/status' },
       fetchImpl: fetchMock, extraHtml: driverIdentityHtml() });
     document.querySelector('[data-driver-form]').dispatchEvent(new Event('submit', { cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-status-lookup]').classList.contains('is-error')).toBe(true));
     expect(document.querySelector('[data-driver-status-lookup]').classList.contains('is-error')).toBe(true);
     expect(document.querySelector('[data-driver-documents-form]').hidden).toBe(true);
     expect(document.querySelector('[data-driver-status]').textContent).toContain('accepted-request');
@@ -712,15 +712,16 @@ describe('landing app language routing', () => {
       });
     };
 
-    resolveFirst({
-      ok: true,
-      text: () => {
-        markFirstBodyRead();
-        return Promise.resolve(JSON.stringify({ ok: true, step: 'verify' }));
-      },
+    await act(async () => {
+      resolveFirst({
+        ok: true,
+        text: () => {
+          markFirstBodyRead();
+          return Promise.resolve(JSON.stringify({ ok: true, step: 'verify' }));
+        },
+      });
+      await firstBodyRead;
     });
-    await firstBodyRead;
-    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(status.textContent).toContain('Working on your request');
 
     const newestTerminalStatus = waitForStatus('Too many attempts');
@@ -979,8 +980,7 @@ describe('landing app language routing', () => {
       extraHtml: '<div data-clients-row></div>',
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelectorAll('.client-ref')).toHaveLength(2));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll('.client-ref').length).toBe(2);
@@ -1043,7 +1043,7 @@ describe('landing app language routing', () => {
 
     const form = document.querySelector('[data-contact-form]');
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(form.querySelector('[type="submit"]').disabled).toBe(false));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/contact-intake');
@@ -1068,7 +1068,7 @@ describe('landing app language routing', () => {
       extraHtml: '<form data-contact-form><input name="email" type="email" value="local@example.test" required /><input name="organization_name" value="Example" required /><button type="submit">Send</button></form><p data-contact-status></p>',
     });
     document.querySelector('[data-contact-form]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-contact-status]').classList.contains('is-success')).toBe(true));
     expect(fetchMock).toHaveBeenCalledWith('/__landing-contact', expect.objectContaining({ method: 'POST', credentials: 'omit' }));
     expect(document.querySelector('[data-contact-status]').classList.contains('is-success')).toBe(true);
   });
@@ -1097,7 +1097,7 @@ describe('landing app language routing', () => {
 
     const form = document.querySelector('[data-contact-form]');
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(form.querySelector('[type="submit"]').disabled).toBe(false));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(String(fetchMock.mock.calls[0][1].body || '{}'));
@@ -1229,7 +1229,7 @@ describe('landing app language routing', () => {
     const noteNode = document.querySelector('[data-driver-review-note]');
     const submit = () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     submit();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(noteNode.hidden).toBe(false));
     expect(noteNode.hidden).toBe(false);
     expect(noteNode.textContent).toBe(`${lang === 'ar' ? 'ملاحظة المراجع' : 'Reviewer note'}: ${note}`);
     expect(noteNode.querySelector('img')).toBeNull();
@@ -1241,7 +1241,7 @@ describe('landing app language routing', () => {
     resolveNext({ ok: false, text: async () => JSON.stringify({
       error: { code: 'not_found' }, review_reason: 'MUST NOT DISPLAY',
     }) });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-status-lookup]').classList.contains('is-error')).toBe(true));
     expect(noteNode.hidden).toBe(true);
     expect(noteNode.textContent).toBe('');
   });
@@ -1260,7 +1260,7 @@ describe('landing app language routing', () => {
     });
     const form = document.querySelector('[data-driver-status-form]');
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-review-note]').hidden).toBe(false));
     expect(document.querySelector('[data-driver-review-note]').hidden).toBe(false);
     form.dispatchEvent(event);
     expect(document.querySelector('[data-driver-review-note]').hidden).toBe(true);
@@ -1289,7 +1289,7 @@ describe('landing app language routing', () => {
     resolveOld({ ok: true, text: async () => JSON.stringify({
       ok: true, status: 'rejected', review_reason: 'STALE APPLICATION NOTE',
     }) });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(input.disabled).toBe(false));
     expect(document.querySelector('[data-driver-review-note]').hidden).toBe(true);
     expect(document.body.textContent).not.toContain('STALE APPLICATION NOTE');
     expect(document.querySelector('[data-driver-status-lookup]').textContent).not.toContain('rejected');
@@ -1297,7 +1297,7 @@ describe('landing app language routing', () => {
     expect(input.disabled).toBe(false);
     input.value = 'NEW-TOKEN';
     submit();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(document.querySelector('[data-driver-review-note]').textContent).toContain('Current application note'));
     expect(document.querySelector('[data-driver-review-note]').textContent).toContain('Current application note');
   });
 
@@ -1394,22 +1394,22 @@ describe('landing app language routing', () => {
           expect(link.textContent).toBe(window.MASARX_LANDING.i18n[results ? 'track_nav_actions' : 'track_nav_lookup'][lang]);
         });
       };
-      const submit = async (selector) => {
-        document.querySelector(selector).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+      const submit = async (stage, nextStage) => {
+        document.querySelector(`[data-track-${stage}-form]`).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await waitFor(() => expect(document.querySelector(`[data-track-stage="${nextStage}"]`).hidden).toBe(false));
       };
       expectLinks(false);
-      await submit('[data-track-lookup-form]');
+      await submit('lookup', 'verify');
       expect(document.querySelector('[data-track-stage="verify"]').hidden).toBe(false);
       expectLinks(false);
       document.querySelector('[data-track-back]').click();
       expect(document.querySelector('[data-track-stage="lookup"]').hidden).toBe(false);
       expectLinks(false);
-      await submit('[data-track-lookup-form]');
+      await submit('lookup', 'verify');
       document.querySelector('[data-track-requests-link]').click();
       expect(document.querySelector('[data-track-stage="lookup"]').hidden).toBe(false);
-      await submit('[data-track-lookup-form]');
-      await submit('[data-track-verify-form]');
+      await submit('lookup', 'verify');
+      await submit('verify', 'results');
       expectLinks(true);
       expect(document.querySelector('[data-track-stage="results"]').hidden).toBe(false);
       document.querySelector('[data-track-reset]').click();

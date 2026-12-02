@@ -24,56 +24,6 @@ function formatContextFallbackValue(value: string | null | undefined) {
   return buildLookupFallbackValue(value);
 }
 
-export const DEFAULT_SHIPMENT_SERVICE_OPTIONS: readonly LookupOption[] = [
-  { value: "delivery", label: "Delivery", sortOrder: 1, isDefault: true },
-  { value: "pickup", label: "Pickup", sortOrder: 2, isDefault: false },
-  { value: "swap", label: "Swap", sortOrder: 3, isDefault: false },
-  { value: "return_to_origin", label: "Return to Origin", sortOrder: 4, isDefault: false },
-];
-
-export const DEFAULT_SHIPMENT_CREATE_STATUS_OPTIONS: readonly LookupOption[] = [
-  { value: STATUS_PENDING, label: "Pending", sortOrder: 1, isDefault: true },
-  { value: STATUS_CREATED, label: "Created", sortOrder: 5, isDefault: false },
-];
-
-export const DEFAULT_LANGUAGE_CODE_OPTIONS: readonly LookupOption[] = [
-  { value: "ar", label: "Arabic", sortOrder: 10, isDefault: true },
-  { value: "en", label: "English", sortOrder: 20, isDefault: false },
-];
-
-export const DEFAULT_SHIPMENT_REFERENCE_TYPE_OPTIONS: readonly LookupOption[] = [
-  {
-    value: "client_reference_number",
-    label: "Client Reference",
-    sortOrder: 10,
-    isDefault: false,
-  },
-  {
-    value: "carrier_reference_number",
-    label: "Carrier Reference",
-    sortOrder: 20,
-    isDefault: false,
-  },
-  {
-    value: "logistics_reference_number",
-    label: "Logistics Reference",
-    sortOrder: 30,
-    isDefault: false,
-  },
-  {
-    value: "platform_reference_number",
-    label: "Platform Reference",
-    sortOrder: 40,
-    isDefault: false,
-  },
-  {
-    value: "legacy_lmd_system_reference",
-    label: "Legacy LMD Reference",
-    sortOrder: 90,
-    isDefault: false,
-  },
-];
-
 export const SHIPMENT_CREATE_STATUS_VALUES: ReadonlySet<string> = new Set([
   STATUS_PENDING,
   STATUS_CREATED,

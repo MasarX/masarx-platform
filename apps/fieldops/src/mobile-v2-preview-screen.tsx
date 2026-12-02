@@ -24,7 +24,7 @@ import * as Network from "expo-network";
 import { confirmMobileV2Action } from "./mobile-v2-confirm";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import type { MobileThemeMode } from "./mobile-shell-display";
+import type { MobileDisplayPolicy, MobileThemeMode } from "./mobile-shell-display";
 import type { AppliedTheme, ThemeTokens } from "./mobile-theme";
 
 import { FxIcon } from "./mobile-v2-icon";
@@ -61,7 +61,6 @@ import {
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
   MOBILE_V2_DEVICE_ID_STORAGE_KEY,
   MOBILE_V2_DRIVER_SHIFT_CLOSE_READBACK_FAILED_MESSAGE,
-  MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
   buildMobileV2OpsSessionReadbackInput,
   buildMobileV2EndDriverShiftInput,
   buildMobileV2StartDriverShiftInput,
@@ -2759,12 +2758,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       readinessLabel:
         loaderSessionError ??
         (activeOpsSessionId !== null
-          ? "session ready"
+          ? strings.more.readinessSessionReady
           : policyContext === null
-          ? "loader session policy missing active bay"
+          ? strings.more.readinessLoaderNoBay
           : online && registeredDeviceId !== null
-            ? "auth ok - loader policy ready"
-            : "connect online and register device"),
+            ? strings.more.readinessLoaderReady
+            : strings.more.readinessRegisterDevice),
       onStartSession: handleStartLoaderSession,
     };
   }, [
@@ -2781,6 +2780,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     loaderSessionMutating,
     online,
     registeredDeviceId,
+    strings.more,
   ]);
   const activePodPolicy = React.useMemo(
     () => resolveMobileV2PodPolicyForStop(podPolicy, liveStop.proofChecklist),
@@ -4067,18 +4067,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     if (driverShiftReadinessAllowsStart) return props.driverShift;
     return {
       ...props.driverShift,
-      readinessLabel: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+      readinessLabel: strings.more.readinessPreShiftBlocked,
       onStartShift: () => {
-        setPreShiftReadbackError(MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE);
+        setPreShiftReadbackError(strings.more.readinessPreShiftBlocked);
         setActiveTabId("mobile-pre-shift");
         setToast({
           id: `driver-shift-readiness-${Date.now()}`,
-          message: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+          message: strings.more.readinessPreShiftBlocked,
           kind: "warning",
         });
       },
     };
-  }, [driverShiftReadinessAllowsStart, props.driverShift]);
+  }, [driverShiftReadinessAllowsStart, props.driverShift, strings.more]);
 
   // Incident type registry is resolved via mobile_incident_policy; the
   // fixture is the preview/offline fallback only (B1 / I2).
@@ -4698,7 +4698,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             activeThemeKey={ctx.themeKey}
-            availableThemeKeys={MOBILE_V2_THEME_KEYS}
+            availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
             activeRole={activeRole}
             availableRoles={availableRoles}
@@ -7889,9 +7889,9 @@ export interface MobileV2NativeShellProps {
    */
   readonly queryClient?: QueryClient;
   /**
-   * App theme resolved once in App.tsx `MobileThemeBoot` (tenant display
-   * policy + stored mode). The V2 body paints its own display-pref theme;
-   * these cover the backdrop and the status bar until those prefs load.
+   * App theme resolved once in App.tsx `MobileThemeBoot` from the theme the
+   * V2 provider reports (#992), or the tenant display policy before that.
+   * These cover the backdrop and the status bar until the V2 prefs load.
    */
   readonly selectedThemeMode?: MobileThemeMode;
   readonly themeTokens?: ThemeTokens;
@@ -7900,6 +7900,8 @@ export interface MobileV2NativeShellProps {
   readonly localStores: MobileV2LocalStores;
   /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
   readonly lookupCache?: MobileV2LookupCache;
+  /** #992: tenant display policy from App.tsx; the V2 theme and Display choices follow it. */
+  readonly displayPolicy?: MobileDisplayPolicy;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8294,9 +8296,7 @@ function MobileV2NativeShellBody(props: {
       canStart: connectivity.online && deviceId !== null,
       isMutating: shiftMutating,
       deviceRegistrationFailed,
-      readinessLabel:
-        shiftError ??
-        (connectivity.online && deviceId !== null ? "auth ok - device online" : "connect online and register device"),
+      readinessLabel: shiftError,
       onStartShift: handleStartDriverShift,
       onEndShift: handleEndDriverShift,
     }),
@@ -8396,7 +8396,7 @@ export function MobileV2NativeShell(
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
       <QueryClientProvider client={queryClient}>
         <MobileV2RpcProvider value={rpcContext}>
-          <MobileV2ThemeProvider storage={storage}>
+          <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
             <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
