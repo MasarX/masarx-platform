@@ -11,7 +11,16 @@ const providerOrigins = {
 };
 
 function requiredStagingPublishers({ jobs }) {
-  const publishers = Object.keys(jobs).filter(name => Object.hasOwn(jobs[name].outputs ?? {}, 'staging_healthy'));
+  // The database exports this inventory and the summary consumes it.
+  const publishers = Object.keys(jobs).filter(name => {
+    const environment = jobs[name].environment;
+    return name !== 'database' && name !== 'summary' && (environment?.name ?? environment) !== 'dev';
+  });
+  for (const name of publishers) {
+    if (!Object.hasOwn(jobs[name].outputs ?? {}, 'staging_healthy') || !jobs.summary.needs.includes(name)) {
+      throw new Error(`staging publisher missing health output or summary dependency: ${name}`);
+    }
+  }
   if (!publishers.length) throw new Error('missing staging publisher inventory');
   return publishers;
 }

@@ -64,12 +64,10 @@ test('the staging caller inherits the required health checks from the deploy wor
 });
 
 test('every staging web deploy job declares its health outcome and is a direct summary dependency', () => {
-  const stagePublishers = Object.entries(jobs)
-    .filter(([name, job]) => name !== 'database' && job.steps?.some(step => step.id === 'deploy')
-      && job.environment !== 'dev' && !job.if?.includes("inputs.environment != 'stg'"))
-    .map(([name]) => name);
-  expect(requiredStagingPublishers(deployWorkflow)).toEqual(stagePublishers);
-  expect(jobs.summary.needs).toEqual(expect.arrayContaining(stagePublishers));
+  expect(requiredStagingPublishers(deployWorkflow)).toEqual(
+    expect.arrayContaining(['console', 'console-v2-stg', 'portal', 'landing-stg', 'ingress']),
+  );
+  expect(jobs.landing.environment).toBe('dev');
   expect(jobs.database.outputs.staging_publishers).toBe('${{ steps.staging-health.outputs.staging_publishers }}');
   expect(jobs.database.steps.find(step => step.id === 'staging-health').run)
     .toContain('node scripts/deploy/stg-health.cjs database');
@@ -81,6 +79,18 @@ test('every staging web deploy job declares its health outcome and is a direct s
   expect(consoleV2.outputs.staging_healthy).toBe(
     "${{ steps.deploy.outcome == 'success' && steps.deploy.outputs.superseded != 'true' }}",
   );
+});
+
+test('a new staging publisher needs health evidence and a direct summary dependency regardless of step ID', () => {
+  const extra = { environment: 'stg', steps: [{ id: 'publish', run: 'publish' }] };
+  const candidate = { jobs: { ...jobs, extra, summary: { ...jobs.summary, needs: [...jobs.summary.needs, 'extra'] } } };
+
+  expect(() => requiredStagingPublishers(candidate)).toThrow('staging publisher missing health output or summary dependency: extra');
+  extra.outputs = { staging_healthy: "${{ steps.publish.outcome == 'success' }}" };
+  candidate.jobs.summary.needs = jobs.summary.needs;
+  expect(() => requiredStagingPublishers(candidate)).toThrow('staging publisher missing health output or summary dependency: extra');
+  candidate.jobs.summary.needs = [...jobs.summary.needs, 'extra'];
+  expect(requiredStagingPublishers(candidate)).toContain('extra');
 });
 
 test('staging admission requires database health and every publisher result and health outcome', () => {
@@ -107,6 +117,12 @@ test('staging admission requires database health and every publisher result and 
   });
 
   expect(evaluate().status).toBe(0);
+  const extraSkipped = evaluate({
+    STAGING_PUBLISHERS: JSON.stringify([...publishers, 'extra']),
+    RESULTS: JSON.stringify({ ...results, extra: { result: 'skipped' } }),
+  });
+  expect(extraSkipped.status).toBe(1);
+  expect(extraSkipped.stderr).toContain('Required staging publishers did not pass health checks: extra');
   expect(evaluate({ DATABASE_READY: 'false' }).status).toBe(1);
   expect(evaluate({ STAGING_PUBLISHERS: '' }).status).toBe(1);
   for (const name of publishers) {

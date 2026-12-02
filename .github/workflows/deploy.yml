@@ -1439,7 +1439,7 @@ jobs:
       (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    environment: ${{ inputs.environment || 'dev' }}
+    environment: dev
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency: &landing-concurrency
