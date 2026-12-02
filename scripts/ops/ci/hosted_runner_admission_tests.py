@@ -130,6 +130,8 @@ class AdmissionTest(unittest.TestCase):
 
         def run(command, **kwargs):
             self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL, f"stdin inherited by {command[0]}")
+            if command[0] == "git":
+                return subprocess.CompletedProcess(command, 0)
             if command[0] == "node":
                 return subprocess.CompletedProcess(command, 0, stdout=json.dumps(plan))
             # A synthetic App reader insists on EOF before returning its fixture.
@@ -148,7 +150,7 @@ class AdmissionTest(unittest.TestCase):
                     "admission", "--repository", REPO, "--reserve-sha", PR["sha"], "--hook",
                 ]):
                     self.assertEqual(gate.main(), 0)
-            self.assertEqual(child.call_count, 3)
+            self.assertEqual(child.call_count, 4)
             state = json.loads((Path(directory) / "admission.json").read_text(encoding="utf-8"))
             self.assertIsNone(state["refresh_error"])
             self.assertEqual(state["reservations"][0]["planned"], 24)
@@ -302,12 +304,35 @@ class AdmissionTest(unittest.TestCase):
             ))
         self.assertEqual(state["refresh_error"], "invalid refresh data (KeyError)")
 
-    def test_planner_refusal_names_phase_and_exit_code(self):
-        failure = subprocess.CalledProcessError(9, ["node"], stderr=b"untrusted detail")
-        with patch.object(gate.subprocess, "run", side_effect=failure):
-            with self.assertRaisesRegex(gate.ReadUnavailable, r"workflow plan command failed \(exit=9\)") as error:
-                gate.read_plan(PR["sha"], PR["sha"], "pull_request", None)
-        self.assertNotIn("untrusted detail", str(error.exception))
+    def test_plan_fetches_the_exact_missing_reserve_before_calculating_budget(self):
+        source, reserve = PR["sha"], "b" * 40
+        plan = {"planned": 24, "reserve": RESERVE, "mergeGroup": MERGE_GROUP, "downstream": []}
+        success = subprocess.CompletedProcess([], 0, stdout=json.dumps(plan))
+        missing = subprocess.CalledProcessError(1, ["git"])
+        with patch.dict(os.environ, {"HOSTED_RUNNER_RESERVE_SOURCE_DIR": "reserve-clone"}), \
+                patch.object(gate.subprocess, "run", side_effect=[missing, success, success]) as run:
+            self.assertEqual(gate.read_plan(source, reserve, "pull_request", None), plan)
+
+        lookup, fetch, budget = run.call_args_list
+        self.assertEqual(lookup.args[0], ["git", "rev-parse", "--verify", "--quiet", reserve + "^{commit}"])
+        self.assertEqual(fetch.args[0], [
+            "git", "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "origin", reserve,
+        ])
+        self.assertEqual(budget.args[0][-3:], [source, reserve, "pull_request"])
+        for call in (lookup, fetch):
+            self.assertEqual(call.kwargs["cwd"], "reserve-clone")
+        for call in (lookup, fetch, budget):
+            self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
+
+    def test_planner_refusal_names_stage_and_exception_type(self):
+        success = subprocess.CompletedProcess([], 0)
+        missing = subprocess.CalledProcessError(1, ["git"])
+        failure = subprocess.CalledProcessError(128, ["untrusted command"], stderr=b"untrusted detail")
+        for first_call, stage in ((success, "budget calculation"), (missing, "reserve fetch")):
+            with self.subTest(stage=stage), patch.object(gate.subprocess, "run", side_effect=[first_call, failure]):
+                with self.assertRaises(gate.ReadUnavailable) as error:
+                    gate.read_plan(PR["sha"], PR["sha"], "pull_request", None)
+                self.assertEqual(str(error.exception), f"workflow plan {stage} failed (CalledProcessError)")
 
     def test_no_private_wiring_literals(self):
         directory = Path(gate.__file__).parent

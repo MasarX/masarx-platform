@@ -408,21 +408,40 @@ def commit(ref):
     ).strip()
 
 
+def plan_command(stage, command, deadline, *, cwd=None, allow_missing=False):
+    try:
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(command, 0)
+        return subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, check=True,
+                              capture_output=True, timeout=timeout)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if allow_missing and isinstance(error, subprocess.CalledProcessError) and error.returncode == 1:
+            return None
+        raise ReadUnavailable(f"workflow plan {stage} failed ({type(error).__name__})") from None
+
+
 def read_plan(source, reserve_source, event, workflow):
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (source, reserve_source)):
+        raise ReadUnavailable("workflow plan input validation failed (ValueError)")
+
+    deadline = time.monotonic() + 20
+    reserve_root = os.environ.get("HOSTED_RUNNER_RESERVE_SOURCE_DIR") or None
+    lookup = ["git", "rev-parse", "--verify", "--quiet", reserve_source + "^{commit}"]
+    if plan_command("reserve lookup", lookup, deadline, cwd=reserve_root, allow_missing=True) is None:
+        # Resolving a remote tip does not put its object in the reserve clone.
+        fetch = ["git", "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+                 "origin", reserve_source]
+        plan_command("reserve fetch", fetch, deadline, cwd=reserve_root)
+
     command = ["node", str(PLANNER), source, reserve_source, event]
     if workflow:
         command.append(workflow)
+    result = plan_command("budget calculation", command, deadline)
     try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=20)
         return json.loads(result.stdout)
-    except subprocess.CalledProcessError as error:
-        raise ReadUnavailable(f"workflow plan command failed (exit={error.returncode})") from None
-    except subprocess.TimeoutExpired:
-        raise ReadUnavailable("workflow plan command timed out") from None
-    except OSError:
-        raise ReadUnavailable("workflow plan command could not start") from None
-    except ValueError:
-        raise ReadUnavailable("workflow plan command returned invalid JSON") from None
+    except (TypeError, ValueError) as error:
+        raise ReadUnavailable(f"workflow plan budget response failed ({type(error).__name__})") from None
 
 
 def hook_requests(repository, updates):
