@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "updated_at", "actor", "reason", "events"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "updated_at": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "actor": { "type": "string", "pattern": "\\S" },
+    "reason": { "type": "string", "pattern": "\\S" },
+    "events": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ceiling", "reason"],
+        "properties": {
+          "ceiling": { "type": "integer", "minimum": 1 },
+          "reason": { "type": "string", "pattern": "\\S", "not": { "pattern": "[\\r\\n]" } }
+        }
+      }
+    }
+  }
+}

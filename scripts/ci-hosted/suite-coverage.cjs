@@ -4,7 +4,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { parse } = require('yaml');
+const { readWorkflowYaml } = require('./hosted-workflow-budget.cjs');
 const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 
@@ -78,7 +78,7 @@ function selfCheck() {
 }
 
 function workflow(name) {
-  return parse(fs.readFileSync('.github/workflows/' + name + '.yml', 'utf8'));
+  return readWorkflowYaml('.github/workflows/' + name + '.yml');
 }
 
 function ciStep(workflow, job, command, gate) {
@@ -200,14 +200,16 @@ function ciCoverage(files) {
   covered.add(detoxJest);
   covered.add(`${detox}/.detoxrc.js`);
 
-  for (const { run } of ci.jobs['append-only'].steps) {
-    for (const line of (run || '').split('\n')) {
-      const match = line.trim().match(/^(?:node --test |bash )(.+)$/);
-      if (!match) continue;
-      const testFiles = match[1].split(/\s+/).filter(file => files.includes(file) && testFile.test(file));
-      if (!testFiles.length) continue;
-      step('append-only', line.trim());
-      for (const file of testFiles) covered.add(file);
+  for (const job of ['append-only', 'lint']) {
+    for (const { run } of ci.jobs[job].steps) {
+      for (const line of (run || '').split('\n')) {
+        const match = line.trim().match(/^(?:node --test |bash )(.+)$/);
+        if (!match) continue;
+        const testFiles = match[1].split(/\s+/).filter(file => files.includes(file) && testFile.test(file));
+        if (!testFiles.length) continue;
+        step(job, line.trim());
+        for (const file of testFiles) covered.add(file);
+      }
     }
   }
   return { covered, consoleV2Files };

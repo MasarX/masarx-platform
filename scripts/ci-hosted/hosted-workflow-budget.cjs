@@ -1,45 +1,80 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const { isDeepStrictEqual } = require('node:util');
 
-function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
+function readWorkflowYaml(file) {
+  return require('yaml').parse(readFileSync(file, 'utf8'));
+}
+
+function matrixLegs(matrix, job) {
+  if (matrix === undefined) return 1;
+  function unbounded() {
+    throw new Error('Cannot count hosted CI matrix for ' + job + ': expected a bounded static matrix');
+  }
+  if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix)) unbounded();
+
+  const { include = [], exclude = [], ...axes } = matrix;
+  const dimensions = Object.entries(axes);
+  if (dimensions.some(([, values]) => !Array.isArray(values) || !values.length) ||
+      [include, exclude].some(rows => !Array.isArray(rows) ||
+        rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) ||
+      (!dimensions.length && !include.length)) unbounded();
+
+  const product = dimensions.reduce((size, [, values]) => size * values.length, 1);
+  if (!include.length && !exclude.length) return product;
+  if (JSON.stringify(matrix).includes('${{')) unbounded();
+  if (!dimensions.length) return include.length;
+  // GitHub permits at most 256 jobs from a matrix. Avoid materializing a larger product.
+  if (product > 256) return 256;
+
+  const combinations = dimensions.reduce((rows, [key, values]) =>
+    rows.flatMap(row => values.map(value => ({ ...row, [key]: value }))), [{}]);
+  const matches = (combination, rule) => Object.entries(rule)
+    .every(([key, value]) => isDeepStrictEqual(combination[key], value));
+  const retained = combinations.filter(combination => !exclude.some(rule => matches(combination, rule)));
+  const extra = include.filter(row =>
+    !retained.some(combination => Object.entries(row).every(([key, value]) =>
+      !Object.hasOwn(combination, key) || isDeepStrictEqual(combination[key], value))));
+  return retained.length + extra.length;
+}
+
+function jobWeights(jobs, event, readWorkflow, count, callInputs, ancestry) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
+    const location = ancestry.length ? ancestry.at(-1) + ' job ' + id : id;
+    const legs = matrixLegs(job.strategy?.matrix, location);
     const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
     // A reusable call inherits the event but can only read its declared inputs.
-    const eventGuard = /^github\.event_name == '([a-z_]+)'(?: && inputs\.([a-z_]+)(?: == '[a-z_-]+')?)?$/.exec(condition);
-    if (eventGuard && (eventGuard[1] !== event ||
-      (eventGuard[2] && callInputs && !Object.hasOwn(callInputs, eventGuard[2])))) continue;
-
-    const matrix = job.strategy?.matrix;
-    let legs = 1;
-    if (matrix !== undefined) {
-      const axes = Object.entries(matrix ?? {});
-      if (!axes.length || axes.some(([axis, values]) =>
-        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
-        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
-      }
-      legs = axes.reduce((product, [, values]) => product * values.length, 1);
+    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && inputs\.([a-z_]+)(?: == '[a-z_-]+')?)?$/.exec(condition);
+    if (eventGuard) {
+      const [, op, name, input] = eventGuard;
+      if ((name === event) !== (op === '==') || (input && callInputs && !Object.hasOwn(callInputs, input))) continue;
     }
 
-    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
-      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+    if (!job.uses) {
+      // Every runner job counts toward the hosted capacity bound.
+      weights[id] = legs;
+      continue;
     }
-    const called = job.uses ? readWorkflow(job.uses) : null;
-    weights[id] = legs * (called
-      ? count(called.jobs, event, readWorkflow, called.on.workflow_call?.inputs ?? {})
-      : 1);
+    if (!/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses) || ancestry.includes(job.uses)) {
+      throw new Error('Cannot count hosted CI jobs for ' + location + ': expected a local, non-recursive reusable workflow');
+    }
+    const called = readWorkflow(job.uses);
+    weights[id] = legs * count(called.jobs, event, readWorkflow,
+      called.on.workflow_call?.inputs ?? {}, [...ancestry, job.uses]);
   }
   return weights;
 }
 
-function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
-  const weights = jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs);
+function countHostedJobs(jobs, event, readWorkflow, callInputs = null, ancestry = []) {
+  const weights = jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs, ancestry);
   return Object.values(weights).reduce((total, weight) => total + weight, 0);
 }
 
-function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
-  const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs);
+function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, ancestry = [], excluded = []) {
+  const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs, ancestry);
   const ancestors = new Map();
   function dependsOn(id) {
     if (!ancestors.has(id)) {
@@ -111,7 +146,7 @@ const mainCiWorkflow = workflowPath('public-ci');
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
     return peakHostedJobs(workflowAt(source, path).jobs, sourceEvent,
-      called => workflowAt(source, called), null, excluded);
+      called => workflowAt(source, called), null, [path], excluded);
   }
 
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows).map(([path, excluded]) => [
@@ -151,5 +186,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixLegs, readWorkflowYaml, workflowAt, workflowEvents,
 };

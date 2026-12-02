@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-02T08:09:18Z",
+  "actor": "tree-publisher[bot]",
+  "reason": "Initialize ceilings at the widths computed from the current workflow inventory.",
+  "events": {
+    "pull_request": { "ceiling": 27, "reason": "CI and other PR-triggered workflows." },
+    "merge_group": { "ceiling": 19, "reason": "The combined CI graph and its reusable jobs." },
+    "push": { "ceiling": 20, "reason": "The wider of the branch and tag push graphs, with follow-ups." },
+    "workflow_dispatch": { "ceiling": 21, "reason": "The widest manually dispatched workflow, with follow-ups." },
+    "schedule": { "ceiling": 28, "reason": "Scheduled workflows and each of their follow-ups." },
+    "workflow_run": { "ceiling": 1, "reason": "The widest follow-up graph for one upstream workflow activity." }
+  }
+}
