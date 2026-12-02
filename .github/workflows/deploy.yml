@@ -565,6 +565,7 @@ jobs:
       database_apply: ${{ steps.record_apply_completion.outcome == 'success' && 'success' || steps.deploy.outputs.attempted == 'true' && 'incomplete' || 'unrecorded' }}
       edge_publication: ${{ steps.deploy.outputs.apply_completed == 'true' && steps.deploy.outcome || 'skipped' }}
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
+      staging_publishers: ${{ steps.staging-health.outputs.staging_publishers }}
       api_caller_publication: ${{ steps.deploy.outputs.api_caller_publication }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -874,6 +875,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check staging database and Edge health
+        id: staging-health
         if: env.DEPLOY_ENV == 'stg' && steps.deploy.outcome == 'success'
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -1078,6 +1080,7 @@ jobs:
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
       served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
+      staging_healthy: ${{ steps.deploy.outcome == 'success' }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1245,6 +1248,8 @@ jobs:
       cancel-in-progress: false
     outputs:
       superseded: ${{ steps.deploy.outputs.superseded }}
+      # A superseded deploy exits successfully and skips the readout.
+      staging_healthy: ${{ steps.deploy.outcome == 'success' && steps.deploy.outputs.superseded != 'true' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
@@ -1285,6 +1290,7 @@ jobs:
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
       served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
+      staging_healthy: ${{ steps.deploy.outcome == 'success' }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1439,10 +1445,10 @@ jobs:
     concurrency: &landing-concurrency
       group: deploy-${{ inputs.environment || 'dev' }}-landing
       cancel-in-progress: false
-    outputs: &landing-outputs
-      url: ${{ steps.deploy.outputs.url }}
-      configured: ${{ steps.guard.outputs.configured }}
-      publication: ${{ steps.deploy.outputs.publication }}
+    outputs:
+      url: &landing-url ${{ steps.deploy.outputs.url }}
+      configured: &landing-configured ${{ steps.guard.outputs.configured }}
+      publication: &landing-publication ${{ steps.deploy.outputs.publication }}
     steps: &landing-steps
       - name: Guard configuration
         id: guard
@@ -1574,6 +1580,7 @@ jobs:
           compression-level: 0
 
       - name: Check staging Landing health
+        id: staging-health
         if: env.DEPLOY_ENV == 'stg'
         env:
           STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
@@ -1592,7 +1599,11 @@ jobs:
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency: *landing-concurrency
-    outputs: *landing-outputs
+    outputs:
+      url: *landing-url
+      configured: *landing-configured
+      publication: *landing-publication
+      staging_healthy: &staging-health-outcome ${{ steps.staging-health.outcome == 'success' }}
     steps: *landing-steps
 
   ingress:
@@ -1610,6 +1621,7 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
+      staging_healthy: *staging-health-outcome
     steps:
       - name: Guard configuration
         id: guard
@@ -1695,6 +1707,7 @@ jobs:
           PY
 
       - name: Check staging ingress health
+        id: staging-health
         if: env.DEPLOY_ENV == 'stg'
         env:
           STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
@@ -1877,9 +1890,23 @@ jobs:
         if: env.DEPLOY_ENV == 'stg'
         env:
           DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
-          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs['landing-stg'].result == 'success' && needs.ingress.result == 'success' }}
+          STAGING_PUBLISHERS: ${{ needs.database.outputs.staging_publishers }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
-            echo '::error::A required staging publisher or health check did not succeed.'
-            exit 1
-          fi
+          python3 - <<'PY'
+          import json, os
+
+          if os.environ['DATABASE_READY'] != 'true':
+              raise SystemExit('::error::Staging database and Edge health did not succeed.')
+          publishers = json.loads(os.environ['STAGING_PUBLISHERS'] or '[]')
+          if not publishers:
+              raise SystemExit('::error::The staging publisher inventory is missing.')
+          results = json.loads(os.environ['RESULTS'])
+          failures = [
+              name for name in publishers
+              if results.get(name, {}).get('result') != 'success'
+              or results[name].get('outputs', {}).get('staging_healthy') != 'true'
+          ]
+          if failures:
+              raise SystemExit(f'::error::Required staging publishers did not pass health checks: {", ".join(failures)}')
+          PY

@@ -1,6 +1,6 @@
 'use strict';
 
-const { appendFileSync } = require('node:fs');
+const { appendFileSync, readFileSync } = require('node:fs');
 const { isPreviewOrigin } = require('../ci-hosted/dev-e2e-previews.cjs');
 const { validatePublicKey } = require('../ops/vercel/validate-build');
 const { checkHealth } = require('./dev-health.cjs');
@@ -9,6 +9,12 @@ const providerOrigins = {
   landing: /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev$/,
   ingress: /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/,
 };
+
+function requiredStagingPublishers({ jobs }) {
+  const publishers = Object.keys(jobs).filter(name => Object.hasOwn(jobs[name].outputs ?? {}, 'staging_healthy'));
+  if (!publishers.length) throw new Error('missing staging publisher inventory');
+  return publishers;
+}
 
 async function checkStagingHealth(surface, env, probe = checkHealth) {
   if (env.DEPLOY_ENV !== 'stg' || env.DEPLOY_TARGET_ENV !== 'stg') throw new Error('staging target required');
@@ -33,6 +39,12 @@ async function checkStagingHealth(surface, env, probe = checkHealth) {
 if (require.main === module) {
   const surface = process.argv[2];
   checkStagingHealth(surface, process.env).then(() => {
+    if (surface === 'database') {
+      const { parse } = require('yaml');
+      const workflow = parse(readFileSync('.github/workflows/deploy.yml', 'utf8'));
+      const publishers = requiredStagingPublishers(workflow);
+      appendFileSync(process.env.GITHUB_OUTPUT, `staging_publishers=${JSON.stringify(publishers)}\n`);
+    }
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Staging ${surface} health passed\n`);
   }).catch(() => {
     console.error('Staging surface health failed');
@@ -40,4 +52,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { checkStagingHealth };
+module.exports = { checkStagingHealth, requiredStagingPublishers };
