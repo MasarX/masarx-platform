@@ -1,35 +1,5 @@
 [
   {
-    "file": "tests/integration/f148-policy-alignment.integration.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/integrations/plugin-export-concurrency.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/marketing/lead-duplicate-recovery.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/onboarding-readiness-fixtures.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
-    "file": "tests/integration/workspace/landing-intake-readback.test.js",
-    "runner": "Hosted integration",
-    "reason": "Existing provisioning placeholder pending restoration",
-    "issue": "#486"
-  },
-  {
     "file": "tests/integration/label/arabic-render.test.js",
     "runner": "Hosted integration",
     "reason": "Existing rendering placeholder pending a redistributable font fixture",
