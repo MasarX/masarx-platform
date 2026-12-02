@@ -16,17 +16,7 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
-  verify:
-    permissions:
-      contents: read
-      checks: read
-      actions: read
-    uses: ./.github/workflows/verify-release-tag.yml
-    with:
-      candidate_only: true
-
   admit:
-    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -34,9 +24,11 @@ jobs:
       deployment: false
     permissions:
       actions: read
+      checks: read
       contents: read
       deployments: write
     outputs:
+      sha: ${{ steps.verify.outputs.sha }}
       target: ${{ steps.target.outputs.binding }}
       receipt: ${{ steps.receipt.outputs.id }}
       baseline: ${{ steps.baseline.outputs.sha }}
@@ -52,11 +44,17 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the release tag and required CI check
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ONLY: 'true'
+        run: bash scripts/deploy/verify-release-tag.sh
       - name: Guard staging database history
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          EXPECTED_SHA: ${{ needs.verify.outputs.sha }}
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
           DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
         run: node scripts/deploy/apply-guard.cjs
@@ -127,7 +125,7 @@ jobs:
         run: bash scripts/deploy/stg-database.sh replay
 
   deploy:
-    needs: [verify, admit, reset]
+    needs: [admit, reset]
     permissions:
       actions: read
       checks: read
@@ -136,7 +134,7 @@ jobs:
     with:
       environment: stg
       mode: deploy
-      expected_sha: ${{ needs.verify.outputs.sha }}
+      expected_sha: ${{ needs.admit.outputs.sha }}
       stg_database_binding: ${{ needs.admit.outputs.target }}
 
   qualify-landing:
@@ -168,10 +166,10 @@ jobs:
           cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
 
   backup-restore:
-    needs: [verify, admit, qualify-landing]
+    needs: [admit, qualify-landing]
     uses: ./.github/workflows/stg-backup.yml
     with:
-      expected_sha: ${{ needs.verify.outputs.sha }}
+      expected_sha: ${{ needs.admit.outputs.sha }}
       stg_database_binding: ${{ needs.admit.outputs.target }}
 
   wipe:

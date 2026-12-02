@@ -1,5 +1,5 @@
 const { createHash } = require('node:crypto');
-const { stagingTarget, cleanupRecord, emptyCandidateStorage, requireEmptyStorage } = require('../../../scripts/deploy/stg-database.cjs');
+const { stagingTarget, cleanupRecord, emptyCandidateStorage, runStagingDatabase } = require('../../../scripts/deploy/stg-database.cjs');
 
 const ref = 'a'.repeat(20);
 const digest = value => createHash('sha256').update(value).digest('hex');

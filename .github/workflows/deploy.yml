@@ -1236,8 +1236,6 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
         run: node scripts/deploy/console-v2-dev.mjs readout
 
   console-v2-stg:
@@ -1258,6 +1256,8 @@ jobs:
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
