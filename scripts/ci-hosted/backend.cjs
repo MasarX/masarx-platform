@@ -16,7 +16,7 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
-const { imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
+const { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
 const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
@@ -553,6 +553,9 @@ function hostedPgtapPins(pins) {
   if (!completePins(all, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
   return all;
 }
+function hostedImageCacheInventory() {
+  return { prefix: imageCachePrefix, keys: hostedPgtapPins(hostedServicePins()).map(imageCacheKey) };
+}
 async function qualify(diagnostic) {
   let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
@@ -933,4 +936,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };

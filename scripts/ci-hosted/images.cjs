@@ -1,9 +1,10 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 const { retry, run } = require('./process.cjs');
+const { runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('../edge/runtime-image-contract.cjs');
 const { environmentSecrets, outputTail, sanitize } = require('./diagnostics.cjs');
 const { TRANSIENT_PULL_ERROR, FINAL_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
 
@@ -13,22 +14,32 @@ const PULL_ATTEMPTS = 2;
 const PULL_STATUS = /^(?:[a-f0-9]+:\s+(?:Downloading|Download complete|Extracting|Pull complete|Verifying Checksum|Already exists)\b|(?:Digest|Status):)/i;
 const alias = pin => `public.ecr.aws/${pin.image}:${pin.cli_tag}`;
 
-const imageCacheKey = pin => 'hosted-pgtap-image-v1-linux-amd64-' + pin.role + '-' + pin.digest.replace(':', '-');
+const imageCachePrefix = 'hosted-pgtap-image-';
+const imageCacheKey = pin => imageCachePrefix + 'v2-linux-amd64-' + pin.role + '-' + pin.digest.replace(':', '-');
+
+function reviewedPlatformDigest(index, pin) {
+  const digest = runtimePlatformDigest(index, pin.digest);
+  if (digest !== pin.amd64_manifest) throw new Error('Reviewed index platform pin mismatch: ' + pin.image);
+  return digest;
+}
 
 function verifyImageArchive(directory, pin) {
-  const manifest = fs.readFileSync(path.join(directory, 'manifest.json'));
-  const digest = 'sha256:' + createHash('sha256').update(manifest).digest('hex');
-  if (digest !== pin.amd64_manifest || JSON.parse(manifest).config?.digest !== pin.image_id) {
-    throw new Error('Reviewed archive manifest mismatch: ' + pin.image);
-  }
+  const digest = reviewedPlatformDigest(fs.readFileSync(path.join(directory, 'pinned-manifest.json')), pin);
+  const manifest = verifiedManifest(fs.readFileSync(path.join(directory, 'manifest.json')), digest);
+  if (manifest.config?.digest !== pin.image_id) throw new Error('Reviewed archive image ID mismatch: ' + pin.image);
 }
 
 async function warmImageArchive(pin, cacheRoot, checked = run) {
-  if (!/^sha256:[a-f0-9]{64}$/.test(pin.amd64_manifest)) throw new Error('Missing reviewed amd64 manifest: ' + pin.image);
+  const deadline = performance.now() + PULL_IDLE_MS;
+  const repository = 'docker://' + pin.mirror + '/' + pin.image + '@';
+  const index = await checked('skopeo', ['inspect', '--raw', repository + pin.digest], { timeout: PULL_IDLE_MS, quiet: true });
+  const digest = reviewedPlatformDigest(index, pin);
   const directory = path.join(cacheRoot, imageCacheKey(pin));
   fs.mkdirSync(directory, { recursive: true });
-  const source = 'docker://' + pin.mirror + '/' + pin.image + '@' + pin.amd64_manifest;
-  await checked('skopeo', ['copy', '--preserve-digests', source, 'dir:' + directory], { timeout: PULL_IDLE_MS, logPrefix: '[image-cache] ' });
+  const timeout = Math.floor(deadline - performance.now());
+  if (timeout <= 0) throw new Error('Image cache warming exceeded its time budget: ' + pin.image);
+  await checked('skopeo', ['copy', '--preserve-digests', repository + digest, 'dir:' + directory], { timeout, logPrefix: '[image-cache] ' });
+  fs.writeFileSync(path.join(directory, 'pinned-manifest.json'), index);
   verifyImageArchive(directory, pin);
 }
 
@@ -147,7 +158,7 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
       if (timeout <= 0) throw new Error(budgetMessage);
       let stalled = false;
       try {
-        await checked('docker', ['pull', '--platform', 'linux/amd64', reference], env, timeout, {
+        await checked('docker', ['pull', '--platform', runtimePlatform, reference], env, timeout, {
           logPrefix: `[${label}] `, idleMs: PULL_IDLE_MS, subscribeProgress, onLine: line => PULL_STATUS.test(line),
           idleMessage: elapsed => {
             stalled = true;
@@ -178,4 +189,4 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
 }
-module.exports = { imageCacheKey, prepareImages, warmImageArchive };
+module.exports = { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive };
