@@ -66,6 +66,7 @@ async function run(env, setStage = () => {}) {
     const result = spawnSync(process.execPath, [
       'node_modules/@playwright/test/cli.js', 'test', '-c', 'scripts/ci-hosted/dev-journeys.config.cjs',
     ], { env: browserEnv, stdio: 'ignore' });
+    if (result.error) throw new Error('DEV journey browser launch failed');
 
     // Keep evidence only if the same deployed builds still serve after the browser exits.
     setStage('final build verification');

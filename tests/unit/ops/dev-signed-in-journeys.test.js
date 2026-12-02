@@ -1,6 +1,7 @@
 jest.mock('node:child_process', () => ({ spawnSync: jest.fn() }));
 
 const { spawnSync } = require('node:child_process');
+const { spawnSync: spawnActual } = jest.requireActual('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -77,11 +78,15 @@ test('DEV journeys register a mask for each password before checking the deploym
 });
 
 test.each([
-  { stage: 'sweep account setup', missingAccounts: true, browserRuns: false },
-  { stage: 'initial build verification', failingRequest: 1, browserRuns: false },
-  { stage: 'final build verification', failingRequest: 3, browserRuns: true },
-  { stage: 'evidence report', browserRuns: true },
-])('DEV journey CLI reports only the fixed $stage label', async ({ stage, missingAccounts, failingRequest, browserRuns }) => {
+  { scenario: 'an invalid account bundle', stage: 'sweep account setup', missingAccounts: true, browserRuns: false },
+  { scenario: 'an initial marker failure', stage: 'initial build verification', failingRequest: 1, browserRuns: false },
+  { scenario: 'a browser launch error', stage: 'browser launch', launchError: true, browserRuns: true },
+  { scenario: 'a final marker failure', stage: 'final build verification', failingRequest: 3, browserRuns: true },
+  { scenario: 'a missing report', stage: 'evidence report', browserRuns: true },
+  { scenario: 'failed browser tests with a report', reportReady: true, browserRuns: true },
+])('DEV journey CLI handles $scenario safely', async ({
+  stage, missingAccounts, failingRequest, launchError, reportReady, browserRuns,
+}) => {
   const temp = mkdtempSync(join(tmpdir(), 'dev-journey-test-'));
   const passwords = Array.from({ length: 5 }, () => randomBytes(32).toString('base64url'));
   const env = {
@@ -104,13 +109,41 @@ test.each([
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});
   const previousExitCode = process.exitCode;
-  spawnSync.mockReturnValue({ status: 0 });
+  const report = join(temp, 'dev-journey-report.json');
+  spawnSync.mockImplementation((command, _args, options) => {
+    if (launchError) return spawnActual(join(temp, 'missing-browser'), [], options);
+    if (reportReady) {
+      return spawnActual(command, ['-e', `
+        const fs = require('node:fs');
+        fs.accessSync(process.env.E2E_SWEEP_CREDENTIALS_FILE);
+        fs.writeFileSync(process.argv[1], JSON.stringify({ status: 'failed' }));
+        process.exitCode = 1;
+      `, report], options);
+    }
+    return { status: 0 };
+  });
   try {
+    process.exitCode = 0;
     await main(env);
-    expect(error.mock.calls).toEqual([['DEV signed-in journeys failed during ' + stage + '.']]);
+    expect(error.mock.calls).toEqual(stage ? [['DEV signed-in journeys failed during ' + stage + '.']] : []);
+    expect(log.mock.calls.map(([line]) => line).sort()).toEqual(
+      missingAccounts ? [] : passwords.map(password => '::add-mask::' + password.replaceAll('%', '%25')).sort(),
+    );
     expect(process.exitCode).toBe(1);
     expect(spawnSync).toHaveBeenCalledTimes(browserRuns ? 1 : 0);
-    expect(readdirSync(temp)).toEqual([]);
+    if (browserRuns) {
+      const options = spawnSync.mock.calls[0][2];
+      expect(options.stdio).toBe('ignore');
+      expect(options.env).not.toHaveProperty('DEV_SWEEP_JOURNEY_PASSWORDS');
+      expect(request).toHaveBeenCalledTimes(launchError ? 2 : 4);
+    }
+    if (reportReady) {
+      expect(JSON.parse(readFileSync(report, 'utf8'))).toEqual({ status: 'failed' });
+      expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('evidence_ready=true\n');
+      expect(readdirSync(temp).sort()).toEqual(['dev-journey-report.json', 'output']);
+    } else {
+      expect(readdirSync(temp)).toEqual([]);
+    }
   } finally {
     process.exitCode = previousExitCode;
     spawnSync.mockReset();
