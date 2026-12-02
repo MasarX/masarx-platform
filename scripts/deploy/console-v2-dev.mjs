@@ -40,6 +40,7 @@ const dispatcherFixtureStages = {
   configuration: 'fixture configuration',
   credentials: 'fixture credentials',
   database: 'fixture database',
+  databaseClose: 'fixture database close',
   authCreate: 'fixture auth user creation',
   fixture: 'fixture seeding',
   signIn: 'fixture sign-in',
@@ -471,10 +472,10 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
     let pendingSignIn = 'password sign-in request';
     let passwordUrlSeen = false;
     let passwordPostIntercepted = false;
-    const checkBrowserStage = (stage, check) => checkDispatcherStage(() => {
+    const checkBrowserStage = (stage, check, code) => checkDispatcherStage(() => {
       if (!pendingSignIn) return stage;
       return `${stage} with ${pendingSignIn} pending, password URL seen=${passwordUrlSeen}, password POST intercepted=${passwordPostIntercepted}`;
-    }, check);
+    }, check, undefined, code);
     // Verify the user and policy with the same session before the app can use it.
     await page.route(url => {
       if (url.pathname !== '/auth/v1/token' || url.searchParams.get('grant_type') !== 'password') return false;
@@ -516,9 +517,9 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
         await route.abort().catch(() => {});
       }
     });
-    const signInDeadline = checkDispatcherStage('dispatcher sign-in wait', () => new Promise((_, reject) => {
+    const signInDeadline = checkBrowserStage('dispatcher sign-in wait', () => new Promise((_, reject) => {
       signInTimer = setTimeout(() => reject(new DOMException('', 'TimeoutError')), dispatcherSignInWaitMs);
-    }), undefined, dispatcherError);
+    }), dispatcherError);
     await Promise.all([
       Promise.race([dispatcher.promise, signInDeadline]),
       checkBrowserStage('ui_me_v1', () => waitForLiveRpc(page, 'ui_me_v1')),

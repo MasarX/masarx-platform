@@ -498,6 +498,7 @@ test.each([
   ['configuration', 'fixture configuration', true],
   ['credentials', 'fixture credentials', true],
   ['database', 'fixture database', false],
+  ['databaseClose', 'fixture database close', true],
   ['authCreate', 'fixture auth user creation', false],
   ['fixture', 'fixture seeding', false],
   ['signIn', 'fixture sign-in', false],
@@ -620,19 +621,27 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(jobs.summary.needs).toContain('console-v2-stg');
 });
 
-test('times out the dispatcher sign-in when the browser waits finish without intercepting it', async () => {
+test.each([false, true])('reports pending dispatcher sign-in on timeout with password URL seen=%s', async (passwordUrlSeen) => {
   const browserWaitsStarted = Promise.withResolvers();
-  const browser = { newPage: async () => ({ route: jest.fn() }), close: jest.fn() };
+  const route = jest.fn();
+  const browser = { newPage: async () => ({ route }), close: jest.fn() };
+  jest.resetModules();
   jest.unstable_mockModule('@playwright/test', () => ({ chromium: { launch: async () => browser } }));
   jest.unstable_mockModule('../../../apps/console-v2/tests/e2e/fixtures.ts', () => ({
     waitForLiveRpc: jest.fn(),
     waitForLiveResourceList: jest.fn(),
-    gotoSurface: () => browserWaitsStarted.resolve(),
+    gotoSurface: () => {
+      if (passwordUrlSeen) {
+        const [[matchesPasswordUrl]] = route.mock.calls;
+        expect(matchesPasswordUrl(new URL('/auth/v1/token?grant_type=password', origin))).toBe(false);
+      }
+      browserWaitsStarted.resolve();
+    },
   }));
   jest.useFakeTimers();
   try {
-    const failure = expect(readDispatcher(origin, {})).rejects.toMatchObject({
-      message: 'The DEV dispatcher did not render a shipment from the live API. Stage: dispatcher sign-in wait (DEV_DISPATCHER_UNVERIFIED, timeout).',
+    const failure = expect(readDispatcher(origin, { projectUrl: readoutEnv.VITE_SUPABASE_URL })).rejects.toMatchObject({
+      message: `The DEV dispatcher did not render a shipment from the live API. Stage: dispatcher sign-in wait with password sign-in request pending, password URL seen=${passwordUrlSeen}, password POST intercepted=false (DEV_DISPATCHER_UNVERIFIED, timeout).`,
       exitCode: 1,
     });
     await Promise.race([browserWaitsStarted.promise, failure]);
