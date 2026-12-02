@@ -73,11 +73,14 @@ if (require.main === module) {
   try {
     requireFixture(isDevDispatcherWorkflow(env) && env.GITHUB_OUTPUT
       && isCanonicalSupabaseProjectRef(env.SUPABASE_PROJECT_REF), 'dispatcher credentials');
-    const { password } = journeyAccounts(env.SUPABASE_PROJECT_REF, env.DEV_SWEEP_JOURNEY_PASSWORDS).dispatcher;
+    const passwords = JSON.parse(env.DEV_SWEEP_JOURNEY_PASSWORDS);
+    const password = passwords?.dispatcher;
+    requireFixture(isSweepPassword(password) && !Object.entries(passwords).some(([role, value]) =>
+      role !== 'dispatcher' && value === password), 'dispatcher credentials');
     mask(password, 'dispatcher credentials');
     appendFileSync(env.GITHUB_OUTPUT, 'password=' + password + '\n');
   } catch {
-    console.error('DEV dispatcher credentials unavailable.');
+    console.error('The DEV dispatcher did not render a shipment from the live API. Stage: sweep dispatcher credentials (DEV_DISPATCHER_UNVERIFIED, check failed).');
     process.exitCode = 1;
   }
 }

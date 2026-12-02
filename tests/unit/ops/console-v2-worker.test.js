@@ -1,6 +1,6 @@
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -526,7 +526,7 @@ test('missing sweep credentials fail closed before browser use or fixture writes
   const runFixture = jest.fn();
   const readShipment = jest.fn();
 
-  await expect(runDispatcherReadout(readoutEnv, readShipment, runFixture)).rejects.toThrow('sweep dispatcher credentials');
+  await expect(runDispatcherReadout(readoutEnv, readShipment, runFixture)).rejects.toThrow(dispatcherCredentialDiagnostic);
   expect(runFixture).not.toHaveBeenCalled();
   expect(readShipment).not.toHaveBeenCalled();
 });
@@ -654,23 +654,64 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
     !JSON.stringify(step).includes('secrets.DEV_SWEEP_JOURNEY_PASSWORDS'))).toBe(true);
 });
 
-test('credential selection masks and passes only the dispatcher password', () => {
+const dispatcherCredentialDiagnostic =
+  'The DEV dispatcher did not render a shipment from the live API. Stage: sweep dispatcher credentials (DEV_DISPATCHER_UNVERIFIED, check failed).';
+
+test.each([
+  'all five valid', 'unrelated role missing', 'unrelated role malformed',
+  'dispatcher missing', 'dispatcher malformed', 'dispatcher password shared', 'malformed JSON',
+])('dispatcher selection and full sweep validate their own inputs when %s', scenario => {
   const dir = mkdtempSync(resolve(tmpdir(), 'dispatcher-credential-'));
-  const path = resolve(dir, 'output');
+  const outputPath = resolve(dir, 'selector-output');
+  const fullSweepOutput = resolve(dir, 'sweep-output');
   const passwords = Object.fromEntries(
     ['dispatcher', 'finance_viewer', 'sender_user', 'sender_user_other', 'sender_user_empty']
       .map(key => [key, randomBytes(32).toString('base64url')]),
   );
-  try {
-    const log = execFileSync(process.execPath, ['scripts/deploy/dev-journey-accounts.cjs'], {
+  if (scenario === 'unrelated role missing') delete passwords.finance_viewer;
+  if (scenario === 'unrelated role malformed') passwords.sender_user = {};
+  if (scenario === 'dispatcher missing') delete passwords.dispatcher;
+  if (scenario === 'dispatcher malformed') passwords.dispatcher = {};
+  if (scenario === 'dispatcher password shared') passwords.finance_viewer = passwords.dispatcher;
+
+  const runStep = (command, output) => {
+    const [node, ...args] = command.split(' ');
+    expect(node).toBe('node');
+    return spawnSync(process.execPath, args, {
       cwd: resolve(__dirname, '../../..'),
-      env: { ...process.env, ...readoutEnv, GITHUB_OUTPUT: path,
-        DEV_SWEEP_JOURNEY_PASSWORDS: JSON.stringify(passwords) },
+      env: { ...process.env, ...readoutEnv, RUNNER_TEMP: dir, GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: resolve(dir, 'summary'), DEV_WEB_ORIGINS: '',
+        DEV_SWEEP_JOURNEY_PASSWORDS: scenario === 'malformed JSON' ? '{' : JSON.stringify(passwords) },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    expect(log.trimEnd()).toBe('::add-mask::' + passwords.dispatcher);
-    expect(readFileSync(path, 'utf8')).toBe('password=' + passwords.dispatcher + '\n');
+  };
+
+  try {
+    const { jobs } = stagingWorkflow;
+    const selection = runStep(jobs['console-v2'].steps.find(step => step.id === 'dispatcher-credential').run, outputPath);
+    const fullSweep = runStep(jobs['signed-in-journeys'].steps.find(step => step.id === 'journeys').run, fullSweepOutput);
+    expect(selection.error).toBeUndefined();
+    expect(fullSweep.error).toBeUndefined();
+    if (['all five valid', 'unrelated role missing', 'unrelated role malformed'].includes(scenario)) {
+      expect(selection.status).toBe(0);
+      expect(selection.stderr).toBe('');
+      expect(selection.stdout.trimEnd() === '::add-mask::' + passwords.dispatcher).toBe(true);
+      expect(readFileSync(outputPath, 'utf8') === 'password=' + passwords.dispatcher + '\n').toBe(true);
+    } else {
+      expect(selection.status).toBe(1);
+      expect(selection.stdout).toBe('');
+      expect(selection.stderr.trimEnd()).toBe(dispatcherCredentialDiagnostic);
+      expect(existsSync(outputPath)).toBe(false);
+    }
+
+    // Leave the web origins empty so the real entry point cannot reach any deployment.
+    expect(fullSweep.status).toBe(1);
+    expect(fullSweep.stderr.startsWith('DEV signed-in journeys ')).toBe(true);
+    expect(existsSync(fullSweepOutput)).toBe(false);
+    const expectedMasks = scenario === 'all five valid'
+      ? Object.values(passwords).map(password => '::add-mask::' + password) : [];
+    expect(fullSweep.stdout.trimEnd().split('\n').filter(Boolean).sort().join('\n') === expectedMasks.sort().join('\n')).toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
