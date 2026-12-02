@@ -3303,7 +3303,12 @@
         "errors": {
           "generic": "‏Resolution failed. Check inputs and try again."
         },
-        "success": "‏Resolution saved."
+        "success": "‏Resolution saved.",
+        "unsavedWarning": "هل تريد مغادرة هذه المراجعة دون إرسال تغييراتك؟",
+        "toast": {
+          "submitted": "تم إرسال المراجعة",
+          "failed": "تعذّر إرسال المراجعة"
+        }
       }
     },
     "feedback": {
@@ -3842,6 +3847,154 @@
         "requesterLabel": "مقدّم الطلب:",
         "supplierLabel": "المورّد:",
         "unknownRequester": "مقدّم طلب غير معروف"
+      },
+      "providerWorkboard": {
+        "title": "لوحة عمل المزوّد",
+        "description": "تبقى العروض والترسيات المعلّقة وحزم العمل النشطة والتوفر في واجهة السوق نفسها المخصّصة للمزوّد.",
+        "errors": {
+          "availabilityFailed": "تعذّر تحديث التوفر.",
+          "offerFailed": "تعذّر تقديم العرض.",
+          "invalidPrice": "أدخل سعرًا صالحًا غير سالب.",
+          "invalidLookups": "اختر قيمًا صالحة للعملة وأساس التسعير ومستوى الخدمة.",
+          "awardResponseFailed": "تعذّر تسجيل الرد على الترسية.",
+          "proofQualityMax": "يجب ألا تتجاوز درجة جودة الإثبات 5.",
+          "proofQualityRange": "يجب أن تكون درجة جودة الإثبات بين 1 و5.",
+          "feedbackRange": "يجب أن تكون درجة التقييم بين 1 و5.",
+          "completionFailed": "تعذّر تسجيل الإتمام."
+        },
+        "success": {
+          "availabilitySaved": "تم حفظ نافذة التوفر.",
+          "offerSubmitted": "تم تقديم العرض.",
+          "awardRecorded": "تم تسجيل الرد على الترسية.",
+          "completionRecorded": "تم تسجيل إتمام حزمة العمل."
+        },
+        "fields": {
+          "startsAt": "يبدأ في",
+          "endsAt": "ينتهي في",
+          "status": "الحالة",
+          "capacityJson": "السعة بصيغة JSON",
+          "message": "الرسالة",
+          "messagePlaceholder": "التغطية واتفاقية مستوى الخدمة والملاحظات",
+          "amount": "المبلغ",
+          "currency": "العملة",
+          "rateBasis": "أساس التسعير",
+          "serviceLevel": "مستوى الخدمة",
+          "proofRequirements": "متطلبات الإثبات",
+          "termsNotes": "ملاحظات الشروط",
+          "termsJson": "الشروط بصيغة JSON",
+          "pricingJson": "التسعير بصيغة JSON",
+          "proofQuality": "جودة الإثبات",
+          "feedbackScore": "درجة التقييم",
+          "completionNotes": "ملاحظات الإتمام",
+          "proofJson": "الإثبات بصيغة JSON"
+        },
+        "availability": {
+          "title": "التوفر",
+          "submit": "حفظ التوفر",
+          "statusAvailable": "متاح",
+          "statusUnavailable": "غير متاح",
+          "statusReserved": "محجوز",
+          "empty": "لم تُنشر أي نوافذ توفر بعد."
+        },
+        "requests": {
+          "title": "الطلبات المرئية",
+          "empty": "لا توجد حاليًا طلبات سوق مرئية متاحة لهذا المزوّد.",
+          "submitOffer": "تقديم عرض"
+        },
+        "awards": {
+          "title": "الترسيات المعلّقة",
+          "empty": "لا توجد ترسيات بانتظار رد المزوّد.",
+          "noReason": "لم يُذكر سبب للترسية.",
+          "accept": "قبول",
+          "reject": "رفض"
+        },
+        "work": {
+          "title": "العقود والأعمال النشطة",
+          "noContracts": "لا توجد عقود سوق نشطة لهذا المزوّد.",
+          "noWorkPackages": "لم تُنشأ أي حزم عمل نشطة بعد.",
+          "markComplete": "تحديد كمكتمل"
+        }
+      },
+      "contractRoom": {
+        "description": "تبقى الشروط التجارية والنزاعات والتسوية وأدلة حزم العمل مرتبطة بعقد السوق المعتمد.",
+        "statusFallback": "نشط",
+        "unavailable": {
+          "title": "غرفة عقد السوق",
+          "description": "تعذّر تحميل غرفة العقد لهذا العقد.",
+          "section": "غير متاح",
+          "fallback": "غرفة العقد غير متاحة."
+        },
+        "sections": {
+          "summary": "ملخص العقد",
+          "workPackages": "حزم العمل وإجراءات التسوية",
+          "disputes": "النزاعات",
+          "ledger": "سجل التسويات"
+        },
+        "workPackages": {
+          "empty": "لا توجد حزم عمل لهذا العقد.",
+          "statusFallback": "جاهزة"
+        },
+        "finalize": {
+          "submit": "إتمام التسوية",
+          "failed": "تعذّر إتمام التسوية.",
+          "done": "تم إتمام التسوية."
+        },
+        "reverse": {
+          "submit": "عكس التسوية",
+          "reasonLabel": "السبب",
+          "reasonPlaceholder": "سبب عكس حالة التسوية",
+          "failed": "تعذّر عكس التسوية.",
+          "done": "تم تسجيل عكس التسوية."
+        },
+        "disputes": {
+          "empty": "لا توجد نزاعات مرتبطة بهذا العقد.",
+          "submit": "فتح نزاع",
+          "titleLabel": "العنوان",
+          "titlePlaceholder": "مشكلة في الإثبات أو التسعير أو اتفاقية مستوى الخدمة",
+          "categoryLabel": "الفئة",
+          "categories": {
+            "general": "عام",
+            "proof": "الإثبات",
+            "capacity": "السعة",
+            "pricing": "التسعير"
+          },
+          "descriptionLabel": "الوصف",
+          "descriptionPlaceholder": "ماذا حدث، وما الأدلة المتوفرة، وما النتيجة المطلوبة؟",
+          "failed": "تعذّر إنشاء النزاع.",
+          "opened": "تم فتح النزاع."
+        },
+        "ledger": {
+          "batches": "دفعات التسوية",
+          "noBatches": "لا توجد دفعات تسوية بعد.",
+          "batchStatusFallback": "مرحّلة",
+          "financeEvents": "الأحداث المالية",
+          "noFinanceEvents": "لا توجد أحداث مالية بعد."
+        }
+      },
+      "participantReview": {
+        "blocked": "لا يمكن مراجعة هذا الطلب.",
+        "inviteRequired": "إعادة توجيه الدعوة المستضافة مطلوبة للسائقين المستقلين المعتمدين.",
+        "inviteOptional": "اختياري لاعتماد المستأجرين المزوّدين.",
+        "decision": "القرار",
+        "selectDecision": "اختر القرار",
+        "approve": "اعتماد",
+        "reject": "رفض",
+        "requestDocuments": "طلب مستندات إضافية",
+        "documents": "أنواع المستندات المطلوبة",
+        "documentsHint": "نوع مستند واحد في كل سطر، بحد أقصى 100 حرف لكل نوع. استخدم أنواع مستندات مقدّم الطلب، مثل license.",
+        "reason": "السبب",
+        "reasonPlaceholder": "ملاحظات المراجعة ومؤشرات المخاطر وسياق الاعتماد",
+        "inviteRedirect": "إعادة توجيه الدعوة",
+        "inviteRedirectPlaceholder": "https://portal.example.com/auth/callback",
+        "applying": "جارٍ التطبيق...",
+        "apply": "تطبيق القرار",
+        "failed": "تعذّر تطبيق المراجعة.",
+        "updated": "تم تحديث الطلب."
+      },
+      "actionForm": {
+        "saving": "جارٍ الحفظ...",
+        "failed": "تعذّر تنفيذ الإجراء.",
+        "applied": "تم تطبيق الإجراء."
       }
     },
     "shipmentStepper": {
