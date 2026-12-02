@@ -28,6 +28,7 @@ const sweepRoles = JSON.parse(readFileSync(new URL('../../config/dev/sweep-roles
 const { additionalReadCapabilities } = JSON.parse(
   readFileSync(new URL('../../config/dev/console-v2-readout.json', import.meta.url), 'utf8'),
 );
+const dispatcherSignInWaitMs = 30_000;
 const dispatcherError = 'DEV_DISPATCHER_UNVERIFIED';
 const dispatcherReadError = `The ${deploymentLabel} dispatcher did not render a shipment from the live API.`;
 const dispatcherCleanupError = 'DEV_DISPATCHER_CLEANUP_FAILED';
@@ -35,13 +36,16 @@ const dispatcherCleanupExit = 22;
 const dispatcherRole = 'dispatcher';
 const { scope, required, optional } = sweepRoles[dispatcherRole];
 const dispatcherRequired = [...required, ...additionalReadCapabilities];
+const dispatcherFixtureStages = {
+  configuration: 'fixture configuration',
+  credentials: 'fixture credentials',
+  database: 'fixture database',
+  authCreate: 'fixture auth user creation',
+  fixture: 'fixture seeding',
+  signIn: 'fixture sign-in',
+};
 const dispatcherFixtureExit = {
-  configuration: dispatcherError,
-  credentials: dispatcherError,
-  database: dispatcherError,
-  authCreate: dispatcherError,
-  fixture: dispatcherError,
-  signIn: dispatcherError,
+  ...dispatcherFixtureStages,
   cleanupDatabase: dispatcherCleanupError,
   cleanupAuth: dispatcherCleanupError,
   cleanupVerify: dispatcherCleanupError,
@@ -60,6 +64,11 @@ function requireValue(condition, message) {
   if (!condition) throw new DeployError(message);
 }
 
+function dispatcherStageError(stage, cause, code) {
+  const reason = code ? `${code}, ${cause}` : cause;
+  return new DeployError(`${dispatcherReadError} Stage: ${stage} (${reason}).`);
+}
+
 export async function checkDispatcherStage(stage, check, readStatus, code) {
   try {
     return await check();
@@ -70,9 +79,8 @@ export async function checkDispatcherStage(stage, check, readStatus, code) {
       ? `HTTP ${status}`
       : error?.name === 'TimeoutError' ? 'timeout' : 'check failed';
     // Identity stages always carry the fixed code DELIVERY.md documents, however the error was wrapped.
-    const reason = code ? `${code}, ${cause}` : cause;
     const label = typeof stage === 'function' ? stage() : stage;
-    throw new DeployError(`${dispatcherReadError} Stage: ${label} (${reason}).`);
+    throw dispatcherStageError(label, cause, code);
   }
 }
 
@@ -366,12 +374,21 @@ async function seedDispatcher(db, { organizationId, email, tag }, userId) {
     VALUES ($1, $2, $3, $4, $5, 'active', $6)`, [userId, organizationId, email, tag, dispatcherRole, scope]);
 }
 
+function dispatcherFixtureFailure(error, fallback) {
+  if (error instanceof DeployError) return error;
+  const stage = error instanceof FixtureError && Object.values(dispatcherFixtureStages).includes(error.code)
+    ? error.code : fallback;
+  return dispatcherStageError(stage, 'check failed', dispatcherError);
+}
+
 export async function runDispatcherReadout(environment, readShipment, runFixture = withDevFixture) {
-  requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
-    && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
-    && (environment.DEPLOY_ENV !== 'stg' || isStagingDeployRef(environment))
-    && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF),
-  dispatcherError);
+  await checkDispatcherStage('readout preconditions', () => {
+    requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
+      && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
+      && (environment.DEPLOY_ENV !== 'stg' || isStagingDeployRef(environment))
+      && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF),
+    dispatcherError);
+  }, undefined, dispatcherError);
   const staging = environment.DEPLOY_ENV === 'stg';
   const receipt = await runFixture(environment, {
     allowStaging: staging,
@@ -381,15 +398,13 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
     exit: dispatcherFixtureExit,
     seedUser: seedDispatcher,
   }, readShipment).catch(error => {
-    if (error instanceof FixtureError) throw new DeployError(dispatcherError);
-    throw error;
+    throw dispatcherFixtureFailure(error, 'fixture setup');
   });
   if (receipt.cleanupErrors.length) {
-    if (receipt.error) console.error(receipt.error instanceof DeployError ? receipt.error.message : dispatcherError);
+    if (receipt.error) console.error(dispatcherFixtureFailure(receipt.error, 'fixture receipt').message);
     throw new DeployError(dispatcherCleanupError, dispatcherCleanupExit);
   }
-  if (receipt.error instanceof DeployError) throw receipt.error;
-  requireValue(!receipt.error && receipt.cleaned, dispatcherError);
+  if (receipt.error || !receipt.cleaned) throw dispatcherFixtureFailure(receipt.error, 'fixture receipt');
 }
 
 export function verifyServedRoutes(origin, entryPath, entryBytes, wait = delay) {
@@ -441,7 +456,7 @@ async function readout() {
     '\nExact commit marker, security headers, live dispatcher shipment read, and fixture cleanup verified.\n');
 }
 
-async function readDispatcher(origin, { organizationId, projectUrl, credentials, signIn, tracking }) {
+export async function readDispatcher(origin, { organizationId, projectUrl, credentials, signIn, tracking }) {
   const { chromium } = await import('@playwright/test');
   const { gotoSurface, waitForLiveResourceList, waitForLiveRpc } =
     await import('../../apps/console-v2/tests/e2e/fixtures.ts');
@@ -449,6 +464,7 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
   delete browserEnv.SUPABASE_ACCESS_TOKEN;
   delete browserEnv.SUPABASE_DB_PASSWORD;
   const browser = await checkDispatcherStage('launch Chromium', () => chromium.launch({ env: browserEnv }));
+  let signInTimer;
   try {
     const page = await checkDispatcherStage('open browser page', () => browser.newPage({ baseURL: origin }));
     const dispatcher = Promise.withResolvers();
@@ -500,8 +516,11 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
         await route.abort().catch(() => {});
       }
     });
+    const signInDeadline = checkDispatcherStage('dispatcher sign-in wait', () => new Promise((_, reject) => {
+      signInTimer = setTimeout(() => reject(new DOMException('', 'TimeoutError')), dispatcherSignInWaitMs);
+    }), undefined, dispatcherError);
     await Promise.all([
-      dispatcher.promise,
+      Promise.race([dispatcher.promise, signInDeadline]),
       checkBrowserStage('ui_me_v1', () => waitForLiveRpc(page, 'ui_me_v1')),
       checkBrowserStage('shipments resource list', () => waitForLiveResourceList(page, 'shipments')),
       checkBrowserStage('Console navigation and sign-in UI', () => gotoSurface(page, '/operate/shipments', credentials)),
@@ -515,6 +534,7 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
     if (error instanceof DeployError) throw error;
     throw new DeployError(`${dispatcherReadError} Stage: browser setup (check failed).`);
   } finally {
+    clearTimeout(signInTimer);
     await browser.close();
   }
 }
