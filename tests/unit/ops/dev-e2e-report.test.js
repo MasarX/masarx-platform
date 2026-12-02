@@ -1,4 +1,4 @@
-const { mkdtempSync, readdirSync, readFileSync, rmSync } = require('node:fs');
+const { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -161,9 +161,12 @@ test('uses each bypass header once and verifies the same held publications on co
     expect(state.cookies.map(cookie => cookie.domain)).toEqual(previews.map(origin => new URL(origin).hostname));
     expect(JSON.stringify(state)).not.toContain(env.DEV_CONSOLE_HEALTH_BYPASS);
     expect(JSON.stringify(state)).not.toContain(env.DEV_PORTAL_HEALTH_BYPASS);
-    require('node:fs').writeFileSync(join(dir, 'dev-e2e-report.json'), JSON.stringify(completeReport()));
+    const summary = '## DEV browser report\n';
+    writeFileSync(join(dir, 'dev-e2e-report.json'), JSON.stringify(completeReport()));
+    writeFileSync(join(dir, 'dev-e2e-summary.md'), summary);
     const final = previewContexts(env);
     await checkPreviews('verify', env, final.newContext);
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toBe(summary);
     const changed = previewContexts(env, { sha: 'b'.repeat(40) });
     await expect(checkPreviews('verify', env, changed.newContext)).rejects.toThrow('DEV build marker mismatch');
     const [, initialConsole, , initialPortal] = requests;
