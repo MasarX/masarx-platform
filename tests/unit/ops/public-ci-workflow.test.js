@@ -315,7 +315,7 @@ unzip() { printf 'unpacked\n'; }
     }
     const portalBrowser = portal.steps.find(step => step.uses === setup);
     const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
-    expect(portal['timeout-minutes']).toBe(3);
+    expect(portal['timeout-minutes']).toBe(8);
     expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
     expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
     expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
@@ -391,10 +391,33 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
   });
 
-  test('sets the Lint timeout from the measured completion delays', () => {
-    const { jobs: { lint } } = require('../../../.github/ci-timings.json');
-    const p95 = Math.max(lint.p95_minutes, lint.completion_delay_sample.p95_minutes);
-    expect(workflow.jobs.lint['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+  test.each([
+    'append-only',
+    'lint',
+    'unit',
+    'ui',
+    'build-console',
+    'build-portal-landing',
+    'e2e',
+    'dependency-review',
+  ])('sets %s job and step limits from the measured completion-delay sample', jobId => {
+    const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[jobId];
+    const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
+    const p95 = Math.max(
+      jobs[jobId].p95_minutes ?? 0,
+      jobs[jobId].completion_delay_sample?.p95_minutes ?? 0,
+      (merge_group?.elapsed_p95_seconds ?? 0) / 60,
+      pull_request.elapsed_p95_seconds / 60,
+      (runtimeP95 + allowance.max_delay_seconds) / 60,
+    );
+    const job = workflow.jobs[jobId];
+    expect(job['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+    expect(Object.keys(step_p95_seconds).length).toBeGreaterThan(0);
+    for (const [name, stepP95] of Object.entries(step_p95_seconds)) {
+      const step = job.steps.find(candidate => candidate.name === name);
+      expect(step['timeout-minutes']).toBe(Math.ceil(stepP95 * 1.25 / 60));
+    }
   });
 
   test('requires every producer and rejects unexpected skips', () => {
@@ -497,7 +520,8 @@ unzip() { printf 'unpacked\n'; }
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    expect(timeout).toBe(8);
+    // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
+    expect(timeout).toBe(12);
     expect(landing.id).toBe('landing_e2e');
     expect(consoleSeed.id).toBe('console_seed_e2e');
     expect(screen).toEqual({
@@ -528,6 +552,8 @@ unzip() { printf 'unpacked\n'; }
     expect(review.if).toBe("github.event_name == 'pull_request'");
     expect(review.permissions).toEqual({ contents: 'read' });
     expect(review.steps).toEqual([{
+      name: 'Review dependency changes',
+      'timeout-minutes': 1,
       uses: expect.stringMatching(/^actions\/dependency-review-action@[a-f0-9]{40}$/),
       with: { 'fail-on-severity': 'high' },
     }]);
