@@ -32,6 +32,8 @@ name: Deploy dev
         default: deploy
       expected_sha:
         type: string
+      stg_database_binding:
+        type: string
 
 permissions:
   contents: read
@@ -634,6 +636,14 @@ jobs:
           DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
           DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
         run: node scripts/deploy/apply-guard.cjs
+      - name: Verify the staging database admitted to this run
+        if: env.DEPLOY_ENV == 'stg'
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
+        run: node scripts/deploy/stg-database.cjs verify
       - name: Install locked edge dependencies
         if: &prepare-dev-edge steps.guard.outputs.configured == 'true' && steps.apply_guard.outputs.superseded == 'false'
         working-directory: ${{ github.workspace }}
@@ -788,8 +798,12 @@ jobs:
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           apply_status=1
           export NO_COLOR=1
-          "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
-            bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log"
+          else
+            "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
+              bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
+          fi
           apply_status=0
           apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
@@ -1877,7 +1891,7 @@ jobs:
         if: env.DEPLOY_ENV == 'stg'
         env:
           DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
-          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs['landing-stg'].result == 'success' && needs.ingress.result == 'success' }}
+          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs['console-v2-stg'].result == 'success' && needs['landing-stg'].result == 'success' && needs.ingress.result == 'success' }}
         run: |
           if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
             echo '::error::A required staging publisher or health check did not succeed.'

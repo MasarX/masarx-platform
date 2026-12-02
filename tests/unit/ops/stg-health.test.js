@@ -53,7 +53,7 @@ test('the staging caller inherits the required health checks from the deploy wor
   // Each publisher the staging gate requires must be a job that runs on staging.
   const gated = [...jobs.summary.steps.at(-1).env.WEB_READY.matchAll(/needs(?:\.([\w-]+)|\['([\w-]+)'\])\.result == 'success'/g)]
     .map(match => match[1] || match[2]);
-  expect(gated).toEqual(['console', 'portal', 'landing-stg', 'ingress']);
+  expect(gated).toEqual(['console', 'portal', 'console-v2-stg', 'landing-stg', 'ingress']);
   for (const name of gated) {
     expect(jobs.summary.needs).toContain(name);
     expect(jobs[name].if || '').not.toContain("inputs.environment != 'stg'");

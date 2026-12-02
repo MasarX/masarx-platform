@@ -23,29 +23,70 @@ function runPython(step, env, directory) {
   });
 }
 
-test('release candidate pushes and exact-SHA dispatches share the serialized staging caller', () => {
+test('only numbered candidate pushes can enter the serialized staging lifecycle', () => {
   expect(staging.on).toEqual({
-    push: { tags: ['v*-rc.*'] },
-    workflow_dispatch: { inputs: { expected_sha: expect.objectContaining({ type: 'string', required: true }) } },
+    push: { tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+'] },
   });
   expect(staging.permissions).toEqual({ contents: 'read' });
-  expect(staging.jobs).toEqual({
-    verify: {
-      permissions: { contents: 'read', checks: 'read', actions: 'read' },
-      uses: './.github/workflows/verify-release-tag.yml',
-      with: { candidate_only: true },
+  expect(staging.concurrency).toEqual({ group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' });
+  expect(staging.jobs.verify).toEqual({
+    permissions: { contents: 'read', checks: 'read', actions: 'read' },
+    uses: './.github/workflows/verify-release-tag.yml',
+    with: { candidate_only: true },
+  });
+  expect(staging.jobs.deploy).toEqual({
+    needs: ['verify', 'reset'],
+    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    uses: './.github/workflows/deploy.yml',
+    with: {
+      environment: 'stg',
+      mode: 'deploy',
+      expected_sha: '${{ needs.verify.outputs.sha }}',
+      stg_database_binding: '${{ needs.reset.outputs.target }}',
     },
-    deploy: {
-      needs: 'verify',
-      permissions: { actions: 'read', checks: 'read', contents: 'read' },
-      concurrency: { group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' },
-      uses: './.github/workflows/deploy.yml',
-      with: { environment: 'stg', mode: 'deploy', expected_sha: '${{ inputs.expected_sha }}' },
-    },
-    'qualify-landing': expect.objectContaining({
-      needs: 'deploy',
-      permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
-    }),
+  });
+  expect(staging.jobs['qualify-landing']).toMatchObject({
+    needs: 'deploy',
+    permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
+  });
+});
+
+test('verifies the target, resets, replays, applies, publishes, rehearses and always wipes a started slot', () => {
+  const { reset, wipe, 'backup-restore': backup } = staging.jobs;
+  expect(reset.needs).toBe('verify');
+  expect(reset.environment).toEqual({ name: 'stg', deployment: false });
+  expect(reset.steps.map(step => step.run).filter(Boolean)).toEqual([
+    'node scripts/deploy/apply-guard.cjs',
+    'node scripts/deploy/stg-database.cjs bind',
+    'bash scripts/deploy/stg-database.sh previous',
+    'bash scripts/deploy/stg-database.sh install',
+    'bash scripts/deploy/stg-database.sh reset',
+    'bash scripts/deploy/stg-database.sh replay',
+  ]);
+  expect(reset.outputs).toEqual({
+    target: '${{ steps.target.outputs.binding }}',
+    started: '${{ steps.reset.outputs.started }}',
+  });
+  expect(database.steps.find(step => step.run === 'node scripts/deploy/stg-database.cjs verify')?.env.STG_DATABASE_BINDING)
+    .toBe('${{ inputs.stg_database_binding }}');
+  expect(deploy.run.indexOf('db push --linked --yes')).toBeLessThan(deploy.run.indexOf('functions deploy'));
+  expect(backup).toEqual({
+    needs: ['verify', 'reset', 'qualify-landing'],
+    uses: './.github/workflows/stg-backup.yml',
+    with: { expected_sha: '${{ needs.verify.outputs.sha }}', stg_database_binding: '${{ needs.reset.outputs.target }}' },
+  });
+  expect(wipe.needs).toEqual(['reset', 'deploy', 'qualify-landing', 'backup-restore']);
+  expect(wipe.if).toBe("${{ always() && needs.reset.outputs.started == 'true' }}");
+  expect(wipe.environment).toEqual(reset.environment);
+  expect(wipe.steps.at(-2)).toMatchObject({
+    if: "${{ always() && steps.cli.outcome == 'success' }}",
+    env: { STG_DATABASE_BINDING: '${{ needs.reset.outputs.target }}' },
+    run: 'bash scripts/deploy/stg-database.sh wipe',
+  });
+  expect(wipe.steps.at(-1)).toMatchObject({
+    if: 'always()',
+    env: { WIPE_OUTCOME: '${{ steps.wipe.outcome }}' },
+    run: expect.stringContaining('GITHUB_STEP_SUMMARY'),
   });
 });
 
@@ -54,6 +95,7 @@ test('reuses deploy jobs with a target environment and the release evidence perm
     environment: { type: 'string', required: true },
     mode: { type: 'string', default: 'deploy' },
     expected_sha: { type: 'string' },
+    stg_database_binding: { type: 'string' },
   });
   expect(database.permissions.checks).toBe('read');
   for (const name of deployJobs) {

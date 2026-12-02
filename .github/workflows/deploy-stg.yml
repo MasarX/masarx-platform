@@ -2,16 +2,15 @@ name: Deploy staging
 
 'on':
   push:
-    tags: ['v*-rc.*']
-  workflow_dispatch:
-    inputs:
-      expected_sha:
-        description: Full release candidate commit SHA
-        type: string
-        required: true
+    tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+']
 
 permissions:
   contents: read
+
+concurrency:
+  group: deploy-stg
+  cancel-in-progress: false
+  queue: max
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
@@ -26,21 +25,73 @@ jobs:
     with:
       candidate_only: true
 
-  deploy:
+  reset:
     needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: stg
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      target: ${{ steps.target.outputs.binding }}
+      started: ${{ steps.reset.outputs.started }}
+    env: &stg-db-env
+      DEPLOY_ENV: stg
+      DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+    steps:
+      - &stg-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Guard staging database history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+          EXPECTED_SHA: ${{ needs.verify.outputs.sha }}
+          DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
+          DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
+        run: node scripts/deploy/apply-guard.cjs
+      - name: Bind the configured staging project
+        id: target
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/deploy/stg-database.cjs bind
+      - name: Resolve the previous release migrations
+        run: bash scripts/deploy/stg-database.sh previous
+      - &stg-install-cli
+        name: Install checksum-verified Supabase CLI
+        id: cli
+        run: bash scripts/deploy/stg-database.sh install
+      - name: Reset staging to an empty database
+        id: reset
+        env: &stg-db-credentials
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
+        run: bash scripts/deploy/stg-database.sh reset
+      - name: Replay the previous release migrations
+        env: *stg-db-credentials
+        run: bash scripts/deploy/stg-database.sh replay
+
+  deploy:
+    needs: [verify, reset]
     permissions:
       actions: read
       checks: read
       contents: read
-    concurrency:
-      group: deploy-stg
-      cancel-in-progress: false
-      queue: max
     uses: ./.github/workflows/deploy.yml
     with:
       environment: stg
       mode: deploy
-      expected_sha: ${{ inputs.expected_sha }}
+      expected_sha: ${{ needs.verify.outputs.sha }}
+      stg_database_binding: ${{ needs.reset.outputs.target }}
 
   qualify-landing:
     needs: deploy
@@ -69,3 +120,37 @@ jobs:
         run: |
           printf 'Landing %s (%s), run %s attempt %s\n\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+  backup-restore:
+    needs: [verify, reset, qualify-landing]
+    uses: ./.github/workflows/stg-backup.yml
+    with:
+      expected_sha: ${{ needs.verify.outputs.sha }}
+      stg_database_binding: ${{ needs.reset.outputs.target }}
+
+  wipe:
+    needs: [reset, deploy, qualify-landing, backup-restore]
+    if: ${{ always() && needs.reset.outputs.started == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: stg
+      deployment: false
+    env: *stg-db-env
+    steps:
+      - *stg-checkout
+      - *stg-install-cli
+      - name: Wipe the candidate database
+        id: wipe
+        if: ${{ always() && steps.cli.outcome == 'success' }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          STG_DATABASE_BINDING: ${{ needs.reset.outputs.target }}
+        run: bash scripts/deploy/stg-database.sh wipe
+      - name: Record the final staging wipe outcome
+        if: always()
+        env:
+          WIPE_OUTCOME: ${{ steps.wipe.outcome }}
+        run: |
+          printf 'Final staging database wipe (%s, %s, attempt %s): %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$WIPE_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
