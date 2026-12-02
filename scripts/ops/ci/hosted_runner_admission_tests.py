@@ -2,9 +2,12 @@
 
 import ast
 from collections import Counter
+import io
 import json
 import multiprocessing
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
@@ -85,6 +88,120 @@ class AdmissionTest(unittest.TestCase):
             self.assertIsNone(gate.current_snapshot(state, 160, failed, lambda: None))
             self.assertIsNone(gate.current_snapshot(state, 160, self.fail, lambda: None))
         self.assertIs(state["snapshot"], replacement)
+
+    def test_hook_refresh_children_detach_from_ref_input(self):
+        settings = {
+            "HOSTED_RUNNER_CAP_REPOSITORY": REPO,
+            "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO]),
+            gate.VARIABLE_READER: '["mock-app"]',
+            gate.ACTIONS_READER: '["mock-app"]',
+        }
+        branch_ref = "refs/heads/" + PR["branch"]
+        update = f"{branch_ref} {PR['sha']} {branch_ref} {'b' * 40}\n"
+        plan = {"planned": 24, "reserve": RESERVE, "mergeGroup": MERGE_GROUP, "downstream": []}
+        outputs = {"read-controls": {"cap": "55", "merge_builds": 1}, "read-actions": []}
+        run_child = subprocess.run
+
+        def run(command, **kwargs):
+            self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL, f"stdin inherited by {command[0]}")
+            if command[0] == "node":
+                return subprocess.CompletedProcess(command, 0, stdout=json.dumps(plan))
+            # A synthetic App reader insists on EOF before returning its fixture.
+            fixture = json.dumps(outputs[command[6]])
+            code = f"from sys import stdin; assert stdin.read() == ''; print({fixture!r})"
+            return run_child([gate.sys.executable, "-I", "-c", code], **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings["HOSTED_RUNNER_CACHE_DIR"] = directory
+            with patch.dict(os.environ, settings), patch.object(gate.sys, "stdin", io.StringIO(update)), \
+                    patch.object(gate.subprocess, "run", side_effect=run) as child, \
+                    patch.object(gate, "owner_pids", return_value=(100,), create=True), \
+                    patch.object(gate, "process_alive", return_value=True, create=True), \
+                    patch.object(gate.time, "time", return_value=100):
+                with patch.object(gate.sys, "argv", [
+                    "admission", "--repository", REPO, "--reserve-sha", PR["sha"], "--hook",
+                ]):
+                    self.assertEqual(gate.main(), 0)
+            self.assertEqual(child.call_count, 3)
+            state = json.loads((Path(directory) / "admission.json").read_text(encoding="utf-8"))
+            self.assertIsNone(state["refresh_error"])
+            self.assertEqual(state["reservations"][0]["planned"], 24)
+
+    def test_failed_child_records_only_exit_code_and_stderr_class(self):
+        secret = "synthetic-" + "x" * 40
+        error = subprocess.CalledProcessError(
+            23, ["mock-app"], output=secret.encode(),
+            stderr=f"REST snapshot unavailable: ReadUnavailable\nAuthorization: Bearer {secret}".encode(),
+        )
+        state = {}
+        with patch.dict(os.environ, {gate.VARIABLE_READER: '["mock-app"]'}), \
+                patch.object(gate.subprocess, "run", side_effect=error):
+            self.assertIsNone(gate.current_snapshot(
+                state, 100, lambda: gate.refresh_snapshot([REPO], REPO, "main"), lambda: None,
+            ))
+        self.assertIn("exit=23 stderr=rest_unavailable", state["refresh_error"])
+        self.assertNotIn(secret, state["refresh_error"])
+        self.assertNotIn("Authorization", state["refresh_error"])
+
+    def test_hook_owner_includes_push_and_its_launcher(self):
+        processes = {
+            103: (102, "python.exe"), 102: (101, "sh.exe"), 101: (100, "git.exe"),
+            100: (99, "git.exe"), 99: (1, "python.exe"),
+        }
+        with patch.object(gate, "process_table", return_value=processes, create=True), \
+                patch.object(gate.os, "getppid", return_value=103):
+            self.assertEqual(gate.owner_pids(True), (103, 102, 101, 100, 99))
+
+    def check_waiter(self, owner_alive):
+        ticket = "101,102:previous"
+        plan = {"reserve": RESERVE, "mergeGroup": MERGE_GROUP}
+        binding = {"repositories": [REPO], "cap_repository": REPO, "branch": "main"}
+        state = {"binding": binding, "waiters": {ticket: 99}, "reservations": []}
+        snapshot = {"cap": 52, "merge_builds": 1, "runs": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            gate.save_state(path / "admission.json", state)
+            with patch.object(gate, "owner_pids", return_value=(100,), create=True), \
+                    patch.object(gate, "process_alive", side_effect=lambda pid: pid != 102 or owner_alive,
+                                 create=True) as alive, \
+                    patch.object(gate.time, "time", return_value=100), \
+                    patch.object(gate, "refresh_snapshot", return_value=snapshot) as refresh, \
+                    patch.object(gate.time, "sleep", side_effect=RuntimeError("still waiting")):
+                def admit():
+                    gate.wait_for_capacity(path, [{**PR, "planned": 24}], plan, [REPO], REPO, "main")
+
+                if owner_alive is False:
+                    admit()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "still waiting"):
+                        admit()
+                alive.assert_any_call(102)
+                refresh.assert_called_once()
+            return ticket, gate.load_state(path / "admission.json", binding)
+
+    def test_orphaned_waiter_releases_position_at_cap(self):
+        ticket, state = self.check_waiter(owner_alive=False)
+        self.assertNotIn(ticket, state["waiters"])
+        self.assertEqual(state["reservations"][0]["planned"], 24)
+
+    def test_live_waiter_keeps_its_position(self):
+        ticket, state = self.check_waiter(owner_alive=True)
+        self.assertEqual(next(iter(state["waiters"])), ticket)
+        self.assertEqual(state["reservations"], [])
+
+    def test_unknown_waiter_keeps_its_position(self):
+        ticket, state = self.check_waiter(owner_alive=None)
+        self.assertEqual(next(iter(state["waiters"])), ticket)
+        self.assertEqual(state["reservations"], [])
+
+    def test_orphaned_gate_stops_before_reading_controls(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(gate, "owner_pids", return_value=(100,), create=True), \
+                patch.object(gate, "process_alive", return_value=False, create=True), \
+                patch.object(gate, "refresh_snapshot", side_effect=AssertionError("orphan refreshed")):
+            with self.assertRaisesRegex(gate.ReadUnavailable, "owner unavailable"):
+                gate.wait_for_capacity(Path(directory), [{**PR, "planned": 24}], {},
+                                       [REPO], REPO, "main")
 
     def test_launch_reservation_expiry_and_no_double_count(self):
         entry = {**PR, "admitted": 100, "planned": 24, "ignored": []}

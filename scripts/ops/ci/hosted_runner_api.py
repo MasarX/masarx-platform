@@ -79,6 +79,21 @@ def rows(api, path, key, first=None, **query):
     return results
 
 
+def stderr_class(stderr):
+    for line in (stderr or b"")[-4096:].splitlines():
+        if line == b"REST snapshot unavailable: ReadUnavailable":
+            return "rest_unavailable"
+        if line in (b"REST snapshot unavailable: KeyError", b"REST snapshot unavailable: TypeError",
+                    b"REST snapshot unavailable: ValueError"):
+            return "rest_response_invalid"
+        if line in (b"OSError: [Errno 9] Bad file descriptor",
+                    b"OSError: [WinError 6] The handle is invalid"):
+            return "invalid_handle"
+        if line == b"App command deadline expired":
+            return "app_deadline"
+    return "unclassified" if stderr else "empty"
+
+
 def read_with_app(setting, repository, script, *args, timeout=None):
     owner, repo = repository.split("/")
     try:
@@ -94,8 +109,16 @@ def read_with_app(setting, repository, script, *args, timeout=None):
     try:
         result = subprocess.run(
             [*command, sys.executable, "-B", "-E", "-s", str(Path(script).resolve()), *args],
-            env=env, capture_output=True, check=True, timeout=timeout,
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=timeout,
         )
         return json.loads(result.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise ReadUnavailable(f"App read failed through {setting}") from error
+    except subprocess.CalledProcessError as error:
+        raise ReadUnavailable(
+            f"App read failed through {setting} (exit={error.returncode} stderr={stderr_class(error.stderr)})"
+        ) from None
+    except subprocess.TimeoutExpired:
+        raise ReadUnavailable(f"App read timed out through {setting}") from None
+    except OSError:
+        raise ReadUnavailable(f"App read could not start through {setting}") from None
+    except ValueError:
+        raise ReadUnavailable(f"App read returned invalid JSON through {setting}") from None

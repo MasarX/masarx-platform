@@ -84,7 +84,9 @@ def refresh_snapshot(repositories, cap_repository, default_branch):
         controls = read_with_app(VARIABLE_READER, cap_repository, __file__, "read-controls", cap_repository,
                                  default_branch, timeout=CACHE_SECONDS)
     except ReadUnavailable as error:
-        raise ReadUnavailable(f"{CAP_VARIABLE} or merge-queue Build concurrency could not be read") from error
+        raise ReadUnavailable(
+            f"{CAP_VARIABLE} or merge-queue Build concurrency could not be read: {error}"
+        ) from error
     cap = cap_value(controls["cap"])
     builds = merge_builds(controls["merge_builds"])
     runs = []
@@ -222,8 +224,119 @@ def load_state(path, binding):
     return {"binding": binding, "waiters": {}, "reservations": []}
 
 
-def wait_for_capacity(directory, requests, plan, repositories, cap_repository, default_branch):
-    ticket = uuid.uuid4().hex
+def process_table():
+    if os.name != "nt":
+        output = subprocess.check_output(
+            ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="],
+            stdin=subprocess.DEVNULL, text=True, stderr=subprocess.DEVNULL,
+        )
+        processes = {}
+        for line in output.splitlines():
+            pid, parent, name = line.split(maxsplit=2)
+            processes[int(pid)] = (int(parent), Path(name).name.lower())
+        return processes
+
+    import ctypes
+    from ctypes import wintypes
+    import _winapi
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+            ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+            ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+            ("name", wintypes.WCHAR * wintypes.MAX_PATH),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for read_entry in (kernel.Process32FirstW, kernel.Process32NextW):
+        read_entry.argtypes = (wintypes.HANDLE, ctypes.POINTER(ProcessEntry))
+        read_entry.restype = wintypes.BOOL
+    snapshot = kernel.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        processes = {}
+        entry = ProcessEntry(size=ctypes.sizeof(ProcessEntry))
+        found = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            processes[entry.pid] = (entry.parent, entry.name.lower())
+            found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        error = ctypes.get_last_error()
+        if error != 18:  # ERROR_NO_MORE_FILES
+            raise ctypes.WinError(error)
+        return processes
+    finally:
+        _winapi.CloseHandle(snapshot)
+
+
+def owner_pids(hook):
+    pid = os.getppid()
+    if not hook and pid > 1:
+        return (pid,)
+    if hook:
+        # A hook wrapper can outlive Git. Follow its ancestry through Git to the push launcher.
+        processes = process_table()
+        owners = []
+        seen_git = False
+        while pid > 1 and pid not in owners and pid in processes:
+            owners.append(pid)
+            parent, name = processes[pid]
+            if name in ("git", "git.exe"):
+                seen_git = True
+            elif seen_git:
+                return tuple(owners)
+            pid = parent
+    raise ReadUnavailable("admission waiter owner unavailable")
+
+
+def process_alive(pid):
+    if pid <= 0:
+        raise ValueError("invalid admission owner PID")
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            # Windows os.kill(pid, 0) can terminate the process.
+            try:
+                handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+            except OSError as error:
+                return False if error.winerror == 87 else None  # ERROR_INVALID_PARAMETER
+            try:
+                status = _winapi.WaitForSingleObject(handle, 0)
+                if status == _winapi.WAIT_TIMEOUT:
+                    return True
+                if status == _winapi.WAIT_OBJECT_0:
+                    return False
+                return None
+            finally:
+                _winapi.CloseHandle(handle)
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return None
+    return True
+
+
+def dead_waiter(ticket):
+    pids, separator, _ = ticket.partition(":")
+    # Older tickets carry only a heartbeat, so they age out at the same deadline.
+    return bool(separator) and any(process_alive(int(pid)) is False for pid in pids.split(","))
+
+
+def require_live_owners(owners, waiters, ticket, save):
+    if not all(process_alive(pid) is True for pid in owners):
+        if waiters.pop(ticket, None) is not None:
+            save()
+        raise ReadUnavailable("admission waiter owner unavailable")
+
+
+def wait_for_capacity(directory, requests, plan, repositories, cap_repository, default_branch, *, hook=False):
+    owners = (os.getpid(), *owner_pids(hook))
+    ticket = ",".join(map(str, owners)) + ":" + uuid.uuid4().hex
     binding = {"repositories": repositories, "cap_repository": cap_repository, "branch": default_branch}
     state_path = directory / "admission.json"
     lock_path = directory / "admission.lock"
@@ -235,14 +348,17 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
             state = load_state(state_path, binding)
             now = time.time()
             waiters = state["waiters"]
+            def save():
+                save_state(state_path, state)
+
             for key, last_seen in list(waiters.items()):
-                if now - last_seen >= WAITER_SECONDS:
+                if now - last_seen >= WAITER_SECONDS or (key != ticket and dead_waiter(key)):
                     del waiters[key]
+            require_live_owners(owners, waiters, ticket, save)
             waiters[ticket] = now
             position = list(waiters).index(ticket) + 1
             snapshot = current_snapshot(
-                state, now, lambda: refresh_snapshot(repositories, cap_repository, default_branch),
-                lambda: save_state(state_path, state),
+                state, now, lambda: refresh_snapshot(repositories, cap_repository, default_branch), save,
             )
             now = time.time()
             if snapshot is None:
@@ -261,6 +377,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
                     snapshot, plan["reserve"], plan["mergeGroup"], cap_repository, default_branch, outstanding, planned,
                 )
                 if position == 1 and projected <= snapshot["cap"]:
+                    require_live_owners(owners, waiters, ticket, save)
                     for request in requests:
                         state["reservations"].append({
                             **request, "admitted": now,
@@ -283,7 +400,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
 def commit(ref):
     return subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
-        text=True, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, text=True, stderr=subprocess.DEVNULL,
     ).strip()
 
 
@@ -291,7 +408,7 @@ def read_plan(source, reserve_source, event, workflow):
     command = ["node", str(PLANNER), source, reserve_source, event]
     if workflow:
         command.append(workflow)
-    result = subprocess.run(command, check=True, capture_output=True, timeout=20)
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=20)
     return json.loads(result.stdout)
 
 
@@ -341,7 +458,8 @@ def admit(args):
         plan = read_plan(source, args.reserve_sha, target["event"], args.workflow)
         requests.append({**target, "planned": plan["planned"], "downstream": plan["downstream"]})
     if requests:
-        wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch)
+        wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch,
+                          hook=args.hook)
 
 
 def main():
