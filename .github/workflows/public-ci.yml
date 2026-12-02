@@ -305,7 +305,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
-      DOCS_LINT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -324,11 +323,7 @@ jobs:
             LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
           fi
           [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' && ! "$DOCS_LINT_PR_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
-            echo 'A proven docs lint PR head SHA is required.' >&2
-            exit 1
-          fi
-          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA" ${DOCS_LINT_PR_HEAD_SHA:+"$DOCS_LINT_PR_HEAD_SHA"}
+          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
           git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
           printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
@@ -419,12 +414,7 @@ jobs:
         if: steps.subject.outputs.present == 'true'
         env:
           MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
-            export DOCS_LINT_AGENTS_HEAD_PATH="$RUNNER_TEMP/pr-head-agents.md"
-            git cat-file blob "$DOCS_LINT_PR_HEAD_SHA:AGENTS.md" > "$DOCS_LINT_AGENTS_HEAD_PATH"
-          fi
-          node scripts/ci-hosted/tasks.cjs lint
+        run: node scripts/ci-hosted/tasks.cjs lint
 
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})

@@ -256,8 +256,8 @@ function runLint(opts = {}) {
     if (!Number.isSafeInteger(agentsMaxBytes) || agentsMaxBytes < 1) {
       issues.push('agentsMaxBytes: expected a positive integer');
     } else {
-      const agentsPath = opts.agentsHeadPath || path.join(rootDir, 'AGENTS.md');
-      const size = fs.statSync(agentsPath, { throwIfNoEntry: Boolean(opts.agentsHeadPath) })?.size;
+      // CI checks out the candidate tree (PR merge ref or merge group), so this is the file that would land.
+      const size = fs.statSync(path.join(rootDir, 'AGENTS.md'), { throwIfNoEntry: false })?.size;
       if (size > agentsMaxBytes) {
         issues.push(`AGENTS.md: ${size} bytes exceeds the ${agentsMaxBytes}-byte limit`);
       }
@@ -270,7 +270,7 @@ function runLint(opts = {}) {
 }
 
 function main() {
-  const result = runLint({ agentsHeadPath: process.env.DOCS_LINT_AGENTS_HEAD_PATH });
+  const result = runLint();
   if (result.issues.length > 0) {
     for (const issue of result.issues) {
       console.error(`[docs-ssot-lint] ${issue}`);

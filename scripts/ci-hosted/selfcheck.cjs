@@ -561,15 +561,12 @@ try {
     fs.writeFileSync(file, '# Fixture\n');
   }
   const agentsPath = path.join(docsLintRoot, 'AGENTS.md');
-  const agentsHeadPath = path.join(docsLintRoot, 'pr-head-agents.md');
   const atLimit = 'x'.repeat(agentsMaxBytes);
   const overLimit = '\u00e9' + 'x'.repeat(agentsMaxBytes - 1);
   const sizeIssue = `AGENTS.md: ${agentsMaxBytes + 1} bytes exceeds the ${agentsMaxBytes}-byte limit`;
   fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: criticalDocs }));
   fs.writeFileSync(agentsPath, atLimit);
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, []);
-  fs.writeFileSync(agentsHeadPath, overLimit);
-  assert.deepEqual(runLint({ rootDir: docsLintRoot, agentsHeadPath }).issues, [sizeIssue]);
   fs.writeFileSync(agentsPath, overLimit);
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [sizeIssue]);
 
