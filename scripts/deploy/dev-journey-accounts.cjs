@@ -6,10 +6,18 @@ const roles = require('../../config/dev/sweep-roles.json');
 const portalAccounts = ['sender_user', 'sender_user_other', 'sender_user_empty'];
 const accountKeys = [...Object.keys(roles), ...portalAccounts.slice(1)];
 
+function formatUuid(key) {
+  return key.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
 function sweepFixtureKeys(projectRef) {
   const digest = createHash('sha256').update('dev-design-sweep:' + projectRef).digest('hex');
   const shipmentKey = createHash('sha256').update('dev-design-sweep-shipment:' + projectRef).digest('hex').slice(0, 32);
-  return { suffix: digest.slice(0, 16), organizationKey: digest.slice(0, 32), senderKey: digest.slice(32), shipmentKey };
+  const organizationKey = digest.slice(0, 32);
+  return {
+    suffix: digest.slice(0, 16), organizationKey, organizationId: formatUuid(organizationKey),
+    senderKey: digest.slice(32), shipmentKey,
+  };
 }
 
 function sweepEmail(key, suffix) {
@@ -38,7 +46,7 @@ function journeyAccounts(projectRef, secret) {
 
     const primary = key === 'sender_user';
     const scopeKey = primary ? senderKey : scopedKey('sender', key);
-    const scopeId = scopeKey.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+    const scopeId = formatUuid(scopeKey);
     if (key === 'sender_user_empty') return [key, { ...account, scopeId }];
 
     const reference = (primary ? shipmentKey : scopedKey('shipment', key)).toUpperCase();

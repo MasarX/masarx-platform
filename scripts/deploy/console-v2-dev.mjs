@@ -9,9 +9,13 @@ import { retry } from '../ci-hosted/process.cjs';
 import { RETRYABLE_NETWORK_ERROR_CODES } from '../ops/ci/github-api-retry.js';
 import vercelValidation from '../ops/vercel/validate-build.js';
 import preview from '../ops/workspace/preview-project.js';
+import supabase from '../ops/workspace/supabase-api.js';
 import devHealth from './dev-health.cjs';
+import { journeyAccounts, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
-import { FixtureError, isStagingDeployRef, requireFixture, withDevFixture } from './dev-synthetic-fixture.cjs';
+import {
+  FixtureError, isStagingDeployRef, mask, requireFixture, verifyFixtureSession, withDevFixture,
+} from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
 const deploymentLabel = env.DEPLOY_ENV === 'stg' ? 'staging' : 'DEV';
@@ -383,18 +387,44 @@ function dispatcherFixtureFailure(error, fallback) {
 }
 
 export async function runDispatcherReadout(environment, readShipment, runFixture = withDevFixture) {
+  const staging = environment.DEPLOY_ENV === 'stg';
+  const projectRef = environment.SUPABASE_PROJECT_REF;
+  const projectUrl = preview.buildSupabaseProjectUrl(projectRef);
   await checkDispatcherStage('readout preconditions', () => {
+    const mainDev = environment.DEPLOY_ENV === 'dev' && environment.GITHUB_REF === 'refs/heads/main'
+      && environment.GITHUB_REPOSITORY === 'MasarX/masarx-platform'
+      && environment.RUNNER_ENVIRONMENT === 'github-hosted';
     requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
       && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
-      && (environment.DEPLOY_ENV !== 'stg' || isStagingDeployRef(environment))
-      && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF),
+      && (staging ? isStagingDeployRef(environment) : mainDev)
+      && environment.GITHUB_ACTIONS === 'true' && shaPattern.test(environment.GITHUB_SHA || '')
+      && supabase.isCanonicalSupabaseProjectRef(projectRef)
+      && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === projectUrl,
     dispatcherError);
   }, undefined, dispatcherError);
-  const staging = environment.DEPLOY_ENV === 'stg';
+
+  if (!staging) {
+    const accounts = await checkDispatcherStage('sweep dispatcher credentials', () =>
+      journeyAccounts(projectRef, environment.DEV_SWEEP_JOURNEY_PASSWORDS), undefined, dispatcherError);
+    const credentials = accounts[dispatcherRole];
+    const { organizationId } = sweepFixtureKeys(projectRef);
+    mask(credentials.email, dispatcherError);
+    mask(credentials.password, dispatcherError);
+    const signIn = async (readSession) => {
+      const session = await readSession();
+      verifyFixtureSession(session, session?.user?.id, dispatcherError);
+      requireValue(session.user.email === credentials.email, dispatcherError);
+      return session;
+    };
+    return readShipment({
+      organizationId, projectUrl, credentials, tracking: accounts.sender_user.shipment.tracking_number, signIn,
+    });
+  }
+
   const receipt = await runFixture(environment, {
-    allowStaging: staging,
-    prefix: staging ? 'stg-console-v2-probe' : 'dev-console-v2-probe',
-    marker: staging ? 'stg_console_v2_probe' : 'dev_console_v2_probe',
+    allowStaging: true,
+    prefix: 'stg-console-v2-probe',
+    marker: 'stg_console_v2_probe',
     appMetadata: { dev_design_sweep: dispatcherRole },
     exit: dispatcherFixtureExit,
     seedUser: seedDispatcher,
@@ -454,7 +484,9 @@ async function readout() {
 
   await runDispatcherReadout(env, fixture => readDispatcher(origin, fixture));
   appendFileSync(env.GITHUB_STEP_SUMMARY,
-    '\nExact commit marker, security headers, live dispatcher shipment read, and fixture cleanup verified.\n');
+    env.DEPLOY_ENV === 'stg'
+      ? '\nExact commit marker, security headers, live dispatcher shipment read, and fixture cleanup verified.\n'
+      : '\nExact commit marker, security headers, and live sweep dispatcher shipment read verified.\n');
 }
 
 export async function readDispatcher(origin, { organizationId, projectUrl, credentials, signIn, tracking }) {
@@ -464,6 +496,7 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
   const browserEnv = { ...env };
   delete browserEnv.SUPABASE_ACCESS_TOKEN;
   delete browserEnv.SUPABASE_DB_PASSWORD;
+  delete browserEnv.DEV_SWEEP_JOURNEY_PASSWORDS;
   const browser = await checkDispatcherStage('launch Chromium', () => chromium.launch({ env: browserEnv }));
   let signInTimer;
   try {

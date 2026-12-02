@@ -1,5 +1,5 @@
 const { execFileSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -7,6 +7,7 @@ const { buildSecurityHeaders, buildStaticSecurityHeaders } = require('../../../a
 const { dispatcher } = require('../../../config/dev/sweep-roles.json');
 const { additionalReadCapabilities } = require('../../../config/dev/console-v2-readout.json');
 const { FixtureError } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
+const { sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
 
 const origin = 'https://console.example.test';
 const placeholder = 'nonce-placeholder';
@@ -445,24 +446,105 @@ test('rejects a dispatcher session outside its fixture tenant', async () => {
 
 const projectRef = 'a'.repeat(20);
 const readoutEnv = {
+  GITHUB_ACTIONS: 'true',
+  GITHUB_REPOSITORY: 'MasarX/masarx-platform',
   GITHUB_EVENT_NAME: 'push',
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_SHA: 'b'.repeat(40),
+  RUNNER_ENVIRONMENT: 'github-hosted',
+  DEPLOY_ENV: 'dev',
   SUPABASE_PROJECT_REF: projectRef,
   VITE_SUPABASE_URL: `https://${projectRef}.supabase.co`,
 };
 
-test('the DEV readout seeds only the configured dispatcher in the shared fixture', async () => {
+function sweepReadout() {
+  const passwords = Object.fromEntries(
+    ['dispatcher', 'finance_viewer', 'sender_user', 'sender_user_other', 'sender_user_empty']
+      .map(key => [key, randomBytes(32).toString('base64url')]),
+  );
+  const { suffix, organizationId, shipmentKey } = sweepFixtureKeys(projectRef);
+  return {
+    env: { ...readoutEnv, DEV_SWEEP_JOURNEY_PASSWORDS: JSON.stringify(passwords) },
+    expected: {
+      organizationId,
+      tracking: shipmentKey.toUpperCase(),
+      projectUrl: readoutEnv.VITE_SUPABASE_URL,
+      credentials: { email: sweepEmail('dispatcher', suffix), password: passwords.dispatcher },
+    },
+  };
+}
+
+function dispatcherSession(email, tokenSubject) {
+  const id = randomUUID();
+  const claims = { sub: tokenSubject ?? id, role: 'authenticated' };
+  return {
+    user: { id, email, role: 'authenticated', app_metadata: { dev_design_sweep: 'dispatcher' } },
+    access_token: ['synthetic', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'synthetic'].join('.'),
+    refresh_token: randomUUID(),
+  };
+}
+
+test('consecutive DEV readouts use the same sweep account and shipment without starting the fixture writer', async () => {
+  const { env, expected } = sweepReadout();
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  const runFixture = jest.fn();
+  const readShipment = jest.fn(async ({ signIn }) => {
+    const session = dispatcherSession(expected.credentials.email);
+    await expect(signIn(async () => session)).resolves.toBe(session);
+  });
+
+  try {
+    await runDispatcherReadout(env, readShipment, runFixture);
+    await runDispatcherReadout(env, readShipment, runFixture);
+    expect(runFixture).not.toHaveBeenCalled();
+    expect(readShipment.mock.calls).toEqual(Array.from({ length: 2 }, () =>
+      [expect.objectContaining({ ...expected, signIn: expect.any(Function) })]));
+    expect(log).toHaveBeenCalledWith(`::add-mask::${expected.credentials.password}`);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test.each(['wrong email', 'wrong token subject'])('the DEV readout rejects a session with %s', async mismatch => {
+  const { env, expected } = sweepReadout();
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  const runFixture = jest.fn();
+  const email = mismatch === 'wrong email' ? 'other@example.invalid' : expected.credentials.email;
+  const subject = mismatch === 'wrong token subject' ? randomUUID() : undefined;
+  const readShipment = ({ signIn }) => signIn(async () => dispatcherSession(email, subject));
+
+  try {
+    await expect(runDispatcherReadout(env, readShipment, runFixture)).rejects.toMatchObject({
+      code: 'DEV_DISPATCHER_UNVERIFIED',
+    });
+    expect(runFixture).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('missing sweep credentials fail closed before browser use or fixture writes', async () => {
+  const runFixture = jest.fn();
+  const readShipment = jest.fn();
+
+  await expect(runDispatcherReadout(readoutEnv, readShipment, runFixture)).rejects.toThrow('sweep dispatcher credentials');
+  expect(runFixture).not.toHaveBeenCalled();
+  expect(readShipment).not.toHaveBeenCalled();
+});
+
+test('the staging readout seeds only the configured dispatcher in the shared fixture', async () => {
   const fixture = { organizationId: 'fixture-tenant', email: 'fixture@example.invalid', tag: 'fixture-tag' };
   const readShipment = jest.fn();
   const db = { query: jest.fn().mockResolvedValueOnce({ rows: [{ settings_id: 'fixture-policy' }] }) };
   const runFixture = jest.fn(async (_, options, use) => {
     expect(options.appMetadata).toEqual({ dev_design_sweep: 'dispatcher' });
-    expect(options.marker).toBe('dev_console_v2_probe');
+    expect(options.marker).toBe('stg_console_v2_probe');
     await options.seedUser(db, fixture, 'fixture-user');
     await use(fixture);
     return { cleanupErrors: [], cleaned: true };
   });
 
-  await expect(runDispatcherReadout(readoutEnv, readShipment, runFixture)).resolves.toBeUndefined();
+  await expect(runDispatcherReadout(stagingReadoutEnv, readShipment, runFixture)).resolves.toBeUndefined();
   const [policySql, [organizationId, policyPatch, role]] = db.query.mock.calls[0];
   expect(policySql).toContain('upsert_settings_value_v1');
   expect(organizationId).toBe(fixture.organizationId);
@@ -481,7 +563,10 @@ test('the runtime fixture can only start on an eligible deployment', async () =>
     .rejects.toThrow('DEV_DISPATCHER_UNVERIFIED');
   await expect(runDispatcherReadout({ ...readoutEnv, VITE_SUPABASE_URL: origin }, readShipment, runFixture))
     .rejects.toThrow('DEV_DISPATCHER_UNVERIFIED');
+  await expect(runDispatcherReadout({ ...readoutEnv, GITHUB_REF: 'refs/heads/feature' }, readShipment, runFixture))
+    .rejects.toThrow('DEV_DISPATCHER_UNVERIFIED');
   expect(runFixture).not.toHaveBeenCalled();
+  expect(readShipment).not.toHaveBeenCalled();
 });
 
 test('reports the readout preconditions stage before starting the fixture', async () => {
@@ -510,7 +595,7 @@ test.each([
     return { error, cleanupErrors: [], cleaned: true };
   });
 
-  await expect(runDispatcherReadout(readoutEnv, jest.fn(), runFixture)).rejects.toMatchObject({
+  await expect(runDispatcherReadout(stagingReadoutEnv, jest.fn(), runFixture)).rejects.toMatchObject({
     message: `The DEV dispatcher did not render a shipment from the live API. Stage: ${stage} (DEV_DISPATCHER_UNVERIFIED, check failed).`,
     exitCode: 1,
   });
@@ -521,7 +606,7 @@ test('reports a fixture receipt failure without including a synthetic URL or ema
   const error = Object.assign(new FixtureError(privateDetails), { message: privateDetails });
   const runFixture = jest.fn().mockResolvedValue({ error, cleanupErrors: [], cleaned: false });
 
-  await expect(runDispatcherReadout(readoutEnv, jest.fn(), runFixture)).rejects.toMatchObject({
+  await expect(runDispatcherReadout(stagingReadoutEnv, jest.fn(), runFixture)).rejects.toMatchObject({
     message: 'The DEV dispatcher did not render a shipment from the live API. Stage: fixture receipt (DEV_DISPATCHER_UNVERIFIED, check failed).',
     exitCode: 1,
   });
@@ -529,7 +614,7 @@ test('reports a fixture receipt failure without including a synthetic URL or ema
 
 test('readout cleanup failure overrides readout success with a fixed job exit code', async () => {
   const runFixture = jest.fn().mockResolvedValue({ cleanupErrors: ['failure'], cleaned: false });
-  await expect(runDispatcherReadout(readoutEnv, jest.fn(), runFixture))
+  await expect(runDispatcherReadout(stagingReadoutEnv, jest.fn(), runFixture))
     .rejects.toMatchObject({ message: 'DEV_DISPATCHER_CLEANUP_FAILED', exitCode: 22 });
 });
 
@@ -552,12 +637,12 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(job.env).not.toHaveProperty('SUPABASE_DB_PASSWORD');
   expect(readout.env).toEqual({
     E2E_CONSOLE_LIVE: '1',
-    SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
-    SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
+    DEV_SWEEP_JOURNEY_PASSWORDS: '${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}',
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
   });
+  expect(JSON.stringify(job)).not.toMatch(/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/);
   expect(job.steps.filter(step => step !== readout).every(step =>
-    !/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/.test(JSON.stringify(step)))).toBe(true);
+    !JSON.stringify(step).includes('secrets.DEV_SWEEP_JOURNEY_PASSWORDS'))).toBe(true);
 });
 
 const stagingWorkflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
@@ -618,7 +703,16 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
-  expect(stage.steps.slice(1)).toEqual(jobs['console-v2'].steps.slice(1));
+  expect(stage.steps.slice(1, -1)).toEqual(jobs['console-v2'].steps.slice(1, -1));
+  const readout = stage.steps.at(-1);
+  expect(readout.run).toBe(jobs['console-v2'].steps.at(-1).run);
+  expect(readout.if).toBe(jobs['console-v2'].steps.at(-1).if);
+  expect(readout.env).toEqual({
+    E2E_CONSOLE_LIVE: '1',
+    SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
+    SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
+    SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
+  });
   expect(jobs.summary.needs).toContain('console-v2-stg');
 });
 
