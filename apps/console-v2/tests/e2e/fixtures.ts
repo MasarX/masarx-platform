@@ -27,8 +27,8 @@
 import { expect, type Page, type Locator, type Response } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import routeCatalog from '../../src/lib/seed-raw/i18n/areas/en/routes';
-import supportCasesCatalog from '../../src/lib/seed-raw/i18n/areas/en/support-cases';
+import routeCatalog from '../../src/lib/seed-raw/i18n/areas/en/routes.ts';
+import supportCasesCatalog from '../../src/lib/seed-raw/i18n/areas/en/support-cases.ts';
 
 const ROUTE_TITLES = routeCatalog.routes.titles;
 type RoutePath = keyof typeof ROUTE_TITLES;

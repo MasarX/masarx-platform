@@ -270,7 +270,9 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) throw failure;
+        if (!cleanupErrors.length) {
+          throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
+        }
       }
     }
   }

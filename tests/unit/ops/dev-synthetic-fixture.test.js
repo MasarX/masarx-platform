@@ -95,6 +95,23 @@ test('creates a masked, confirmed synthetic account and verifies cleanup after s
   expect(db.end).toHaveBeenCalledTimes(1);
 });
 
+test.each([undefined, 'fixture database close'])('reports a failed database close after successful use with stage %s', async (databaseClose) => {
+  const { db, fetch, options } = provider();
+  const failure = new Error(randomUUID());
+  db.end.mockRejectedValue(failure);
+  const use = jest.fn().mockResolvedValue('completed');
+  const result = withDevFixture(env, { ...options, exit: { ...options.exit, databaseClose } }, use);
+
+  if (databaseClose) {
+    await expect(result).rejects.toMatchObject({ code: databaseClose, message: 'DEV synthetic fixture failed' });
+  } else {
+    await expect(result).rejects.toBe(failure);
+  }
+  expect(use).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.at(-1)[1].method).toBe('DELETE');
+  expect(db.end).toHaveBeenCalledTimes(1);
+});
+
 test('cleans up after the fixture consumer fails', async () => {
   const { db, fetch, options } = provider();
   const error = new Error('Synthetic read failed');
