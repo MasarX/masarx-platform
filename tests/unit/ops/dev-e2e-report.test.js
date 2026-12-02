@@ -138,11 +138,17 @@ test('DEV browser report uses the locked install policy and uploads only the red
   expect(actions.map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     expect.stringMatching(/^actions\/setup-node@[a-f0-9]{40}$/),
+    './.github/actions/ci-chromium-dependencies',
     expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
   ]);
   expect(actions[1].with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
-  expect(actions[2].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
-  expect(actions[2].with).toEqual({
+  expect(actions[2]).toEqual({
+    name: 'Install lockfile-selected Chromium',
+    if: "steps.previews.outputs.ready == 'true'",
+    uses: './.github/actions/ci-chromium-dependencies',
+  });
+  expect(actions[3].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
+  expect(actions[3].with).toEqual({
     name: 'dev-e2e-playwright-report',
     path: '${{ runner.temp }}/dev-e2e-report.json',
     'if-no-files-found': 'error',
