@@ -450,7 +450,7 @@
     "common": {
       "errorReference": "المرجع: ⁦{id}⁩",
       "workflowFirst": "‏قائم على سير العمل",
-      "remove": "‏Remove",
+      "remove": "إزالة",
       "invalidJson": "‏أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
     },
     "operationReport": {
@@ -537,10 +537,10 @@
       }
     },
     "navigation": {
-      "pendingLabel": "‏Navigation pending",
-      "pendingDescription": "‏Navigation updates once your access scope and UI registry resolve.",
-      "nextStepsTitle": "‏Next steps",
-      "nextStepsRefresh": "‏Refresh after signing in.",
+      "pendingLabel": "التنقل قيد التحميل",
+      "pendingDescription": "يتحدث التنقل بعد تحديد نطاق وصولك وسجل الواجهة.",
+      "nextStepsTitle": "الخطوات التالية",
+      "nextStepsRefresh": "حدّث الصفحة بعد تسجيل الدخول.",
       "nextStepsAccess": "تأكد من أن حسابك يملك صلاحية الوصول إلى هذا التطبيق.",
       "nextStepsConnectivity": "تأكد من إمكانية الوصول إلى الخدمة.",
       "searchLabel": "بحث",
@@ -581,8 +581,8 @@
     },
     "appShell": {
       "breadcrumb": "مسار التنقل",
-      "skipToContent": "‏Skip to content",
-      "sidebarHint": "‏Navigation loads from capability policy and registry.",
+      "skipToContent": "انتقل إلى المحتوى",
+      "sidebarHint": "يُحمَّل التنقل من سياسة الصلاحيات والسجل.",
       "layoutFullLabel": "العرض الكامل",
       "layoutContainedLabel": "العرض المحدود",
       "layoutFullAria": "التبديل إلى العرض الكامل",
@@ -604,13 +604,13 @@
       "ariaLabel": "مسار التنقل"
     },
     "theme": {
-      "label": "‏Theme",
-      "active": "‏Active: {theme}",
-      "activeSystem": "‏Active: {theme} (system)",
+      "label": "المظهر",
+      "active": "الحالي: {theme}",
+      "activeSystem": "الحالي: {theme} (النظام)",
       "value": {
-        "system": "‏System",
-        "light": "‏Light",
-        "dark": "‏Dark"
+        "system": "النظام",
+        "light": "فاتح",
+        "dark": "داكن"
       }
     },
     "confirmDialog": {
@@ -618,7 +618,7 @@
       "cancel": "إلغاء"
     },
     "toast": {
-      "dismiss": "‏Dismiss"
+      "dismiss": "إغلاق"
     },
     "mutationToast": {
       "success": "اكتملت العملية بنجاح",
@@ -626,13 +626,13 @@
       "retry": "أعد المحاولة"
     },
     "datePicker": {
-      "placeholder": "‏Select date",
-      "ariaLabel": "‏Select date",
+      "placeholder": "اختر التاريخ",
+      "ariaLabel": "اختر التاريخ",
       "range": {
-        "startPlaceholder": "‏Start date",
-        "endPlaceholder": "‏End date",
-        "startAria": "‏Select start date",
-        "endAria": "‏Select end date"
+        "startPlaceholder": "تاريخ البداية",
+        "endPlaceholder": "تاريخ النهاية",
+        "startAria": "اختر تاريخ البداية",
+        "endAria": "اختر تاريخ النهاية"
       }
     },
     "combobox": {
@@ -676,7 +676,7 @@
         "org": "المؤسسة",
         "scope": "النطاق",
         "capabilities": "الصلاحيات",
-        "settings": "‏Settings"
+        "settings": "الإعدادات"
       },
       "signOut": "تسجيل الخروج",
       "actions": {
@@ -687,12 +687,12 @@
         "close": "إغلاق"
       },
       "scopeSwitcher": {
-        "label": "Change scope",
-        "aria": "Change scope",
-        "placeholder": "Select scope",
-        "request": "Request scope access",
+        "label": "تغيير النطاق",
+        "aria": "تغيير النطاق",
+        "placeholder": "اختر النطاق",
+        "request": "اطلب الوصول إلى النطاق",
         "errors": {
-          "missingHref": "Scope change is not configured."
+          "missingHref": "تغيير النطاق غير مُعدّ."
         }
       },
       "details": {
@@ -917,25 +917,25 @@
       "failed": "فشل الحذف"
     },
     "resourceDownload": {
-      "label": "‏Download labels",
-      "labelWithCount": "‏Download labels ({count})",
-      "ariaLabel": "‏Download selected labels",
+      "label": "تنزيل الملصقات",
+      "labelWithCount": "تنزيل الملصقات ({count})",
+      "ariaLabel": "تنزيل الملصقات المحددة",
       "disabled": {
-        "noSelection": "‏Select at least one record to download labels.",
-        "tooMany": "‏Select {max} or fewer records to download labels."
+        "noSelection": "اختر سجلًا واحدًا على الأقل لتنزيل الملصقات.",
+        "tooMany": "اختر ما لا يزيد على {max} من السجلات لتنزيل الملصقات."
       },
       "toast": {
-        "singleTitle": "‏Label download",
-        "singleDescription": "‏Opening label file.",
-        "successTitle": "‏Downloads ready",
-        "successDescription": "‏Opened {count} label files.",
-        "partialTitle": "‏Some labels failed",
-        "partialDescription": "‏Opened {count} files. {failed} failed.",
-        "errorTitle": "‏Download failed"
+        "singleTitle": "تنزيل الملصق",
+        "singleDescription": "جارٍ فتح ملف الملصق.",
+        "successTitle": "التنزيلات جاهزة",
+        "successDescription": "تم فتح {count} من ملفات الملصقات.",
+        "partialTitle": "تعذر تنزيل بعض الملصقات",
+        "partialDescription": "تم فتح {count} من الملفات، وتعذر فتح {failed}.",
+        "errorTitle": "تعذر التنزيل"
       },
       "errors": {
-        "requestFailed": "‏Unable to download labels.",
-        "noUrls": "‏No download URLs were returned."
+        "requestFailed": "تعذر تنزيل الملصقات.",
+        "noUrls": "لم تُرجَع أي روابط تنزيل."
       },
       "status": {
         "pending": "جار تجهيز تنزيل الملصق.",
@@ -945,9 +945,9 @@
       }
     },
     "resourceDetail": {
-      "title": "‏Details",
-      "emptyMessage": "‏Select a record to view details.",
-      "internalIdLabel": "‏Internal ID",
+      "title": "التفاصيل",
+      "emptyMessage": "اختر سجلًا لعرض تفاصيله.",
+      "internalIdLabel": "المعرّف الداخلي",
       "sections": {
         "general": "عام"
       },
@@ -968,7 +968,7 @@
       "next": "السجل التالي (Alt+→)"
     },
     "context": {
-      "nextStep": "‏Next step: {action}",
+      "nextStep": "الخطوة التالية: {action}",
       "diagnostics": {
         "title": "بيانات التشخيص",
         "copy": "نسخ",
@@ -1516,9 +1516,9 @@
     },
     "resource": {},
     "resourcePage": {
-      "description": "‏Dynamic resource view driven by ui_read_registry.",
+      "description": "عرض مورد ديناميكي يعتمد على ui_read_registry.",
       "unavailable": {
-        "title": "‏Resource view unavailable.",
+        "title": "عرض المورد غير متاح.",
         "action": "حدّث الصفحة أو حاول مرة أخرى لاحقًا."
       },
       "authRequired": {
@@ -1527,18 +1527,18 @@
         "signIn": "تسجيل الدخول"
       },
       "timeout": {
-        "title": "‏Resource view timed out.",
-        "action": "‏This query exceeded the statement timeout. Narrow filters, reduce columns, and retry. If it persists, ask an admin to tune timeouts for this scope."
+        "title": "انتهت مهلة عرض المورد.",
+        "action": "تجاوز هذا الاستعلام مهلة التنفيذ. ضيّق عوامل التصفية وقلّل الأعمدة ثم أعد المحاولة. إذا استمرت المشكلة، فاطلب من المسؤول ضبط المهلات لهذا النطاق."
       },
       "diagnostics": {
-        "blockedDetailWithCapability": "‏Missing required capability: {capability}.",
+        "blockedDetailWithCapability": "الصلاحية المطلوبة غير متوفرة: {capability}.",
         "labels": {
-          "resource": "‏Resource",
-          "scope": "‏Scope",
-          "settingsResolution": "‏Settings resolution",
-          "view": "‏View",
-          "requiredCapability": "‏Required capability",
-          "rawError": "‏Support details"
+          "resource": "المورد",
+          "scope": "النطاق",
+          "settingsResolution": "تحديد الإعدادات",
+          "view": "العرض",
+          "requiredCapability": "الصلاحية المطلوبة",
+          "rawError": "تفاصيل الدعم"
         }
       },
       "blocked": {
@@ -1546,34 +1546,34 @@
         "action": "‏اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "sort": {
-        "label": "‏Sort by",
-        "direction": "‏Direction",
-        "ascending": "‏Ascending",
-        "descending": "‏Descending",
-        "apply": "‏Apply sort",
-        "clear": "‏Clear sort",
-        "default": "‏Default",
-        "defaultWithLabel": "‏Default ({label})"
+        "label": "الترتيب حسب",
+        "direction": "الاتجاه",
+        "ascending": "تصاعدي",
+        "descending": "تنازلي",
+        "apply": "تطبيق الترتيب",
+        "clear": "مسح الترتيب",
+        "default": "الافتراضي",
+        "defaultWithLabel": "الافتراضي ({label})"
       },
       "pageSize": {
-        "label": "‏Rows per page",
-        "apply": "‏Apply page size",
-        "requestedCap": "‏Requested {requested}, capped to {limit}.",
-        "capped": "‏Page size capped to {limit}.",
-        "resolutionLabel": "‏Pagination settings resolution:"
+        "label": "عدد الصفوف في الصفحة",
+        "apply": "تطبيق حجم الصفحة",
+        "requestedCap": "المطلوب {requested}، وطُبّق الحد الأقصى {limit}.",
+        "capped": "حُدّد حجم الصفحة بـ {limit}.",
+        "resolutionLabel": "تحديد إعدادات ترقيم الصفحات:"
       },
       "pagination": {
-        "showingEstimated": "Showing {start}-{end} of ~{total}",
-        "showingUnknownTotal": "Showing {start}-{end}",
-        "pageEstimated": "Page {current}",
-        "showing": "‏Showing {start}-{end} of {total}",
-        "page": "‏Page {current} of {total}",
-        "first": "‏First",
-        "prev": "‏Prev",
-        "next": "‏Next",
-        "last": "‏Last",
-        "goto": "‏Go to page",
-        "go": "‏Go"
+        "showingEstimated": "عرض {start}-{end} من نحو {total}",
+        "showingUnknownTotal": "عرض {start}-{end}",
+        "pageEstimated": "الصفحة {current}",
+        "showing": "عرض {start}-{end} من {total}",
+        "page": "الصفحة {current} من {total}",
+        "first": "الأولى",
+        "prev": "السابقة",
+        "next": "التالية",
+        "last": "الأخيرة",
+        "goto": "انتقل إلى الصفحة",
+        "go": "انتقل"
       },
       "summary": {
         "rangeEstimated": "عرض {start}–{end} من نحو {total}",
@@ -1586,40 +1586,40 @@
         "configured": "الأوامر المهيأة: {count}",
         "available": "الأوامر المتاحة: {count}",
         "blocked": "الأوامر المحجوبة: {count}",
-        "empty": "No actions configured for this resource.",
+        "empty": "لا توجد إجراءات مُعدّة لهذا المورد.",
         "manage": "إدارة الأوامر",
         "import": "استيراد",
-        "importDisabled": "Import is not configured for this table yet.",
-        "importRequiresCapability": "Import requires the {capability} capability.",
-        "createResource": "Create {resource}"
+        "importDisabled": "الاستيراد غير مُعدّ لهذا الجدول بعد.",
+        "importRequiresCapability": "يتطلب الاستيراد الصلاحية {capability}.",
+        "createResource": "إنشاء {resource}"
       },
       "table": {
-        "empty": "‏No records returned for this resource."
+        "empty": "لم تُرجَع أي سجلات لهذا المورد."
       },
       "detail": {
-        "titleDefault": "‏Record details",
+        "titleDefault": "تفاصيل السجل",
         "titleWithLabel": "‏{label}",
-        "titleWithId": "‏Record {id}",
+        "titleWithId": "السجل {id}",
         "backToList": "العودة إلى القائمة",
-        "hidden": "Details hidden",
-        "toggleShow": "Show details",
+        "hidden": "التفاصيل مخفية",
+        "toggleShow": "إظهار التفاصيل",
         "toggleHide": "إخفاء التفاصيل",
         "openFull": "فتح الصفحة كاملة",
         "openPeek": "فتح المعاينة الجانبية",
-        "resizeAria": "Resize detail panel",
-        "resizeHint": "Drag to resize · Double click to reset · Arrow keys supported",
-        "download": "‏Download file",
-        "signedUrlNote": "‏Signed URLs expire automatically.",
-        "actionsTitle": "Record actions",
-        "actionsDescription": "Run workflows, updates, and prints for this record.",
+        "resizeAria": "تغيير حجم لوحة التفاصيل",
+        "resizeHint": "اسحب لتغيير الحجم · انقر نقرًا مزدوجًا لإعادة الضبط · تعمل مفاتيح الأسهم",
+        "download": "تنزيل الملف",
+        "signedUrlNote": "تنتهي صلاحية الروابط الموقعة تلقائيًا.",
+        "actionsTitle": "إجراءات السجل",
+        "actionsDescription": "شغّل سير العمل والتحديثات والطباعة لهذا السجل.",
         "notFound": "السجل غير موجود.",
         "related": {
-          "count": "Related rows loaded: {count}",
-          "countWithTotal": "Related rows loaded: {count} of {total}",
-          "unavailable": "Related data unavailable.",
-          "empty": "No related records found.",
-          "openFullView": "Open in full view",
-          "loadFailed": "Unable to load related records.",
+          "count": "الصفوف المرتبطة المحمّلة: {count}",
+          "countWithTotal": "الصفوف المرتبطة المحمّلة: {count} من {total}",
+          "unavailable": "البيانات المرتبطة غير متاحة.",
+          "empty": "لا توجد سجلات مرتبطة.",
+          "openFullView": "فتح في العرض الكامل",
+          "loadFailed": "تعذر تحميل السجلات المرتبطة.",
           "reorder": {
             "open": "إعادة الترتيب",
             "instructions": "اسحب وأفلت لإعادة ترتيب الصفوف.",
@@ -1634,7 +1634,7 @@
               "error": "تعذر حفظ الترتيب."
             }
           },
-          "emptyForResource": "No {resource} found for this record."
+          "emptyForResource": "لا يوجد {resource} لهذا السجل."
         },
         "tabs": {
           "details": "التفاصيل",
@@ -1646,22 +1646,22 @@
         }
       },
       "errors": {
-        "metricsTitle": "‏Analytics unavailable.",
-        "commandTitle": "‏Command registry unavailable.",
-        "resourceNotRegistered": "‏Resource \"{resourceKey}\" is not registered in ui_read_registry.",
-        "resourceNotRegisteredSuggested": "‏Resource \"{resourceKey}\" is not registered in ui_read_registry. Did you mean: {suggestions}?",
-        "suggestedResources": "‏Suggested resources:",
-        "openSuggestedResource": "‏Open {resourceKey}",
+        "metricsTitle": "التحليلات غير متاحة.",
+        "commandTitle": "سجل الأوامر غير متاح.",
+        "resourceNotRegistered": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry.",
+        "resourceNotRegisteredSuggested": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry. هل تقصد: {suggestions}؟",
+        "suggestedResources": "موارد مقترحة:",
+        "openSuggestedResource": "فتح {resourceKey}",
         "loadRegistry": "‏تعذّر تحميل هذه الصفحة.",
-        "loadCapabilities": "‏Unable to load user capabilities.",
-        "loadViews": "‏Unable to load saved views.",
-        "loadMetrics": "‏Unable to load dataset metrics.",
-        "loadResourceList": "‏Unable to load resource list.",
-        "loadCommandRegistry": "‏Unable to load command registry.",
-        "loadRecord": "‏Unable to load record."
+        "loadCapabilities": "تعذر تحميل صلاحيات المستخدم.",
+        "loadViews": "تعذر تحميل طرق العرض المحفوظة.",
+        "loadMetrics": "تعذر تحميل مقاييس مجموعة البيانات.",
+        "loadResourceList": "تعذر تحميل قائمة الموارد.",
+        "loadCommandRegistry": "تعذر تحميل سجل الأوامر.",
+        "loadRecord": "تعذر تحميل السجل."
       },
       "commands": {
-        "requiresCapability": "‏Requires {capability} capability."
+        "requiresCapability": "يتطلب الصلاحية {capability}."
       },
       "openMode": {
         "title": "فتح",
@@ -2450,49 +2450,49 @@
         "label": "عرض",
         "empty": "لا توجد عروض محفوظة بعد",
         "toastTitle": "طرق العرض",
-        "scopeLabel": "‏View scope",
-        "settingsResolutionLabel": "‏Settings resolution",
-        "update": "‏Update view",
-        "closeDelete": "‏Close delete panel",
-        "delete": "‏Delete view",
-        "closeSave": "‏Close save panel",
-        "saveNew": "‏Save new view",
+        "scopeLabel": "نطاق العرض",
+        "settingsResolutionLabel": "تحديد الإعدادات",
+        "update": "تحديث العرض",
+        "closeDelete": "إغلاق لوحة الحذف",
+        "delete": "حذف العرض",
+        "closeSave": "إغلاق لوحة الحفظ",
+        "saveNew": "حفظ عرض جديد",
         "disabled": "إدارة طرق العرض غير متاحة لنطاق صلاحيتك.",
-        "nameLabel": "‏View name",
-        "namePlaceholder": "‏Saved view name",
-        "setDefault": "‏Set as default view",
-        "create": "‏Create view",
-        "updateCurrent": "‏Update current view",
-        "deleteTitle": "‏Delete view",
-        "deleteNote": "‏This action submits a delete request for approval. The view remains available until the workflow is approved.",
-        "confirmDelete": "‏Confirm delete",
-        "cancel": "‏Cancel",
-        "labelFallback": "‏View",
+        "nameLabel": "اسم العرض",
+        "namePlaceholder": "اسم العرض المحفوظ",
+        "setDefault": "تعيين كعرض افتراضي",
+        "create": "إنشاء العرض",
+        "updateCurrent": "تحديث العرض الحالي",
+        "deleteTitle": "حذف العرض",
+        "deleteNote": "يرسل هذا الإجراء طلب حذف للموافقة. يبقى العرض متاحًا حتى تتم الموافقة على سير العمل.",
+        "confirmDelete": "تأكيد الحذف",
+        "cancel": "إلغاء",
+        "labelFallback": "العرض",
         "menuLabel": "إجراءات العرض",
-        "menuAria": "‏Open view actions",
-        "menuRename": "‏Rename view",
-        "menuDuplicate": "‏Duplicate view",
-        "menuSetDefault": "‏Set as default",
-        "menuDelete": "‏Delete view",
-        "duplicateLabel": "‏Copy of {label}",
+        "menuAria": "فتح إجراءات العرض",
+        "menuRename": "إعادة تسمية العرض",
+        "menuDuplicate": "تكرار العرض",
+        "menuSetDefault": "تعيين كافتراضي",
+        "menuDelete": "حذف العرض",
+        "duplicateLabel": "نسخة من {label}",
         "errors": {
-          "noSavePermission": "‏You do not have permission to save views.",
-          "scopeUnavailable": "‏View scope is unavailable.",
-          "nameRequired": "‏View name is required.",
-          "submitFailed": "‏Unable to submit view request.",
-          "settingsRequestRpcUnavailable": "‏View request service is syncing. Retry in a few seconds.",
-          "noDeletePermission": "‏You do not have permission to delete views.",
-          "selectToDelete": "‏Select a view to delete.",
-          "deleteSubmitFailed": "‏Unable to submit delete request."
+          "noSavePermission": "ليس لديك إذن بحفظ طرق العرض.",
+          "scopeUnavailable": "نطاق العرض غير متاح.",
+          "nameRequired": "اسم العرض مطلوب.",
+          "submitFailed": "تعذر إرسال طلب طريقة العرض.",
+          "settingsRequestRpcUnavailable": "خدمة طلبات طرق العرض قيد المزامنة. أعد المحاولة بعد بضع ثوانٍ.",
+          "noDeletePermission": "ليس لديك إذن بحذف طرق العرض.",
+          "selectToDelete": "اختر طريقة عرض لحذفها.",
+          "deleteSubmitFailed": "تعذر إرسال طلب الحذف."
         },
         "changeReason": {
-          "update": "‏Update UI table view: {label}",
-          "add": "‏Add UI table view: {label}",
-          "delete": "‏Delete UI table view: {label}"
+          "update": "تحديث عرض جدول الواجهة: {label}",
+          "add": "إضافة عرض جدول الواجهة: {label}",
+          "delete": "حذف عرض جدول الواجهة: {label}"
         },
         "success": {
-          "submitted": "‏View request submitted for approval.",
-          "deleteSubmitted": "‏View delete request submitted for approval."
+          "submitted": "أُرسل طلب طريقة العرض للموافقة.",
+          "deleteSubmitted": "أُرسل طلب حذف طريقة العرض للموافقة."
         },
         "activeLabel": "طريقة العرض النشطة",
         "activeFallback": "طريقة العرض الحالية"
@@ -2505,36 +2505,36 @@
         "views": "طرق العرض",
         "export": "تصدير",
         "formatting": "التنسيق",
-        "unsaved": "Unsaved changes",
-        "filtersHint": "Filters are configured from the resource filters above.",
-        "filtersUnavailable": "Filters are unavailable without a resource context.",
-        "clearSort": "Clear sorts",
-        "clearFilters": "Clear filters",
-        "clearGroups": "Clear groups",
-        "noSorts": "No sort rules configured.",
-        "directionAsc": "Asc",
-        "directionDesc": "Desc",
-        "moveUp": "Up",
-        "moveDown": "Down",
+        "unsaved": "تغييرات غير محفوظة",
+        "filtersHint": "تُضبط عوامل التصفية من عوامل تصفية المورد أعلاه.",
+        "filtersUnavailable": "عوامل التصفية غير متاحة دون سياق المورد.",
+        "clearSort": "مسح الترتيب",
+        "clearFilters": "مسح عوامل التصفية",
+        "clearGroups": "مسح التجميع",
+        "noSorts": "لا توجد قواعد ترتيب مُعدّة.",
+        "directionAsc": "تصاعدي",
+        "directionDesc": "تنازلي",
+        "moveUp": "لأعلى",
+        "moveDown": "لأسفل",
         "remove": "إزالة",
-        "addSort": "Add sort",
-        "addSortPlaceholder": "Select a column",
+        "addSort": "إضافة ترتيب",
+        "addSortPlaceholder": "اختر عمودًا",
         "removeChipAria": "إزالة الفلتر",
         "clearAll": "مسح الكل",
         "saveFiltersAsView": "حفظ العرض",
         "saveFiltersAsViewTitle": "حفظ الفلاتر الحالية كعرض مسمى"
       },
       "toolbar": {
-        "hideView": "‏Hide view",
-        "customizeView": "‏Customize view",
+        "hideView": "إخفاء العرض",
+        "customizeView": "تخصيص العرض",
         "resetView": "إعادة ضبط العرض",
-        "sorting": "‏Sorting by {label} ({direction})",
-        "sortingMulti": "‏Sorting by {labels}",
-        "directionAsc": "‏asc",
-        "directionDesc": "‏desc",
-        "sortingDefault": "‏Sorting follows default order.",
-        "groupedBy": "‏Grouped by {label}",
-        "noGrouping": "‏No grouping",
+        "sorting": "الترتيب حسب {label} ({direction})",
+        "sortingMulti": "الترتيب حسب {labels}",
+        "directionAsc": "تصاعدي",
+        "directionDesc": "تنازلي",
+        "sortingDefault": "يُطبَّق الترتيب الافتراضي.",
+        "groupedBy": "مجمّعة حسب {label}",
+        "noGrouping": "بلا تجميع",
         "filters": "عوامل التصفية: {count}",
         "noFilters": "لا توجد عوامل تصفية"
       },
@@ -2551,146 +2551,146 @@
         "rows": "الصفوف {count}"
       },
       "paging": {
-        "client": "‏Client paging",
-        "server": "‏Server paging",
-        "modeLabel": "‏Paging mode",
-        "page": "‏Page {current} of {total}",
-        "firstAria": "‏First page",
-        "first": "‏First",
-        "prevAria": "‏Previous page",
-        "prev": "‏Prev",
-        "nextAria": "‏Next page",
-        "next": "‏Next",
-        "lastAria": "‏Last page",
-        "last": "‏Last",
-        "goto": "‏Go to page",
-        "gotoAria": "‏Go to page",
-        "size": "‏Page size",
-        "summary": "‏Showing {start}-{end} of {total}",
+        "client": "ترقيم الصفحات في المتصفح",
+        "server": "ترقيم الصفحات من الخادم",
+        "modeLabel": "وضع ترقيم الصفحات",
+        "page": "الصفحة {current} من {total}",
+        "firstAria": "الصفحة الأولى",
+        "first": "الأولى",
+        "prevAria": "الصفحة السابقة",
+        "prev": "السابقة",
+        "nextAria": "الصفحة التالية",
+        "next": "التالية",
+        "lastAria": "الصفحة الأخيرة",
+        "last": "الأخيرة",
+        "goto": "انتقل إلى الصفحة",
+        "gotoAria": "انتقل إلى الصفحة",
+        "size": "حجم الصفحة",
+        "summary": "عرض {start}-{end} من {total}",
         "title": "‏ترقيم الصفحات"
       },
       "export": {
-        "metrics": "‏Export metrics",
-        "csv": "‏Export CSV",
-        "excel": "‏Export Excel",
-        "sheetName": "‏Data"
+        "metrics": "تصدير المقاييس",
+        "csv": "تصدير CSV",
+        "excel": "تصدير Excel",
+        "sheetName": "البيانات"
       },
       "detail": {
-        "title": "‏Row details",
-        "openLabel": "‏Open",
-        "expandLabel": "‏Expand",
-        "collapseLabel": "‏Collapse",
-        "titleWithLabel": "‏Row details: {label}",
-        "titleWithId": "‏Row details: {id}",
-        "openAria": "‏Open details for {label}",
-        "expandAria": "‏Expand row {label}",
-        "collapseAria": "‏Collapse row {label}",
-        "empty": "‏No row details available."
+        "title": "تفاصيل الصف",
+        "openLabel": "فتح",
+        "expandLabel": "توسيع",
+        "collapseLabel": "طي",
+        "titleWithLabel": "تفاصيل الصف: {label}",
+        "titleWithId": "تفاصيل الصف: {id}",
+        "openAria": "فتح تفاصيل {label}",
+        "expandAria": "توسيع الصف {label}",
+        "collapseAria": "طي الصف {label}",
+        "empty": "لا تتوفر تفاصيل للصف."
       },
       "selection": {
-        "count": "‏Selected {count}",
-        "clear": "‏Clear selection",
-        "empty": "‏Select rows to stage bulk actions.",
-        "selectAllAria": "‏Select all rows",
-        "rowAria": "‏Select row {id}"
+        "count": "المحدد: {count}",
+        "clear": "مسح التحديد",
+        "empty": "اختر صفوفًا لتجهيز إجراءات جماعية.",
+        "selectAllAria": "تحديد كل الصفوف",
+        "rowAria": "تحديد الصف {id}"
       },
       "edit": {
-        "action": "‏Edit",
-        "aria": "‏Edit {label}",
-        "inputAria": "‏Edit {label} value",
-        "selectPlaceholder": "‏Select value",
-        "save": "‏Save",
-        "saveAria": "‏Save {label}",
-        "cancel": "‏Cancel",
-        "cancelAria": "‏Cancel edit for {label}",
-        "saving": "‏Saving...",
-        "success": "‏Saved {label}.",
-        "error": "‏Unable to save change.",
+        "action": "تعديل",
+        "aria": "تعديل {label}",
+        "inputAria": "تعديل قيمة {label}",
+        "selectPlaceholder": "اختر قيمة",
+        "save": "حفظ",
+        "saveAria": "حفظ {label}",
+        "cancel": "إلغاء",
+        "cancelAria": "إلغاء تعديل {label}",
+        "saving": "جارٍ الحفظ...",
+        "success": "تم حفظ {label}.",
+        "error": "تعذر حفظ التغيير.",
         "errors": {
-          "invalidNumber": "‏{label} must be a valid number.",
-          "invalidUuid": "‏{label} must be a valid UUID."
+          "invalidNumber": "يجب أن تكون قيمة {label} رقمًا صالحًا.",
+          "invalidUuid": "يجب أن تكون قيمة {label} معرّف UUID صالحًا."
         },
-        "uuidHint": "{label} expects an internal UUID.",
-        "uuidBusinessHint": "Use {label}: {value} in business-facing reference fields."
+        "uuidHint": "يتوقع {label} معرّف UUID داخليًا.",
+        "uuidBusinessHint": "استخدم {label}: {value} في حقول المرجع الموجهة للأعمال."
       },
       "analytics": {
-        "title": "‏Analytics",
-        "toggle": "‏Show metrics",
-        "pageRows": "‏Page rows: {count}",
-        "datasetRows": "‏Dataset rows: {count}",
-        "pageShare": "‏Page share: {share}%",
-        "selectedRows": "‏Selected rows: {count}",
-        "selectedShare": "‏Selected share: {share}%",
-        "groupNote": "‏Group metrics reflect page rows.",
+        "title": "التحليلات",
+        "toggle": "إظهار المقاييس",
+        "pageRows": "صفوف الصفحة: {count}",
+        "datasetRows": "صفوف مجموعة البيانات: {count}",
+        "pageShare": "حصة الصفحة: {share}%",
+        "selectedRows": "الصفوف المحددة: {count}",
+        "selectedShare": "حصة المحدد: {share}%",
+        "groupNote": "تعكس مقاييس المجموعة صفوف الصفحة.",
         "columns": {
-          "column": "‏Column",
-          "pageCount": "‏Page count",
-          "pageSum": "‏Page sum",
-          "pageAvg": "‏Page avg",
-          "pageMin": "‏Page min",
-          "pageMax": "‏Page max",
-          "datasetCount": "‏Dataset count",
-          "datasetSum": "‏Dataset sum",
-          "datasetAvg": "‏Dataset avg",
-          "datasetMin": "‏Dataset min",
-          "datasetMax": "‏Dataset max",
-          "selectedCount": "‏Selected count",
-          "selectedSum": "‏Selected sum",
-          "selectedAvg": "‏Selected avg",
-          "selectedMin": "‏Selected min",
-          "selectedMax": "‏Selected max"
+          "column": "العمود",
+          "pageCount": "العدد (الصفحة)",
+          "pageSum": "المجموع (الصفحة)",
+          "pageAvg": "المتوسط (الصفحة)",
+          "pageMin": "الأدنى (الصفحة)",
+          "pageMax": "الأعلى (الصفحة)",
+          "datasetCount": "العدد (الكل)",
+          "datasetSum": "المجموع (الكل)",
+          "datasetAvg": "المتوسط (الكل)",
+          "datasetMin": "الأدنى (الكل)",
+          "datasetMax": "الأعلى (الكل)",
+          "selectedCount": "العدد (المحدد)",
+          "selectedSum": "المجموع (المحدد)",
+          "selectedAvg": "المتوسط (المحدد)",
+          "selectedMin": "الأدنى (المحدد)",
+          "selectedMax": "الأعلى (المحدد)"
         },
-        "empty": "‏No numeric columns available.",
-        "selectedTitle": "‏Selected metrics",
-        "selectedEmpty": "‏No numeric columns available in the selected rows."
+        "empty": "لا توجد أعمدة رقمية متاحة.",
+        "selectedTitle": "مقاييس المحدد",
+        "selectedEmpty": "لا توجد أعمدة رقمية متاحة في الصفوف المحددة."
       },
       "grouping": {
-        "title": "‏Grouping",
-        "addLabel": "‏Add group",
-        "selectPlaceholder": "‏Select column",
-        "empty": "‏No grouping selected.",
-        "moveUp": "‏Up",
-        "moveDown": "‏Down",
+        "title": "التجميع",
+        "addLabel": "إضافة مجموعة",
+        "selectPlaceholder": "اختر العمود",
+        "empty": "لم يُحدد أي تجميع.",
+        "moveUp": "لأعلى",
+        "moveDown": "لأسفل",
         "remove": "إزالة",
-        "clearAll": "Clear grouping",
-        "collapseAll": "‏Collapse all",
-        "expandAll": "‏Expand all"
+        "clearAll": "مسح التجميع",
+        "collapseAll": "طي الكل",
+        "expandAll": "توسيع الكل"
       },
       "columns": {
-        "title": "‏Columns",
-        "showAll": "‏Show all",
-        "hideAll": "‏Hide all",
-        "searchPlaceholder": "‏Search columns",
-        "searchAria": "‏Search columns",
-        "clearAria": "‏Clear column search",
-        "empty": "‏No columns match your search.",
-        "pin": "‏Pin",
-        "unpin": "‏Unpin",
-        "width": "‏Width",
-        "widthAria": "‏Column width for {label}",
-        "autoWidth": "‏Auto",
-        "dragAria": "‏Drag to reorder column: {label}",
-        "moveUp": "‏Move up",
-        "moveDown": "‏Move down",
-        "widthTitle": "‏Width: {width}px",
-        "resizeAria": "‏Resize {label}",
-        "resizeHint": "‏Drag or use arrow keys to resize",
+        "title": "الأعمدة",
+        "showAll": "إظهار الكل",
+        "hideAll": "إخفاء الكل",
+        "searchPlaceholder": "البحث في الأعمدة",
+        "searchAria": "البحث في الأعمدة",
+        "clearAria": "مسح البحث في الأعمدة",
+        "empty": "لا توجد أعمدة تطابق بحثك.",
+        "pin": "تثبيت",
+        "unpin": "إلغاء التثبيت",
+        "width": "العرض",
+        "widthAria": "عرض العمود {label}",
+        "autoWidth": "تلقائي",
+        "dragAria": "اسحب لإعادة ترتيب العمود: {label}",
+        "moveUp": "نقل لأعلى",
+        "moveDown": "نقل لأسفل",
+        "widthTitle": "العرض: {width} بكسل",
+        "resizeAria": "تغيير حجم {label}",
+        "resizeHint": "اسحب أو استخدم مفاتيح الأسهم لتغيير الحجم",
         "widthPx": "{width} بكسل"
       },
       "density": {
-        "title": "‏Density",
-        "label": "‏Row spacing",
-        "comfortable": "‏Comfortable",
-        "compact": "‏Compact"
+        "title": "الكثافة",
+        "label": "تباعد الصفوف",
+        "comfortable": "مريح",
+        "compact": "مضغوط"
       },
       "table": {
-        "noColumns": "‏No columns selected. Update the view to show data.",
-        "noSearchResults": "‏No rows match the quick search.",
+        "noColumns": "لم يُحدد أي عمود. حدّث العرض لإظهار البيانات.",
+        "noSearchResults": "لا توجد صفوف تطابق البحث السريع.",
         "noSearchResultsHint": "‏عدّل أو امسح البحث لإظهار الصفوف المطابقة.",
-        "noRecords": "‏No records match this view.",
+        "noRecords": "لا توجد سجلات تطابق هذا العرض.",
         "noRecordsHint": "‏غيّر عوامل التصفية الحالية أو طريقة العرض لإظهار السجلات المطابقة.",
         "noColumnsHint": "‏اختر عموداً واحداً على الأقل لعرض بيانات الجدول.",
-        "showColumns": "‏Show columns",
+        "showColumns": "إظهار الأعمدة",
         "clearSearch": "مسح البحث",
         "clearFilters": "مسح عوامل التصفية",
         "noResourceRecords": "‏لا توجد {resource} بعد.",
@@ -2700,27 +2700,27 @@
         "noFilterResultsHint": "‏عدّل أو امسح عوامل التصفية لإظهار السجلات المطابقة."
       },
       "group": {
-        "empty": "‏Unspecified",
-        "all": "‏All",
-        "toggleExpand": "‏Expand group",
-        "toggleCollapse": "‏Collapse group",
-        "labelFallback": "‏Group",
-        "metaWithShare": "‏{count}, {share}% of page",
+        "empty": "بلا قيمة",
+        "all": "الكل",
+        "toggleExpand": "توسيع المجموعة",
+        "toggleCollapse": "طي المجموعة",
+        "labelFallback": "المجموعة",
+        "metaWithShare": "{count}، {share}% من الصفحة",
         "meta": "‏{count}",
-        "title": "‏Group: {label} = {value} ({meta})",
+        "title": "المجموعة: {label} = {value} ({meta})",
         "description": "‏{label} = {value}"
       },
       "metrics": {
-        "count": "‏Count {value}",
-        "sum": "‏Sum {value}",
-        "avg": "‏Avg {value}",
-        "min": "‏Min {value}",
-        "max": "‏Max {value}"
+        "count": "العدد {value}",
+        "sum": "المجموع {value}",
+        "avg": "المتوسط {value}",
+        "min": "الأدنى {value}",
+        "max": "الأعلى {value}"
       },
       "summary": {
         "label": "الملخص ({total})",
-        "toggle": "‏Show summary row",
-        "helper": "‏Display a sticky summary row for numeric columns when analytics are enabled."
+        "toggle": "إظهار صف الملخص",
+        "helper": "اعرض صف ملخص ثابتًا للأعمدة الرقمية عند تفعيل التحليلات."
       },
       "calculation": {
         "count": "العدد",
@@ -2767,28 +2767,28 @@
     },
     "resourceFilter": {
       "rule": {
-        "field": "‏Field",
-        "fieldPlaceholder": "‏Choose field",
-        "operator": "‏Operator",
-        "value": "‏Value",
-        "valuePlaceholder": "‏value or comma-separated values",
-        "valueAutocompleteLoading": "‏Loading…",
-        "valueAutocompleteEmpty": "‏No matching values",
-        "valueAutocompleteHint": "‏Type {min}+ characters to search",
-        "remove": "‏Remove"
+        "field": "الحقل",
+        "fieldPlaceholder": "اختر الحقل",
+        "operator": "الشرط",
+        "value": "القيمة",
+        "valuePlaceholder": "قيمة أو قيم مفصولة بفواصل",
+        "valueAutocompleteLoading": "جارٍ التحميل…",
+        "valueAutocompleteEmpty": "لا توجد قيم مطابقة",
+        "valueAutocompleteHint": "اكتب {min} أحرف على الأقل للبحث",
+        "remove": "إزالة"
       },
       "group": {
-        "title": "‏Group {index}",
-        "matchAll": "‏Match all (AND)",
-        "matchAny": "‏Match any (OR)",
-        "remove": "‏Remove group",
-        "addRule": "‏Add rule",
-        "addGroup": "‏Add subgroup"
+        "title": "المجموعة {index}",
+        "matchAll": "مطابقة الكل (AND)",
+        "matchAny": "مطابقة أي منها (OR)",
+        "remove": "إزالة المجموعة",
+        "addRule": "إضافة قاعدة",
+        "addGroup": "إضافة مجموعة فرعية"
       },
       "builder": {
-        "ruleRequired": "‏Add at least one filter rule to apply.",
-        "apply": "‏Apply filters",
-        "clear": "‏Clear filters"
+        "ruleRequired": "أضف قاعدة تصفية واحدة على الأقل لتطبيقها.",
+        "apply": "تطبيق عوامل التصفية",
+        "clear": "مسح عوامل التصفية"
       },
       "chips": {
         "active": "عوامل التصفية النشطة ({count})",
@@ -3313,19 +3313,19 @@
     },
     "feedback": {
       "error": {
-        "title": "‏Something went wrong.",
-        "description": "‏We hit an unexpected issue while loading this view.",
-        "action": "‏Try again",
-        "details": "‏Details: {details}",
-        "detailsFallback": "‏Unknown error",
+        "title": "حدث خطأ ما.",
+        "description": "واجهنا مشكلة غير متوقعة أثناء تحميل هذا العرض.",
+        "action": "أعد المحاولة",
+        "details": "التفاصيل: {details}",
+        "detailsFallback": "خطأ غير معروف",
         "detailsShow": "‏عرض التفاصيل",
         "detailsHide": "‏إخفاء التفاصيل",
         "detailsCopy": "‏نسخ التفاصيل",
         "detailsCopied": "‏تم النسخ"
       },
       "empty": {
-        "title": "‏Nothing here yet.",
-        "description": "‏No data is available for this view."
+        "title": "لا يوجد شيء هنا بعد.",
+        "description": "لا توجد بيانات متاحة لهذا العرض."
       }
     },
     "labelDesigner": {
