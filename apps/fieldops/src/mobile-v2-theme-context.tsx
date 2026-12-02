@@ -16,6 +16,7 @@ import { I18nManager, Platform, View } from "react-native";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
 import type { MobileDisplayPolicy } from "./mobile-shell-display";
+import { ThemeContext as ShellThemeContext } from "./mobile-theme-context";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
   type MobileV2DensityMode,
@@ -23,11 +24,13 @@ import {
   type MobileV2DisplayPrefs,
   type MobileV2LocaleCode,
   loadMobileV2DisplayPrefs,
+  migrateMobileV2LegacyTheme,
   resolveMobileV2EffectiveTheme,
   resolveMobileV2ThemeChoices,
   saveMobileV2Density,
   saveMobileV2Locale,
   saveMobileV2Theme,
+  toMobileShellThemeMode,
 } from "./mobile-v2-display-prefs";
 import {
   MOBILE_V2_THEME_KEYS,
@@ -95,17 +98,24 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     dispatch({ kind: "hydrate", prefs: loaded });
   }, [props.storage]);
 
+  // #992: the shell boot hands over its old theme store, once signed in, and
+  // takes the applied theme for the native appearance.
+  const shell = React.useContext(ShellThemeContext);
+  const legacyThemeStore = shell?.legacyThemeStore;
+  const reportShellTheme = shell?.setMode;
+
   React.useEffect(() => {
     if (props.initialPrefs !== undefined) return;
     let cancelled = false;
     void (async () => {
+      if (legacyThemeStore) await migrateMobileV2LegacyTheme(props.storage, legacyThemeStore);
       const loaded = await loadMobileV2DisplayPrefs(props.storage);
       if (!cancelled) dispatch({ kind: "hydrate", prefs: loaded });
     })();
     return () => {
       cancelled = true;
     };
-  }, [props.storage, props.initialPrefs]);
+  }, [props.storage, props.initialPrefs, legacyThemeStore]);
 
   // P1 audit fix: wire I18nManager.forceRTL from the user's direction
   // preference. Without this, Arabic / Urdu locales render the wrong-side
@@ -148,6 +158,11 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     () => (themeKey === state.prefs.theme ? state.prefs : Object.freeze({ ...state.prefs, theme: themeKey })),
     [state.prefs, themeKey],
   );
+
+  // Policy first, then the shell's native appearance call (#992).
+  React.useEffect(() => {
+    if (state.isHydrated) void reportShellTheme?.(toMobileShellThemeMode(themeKey));
+  }, [state.isHydrated, themeKey, reportShellTheme]);
 
   const setTheme = React.useCallback(
     (theme: MobileV2ThemeKey) => {

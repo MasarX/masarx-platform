@@ -620,6 +620,11 @@
     "toast": {
       "dismiss": "‏Dismiss"
     },
+    "mutationToast": {
+      "success": "اكتملت العملية بنجاح",
+      "failed": "فشلت العملية",
+      "retry": "أعد المحاولة"
+    },
     "datePicker": {
       "placeholder": "‏Select date",
       "ariaLabel": "‏Select date",
@@ -650,11 +655,19 @@
     "timePicker": {
       "ariaLabel": "‏اختر الوقت"
     },
+    "skeleton": {
+      "loading": "جارٍ التحميل",
+      "loadingMetrics": "جارٍ تحميل المقاييس",
+      "loadingDetails": "جارٍ تحميل التفاصيل",
+      "loadingTable": "جارٍ تحميل بيانات الجدول"
+    },
     "copyField": {
       "copied": "‏تم النسخ",
       "copyFailed": "‏فشل النسخ",
       "copiedDescription": "‏تم نسخ {label}",
-      "copyAria": "‏نسخ {label}"
+      "copyAria": "‏نسخ {label}",
+      "copyValue": "نسخ القيمة",
+      "copy": "نسخ"
     },
     "contextStrip": {
       "copyAria": "‏نسخ {label}",
@@ -939,7 +952,17 @@
         "openImage": "فتح صورة {index}",
         "openFile": "فتح ملف {index}",
         "imagePreviewAlt": "معاينة {label} {index}"
+      },
+      "edit": "تعديل",
+      "editor": {
+        "save": "حفظ",
+        "saving": "جارٍ الحفظ…",
+        "cancel": "إلغاء"
       }
+    },
+    "recordNavigation": {
+      "previous": "السجل السابق (Alt+←)",
+      "next": "السجل التالي (Alt+→)"
     },
     "context": {
       "nextStep": "‏Next step: {action}",
@@ -1959,6 +1982,16 @@
             "disabled": "تم تعطيل الجدول.",
             "runStarted": "بدأ تشغيل الجدولة."
           }
+        },
+        "contextPatch": {
+          "client": "العميل",
+          "noClient": "بدون سياق عميل",
+          "sender": "المرسِل",
+          "noSender": "بدون سياق مرسِل",
+          "serviceType": "نوع الخدمة",
+          "noServiceType": "بدون نوع خدمة",
+          "loading": "جارٍ تحميل قيم البحث الخاصة بالسياق…",
+          "loadFailed": "تعذّر تحميل قيم البحث الخاصة بالسياق."
         }
       },
       "overlaps": {
@@ -1992,6 +2025,13 @@
                 "title": "محرر الخطوة",
                 "close": "إغلاق المحرر"
               }
+            },
+            "nodes": {
+              "insertStep": "إدراج خطوة",
+              "trigger": "المحفّز",
+              "stepOff": "معطّلة",
+              "stepFallback": "خطوة",
+              "quickAdd": "إضافة سريعة"
             }
           },
           "emptyState": {
@@ -2631,7 +2671,8 @@
         "moveDown": "‏Move down",
         "widthTitle": "‏Width: {width}px",
         "resizeAria": "‏Resize {label}",
-        "resizeHint": "‏Drag or use arrow keys to resize"
+        "resizeHint": "‏Drag or use arrow keys to resize",
+        "widthPx": "{width} بكسل"
       },
       "density": {
         "title": "‏Density",
@@ -2695,6 +2736,30 @@
         "pin": "تثبيت العمود",
         "unpin": "إلغاء تثبيت العمود",
         "autoWidth": "عرض تلقائي"
+      },
+      "cell": {
+        "today": "اليوم",
+        "yesterday": "أمس",
+        "daysAgo": "{days, plural, zero {قبل # يوم} one {قبل يوم واحد} two {قبل يومين} few {قبل # أيام} many {قبل # يومًا} other {قبل # يوم}}"
+      },
+      "conditionalFormatting": {
+        "title": "التنسيق الشرطي",
+        "addRule": "+ إضافة قاعدة",
+        "valuePlaceholder": "القيمة",
+        "backgroundColor": "لون الخلفية",
+        "scopeRow": "الصف",
+        "scopeCell": "الخلية",
+        "operators": {
+          "eq": "يساوي",
+          "ne": "لا يساوي",
+          "gt": "أكبر من",
+          "gte": "أكبر من أو يساوي",
+          "lt": "أصغر من",
+          "lte": "أصغر من أو يساوي",
+          "contains": "يحتوي على",
+          "empty": "فارغ",
+          "notEmpty": "غير فارغ"
+        }
       }
     },
     "resourceFilter": {
@@ -3840,7 +3905,58 @@
       "returnReason": "سبب الإرجاع",
       "returnToOrigin": "بدء الإرجاع",
       "amendCancelFailedMessage": "‏فشل تعديل/إلغاء الشحنة.",
-      "unsavedWarning": "‏لديك تغييرات غير محفوظة في تعديل الشحنة. هل أنت متأكد أنك تريد المغادرة؟"
+      "unsavedWarning": "‏لديك تغييرات غير محفوظة في تعديل الشحنة. هل أنت متأكد أنك تريد المغادرة؟",
+      "operationNames": {
+        "modify": "التعديل",
+        "reschedule": "إعادة الجدولة",
+        "address": "تحديث العنوان",
+        "cancel": "الإلغاء",
+        "return": "الإرجاع"
+      },
+      "blockedNotReturned": "محظور بموجب shipment_operation_policy: لم يُرجع الخادم مدى توفر عملية {operation}.",
+      "blockedCancelWindowHours": "محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول {hours, plural, zero {# ساعة} one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} من الإنشاء.",
+      "blockedCancelWindowExpired": "محظور بموجب shipment_operation_policy: انتهت مهلة الإلغاء.",
+      "blockedStatuses": "محظور بموجب shipment_operation_policy: لا تُتاح عملية {operation} إلا للحالات {statuses}.",
+      "blockedReason": "محظور بموجب shipment_operation_policy: {reason}.",
+      "operationUnavailable": "العملية غير متاحة",
+      "saShortAddressOptional": "العنوان الوطني المختصر (اختياري)",
+      "latitudeOptional": "خط العرض (اختياري)",
+      "longitudeOptional": "خط الطول (اختياري)",
+      "changeAlreadyProcessed": "تمت معالجة تغيير الشحنة مسبقًا.",
+      "operationCompleted": {
+        "modify": "اكتمل تعديل الشحنة.",
+        "reschedule": "اكتملت إعادة جدولة الشحنة.",
+        "address": "اكتمل تحديث عنوان الشحنة.",
+        "cancel": "اكتمل الإلغاء المبدئي للشحنة.",
+        "return": "اكتمل طلب إرجاع الشحنة."
+      },
+      "changeQueued": "تمت جدولة تغيير الشحنة في تشغيل سير العمل {runId}.",
+      "changeSubmitted": "تم إرسال تغيير الشحنة.",
+      "chooseValidShipment": "اختر شحنة صالحة.",
+      "policyUnavailable": "سياسة عمليات الشحنة غير متاحة.",
+      "blockedDetail": "محظور بموجب shipment_operation_policy: {detail}",
+      "notReturnedAsAllowed": "لم يُرجع الخادم عملية {operation} على أنها مسموح بها.",
+      "enterFieldToModify": "أدخل حقلًا واحدًا على الأقل لتعديله.",
+      "modifyFieldsNotAllowed": "محظور بموجب shipment_operation_policy: حقول التعديل غير مسموح بها: {fields}.",
+      "choosePromisedDeliveryDate": "اختر تاريخ التسليم الموعود.",
+      "addressRequired": "سطر العنوان 1 والمدينة والدولة مطلوبة.",
+      "chooseValidOperation": "اختر عملية شحنة صالحة.",
+      "changeNotCompleted": "لم يكتمل تغيير الشحنة بنجاح.",
+      "outcomeUnknown": "نتيجة الشحنة غير معروفة. تحقق من الشحنة قبل إعادة المحاولة.",
+      "failedDoNotResubmit": "{error} تحقق من الشحنة قبل إعادة المحاولة؛ لا تُعِد الإرسال.",
+      "pageTitle": "تعديل / إلغاء الشحنة",
+      "pageDescriptionMissingShipment": "اختر شحنة أولًا، ثم نفّذ عملية تعديل أو إلغاء مبدئي موثّقة واحدة عبر محرك سير العمل.",
+      "shipmentIdRequired": "معرّف الشحنة مطلوب.",
+      "shipmentIdRequiredAction": "افتح شحنة ومرّر `shipment_id` الخاص بها إلى مساحة العمل هذه.",
+      "shipmentIdRequiredDetail": "تعمل هذه الصفحة المدعومة بسير العمل على شحنة واحدة فقط في كل مرة.",
+      "openShipments": "عرض الشحنات",
+      "pageDescriptionLoadError": "عمليات تغيير الشحنات الموثّقة لوحدة التحكم والبوابة.",
+      "loadOptionsFailed": "تعذّر تحميل خيارات تعديل/إلغاء الشحنة.",
+      "loadOptionsAction": "تحقق من صلاحية الوصول إلى الشحنة وأعد المحاولة.",
+      "optionsUnavailable": "خيارات تعديل/إلغاء الشحنة غير متاحة.",
+      "pageDescription": "أرسل تغييرًا موثّقًا واحدًا على الشحنة. يبقى المحرك هو المرجع، ويأتي القفل المؤقت من shipment_operation_policy فقط.",
+      "executionTitle": "التنفيذ",
+      "executionDescription": "يبدأ كل إجراء تشغيلًا فعليًا لسير العمل ويحاول تنفيذًا فوريًا محدودًا للحصول على نتيجة مباشرة."
     },
     "shipmentCreate": {
       "organization": "‏المنظمة",
@@ -3950,7 +4066,8 @@
     "notificationCenter": {
       "title": "‏الإشعارات",
       "markAllRead": "‏تحديد الكل كمقروء",
-      "noNotifications": "‏لا توجد إشعارات"
+      "noNotifications": "‏لا توجد إشعارات",
+      "ariaUnread": "الإشعارات (غير المقروءة: {count})"
     },
     "keyboardShortcutsHelp": {
       "title": "‏اختصارات لوحة المفاتيح"
@@ -3969,7 +4086,8 @@
       "signature": "‏التوقيع",
       "signatureAlt": "‏توقيع التسليم",
       "notes": "‏ملاحظات",
-      "photoEnlarged": "‏صورة إثبات التسليم مكبرة"
+      "photoEnlarged": "‏صورة إثبات التسليم مكبرة",
+      "close": "إغلاق"
     },
     "integrationHealth": {
       "total": "‏الإجمالي",
@@ -3981,7 +4099,15 @@
       "status": "‏الحالة",
       "successPercent": "‏نسبة النجاح %",
       "calls": "‏الاستدعاءات",
-      "avgResponse": "‏متوسط الاستجابة"
+      "avgResponse": "‏متوسط الاستجابة",
+      "responseMs": "{ms} مللي ثانية"
+    },
+    "webhookTester": {
+      "requestFailed": "فشل الطلب",
+      "urlLabel": "عنوان URL للويبهوك",
+      "payloadLabel": "الحمولة (JSON)",
+      "send": "إرسال ويبهوك تجريبي",
+      "durationMs": "{ms} مللي ثانية"
     },
     "pickupStatus": {
       "unknown": "غير معروف",
@@ -4131,6 +4257,87 @@
         "assignmentUpdated": "‏تم تحديث إسناد دفعة الاستلام.",
         "partnerAssignmentUpdated": "‏تم تحديث إسناد شريك الاستلام.",
         "assignmentFailed": "‏فشل إسناد دفعة الاستلام."
+      }
+    },
+    "pickupRequests": {
+      "eyebrow": "العمليات / الاستلام",
+      "title": "طلبات الاستلام",
+      "description": "سجّل طلبات الاستلام، وأبقِ النافذة الزمنية المطلوبة واضحة، واطّلع على سجل الطلبات المباشر من عرض pickup_requests.",
+      "unavailable": {
+        "description": "سجّل طلبات استلام الميل الأول وراجع سجل الطلبات المعتمد.",
+        "title": "طلبات الاستلام غير متاحة",
+        "action": "تحقق من عرض طلبات الاستلام وصلاحيات القراءة في قاعدة البيانات.",
+        "fallback": "تعذّر تحميل طلبات الاستلام."
+      },
+      "create": {
+        "title": "إنشاء طلب استلام",
+        "submit": "إنشاء طلب استلام",
+        "pending": "جارٍ الإنشاء...",
+        "helper": "يقبل النموذج بيانات عنوان استلام منظمة وبيانات وصفية اختيارية لمنع التكرار."
+      },
+      "choicesUnavailable": {
+        "title": "خيارات الاستلام غير متاحة",
+        "action": "أعد التحميل للمحاولة مجددًا؛ لم تتغير طلباتك المحفوظة."
+      },
+      "blocked": {
+        "title": "لا يمكن إنشاء طلبات الاستلام",
+        "action": "لا يزال بإمكانك مراجعة سجل طلبات الاستلام أدناه.",
+        "capabilityDenied": "الصلاحية مرفوضة: {capability}"
+      },
+      "errors": {
+        "senderNoClient": "لا يرتبط المرسل الخاص بك بعميل ظاهر. أعد التحميل للمحاولة مجددًا.",
+        "senderLoadFailed": "تعذّر تحميل عميل المرسل الخاص بك. أعد التحميل للمحاولة مجددًا."
+      },
+      "messages": {
+        "created": "طلب الاستلام {trackingNumber}.",
+        "createdFallback": "تم إنشاء طلب الاستلام.",
+        "createFailed": "تعذّر إنشاء طلب الاستلام."
+      },
+      "fields": {
+        "organizationId": "معرّف المؤسسة",
+        "requestedWindowStart": "بداية النافذة الزمنية المطلوبة",
+        "requestedWindowEnd": "نهاية النافذة الزمنية المطلوبة",
+        "boxCount": "عدد الصناديق",
+        "trackingNumber": "رقم التتبع",
+        "trackingNumberPlaceholder": "رقم تتبع اختياري",
+        "clientReferenceNumber": "الرقم المرجعي للعميل",
+        "carrierReferenceNumber": "الرقم المرجعي لشركة النقل",
+        "originAddressJson": "عنوان المصدر (JSON)",
+        "originAddressHelp": "أبقِ الحمولة ديناميكية. يخزّن عقد الاستلام كائن العنوان كما أُرسل تمامًا.",
+        "metadataJson": "البيانات الوصفية (JSON)"
+      },
+      "ledger": {
+        "title": "سجل طلبات الاستلام",
+        "description": "محمّل من pickup_requests. عدد الصفوف في هذه الصفحة: {count}.",
+        "emptyTitle": "لا توجد طلبات استلام بعد",
+        "emptyDescription": "أنشئ أول طلب استلام لبدء السجل.",
+        "noOrigin": "لم يُسجَّل عنوان مصدر.",
+        "noWindow": "لا توجد نافذة زمنية مطلوبة.",
+        "routeRun": "تشغيل المسار",
+        "plannedDate": "التاريخ المخطط",
+        "failedAt": "وقت الإخفاق",
+        "failureReason": "سبب الإخفاق"
+      }
+    },
+    "pickupFailures": {
+      "eyebrow": "العمليات / الاستلام",
+      "title": "إخفاقات الاستلام",
+      "description": "راقب سجل إخفاقات الاستلام وآخر سبب للإخفاق وأي مهام متابعة أُنشئت لإعادة الجدولة أو التصعيد.",
+      "unavailable": {
+        "description": "راجع إخفاقات الاستلام ومهام المتابعة لإعادة الجدولة أو التصعيد.",
+        "title": "إخفاقات الاستلام غير متاحة",
+        "action": "تحقق من عرض إخفاقات الاستلام وصلاحيات القراءة في قاعدة البيانات.",
+        "fallback": "تعذّر تحميل إخفاقات الاستلام."
+      },
+      "ledger": {
+        "title": "سجل إخفاقات الاستلام",
+        "description": "محمّل من pickup_failures. عدد الصفوف في هذه الصفحة: {count}.",
+        "emptyTitle": "لا توجد إخفاقات استلام بعد",
+        "emptyDescription": "ستظهر الإخفاقات هنا عندما يتوقف استلام بالحالة pickup_failed أو تُنشأ مهام متابعة.",
+        "followupTasks": "{count, plural, zero {لا توجد مهام متابعة} one {مهمة متابعة واحدة} two {مهمتا متابعة} few {# مهام متابعة} many {# مهمة متابعة} other {# مهمة متابعة}}",
+        "noTimestamp": "لا يوجد وقت للإخفاق.",
+        "organization": "المؤسسة",
+        "taskFallback": "مهمة"
       }
     },
     "transferManifestCreate": {

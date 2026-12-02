@@ -185,7 +185,13 @@ describe("FieldOps display integration contract", () => {
   test("resolves one row-driven display policy and constrains persisted choices", () => {
     expect(source).toContain("normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null)");
     expect(source).toContain("resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy })");
-    expect(source).toContain("resolveEffectiveTheme({ storedValue: themeModeQuery.data, policy: displayPolicy })");
+    expect(source).toContain("resolveEffectiveTheme({ storedValue: null, policy: displayPolicy })");
+    expect(fs.readFileSync(path.resolve("apps/fieldops/src/mobile-v2-preview-screen.tsx"), "utf8")).toContain("<MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>");
+  });
+
+  test("has no shell theme query and reaches the old theme key only through the one-time V2 migration", () => {
+    expect(source).not.toMatch(/themeModeQuery|theme_mode_v1|KV_KEYS\.themeMode\b|MOBILE_V2_LEGACY_THEME_KEY/);
+    expect(source).toContain("legacyThemeStore: cacheReady ? cacheStore : undefined,");
   });
 
   test("uses live system theme, typed copy, and context-scoped styles", () => {
