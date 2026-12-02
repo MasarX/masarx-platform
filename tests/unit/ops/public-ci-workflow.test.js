@@ -1,5 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
@@ -48,7 +51,8 @@ describe('public CI workflow contract', () => {
     const unit = workflow.jobs.unit.steps;
     const installDeno = unit.find(step => step.name === 'Install pinned Deno');
     const runUnit = unit.find(step => step.name === 'Run subject');
-    expect(installDeno.run).toBe('bash scripts/edge/install-pinned-deno.sh');
+    expect(installDeno.uses).toBe('./.github/actions/pinned-deno');
+    expect(installDeno.with).toBeUndefined();
     expect(installDeno.if).toBe(runUnit.if);
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(runUnit));
     const appendOnly = workflow.jobs['append-only'].steps;
@@ -59,6 +63,64 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/shard-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
+  });
+
+  test('restores the exact pinned Deno archive before verifying it and saves only verified main-push misses', () => {
+    const use = workflow.jobs.unit.steps.find(step => step.name === 'Install pinned Deno').uses;
+    expect(use).toBe('./.github/actions/pinned-deno');
+    const action = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', use, 'action.yml'), 'utf8'));
+    const [pin, restore, verify, save] = action.runs.steps;
+    expect(pin.run).toContain('bash scripts/edge/install-pinned-deno.sh --print-sha256');
+    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    expect(restore.with).toEqual({
+      path: '${{ runner.temp }}/deno.zip',
+      key: 'deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}',
+    });
+    expect(verify.run).toBe('bash scripts/edge/install-pinned-deno.sh');
+    expect(verify.if).toBeUndefined();
+    expect(action.inputs.save.default).toBe('false');
+    expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
+    expect(save.with).toEqual({
+      path: restore.with.path,
+      key: '${{ steps.archive.outputs.cache-primary-key }}',
+    });
+    expect(save.if).toBe("inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'");
+  });
+
+  test.each([
+    ['verified hit', 'fixture Deno', 'invalid download', 0, ['OK', 'unpacked']],
+    ['cache miss', null, 'fixture Deno', 0, ['downloaded', 'OK', 'unpacked']],
+    ['corrupt hit', 'invalid cache', 'fixture Deno', 0, ['FAILED', 'downloaded', 'OK', 'unpacked']],
+    ['corrupt download', null, 'invalid download', 1, ['downloaded', 'FAILED']],
+  ])('verifies the Deno archive before unpacking on a %s', (_name, cached, download, status, events) => {
+    const installer = path.resolve(__dirname, '../../../scripts/edge/install-pinned-deno.sh');
+    const digest = createHash('sha256').update('fixture Deno').digest('hex');
+    const script = fs.readFileSync(installer, 'utf8').replace(/^sha256=[a-f0-9]{64}$/m, 'sha256=' + digest);
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'pinned-deno-'));
+    try {
+      if (cached !== null) fs.writeFileSync(path.join(fixture, 'deno.zip'), cached);
+      const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-s'], {
+        cwd: fixture,
+        input: String.raw`
+curl() {
+  printf 'downloaded\n'
+  while (( $# > 1 )); do shift; done
+  printf '%s' "$DOWNLOAD" > "$1"
+}
+unzip() { printf 'unpacked\n'; }
+` + script,
+        env: { ...process.env, BASH_ENV: '', LC_ALL: 'C', RUNNER_TEMP: '.', GITHUB_PATH: 'github-path', DOWNLOAD: download },
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(status);
+      expect(result.stdout.match(/downloaded|unpacked|OK|FAILED/g)).toEqual(events);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   test('keeps two unit shards, one UI job and grouped app checks', () => {

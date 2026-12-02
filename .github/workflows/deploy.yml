@@ -642,7 +642,7 @@ jobs:
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
       - name: Install pinned Deno
         if: *prepare-dev-edge
-        run: &install-deno bash scripts/edge/install-pinned-deno.sh
+        uses: &install-deno ./.github/actions/pinned-deno
       - name: Prepare edge packages and pinned CLI
         if: *prepare-dev-edge
         run: |
@@ -963,7 +963,7 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP/edge-node" --strip-components=1
           printf '%s\n' "$RUNNER_TEMP/edge-node/bin" >> "$GITHUB_PATH"
       - name: Install pinned Deno
-        run: *install-deno
+        uses: *install-deno
       - name: Prepare edge packages
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
