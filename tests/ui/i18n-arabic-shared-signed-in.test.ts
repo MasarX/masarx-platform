@@ -24,7 +24,8 @@ const leaves = (value: unknown, prefix = ""): [string, string][] =>
 
 const arabic = Object.fromEntries(NAMESPACES.flatMap((ns) => leaves(arMessages.ui[ns], ns)));
 const english = Object.fromEntries(NAMESPACES.flatMap((ns) => leaves(enMessages.ui[ns], ns)));
-const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+const placeholders = (text: string) =>
+  [...new Set(Array.from(text.matchAll(/\{\s*(\w+)\s*[,}]/g), (match) => match[1]))].sort();
 
 describe("Arabic catalog for shared signed-in views", () => {
   it("has Arabic text for every value that has words", () => {
