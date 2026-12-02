@@ -1,3 +1,7 @@
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+
 const origin = 'https://' + ['stg', 'fixture', 'pages', 'dev'].join('.');
 const project = 'https://' + ['a'.repeat(20), 'supabase', 'co'].join('.');
 const fixture = { reference: 'F'.repeat(32), phoneLast3: String(123) };
@@ -68,4 +72,103 @@ test.each([
   const { launch, close } = mockPublication(options);
   await expect(checkTracking(origin, project, fixture, {}, launch)).rejects.toThrow(expected);
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+const consolePreview = 'https://console-123456789-fixture.vercel.app';
+const portalPreview = 'https://portal-987654321-fixture.vercel.app';
+const previewOrigins = [consolePreview, portalPreview];
+const previewEnv = {
+  CONSOLE_BUILD_MARKER: '_next/static/dev-build-7-1.txt',
+  PORTAL_BUILD_MARKER: '_next/static/dev-build-7-2.txt',
+  GITHUB_RUN_ID: '7',
+  GITHUB_SHA: 'a'.repeat(40),
+  STG_CONSOLE_HEALTH_BYPASS: 'synthetic-console-bypass',
+};
+const consoleMarker = consolePreview + '/' + previewEnv.CONSOLE_BUILD_MARKER;
+const portalMarker = portalPreview + '/' + previewEnv.PORTAL_BUILD_MARKER;
+const providerCookie = {
+  name: 'preview-fixture', value: 'synthetic-cookie', domain: '.' + new URL(consolePreview).hostname,
+  path: '/', secure: true, httpOnly: true, expires: -1, sameSite: 'Lax',
+};
+
+function mockPreview({ protectedPreview = true, redirect = '/' + previewEnv.CONSOLE_BUILD_MARKER,
+  sha = previewEnv.GITHUB_SHA, cookie = providerCookie } = {}) {
+  const cookies = [];
+  return {
+    get: jest.fn(async (_url, options) => {
+      if (options.headers['x-vercel-set-bypass-cookie']) {
+        const headers = { location: redirect };
+        if (cookie) headers['set-cookie'] = cookie.name + '=' + cookie.value + '; Domain=' + cookie.domain +
+          '; Path=/; Secure; HttpOnly; SameSite=Lax';
+        // Playwright stores the cookie from the response even with redirects disabled.
+        if (cookie) cookies.push(cookie);
+        return { status: () => 307, headers: () => headers };
+      }
+      return { status: () => (!protectedPreview || cookies.length) ? 200 : 401, text: async () => sha + '\n' };
+    }),
+    storageState: jest.fn(async () => ({ cookies })),
+    dispose: jest.fn(async () => {}),
+  };
+}
+
+test('exchanges the bypass header for a cookie and reads the same preview marker without the header', async () => {
+  const { withVerifiedPreviews } = await import('../../../scripts/ci-hosted/stg-journeys.mjs');
+  const directory = mkdtempSync(join(tmpdir(), 'stg-preview-fixture-'));
+  const output = join(directory, 'state.json');
+  const consoleContext = mockPreview();
+  const portalContext = mockPreview({ protectedPreview: false });
+  const newContext = jest.fn().mockResolvedValueOnce(consoleContext).mockResolvedValueOnce(portalContext);
+  const markerOptions = { maxRedirects: 0, timeout: 10_000, headers: { 'cache-control': 'no-store' } };
+
+  try {
+    await withVerifiedPreviews(previewEnv, previewOrigins, output, async markerRequest => {
+      expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual({
+        cookies: [{ ...providerCookie, domain: new URL(consolePreview).hostname }], origins: [],
+      });
+      await expect(markerRequest(new URL('https://other.example.invalid/marker'))).rejects.toThrow('preview marker origin');
+      const marker = await markerRequest(new URL(consoleMarker));
+      expect(await marker.text()).toBe(previewEnv.GITHUB_SHA + '\n');
+    }, newContext);
+    expect(consoleContext.get.mock.calls).toEqual([
+      [consoleMarker, { ...markerOptions, headers: { ...markerOptions.headers,
+        'x-vercel-protection-bypass': previewEnv.STG_CONSOLE_HEALTH_BYPASS, 'x-vercel-set-bypass-cookie': 'true' } }],
+      [consoleMarker, markerOptions],
+      [consoleMarker, markerOptions],
+    ]);
+    expect(portalContext.get.mock.calls).toEqual([[portalMarker, markerOptions]]);
+    expect(consoleContext.dispose).toHaveBeenCalledTimes(1);
+    expect(portalContext.dispose).toHaveBeenCalledTimes(1);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  [{ redirect: portalMarker }, 'preview protection redirect', 1],
+  [{ cookie: null }, 'preview protection cookie binding', 1],
+  [{ sha: 'b'.repeat(40) }, 'DEV build marker mismatch', 2],
+])('rejects a failed preview binding before opening any journey (%j)', async (options, reason, requestCount) => {
+  const { withVerifiedPreviews } = await import('../../../scripts/ci-hosted/stg-journeys.mjs');
+  const directory = mkdtempSync(join(tmpdir(), 'stg-preview-fixture-'));
+  const output = join(directory, 'state.json');
+  const context = mockPreview(options);
+  const newContext = jest.fn().mockResolvedValue(context);
+  const use = jest.fn();
+
+  try {
+    await expect(withVerifiedPreviews(previewEnv, previewOrigins, output, use, newContext)).rejects.toThrow(reason);
+    expect(use).not.toHaveBeenCalled();
+    expect(existsSync(output)).toBe(false);
+    expect(newContext).toHaveBeenCalledTimes(1);
+    expect(context.get).toHaveBeenCalledTimes(requestCount);
+    for (const [url, request] of context.get.mock.calls) {
+      expect(url).toBe(consoleMarker);
+      expect(request.maxRedirects).toBe(0);
+    }
+    expect(context.get.mock.calls.slice(1).every(([, request]) =>
+      !Object.hasOwn(request.headers, 'x-vercel-protection-bypass'))).toBe(true);
+    expect(context.dispose).toHaveBeenCalledTimes(1);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

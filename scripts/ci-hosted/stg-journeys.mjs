@@ -10,31 +10,56 @@ function requireValue(value, reason) {
   if (!value) throw new Error(reason);
 }
 
-async function previewCookies(env, origins, bypasses, output) {
-  const cookies = [];
-  for (const [index, origin] of origins.entries()) {
-    const bypass = bypasses.get(origin);
-    if (!bypass) continue;
-    const context = await playwrightRequest.newContext();
-    try {
-      const marker = [env.CONSOLE_BUILD_MARKER, env.PORTAL_BUILD_MARKER][index];
-      await readServedSha(origin, marker, env.GITHUB_RUN_ID, env.GITHUB_SHA, async url => {
-        const response = await context.get(url.href, {
-          maxRedirects: 0, timeout: 10_000,
-          headers: { 'x-vercel-protection-bypass': bypass, 'x-vercel-set-bypass-cookie': 'true' },
-        });
-        return { status: response.status(), text: () => response.text() };
-      });
-      const { hostname } = new URL(origin);
-      const state = await context.storageState();
-      requireValue(state.cookies.length && state.cookies.every(cookie =>
-        cookie.secure && cookie.domain.replace(/^\./, '') === hostname), 'preview protection cookie binding');
-      cookies.push(...state.cookies);
-    } finally {
-      await context.dispose();
-    }
+const markerOptions = { maxRedirects: 0, timeout: 10_000, headers: { 'cache-control': 'no-store' } };
+
+export async function withVerifiedPreviews(env, origins, output, use, newContext = () => playwrightRequest.newContext()) {
+  requireValue(origins.length === 2 && origins[0] !== origins[1] && origins.every(isPreviewOrigin), 'candidate preview binding');
+  const contexts = new Map();
+  async function markerRequest(url) {
+    const context = contexts.get(url.origin);
+    requireValue(context && !url.username && !url.password, 'preview marker origin');
+    const response = await context.get(url.href, markerOptions);
+    return { status: response.status(), text: () => response.text() };
   }
-  writeFileSync(output, JSON.stringify({ cookies, origins: [] }), { flag: 'wx', mode: 0o600 });
+
+  const cookies = [];
+  const previews = [
+    [env.CONSOLE_BUILD_MARKER, env.STG_CONSOLE_HEALTH_BYPASS],
+    [env.PORTAL_BUILD_MARKER, env.STG_PORTAL_HEALTH_BYPASS],
+  ];
+  try {
+    for (const [index, origin] of origins.entries()) {
+      const [marker, bypass] = previews[index];
+      const context = await newContext();
+      contexts.set(origin, context);
+      await readServedSha(origin, marker, env.GITHUB_RUN_ID, env.GITHUB_SHA, async url => {
+        if (bypass) {
+          // Vercel sets the bypass cookie on a redirect. Keep the secret on this first request.
+          const response = await context.get(url.href, {
+            ...markerOptions,
+            headers: { ...markerOptions.headers, 'x-vercel-protection-bypass': bypass, 'x-vercel-set-bypass-cookie': 'true' },
+          });
+          const { location } = response.headers();
+          const redirect = location && URL.parse(location, url);
+          requireValue([301, 302, 303, 307, 308].includes(response.status()) &&
+            redirect?.origin === origin && !redirect.username && !redirect.password, 'preview protection redirect');
+
+          const { hostname } = url;
+          const state = await context.storageState();
+          requireValue(state.cookies.length && state.cookies.every(cookie =>
+            cookie.secure && cookie.domain.replace(/^\./, '') === hostname), 'preview protection cookie binding');
+          // Narrow browser cookies to the exact preview host.
+          cookies.push(...state.cookies.map(cookie => ({ ...cookie, domain: hostname })));
+        }
+        // Read the original marker with the stored cookie and redirects disabled.
+        return markerRequest(url);
+      });
+    }
+    writeFileSync(output, JSON.stringify({ cookies, origins: [] }), { flag: 'wx', mode: 0o600 });
+    return await use(markerRequest);
+  } finally {
+    await Promise.all([...contexts.values()].map(context => context.dispose()));
+  }
 }
 
 export async function checkTracking(origin, projectOrigin, { reference, phoneLast3 }, browserEnv,
@@ -77,14 +102,7 @@ export async function checkTracking(origin, projectOrigin, { reference, phoneLas
 async function run(env) {
   const origins = [env.CONSOLE_PREVIEW_ORIGIN, env.PORTAL_PREVIEW_ORIGIN];
   const landing = env.LANDING_URL;
-  requireValue(origins.every(isPreviewOrigin) && new Set(origins).size === 2 &&
-    /^https:\/\/stg\.[a-z0-9-]+\.pages\.dev$/.test(landing ?? ''), 'candidate publication binding');
-  const bypasses = new Map(origins.map((origin, index) =>
-    [origin, [env.STG_CONSOLE_HEALTH_BYPASS, env.STG_PORTAL_HEALTH_BYPASS][index]]));
-  const fetchMarker = (url, options) => fetch(url, {
-    ...options,
-    headers: bypasses.get(url.origin) ? { 'x-vercel-protection-bypass': bypasses.get(url.origin) } : {},
-  });
+  requireValue(/^https:\/\/stg\.[a-z0-9-]+\.pages\.dev$/.test(landing ?? ''), 'candidate Landing binding');
   const browserEnv = { ...env };
   for (const key of ['SUPABASE_ACCESS_TOKEN', 'STG_CONSOLE_HEALTH_BYPASS', 'STG_PORTAL_HEALTH_BYPASS']) delete browserEnv[key];
   const projectOrigin = env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');
@@ -93,25 +111,26 @@ async function run(env) {
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'stg-preview-'));
   try {
     const previewStorage = join(directory, 'provider-cookies.json');
-    await previewCookies(env, origins, bypasses, previewStorage);
-    const fixture = await provisionStagingJourneys(env);
-    const results = [];
-    try {
-      const passed = await runPublishedJourneys(browserEnv, origins, fixture.accounts, { markerRequest: fetchMarker, previewStorage });
-      results.push(['Signed-in Console and Portal journeys', passed]);
-    } catch {
-      results.push(['Signed-in Console and Portal journeys', false]);
-    }
-    try {
-      await checkTracking(landing, projectOrigin, fixture, browserEnv);
-      results.push(['Public tracking lookup and verification', true]);
-    } catch {
-      results.push(['Public tracking lookup and verification', false]);
-    }
-    for (const [name, passed] of results) {
-      appendFileSync(env.GITHUB_STEP_SUMMARY, name + ': ' + (passed ? 'PASS' : 'FAIL') + '\n');
-    }
-    requireValue(results.every(([, passed]) => passed), 'release candidate journeys');
+    await withVerifiedPreviews(env, origins, previewStorage, async markerRequest => {
+      const fixture = await provisionStagingJourneys(env);
+      const results = [];
+      try {
+        const passed = await runPublishedJourneys(browserEnv, origins, fixture.accounts, { markerRequest, previewStorage });
+        results.push(['Signed-in Console and Portal journeys', passed]);
+      } catch {
+        results.push(['Signed-in Console and Portal journeys', false]);
+      }
+      try {
+        await checkTracking(landing, projectOrigin, fixture, browserEnv);
+        results.push(['Public tracking lookup and verification', true]);
+      } catch {
+        results.push(['Public tracking lookup and verification', false]);
+      }
+      for (const [name, passed] of results) {
+        appendFileSync(env.GITHUB_STEP_SUMMARY, name + ': ' + (passed ? 'PASS' : 'FAIL') + '\n');
+      }
+      requireValue(results.every(([, passed]) => passed), 'release candidate journeys');
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
