@@ -1,3 +1,4 @@
+const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
@@ -619,6 +620,16 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   expect(stage.steps.slice(1)).toEqual(jobs['console-v2'].steps.slice(1));
   expect(jobs.summary.needs).toContain('console-v2-stg');
+});
+
+test('loads the dispatcher fixture graph with native Node ESM', () => {
+  const script = `
+    import { gotoSurface, waitForLiveResourceList, waitForLiveRpc }
+      from './apps/console-v2/tests/e2e/fixtures.ts';
+  `;
+  expect(() => execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: resolve(__dirname, '../../..'),
+  })).not.toThrow();
 });
 
 test.each([false, true])('reports pending dispatcher sign-in on timeout with password URL seen=%s', async (passwordUrlSeen) => {
