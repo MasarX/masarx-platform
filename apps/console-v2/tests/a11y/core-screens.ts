@@ -21,7 +21,7 @@ export const VARIANTS = [
 
 export type Variant = { id: string; theme: string; locale: string; width: number; height: number };
 
-// Opens a screen in a variant and waits until the shell has mounted it.
+// Opens a screen in a variant and waits until the shell has mounted it and its data has loaded.
 export async function openScreen(page: Page, variant: Variant, route: string) {
   await page.setViewportSize({ width: variant.width, height: variant.height });
   await page.addInitScript(
@@ -38,5 +38,7 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   await expect(page.locator('html')).toHaveAttribute('data-theme', variant.theme);
   await expect(page.locator('html')).toHaveAttribute('lang', variant.locale);
   await expect(page.locator('main .main__inner > *').first()).toBeVisible();
+  // Screens show a loading StateView before their data arrives; measure the loaded screen, not the placeholder.
+  await expect(page.locator('main .state--loading')).toHaveCount(0, { timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
