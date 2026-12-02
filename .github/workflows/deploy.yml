@@ -1220,11 +1220,18 @@ jobs:
           CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/deploy/console-v2-dev.mjs deploy
+      - name: Select the DEV dispatcher credential
+        if: steps.deploy.outputs.superseded != 'true'
+        id: dispatcher-credential
+        env:
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: node scripts/deploy/dev-journey-accounts.cjs
       - name: Verify served assets, security headers, and a live dispatcher read
         if: steps.deploy.outputs.superseded != 'true'
         env:
           E2E_CONSOLE_LIVE: '1'
-          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+          DEV_SWEEP_DISPATCHER_PASSWORD: ${{ steps.dispatcher-credential.outputs.password }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
         run: node scripts/deploy/console-v2-dev.mjs readout
 

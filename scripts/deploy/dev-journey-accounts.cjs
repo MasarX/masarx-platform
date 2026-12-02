@@ -24,6 +24,17 @@ function sweepEmail(key, suffix) {
   return key + '-' + suffix + '@' + ['sweep', 'invalid'].join('.');
 }
 
+function isSweepPassword(value) {
+  return typeof value === 'string' && /^[\x21-\x7e]{32,72}$/.test(value);
+}
+
+function isDevDispatcherWorkflow(env) {
+  return env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
+    && env.GITHUB_REPOSITORY === 'MasarX/masarx-platform' && env.GITHUB_REF === 'refs/heads/main'
+    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && env.DEPLOY_ENV === 'dev'
+    && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME);
+}
+
 function journeyAccounts(projectRef, secret) {
   let passwords;
   try {
@@ -32,7 +43,7 @@ function journeyAccounts(projectRef, secret) {
     throw new Error('Invalid DEV sweep journey passwords');
   }
   if (!passwords || Object.keys(passwords).length !== accountKeys.length ||
-      accountKeys.some(key => typeof passwords[key] !== 'string' || !/^[\x21-\x7e]{32,72}$/.test(passwords[key])) ||
+      accountKeys.some(key => !isSweepPassword(passwords[key])) ||
       new Set(Object.values(passwords)).size !== accountKeys.length) {
     throw new Error('Invalid DEV sweep journey passwords');
   }
@@ -54,4 +65,21 @@ function journeyAccounts(projectRef, secret) {
   }));
 }
 
-module.exports = { journeyAccounts, sweepEmail, sweepFixtureKeys };
+if (require.main === module) {
+  const { appendFileSync } = require('node:fs');
+  const { isCanonicalSupabaseProjectRef } = require('../ops/workspace/supabase-api');
+  const { mask, requireFixture } = require('./dev-synthetic-fixture.cjs');
+  const env = process.env;
+  try {
+    requireFixture(isDevDispatcherWorkflow(env) && env.GITHUB_OUTPUT
+      && isCanonicalSupabaseProjectRef(env.SUPABASE_PROJECT_REF), 'dispatcher credentials');
+    const { password } = journeyAccounts(env.SUPABASE_PROJECT_REF, env.DEV_SWEEP_JOURNEY_PASSWORDS).dispatcher;
+    mask(password, 'dispatcher credentials');
+    appendFileSync(env.GITHUB_OUTPUT, 'password=' + password + '\n');
+  } catch {
+    console.error('DEV dispatcher credentials unavailable.');
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { isDevDispatcherWorkflow, isSweepPassword, journeyAccounts, sweepEmail, sweepFixtureKeys };

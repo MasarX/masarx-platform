@@ -11,10 +11,10 @@ import vercelValidation from '../ops/vercel/validate-build.js';
 import preview from '../ops/workspace/preview-project.js';
 import supabase from '../ops/workspace/supabase-api.js';
 import devHealth from './dev-health.cjs';
-import { journeyAccounts, sweepFixtureKeys } from './dev-journey-accounts.cjs';
+import { isDevDispatcherWorkflow, isSweepPassword, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import {
-  FixtureError, isStagingDeployRef, mask, requireFixture, verifyFixtureSession, withDevFixture,
+  FixtureError, isStagingDeployRef, mask, request, requireFixture, verifyFixtureSession, withDevFixture,
 } from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
@@ -391,12 +391,9 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
   const projectRef = environment.SUPABASE_PROJECT_REF;
   const projectUrl = preview.buildSupabaseProjectUrl(projectRef);
   await checkDispatcherStage('readout preconditions', () => {
-    const mainDev = environment.DEPLOY_ENV === 'dev' && environment.GITHUB_REF === 'refs/heads/main'
-      && environment.GITHUB_REPOSITORY === 'MasarX/masarx-platform'
-      && environment.RUNNER_ENVIRONMENT === 'github-hosted';
     requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
       && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
-      && (staging ? isStagingDeployRef(environment) : mainDev)
+      && (staging ? isStagingDeployRef(environment) : isDevDispatcherWorkflow(environment))
       && environment.GITHUB_ACTIONS === 'true' && shaPattern.test(environment.GITHUB_SHA || '')
       && supabase.isCanonicalSupabaseProjectRef(projectRef)
       && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === projectUrl,
@@ -404,10 +401,13 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
   }, undefined, dispatcherError);
 
   if (!staging) {
-    const accounts = await checkDispatcherStage('sweep dispatcher credentials', () =>
-      journeyAccounts(projectRef, environment.DEV_SWEEP_JOURNEY_PASSWORDS), undefined, dispatcherError);
-    const credentials = accounts[dispatcherRole];
-    const { organizationId } = sweepFixtureKeys(projectRef);
+    const password = environment.DEV_SWEEP_DISPATCHER_PASSWORD;
+    const apiKey = environment.VITE_SUPABASE_ANON_KEY;
+    await checkDispatcherStage('sweep dispatcher credentials', () =>
+      requireValue(isSweepPassword(password) && typeof apiKey === 'string' && apiKey, dispatcherError),
+    undefined, dispatcherError);
+    const { organizationId, shipmentKey, suffix } = sweepFixtureKeys(projectRef);
+    const credentials = { email: sweepEmail(dispatcherRole, suffix), password };
     mask(credentials.email, dispatcherError);
     mask(credentials.password, dispatcherError);
     const signIn = async (readSession) => {
@@ -416,8 +416,17 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
       requireFixture(session.user.email === credentials.email, dispatcherError);
       return session;
     };
+    const requestPasswordGrant = () => request(new URL('/auth/v1/token?grant_type=password', projectUrl),
+      { apikey: apiKey }, 'POST', credentials);
+    const signOut = async (accessToken) => {
+      const response = await request(new URL('/auth/v1/logout?scope=local', projectUrl), {
+        apikey: apiKey, authorization: 'Bearer ' + accessToken,
+      }, 'POST');
+      await response.body?.cancel();
+      requireValue(response.ok, dispatcherError);
+    };
     return readShipment({
-      organizationId, projectUrl, credentials, tracking: accounts.sender_user.shipment.tracking_number, signIn,
+      organizationId, projectUrl, credentials, tracking: shipmentKey.toUpperCase(), requestPasswordGrant, signIn, signOut,
     });
   }
 
@@ -486,10 +495,12 @@ async function readout() {
   appendFileSync(env.GITHUB_STEP_SUMMARY,
     env.DEPLOY_ENV === 'stg'
       ? '\nExact commit marker, security headers, live dispatcher shipment read, and fixture cleanup verified.\n'
-      : '\nExact commit marker, security headers, and live sweep dispatcher shipment read verified.\n');
+      : '\nExact commit marker, security headers, live sweep dispatcher shipment read, and session cleanup verified.\n');
 }
 
-export async function readDispatcher(origin, { organizationId, projectUrl, credentials, signIn, tracking }) {
+export async function readDispatcher(origin, {
+  organizationId, projectUrl, credentials, requestPasswordGrant, signIn, signOut, tracking,
+}) {
   const { chromium } = await import('@playwright/test');
   const { gotoSurface, waitForLiveResourceList, waitForLiveRpc } =
     await import('../../apps/console-v2/tests/e2e/fixtures.ts');
@@ -497,10 +508,21 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
   delete browserEnv.SUPABASE_ACCESS_TOKEN;
   delete browserEnv.SUPABASE_DB_PASSWORD;
   delete browserEnv.DEV_SWEEP_JOURNEY_PASSWORDS;
+  delete browserEnv.DEV_SWEEP_DISPATCHER_PASSWORD;
   const browser = await checkDispatcherStage('launch Chromium', () => chromium.launch({ env: browserEnv }));
   let signInTimer;
+  let grant;
+  let accessToken;
+  let closing = false;
+  let failure;
   try {
-    const page = await checkDispatcherStage('open browser page', () => browser.newPage({ baseURL: origin }));
+    const page = await checkDispatcherStage('open browser page', () =>
+      browser.newPage({ baseURL: origin, serviceWorkers: 'block' }));
+    // The persistent password stays in the Node process that makes the bound grant.
+    const formCredentials = requestPasswordGrant
+      ? { email: credentials.email, password: randomBytes(32).toString('base64url') }
+      : credentials;
+    const checkConsoleOrigin = () => requireValue(new URL(page.url()).origin === origin, dispatcherError);
     const dispatcher = Promise.withResolvers();
     let pendingSignIn = 'password sign-in request';
     let passwordUrlSeen = false;
@@ -513,21 +535,43 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
     await page.route(url => {
       if (url.pathname !== '/auth/v1/token' || url.searchParams.get('grant_type') !== 'password') return false;
       passwordUrlSeen = true;
-      return url.origin === projectUrl;
+      return true;
     }, async route => {
-      if (route.request().method() !== 'POST') return route.continue();
-      passwordPostIntercepted = true;
+      const authRequest = route.request();
+      const isPost = authRequest.method() === 'POST';
+      passwordPostIntercepted ||= isPost;
       try {
+        const authUrl = new URL(authRequest.url());
+        if (authUrl.origin !== projectUrl || authUrl.username || authUrl.password) {
+          throw dispatcherStageError('password sign-in request', 'check failed', dispatcherError);
+        }
+        if (!isPost) return await route.continue();
         let response;
-        const session = await checkDispatcherStage(pendingSignIn, () => {
-          const posted = route.request().postDataJSON();
-          requireValue(posted?.email === credentials.email && posted?.password === credentials.password, dispatcherError);
-          return signIn(async () => {
-            response = await route.fetch({ maxRedirects: 0, timeout: 20_000 });
-            requireValue(response.ok(), dispatcherError);
-            return response.json();
+        let status;
+        const session = await checkDispatcherStage('password sign-in request', () => {
+          checkConsoleOrigin();
+          requireValue(authRequest.frame() === page.mainFrame(), dispatcherError);
+          const posted = authRequest.postDataJSON();
+          requireValue(!closing && !grant && posted?.email === formCredentials.email
+            && posted?.password === formCredentials.password, dispatcherError);
+          return signIn(() => {
+            grant ??= (async () => {
+              response = requestPasswordGrant ? await requestPasswordGrant()
+                : await route.fetch({ maxRedirects: 0, timeout: 20_000 });
+              status = requestPasswordGrant ? response.status : response.status();
+              if (requestPasswordGrant && !response.ok) await response.body?.cancel();
+              requireValue(status >= 200 && status <= 299, dispatcherError);
+              const issued = await response.json();
+              if (signOut && issued?.access_token) {
+                mask(issued.access_token, dispatcherError);
+                accessToken = issued.access_token;
+              }
+              return issued;
+            })();
+            return grant;
           });
-        }, () => response?.status(), dispatcherError);
+        }, () => status, dispatcherError);
+        if (closing) return await route.abort();
         pendingSignIn = 'dispatcher capability check';
         await checkDispatcherStage('user_capability_eval_v2', () => verifyDispatcher(session, token => jsonRequest(
           new URL('/rest/v1/rpc/user_capability_eval_v2', projectUrl), {
@@ -542,7 +586,13 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
           }, dispatcherError,
         ), organizationId), undefined, dispatcherError);
         pendingSignIn = 'browser session handoff';
-        await checkDispatcherStage(pendingSignIn, () => route.fulfill({ response }));
+        await checkDispatcherStage(pendingSignIn, () => {
+          requireValue(!closing, dispatcherError);
+          checkConsoleOrigin();
+          return route.fulfill(requestPasswordGrant ? {
+            status, json: session, headers: { 'access-control-allow-origin': origin },
+          } : { response });
+        });
         pendingSignIn = null;
         dispatcher.resolve();
       } catch (error) {
@@ -557,7 +607,8 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
       Promise.race([dispatcher.promise, signInDeadline]),
       checkBrowserStage('ui_me_v1', () => waitForLiveRpc(page, 'ui_me_v1')),
       checkBrowserStage('shipments resource list', () => waitForLiveResourceList(page, 'shipments')),
-      checkBrowserStage('Console navigation and sign-in UI', () => gotoSurface(page, '/operate/shipments', credentials)),
+      checkBrowserStage('Console navigation and sign-in UI', () =>
+        gotoSurface(page, '/operate/shipments', formCredentials, checkConsoleOrigin)),
     ]);
     await checkDispatcherStage('shipments page URL', () => page.waitForURL(new URL('/operate/shipments', origin).href));
     await checkDispatcherStage('shipment tracking row', () =>
@@ -565,12 +616,24 @@ export async function readDispatcher(origin, { organizationId, projectUrl, crede
     requireValue(await checkDispatcherStage('commit marker readback', () => markerMatches(origin)),
       `The ${deploymentLabel} commit marker changed during the dispatcher readout.`);
   } catch (error) {
-    if (error instanceof DeployError) throw error;
-    throw new DeployError(`${dispatcherReadError} Stage: browser setup (check failed).`);
+    failure = error instanceof DeployError ? error : dispatcherStageError('browser setup', 'check failed');
   } finally {
+    closing = true;
     clearTimeout(signInTimer);
-    await browser.close();
+    // A password grant can finish after a navigation check fails.
+    await grant?.catch(() => {});
+    const cleanup = [['close browser', () => browser.close()]];
+    if (accessToken) cleanup.push(['end dispatcher session', () => signOut(accessToken)]);
+    for (const [stage, action] of cleanup) {
+      try {
+        await checkDispatcherStage(stage, action, undefined, dispatcherError);
+      } catch (error) {
+        if (failure) console.error(error.message);
+        else failure = error;
+      }
+    }
   }
+  if (failure) throw failure;
 }
 
 const commands = {
