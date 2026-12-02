@@ -46,4 +46,4 @@ function journeyAccounts(projectRef, secret) {
   }));
 }
 
-module.exports = { journeyAccounts, sweepEmail, sweepFixtureKeys };
+module.exports = { accountKeys, journeyAccounts, sweepEmail, sweepFixtureKeys };

@@ -1,5 +1,5 @@
 const { createHash } = require('node:crypto');
-const { stagingTarget } = require('../../../scripts/deploy/stg-database.cjs');
+const { stagingTarget, cleanupRecord, emptyCandidateStorage, requireEmptyStorage } = require('../../../scripts/deploy/stg-database.cjs');
 
 const ref = 'a'.repeat(20);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -59,7 +59,7 @@ test.each([
 });
 
 const { execFileSync, spawnSync } = require('node:child_process');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
@@ -76,7 +76,10 @@ test('replays the prior final tag and keeps candidate-only migrations out of the
   const migration = name => join(directory, 'supabase/migrations', name);
   const run = () => spawnSync('bash', [script, 'previous'], {
     cwd: directory,
-    env: { ...process.env, RUNNER_TEMP: directory, GITHUB_STEP_SUMMARY: summary, GITHUB_REF_NAME: 'v0.3.0-rc.12' },
+    env: {
+      ...process.env, RUNNER_TEMP: directory, GITHUB_STEP_SUMMARY: summary, GITHUB_REF_NAME: 'v0.3.0-rc.12',
+      GITHUB_OUTPUT: join(directory, 'outputs'),
+    },
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -84,7 +87,11 @@ test('replays the prior final tag and keeps candidate-only migrations out of the
   try {
     git('init', '--initial-branch=main');
     mkdirSync(join(directory, 'supabase/migrations'), { recursive: true });
-    writeFileSync(join(directory, 'supabase/config.toml'), 'project_id = "test"\\n');
+    copyFileSync(join(root, 'supabase/config.toml'), join(directory, 'supabase/config.toml'));
+    mkdirSync(join(directory, 'supabase/templates'));
+    for (const template of ['invite.html', 'recovery.html']) {
+      copyFileSync(join(root, 'supabase/templates', template), join(directory, 'supabase/templates', template));
+    }
     writeFileSync(migration('20261101000000_base.sql'), 'select 1;\\n');
     git('add', 'supabase');
     git('commit', '-m', 'base');
@@ -99,7 +106,89 @@ test('replays the prior final tag and keeps candidate-only migrations out of the
     git('tag', '-a', 'v0.3.0-rc.11', '-m', 'an earlier candidate');
     expect(run()).toMatchObject({ status: 0 });
     expect(readdirSync(destination)).toEqual(['20261101000000_base.sql']);
+    const stagedProject = resolve(destination, '../..');
+    const config = readFileSync(join(stagedProject, 'supabase/config.toml'), 'utf8');
+    const paths = [...config.matchAll(/^content_path = "\.\/(supabase\/templates\/[^"]+)"\r?$/gm)].map(([, filename]) => filename);
+    expect(paths).toEqual(['supabase/templates/invite.html', 'supabase/templates/recovery.html']);
+    for (const filename of paths) {
+      expect(readFileSync(join(stagedProject, filename))).toEqual(readFileSync(join(root, filename)));
+    }
     expect(readFileSync(summary, 'utf8')).toContain('Previous release baseline: v0.2.0 (' + git('rev-parse', 'v0.2.0^{commit}').trim() + ')');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('existing Storage objects stop both admission and mutation authorization', async () => {
+  const storage = [{ bucket_id: 'fixture', name: 'pre-existing' }];
+  const request = jest.fn(async url => {
+    if (url.endsWith('/secrets')) return Response.json([marker('stg')]);
+    if (url.endsWith('/database/query')) return Response.json(storage);
+    throw new Error('Unexpected mutation or cleanup receipt');
+  });
+  for (const mode of ['open', 'start']) {
+    await expect(runStagingDatabase(mode, {
+      ...env, GH_TOKEN: 'github-fixture', GITHUB_RUN_ID: '11', GITHUB_SHA: 'b'.repeat(40),
+    }, request)).rejects.toThrow('Storage contains existing objects');
+  }
+  expect(request.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(Array(4).fill('api.supabase.com'));
+  expect(request.mock.calls.filter(([url]) => url.endsWith('/database/query')).map(([, options]) =>
+    JSON.parse(options.body).query)).toEqual(Array(2).fill('SELECT bucket_id, name FROM storage.objects ORDER BY bucket_id, name'));
+});
+
+test('removes only inventoried candidate objects through the bound project Storage API and verifies zero remaining', async () => {
+  const object = { bucket_id: 'fixtures', name: 'candidate/example.txt' };
+  const token = ['synthetic', Buffer.from(JSON.stringify({ ref, role: 'service_role' })).toString('base64url'), 'synthetic'].join('.');
+  const management = jest.fn()
+    .mockResolvedValueOnce([object])
+    .mockResolvedValueOnce([{ name: 'service_role', api_key: token }])
+    .mockResolvedValueOnce([]);
+  const request = jest.fn(async () => Response.json([object]));
+  await emptyCandidateStorage(management, ref, request);
+  expect(request).toHaveBeenCalledWith('https://' + ref + '.supabase.co/storage/v1/object/fixtures', expect.objectContaining({
+    method: 'DELETE', body: JSON.stringify({ prefixes: [object.name] }), redirect: 'error',
+  }));
+  expect(management.mock.calls.map(([path]) => path)).toEqual(['/database/query', '/api-keys?reveal=true', '/database/query']);
+  management.mockResolvedValueOnce([object]).mockResolvedValueOnce([{ name: 'service_role', api_key: token }]).mockResolvedValueOnce([object]);
+  await expect(emptyCandidateStorage(management, ref, request)).rejects.toThrow('Storage contains existing objects');
+});
+
+test('a lost reset runner leaves a durable hold until the wipe settles the admitted obligation', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'stg-cleanup-fixture-'));
+  const settings = {
+    ...env, GH_TOKEN: 'github-fixture', GITHUB_RUN_ID: '11', GITHUB_SHA: 'b'.repeat(40), STG_CLEANUP_ID: '14',
+    GITHUB_STEP_SUMMARY: join(directory, 'summary'),
+  };
+  const binding = env.STG_DATABASE_BINDING;
+  const deployment = {
+    id: 14, task: 'staging-database-cleanup', sha: settings.GITHUB_SHA, environment: 'stg',
+    payload: { binding, run: settings.GITHUB_RUN_ID },
+  };
+  let latest;
+  const request = jest.fn(async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === 'POST' && path.endsWith('/statuses')) {
+      latest = JSON.parse(options.body);
+      return Response.json(latest, { status: 201 });
+    }
+    if (path.endsWith('/statuses')) return Response.json(latest ? [latest] : []);
+    if (path.endsWith('/deployments/14')) return Response.json(deployment);
+    if (path.endsWith('/deployments') && options.method === 'POST') return Response.json({ id: 15 }, { status: 201 });
+    if (path.endsWith('/deployments')) return Response.json([deployment]);
+    throw new Error('Unexpected request');
+  });
+
+  try {
+    await cleanupRecord(settings, binding, request).start();
+    const later = cleanupRecord({ ...settings, GITHUB_RUN_ID: '12' }, binding, request);
+    await expect(later.open()).rejects.toThrow('unresolved cleanup obligation');
+    expect(readFileSync(settings.GITHUB_STEP_SUMMARY, 'utf8')).toContain('prior deployment record 14 has no verified cleanup');
+    // A new runner needs only the admitted record. The reset runner supplies no outputs.
+    const wipe = cleanupRecord(settings, binding, request);
+    await expect(wipe.current()).resolves.toEqual({ id: 14, active: true });
+    await wipe.close();
+    expect(latest).toEqual({ state: 'inactive', description: 'Staging database cleanup verified', auto_inactive: false });
+    await expect(later.open()).resolves.toBe(15);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

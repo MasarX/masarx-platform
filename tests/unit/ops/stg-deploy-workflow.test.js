@@ -35,14 +35,14 @@ test('only numbered candidate pushes can enter the serialized staging lifecycle'
     with: { candidate_only: true },
   });
   expect(staging.jobs.deploy).toEqual({
-    needs: ['verify', 'reset'],
+    needs: ['verify', 'admit', 'reset'],
     permissions: { actions: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     with: {
       environment: 'stg',
       mode: 'deploy',
       expected_sha: '${{ needs.verify.outputs.sha }}',
-      stg_database_binding: '${{ needs.reset.outputs.target }}',
+      stg_database_binding: '${{ needs.admit.outputs.target }}',
     },
   });
   expect(staging.jobs['qualify-landing']).toMatchObject({
@@ -51,37 +51,55 @@ test('only numbered candidate pushes can enter the serialized staging lifecycle'
   });
 });
 
-test('verifies the target, resets, replays, applies, publishes, rehearses and always wipes a started slot', () => {
-  const { reset, wipe, 'backup-restore': backup } = staging.jobs;
-  expect(reset.needs).toBe('verify');
-  expect(reset.environment).toEqual({ name: 'stg', deployment: false });
-  expect(reset.steps.map(step => step.run).filter(Boolean)).toEqual([
+test('validates replay inputs before recording the wipe obligation and before mutation', () => {
+  const { admit, reset } = staging.jobs;
+  expect(admit.needs).toBe('verify');
+  expect(admit.environment).toEqual({ name: 'stg', deployment: false });
+  expect(admit.steps.map(step => step.run).filter(Boolean)).toEqual([
     'node scripts/deploy/apply-guard.cjs',
     'node scripts/deploy/stg-database.cjs bind',
-    'bash scripts/deploy/stg-database.sh previous',
     'bash scripts/deploy/stg-database.sh install',
+    'bash scripts/deploy/stg-database.sh previous',
+    'bash scripts/deploy/stg-database.sh prepare\nbash scripts/deploy/stg-database.sh preflight\n',
+    'node scripts/deploy/stg-database.cjs open',
+  ]);
+  expect(admit.outputs).toEqual({
+    target: '${{ steps.target.outputs.binding }}',
+    receipt: '${{ steps.receipt.outputs.id }}',
+    baseline: '${{ steps.baseline.outputs.sha }}',
+  });
+  expect(admit.permissions.deployments).toBe('write');
+  expect(reset.needs).toBe('admit');
+  expect(reset.environment).toEqual(admit.environment);
+  expect(reset.steps.find(step => step.env?.STG_BASELINE_SHA)).toMatchObject({
+    env: { STG_BASELINE_SHA: '${{ needs.admit.outputs.baseline }}' },
+    run: expect.stringContaining('bash scripts/deploy/stg-database.sh previous'),
+  });
+  expect(reset.steps.map(step => step.run).slice(-3)).toEqual([
+    'bash scripts/deploy/stg-database.sh prepare',
     'bash scripts/deploy/stg-database.sh reset',
     'bash scripts/deploy/stg-database.sh replay',
   ]);
-  expect(reset.outputs).toEqual({
-    target: '${{ steps.target.outputs.binding }}',
-    started: '${{ steps.reset.outputs.started }}',
-  });
   expect(deploy.env.STG_DATABASE_BINDING).toBe('${{ inputs.stg_database_binding }}');
   expect(deploy.run).toContain('node scripts/deploy/stg-database.cjs verify');
   expect(deploy.run.indexOf('node scripts/deploy/stg-database.cjs verify')).toBeLessThan(deploy.run.indexOf('link --project-ref'));
   expect(deploy.run.indexOf('db push --linked --yes')).toBeLessThan(deploy.run.indexOf('functions deploy'));
+});
+
+test('runs backup after qualification and attempts wipe even when the reset runner publishes no outputs', () => {
+  const { admit, reset, wipe, 'backup-restore': backup } = staging.jobs;
   expect(backup).toEqual({
-    needs: ['verify', 'reset', 'qualify-landing'],
+    needs: ['verify', 'admit', 'qualify-landing'],
     uses: './.github/workflows/stg-backup.yml',
-    with: { expected_sha: '${{ needs.verify.outputs.sha }}', stg_database_binding: '${{ needs.reset.outputs.target }}' },
+    with: { expected_sha: '${{ needs.verify.outputs.sha }}', stg_database_binding: '${{ needs.admit.outputs.target }}' },
   });
-  expect(wipe.needs).toEqual(['reset', 'deploy', 'qualify-landing', 'backup-restore']);
-  expect(wipe.if).toBe("${{ always() && needs.reset.outputs.started == 'true' }}");
-  expect(wipe.environment).toEqual(reset.environment);
+  expect(reset.outputs).toBeUndefined();
+  expect(wipe.needs).toEqual(['admit', 'reset', 'deploy', 'qualify-landing', 'backup-restore']);
+  expect(wipe.if).toBe("${{ always() && needs.admit.outputs.receipt != '' }}");
+  expect(wipe.environment).toEqual(admit.environment);
   expect(wipe.steps.at(-2)).toMatchObject({
-    if: "${{ always() && steps.cli.outcome == 'success' }}",
-    env: { STG_DATABASE_BINDING: '${{ needs.reset.outputs.target }}' },
+    if: "${{ always() && steps.link.outcome == 'success' }}",
+    env: { STG_DATABASE_BINDING: '${{ needs.admit.outputs.target }}', STG_CLEANUP_ID: '${{ needs.admit.outputs.receipt }}' },
     run: 'bash scripts/deploy/stg-database.sh wipe',
   });
   expect(wipe.steps.at(-1)).toMatchObject({
@@ -89,6 +107,27 @@ test('verifies the target, resets, replays, applies, publishes, rehearses and al
     env: { WIPE_OUTCOME: '${{ steps.wipe.outcome }}' },
     run: expect.stringContaining('GITHUB_STEP_SUMMARY'),
   });
+});
+
+test('requires signed-in and tracking journeys for staging and binds the Console V2 fixture', () => {
+  const job = workflow.jobs['stg-release-journeys'];
+  expect(job.environment).toEqual({ name: 'stg', deployment: false });
+  expect(job.needs).toEqual(['console', 'console-v2-stg', 'portal', 'landing-stg', 'ingress']);
+  expect(job['continue-on-error']).toBeUndefined();
+  expect(job.steps.at(-1)).toMatchObject({
+    env: {
+      STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}',
+      CONSOLE_PREVIEW_ORIGIN: '${{ needs.console.outputs.preview_origin }}',
+      PORTAL_PREVIEW_ORIGIN: '${{ needs.portal.outputs.preview_origin }}',
+      LANDING_URL: "${{ needs['landing-stg'].outputs.url }}",
+    },
+    run: 'node scripts/ci-hosted/stg-journeys.mjs',
+  });
+  expect(summary.needs).toContain('stg-release-journeys');
+  expect(summary.steps.at(-1).env.JOURNEYS_READY).toBe("${{ needs['stg-release-journeys'].result == 'success' }}");
+  expect(summary.steps.at(-1).run).toContain('"$JOURNEYS_READY" != true');
+  expect(workflow.jobs['console-v2-stg'].steps.find(step => step.run?.endsWith(' readout')).env.STG_DATABASE_BINDING)
+    .toBe('${{ inputs.stg_database_binding }}');
 });
 
 test('reuses deploy jobs with a target environment and the release evidence permission', () => {

@@ -40,9 +40,13 @@ async function run(env) {
   }
 
   const origins = surfaces.map(surface => 'https://' + getDevWebAlias(surface, env.DEV_WEB_ORIGINS));
+  if (!await runPublishedJourneys(env, origins, accounts)) process.exitCode = 1;
+}
+
+async function runPublishedJourneys(env, origins, accounts, { markerRequest = fetch, previewStorage } = {}) {
   const markers = [env.CONSOLE_BUILD_MARKER, env.PORTAL_BUILD_MARKER];
   const readShas = () => Promise.all(origins.map((origin, index) =>
-    readServedSha(origin, markers[index], env.GITHUB_RUN_ID, env.GITHUB_SHA)));
+    readServedSha(origin, markers[index], env.GITHUB_RUN_ID, env.GITHUB_SHA, markerRequest)));
   const [consoleSha, portalSha] = await readShas();
   const privateDir = mkdtempSync(join(env.RUNNER_TEMP, 'dev-journey-auth-'));
   try {
@@ -56,6 +60,7 @@ async function run(env) {
       E2E_CONSOLE_SERVED_SHA: consoleSha,
       E2E_PORTAL_SERVED_SHA: portalSha,
       E2E_REQUIRE_BASE_URLS: 'true',
+      ...(previewStorage && { E2E_PREVIEW_COOKIE_FILE: previewStorage }),
     };
     delete browserEnv.DEV_SWEEP_JOURNEY_PASSWORDS;
     const result = spawnSync(process.execPath, [
@@ -68,7 +73,7 @@ async function run(env) {
       throw new Error('DEV journey results missing');
     }
     appendFileSync(env.GITHUB_OUTPUT, 'evidence_ready=true\n');
-    if (result.status !== 0) process.exitCode = 1;
+    return result.status === 0;
   } finally {
     rmSync(privateDir, { recursive: true, force: true });
   }
@@ -81,4 +86,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readServedSha, run };
+module.exports = { readServedSha, run, runPublishedJourneys };

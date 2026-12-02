@@ -1161,6 +1161,7 @@ jobs:
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
           if [[ "$DEPLOY_ENV" == stg ]]; then
             STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs console
+            printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
           fi
 
   console-v2:
@@ -1235,6 +1236,8 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
         run: node scripts/deploy/console-v2-dev.mjs readout
 
   console-v2-stg:
@@ -1368,6 +1371,7 @@ jobs:
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
           if [[ "$DEPLOY_ENV" == stg ]]; then
             STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs portal
+            printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
           fi
 
   e2e-report:
@@ -1546,17 +1550,10 @@ jobs:
             node scripts/frontend/prune-landing-previews.js "$RUNNER_TEMP/pages-deploy.ndjson" || echo "::warning::preview prune skipped"
             exit
           fi
-          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/pages-deploy.ndjson" \
+          [[ "$CLOUDFLARE_PAGES_PROJECT_LANDING" =~ ^[a-z0-9-]+$ ]]
           tooling/apps/deploy/node_modules/.bin/wrangler pages deploy "$RUNNER_TEMP/landing-pages" \
-            --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true | tee "$RUNNER_TEMP/pages-deploy.log"
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          urls = re.findall(r'https://[a-zA-Z0-9.-]+\.pages\.dev', Path(os.environ['RUNNER_TEMP'], 'pages-deploy.log').read_text())
-          assert urls, 'Pages did not return a deployment URL'
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'url={urls[0]}\n')
-          PY
+            --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true
+          printf 'url=https://%s.%s.pages.dev\n' "$DEPLOY_ENV" "$CLOUDFLARE_PAGES_PROJECT_LANDING" >> "$GITHUB_OUTPUT"
       - name: Verify that staging serves the archived Landing index
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
         env:
@@ -1567,6 +1564,13 @@ jobs:
             echo '::error::Staging Landing index does not match the archived index.'
             exit 1
           fi
+          archived="$RUNNER_TEMP/landing-pages"
+          curl --fail --silent --show-error --max-time 15 --output "$RUNNER_TEMP/served-tracking" -- "$LANDING_URL/track/"
+          cmp -s "$archived/track/index.html" "$RUNNER_TEMP/served-tracking"
+          for asset in "$archived"/{app,content,runtime}.*.js; do
+            curl --fail --silent --show-error --max-time 15 --output "$RUNNER_TEMP/served-tracking" -- "$LANDING_URL/${asset##*/}"
+            cmp -s "$asset" "$RUNNER_TEMP/served-tracking"
+          done
       - name: Retain the staging Landing archive
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
@@ -1841,8 +1845,39 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  stg-release-journeys:
+    needs: [console, console-v2-stg, portal, landing-stg, ingress]
+    if: inputs.environment == 'stg' && inputs.mode == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: stg
+      deployment: false
+    steps:
+      - *console-v2-checkout
+      - *console-v2-node
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Verify signed-in staging journeys and the published tracking result
+        env:
+          DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
+          CONSOLE_PREVIEW_ORIGIN: ${{ needs.console.outputs.preview_origin }}
+          PORTAL_PREVIEW_ORIGIN: ${{ needs.portal.outputs.preview_origin }}
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+          STG_CONSOLE_HEALTH_BYPASS: ${{ secrets.STG_CONSOLE_HEALTH_BYPASS }}
+          STG_PORTAL_HEALTH_BYPASS: ${{ secrets.STG_PORTAL_HEALTH_BYPASS }}
+          LANDING_URL: ${{ needs['landing-stg'].outputs.url }}
+        run: node scripts/ci-hosted/stg-journeys.mjs
+
   summary:
-    needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof]
+    needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof, stg-release-journeys]
     if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}
@@ -1885,8 +1920,9 @@ jobs:
         env:
           DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
           WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs['console-v2-stg'].result == 'success' && needs['landing-stg'].result == 'success' && needs.ingress.result == 'success' }}
+          JOURNEYS_READY: ${{ needs['stg-release-journeys'].result == 'success' }}
         run: |
-          if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
-            echo '::error::A required staging publisher or health check did not succeed.'
+          if [[ "$DATABASE_READY" != true || "$WEB_READY" != true || "$JOURNEYS_READY" != true ]]; then
+            echo '::error::A required staging publisher, health check, or release journey did not succeed.'
             exit 1
           fi
