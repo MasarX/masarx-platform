@@ -48,11 +48,16 @@ function describeCase({ spec, title, variant, outcome, error }) {
   if (outcome === 'timedOut') {
     failureCategory = 'TIMEOUT';
   } else if (outcome === 'failed') {
-    const message = error?.message;
+    const serializedMessage = error?.message;
+    // The Playwright worker prefixes a thrown Error's message with its name.
+    const prefix = 'Error: ';
+    const message = typeof serializedMessage === 'string' && serializedMessage.startsWith(prefix)
+      ? serializedMessage.slice(prefix.length)
+      : '';
     const knownCategory = failureCategories.find(category => category === message);
     if (knownCategory) {
       failureCategory = knownCategory;
-    } else if (typeof message === 'string' && /^SIGN_IN_FAILED\/REJECTED_[1-5][0-9]{2}$/.test(message)) {
+    } else if (/^SIGN_IN_FAILED\/REJECTED_[1-5][0-9]{2}$/.test(message)) {
       failureCategory = 'SIGN_IN_FAILED/REJECTED';
     } else {
       failureCategory = 'UNKNOWN';

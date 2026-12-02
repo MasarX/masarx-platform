@@ -1,4 +1,5 @@
-const { mkdtempSync, readdirSync, readFileSync, rmSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -212,7 +213,7 @@ test('protected DEV journey report retains only fixed per-case diagnostics', () 
     title,
     results: status ? [{
       status,
-      errors: [{ message, stack: sentinel, location: { file: sentinel } }],
+      errors: [{ message: message && 'Error: ' + message, stack: sentinel, location: { file: sentinel } }],
       stdout: [sentinel],
       stderr: [sentinel],
       attachments: [{ path: sentinel }],
@@ -277,3 +278,67 @@ test('protected DEV journey report retains only fixed per-case diagnostics', () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the pinned Playwright worker reports known errors without forwarding private details', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dev-journey-worker-'));
+  const summary = join(dir, 'summary.md');
+  const config = join(dir, 'playwright.config.cjs');
+  const protectedConfig = join(root, 'scripts/ci-hosted/dev-journeys.config.cjs');
+  const playwrightTest = require.resolve('@playwright/test');
+  const sentinel = 'private-worker-sentinel';
+  const failures = [
+    ['finance viewer can open the Console Dashboard', 'SIGN_IN_FAILED/SHELL_NOT_READY'],
+    ['dispatcher can open the route workspace and review pickup ledgers', 'EVIDENCE_FAILED/MASK_MISSING'],
+    ['Portal sender sees the loaded shipment list (rows)', 'ROUTE_ASSERTION_FAILED/portal-shipments-rows ' + sentinel],
+  ];
+
+  try {
+    writeFileSync(config, `
+      const { dirname, resolve } = require('node:path');
+      const path = ${JSON.stringify(protectedConfig)};
+      const config = require(path);
+      const [reporter, options] = config.reporter[0];
+      module.exports = {
+        ...config,
+        testDir: __dirname,
+        reporter: [[resolve(dirname(path), reporter), options]],
+      };
+    `);
+    for (const [index, [title, message]] of failures.entries()) {
+      writeFileSync(join(dir, journeySpecs[index]), `
+        const { test } = require(${JSON.stringify(playwrightTest)});
+        test(${JSON.stringify(title)}, async ({}, testInfo) => {
+          const privateText = ${JSON.stringify(sentinel)};
+          console.log(privateText);
+          await testInfo.attach('private details', { body: privateText, contentType: 'text/plain' });
+          throw new Error(${JSON.stringify(message)});
+        });
+      `);
+    }
+    const result = spawnSync(process.execPath, [
+      require.resolve('@playwright/test/cli'), 'test', '--config', config, '--project', 'desktop-light',
+    ], {
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary },
+      stdio: 'ignore',
+      timeout: 20_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+
+    const text = readFileSync(join(dir, 'dev-journey-report.json'), 'utf8');
+    expect(text).not.toContain(sentinel);
+    expect(readFileSync(summary, 'utf8')).not.toContain(sentinel);
+    const report = JSON.parse(text);
+    expect(report.status).toBe('failed');
+    expect(report.cases).toHaveLength(3);
+    expect(report.cases).toEqual(expect.arrayContaining([
+      { caseId: 'console-dashboard', variant: 'desktop-light', outcome: 'failed',
+        failureCategory: 'SIGN_IN_FAILED/SHELL_NOT_READY' },
+      { caseId: 'console-dispatch-and-pickups', variant: 'desktop-light', outcome: 'failed',
+        failureCategory: 'EVIDENCE_FAILED/MASK_MISSING' },
+      { caseId: 'portal-shipments-rows', variant: 'desktop-light', outcome: 'failed', failureCategory: 'UNKNOWN' },
+    ]));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
