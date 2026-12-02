@@ -432,7 +432,8 @@ describe('public CI workflow contract', () => {
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    expect(timeout).toBe(8);
+    // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
+    expect(timeout).toBe(12);
     expect(landing.id).toBe('landing_e2e');
     expect(consoleSeed.id).toBe('console_seed_e2e');
     expect(screen).toEqual({
