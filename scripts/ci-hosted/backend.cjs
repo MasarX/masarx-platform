@@ -16,7 +16,7 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
-const { prepareImages } = require('./images.cjs');
+const { imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
 const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
@@ -545,20 +545,28 @@ async function backendLint(summary, commands, execute, file = 'ci-reports/db-lin
     });
   } catch (error) { lint.ok = false; lint.failure ||= sanitize(error.message); console.error(sanitize(error.message)); }
 }
+function hostedServicePins() {
+  return JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
+}
+function hostedPgtapPins(pins) {
+  const all = [...pins, ...JSON.parse(fs.readFileSync('config/ci/hosted-integration-images.json', 'utf8'))];
+  if (!completePins(all, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
+  return all;
+}
 async function qualify(diagnostic) {
-  const pins = JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
+  let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
   diagnostic.imagePolicy = { mode: pinState.qualificationOnly ? 'qualification-only' : 'digest-pinned', decision: 'not_started', allowed: 0, denied: 0, denials: [] };
-  if (process.argv[2] === 'preflight') return;
+  if (process.argv[2] === 'preflight') {
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `pinned=${!pinState.qualificationOnly}\n`);
+    return;
+  }
   const shard = process.env.PGTAP_SHARD;
   const nightlyNetwork = process.env.NIGHTLY_DOCKER_NETWORK;
   const disposableShard = isHostedPgtap(process.env);
   if (disposableShard && pinState.qualificationOnly) throw new Error('Hosted pgTAP database init requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && needsHostedDatabaseInit(process.env);
-  if (disposableShard) {
-    pins.push(...JSON.parse(fs.readFileSync('config/ci/hosted-integration-images.json', 'utf8')));
-    if (!completePins(pins, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
-  }
+  if (disposableShard) pins = hostedPgtapPins(pins);
   const workers = process.env.PGTAP_WORKERS || 'nproc';
   if (disposableShard) hostedWorkerLimit(workers, PGTAP_WORKER_CAP);
   const selected = shard ? shardFiles(fs.readdirSync('supabase/tests/pgtap'), shard, { hosted: disposableShard }) : undefined;
@@ -616,6 +624,7 @@ async function qualify(diagnostic) {
           disposableShard && env.WORKSPACE_CACHE_HIT === 'true')),
       pinState.qualificationOnly ? undefined : stage(summary, 'image-pulls', () => prepareImages(pins, {
         env, checked, timed: (name, action) => stage(summary, name, action), summary, dockerRoot, logFile, checkDisk: () => diskFloor(dockerRoot),
+        cacheRoot: useDatabaseInit ? env.RUNNER_TEMP : undefined,
       })),
     ]);
     if (images.status === 'rejected') {
@@ -906,6 +915,16 @@ function saveFailure(diagnostic, error, secrets) {
   fs.writeFileSync(`ci-reports/${process.env.PGTAP_SHARD ? 'pgtap' : 'backend'}-diagnostic.json`, `${JSON.stringify(diagnostic, null, 2)}\n`);
 }
 async function main() {
+  const [command, role] = process.argv.slice(2);
+  if (command === 'image-cache-key' || command === 'image-cache-warm') {
+    const pins = hostedServicePins();
+    if (!completePins(pins)) throw new Error('PIN_NEEDED: hosted service image digest set incomplete');
+    const pin = pins.find(row => row.role === role) ?? hostedPgtapPins(pins).find(row => row.role === role);
+    if (!pin) throw new Error('Unrecognized hosted database service image role');
+    if (command === 'image-cache-key') console.log(imageCacheKey(pin));
+    else await warmImageArchive(pin, process.env.RUNNER_TEMP);
+    return;
+  }
   const diagnostic = { sha: process.env.GITHUB_SHA || 'unknown', stage: 'image-preflight', imagePolicy: { decision: 'not_evaluated' } };
   try { await qualify(diagnostic); }
   catch (error) {

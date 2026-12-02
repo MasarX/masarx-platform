@@ -13,7 +13,7 @@ test('cache prune runs after analysis on every main push and on the schedule', (
   );
 });
 
-test('scheduled cache prune deletes only superseded main TRAP caches above the target', () => {
+test('scheduled cache prune deletes only superseded main TRAP and pgTAP image caches above the target', () => {
   const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
   const { jobs } = parse(readFileSync(workflow, 'utf8'));
   const [{ run }] = jobs['cache-maintenance'].steps;
@@ -22,10 +22,11 @@ test('scheduled cache prune deletes only superseded main TRAP caches above the t
   const cache = (id, key, createdDay) => ({
     id, key, ref: 'refs/heads/main',
     created_at: `2026-01-0${createdDay}T00:00:00Z`,
-    last_accessed_at: `2026-02-0${id}T00:00:00Z`,
+    last_accessed_at: `2026-02-${String(id).padStart(2, '0')}T00:00:00Z`,
     size_in_bytes: 2_000_000_000,
   });
   const trap = (version, language, shaChar) => `codeql-trap-1-${version}-${language}-${shaChar.repeat(40)}`;
+  const image = (role, hash) => `hosted-pgtap-image-v1-linux-amd64-${role}-sha256-${hash.repeat(64)}`;
   const caches = [
     cache(1, trap('2.27.6', 'javascript', 'c'), 3),
     cache(2, trap('2.27.6', 'javascript', 'a'), 1),
@@ -36,6 +37,9 @@ test('scheduled cache prune deletes only superseded main TRAP caches above the t
     cache(7, `unfamiliar-main-${'b'.repeat(40)}`, 2),
     cache(8, 'codeql-trap-1-2.27.6-javascript-manual', 1),
     cache(9, 'codeql-trap-1-2.27.6-javascript-', 1),
+    cache(10, image('database', 'a'), 2),
+    cache(11, image('database', 'b'), 1),
+    cache(12, image('edge-runtime', 'c'), 1),
   ];
 
   const harness = `
@@ -55,5 +59,6 @@ print(json.dumps([call.args[0][-1] for call in delete.call_args_list]))
   expect(JSON.parse(output.trim().split('\n').at(-1))).toEqual([
     'repos/example/cache-test/actions/caches/2',
     'repos/example/cache-test/actions/caches/3',
+    'repos/example/cache-test/actions/caches/11',
   ]);
 });

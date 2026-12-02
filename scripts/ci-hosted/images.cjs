@@ -1,7 +1,9 @@
 'use strict';
 const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
-const { retry } = require('./process.cjs');
+const { retry, run } = require('./process.cjs');
 const { environmentSecrets, outputTail, sanitize } = require('./diagnostics.cjs');
 const { TRANSIENT_PULL_ERROR, FINAL_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
 
@@ -10,6 +12,25 @@ const PULL_BUDGET_MS = 600000;
 const PULL_ATTEMPTS = 2;
 const PULL_STATUS = /^(?:[a-f0-9]+:\s+(?:Downloading|Download complete|Extracting|Pull complete|Verifying Checksum|Already exists)\b|(?:Digest|Status):)/i;
 const alias = pin => `public.ecr.aws/${pin.image}:${pin.cli_tag}`;
+
+const imageCacheKey = pin => 'hosted-pgtap-image-v1-linux-amd64-' + pin.role + '-' + pin.digest.replace(':', '-');
+
+function verifyImageArchive(directory, pin) {
+  const manifest = fs.readFileSync(path.join(directory, 'manifest.json'));
+  const digest = 'sha256:' + createHash('sha256').update(manifest).digest('hex');
+  if (digest !== pin.amd64_manifest || JSON.parse(manifest).config?.digest !== pin.image_id) {
+    throw new Error('Reviewed archive manifest mismatch: ' + pin.image);
+  }
+}
+
+async function warmImageArchive(pin, cacheRoot, checked = run) {
+  if (!/^sha256:[a-f0-9]{64}$/.test(pin.amd64_manifest)) throw new Error('Missing reviewed amd64 manifest: ' + pin.image);
+  const directory = path.join(cacheRoot, imageCacheKey(pin));
+  fs.mkdirSync(directory, { recursive: true });
+  const source = 'docker://' + pin.mirror + '/' + pin.image + '@' + pin.amd64_manifest;
+  await checked('skopeo', ['copy', '--preserve-digests', source, 'dir:' + directory], { timeout: PULL_IDLE_MS, logPrefix: '[image-cache] ' });
+  verifyImageArchive(directory, pin);
+}
 
 function readCommand(command, args, env) {
   return new Promise(resolve => execFile(command, args, { env, timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true },
@@ -80,15 +101,42 @@ async function capturePullDiagnostics(env, logFile, label, reason) {
   }
 }
 
-async function prepareImages(pins, { env, checked, timed, summary, wait, dockerRoot, logFile, checkDisk = () => {}, quiet = false }) {
+async function prepareImages(pins, { env, checked, timed, summary, wait, dockerRoot, logFile, checkDisk = () => {}, quiet = false, cacheRoot }) {
   const subscribeProgress = dockerRoot ? watchDiskGrowth(dockerRoot, env, quiet) : undefined;
   const inspect = async (reference, pin) => {
     const id = (await checked('docker', ['image', 'inspect', '--format', '{{.Id}}', reference], env, 30000, { quiet: true })).trim();
     if (id !== pin.image_id) throw new Error(`Reviewed image ID mismatch: ${pin.image}`);
     return id;
   };
+  const accept = async (pin, id, served) => {
+    pin.runtimeId = id;
+    await checked('docker', ['tag', id, alias(pin)], env, 30000);
+    if (!quiet) console.log(`Reviewed image ${pin.image}@${pin.digest} served by ${served}; verified ${id}`);
+    return { image: pin.image, digest: pin.digest, id, served };
+  };
   const results = await Promise.allSettled(pins.map(async pin => {
     checkDisk();
+    const cacheKey = cacheRoot && imageCacheKey(pin);
+    const archive = cacheKey && path.join(cacheRoot, cacheKey);
+    if (archive && fs.existsSync(archive)) {
+      let id;
+      try {
+        verifyImageArchive(archive, pin);
+        const tag = `${cacheKey}:local`;
+        await checked('skopeo', ['copy', `dir:${archive}`, `docker-daemon:${tag}`], env, PULL_IDLE_MS, {
+          logPrefix: `[image-cache:${pin.role}] `,
+        });
+        id = await inspect(tag, pin);
+      } catch (error) {
+        if (!quiet) console.warn(`Image cache rejected for ${pin.role}; pulling the reviewed digest: ${sanitize(error.message, environmentSecrets(env))}`);
+      } finally {
+        try { fs.rmSync(archive, { recursive: true, force: true }); }
+        catch (error) {
+          if (!quiet) console.warn(`Image cache cleanup failed for ${pin.role}: ${sanitize(error.message, environmentSecrets(env))}`);
+        }
+      }
+      if (id) return accept(pin, id, 'cache');
+    }
     const served = pin.mirror;
     const reference = `${served}/${pin.image}@${pin.digest}`;
     const label = `image-pull:${pin.role}:${served}`;
@@ -124,13 +172,10 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
         return Date.now() < deadline && !FINAL_PULL_ERROR.test(output) && (error.failure?.timeout || TRANSIENT_PULL_ERROR.test(output));
       },
     }));
-    pin.runtimeId = await inspect(reference, pin);
-    await checked('docker', ['tag', pin.runtimeId, alias(pin)], env, 30000);
-    if (!quiet) console.log(`Reviewed image ${pin.image}@${pin.digest} served by ${served}; verified ${pin.runtimeId}`);
-    return { image: pin.image, digest: pin.digest, id: pin.runtimeId, served };
+    return accept(pin, await inspect(reference, pin), served);
   }));
   summary.images = results.filter(result => result.status === 'fulfilled').map(result => result.value);
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
 }
-module.exports = { prepareImages };
+module.exports = { imageCacheKey, prepareImages, warmImageArchive };

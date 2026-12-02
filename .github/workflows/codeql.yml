@@ -100,8 +100,13 @@ jobs:
                       r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
                       key,
                   )
-                  # Keep TRAP family tuples distinct from exact keys on main.
-                  prefix = trap.groups() if trap else key
+                  pgtap = re.fullmatch(
+                      r"(hosted-pgtap-image-v[0-9]+-linux-amd64-[a-z-]+-)sha256-[0-9a-f]{64}",
+                      key,
+                  )
+                  # Keep format and service families distinct from exact keys on main.
+                  family = trap or pgtap
+                  prefix = family.groups() if family else key
               else:
                   continue
               created_at = datetime.fromisoformat(cache["created_at"])
