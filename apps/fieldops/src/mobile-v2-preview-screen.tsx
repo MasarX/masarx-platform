@@ -7889,9 +7889,9 @@ export interface MobileV2NativeShellProps {
    */
   readonly queryClient?: QueryClient;
   /**
-   * App theme resolved once in App.tsx `MobileThemeBoot` (tenant display
-   * policy + stored mode). The V2 body paints its own display-pref theme;
-   * these cover the backdrop and the status bar until those prefs load.
+   * App theme resolved once in App.tsx `MobileThemeBoot` from the theme the
+   * V2 provider reports (#992), or the tenant display policy before that.
+   * These cover the backdrop and the status bar until the V2 prefs load.
    */
   readonly selectedThemeMode?: MobileThemeMode;
   readonly themeTokens?: ThemeTokens;

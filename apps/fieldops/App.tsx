@@ -282,7 +282,6 @@ const KV_KEYS = {
   platformOverride: "platform_override_v1",
   localeMode: "locale_mode_v1",
   directionMode: "direction_mode_v1",
-  themeMode: "theme_mode_v1",
   simulatedOffline: "simulated_offline_v1",
   simulatedSpeedKph: "simulated_speed_kph_v1",
   activeOpsSession: "fieldops_active_ops_session_v1",
@@ -2204,20 +2203,19 @@ type MobileThemeBootProps = {
 };
 
 function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: MobileThemeBootProps) {
-  const queryClient = useQueryClient();
   const systemColorScheme = useColorScheme();
-  const themeModeQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.themeMode, cacheReady],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.themeMode);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheReady,
-    staleTime: Infinity,
-  });
+  // #992: one theme key and one pipeline. The V2 theme provider owns the key,
+  // applies the tenant policy and reports the result here through setMode; the
+  // shell maps it to the native appearance below. Signed out, the policy applies.
+  const [reportedThemeMode, setReportedThemeMode] = React.useState<MobileThemeMode | null>(null);
+  // The boot outlives a sign-out, so a report ends with its signed-in scope: the
+  // next user sees their tenant's policy until their own provider reports.
+  if (!cacheReady && reportedThemeMode !== null) setReportedThemeMode(null);
   const selectedThemeMode = React.useMemo<MobileThemeMode>(
-    () => resolveEffectiveTheme({ storedValue: themeModeQuery.data, policy: displayPolicy }),
-    [cacheReady, displayPolicy, themeModeQuery.data]
+    () => cacheReady && reportedThemeMode !== null
+      ? reportedThemeMode
+      : resolveEffectiveTheme({ storedValue: null, policy: displayPolicy }),
+    [cacheReady, displayPolicy, reportedThemeMode]
   );
   const appliedTheme = React.useMemo(
     () => resolveAppliedFieldOpsTheme(selectedThemeMode, systemColorScheme),
@@ -2228,17 +2226,13 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
     [appliedTheme]
   );
   const styles = React.useMemo(() => createFieldOpsStyles(themeTokens), [themeTokens]);
-  const setShellThemeMode = React.useCallback(async (next: MobileThemeMode) => {
-    if (!cacheReady) return;
-    await cacheStore.set(KV_KEYS.themeMode, next);
-    void queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.themeMode] });
-  }, [cacheReady, cacheStore, queryClient]);
   const themeContextValue = React.useMemo<ThemeContextValue>(() => ({
     appliedTheme,
     tokens: getTokensForTheme(appliedTheme, Platform.OS === "web" ? "web" : "native"),
     mode: selectedThemeMode,
-    setMode: setShellThemeMode,
-  }), [appliedTheme, selectedThemeMode, setShellThemeMode]);
+    setMode: setReportedThemeMode,
+    legacyThemeStore: cacheReady ? cacheStore : undefined,
+  }), [appliedTheme, selectedThemeMode, cacheReady, cacheStore]);
   React.useEffect(() => {
     const { setColorScheme } = Appearance;
     if (typeof setColorScheme !== "function") return;

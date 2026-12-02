@@ -8,6 +8,10 @@ name: DEV design sweep users
         type: choice
         required: true
         options: [dev]
+      owner_accounts:
+        description: Provision stable owner accounts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +45,7 @@ jobs:
       - name: Provision and encrypt sweep credentials
         env:
           DEPLOY_ENV: ${{ inputs.environment }}
+          SWEEP_OWNER_ACCOUNTS: ${{ inputs.owner_accounts }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}

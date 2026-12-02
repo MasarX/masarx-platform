@@ -37,6 +37,8 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         'scripts/edge/verify-label-renderer-preview.cjs',
         'scripts/edge/runtime-image-contract.cjs',
         '.github/actions/label-renderer-runtime/action.yml',
+        'scripts/edge/install-pinned-deno.sh',
+        '.github/actions/pinned-deno/action.yml',
         warmFile,
       ],
     },
@@ -61,6 +63,18 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   expect(saveWorkspace.uses).toMatch(/^actions\/cache\/save@[a-f0-9]{40}$/);
   expect(saveWorkspace.with).toEqual({ path: restoreWorkspace.with.path, key: '${{ steps.workspace.outputs.cache-primary-key }}' });
   expect(saveWorkspace.if).toContain("inputs.save == 'true'");
+});
+
+test('warms the verified Deno archive on pushes to main', () => {
+  const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+  const writer = workflow.jobs.warm;
+  expect(writer.if).toBe("github.ref == 'refs/heads/main'");
+  expect(writer.steps.find(step => step.name === 'Populate the pinned Deno cache')).toEqual({
+    name: 'Populate the pinned Deno cache',
+    if: "github.event_name == 'push'",
+    uses: './.github/actions/pinned-deno',
+    with: { save: 'true' },
+  });
 });
 
 test('keeps pinned npm on cache hits and uses the locked install on misses', async () => {

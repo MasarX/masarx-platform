@@ -4,6 +4,7 @@ import * as React from "react";
 import type { NodeProps } from "@xyflow/react";
 import type { WorkflowTriggerData } from "../workflow-canvas-types";
 import { NodeHandle } from "./node-handle";
+import { createUiTranslator } from "../../i18n";
 
 type WorkflowTriggerNodeProps = NodeProps & {
   data: WorkflowTriggerData;
@@ -13,6 +14,7 @@ export const WorkflowTriggerNode = React.memo(function WorkflowTriggerNode({
   data,
   selected,
 }: WorkflowTriggerNodeProps) {
+  const t = createUiTranslator("ui.workflowStudio.steps.flow");
   const { label } = data;
 
   return (
@@ -46,7 +48,7 @@ export const WorkflowTriggerNode = React.memo(function WorkflowTriggerNode({
 
           <div className="min-w-0 flex-1">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-blue-500 dark:text-blue-400">
-              Trigger
+              {t("canvas.nodes.trigger")}
             </div>
             <div className="mt-0.5 text-sm font-semibold leading-snug text-gray-800 dark:text-gray-100">
               {label}

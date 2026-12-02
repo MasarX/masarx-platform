@@ -136,11 +136,11 @@ describe("Theme provider covers the sign-in screen", () => {
     const nextFnIdx = remainder.search(/\nfunction\s+\w+\s*\(/);
     const slice =
       nextFnIdx === -1 ? source.slice(start) : source.slice(start, start + 1 + nextFnIdx);
-    expect(slice).toMatch(/const\s+themeModeQuery\s*=\s*useQuery/);
+    expect(slice).toMatch(/const\s+\[\s*reportedThemeMode\s*,\s*setReportedThemeMode\s*\]\s*=\s*React\.useState/);
     expect(slice).toMatch(/const\s+selectedThemeMode\s*=\s*React\.useMemo/);
     expect(slice).toMatch(/const\s+themeTokens\s*=\s*React\.useMemo/);
     expect(slice).toMatch(/const\s+appliedTheme\s*=\s*React\.useMemo/);
-    expect(slice).toMatch(/const\s+setShellThemeMode\s*=\s*React\.useCallback/);
+    expect(slice).toMatch(/const\s+themeContextValue\s*=\s*React\.useMemo(?:<\w+>)?\(\(\)\s*=>\s*\(\{[^}]*?setMode:\s*setReportedThemeMode,/);
     expect(slice).toMatch(/const\s+themeContextValue\s*=\s*React\.useMemo/);
   });
 

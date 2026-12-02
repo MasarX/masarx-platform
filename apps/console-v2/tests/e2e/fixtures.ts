@@ -27,6 +27,11 @@
 import { expect, type Page, type Locator, type Response } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import routeCatalog from '../../src/lib/seed-raw/i18n/areas/en/routes';
+import supportCasesCatalog from '../../src/lib/seed-raw/i18n/areas/en/support-cases';
+
+const ROUTE_TITLES = routeCatalog.routes.titles;
+type RoutePath = keyof typeof ROUTE_TITLES;
 
 interface LiveAuthCredentials {
   email: string;
@@ -269,12 +274,13 @@ export async function gotoSurface(
 /**
  * Primary operator-journey navigation proof. Start at the shell entry and
  * reach a module by clicking the visible sidebar label; direct URLs remain
- * useful only for deep-link/redirect assertions.
+ * useful only for deep-link/redirect assertions. Wait for the module's
+ * heading in main before interacting with it.
  */
 export async function gotoSurfaceBySidebar(
   page: Page,
   label: string | RegExp,
-  expectedPath: string,
+  expectedPath: RoutePath,
   startPath = '/',
 ): Promise<void> {
   await page.goto(startPath, { waitUntil: 'load' });
@@ -289,4 +295,10 @@ export async function gotoSurfaceBySidebar(
   await link.click();
   const escapedPath = expectedPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   await expect(page).toHaveURL(new RegExp(`${escapedPath}(?:[?#].*)?$`));
+
+  const { cases, triageQueue } = supportCasesCatalog.supportCases.supportCasesModule;
+  const headingName = expectedPath === '/support/cases'
+    ? `${cases} ${triageQueue}`
+    : ROUTE_TITLES[expectedPath];
+  await expect(page.getByRole('main').getByRole('heading', { level: 1, name: headingName })).toBeVisible();
 }

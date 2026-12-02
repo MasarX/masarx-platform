@@ -8,9 +8,6 @@ beforeAll(async () => {
   ]);
   React = react;
   const ts = tsModule.default;
-  // Node's own require loads next-intl's ESM build, which Jest's CommonJS runtime cannot (as in #1435).
-  const { createTranslator } = (await import('node:module')).createRequire(__filename)('next-intl');
-  const enMessages = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../packages/config/messages/en.json'), 'utf8'));
   const compiled = ts.transpileModule(fs.readFileSync(path.resolve(__dirname,
     '../../../../packages/ui/src/marketplace-participant-requests-page.tsx'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -26,9 +23,7 @@ beforeAll(async () => {
       './marketplace-participant-review-form': { MarketplaceParticipantReviewForm: formType },
       './utils': { formatUiError: (_error, fallback) => fallback },
       './capabilities': { hasCapability: () => true, resolveCapabilitySet: () => [] },
-      // The real English catalog through next-intl's formatter; a missing key or value throws instead of echoing the key.
-      './i18n': { createUiTranslator: (namespace, options = {}) => createTranslator({ locale: options.locale ?? 'en',
-        messages: enMessages, namespace, onError: error => { throw error; } }) },
+      './i18n': require('../../utils/ui-translator'),
     };
     if (!(specifier in modules)) throw new Error(`Unexpected import: ${specifier}`);
     return modules[specifier];

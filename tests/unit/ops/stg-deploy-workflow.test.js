@@ -136,6 +136,7 @@ test('DEV and staging build Landing with the configured site key and publish the
   expect(guard.env).toEqual({
     LANDING_TURNSTILE_SITE_KEY: '${{ vars.LANDING_TURNSTILE_SITE_KEY }}',
     HAS_MARKETING_TURNSTILE_SECRET_KEY: "${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}",
+    HAS_MARKETING_IP_HASH_SALT: "${{ secrets.MARKETING_IP_HASH_SALT != '' }}",
   });
   expect(guard.if).toBeUndefined();
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
@@ -148,6 +149,7 @@ test('DEV and staging build Landing with the configured site key and publish the
     expect(job.if).toContain("needs.database.result == 'success'");
     expect(build.env.LANDING_TURNSTILE_SITE_KEY).toBe(guard.env.LANDING_TURNSTILE_SITE_KEY);
     expect(Object.keys(build.env)).not.toContain('MARKETING_TURNSTILE_SECRET_KEY');
+    expect(Object.keys(build.env)).not.toContain('MARKETING_IP_HASH_SALT');
   }
 
   expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe('${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}');
@@ -156,18 +158,30 @@ test('DEV and staging build Landing with the configured site key and publish the
   expect(publish).toHaveLength(1);
   expect(deploy.run.indexOf(writeSecret)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
   expect(deploy.run.indexOf(writeSecret)).toBeLessThan(deploy.run.indexOf(publish[0]));
+
+  expect(deploy.env.MARKETING_IP_HASH_SALT).toBe('${{ secrets.MARKETING_IP_HASH_SALT }}');
+  const writeSalt = 'printf \'MARKETING_IP_HASH_SALT=%s\\n\' "$MARKETING_IP_HASH_SALT" >> "$secret_file"';
+  expect(deploy.run.indexOf(writeSalt)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
+  expect(deploy.run.indexOf(writeSalt)).toBeLessThan(deploy.run.indexOf(publish[0]));
 });
 
 test.each([
-  ['fixture-site', 'true', null],
-  ['', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
-  ['  ', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
-  ['fixture-site', 'false', 'MARKETING_TURNSTILE_SECRET_KEY'],
-  ['fixture-site', '', 'MARKETING_TURNSTILE_SECRET_KEY'],
-])('hosted Turnstile configuration checks site key %j and secret presence %j', (siteKey, hasSecret, missing) => {
+  ['fixture-site', 'true', 'true', null],
+  ['', 'true', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['  ', 'true', 'true', 'LANDING_TURNSTILE_SITE_KEY'],
+  ['fixture-site', 'false', 'true', 'MARKETING_TURNSTILE_SECRET_KEY'],
+  ['fixture-site', '', 'true', 'MARKETING_TURNSTILE_SECRET_KEY'],
+  ['fixture-site', 'true', 'false', 'MARKETING_IP_HASH_SALT'],
+  ['fixture-site', 'true', '', 'MARKETING_IP_HASH_SALT'],
+])('hosted Landing configuration checks site key %j, Turnstile secret presence %j, and IP salt presence %j', (siteKey, hasSecret, hasSalt, missing) => {
   const guard = database.steps.find(step => step.id === 'turnstile-config');
   const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
-    env: { PATH: process.env.PATH, LANDING_TURNSTILE_SITE_KEY: siteKey, HAS_MARKETING_TURNSTILE_SECRET_KEY: hasSecret },
+    env: {
+      PATH: process.env.PATH,
+      LANDING_TURNSTILE_SITE_KEY: siteKey,
+      HAS_MARKETING_TURNSTILE_SECRET_KEY: hasSecret,
+      HAS_MARKETING_IP_HASH_SALT: hasSalt,
+    },
     encoding: 'utf8',
   });
   expect(result.error).toBeUndefined();

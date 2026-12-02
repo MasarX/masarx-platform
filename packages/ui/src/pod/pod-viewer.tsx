@@ -43,20 +43,7 @@ function resolveCompletionTone(kind: string, toneMap?: StatusToneMap): BadgeTone
 }
 
 export function PodViewer({ pod, className, statusToneMap }: PodViewerProps) {
-  const translated = createUiTranslator("ui.podViewer");
-  const fallback = createUiTranslator("ui.podViewer", {
-    locale: "en",
-    messages: { ui: { podViewer: {
-      capturedAt: "Captured at", receivedBy: "Received by", completion: "Completion",
-      otpVerified: "Code verification", confirmed: "Confirmed", notConfirmed: "Unconfirmed",
-      gpsLocation: "GPS location", accuracy: "Accuracy: {meters} m",
-      photos: "Photos ({count})", photoAlt: "Delivery photo {number}",
-      signature: "Signature", signatureAlt: "Delivery signature", notes: "Notes",
-      photoEnlarged: "Enlarged delivery photo", close: "Close",
-    } } },
-  });
-  const t = (key: string, values?: Record<string, string | number>) =>
-    translated.has?.(key) ? translated(key, values) : fallback(key, values);
+  const t = createUiTranslator("ui.podViewer");
   const [selectedPhoto, setSelectedPhoto] = React.useState<string | null>(null);
   const photos = (pod.photos ?? []).flatMap((photo) => {
     const url = resolveTrustedExternalDataUrl(photo.url);

@@ -6,8 +6,6 @@ import { loadBarcodeRenderer, type BarcodeRenderOptions } from "./barcode-encode
 import { getBarcodeConfig, normalizeBarcodeType } from "./barcode-types";
 import { createUiTranslator } from "../../i18n";
 
-const t = createUiTranslator("ui.labelDesigner.blockProps");
-
 type CanvasBarcodeBlockProps = {
   block: TemplateBlock;
   x: number;
@@ -28,6 +26,7 @@ export function CanvasBarcodeBlock({
   height,
   scale,
 }: CanvasBarcodeBlockProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
   const [svgContent, setSvgContent] = React.useState<string | null>(null);
   const [error, setError] = React.useState(false);
 
@@ -105,7 +104,7 @@ export function CanvasBarcodeBlock({
           textAnchor="middle"
           style={{ pointerEvents: "none", userSelect: "none" }}
         >
-          {error || !config ? "Invalid" : "Loading..."}
+          {error || !config ? t("barcodeDataInvalid") : t("loading")}
         </text>
       </g>
     );
