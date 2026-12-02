@@ -1,20 +1,23 @@
 "use client";
 
 import * as React from "react";
+import { createUiTranslator } from "../i18n";
 
+// Font family names are data; only the style word is a catalog key under ui.labelDesigner.blockProps.
 type FontOption = {
   value: string;
-  label: string;
+  name: string;
+  styleKey?: "fontRegular" | "fontBold";
   family: string;
   weight: number;
 };
 
 const FONT_OPTIONS: FontOption[] = [
-  { value: "regular", label: "Inter Regular", family: "Inter, sans-serif", weight: 400 },
-  { value: "bold", label: "Inter Bold", family: "Inter, sans-serif", weight: 700 },
-  { value: "mono", label: "IBM Plex Mono", family: "'IBM Plex Mono', monospace", weight: 400 },
-  { value: "mono-bold", label: "IBM Plex Mono Bold", family: "'IBM Plex Mono', monospace", weight: 700 },
-  { value: "arabic", label: "Noto Sans Arabic", family: "'Noto Sans Arabic', sans-serif", weight: 400 },
+  { value: "regular", name: "Inter", styleKey: "fontRegular", family: "Inter, sans-serif", weight: 400 },
+  { value: "bold", name: "Inter", styleKey: "fontBold", family: "Inter, sans-serif", weight: 700 },
+  { value: "mono", name: "IBM Plex Mono", family: "'IBM Plex Mono', monospace", weight: 400 },
+  { value: "mono-bold", name: "IBM Plex Mono", styleKey: "fontBold", family: "'IBM Plex Mono', monospace", weight: 700 },
+  { value: "arabic", name: "Noto Sans Arabic", family: "'Noto Sans Arabic', sans-serif", weight: 400 },
 ];
 
 type FontSelectorProps = {
@@ -26,6 +29,8 @@ type FontSelectorProps = {
 };
 
 export function FontSelector({ value, onChange, id, label, disabled = false }: FontSelectorProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
+  const fontLabel = (option: FontOption) => (option.styleKey ? `${option.name} ${t(option.styleKey)}` : option.name);
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
   const current = FONT_OPTIONS.find((f) => f.value === value) || FONT_OPTIONS[0]!;
@@ -58,7 +63,7 @@ export function FontSelector({ value, onChange, id, label, disabled = false }: F
           data-testid={id || "font-selector"}
         >
           <span style={{ fontFamily: current.family, fontWeight: current.weight }}>
-            {current.label}
+            {fontLabel(current)}
           </span>
         </button>
         {open && !disabled ? (
@@ -71,7 +76,7 @@ export function FontSelector({ value, onChange, id, label, disabled = false }: F
                 onClick={() => { if (!disabled) onChange(option.value); setOpen(false); }}
               >
                 <span style={{ fontFamily: option.family, fontWeight: option.weight }}>
-                  {option.label}
+                  {fontLabel(option)}
                 </span>
               </button>
             ))}

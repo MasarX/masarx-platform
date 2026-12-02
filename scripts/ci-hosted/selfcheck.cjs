@@ -12,6 +12,7 @@ const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./mig
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select } = require('./changes.cjs');
+const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
 const { installCommandPatternSource } = require('./install-policy.cjs');
@@ -376,38 +377,30 @@ for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldo
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
 
+const edgeVerifierPaths = [
+  'scripts/qa/verify-dev-edge-startup.cjs',
+  'scripts/qa/verify-dev-edge-smoke.cjs',
+  'tests/unit/qa/verify-dev-edge-startup.test.js',
+  'tests/unit/qa/verify-dev-edge-smoke.test.js',
+  'tests/unit/ops/stg-health.test.js',
+];
+const { registry } = loadDeploySurfaceRegistry({});
+const impactRegistry = compileRegistry(registry);
+for (const file of edgeVerifierPaths) {
+  const enabledGates = Object.entries(select([file]))
+    .filter(([, enabled]) => enabled).map(([gate]) => gate);
+  assert.deepEqual(enabledGates, ['unit'], file);
+  assert.deepEqual(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites,
+    ['lint_structure', 'test_unit'], file);
+  assert.deepEqual(select([file, 'scripts/qa/unclassified.cjs']), { ...select(), ...withoutJourneys }, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
+
 const hostedJobLimit = 20;
 
-function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
-  let count = 0;
-  for (const [id, job] of Object.entries(jobs)) {
-    const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
-    // A reusable call inherits the event but can only read its declared inputs.
-    const eventGuard = /^github\.event_name == '([a-z_]+)'(?: && inputs\.([a-z_]+))?$/.exec(condition);
-    if (eventGuard && (eventGuard[1] !== event ||
-      (eventGuard[2] && callInputs && !Object.hasOwn(callInputs, eventGuard[2])))) continue;
-
-    const matrix = job.strategy?.matrix;
-    let legs = 1;
-    if (matrix !== undefined) {
-      const axes = Object.entries(matrix ?? {});
-      if (!axes.length || axes.some(([axis, values]) =>
-        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
-        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
-      }
-      legs = axes.reduce((product, [, values]) => product * values.length, 1);
-    }
-
-    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
-      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
-    }
-    const called = job.uses ? readWorkflow(job.uses) : null;
-    count += legs * (called
-      ? countHostedJobs(called.jobs, event, readWorkflow, called.on.workflow_call?.inputs ?? {})
-      : 1);
-  }
-  return count;
-}
+const {
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+} = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
   const count = countHostedJobs(jobs, event, readWorkflow);
@@ -415,26 +408,23 @@ function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
     `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
 }
 
-// The hosted runner has Ruby before the workspace dependencies are installed.
-const hostedWorkflows = JSON.parse(require('node:child_process').execFileSync('ruby', [
-  '-rjson', '-ryaml', '-e', `
-    print JSON.generate(Dir.glob("./.github/workflows/*.{yml,yaml}").to_h do |file|
-      workflow = YAML.safe_load_file(file, aliases: true)
-      [file, { on: workflow.fetch("on"), jobs: workflow.fetch("jobs") }]
-    end)
-  `,
-], { cwd: root, encoding: 'utf8', timeout: 5000 }));
-function readHostedWorkflow(file) {
-  const workflow = hostedWorkflows[file];
-  if (!workflow) throw new Error(`Cannot find reusable workflow ${file}`);
-  return workflow;
-}
+const hostedWorkflows = loadHostedWorkflows(root);
+const readHostedWorkflow = file => workflowAt(hostedWorkflows, file);
 for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
-  const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
-  for (const event of events) {
+  for (const event of workflowEvents(on)) {
     if (event !== 'workflow_call') checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
   }
 }
+
+const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
+assert.equal(prAdmission.planned, 24);
+assert.deepEqual(prAdmission.reserve, {
+  './.github/workflows/deploy.yml': 6,
+  './.github/workflows/codeql.yml': 2,
+  './.github/workflows/warm-ci-npm-cache.yml': 2,
+  './.github/workflows/dev-deploy-bug.yml': 1,
+});
+assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };

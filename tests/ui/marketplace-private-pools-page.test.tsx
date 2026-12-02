@@ -1,15 +1,3 @@
-jest.mock("next-intl", () => ({
-  NextIntlClientProvider: ({ children }: { children: unknown }) => children,
-  useTranslations:
-    (namespace?: string) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-  createTranslator:
-    ({ namespace }: { namespace?: string } = {}) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-}));
-
 import type { ReactElement } from "react";
 import { screen } from "@testing-library/react";
 import { renderWithIntl } from "./test-utils";

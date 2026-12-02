@@ -47,6 +47,7 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
   expect(job.concurrency.group).not.toBe(workflow.jobs.database.concurrency.group);
   expect(job.steps.filter(step => step.uses).map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
+    './.github/actions/pinned-deno',
   ]);
 });
 

@@ -6,6 +6,7 @@ import { Button } from "./button";
 import { stripBasePath } from "./navigation-paths";
 import { resolveSafeAppBasePath } from "./url-guard";
 import { cn } from "./utils";
+import { createUiTranslator } from "./i18n";
 
 type ResourceDetailNavigationProps = {
   prevHref?: string | null;
@@ -30,6 +31,7 @@ export function ResourceDetailNavigation({
   onNavigate,
 }: ResourceDetailNavigationProps) {
   const router = useRouter();
+  const t = createUiTranslator("ui.recordNavigation");
   const safeBasePath = React.useMemo(
     () => resolveSafeAppBasePath(appBasePath ?? ""),
     [appBasePath]
@@ -75,8 +77,8 @@ export function ResourceDetailNavigation({
         className="h-7 w-7 p-0"
         disabled={!prevHref}
         onClick={() => prevHref && navigate(prevHref)}
-        aria-label="Previous record (Alt+←)"
-        title="Previous record (Alt+←)"
+        aria-label={t("previous")}
+        title={t("previous")}
       >
         <svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
           <path d="M10 4l-4 4 4 4" />
@@ -91,8 +93,8 @@ export function ResourceDetailNavigation({
         className="h-7 w-7 p-0"
         disabled={!nextHref}
         onClick={() => nextHref && navigate(nextHref)}
-        aria-label="Next record (Alt+→)"
-        title="Next record (Alt+→)"
+        aria-label={t("next")}
+        title={t("next")}
       >
         <svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
           <path d="M6 4l4 4-4 4" />

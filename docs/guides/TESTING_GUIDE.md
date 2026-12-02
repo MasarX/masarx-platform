@@ -154,9 +154,18 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
+The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
+sign in through the disposable stack's loopback gateway. They check that Integration
+Plugin Studio parses a nested webhook sample without saving a draft and Resource
+Import Studio reads a prepared import run. Both Studios use the Edge worker's
+configured gateway. On a projection or import RPC failure, use the correlation
+ID to find the structured log and its allowed upstream error code.
+
 ---
 
 ### 4) Edge Smoke Tests (cloud)
+
+Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
 
 Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. Each request has a 5-second timeout. Network failures and HTTP 502, 503 or 504 without `sb-error-code` allow up to two retries, after 250 ms and 500 ms. The tracing header is for diagnostics. The handler response check below provides invocation evidence.
 

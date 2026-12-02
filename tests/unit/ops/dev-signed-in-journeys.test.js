@@ -6,8 +6,11 @@ const { journeyAccounts, sweepEmail, sweepFixtureKeys } = require('../../../scri
 const { readServedSha, run } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
 
 test('DEV journeys require both verified publications and use only the protected sweep secret', () => {
-  const path = resolve(__dirname, '../../../.github/workflows/deploy.yml');
-  const job = parse(readFileSync(path, 'utf8')).jobs['signed-in-journeys'];
+  const readWorkflow = name => parse(readFileSync(resolve(__dirname, '../../../.github/workflows', name), 'utf8'));
+  const job = readWorkflow('deploy.yml').jobs['signed-in-journeys'];
+  const provision = readWorkflow('dev-sweep-users.yml').jobs.provision;
+  expect(provision.steps.find(step => step.run).env.DEV_SWEEP_JOURNEY_PASSWORDS)
+    .toBe('${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}');
   expect(job.needs).toEqual(['console', 'portal', 'dev-health', 'api-caller-proof']);
   expect(job.if).toContain("github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main'");
   expect(job.if).toContain("needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != ''");

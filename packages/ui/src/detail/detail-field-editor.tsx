@@ -7,6 +7,7 @@ import { Select } from "../select";
 import { Combobox } from "../combobox";
 import { Button } from "../button";
 import { cn } from "../utils";
+import { createUiTranslator } from "../i18n";
 
 export type DetailFieldEditorProps = {
   fieldKey: string;
@@ -35,6 +36,7 @@ export function DetailFieldEditor({
   onSave,
   onCancel,
 }: DetailFieldEditorProps) {
+  const t = createUiTranslator("ui.resourceDetail.editor");
   const [editValue, setEditValue] = React.useState<unknown>(value);
 
   const handleSave = () => {
@@ -154,7 +156,7 @@ export function DetailFieldEditor({
           onClick={handleSave}
           disabled={saving}
         >
-          {saving ? "Saving…" : "Save"}
+          {saving ? t("saving") : t("save")}
         </Button>
         <Button
           type="button"
@@ -163,7 +165,7 @@ export function DetailFieldEditor({
           onClick={onCancel}
           disabled={saving}
         >
-          Cancel
+          {t("cancel")}
         </Button>
       </div>
       {error ? (
