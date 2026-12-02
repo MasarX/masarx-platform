@@ -64,6 +64,8 @@ Follows engineering standard v1.29.35.
 
 The Shared Resources Lead owns the configured cap in the `HOSTED_RUNNER_JOB_CAP` repository variable. The [admission script](scripts/ops/ci/hosted_runner_admission.py) holds agent-started workflow operations on the shared workstation until the running hosted jobs, pending launch reservations, planned jobs and unused automatic-work reserve fit. It shares an Actions snapshot at most 30 seconds old across repositories. A file lock admits one reader and serializes queue updates. Missing or invalid cap values, stale snapshots and failed reads hold the operation and report the last good count when available.
 
+The admission reader requires each status listing to have the advertised number of unique rows and complete pages. If a status changes during pagination or its row count disagrees, the reader discards that listing and reads the same status once more within the original time and request budget. A second inconsistency holds admission.
+
 Read Build concurrency from the applied merge-queue ruleset in the same repository as the cap. A merge-group build reserves 17 hosted jobs. Reserve another 11 for one automatic main-push wave (Deploy DEV 6, CodeQL 2, cache warming 2 and the DEV deploy failure report 1). The [workflow budget](scripts/ci-hosted/hosted-workflow-budget.cjs) reads job dependencies, matrix legs and local reusable workflows. A broad PR can use 24 runners across its triggered workflows, with matrix settings unchanged.
 
 | Window | Cap | Build concurrency | Reserve | Agent slots at idle |

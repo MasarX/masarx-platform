@@ -16,7 +16,8 @@ import uuid
 from urllib.parse import quote
 
 from hosted_runner_api import (
-    ActionsAPI, FILTERED_RUN_LIMIT, ReadUnavailable, read_with_app, repository_name, rows,
+    ActionsAPI, FILTERED_RUN_LIMIT, InconsistentPage, PAGE_SIZE, ReadUnavailable,
+    page_total, read_with_app, repository_name, rows,
 )
 
 
@@ -46,14 +47,25 @@ def run_key(run):
     return f"{run['repository']}:{run['id']}:{run['attempt']}"
 
 
+def active_status_rows(api, path, status):
+    def read_status():
+        first = api.get(path, status=status, per_page=PAGE_SIZE)
+        if page_total(first, "workflow_runs") >= FILTERED_RUN_LIMIT:
+            raise ReadUnavailable("active workflow results reach the filtered REST limit")
+        return rows(api, path, "workflow_runs", first, status=status)
+
+    try:
+        return read_status()
+    except InconsistentPage:
+        # Discard the whole inconsistent collection and reread this status once.
+        return read_status()
+
+
 def active_runs(api, repository):
     path = f"/repos/{repository}/actions/runs"
     unique = {}
     for status in ACTIVE_STATUSES:
-        first = api.get(path, status=status, per_page=100)
-        if first["total_count"] >= FILTERED_RUN_LIMIT:
-            raise ReadUnavailable("active workflow results reach the filtered REST limit")
-        for run in rows(api, path, "workflow_runs", first, status=status):
+        for run in active_status_rows(api, path, status):
             unique[run["id"]] = run
 
     result = []
@@ -374,7 +386,7 @@ def app_read(argv):
     operation, repository, *args = argv
     try:
         repository = repository_name(repository)
-        api = ActionsAPI()
+        api = ActionsAPI(deadline=time.monotonic() + CACHE_SECONDS)
         if operation == "read-controls":
             branch = quote(args[0], safe="")
             rules = api.get(f"/repos/{repository}/rules/branches/{branch}")
@@ -387,7 +399,8 @@ def app_read(argv):
             result = active_runs(api, repository)
         print(json.dumps(result))
     except (KeyError, TypeError, ValueError, ReadUnavailable) as error:
-        print(f"REST snapshot unavailable: {type(error).__name__}", file=sys.stderr)
+        kind = "ReadUnavailable" if isinstance(error, ReadUnavailable) else type(error).__name__
+        print(f"REST snapshot unavailable: {kind}", file=sys.stderr)
         return 1
     return 0
 

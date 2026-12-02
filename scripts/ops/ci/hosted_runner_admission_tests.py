@@ -4,14 +4,16 @@ import ast
 from collections import Counter
 import json
 import multiprocessing
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import hosted_job_window as report
 import hosted_runner_admission as gate
+import hosted_runner_api as rest
 
 
 REPO = "example/project"
@@ -123,6 +125,86 @@ class AdmissionTest(unittest.TestCase):
                 if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
                     self.assertNotRegex(expr.value, r"(?i)(?:[a-z]:[/\\]|\\\\[\w-]+\\|/(?:users|home)/)")
                     self.assertNotRegex(expr.value, r"(?i)https?://|\b(?:ghp|ghs|github_pat)_[a-z0-9_]{20,}")
+
+
+class StatusPaginationTest(unittest.TestCase):
+    path = f"/repos/{REPO}/actions/runs"
+
+    def page(self, total, *ids):
+        return {"total_count": total, "workflow_runs": [{"id": run_id} for run_id in ids]}
+
+    def test_contradictory_empty_status_is_read_once_more(self):
+        api = Mock()
+        api.get.side_effect = [self.page(1), self.page(0)]
+        self.assertEqual(gate.active_status_rows(api, self.path, "in_progress"), [])
+        self.assertEqual(api.get.call_count, 2)
+        self.assertEqual(api.get.call_args_list[0], api.get.call_args_list[1])
+
+    def test_empty_first_read_does_not_repeat(self):
+        api = Mock()
+        api.get.return_value = self.page(0)
+        self.assertEqual(gate.active_status_rows(api, self.path, "queued"), [])
+        api.get.assert_called_once()
+
+    def test_second_page_drift_discards_the_first_collection(self):
+        api = Mock()
+        api.get.side_effect = [
+            self.page(101, *range(1, 101)), self.page(100, 101),
+            self.page(102, *range(201, 301)), self.page(102, 301, 302),
+        ]
+        result = gate.active_status_rows(api, self.path, "waiting")
+        self.assertEqual([row["id"] for row in result], list(range(201, 303)))
+        self.assertEqual([args.kwargs.get("page") for args in api.get.call_args_list], [None, 2, None, 2])
+
+    def test_persistent_inconsistency_keeps_last_good_snapshot_for_diagnostics(self):
+        api = Mock()
+        api.get.side_effect = [self.page(1), self.page(2)]
+        last_good = {"cap": 55, "runs": []}
+        state = {"attempted_at": 100, "snapshot": last_good, "refresh_error": None}
+        with patch.object(gate.time, "time", return_value=130):
+            self.assertIsNone(gate.current_snapshot(
+                state, 130, lambda: gate.active_status_rows(api, self.path, "requested"), lambda: None
+            ))
+        self.assertIs(state["snapshot"], last_good)
+        self.assertIn("incomplete", state["refresh_error"])
+        self.assertEqual(api.get.call_count, 2)
+
+    def test_filtered_limit_and_cancellation_do_not_replay(self):
+        api = Mock()
+        api.get.return_value = self.page(gate.FILTERED_RUN_LIMIT)
+        with self.assertRaisesRegex(gate.ReadUnavailable, "filtered REST limit"):
+            gate.active_status_rows(api, self.path, "pending")
+        api.get.assert_called_once()
+
+        api.reset_mock()
+        api.get.side_effect = [self.page(1), KeyboardInterrupt]
+        with self.assertRaises(KeyboardInterrupt):
+            gate.active_status_rows(api, self.path, "pending")
+        self.assertEqual(api.get.call_count, 2)
+
+
+    def test_duplicate_id_across_pages_is_not_complete(self):
+        api = Mock()
+        first = self.page(101, *range(1, 101))
+        api.get.side_effect = [first, self.page(101, 100)]
+        with self.assertRaisesRegex(gate.ReadUnavailable, "duplicate row identity"):
+            rest.rows(api, self.path, "workflow_runs", status="pending")
+        self.assertEqual(api.get.call_count, 2)
+
+    def test_consistency_read_cannot_overrun_deadline_or_request_budget(self):
+        for budget, deadline, reason in ((3, 10.1, "deadline expired"), (1, 20, "budget exhausted")):
+            with self.subTest(reason=reason), patch.dict(os.environ, {"GH_TOKEN": "synthetic"}), \
+                    patch.object(rest, "HTTPSConnection") as connect, \
+                    patch.object(rest.time, "monotonic", return_value=10), patch.object(rest.time, "sleep"):
+                api = rest.ActionsAPI(budget=budget, deadline=deadline)
+                response = connect.return_value.getresponse.return_value
+                response.status = 200
+                response.getheader.return_value = None
+                response.read.return_value = json.dumps(self.page(1)).encode()
+                with self.assertRaisesRegex(gate.ReadUnavailable, reason):
+                    gate.active_status_rows(api, self.path, "in_progress")
+                connect.return_value.request.assert_called_once()
+                self.assertEqual(api.requests, 1)
 
 
 class JobWindowTest(unittest.TestCase):
