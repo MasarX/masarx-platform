@@ -2,6 +2,7 @@
 
 import ast
 from collections import Counter
+from contextlib import contextmanager
 import io
 import json
 import multiprocessing
@@ -39,6 +40,31 @@ def refresh_worker(directory, start):
     with gate.file_lock(path / "state.lock"):
         state = json.loads(cache.read_text()) if cache.exists() else {}
         gate.current_snapshot(state, time.time(), refresh, lambda: gate.save_state(cache, state))
+
+
+def admission_worker(directory, branch, ready, in_refresh, finish_refresh):
+    def refresh(*_):
+        with (Path(directory) / "reads").open("a", encoding="utf-8") as marker:
+            marker.write("read\n")
+        in_refresh.set()
+        if not finish_refresh.wait(10):
+            raise AssertionError("refresh release was not signaled")
+        return {"cap": 31, "merge_builds": 1, "runs": []}
+
+    lock = gate.file_lock
+
+    @contextmanager
+    def observed_lock(path):
+        ready.set()
+        with lock(path):
+            yield
+
+    plan = {"reserve": RESERVE, "mergeGroup": MERGE_GROUP}
+    request = {**PR, "branch": branch, "planned": 1}
+    with patch.object(gate, "file_lock", observed_lock), \
+            patch.object(gate, "refresh_snapshot", side_effect=refresh), \
+            patch.object(gate.time, "time", return_value=100):
+        gate.wait_for_capacity(Path(directory), [request], plan, [REPO], REPO, "main")
 
 
 class AdmissionTest(unittest.TestCase):
@@ -231,6 +257,57 @@ class AdmissionTest(unittest.TestCase):
                     if worker.is_alive():
                         worker.terminate()
                         worker.join()
+
+    def test_live_waiters_share_refresh_and_see_only_completed_state(self):
+        context = multiprocessing.get_context("spawn")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            started = context.Event()
+            finish = context.Event()
+            ready = [context.Event() for _ in range(3)]
+            workers = [
+                context.Process(target=admission_worker, args=(directory, f"topic-{i}", event, started, finish))
+                for i, event in enumerate(ready)
+            ]
+            try:
+                for worker in workers:
+                    worker.start()
+                self.assertTrue(started.wait(10), "no waiter began the refresh")
+                for event in ready:
+                    self.assertTrue(event.wait(10), "a waiter did not reach the admission lock")
+                self.assertFalse((path / "admission.json").exists(), "a refresh in progress was published")
+                finish.set()
+                for worker in workers:
+                    worker.join(10)
+                    self.assertEqual(worker.exitcode, 0)
+                state = json.loads((path / "admission.json").read_text(encoding="utf-8"))
+                self.assertEqual(state["waiters"], {})
+                self.assertIsNone(state["refresh_error"])
+                self.assertEqual(len(state["reservations"]), 3)
+                self.assertEqual((path / "reads").read_text(), "read\n")
+            finally:
+                finish.set()
+                for worker in workers:
+                    if worker.is_alive():
+                        worker.join(2)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join()
+
+    def test_invalid_refresh_records_failure_and_denies(self):
+        state = {}
+        with patch.object(gate, "read_with_app", return_value={}):
+            self.assertIsNone(gate.current_snapshot(
+                state, 100, lambda: gate.refresh_snapshot([REPO], REPO, "main"), lambda: None,
+            ))
+        self.assertEqual(state["refresh_error"], "invalid refresh data (KeyError)")
+
+    def test_planner_refusal_names_phase_and_exit_code(self):
+        failure = subprocess.CalledProcessError(9, ["node"], stderr=b"untrusted detail")
+        with patch.object(gate.subprocess, "run", side_effect=failure):
+            with self.assertRaisesRegex(gate.ReadUnavailable, r"workflow plan command failed \(exit=9\)") as error:
+                gate.read_plan(PR["sha"], PR["sha"], "pull_request", None)
+        self.assertNotIn("untrusted detail", str(error.exception))
 
     def test_no_private_wiring_literals(self):
         directory = Path(gate.__file__).parent

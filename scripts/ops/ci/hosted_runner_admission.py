@@ -91,23 +91,26 @@ def refresh_snapshot(repositories, cap_repository, default_branch):
     builds = merge_builds(controls["merge_builds"])
     runs = []
     for repository in repositories:
-        runs.extend(read_with_app(ACTIONS_READER, repository, __file__, "read-actions", repository,
-                                  timeout=CACHE_SECONDS))
+        active = read_with_app(ACTIONS_READER, repository, __file__, "read-actions", repository,
+                               timeout=CACHE_SECONDS)
+        if not isinstance(active, list):
+            raise ReadUnavailable("App read returned invalid active runs")
+        runs.extend(active)
     return {"cap": cap, "merge_builds": builds, "runs": runs}
 
 
 def current_snapshot(state, now, refresh, save):
     age = now - state.get("attempted_at", float("-inf"))
     if not 0 <= age < CACHE_SECONDS:
-        state["attempted_at"] = now
-        state["refresh_error"] = "refresh interrupted"
-        save()
         try:
             state["snapshot"] = refresh()
         except ReadUnavailable as error:
             state["refresh_error"] = str(error)
+        except (KeyError, TypeError, ValueError) as error:
+            state["refresh_error"] = f"invalid refresh data ({type(error).__name__})"
         else:
             state["refresh_error"] = None
+        state["attempted_at"] = now
         save()
     if state["refresh_error"] or not 0 <= time.time() - state["attempted_at"] < CACHE_SECONDS:
         return None
@@ -348,6 +351,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
             state = load_state(state_path, binding)
             now = time.time()
             waiters = state["waiters"]
+
             def save():
                 save_state(state_path, state)
 
@@ -408,8 +412,17 @@ def read_plan(source, reserve_source, event, workflow):
     command = ["node", str(PLANNER), source, reserve_source, event]
     if workflow:
         command.append(workflow)
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=20)
-    return json.loads(result.stdout)
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=20)
+        return json.loads(result.stdout)
+    except subprocess.CalledProcessError as error:
+        raise ReadUnavailable(f"workflow plan command failed (exit={error.returncode})") from None
+    except subprocess.TimeoutExpired:
+        raise ReadUnavailable("workflow plan command timed out") from None
+    except OSError:
+        raise ReadUnavailable("workflow plan command could not start") from None
+    except ValueError:
+        raise ReadUnavailable("workflow plan command returned invalid JSON") from None
 
 
 def hook_requests(repository, updates):
@@ -458,8 +471,11 @@ def admit(args):
         plan = read_plan(source, args.reserve_sha, target["event"], args.workflow)
         requests.append({**target, "planned": plan["planned"], "downstream": plan["downstream"]})
     if requests:
-        wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch,
-                          hook=args.hook)
+        try:
+            wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch,
+                              hook=args.hook)
+        except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
+            raise ReadUnavailable(f"admission queue unavailable ({type(error).__name__})") from None
 
 
 def main():
@@ -482,8 +498,11 @@ def main():
         parser.error("--repository and --reserve-sha are required")
     try:
         admit(args)
-    except (KeyError, OSError, ValueError, ReadUnavailable, subprocess.SubprocessError):
-        print("Hosted-runner admission configuration or workflow plan is unavailable", file=sys.stderr)
+    except ReadUnavailable as error:
+        print(f"Hosted-runner admission unavailable: {error}", file=sys.stderr)
+        return 1
+    except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Hosted-runner admission configuration unavailable ({type(error).__name__})", file=sys.stderr)
         return 1
     return 0
 
