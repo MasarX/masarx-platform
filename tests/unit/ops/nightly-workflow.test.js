@@ -49,13 +49,17 @@ test('runs full lint on a schedule without needing an event base SHA', () => {
   const result = spawnSync('bash', ['--noprofile', '--norc', '-ec', `
     git() { return 0; }
     npm() { printf '%s\\n' "$*"; exit 0; }
-    export GITHUB_OUTPUT=/dev/stdout
+    GITHUB_OUTPUT=$(mktemp)
+    export GITHUB_OUTPUT
+    trap 'rm -f -- "$GITHUB_OUTPUT"' EXIT
     ${detect.run}
+    cat -- "$GITHUB_OUTPUT"
     ${prep.run}
   `], {
     encoding: 'utf8',
     env: { ...process.env, GITHUB_EVENT_NAME: 'schedule', LOCAL_GATE_BASE_SHA: '' },
   });
+  expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual(['changed=true', 'run edge:sync-shared']);
 });
