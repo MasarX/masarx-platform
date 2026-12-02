@@ -56,8 +56,17 @@ test('reports the event, computed width and ceiling when the graph grows', () =>
 });
 
 test('names the schema-invalid row', () => {
-  assert.throws(() => checkHostedEventCeilings({}, table({ pull_request: 0 })),
-    /Invalid .*\/events\/pull_request\/ceiling.*>= 1/);
+  assert.throws(() => checkHostedEventCeilings({}, table({ pull_request: -1 })),
+    /Invalid .*\/events\/pull_request\/ceiling.*>= 0/);
+});
+
+test('allows a zero ceiling until the event gains a hosted job', () => {
+  const ceilings = table({ issue_comment: 0 });
+  assert.deepEqual(checkHostedEventCeilings({}, ceilings), {});
+
+  const workflows = { [caller]: { on: 'issue_comment', jobs: { lint: runner } } };
+  assert.throws(() => checkHostedEventCeilings(workflows, ceilings),
+    /issue_comment can start 1 hosted jobs \(ceiling 0\)/);
 });
 
 test('rejects an uncovered event', () => {
