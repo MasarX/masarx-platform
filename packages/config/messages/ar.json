@@ -448,10 +448,10 @@
       "previewFailed": "تعذر السماح بالمعاينة الخاصة. حاول مجددًا."
     },
     "common": {
-      "errorReference": "المرجع: ⁦{id}⁩",
-      "workflowFirst": "‏قائم على سير العمل",
+      "errorReference": "المرجع: {id}",
+      "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
-      "invalidJson": "‏أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
+      "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
     },
     "operationReport": {
       "title": "تقرير العملية",
@@ -483,23 +483,23 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "‏Workflow-first",
-        "title": "‏{appLabel} sign-in",
-        "description": "‏Authenticate to load your workflow context.",
-        "methodLabel": "‏Sign-in method",
-        "emailLabel": "‏Email",
-        "emailPlaceholder": "‏lhwmilsokgrmgptsihhuoljt@example.invalid",
-        "passwordLabel": "‏Password",
-        "submit": "‏Sign in",
-        "submitting": "‏Signing in...",
-        "passwordHint": "‏Use your account credentials to continue.",
-        "magicLinkHint": "‏We will email a secure sign-in link.",
+        "workflowFirst": "Workflow-first",
+        "title": "{appLabel} sign-in",
+        "description": "Authenticate to load your workflow context.",
+        "methodLabel": "Sign-in method",
+        "emailLabel": "Email",
+        "emailPlaceholder": "lhwmilsokgrmgptsihhuoljt@example.invalid",
+        "passwordLabel": "Password",
+        "submit": "Sign in",
+        "submitting": "Signing in...",
+        "passwordHint": "Use your account credentials to continue.",
+        "magicLinkHint": "We will email a secure sign-in link.",
         "messages": {
-          "linkSent": "‏Check your inbox for the sign-in link."
+          "linkSent": "Check your inbox for the sign-in link."
         },
         "errors": {
-          "email": "‏Enter a valid email.",
-          "passwordRequired": "‏Password is required.",
+          "email": "Enter a valid email.",
+          "passwordRequired": "Password is required.",
           "signInFailed": "Sign-in failed. Try again or contact support."
         }
       },
@@ -519,20 +519,20 @@
         "signOutFailed": "تعذّر تسجيل الخروج. حاول مرة أخرى."
       },
       "gate": {
-        "contextError": "‏Failed to load UI context.",
-        "authRequiredTitle": "‏{appLabel} access requires authentication.",
-        "contextUnavailableTitle": "‏UI context unavailable.",
-        "authRequiredDiagnosis": "‏Authentication required.",
-        "contextUnavailableDiagnosis": "‏UI context could not be loaded.",
-        "authRequiredAction": "‏Sign in to continue or request access from your organization admin.",
-        "contextUnavailableAction": "‏Confirm the UI read RPCs and RLS policies are provisioned.",
-        "diagnosis": "‏Diagnosis: {diagnosis}",
-        "recommendedAction": "‏Recommended action: {action}",
-        "details": "‏Details: {details}",
+        "contextError": "Failed to load UI context.",
+        "authRequiredTitle": "{appLabel} access requires authentication.",
+        "contextUnavailableTitle": "UI context unavailable.",
+        "authRequiredDiagnosis": "Authentication required.",
+        "contextUnavailableDiagnosis": "UI context could not be loaded.",
+        "authRequiredAction": "Sign in to continue or request access from your organization admin.",
+        "contextUnavailableAction": "Confirm the UI read RPCs and RLS policies are provisioned.",
+        "diagnosis": "Diagnosis: {diagnosis}",
+        "recommendedAction": "Recommended action: {action}",
+        "details": "Details: {details}",
         "contextHints": {
-          "profile": "‏Ensure the signed-in user has a public.users profile row and an access scope.",
-          "registry": "‏Confirm UI registry/navigation settings are seeded and readable.",
-          "network": "‏Confirm the Supabase URL/anon key are set for this workspace and the project is reachable."
+          "profile": "Ensure the signed-in user has a public.users profile row and an access scope.",
+          "registry": "Confirm UI registry/navigation settings are seeded and readable.",
+          "network": "Confirm the Supabase URL/anon key are set for this workspace and the project is reachable."
         }
       }
     },
@@ -577,7 +577,7 @@
       "openMobileAria": "فتح قائمة التنقل",
       "closeMobileLabel": "إغلاق",
       "closeMobileAria": "إغلاق قائمة التنقل",
-      "mainLabel": "‏التنقل الرئيسي"
+      "mainLabel": "التنقل الرئيسي"
     },
     "appShell": {
       "breadcrumb": "مسار التنقل",
@@ -636,14 +636,14 @@
       }
     },
     "combobox": {
-      "placeholder": "‏اختر…",
-      "searchAria": "‏بحث في الخيارات",
-      "clearAria": "‏مسح التحديد",
-      "removeAria": "‏إزالة {label}",
-      "createOption": "‏إنشاء \"{query}\"",
-      "empty": "‏لا توجد نتائج",
-      "loading": "‏جاري التحميل…",
-      "listAria": "‏الخيارات"
+      "placeholder": "اختر…",
+      "searchAria": "بحث في الخيارات",
+      "clearAria": "مسح التحديد",
+      "removeAria": "إزالة {label}",
+      "createOption": "إنشاء \"{query}\"",
+      "empty": "لا توجد نتائج",
+      "loading": "جاري التحميل…",
+      "listAria": "الخيارات"
     },
     "addressAutocomplete": {
       "placeholder": "ابدأ بكتابة العنوان...",
@@ -653,7 +653,7 @@
       "manualEntry": "إدخال يدوي — الإكمال التلقائي للعناوين غير مهيأ"
     },
     "timePicker": {
-      "ariaLabel": "‏اختر الوقت"
+      "ariaLabel": "اختر الوقت"
     },
     "skeleton": {
       "loading": "جارٍ التحميل",
@@ -662,15 +662,15 @@
       "loadingTable": "جارٍ تحميل بيانات الجدول"
     },
     "copyField": {
-      "copied": "‏تم النسخ",
-      "copyFailed": "‏فشل النسخ",
-      "copiedDescription": "‏تم نسخ {label}",
-      "copyAria": "‏نسخ {label}",
+      "copied": "تم النسخ",
+      "copyFailed": "فشل النسخ",
+      "copiedDescription": "تم نسخ {label}",
+      "copyAria": "نسخ {label}",
       "copyValue": "نسخ القيمة",
       "copy": "نسخ"
     },
     "contextStrip": {
-      "copyAria": "‏نسخ {label}",
+      "copyAria": "نسخ {label}",
       "labels": {
         "signedIn": "تم تسجيل الدخول",
         "org": "المؤسسة",
@@ -1009,7 +1009,7 @@
       "backendReference": "المرجع الخلفي: {value}"
     },
     "commandCatalog": {
-      "unknown": "‏unknown",
+      "unknown": "unknown",
       "title": "أوامر {appLabel}",
       "description": "دليل أوامر سير العمل المستند إلى سجل ui_command_registry.",
       "sections": {
@@ -1031,8 +1031,8 @@
         "accessNone": "لا تتطلب صلاحية"
       },
       "errors": {
-        "load": "‏Unable to load command catalog.",
-        "unavailable": "‏Command catalog unavailable. Sign in or confirm registry access.",
+        "load": "Unable to load command catalog.",
+        "unavailable": "Command catalog unavailable. Sign in or confirm registry access.",
         "registryUnavailable": "قراءة سجل الأوامر غير متاحة.",
         "readRegistry": "قراءة سجل الموارد غير متاحة."
       },
@@ -1041,26 +1041,26 @@
         "filtered": "عرض {count} من أصل {total} أمرًا",
         "filteredEmpty": "لا تطابق أي أوامر المرشحات الحالية.",
         "capabilityBlocked": "تتطلب جميع الأوامر صلاحيات غير متاحة في هذا النطاق.",
-        "empty": "‏No commands configured for this scope.",
+        "empty": "No commands configured for this scope.",
         "blocked": "لا توجد أوامر قابلة للتشغيل في {appLabel} وفق المرشحات الحالية. مسار غير متاح: {route}؛ صلاحية أمر مفقودة: {command}؛ صلاحية قراءة مفقودة: {read}.",
         "readUnavailable": "لا يمكن تأكيد قابلية تشغيل الأوامر في {appLabel} لأن سجل القراءة غير متاح. مسار غير متاح: {route}؛ صلاحية أمر مفقودة: {command}؛ قراءة غير متاحة: {read}."
       },
       "status": {
-        "allowed": "‏Allowed",
-        "missingCapability": "‏Missing capability",
-        "noCapability": "‏No capability set",
+        "allowed": "Allowed",
+        "missingCapability": "Missing capability",
+        "noCapability": "No capability set",
         "readUnavailable": "سجل القراءة غير متاح",
         "readRequired": "صلاحية القراءة مطلوبة",
         "noTarget": "لا يوجد مسار وجهة"
       },
       "actions": {
-        "openRequest": "‏Open request"
+        "openRequest": "Open request"
       },
       "fields": {
         "requiredCapability": "الصلاحية المطلوبة",
         "route": "المسار",
-        "workflow": "‏Workflow",
-        "schema": "‏Schema",
+        "workflow": "Workflow",
+        "schema": "Schema",
         "backendReference": "المرجع الخلفي",
         "bindingStage": "مرحلة الارتباط"
       },
@@ -1091,20 +1091,20 @@
           "returned": "مرتجعة"
         }
       },
-      "unknown": "‏unknown",
-      "scopeLabel": "‏{scopeType}: {scopeLabel}",
+      "unknown": "unknown",
+      "scopeLabel": "{scopeType}: {scopeLabel}",
       "errors": {
-        "loadContext": "‏Unable to load dashboard context.",
-        "loadCommands": "‏تعذر تحميل سجل أوامر لوحة التحكم.",
-        "loadRegistry": "‏تعذر تحميل سجل قراءة لوحة التحكم."
+        "loadContext": "Unable to load dashboard context.",
+        "loadCommands": "تعذر تحميل سجل أوامر لوحة التحكم.",
+        "loadRegistry": "تعذر تحميل سجل قراءة لوحة التحكم."
       },
       "title": "نظرة عامة على {appLabel}",
       "subtitle": "لوحة معلومات قائمة على سير العمل ومبنية على سجلات الواجهة.",
       "sections": {
-        "overviewTitle": "‏نظرة عامة على الهوية"
+        "overviewTitle": "نظرة عامة على الهوية"
       },
-      "unavailableTitle": "‏Dashboard unavailable.",
-      "unavailableAction": "‏Confirm UI context RPCs and RLS policies are provisioned.",
+      "unavailableTitle": "Dashboard unavailable.",
+      "unavailableAction": "Confirm UI context RPCs and RLS policies are provisioned.",
       "identityTitle": "الهوية",
       "identityRole": "الدور: {role}",
       "scopeTitle": "النطاق",
@@ -1116,44 +1116,44 @@
       "contextHealthTitle": "سلامة السياق",
       "health": {
         "ok": "سليم",
-        "blocked": "‏Blocked",
-        "review": "‏Needs review"
+        "blocked": "Blocked",
+        "review": "Needs review"
       },
       "healthChecks": {
         "identity": {
           "label": "الهوية",
-          "detail": "‏{user}",
-          "missing": "‏No user session detected."
+          "detail": "{user}",
+          "missing": "No user session detected."
         },
         "scope": {
           "label": "النطاق",
-          "detail": "‏{scopeType}: {scopeId}",
-          "missing": "‏Access scope is missing."
+          "detail": "{scopeType}: {scopeId}",
+          "missing": "Access scope is missing."
         },
         "capabilities": {
-          "label": "‏Capabilities",
-          "detail": "‏{count} capability grants active.",
-          "missing": "‏No capabilities resolved for this session."
+          "label": "Capabilities",
+          "detail": "{count} capability grants active.",
+          "missing": "No capabilities resolved for this session."
         },
         "navigation": {
-          "label": "‏Navigation",
-          "detail": "‏{count} sections in navigation registry.",
-          "missing": "‏Navigation registry returned no sections."
+          "label": "Navigation",
+          "detail": "{count} sections in navigation registry.",
+          "missing": "Navigation registry returned no sections."
         },
         "commands": {
-          "label": "‏Commands",
-          "detail": "‏{count} workflow commands registered.",
-          "missing": "‏Command registry returned no commands."
+          "label": "Commands",
+          "detail": "{count} workflow commands registered.",
+          "missing": "Command registry returned no commands."
         },
         "resources": {
-          "label": "‏Resources",
-          "detail": "‏{count} resources in UI registry.",
-          "missing": "‏UI read registry returned no resources."
+          "label": "Resources",
+          "detail": "{count} resources in UI registry.",
+          "missing": "UI read registry returned no resources."
         },
         "settings": {
-          "label": "‏Settings resolution",
-          "detail": "‏{value}",
-          "missing": "‏Settings resolution id missing; confirm settings ladder."
+          "label": "Settings resolution",
+          "detail": "{value}",
+          "missing": "Settings resolution id missing; confirm settings ladder."
         }
       },
       "commandCenter": {
@@ -1163,44 +1163,44 @@
           "unavailable": "تعذر تحميل عدد مهام المراجعة المُسندة إليك.",
           "description": "Assigned task queue filtered to the current operator."
         },
-        "title": "‏مركز التحكم",
-        "description": "‏مسارات المشغلين، أعداد الصفوف، تغطية الأوامر، وقراءة السجلات من صفوف الواجهة.",
+        "title": "مركز التحكم",
+        "description": "مسارات المشغلين، أعداد الصفوف، تغطية الأوامر، وقراءة السجلات من صفوف الواجهة.",
         "summary": {
-          "metricReadback": "‏قراءة المقاييس",
+          "metricReadback": "قراءة المقاييس",
           "metricReadbackValue": "{ready}/{total}",
-          "metricReadbackDetail": "‏تم إرجاع مقاييس اللوحة للمسارات المرئية.",
-          "metricReadbackPartialDetail": "‏تم إرجاع المقاييس لـ {ready}/{total} من المسارات المرئية.",
-          "unavailableValue": "‏غير متاح",
-          "workflowCommands": "‏أوامر سير العمل",
-          "workflowCommandsDetail": "‏أوامر السجل المدعومة بتنفيذ سير العمل.",
-          "workflowCommandsUnavailableDetail": "‏لم يرجع سجل الأوامر تغطية سير العمل.",
-          "allowedCommands": "‏الأوامر المسموحة",
+          "metricReadbackDetail": "تم إرجاع مقاييس اللوحة للمسارات المرئية.",
+          "metricReadbackPartialDetail": "تم إرجاع المقاييس لـ {ready}/{total} من المسارات المرئية.",
+          "unavailableValue": "غير متاح",
+          "workflowCommands": "أوامر سير العمل",
+          "workflowCommandsDetail": "أوامر السجل المدعومة بتنفيذ سير العمل.",
+          "workflowCommandsUnavailableDetail": "لم يرجع سجل الأوامر تغطية سير العمل.",
+          "allowedCommands": "الأوامر المسموحة",
           "allowedCommandsValue": "{allowed}/{total}",
-          "allowedCommandsDetail": "‏{restricted} مقيدة لهذه الجلسة.",
-          "allowedCommandsUnavailableDetail": "‏لم يرجع سجل الأوامر تغطية الصلاحيات.",
-          "registryReadback": "‏قراءة السجلات",
-          "registryReadbackReady": "‏جاهز",
-          "registryReadbackReview": "‏مراجعة",
-          "registryReadbackDetail": "‏استجاب سجل الأوامر وسجل القراءة.",
-          "registryReadbackIssues": "‏{count} مشكلة في السجلات تحتاج إلى مراجعة."
+          "allowedCommandsDetail": "{restricted} مقيدة لهذه الجلسة.",
+          "allowedCommandsUnavailableDetail": "لم يرجع سجل الأوامر تغطية الصلاحيات.",
+          "registryReadback": "قراءة السجلات",
+          "registryReadbackReady": "جاهز",
+          "registryReadbackReview": "مراجعة",
+          "registryReadbackDetail": "استجاب سجل الأوامر وسجل القراءة.",
+          "registryReadbackIssues": "{count} مشكلة في السجلات تحتاج إلى مراجعة."
         },
         "degraded": {
-          "authority": "‏تعارضات صلاحيات السجل:",
-          "authorityDetail": "‏تم استبعاد تعريفات السجل المتعارضة: {count}.",
-          "commands": "‏سجل الأوامر:",
-          "resources": "‏سجل القراءة:",
-          "metrics": "‏قراءة المقاييس:",
-          "metricsDetail": "‏{ready}/{total} من المسارات المرئية أرجعت المقاييس."
+          "authority": "تعارضات صلاحيات السجل:",
+          "authorityDetail": "تم استبعاد تعريفات السجل المتعارضة: {count}.",
+          "commands": "سجل الأوامر:",
+          "resources": "سجل القراءة:",
+          "metrics": "قراءة المقاييس:",
+          "metricsDetail": "{ready}/{total} من المسارات المرئية أرجعت المقاييس."
         },
         "lanes": {
-          "empty": "‏لا توجد مسارات مشغل مرئية لهذا النطاق.",
-          "records": "‏{count} سجل",
-          "metricUnavailable": "‏المقياس قيد الانتظار",
-          "commands": "‏{count}/{total} أوامر",
-          "capability": "‏صلاحية القراءة:",
-          "openLane": "‏فتح المسار",
-          "openCommands": "‏فتح الأوامر",
-          "permissionRequired": "‏صلاحية القراءة مطلوبة."
+          "empty": "لا توجد مسارات مشغل مرئية لهذا النطاق.",
+          "records": "{count} سجل",
+          "metricUnavailable": "المقياس قيد الانتظار",
+          "commands": "{count}/{total} أوامر",
+          "capability": "صلاحية القراءة:",
+          "openLane": "فتح المسار",
+          "openCommands": "فتح الأوامر",
+          "permissionRequired": "صلاحية القراءة مطلوبة."
         },
         "records": "registry readback",
         "status": {
@@ -1237,33 +1237,33 @@
           "description": "Open shipment records for label, status, and task readback."
         }
       },
-      "quickActionsTitle": "‏Quick actions",
-      "quickActionsSubtitle": "‏Launch approval workflows and requests.",
-      "quickActionsLink": "‏Open command catalog",
-      "quickActionsEmpty": "‏No quick actions available for this scope.",
-      "actionAllowed": "‏Allowed",
-      "actionRestricted": "‏Restricted",
-      "actionCapabilityLabel": "‏Capability:",
-      "actionStart": "‏Start request",
-      "modulesTitle": "‏Modules",
-      "modulesEmpty": "‏Navigation modules load once capabilities are assigned.",
-      "moduleUnavailable": "‏Unavailable",
-      "moduleRecords": "‏{count} records",
-      "moduleOpen": "‏Open module",
-      "metricsTitle": "‏المؤشرات الرئيسية",
-      "metricsSubtitle": "‏ملخص المؤشرات التشغيلية.",
-      "metricsTotalShipments": "‏إجمالي الشحنات",
-      "metricsActiveDeliveries": "‏التوصيلات النشطة",
-      "metricsPendingExceptions": "‏الاستثناءات المعلقة",
-      "metricsDeliveryRate": "‏معدل التوصيل",
-      "metricsDonutTitle": "‏حالة الشحنات",
-      "metricsDonutCenter": "‏الإجمالي",
-      "metricsStatusDelivered": "‏تم التوصيل",
-      "metricsStatusInTransit": "‏قيد النقل",
-      "metricsStatusOutForDelivery": "‏في طريقه للتوصيل",
-      "metricsStatusExceptions": "‏استثناءات",
-      "metricsStatusPending": "‏معلق",
-      "metricsVsPrior": "‏مقابل السابق"
+      "quickActionsTitle": "Quick actions",
+      "quickActionsSubtitle": "Launch approval workflows and requests.",
+      "quickActionsLink": "Open command catalog",
+      "quickActionsEmpty": "No quick actions available for this scope.",
+      "actionAllowed": "Allowed",
+      "actionRestricted": "Restricted",
+      "actionCapabilityLabel": "Capability:",
+      "actionStart": "Start request",
+      "modulesTitle": "Modules",
+      "modulesEmpty": "Navigation modules load once capabilities are assigned.",
+      "moduleUnavailable": "Unavailable",
+      "moduleRecords": "{count} records",
+      "moduleOpen": "Open module",
+      "metricsTitle": "المؤشرات الرئيسية",
+      "metricsSubtitle": "ملخص المؤشرات التشغيلية.",
+      "metricsTotalShipments": "إجمالي الشحنات",
+      "metricsActiveDeliveries": "التوصيلات النشطة",
+      "metricsPendingExceptions": "الاستثناءات المعلقة",
+      "metricsDeliveryRate": "معدل التوصيل",
+      "metricsDonutTitle": "حالة الشحنات",
+      "metricsDonutCenter": "الإجمالي",
+      "metricsStatusDelivered": "تم التوصيل",
+      "metricsStatusInTransit": "قيد النقل",
+      "metricsStatusOutForDelivery": "في طريقه للتوصيل",
+      "metricsStatusExceptions": "استثناءات",
+      "metricsStatusPending": "معلق",
+      "metricsVsPrior": "مقابل السابق"
     },
     "routeOperations": {
       "unknown": "غير معروف",
@@ -1273,28 +1273,28 @@
         "client": "عميل",
         "sender": "مرسِل"
       },
-      "title": "‏مساحة عمليات المسارات",
-      "description": "‏واجهة تشغيل المسارات المبنية على ui_navigation و ui_read_registry.",
+      "title": "مساحة عمليات المسارات",
+      "description": "واجهة تشغيل المسارات المبنية على ui_navigation و ui_read_registry.",
       "errors": {
-        "loadContext": "‏تعذر تحميل سياق عمليات المسارات.",
-        "loadRegistry": "‏تعذر تحميل سجل واجهة المستخدم لعمليات المسارات.",
+        "loadContext": "تعذر تحميل سياق عمليات المسارات.",
+        "loadRegistry": "تعذر تحميل سجل واجهة المستخدم لعمليات المسارات.",
         "loadCommands": "Unable to load workflow command registry for route operations."
       },
       "unavailable": {
-        "title": "‏عمليات المسارات غير متاحة.",
-        "action": "‏تأكد من تجهيز RPC لسياق الواجهة وصفوف الملاحة وسياسات RLS لهذا النطاق."
+        "title": "عمليات المسارات غير متاحة.",
+        "action": "تأكد من تجهيز RPC لسياق الواجهة وصفوف الملاحة وسياسات RLS لهذا النطاق."
       },
       "actions": {
-        "openCommandCatalog": "‏فتح كتالوج الأوامر"
+        "openCommandCatalog": "فتح كتالوج الأوامر"
       },
       "summary": {
-        "title": "‏ملخص مساحة العمل",
-        "description": "‏تم حل سياق عمليات المسارات من صفوف الملاحة والسجل.",
-        "scope": "‏النطاق",
-        "lanes": "‏مسارات الموارد",
-        "lanesValue": "‏{count} مهيأ",
-        "section": "‏قسم الملاحة",
-        "fallbackSection": "‏كل الأقسام (احتياطي)",
+        "title": "ملخص مساحة العمل",
+        "description": "تم حل سياق عمليات المسارات من صفوف الملاحة والسجل.",
+        "scope": "النطاق",
+        "lanes": "مسارات الموارد",
+        "lanesValue": "{count} مهيأ",
+        "section": "قسم الملاحة",
+        "fallbackSection": "كل الأقسام (احتياطي)",
         "countValue": "{count} lanes",
         "timelineLanes": "Timeline-ready lanes",
         "mapLanes": "Map-ready lanes",
@@ -1308,27 +1308,27 @@
         "workflowCommands": "Workflow commands"
       },
       "lanes": {
-        "title": "‏مسارات العمليات",
-        "description": "‏افتح مسارًا لإدارة التوزيع ومراقبة المسارات وتدفقات التنفيذ.",
-        "records": "‏{count} سجل",
-        "recordsUnknown": "‏المؤشرات غير متاحة",
-        "sectionLabel": "‏القسم: {section}",
-        "emptyTitle": "‏لا توجد مسارات عمليات مهيأة.",
-        "emptyAction": "‏أضف صفوف ui_navigation المرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
-        "selectorFallbackTitle": "‏لم يتم العثور على مسارات موسومة كاستثناءات.",
-        "selectorFallbackAction": "‏يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق.",
+        "title": "مسارات العمليات",
+        "description": "افتح مسارًا لإدارة التوزيع ومراقبة المسارات وتدفقات التنفيذ.",
+        "records": "{count} سجل",
+        "recordsUnknown": "المؤشرات غير متاحة",
+        "sectionLabel": "القسم: {section}",
+        "emptyTitle": "لا توجد مسارات عمليات مهيأة.",
+        "emptyAction": "أضف صفوف ui_navigation المرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
+        "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
+        "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق.",
         "laneCommands": "{count} workflow commands",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})"
       },
       "selected": {
-        "title": "‏مساحة المسار النشط",
-        "help": "‏اختر مسارًا لفتح جدول موارد بأسلوب Notion مع إجراءات سير العمل.",
-        "emptyTitle": "‏اختر مسار عمليات للبدء.",
-        "description": "‏المسار النشط: {label}",
-        "invalidTitle": "‏المسار المطلوب غير متاح.",
-        "invalidAction": "‏اختر أحد مسارات العمليات المتاحة ثم أعد المحاولة.",
-        "invalidDetail": "‏المورد \"{resourceKey}\" غير مهيأ في مساحة العمل هذه."
+        "title": "مساحة المسار النشط",
+        "help": "اختر مسارًا لفتح جدول موارد بأسلوب Notion مع إجراءات سير العمل.",
+        "emptyTitle": "اختر مسار عمليات للبدء.",
+        "description": "المسار النشط: {label}",
+        "invalidTitle": "المسار المطلوب غير متاح.",
+        "invalidAction": "اختر أحد مسارات العمليات المتاحة ثم أعد المحاولة.",
+        "invalidDetail": "المورد \"{resourceKey}\" غير مهيأ في مساحة العمل هذه."
       },
       "monitor": {
         "title": "Route monitor presets",
@@ -1417,37 +1417,37 @@
         "client": "عميل",
         "sender": "مرسِل"
       },
-      "title": "‏صندوق الاستثناءات",
-      "description": "‏صندوق استثناءات سير العمل المبني على صفوف الملاحة والسجل.",
+      "title": "صندوق الاستثناءات",
+      "description": "صندوق استثناءات سير العمل المبني على صفوف الملاحة والسجل.",
       "errors": {
         "loadCommands": "تعذر تحميل سجل أوامر سير العمل لصندوق الاستثناءات.",
-        "loadContext": "‏تعذر تحميل سياق صندوق الاستثناءات.",
-        "loadRegistry": "‏تعذر تحميل سجل واجهة المستخدم لصندوق الاستثناءات."
+        "loadContext": "تعذر تحميل سياق صندوق الاستثناءات.",
+        "loadRegistry": "تعذر تحميل سجل واجهة المستخدم لصندوق الاستثناءات."
       },
       "unavailable": {
-        "title": "‏صندوق الاستثناءات غير متاح.",
-        "action": "‏تأكد من تجهيز RPC لسياق الواجهة وصفوف الملاحة وسياسات RLS لهذا النطاق."
+        "title": "صندوق الاستثناءات غير متاح.",
+        "action": "تأكد من تجهيز RPC لسياق الواجهة وصفوف الملاحة وسياسات RLS لهذا النطاق."
       },
       "actions": {
-        "openCommandCatalog": "‏فتح كتالوج الأوامر"
+        "openCommandCatalog": "فتح كتالوج الأوامر"
       },
       "summary": {
         "slaCountdownLanes": "مسارات العد التنازلي لـ SLA",
         "unownedLanes": "المسارات غير المسندة",
         "workflowEnabledLanes": "المسارات المفعّل لها سير عمل",
         "workflowCommands": "أوامر سير العمل",
-        "title": "‏ملخص الصندوق",
-        "description": "‏تم حل مسارات الاستثناءات من صفوف الملاحة المعتمدة على محرك سير العمل.",
-        "scope": "‏النطاق",
-        "lanes": "‏مسارات الاستثناءات",
-        "lanesValue": "‏{count} مهيأ",
-        "countValue": "‏{count} مسار",
-        "criticalLanes": "‏المسارات الحرجة",
-        "highLanes": "‏المسارات عالية الأولوية",
-        "slaRiskLanes": "‏مسارات مخاطر SLA",
-        "manualReviewLanes": "‏مسارات المراجعة اليدوية",
-        "section": "‏قسم الملاحة",
-        "fallbackSection": "‏كل الأقسام (احتياطي)"
+        "title": "ملخص الصندوق",
+        "description": "تم حل مسارات الاستثناءات من صفوف الملاحة المعتمدة على محرك سير العمل.",
+        "scope": "النطاق",
+        "lanes": "مسارات الاستثناءات",
+        "lanesValue": "{count} مهيأ",
+        "countValue": "{count} مسار",
+        "criticalLanes": "المسارات الحرجة",
+        "highLanes": "المسارات عالية الأولوية",
+        "slaRiskLanes": "مسارات مخاطر SLA",
+        "manualReviewLanes": "مسارات المراجعة اليدوية",
+        "section": "قسم الملاحة",
+        "fallbackSection": "كل الأقسام (احتياطي)"
       },
       "triage": {
         "matrix": {
@@ -1481,37 +1481,37 @@
         "runUnowned": "تشغيل تدفقات العمل غير المسندة",
         "runAutomationReady": "تشغيل تدفقات العمل الجاهزة للأتمتة",
         "workflowCount": "{count} من أوامر سير العمل",
-        "title": "‏إعدادات الفرز السريع",
-        "description": "‏افتح المسارات الأكثر إلحاحًا بسرعة وشغّل تدفقات فرز الاستثناءات المجمّعة.",
-        "emptyTitle": "‏لا توجد إعدادات فرز متاحة بعد.",
-        "highestRisk": "‏فتح أعلى مسار خطورة",
-        "slaRisk": "‏فتح مسار مخاطر SLA",
-        "manualReview": "‏فتح مسار المراجعة اليدوية",
-        "commandCatalog": "‏فتح كتالوج الأوامر",
-        "commandHint": "‏شغّل تدفقات الاستثناءات المجمّعة من الأوامر المسجلة."
+        "title": "إعدادات الفرز السريع",
+        "description": "افتح المسارات الأكثر إلحاحًا بسرعة وشغّل تدفقات فرز الاستثناءات المجمّعة.",
+        "emptyTitle": "لا توجد إعدادات فرز متاحة بعد.",
+        "highestRisk": "فتح أعلى مسار خطورة",
+        "slaRisk": "فتح مسار مخاطر SLA",
+        "manualReview": "فتح مسار المراجعة اليدوية",
+        "commandCatalog": "فتح كتالوج الأوامر",
+        "commandHint": "شغّل تدفقات الاستثناءات المجمّعة من الأوامر المسجلة."
       },
       "lanes": {
         "laneCommands": "{count} من أوامر سير العمل",
         "openLane": "فتح المسار",
         "openLaneCommands": "فتح تدفقات العمل ({count})",
-        "title": "‏مسارات الاستثناءات",
-        "description": "‏افتح مسارًا لفرز حالات الفشل والتنبيهات وتراكمات المراجعة اليدوية.",
-        "records": "‏{count} سجل",
-        "recordsUnknown": "‏المؤشرات غير متاحة",
-        "sectionLabel": "‏القسم: {section}",
-        "emptyTitle": "‏لا توجد مسارات استثناءات مهيأة.",
-        "emptyAction": "‏أضف صفوف ui_navigation الموجهة للاستثناءات والمرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
-        "selectorFallbackTitle": "‏لم يتم العثور على مسارات موسومة كاستثناءات.",
-        "selectorFallbackAction": "‏يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق."
+        "title": "مسارات الاستثناءات",
+        "description": "افتح مسارًا لفرز حالات الفشل والتنبيهات وتراكمات المراجعة اليدوية.",
+        "records": "{count} سجل",
+        "recordsUnknown": "المؤشرات غير متاحة",
+        "sectionLabel": "القسم: {section}",
+        "emptyTitle": "لا توجد مسارات استثناءات مهيأة.",
+        "emptyAction": "أضف صفوف ui_navigation الموجهة للاستثناءات والمرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
+        "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
+        "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق."
       },
       "selected": {
-        "title": "‏مسار الصندوق النشط",
-        "help": "‏اختر مسارًا لفتح جدول بأسلوب Notion لفرز الاستثناءات وتشغيل إجراءات سير العمل.",
-        "emptyTitle": "‏اختر مسار استثناءات للبدء.",
-        "description": "‏مسار الاستثناءات النشط: {label}",
-        "invalidTitle": "‏مسار الاستثناءات المطلوب غير متاح.",
-        "invalidAction": "‏اختر أحد مسارات الاستثناءات المتاحة ثم أعد المحاولة.",
-        "invalidDetail": "‏المورد \"{resourceKey}\" غير مهيأ في صندوق الاستثناءات."
+        "title": "مسار الصندوق النشط",
+        "help": "اختر مسارًا لفتح جدول بأسلوب Notion لفرز الاستثناءات وتشغيل إجراءات سير العمل.",
+        "emptyTitle": "اختر مسار استثناءات للبدء.",
+        "description": "مسار الاستثناءات النشط: {label}",
+        "invalidTitle": "مسار الاستثناءات المطلوب غير متاح.",
+        "invalidAction": "اختر أحد مسارات الاستثناءات المتاحة ثم أعد المحاولة.",
+        "invalidDetail": "المورد \"{resourceKey}\" غير مهيأ في صندوق الاستثناءات."
       }
     },
     "resource": {},
@@ -1542,8 +1542,8 @@
         }
       },
       "blocked": {
-        "title": "‏عرض المورد غير متاح لدورك.",
-        "action": "‏اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
+        "title": "عرض المورد غير متاح لدورك.",
+        "action": "اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "sort": {
         "label": "الترتيب حسب",
@@ -1598,7 +1598,7 @@
       },
       "detail": {
         "titleDefault": "تفاصيل السجل",
-        "titleWithLabel": "‏{label}",
+        "titleWithLabel": "{label}",
         "titleWithId": "السجل {id}",
         "backToList": "العودة إلى القائمة",
         "hidden": "التفاصيل مخفية",
@@ -1652,7 +1652,7 @@
         "resourceNotRegisteredSuggested": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry. هل تقصد: {suggestions}؟",
         "suggestedResources": "موارد مقترحة:",
         "openSuggestedResource": "فتح {resourceKey}",
-        "loadRegistry": "‏تعذّر تحميل هذه الصفحة.",
+        "loadRegistry": "تعذّر تحميل هذه الصفحة.",
         "loadCapabilities": "تعذر تحميل صلاحيات المستخدم.",
         "loadViews": "تعذر تحميل طرق العرض المحفوظة.",
         "loadMetrics": "تعذر تحميل مقاييس مجموعة البيانات.",
@@ -2434,17 +2434,17 @@
         "helper": "عرض معرّفات UUID الداخلية كمعلومات ثانوية بجانب معرّفات الأعمال."
       },
       "contextMenu": {
-        "open": "‏فتح",
-        "openNewTab": "‏فتح في علامة تبويب جديدة",
-        "edit": "‏تعديل",
-        "duplicate": "‏تكرار",
-        "copyId": "‏نسخ المعرف",
-        "copyRowJson": "‏نسخ الصف كـ JSON",
-        "delete": "‏حذف"
+        "open": "فتح",
+        "openNewTab": "فتح في علامة تبويب جديدة",
+        "edit": "تعديل",
+        "duplicate": "تكرار",
+        "copyId": "نسخ المعرف",
+        "copyRowJson": "نسخ الصف كـ JSON",
+        "delete": "حذف"
       },
       "rowNumbers": {
         "header": "#",
-        "toggleLabel": "‏إظهار أرقام الصفوف"
+        "toggleLabel": "إظهار أرقام الصفوف"
       },
       "views": {
         "label": "عرض",
@@ -2567,7 +2567,7 @@
         "gotoAria": "انتقل إلى الصفحة",
         "size": "حجم الصفحة",
         "summary": "عرض {start}-{end} من {total}",
-        "title": "‏ترقيم الصفحات"
+        "title": "ترقيم الصفحات"
       },
       "export": {
         "metrics": "تصدير المقاييس",
@@ -2686,18 +2686,18 @@
       "table": {
         "noColumns": "لم يُحدد أي عمود. حدّث العرض لإظهار البيانات.",
         "noSearchResults": "لا توجد صفوف تطابق البحث السريع.",
-        "noSearchResultsHint": "‏عدّل أو امسح البحث لإظهار الصفوف المطابقة.",
+        "noSearchResultsHint": "عدّل أو امسح البحث لإظهار الصفوف المطابقة.",
         "noRecords": "لا توجد سجلات تطابق هذا العرض.",
-        "noRecordsHint": "‏غيّر عوامل التصفية الحالية أو طريقة العرض لإظهار السجلات المطابقة.",
-        "noColumnsHint": "‏اختر عموداً واحداً على الأقل لعرض بيانات الجدول.",
+        "noRecordsHint": "غيّر عوامل التصفية الحالية أو طريقة العرض لإظهار السجلات المطابقة.",
+        "noColumnsHint": "اختر عموداً واحداً على الأقل لعرض بيانات الجدول.",
         "showColumns": "إظهار الأعمدة",
         "clearSearch": "مسح البحث",
         "clearFilters": "مسح عوامل التصفية",
-        "noResourceRecords": "‏لا توجد {resource} بعد.",
-        "noResourceRecordsHint": "‏أنشئ أول {resource} للبدء.",
-        "createResource": "‏إنشاء {resource}",
-        "noFilterResults": "‏لا توجد سجلات تطابق عوامل التصفية النشطة.",
-        "noFilterResultsHint": "‏عدّل أو امسح عوامل التصفية لإظهار السجلات المطابقة."
+        "noResourceRecords": "لا توجد {resource} بعد.",
+        "noResourceRecordsHint": "أنشئ أول {resource} للبدء.",
+        "createResource": "إنشاء {resource}",
+        "noFilterResults": "لا توجد سجلات تطابق عوامل التصفية النشطة.",
+        "noFilterResultsHint": "عدّل أو امسح عوامل التصفية لإظهار السجلات المطابقة."
       },
       "group": {
         "empty": "بلا قيمة",
@@ -2706,9 +2706,9 @@
         "toggleCollapse": "طي المجموعة",
         "labelFallback": "المجموعة",
         "metaWithShare": "{count}، {share}% من الصفحة",
-        "meta": "‏{count}",
+        "meta": "{count}",
         "title": "المجموعة: {label} = {value} ({meta})",
-        "description": "‏{label} = {value}"
+        "description": "{label} = {value}"
       },
       "metrics": {
         "count": "العدد {value}",
@@ -2892,8 +2892,8 @@
       "queryReadback": "البحث الحالي: {trackingNumber}.",
       "title": "تتبع الشحنات",
       "description": "ابحث عن الشحنات باستخدام رقم التتبع.",
-      "resultsDescription": "‏Tracking results filtered by tracking_number.",
-      "empty": "‏Enter a tracking number to load shipment results.",
+      "resultsDescription": "Tracking results filtered by tracking_number.",
+      "empty": "Enter a tracking number to load shipment results.",
       "sections": {
         "searchTitle": "البحث عن شحنة",
         "searchDescription": "اعثر على شحنة باستخدام رقم التتبع.",
@@ -2909,234 +2909,234 @@
         "missingFilter": "تهيئة التتبع لا تتضمن مفتاح المرشح."
       },
       "form": {
-        "label": "‏Tracking number",
+        "label": "Tracking number",
         "placeholder": "امسح رقم التتبع ضوئيًا أو أدخله",
-        "search": "‏Search",
-        "clear": "‏Clear",
+        "search": "Search",
+        "clear": "Clear",
         "emptySearch": "أدخل رقم تتبع قبل البحث."
       }
     },
     "access": {
-      "unknown": "‏unknown",
-      "title": "‏{appLabel} access",
-      "description": "‏Current identity and capability context.",
+      "unknown": "unknown",
+      "title": "{appLabel} access",
+      "description": "Current identity and capability context.",
       "errors": {
-        "loadContext": "‏Unable to load access context.",
-        "unavailable": "‏Access context unavailable. Sign in or confirm RLS/RPC availability."
+        "loadContext": "Unable to load access context.",
+        "unavailable": "Access context unavailable. Sign in or confirm RLS/RPC availability."
       },
-      "scopeLabel": "‏{scopeType}: {scopeLabel}",
+      "scopeLabel": "{scopeType}: {scopeLabel}",
       "labels": {
-        "user": "‏User",
-        "role": "‏Role",
-        "org": "‏Org",
-        "scope": "‏Scope",
-        "locale": "‏Locale",
-        "timezone": "‏Timezone"
+        "user": "User",
+        "role": "Role",
+        "org": "Org",
+        "scope": "Scope",
+        "locale": "Locale",
+        "timezone": "Timezone"
       },
-      "settingsResolution": "‏Settings resolution:",
+      "settingsResolution": "Settings resolution:",
       "sections": {
-        "contextTitle": "‏الهوية والنطاق"
+        "contextTitle": "الهوية والنطاق"
       },
       "capabilities": {
-        "title": "‏Capabilities",
-        "empty": "‏No capabilities resolved for this session."
+        "title": "Capabilities",
+        "empty": "No capabilities resolved for this session."
       }
     },
     "accessPolicy": {
-      "unknown": "‏unknown",
-      "title": "‏{appLabel} access policy",
-      "description": "‏Capability rules resolved for the current scope.",
+      "unknown": "unknown",
+      "title": "{appLabel} access policy",
+      "description": "Capability rules resolved for the current scope.",
       "errors": {
-        "load": "‏Unable to load access policy.",
-        "missingPayload": "‏Access policy payload is missing.",
-        "unavailable": "‏Access policy unavailable. Confirm permissions or resolver health."
+        "load": "Unable to load access policy.",
+        "missingPayload": "Access policy payload is missing.",
+        "unavailable": "Access policy unavailable. Confirm permissions or resolver health."
       },
       "denied": {
-        "description": "‏You do not have permission to view the access policy for this scope."
+        "description": "You do not have permission to view the access policy for this scope."
       },
       "request": {
-        "label": "‏Request change",
-        "requiresCapability": "‏Requires {capability} capability."
+        "label": "Request change",
+        "requiresCapability": "Requires {capability} capability."
       },
       "summary": {
-        "title": "‏الملخص",
-        "scope": "‏Scope:",
-        "settingsResolution": "‏Settings resolution:"
+        "title": "الملخص",
+        "scope": "Scope:",
+        "settingsResolution": "Settings resolution:"
       },
       "capabilities": {
-        "title": "‏Capabilities ({count})",
-        "empty": "‏No capabilities defined."
+        "title": "Capabilities ({count})",
+        "empty": "No capabilities defined."
       },
       "roles": {
-        "title": "‏Roles ({count})",
-        "empty": "‏No roles defined.",
-        "capabilitiesEmpty": "‏No capabilities assigned."
+        "title": "Roles ({count})",
+        "empty": "No roles defined.",
+        "capabilitiesEmpty": "No capabilities assigned."
       },
       "assignments": {
-        "title": "‏Assignments",
-        "empty": "‏No assignments configured."
+        "title": "Assignments",
+        "empty": "No assignments configured."
       },
       "denies": {
-        "title": "‏Deny rules ({count})",
-        "empty": "‏No deny overrides defined.",
-        "scope": "‏scope: {scopeType} {scopeId}"
+        "title": "Deny rules ({count})",
+        "empty": "No deny overrides defined.",
+        "scope": "scope: {scopeType} {scopeId}"
       }
     },
     "accessPolicyEditor": {
       "common": {
-        "remove": "‏Remove"
+        "remove": "Remove"
       },
       "confirm": {
-        "cancel": "‏Cancel",
-        "action": "‏Remove",
+        "cancel": "Cancel",
+        "action": "Remove",
         "role": {
-          "title": "‏Remove role {label}?",
-          "description": "‏This removes the role and unassigns it from users and user types."
+          "title": "Remove role {label}?",
+          "description": "This removes the role and unassigns it from users and user types."
         },
         "capability": {
-          "title": "‏Remove capability {label}?",
-          "description": "‏This removes the capability from the catalog and any roles that use it."
+          "title": "Remove capability {label}?",
+          "description": "This removes the capability from the catalog and any roles that use it."
         }
       },
       "roles": {
-        "title": "‏Role catalog ({count})",
-        "subtitle": "‏Create and manage role keys and their assigned capabilities.",
-        "searchPlaceholder": "‏Search roles",
-        "empty": "‏No roles match your filter.",
+        "title": "Role catalog ({count})",
+        "subtitle": "Create and manage role keys and their assigned capabilities.",
+        "searchPlaceholder": "Search roles",
+        "empty": "No roles match your filter.",
         "add": {
-          "title": "‏Add role",
-          "keyPlaceholder": "‏role_key",
-          "keyAria": "‏Role key",
-          "labelPlaceholder": "‏Role label",
-          "labelAria": "‏Role label",
-          "descriptionPlaceholder": "‏Role description",
-          "descriptionAria": "‏Role description",
-          "action": "‏Add role"
+          "title": "Add role",
+          "keyPlaceholder": "role_key",
+          "keyAria": "Role key",
+          "labelPlaceholder": "Role label",
+          "labelAria": "Role label",
+          "descriptionPlaceholder": "Role description",
+          "descriptionAria": "Role description",
+          "action": "Add role"
         },
         "details": {
-          "title": "‏Role details",
-          "key": "‏Key",
-          "label": "‏Label",
-          "description": "‏Description"
+          "title": "Role details",
+          "key": "Key",
+          "label": "Label",
+          "description": "Description"
         },
         "capabilities": {
-          "title": "‏Capabilities",
-          "fullAccess": "‏Full access (*)",
-          "searchPlaceholder": "‏Search capabilities",
-          "empty": "‏No capabilities available."
+          "title": "Capabilities",
+          "fullAccess": "Full access (*)",
+          "searchPlaceholder": "Search capabilities",
+          "empty": "No capabilities available."
         },
-        "remove": "‏Remove role",
+        "remove": "Remove role",
         "assignedCount": "الصلاحيات المسندة: {count}",
-        "selectHint": "‏Select a role to edit capabilities.",
+        "selectHint": "Select a role to edit capabilities.",
         "errors": {
-          "required": "‏Role key is required.",
-          "duplicate": "‏Role key already exists."
+          "required": "Role key is required.",
+          "duplicate": "Role key already exists."
         }
       },
       "capabilities": {
-        "title": "‏Capability catalog ({count})",
-        "subtitle": "‏Add or remove capability keys available to roles.",
+        "title": "Capability catalog ({count})",
+        "subtitle": "Add or remove capability keys available to roles.",
         "add": {
-          "keyPlaceholder": "‏capability.key",
-          "keyAria": "‏Capability key",
-          "labelPlaceholder": "‏Capability label",
-          "labelAria": "‏Capability label",
-          "descriptionPlaceholder": "‏Capability description",
-          "descriptionAria": "‏Capability description",
-          "action": "‏Add capability"
+          "keyPlaceholder": "capability.key",
+          "keyAria": "Capability key",
+          "labelPlaceholder": "Capability label",
+          "labelAria": "Capability label",
+          "descriptionPlaceholder": "Capability description",
+          "descriptionAria": "Capability description",
+          "action": "Add capability"
         },
-        "remove": "‏Remove",
+        "remove": "Remove",
         "errors": {
-          "required": "‏Capability key is required.",
-          "duplicate": "‏Capability key already exists."
+          "required": "Capability key is required.",
+          "duplicate": "Capability key already exists."
         }
       },
       "assignments": {
-        "title": "‏Role assignments",
-        "userTypePlaceholder": "‏Add user type",
-        "userTypeAria": "‏User type",
-        "addUserType": "‏Add user type",
-        "userTypeEmpty": "‏No user-type assignments configured.",
-        "userIdTitle": "‏User-specific assignments",
-        "userIdPlaceholder": "‏User id",
-        "userIdAria": "‏User id",
-        "userRoleAria": "‏User role",
-        "userRolePlaceholder": "‏Select role",
-        "addUserId": "‏Add assignment",
-        "userIdEmpty": "‏No user-specific assignments configured."
+        "title": "Role assignments",
+        "userTypePlaceholder": "Add user type",
+        "userTypeAria": "User type",
+        "addUserType": "Add user type",
+        "userTypeEmpty": "No user-type assignments configured.",
+        "userIdTitle": "User-specific assignments",
+        "userIdPlaceholder": "User id",
+        "userIdAria": "User id",
+        "userRoleAria": "User role",
+        "userRolePlaceholder": "Select role",
+        "addUserId": "Add assignment",
+        "userIdEmpty": "No user-specific assignments configured."
       },
       "denies": {
-        "title": "‏Deny overrides ({count})",
+        "title": "Deny overrides ({count})",
         "add": {
-          "capabilityPlaceholder": "‏capability.key",
-          "capabilityAria": "‏Deny capability key",
-          "scopeTypePlaceholder": "‏scope type",
-          "scopeTypeAria": "‏Deny scope type",
-          "scopeIdPlaceholder": "‏scope id",
-          "scopeIdAria": "‏Deny scope id",
-          "reasonPlaceholder": "‏reason",
-          "reasonAria": "‏Deny reason",
-          "action": "‏Add deny"
+          "capabilityPlaceholder": "capability.key",
+          "capabilityAria": "Deny capability key",
+          "scopeTypePlaceholder": "scope type",
+          "scopeTypeAria": "Deny scope type",
+          "scopeIdPlaceholder": "scope id",
+          "scopeIdAria": "Deny scope id",
+          "reasonPlaceholder": "reason",
+          "reasonAria": "Deny reason",
+          "action": "Add deny"
         },
-        "empty": "‏No deny overrides configured.",
+        "empty": "No deny overrides configured.",
         "edit": {
-          "capabilityAria": "‏Deny capability {index}",
-          "scopeTypeAria": "‏Deny scope type {index}",
-          "scopeIdAria": "‏Deny scope id {index}",
-          "reasonAria": "‏Deny reason {index}"
+          "capabilityAria": "Deny capability {index}",
+          "scopeTypeAria": "Deny scope type {index}",
+          "scopeIdAria": "Deny scope id {index}",
+          "reasonAria": "Deny reason {index}"
         },
         "errors": {
-          "capabilityRequired": "‏Capability key is required.",
-          "scopeTypeRequired": "‏Scope type is required when scope id is set."
+          "capabilityRequired": "Capability key is required.",
+          "scopeTypeRequired": "Scope type is required when scope id is set."
         }
       }
     },
     "accessPolicyRequest": {
       "unsavedWarning": "لديك تعديلات غير محفوظة على سياسة الوصول. هل تريد المغادرة؟",
       "errors": {
-        "invalidJson": "‏Invalid JSON. Fix the policy and try again.",
-        "requestFailed": "‏Request failed. Check inputs and try again."
+        "invalidJson": "Invalid JSON. Fix the policy and try again.",
+        "requestFailed": "Request failed. Check inputs and try again."
       },
       "scope": {
-        "typeLabel": "‏Scope type",
-        "typePlaceholder": "‏org | client | sender",
-        "idLabel": "‏Scope id",
-        "idPlaceholder": "‏scope identifier"
+        "typeLabel": "Scope type",
+        "typePlaceholder": "org | client | sender",
+        "idLabel": "Scope id",
+        "idPlaceholder": "scope identifier"
       },
       "changeReason": {
-        "label": "‏Change reason",
-        "placeholder": "‏Why are you requesting this change?"
+        "label": "Change reason",
+        "placeholder": "Why are you requesting this change?"
       },
       "effectiveFrom": {
-        "label": "‏Effective from"
+        "label": "Effective from"
       },
       "editor": {
-        "title": "‏Policy editor",
+        "title": "Policy editor",
         "advancedHidden": "استخدم عناصر التحكم أعلاه لإجراء تعديلات السياسة المعتادة. افتح المحرر المتقدم عند طلب فريق الدعم تفاصيل السياسة الدقيقة فقط.",
-        "hideRaw": "‏Hide advanced editor",
-        "showRaw": "‏Show advanced editor",
-        "unavailable": "‏Policy editor unavailable for invalid details.",
-        "rawLabel": "‏Policy details"
+        "hideRaw": "Hide advanced editor",
+        "showRaw": "Show advanced editor",
+        "unavailable": "Policy editor unavailable for invalid details.",
+        "rawLabel": "Policy details"
       },
       "summary": {
-        "title": "‏Change summary",
-        "capabilities": "‏Capabilities: +{added} / -{removed}",
-        "roles": "‏Roles: +{added} / -{removed} / ~{updated}",
-        "assignments": "‏Assignments: {userTypes} scope type updates, {userIds} scope id updates",
-        "denies": "‏Denies: +{added} / -{removed}",
-        "empty": "‏No changes detected.",
-        "unavailable": "‏Change summary unavailable for current policy."
+        "title": "Change summary",
+        "capabilities": "Capabilities: +{added} / -{removed}",
+        "roles": "Roles: +{added} / -{removed} / ~{updated}",
+        "assignments": "Assignments: {userTypes} scope type updates, {userIds} scope id updates",
+        "denies": "Denies: +{added} / -{removed}",
+        "empty": "No changes detected.",
+        "unavailable": "Change summary unavailable for current policy."
       },
       "actions": {
-        "submit": "‏Submit request",
-        "submitting": "‏Submitting…",
-        "hint": "‏Requests require workflow approval.",
-        "updateHint": "‏Update the policy to enable submission."
+        "submit": "Submit request",
+        "submitting": "Submitting…",
+        "hint": "Requests require workflow approval.",
+        "updateHint": "Update the policy to enable submission."
       },
       "success": {
-        "title": "‏Request queued",
-        "settingsVersionLabel": "‏Settings version:",
-        "domainEventLabel": "‏Domain event:"
+        "title": "Request queued",
+        "settingsVersionLabel": "Settings version:",
+        "domainEventLabel": "Domain event:"
       }
     },
     "accessPolicyRequestPage": {
@@ -3145,30 +3145,30 @@
         "action": "Request access from your organization admin, then refresh."
       },
       "actions": {
-        "backToPolicy": "‏Back to access policy"
+        "backToPolicy": "Back to access policy"
       },
-      "title": "‏{appLabel} access policy request",
-      "description": "‏Submit changes to the capability policy for approval.",
+      "title": "{appLabel} access policy request",
+      "description": "Submit changes to the capability policy for approval.",
       "labels": {
-        "unknown": "‏unknown"
+        "unknown": "unknown"
       },
       "summary": {
-        "title": "‏ملخص النطاق",
-        "scopeLabel": "‏Scope:",
-        "settingsResolutionLabel": "‏Settings resolution:",
-        "currentPolicy": "‏Current policy",
-        "requestTitle": "‏تفاصيل الطلب"
+        "title": "ملخص النطاق",
+        "scopeLabel": "Scope:",
+        "settingsResolutionLabel": "Settings resolution:",
+        "currentPolicy": "Current policy",
+        "requestTitle": "تفاصيل الطلب"
       },
       "errors": {
-        "loadPolicy": "‏Unable to load access policy.",
-        "missingPolicy": "‏Access policy payload is missing.",
-        "policyRequired": "‏Policy JSON is required.",
-        "policyInvalid": "‏Policy JSON must be valid JSON.",
-        "scopeIdInvalid": "‏Scope id must be a valid UUID.",
-        "effectiveInvalid": "‏Effective from must be a valid date.",
-        "submitFailed": "‏Unable to submit access policy request.",
-        "unavailableTitle": "‏Access policy request is unavailable.",
-        "unavailableAction": "‏Confirm settings access is available for this scope, then retry."
+        "loadPolicy": "Unable to load access policy.",
+        "missingPolicy": "Access policy payload is missing.",
+        "policyRequired": "Policy JSON is required.",
+        "policyInvalid": "Policy JSON must be valid JSON.",
+        "scopeIdInvalid": "Scope id must be a valid UUID.",
+        "effectiveInvalid": "Effective from must be a valid date.",
+        "submitFailed": "Unable to submit access policy request.",
+        "unavailableTitle": "Access policy request is unavailable.",
+        "unavailableAction": "Confirm settings access is available for this scope, then retry."
       }
     },
     "settingsRequest": {
@@ -3181,7 +3181,7 @@
         "requestHint": "أرسل تغيير إعدادات المستأجر للموافقة. اترك الحقل فارغًا للحفاظ عليه؛ تُحفظ الخيارات الحالية. الإرسال لا يفعّل العارض."
       },
       "labels": {
-        "unknown": "‏unknown"
+        "unknown": "unknown"
       },
       "sections": {
         "previewSelectionTitle": "Preview selection",
@@ -3191,40 +3191,40 @@
         "requestDescription": "Edit the JSON payload and submit for approval."
       },
       "blocked": {
-        "previewSelection": "‏Preview the updated selection before submitting.",
-        "previewFailed": "‏Preview failed. Update the selection and try again.",
-        "previewSeed": "‏Preview current settings to seed the JSON editor.",
-        "jsonRequired": "‏Settings JSON is required."
+        "previewSelection": "Preview the updated selection before submitting.",
+        "previewFailed": "Preview failed. Update the selection and try again.",
+        "previewSeed": "Preview current settings to seed the JSON editor.",
+        "jsonRequired": "Settings JSON is required."
       },
       "preview": {
-        "categoryLabel": "‏Category",
-        "scopeTypeLabel": "‏Scope type",
-        "scopeIdLabel": "‏Scope id",
-        "scopeIdPlaceholder": "‏UUID (required for non-global scopes)",
-        "noScopes": "‏No scopes configured",
-        "requestCapabilityLabel": "‏Request capability:",
-        "loadAction": "‏Load current settings",
-        "hint": "‏Preview uses the settings resolver and logs a resolution event.",
-        "currentTitle": "‏Current settings",
-        "failedTitle": "‏Preview failed",
-        "emptyHint": "‏Preview a category and scope to load the current settings payload.",
-        "requestedScopeLabel": "‏Requested scope:",
-        "resolvedScopeLabel": "‏Resolved scope:",
-        "settingsResolutionLabel": "‏Settings resolution:",
-        "settingsVersionLabel": "‏Settings version:"
+        "categoryLabel": "Category",
+        "scopeTypeLabel": "Scope type",
+        "scopeIdLabel": "Scope id",
+        "scopeIdPlaceholder": "UUID (required for non-global scopes)",
+        "noScopes": "No scopes configured",
+        "requestCapabilityLabel": "Request capability:",
+        "loadAction": "Load current settings",
+        "hint": "Preview uses the settings resolver and logs a resolution event.",
+        "currentTitle": "Current settings",
+        "failedTitle": "Preview failed",
+        "emptyHint": "Preview a category and scope to load the current settings payload.",
+        "requestedScopeLabel": "Requested scope:",
+        "resolvedScopeLabel": "Resolved scope:",
+        "settingsResolutionLabel": "Settings resolution:",
+        "settingsVersionLabel": "Settings version:"
       },
       "request": {
-        "changeReasonLabel": "‏Change reason",
-        "changeReasonPlaceholder": "‏Why is this change needed?",
-        "effectiveFromLabel": "‏Effective from",
-        "settingsJsonLabel": "‏Settings JSON",
-        "submit": "‏Submit request",
-        "submitting": "‏Submitting…",
-        "hint": "‏Requests are routed through the workflow approval queue.",
-        "errorFallback": "‏Request failed. Check inputs and try again.",
-        "successTitle": "‏Request queued",
-        "successSettingsVersion": "‏Settings version:",
-        "successDomainEvent": "‏Domain event:"
+        "changeReasonLabel": "Change reason",
+        "changeReasonPlaceholder": "Why is this change needed?",
+        "effectiveFromLabel": "Effective from",
+        "settingsJsonLabel": "Settings JSON",
+        "submit": "Submit request",
+        "submitting": "Submitting…",
+        "hint": "Requests are routed through the workflow approval queue.",
+        "errorFallback": "Request failed. Check inputs and try again.",
+        "successTitle": "Request queued",
+        "successSettingsVersion": "Settings version:",
+        "successDomainEvent": "Domain event:"
       }
     },
     "settingsRequestPage": {
@@ -3233,77 +3233,77 @@
         "action": "Request access from your organization admin, then refresh."
       },
       "actions": {
-        "backToCategories": "‏Back to settings categories"
+        "backToCategories": "Back to settings categories"
       },
-      "title": "‏{appLabel} settings request",
-      "description": "‏Submit settings changes through the workflow approval queue.",
+      "title": "{appLabel} settings request",
+      "description": "Submit settings changes through the workflow approval queue.",
       "errors": {
-        "loadCategories": "‏Unable to load settings categories.",
-        "noCategories": "‏No settings categories are registered yet.",
-        "previewFailed": "‏Unable to load settings preview.",
-        "noScopesConfigured": "‏No allowed scopes are configured for this category.",
-        "categoryRequired": "‏Category is required.",
-        "scopeTypeRequired": "‏Scope type is required.",
-        "settingsRequired": "‏Settings JSON is required.",
-        "scopeIdInvalid": "‏Scope id must be a valid UUID.",
-        "settingsInvalid": "‏Settings JSON must be valid JSON.",
-        "settingsNull": "‏Settings JSON must not be null.",
-        "effectiveInvalid": "‏Effective from must be a valid date.",
-        "submitFailed": "‏Unable to submit settings request.",
-        "settingsRequestRpcUnavailable": "‏Settings request service is syncing. Retry in a few seconds.",
-        "unavailableTitle": "‏Settings requests are unavailable.",
-        "unavailableAction": "‏Confirm settings registry access, then refresh or sign in again.",
-        "scopeNotAllowed": "‏Selected scope is not available for this settings category."
+        "loadCategories": "Unable to load settings categories.",
+        "noCategories": "No settings categories are registered yet.",
+        "previewFailed": "Unable to load settings preview.",
+        "noScopesConfigured": "No allowed scopes are configured for this category.",
+        "categoryRequired": "Category is required.",
+        "scopeTypeRequired": "Scope type is required.",
+        "settingsRequired": "Settings JSON is required.",
+        "scopeIdInvalid": "Scope id must be a valid UUID.",
+        "settingsInvalid": "Settings JSON must be valid JSON.",
+        "settingsNull": "Settings JSON must not be null.",
+        "effectiveInvalid": "Effective from must be a valid date.",
+        "submitFailed": "Unable to submit settings request.",
+        "settingsRequestRpcUnavailable": "Settings request service is syncing. Retry in a few seconds.",
+        "unavailableTitle": "Settings requests are unavailable.",
+        "unavailableAction": "Confirm settings registry access, then refresh or sign in again.",
+        "scopeNotAllowed": "Selected scope is not available for this settings category."
       }
     },
     "settings": {},
     "manualReview": {
-      "description": "‏Manual review tasks routed from workflow approvals and exception handling.",
+      "description": "Manual review tasks routed from workflow approvals and exception handling.",
       "sections": {
         "resolveTitle": "Resolution",
         "resolveDescription": "Approve or reject the workflow task."
       },
       "errors": {
-        "loadUser": "‏Unable to load user.",
-        "invalidTaskId": "‏Task id is missing or invalid.",
-        "selectOutcome": "‏Select approved or rejected.",
-        "resolveFailed": "‏Unable to resolve manual review task."
+        "loadUser": "Unable to load user.",
+        "invalidTaskId": "Task id is missing or invalid.",
+        "selectOutcome": "Select approved or rejected.",
+        "resolveFailed": "Unable to resolve manual review task."
       },
       "status": {
-        "unknown": "‏unknown"
+        "unknown": "unknown"
       },
       "blocked": {
-        "unavailable": "‏Resolution unavailable: {error}",
-        "noPermission": "‏You do not have permission to resolve manual review tasks.",
-        "alreadyResolved": "‏This task has already been resolved."
+        "unavailable": "Resolution unavailable: {error}",
+        "noPermission": "You do not have permission to resolve manual review tasks.",
+        "alreadyResolved": "This task has already been resolved."
       },
       "labels": {
-        "status": "‏Status",
-        "assignedTo": "‏Assigned to {assignee}",
-        "queue": "‏Queue: {queue}",
-        "resolvedAt": "‏Resolved at {time}"
+        "status": "Status",
+        "assignedTo": "Assigned to {assignee}",
+        "queue": "Queue: {queue}",
+        "resolvedAt": "Resolved at {time}"
       },
       "form": {
-        "blocked": "‏Resolution is not available for this task.",
+        "blocked": "Resolution is not available for this task.",
         "outcome": {
-          "label": "‏Outcome",
-          "placeholder": "‏Choose outcome",
-          "approved": "‏Approved",
-          "rejected": "‏Rejected"
+          "label": "Outcome",
+          "placeholder": "Choose outcome",
+          "approved": "Approved",
+          "rejected": "Rejected"
         },
         "notes": {
-          "label": "‏Resolution notes",
-          "placeholder": "‏Optional notes for the workflow log."
+          "label": "Resolution notes",
+          "placeholder": "Optional notes for the workflow log."
         },
         "actions": {
-          "resolve": "‏Resolve task",
-          "resolving": "‏Resolving…"
+          "resolve": "Resolve task",
+          "resolving": "Resolving…"
         },
-        "hint": "‏Resolution outcomes are logged in decision history.",
+        "hint": "Resolution outcomes are logged in decision history.",
         "errors": {
-          "generic": "‏Resolution failed. Check inputs and try again."
+          "generic": "Resolution failed. Check inputs and try again."
         },
-        "success": "‏Resolution saved.",
+        "success": "Resolution saved.",
         "unsavedWarning": "هل تريد مغادرة هذه المراجعة دون إرسال تغييراتك؟",
         "toast": {
           "submitted": "تم إرسال المراجعة",
@@ -3318,10 +3318,10 @@
         "action": "أعد المحاولة",
         "details": "التفاصيل: {details}",
         "detailsFallback": "خطأ غير معروف",
-        "detailsShow": "‏عرض التفاصيل",
-        "detailsHide": "‏إخفاء التفاصيل",
-        "detailsCopy": "‏نسخ التفاصيل",
-        "detailsCopied": "‏تم النسخ"
+        "detailsShow": "عرض التفاصيل",
+        "detailsHide": "إخفاء التفاصيل",
+        "detailsCopy": "نسخ التفاصيل",
+        "detailsCopied": "تم النسخ"
       },
       "empty": {
         "title": "لا يوجد شيء هنا بعد.",
@@ -3384,7 +3384,7 @@
         "draftId": "المسودة {id}",
         "draftStatus": "الحالة {status}",
         "settingsVersion": "الإعدادات {version}",
-        "scope": "النطاق {type} ‏{id}",
+        "scope": "النطاق {type} {id}",
         "version": "الإصدار {version}",
         "template": "القالب {key}",
         "blocks": "العناصر {count}",
@@ -3397,139 +3397,139 @@
         "publishDetail": "يكتب النشر إصدار إعدادات التصميم الساري للنطاق {scope}. وينشئ محرّك التصيير مواصفات قوالب ثابتة من هذا التصميم عند إنشاء الملصقات."
       },
       "page": {
-        "title": "‏مصمم الملصقات",
-        "description": "‏تصميم ملصقات ديناميكي مع سير عمل المسودات ومعاينة العرض وتكامل كتالوج الأصول.",
-        "deniedTitle": "‏تصميم ونشر قوالب الملصقات مع معاينة مباشرة وإدارة الأصول.",
-        "deniedMessage": "‏ليس لديك إذن لقراءة تهيئة مصمم الملصقات.",
-        "deniedAction": "‏اطلب من المسؤول منح صلاحية label_design.read.",
-        "deniedDetail": "‏الصفحة متاحة في كل من الكونسول والبوابة، لكن الإجراءات تبقى مقيدة بالصلاحيات.",
-        "writeEnabled": "‏الكتابة مفعّلة",
-        "readOnly": "‏للقراءة فقط",
-        "refresh": "‏تحديث",
-        "actionFailed": "‏فشل إجراء مصمم الملصقات.",
-        "actionFailedAction": "‏راجع التفاصيل وأعد المحاولة.",
-        "openAccessPolicy": "‏فتح سياسة الوصول"
+        "title": "مصمم الملصقات",
+        "description": "تصميم ملصقات ديناميكي مع سير عمل المسودات ومعاينة العرض وتكامل كتالوج الأصول.",
+        "deniedTitle": "تصميم ونشر قوالب الملصقات مع معاينة مباشرة وإدارة الأصول.",
+        "deniedMessage": "ليس لديك إذن لقراءة تهيئة مصمم الملصقات.",
+        "deniedAction": "اطلب من المسؤول منح صلاحية label_design.read.",
+        "deniedDetail": "الصفحة متاحة في كل من الكونسول والبوابة، لكن الإجراءات تبقى مقيدة بالصلاحيات.",
+        "writeEnabled": "الكتابة مفعّلة",
+        "readOnly": "للقراءة فقط",
+        "refresh": "تحديث",
+        "actionFailed": "فشل إجراء مصمم الملصقات.",
+        "actionFailedAction": "راجع التفاصيل وأعد المحاولة.",
+        "openAccessPolicy": "فتح سياسة الوصول"
       },
       "scope": {
-        "title": "‏النطاق",
-        "description": "‏يتم حل جميع القيم من خلال سلم الإعدادات للنطاق المحدد.",
-        "activeScope": "‏النطاق النشط",
-        "organization": "‏المؤسسة",
-        "loading": "‏جارٍ التحميل…",
+        "title": "النطاق",
+        "description": "يتم حل جميع القيم من خلال سلم الإعدادات للنطاق المحدد.",
+        "activeScope": "النطاق النشط",
+        "organization": "المؤسسة",
+        "loading": "جارٍ التحميل…",
         "tenantOption": "المستأجر • {id}",
         "clientOption": "العميل • {name}",
         "senderOption": "المرسِل • {name}"
       },
       "draft": {
-        "title": "‏سير عمل المسودات",
-        "description": "‏إنشاء وتحرير والتحقق من ونشر مسودات label_design مع كتابات آمنة وفق السياسة.",
-        "selectDraft": "‏اختر مسودة",
-        "draftLabel": "‏المسودة",
-        "draftName": "‏اسم المسودة",
-        "draftNamePlaceholder": "‏اسم مسودة الملصق",
-        "labelType": "‏نوع الملصق",
-        "draftJson": "‏JSON المسودة",
-        "createDraft": "‏إنشاء مسودة",
-        "forkDraft": "‏نسخ كمسودة جديدة",
-        "creating": "‏جارٍ الإنشاء…",
-        "saveDraft": "‏حفظ المسودة",
-        "saving": "‏جارٍ الحفظ…",
-        "validate": "‏التحقق",
-        "validating": "‏جارٍ التحقق…",
-        "publish": "‏نشر",
-        "publishing": "‏جارٍ النشر…",
-        "tabVisual": "‏مرئي",
-        "tabCode": "‏كود",
-        "loadingVisualEditor": "‏جارٍ تحميل المحرر المرئي…",
+        "title": "سير عمل المسودات",
+        "description": "إنشاء وتحرير والتحقق من ونشر مسودات label_design مع كتابات آمنة وفق السياسة.",
+        "selectDraft": "اختر مسودة",
+        "draftLabel": "المسودة",
+        "draftName": "اسم المسودة",
+        "draftNamePlaceholder": "اسم مسودة الملصق",
+        "labelType": "نوع الملصق",
+        "draftJson": "JSON المسودة",
+        "createDraft": "إنشاء مسودة",
+        "forkDraft": "نسخ كمسودة جديدة",
+        "creating": "جارٍ الإنشاء…",
+        "saveDraft": "حفظ المسودة",
+        "saving": "جارٍ الحفظ…",
+        "validate": "التحقق",
+        "validating": "جارٍ التحقق…",
+        "publish": "نشر",
+        "publishing": "جارٍ النشر…",
+        "tabVisual": "مرئي",
+        "tabCode": "كود",
+        "loadingVisualEditor": "جارٍ تحميل المحرر المرئي…",
         "visualEditorFailed": "تعذّر تحميل المحرر المرئي. انتقل إلى تبويب «كود» لمتابعة التحرير."
       },
       "preview": {
-        "title": "‏المعاينة",
+        "title": "المعاينة",
         "description": "اختر شحنة وحمّل بياناتها النموذجية ثم عاين الملصق.",
-        "shipment": "‏الشحنة",
-        "selectShipment": "‏اختر شحنة",
-        "shipmentBox": "‏صندوق الشحنة",
-        "autoFirstBox": "‏تلقائي (الصندوق الأول)",
+        "shipment": "الشحنة",
+        "selectShipment": "اختر شحنة",
+        "shipmentBox": "صندوق الشحنة",
+        "autoFirstBox": "تلقائي (الصندوق الأول)",
         "loadSample": "تحميل بيانات نموذجية",
-        "loadingSample": "‏جارٍ التحميل…",
-        "previewBtn": "‏معاينة",
-        "rendering": "‏جارٍ العرض…",
+        "loadingSample": "جارٍ التحميل…",
+        "previewBtn": "معاينة",
+        "rendering": "جارٍ العرض…",
         "samplePayload": "بيانات نموذجية",
         "previewResponse": "تفاصيل المعاينة",
         "showDetails": "إظهار تفاصيل المعاينة",
         "hideDetails": "إخفاء تفاصيل المعاينة",
         "pdfUnavailable": "تعذّر فتح معاينة PDF. راجع تفاصيل المعاينة أدناه.",
-        "pdfEmpty": "‏شغّل المعاينة لعرض PDF",
-        "pdfLoading": "‏جارٍ تحميل PDF…",
-        "pdfError": "‏فشل تحميل PDF: {error}",
-        "zoomFit": "‏ملاءمة",
-        "prevPage": "‏السابق",
-        "nextPage": "‏التالي",
-        "showDebug": "‏إظهار الاستجابة الخام (تصحيح)",
-        "hideDebug": "‏إخفاء الاستجابة الخام",
+        "pdfEmpty": "شغّل المعاينة لعرض PDF",
+        "pdfLoading": "جارٍ تحميل PDF…",
+        "pdfError": "فشل تحميل PDF: {error}",
+        "zoomFit": "ملاءمة",
+        "prevPage": "السابق",
+        "nextPage": "التالي",
+        "showDebug": "إظهار الاستجابة الخام (تصحيح)",
+        "hideDebug": "إخفاء الاستجابة الخام",
         "pdfLoadFailed": "تعذّر تحميل ملف PDF.",
         "boxOption": "الصندوق {number}"
       },
       "assets": {
-        "title": "‏الأصول",
-        "description": "‏إدارة أصول على مستوى المؤسسة عبر واجهة label-designer-assets.",
-        "noAssets": "‏لم يتم رفع أصول لهذه المؤسسة.",
-        "open": "‏فتح",
-        "delete": "‏حذف",
-        "dropzoneText": "‏اسحب وأفلت أو انقر للرفع",
-        "dropzoneHover": "‏أفلت الملفات هنا",
-        "maxSize": "‏الحد الأقصى {size} ميغابايت لكل ملف",
-        "fileTooLarge": "‏الملف \"{name}\" يتجاوز حد {size} ميغابايت.",
-        "selectAsset": "‏اختر أصل",
-        "searchAssets": "‏البحث في الأصول…",
-        "noAssetsFound": "‏لم يتم العثور على أصول.",
+        "title": "الأصول",
+        "description": "إدارة أصول على مستوى المؤسسة عبر واجهة label-designer-assets.",
+        "noAssets": "لم يتم رفع أصول لهذه المؤسسة.",
+        "open": "فتح",
+        "delete": "حذف",
+        "dropzoneText": "اسحب وأفلت أو انقر للرفع",
+        "dropzoneHover": "أفلت الملفات هنا",
+        "maxSize": "الحد الأقصى {size} ميغابايت لكل ملف",
+        "fileTooLarge": "الملف \"{name}\" يتجاوز حد {size} ميغابايت.",
+        "selectAsset": "اختر أصل",
+        "searchAssets": "البحث في الأصول…",
+        "noAssetsFound": "لم يتم العثور على أصول.",
         "close": "إغلاق",
         "readFileFailed": "تعذّرت قراءة الملف."
       },
       "effectiveConfig": {
-        "title": "‏التهيئة الفعّالة",
-        "description": "‏قيم النطاق المحلولة المستخدمة في المعاينة/النشر ومعروضة لاستكشاف الأخطاء.",
-        "labelDesign": "‏label_design",
-        "printProfile": "‏label_print_profile",
-        "renderPolicy": "‏label_render_policy",
-        "fieldCatalog": "‏label_field_catalog",
-        "mediaCatalog": "‏label_media_catalog"
+        "title": "التهيئة الفعّالة",
+        "description": "قيم النطاق المحلولة المستخدمة في المعاينة/النشر ومعروضة لاستكشاف الأخطاء.",
+        "labelDesign": "label_design",
+        "printProfile": "label_print_profile",
+        "renderPolicy": "label_render_policy",
+        "fieldCatalog": "label_field_catalog",
+        "mediaCatalog": "label_media_catalog"
       },
       "canvas": {
-        "hideGrid": "‏إخفاء الشبكة",
-        "showGrid": "‏إظهار الشبكة",
-        "dimensions": "‏{width}\" × {height}\" @ {dpi} DPI",
-        "blocks": "‏الكتل",
-        "fields": "‏الحقول ({count})",
-        "searchFields": "‏البحث في الحقول…",
-        "noFieldsMatch": "‏لا توجد حقول مطابقة.",
-        "addBlock": "‏+إضافة",
-        "undo": "‏تراجع",
-        "redo": "‏إعادة",
-        "copy": "‏نسخ",
-        "paste": "‏لصق",
-        "duplicate": "‏تكرار",
-        "delete": "‏حذف",
-        "nBlocksSelected": "‏{count} كتل محددة",
-        "snapToGrid": "‏مغناطيس",
-        "alignLeft": "‏محاذاة لليسار",
-        "alignCenter": "‏توسيط أفقي",
-        "alignRight": "‏محاذاة لليمين",
-        "alignTop": "‏محاذاة للأعلى",
-        "alignMiddle": "‏توسيط عمودي",
-        "alignBottom": "‏محاذاة للأسفل",
-        "distributeH": "‏توزيع أفقي",
-        "distributeV": "‏توزيع عمودي",
-        "bringForward": "‏تقديم للأمام",
-        "sendBackward": "‏إرسال للخلف",
-        "bringToFront": "‏نقل للمقدمة",
-        "sendToBack": "‏نقل للخلفية",
-        "layers": "‏الطبقات",
-        "visible": "‏مرئي",
-        "hidden": "‏مخفي",
-        "locked": "‏مقفل",
-        "unlocked": "‏غير مقفل",
-        "keyboardShortcuts": "‏اختصارات لوحة المفاتيح",
+        "hideGrid": "إخفاء الشبكة",
+        "showGrid": "إظهار الشبكة",
+        "dimensions": "{width}\" × {height}\" @ {dpi} DPI",
+        "blocks": "الكتل",
+        "fields": "الحقول ({count})",
+        "searchFields": "البحث في الحقول…",
+        "noFieldsMatch": "لا توجد حقول مطابقة.",
+        "addBlock": "+إضافة",
+        "undo": "تراجع",
+        "redo": "إعادة",
+        "copy": "نسخ",
+        "paste": "لصق",
+        "duplicate": "تكرار",
+        "delete": "حذف",
+        "nBlocksSelected": "{count} كتل محددة",
+        "snapToGrid": "مغناطيس",
+        "alignLeft": "محاذاة لليسار",
+        "alignCenter": "توسيط أفقي",
+        "alignRight": "محاذاة لليمين",
+        "alignTop": "محاذاة للأعلى",
+        "alignMiddle": "توسيط عمودي",
+        "alignBottom": "محاذاة للأسفل",
+        "distributeH": "توزيع أفقي",
+        "distributeV": "توزيع عمودي",
+        "bringForward": "تقديم للأمام",
+        "sendBackward": "إرسال للخلف",
+        "bringToFront": "نقل للمقدمة",
+        "sendToBack": "نقل للخلفية",
+        "layers": "الطبقات",
+        "visible": "مرئي",
+        "hidden": "مخفي",
+        "locked": "مقفل",
+        "unlocked": "غير مقفل",
+        "keyboardShortcuts": "اختصارات لوحة المفاتيح",
         "blockCatalog": {
           "text": "نص",
           "barcode": "باركود",
@@ -3554,46 +3554,46 @@
         }
       },
       "blockProps": {
-        "textBlock": "‏كتلة نص",
-        "barcodeBlock": "‏كتلة باركود",
-        "imageBlock": "‏كتلة صورة",
-        "lineBlock": "‏كتلة خط",
-        "rectBlock": "‏كتلة مستطيل",
-        "valuePath": "‏مسار القيمة",
-        "fallback": "‏البديل",
-        "fontSize": "‏حجم الخط",
-        "font": "‏الخط",
-        "fontRegular": "‏عادي",
-        "fontBold": "‏عريض",
-        "color": "‏اللون",
-        "align": "‏المحاذاة",
-        "valign": "‏المحاذاة العمودية",
-        "wrap": "‏التفاف",
-        "barcodeType": "‏نوع الباركود",
-        "code128": "‏Code128",
-        "qrCode": "‏رمز QR",
-        "assetRef": "‏مرجع الأصل",
-        "stroke": "‏الحد",
-        "fill": "‏التعبئة",
-        "rotation": "‏الدوران",
-        "locked": "‏مقفل",
-        "unlocked": "‏غير مقفل",
-        "blockName": "‏الاسم",
-        "barcodeQualityOk": "‏جيد",
-        "barcodeQualityWarn": "‏معرض للخطر",
-        "barcodeQualityBad": "‏غير قابل للمسح",
-        "moduleWidth": "‏عرض الوحدة",
-        "quietZone": "‏المنطقة الهادئة",
-        "humanReadable": "‏قابل للقراءة",
-        "errorCorrection": "‏تصحيح الأخطاء",
-        "ean13": "‏EAN-13",
-        "upcA": "‏UPC-A",
-        "code39": "‏Code 39",
-        "pdf417": "‏PDF417",
-        "dataMatrix": "‏DataMatrix",
-        "barcodeDataInvalid": "‏غير صالح",
-        "barcodeDataValid": "‏صالح",
-        "advancedSettings": "‏متقدم",
+        "textBlock": "كتلة نص",
+        "barcodeBlock": "كتلة باركود",
+        "imageBlock": "كتلة صورة",
+        "lineBlock": "كتلة خط",
+        "rectBlock": "كتلة مستطيل",
+        "valuePath": "مسار القيمة",
+        "fallback": "البديل",
+        "fontSize": "حجم الخط",
+        "font": "الخط",
+        "fontRegular": "عادي",
+        "fontBold": "عريض",
+        "color": "اللون",
+        "align": "المحاذاة",
+        "valign": "المحاذاة العمودية",
+        "wrap": "التفاف",
+        "barcodeType": "نوع الباركود",
+        "code128": "Code128",
+        "qrCode": "رمز QR",
+        "assetRef": "مرجع الأصل",
+        "stroke": "الحد",
+        "fill": "التعبئة",
+        "rotation": "الدوران",
+        "locked": "مقفل",
+        "unlocked": "غير مقفل",
+        "blockName": "الاسم",
+        "barcodeQualityOk": "جيد",
+        "barcodeQualityWarn": "معرض للخطر",
+        "barcodeQualityBad": "غير قابل للمسح",
+        "moduleWidth": "عرض الوحدة",
+        "quietZone": "المنطقة الهادئة",
+        "humanReadable": "قابل للقراءة",
+        "errorCorrection": "تصحيح الأخطاء",
+        "ean13": "EAN-13",
+        "upcA": "UPC-A",
+        "code39": "Code 39",
+        "pdf417": "PDF417",
+        "dataMatrix": "DataMatrix",
+        "barcodeDataInvalid": "غير صالح",
+        "barcodeDataValid": "صالح",
+        "advancedSettings": "متقدم",
         "valuePathPlaceholder": "مثال: shipment.tracking_number",
         "assetRefPlaceholder": "مثال: logo_png",
         "alignLeft": "يسار",
@@ -3608,13 +3608,13 @@
         "placeholderImage": "صورة"
       },
       "timeline": {
-        "noDrafts": "‏لا توجد مسودات بعد."
+        "noDrafts": "لا توجد مسودات بعد."
       },
       "diff": {
-        "changes": "‏{count} تغيير(ات)",
-        "showUnchanged": "‏إظهار غير المتغير",
-        "key": "‏المفتاح",
-        "noDifferences": "‏لم يتم العثور على اختلافات."
+        "changes": "{count} تغيير(ات)",
+        "showUnchanged": "إظهار غير المتغير",
+        "key": "المفتاح",
+        "noDifferences": "لم يتم العثور على اختلافات."
       }
     },
     "charts": {
@@ -4008,83 +4008,83 @@
       }
     },
     "reporting": {
-      "title": "‏التقارير والتحليلات",
-      "subtitle": "‏المقاييس التشغيلية والاتجاهات.",
+      "title": "التقارير والتحليلات",
+      "subtitle": "المقاييس التشغيلية والاتجاهات.",
       "errors": {
-        "loadFailed": "‏تعذر تحميل بيانات التقارير."
+        "loadFailed": "تعذر تحميل بيانات التقارير."
       },
-      "unavailableTitle": "‏التقارير غير متاحة.",
-      "emptyTitle": "‏لا توجد بيانات تقارير.",
-      "emptyDescription": "‏قم بتوصيل مصدر بيانات التقارير أو أنشئ شحنات لعرض التحليلات.",
-      "dateRangeLabel": "‏النطاق الزمني",
-      "range7d": "‏آخر 7 أيام",
-      "range30d": "‏آخر 30 يوم",
-      "range90d": "‏آخر 90 يوم",
-      "rangeAll": "‏كل الوقت",
-      "kpiTitle": "‏مؤشرات الأداء الرئيسية",
-      "kpiTotalShipments": "‏إجمالي الشحنات",
-      "kpiActiveDeliveries": "‏التوصيلات النشطة",
-      "kpiDelivered": "‏تم التوصيل",
-      "kpiPendingExceptions": "‏الاستثناءات المعلقة",
-      "kpiDeliveryRate": "‏معدل التوصيل",
-      "kpiPending": "‏قيد الانتظار",
-      "statusTitle": "‏توزيع حالة الشحنات",
-      "statusCenter": "‏الإجمالي",
-      "statusDelivered": "‏تم التوصيل",
-      "statusInTransit": "‏قيد النقل",
-      "statusOutForDelivery": "‏خارج للتوصيل",
-      "statusPending": "‏قيد الانتظار",
-      "statusExceptions": "‏استثناءات",
-      "statusCancelled": "‏ملغاة",
-      "statusReturned": "‏مرتجعة",
-      "trendTitle": "‏حجم الشحنات اليومي",
-      "exportCsv": "‏تصدير CSV"
+      "unavailableTitle": "التقارير غير متاحة.",
+      "emptyTitle": "لا توجد بيانات تقارير.",
+      "emptyDescription": "قم بتوصيل مصدر بيانات التقارير أو أنشئ شحنات لعرض التحليلات.",
+      "dateRangeLabel": "النطاق الزمني",
+      "range7d": "آخر 7 أيام",
+      "range30d": "آخر 30 يوم",
+      "range90d": "آخر 90 يوم",
+      "rangeAll": "كل الوقت",
+      "kpiTitle": "مؤشرات الأداء الرئيسية",
+      "kpiTotalShipments": "إجمالي الشحنات",
+      "kpiActiveDeliveries": "التوصيلات النشطة",
+      "kpiDelivered": "تم التوصيل",
+      "kpiPendingExceptions": "الاستثناءات المعلقة",
+      "kpiDeliveryRate": "معدل التوصيل",
+      "kpiPending": "قيد الانتظار",
+      "statusTitle": "توزيع حالة الشحنات",
+      "statusCenter": "الإجمالي",
+      "statusDelivered": "تم التوصيل",
+      "statusInTransit": "قيد النقل",
+      "statusOutForDelivery": "خارج للتوصيل",
+      "statusPending": "قيد الانتظار",
+      "statusExceptions": "استثناءات",
+      "statusCancelled": "ملغاة",
+      "statusReturned": "مرتجعة",
+      "trendTitle": "حجم الشحنات اليومي",
+      "exportCsv": "تصدير CSV"
     },
     "shipmentAmendCancel": {
-      "sectionTitle": "‏تعديل / إلغاء",
-      "sectionDescription": "‏يتم تطبيق قفل ما قبل الإرسال المؤقت فقط من سياسة عمليات الشحن حتى يتم اعتماد مصدر الحقيقة لتجميد المسار.",
-      "tracking": "‏التتبع",
-      "currentStatus": "‏الحالة الحالية",
-      "unknown": "‏غير معروف",
-      "lockSource": "‏مصدر القفل",
-      "modifyShipment": "‏تعديل الشحنة",
-      "serviceType": "‏نوع الخدمة",
-      "serviceLevel": "‏مستوى الخدمة",
-      "clientReference": "‏مرجع العميل",
-      "carrierReference": "‏مرجع الناقل",
-      "specialInstructions": "‏تعليمات خاصة",
-      "codAmount": "‏مبلغ الدفع عند الاستلام",
-      "metadataJson": "‏بيانات وصفية JSON",
-      "referencesJson": "‏مراجع JSON",
-      "saving": "‏جارٍ الحفظ...",
-      "applyModify": "‏تطبيق التعديل",
-      "allowedStatuses": "‏الحالات المسموحة",
-      "noStatusesConfigured": "‏لا توجد حالات مُعدَّة",
-      "reschedule": "‏إعادة الجدولة",
-      "promisedDeliveryDate": "‏تاريخ التسليم الموعود",
-      "reserveSlot": "‏حجز موعد",
-      "updateAddress": "‏تحديث العنوان",
-      "addressLine1": "‏سطر العنوان 1",
-      "addressLine2": "‏سطر العنوان 2",
-      "city": "‏المدينة",
-      "provinceRegion": "‏المنطقة / المحافظة",
-      "country": "‏الدولة",
-      "postalCode": "‏الرمز البريدي",
-      "district": "‏الحي",
-      "buildingNumber": "‏رقم المبنى",
-      "rawInputNotes": "‏إدخال مباشر / ملاحظات المشغل",
-      "additionalDirections": "‏توجيهات إضافية",
-      "applyAddressChange": "‏تطبيق تغيير العنوان",
-      "softCancelShipment": "‏إلغاء مبدئي للشحنة",
-      "reason": "‏السبب",
-      "softCancel": "‏إلغاء مبدئي",
-      "shipmentUpdated": "‏تم تحديث الشحنة.",
-      "amendCancelFailed": "‏فشل تعديل/إلغاء الشحنة",
+      "sectionTitle": "تعديل / إلغاء",
+      "sectionDescription": "يتم تطبيق قفل ما قبل الإرسال المؤقت فقط من سياسة عمليات الشحن حتى يتم اعتماد مصدر الحقيقة لتجميد المسار.",
+      "tracking": "التتبع",
+      "currentStatus": "الحالة الحالية",
+      "unknown": "غير معروف",
+      "lockSource": "مصدر القفل",
+      "modifyShipment": "تعديل الشحنة",
+      "serviceType": "نوع الخدمة",
+      "serviceLevel": "مستوى الخدمة",
+      "clientReference": "مرجع العميل",
+      "carrierReference": "مرجع الناقل",
+      "specialInstructions": "تعليمات خاصة",
+      "codAmount": "مبلغ الدفع عند الاستلام",
+      "metadataJson": "بيانات وصفية JSON",
+      "referencesJson": "مراجع JSON",
+      "saving": "جارٍ الحفظ...",
+      "applyModify": "تطبيق التعديل",
+      "allowedStatuses": "الحالات المسموحة",
+      "noStatusesConfigured": "لا توجد حالات مُعدَّة",
+      "reschedule": "إعادة الجدولة",
+      "promisedDeliveryDate": "تاريخ التسليم الموعود",
+      "reserveSlot": "حجز موعد",
+      "updateAddress": "تحديث العنوان",
+      "addressLine1": "سطر العنوان 1",
+      "addressLine2": "سطر العنوان 2",
+      "city": "المدينة",
+      "provinceRegion": "المنطقة / المحافظة",
+      "country": "الدولة",
+      "postalCode": "الرمز البريدي",
+      "district": "الحي",
+      "buildingNumber": "رقم المبنى",
+      "rawInputNotes": "إدخال مباشر / ملاحظات المشغل",
+      "additionalDirections": "توجيهات إضافية",
+      "applyAddressChange": "تطبيق تغيير العنوان",
+      "softCancelShipment": "إلغاء مبدئي للشحنة",
+      "reason": "السبب",
+      "softCancel": "إلغاء مبدئي",
+      "shipmentUpdated": "تم تحديث الشحنة.",
+      "amendCancelFailed": "فشل تعديل/إلغاء الشحنة",
       "returnToOriginShipment": "إرجاع الشحنة إلى المنشأ",
       "returnReason": "سبب الإرجاع",
       "returnToOrigin": "بدء الإرجاع",
-      "amendCancelFailedMessage": "‏فشل تعديل/إلغاء الشحنة.",
-      "unsavedWarning": "‏لديك تغييرات غير محفوظة في تعديل الشحنة. هل أنت متأكد أنك تريد المغادرة؟",
+      "amendCancelFailedMessage": "فشل تعديل/إلغاء الشحنة.",
+      "unsavedWarning": "لديك تغييرات غير محفوظة في تعديل الشحنة. هل أنت متأكد أنك تريد المغادرة؟",
       "operationNames": {
         "modify": "التعديل",
         "reschedule": "إعادة الجدولة",
@@ -4138,70 +4138,70 @@
       "executionDescription": "يبدأ كل إجراء تشغيلًا فعليًا لسير العمل ويحاول تنفيذًا فوريًا محدودًا للحصول على نتيجة مباشرة."
     },
     "shipmentCreate": {
-      "organization": "‏المنظمة",
-      "unavailable": "‏غير متاح",
-      "sessionScope": "‏نطاق الجلسة",
-      "requiresOrgSession": "‏إنشاء الشحنة يتطلب جلسة ضمن نطاق منظمة.",
-      "serviceTypeRequired": "‏نوع الخدمة مطلوب.",
-      "clientIdRequired": "‏معرّف العميل مطلوب لهذا النطاق.",
-      "noCreatePermission": "‏ليس لديك صلاحية لإنشاء شحنات.",
-      "permissionsUnavailable": "‏صلاحيات إنشاء الشحنات غير متاحة.",
-      "noCreatePermissionSurface": "‏ليس لديك صلاحية لإنشاء شحنات من هذا السطح.",
-      "permissionsUnavailableSession": "‏صلاحيات إنشاء الشحنات غير متاحة لهذه الجلسة.",
-      "shipmentCreated": "‏تم إنشاء الشحنة",
-      "existingShipmentReused": "‏تم إعادة استخدام شحنة موجودة",
-      "createFailed": "‏فشل إنشاء الشحنة",
-      "savedUnconfirmed": "‏تعذّر تأكيد الشحنة المحفوظة بعد. تحقّق مرة أخرى قبل المتابعة.",
-      "backToShipments": "‏العودة إلى الشحنات",
-      "creating": "‏جارٍ الإنشاء...",
-      "createShipment": "‏إنشاء شحنة",
-      "draftRestored": "‏تمت استعادة المسودة من جلسة سابقة.",
-      "keep": "‏الاحتفاظ",
-      "discard": "‏تجاهل",
-      "coreShipment": "‏بيانات الشحنة الأساسية",
-      "recipient": "‏المستلم",
-      "destinationAddress": "‏عنوان الوجهة",
-      "originAddress": "‏عنوان المصدر",
-      "boxes": "‏الصناديق",
-      "boxLabel": "‏صندوق {number}",
-      "remove": "‏إزالة",
-      "addBox": "‏+ إضافة صندوق",
-      "referenceNumbers": "‏أرقام المراجع",
-      "noReferences": "‏لم يتم إضافة أرقام مراجع.",
-      "addReference": "‏+ إضافة مرجع",
-      "clientScope": "‏نطاق العميل",
-      "senderScope": "‏نطاق المرسل",
-      "tenantScope": "‏نطاق المستأجر",
-      "platformScope": "‏نطاق المنصة",
-      "scopedSession": "‏جلسة محددة النطاق",
-      "fragile": "‏قابل للكسر",
-      "optional": "‏اختياري",
-      "fieldFullAddress": "‏العنوان الكامل",
-      "fieldCity": "‏المدينة",
-      "fieldProvince": "‏المنطقة",
-      "fieldCountry": "‏الدولة",
-      "fieldPostalCode": "‏الرمز البريدي",
-      "fieldBuildingNumber": "‏رقم المبنى",
-      "fieldAdditionalDirections": "‏توجيهات إضافية",
-      "fieldClient": "‏العميل",
-      "fieldSender": "‏المرسل",
-      "fieldServiceType": "‏نوع الخدمة",
-      "fieldStatus": "‏الحالة",
-      "fieldTrackingNumber": "‏رقم التتبع",
-      "fieldClientReference": "‏مرجع العميل",
-      "fieldCarrierReference": "‏مرجع الناقل",
-      "fieldName": "‏الاسم",
-      "fieldPhoneNumber": "‏رقم الهاتف",
-      "fieldEmail": "‏البريد الإلكتروني",
-      "fieldPreferredLanguage": "‏اللغة المفضلة",
-      "fieldBoxNumber": "‏رقم الصندوق",
-      "fieldWeightKg": "‏الوزن (كجم)",
-      "fieldLengthCm": "‏الطول (سم)",
-      "fieldWidthCm": "‏العرض (سم)",
-      "fieldHeightCm": "‏الارتفاع (سم)",
-      "fieldContentsDescription": "‏وصف المحتويات",
-      "fieldType": "‏النوع",
-      "fieldValue": "‏القيمة",
+      "organization": "المنظمة",
+      "unavailable": "غير متاح",
+      "sessionScope": "نطاق الجلسة",
+      "requiresOrgSession": "إنشاء الشحنة يتطلب جلسة ضمن نطاق منظمة.",
+      "serviceTypeRequired": "نوع الخدمة مطلوب.",
+      "clientIdRequired": "معرّف العميل مطلوب لهذا النطاق.",
+      "noCreatePermission": "ليس لديك صلاحية لإنشاء شحنات.",
+      "permissionsUnavailable": "صلاحيات إنشاء الشحنات غير متاحة.",
+      "noCreatePermissionSurface": "ليس لديك صلاحية لإنشاء شحنات من هذا السطح.",
+      "permissionsUnavailableSession": "صلاحيات إنشاء الشحنات غير متاحة لهذه الجلسة.",
+      "shipmentCreated": "تم إنشاء الشحنة",
+      "existingShipmentReused": "تم إعادة استخدام شحنة موجودة",
+      "createFailed": "فشل إنشاء الشحنة",
+      "savedUnconfirmed": "تعذّر تأكيد الشحنة المحفوظة بعد. تحقّق مرة أخرى قبل المتابعة.",
+      "backToShipments": "العودة إلى الشحنات",
+      "creating": "جارٍ الإنشاء...",
+      "createShipment": "إنشاء شحنة",
+      "draftRestored": "تمت استعادة المسودة من جلسة سابقة.",
+      "keep": "الاحتفاظ",
+      "discard": "تجاهل",
+      "coreShipment": "بيانات الشحنة الأساسية",
+      "recipient": "المستلم",
+      "destinationAddress": "عنوان الوجهة",
+      "originAddress": "عنوان المصدر",
+      "boxes": "الصناديق",
+      "boxLabel": "صندوق {number}",
+      "remove": "إزالة",
+      "addBox": "+ إضافة صندوق",
+      "referenceNumbers": "أرقام المراجع",
+      "noReferences": "لم يتم إضافة أرقام مراجع.",
+      "addReference": "+ إضافة مرجع",
+      "clientScope": "نطاق العميل",
+      "senderScope": "نطاق المرسل",
+      "tenantScope": "نطاق المستأجر",
+      "platformScope": "نطاق المنصة",
+      "scopedSession": "جلسة محددة النطاق",
+      "fragile": "قابل للكسر",
+      "optional": "اختياري",
+      "fieldFullAddress": "العنوان الكامل",
+      "fieldCity": "المدينة",
+      "fieldProvince": "المنطقة",
+      "fieldCountry": "الدولة",
+      "fieldPostalCode": "الرمز البريدي",
+      "fieldBuildingNumber": "رقم المبنى",
+      "fieldAdditionalDirections": "توجيهات إضافية",
+      "fieldClient": "العميل",
+      "fieldSender": "المرسل",
+      "fieldServiceType": "نوع الخدمة",
+      "fieldStatus": "الحالة",
+      "fieldTrackingNumber": "رقم التتبع",
+      "fieldClientReference": "مرجع العميل",
+      "fieldCarrierReference": "مرجع الناقل",
+      "fieldName": "الاسم",
+      "fieldPhoneNumber": "رقم الهاتف",
+      "fieldEmail": "البريد الإلكتروني",
+      "fieldPreferredLanguage": "اللغة المفضلة",
+      "fieldBoxNumber": "رقم الصندوق",
+      "fieldWeightKg": "الوزن (كجم)",
+      "fieldLengthCm": "الطول (سم)",
+      "fieldWidthCm": "العرض (سم)",
+      "fieldHeightCm": "الارتفاع (سم)",
+      "fieldContentsDescription": "وصف المحتويات",
+      "fieldType": "النوع",
+      "fieldValue": "القيمة",
       "unsavedDraftWarning": "لديك مسودة شحنة غير محفوظة.",
       "serviceOfferingRequired": "عرض الخدمة مطلوب.",
       "destinationAddressRequired": "سطر عنوان الوجهة 1 والمدينة مطلوبان عند إدخال عنوان.",
@@ -4236,50 +4236,50 @@
       "checkPersistedShipment": "التحقق من الشحنة المحفوظة"
     },
     "shipmentCreatePage": {
-      "title": "‏إنشاء شحنة",
-      "description": "‏أنشئ شحنة بجميع التفاصيل — المستلم، العناوين، الصناديق، والمراجع — في نموذج واحد.",
-      "sectionTitle": "‏تفاصيل الشحنة",
-      "sectionDescription": "‏املأ الحقول الأساسية للشحنة. وسّع الأقسام الإضافية لإضافة المستلم والعناوين والصناديق وأرقام المراجع.",
+      "title": "إنشاء شحنة",
+      "description": "أنشئ شحنة بجميع التفاصيل — المستلم، العناوين، الصناديق، والمراجع — في نموذج واحد.",
+      "sectionTitle": "تفاصيل الشحنة",
+      "sectionDescription": "املأ الحقول الأساسية للشحنة. وسّع الأقسام الإضافية لإضافة المستلم والعناوين والصناديق وأرقام المراجع.",
       "manualDescription": "أنشئ الشحنات من وحدة التحكم أو البوابة عبر مسار سير عمل الحجز/الإنشاء المعتمد.",
       "manualSectionDescription": "يحدد الإنشاء اليدوي النطاق عند الإرسال، ويحجز رقم التتبع عند عدم إدخاله، ويعيد استخدام الشحنات الموجودة عند تطابق المفاتيح المكررة."
     },
     "notificationCenter": {
-      "title": "‏الإشعارات",
-      "markAllRead": "‏تحديد الكل كمقروء",
-      "noNotifications": "‏لا توجد إشعارات",
+      "title": "الإشعارات",
+      "markAllRead": "تحديد الكل كمقروء",
+      "noNotifications": "لا توجد إشعارات",
       "ariaUnread": "الإشعارات (غير المقروءة: {count})"
     },
     "keyboardShortcutsHelp": {
-      "title": "‏اختصارات لوحة المفاتيح"
+      "title": "اختصارات لوحة المفاتيح"
     },
     "podViewer": {
-      "capturedAt": "‏وقت الالتقاط",
-      "receivedBy": "‏استلمه",
-      "completion": "‏الإتمام",
-      "otpVerified": "‏تحقق OTP",
-      "confirmed": "‏مؤكد",
-      "notConfirmed": "‏غير مؤكد",
-      "gpsLocation": "‏موقع GPS",
-      "accuracy": "‏{meters}م دقة",
-      "photos": "‏صور ({count})",
-      "photoAlt": "‏صورة إثبات التسليم {number}",
-      "signature": "‏التوقيع",
-      "signatureAlt": "‏توقيع التسليم",
-      "notes": "‏ملاحظات",
-      "photoEnlarged": "‏صورة إثبات التسليم مكبرة",
+      "capturedAt": "وقت الالتقاط",
+      "receivedBy": "استلمه",
+      "completion": "الإتمام",
+      "otpVerified": "تحقق OTP",
+      "confirmed": "مؤكد",
+      "notConfirmed": "غير مؤكد",
+      "gpsLocation": "موقع GPS",
+      "accuracy": "{meters}م دقة",
+      "photos": "صور ({count})",
+      "photoAlt": "صورة إثبات التسليم {number}",
+      "signature": "التوقيع",
+      "signatureAlt": "توقيع التسليم",
+      "notes": "ملاحظات",
+      "photoEnlarged": "صورة إثبات التسليم مكبرة",
       "close": "إغلاق"
     },
     "integrationHealth": {
-      "total": "‏الإجمالي",
-      "healthy": "‏سليم",
-      "degraded": "‏متدهور",
-      "down": "‏متوقف",
-      "integration": "‏التكامل",
-      "type": "‏النوع",
-      "status": "‏الحالة",
-      "successPercent": "‏نسبة النجاح %",
-      "calls": "‏الاستدعاءات",
-      "avgResponse": "‏متوسط الاستجابة",
+      "total": "الإجمالي",
+      "healthy": "سليم",
+      "degraded": "متدهور",
+      "down": "متوقف",
+      "integration": "التكامل",
+      "type": "النوع",
+      "status": "الحالة",
+      "successPercent": "نسبة النجاح %",
+      "calls": "الاستدعاءات",
+      "avgResponse": "متوسط الاستجابة",
       "responseMs": "{ms} مللي ثانية"
     },
     "webhookTester": {
@@ -4311,132 +4311,132 @@
       }
     },
     "commentThread": {
-      "noComments": "‏لا توجد تعليقات بعد",
-      "unknownUser": "‏غير معروف",
-      "placeholder": "‏اكتب تعليقًا...",
-      "send": "‏إرسال"
+      "noComments": "لا توجد تعليقات بعد",
+      "unknownUser": "غير معروف",
+      "placeholder": "اكتب تعليقًا...",
+      "send": "إرسال"
     },
     "onboardingChecklist": {
-      "defaultTitle": "‏البدء",
-      "allCompleted": "‏تم إكمال جميع الخطوات!",
-      "progress": "‏{completed} من {total} خطوات مكتملة",
-      "dismissAriaLabel": "‏تجاهل قائمة الإعداد"
+      "defaultTitle": "البدء",
+      "allCompleted": "تم إكمال جميع الخطوات!",
+      "progress": "{completed} من {total} خطوات مكتملة",
+      "dismissAriaLabel": "تجاهل قائمة الإعداد"
     },
     "kanbanBoard": {
-      "noItems": "‏لا توجد عناصر",
-      "moveTo": "‏نقل إلى عمود…",
-      "moveCard": "‏نقل إلى عمود: {card}"
+      "noItems": "لا توجد عناصر",
+      "moveTo": "نقل إلى عمود…",
+      "moveCard": "نقل إلى عمود: {card}"
     },
     "pickupOperations": {
       "form": {
-        "selectBeforeSubmit": "‏اختر {label} قبل الإرسال.",
-        "selectPlaceholder": "‏اختر {label}",
-        "enterIdsDirectly": "‏أدخل المعرّفات المصرّح بها مباشرةً",
-        "idsLabel": "‏معرّفات {label}",
-        "idsHelp": "‏استخدم هذا للسجلات غير الموجودة في الخيارات المحمّلة. يظل الخادم يتحقق من صلاحياتك.",
-        "selectOption": "‏اختر...",
-        "saving": "‏جارٍ الحفظ...",
-        "failed": "‏فشلت عملية الاستلام.",
-        "completed": "‏اكتملت عملية الاستلام."
+        "selectBeforeSubmit": "اختر {label} قبل الإرسال.",
+        "selectPlaceholder": "اختر {label}",
+        "enterIdsDirectly": "أدخل المعرّفات المصرّح بها مباشرةً",
+        "idsLabel": "معرّفات {label}",
+        "idsHelp": "استخدم هذا للسجلات غير الموجودة في الخيارات المحمّلة. يظل الخادم يتحقق من صلاحياتك.",
+        "selectOption": "اختر...",
+        "saving": "جارٍ الحفظ...",
+        "failed": "فشلت عملية الاستلام.",
+        "completed": "اكتملت عملية الاستلام."
       },
       "navigation": {
-        "requests": "‏الطلبات",
-        "waves": "‏الدفعات",
-        "failures": "‏الإخفاقات"
+        "requests": "الطلبات",
+        "waves": "الدفعات",
+        "failures": "الإخفاقات"
       },
-      "unknownStatus": "‏غير معروف",
+      "unknownStatus": "غير معروف",
       "kinds": {
-        "client": "‏العميل",
-        "sender": "‏المرسل",
-        "branch": "‏الفرع",
-        "driver": "‏السائق",
-        "vehicle": "‏المركبة",
-        "shipment": "‏الشحنة",
-        "reference": "‏المرجع"
+        "client": "العميل",
+        "sender": "المرسل",
+        "branch": "الفرع",
+        "driver": "السائق",
+        "vehicle": "المركبة",
+        "shipment": "الشحنة",
+        "reference": "المرجع"
       },
       "errors": {
-        "assignmentChoices": "‏تعذر تحميل خيارات تعيين الاستلام. أعد التحميل للمحاولة مجددًا.",
-        "relationship": "‏تعذر تحميل {resource} للاستلام. أعد التحميل للمحاولة مجددًا.",
-        "loadPickups": "‏تعذر تحميل عمليات الاستلام.",
-        "displayLabels": "‏تعذر تحميل تسميات عرض الاستلام. أعد التحميل للمحاولة مجددًا.",
-        "session": "‏تعذر تحميل جلستك.",
-        "senderClientScope": "‏تعذر تحديد نطاق عميل المرسل.",
-        "senderScope": "‏نطاق المرسل غير متاح.",
-        "choices": "‏تعذر تحميل خيارات {kind}."
+        "assignmentChoices": "تعذر تحميل خيارات تعيين الاستلام. أعد التحميل للمحاولة مجددًا.",
+        "relationship": "تعذر تحميل {resource} للاستلام. أعد التحميل للمحاولة مجددًا.",
+        "loadPickups": "تعذر تحميل عمليات الاستلام.",
+        "displayLabels": "تعذر تحميل تسميات عرض الاستلام. أعد التحميل للمحاولة مجددًا.",
+        "session": "تعذر تحميل جلستك.",
+        "senderClientScope": "تعذر تحديد نطاق عميل المرسل.",
+        "senderScope": "نطاق المرسل غير متاح.",
+        "choices": "تعذر تحميل خيارات {kind}."
       }
     },
     "pickupWaves": {
-      "eyebrow": "‏العمليات / الاستلام",
-      "title": "‏دفعات الاستلام",
-      "description": "‏اجمع طلبات الاستلام في دفعات، ثم أسند الدفعة إلى سائق أو مركبة أو شريك باستخدام إسقاط pickup_waves.",
+      "eyebrow": "العمليات / الاستلام",
+      "title": "دفعات الاستلام",
+      "description": "اجمع طلبات الاستلام في دفعات، ثم أسند الدفعة إلى سائق أو مركبة أو شريك باستخدام إسقاط pickup_waves.",
       "unavailable": {
-        "description": "‏خطّط دفعات الاستلام وأسندها إلى السائقين أو المركبات أو الشركاء.",
-        "title": "‏دفعات الاستلام غير متاحة",
-        "action": "‏تحقق من عرض دفعات الاستلام وصلاحيات القراءة في قاعدة البيانات.",
-        "fallback": "‏تعذّر تحميل دفعات الاستلام."
+        "description": "خطّط دفعات الاستلام وأسندها إلى السائقين أو المركبات أو الشركاء.",
+        "title": "دفعات الاستلام غير متاحة",
+        "action": "تحقق من عرض دفعات الاستلام وصلاحيات القراءة في قاعدة البيانات.",
+        "fallback": "تعذّر تحميل دفعات الاستلام."
       },
       "create": {
-        "title": "‏إنشاء دفعة استلام",
-        "submit": "‏إنشاء دفعة استلام",
-        "pending": "‏جارٍ الإنشاء...",
-        "helper": "‏اختر طلبات الاستلام من السجل أو أدخل معرّفات الشحنات المصرّح بها مباشرةً."
+        "title": "إنشاء دفعة استلام",
+        "submit": "إنشاء دفعة استلام",
+        "pending": "جارٍ الإنشاء...",
+        "helper": "اختر طلبات الاستلام من السجل أو أدخل معرّفات الشحنات المصرّح بها مباشرةً."
       },
       "choicesUnavailable": {
-        "title": "‏خيارات الاستلام غير متاحة",
-        "action": "‏أعد التحميل للمحاولة مجددًا؛ لم تتغير الإسنادات الحالية."
+        "title": "خيارات الاستلام غير متاحة",
+        "action": "أعد التحميل للمحاولة مجددًا؛ لم تتغير الإسنادات الحالية."
       },
       "blocked": {
-        "title": "‏إنشاء دفعات الاستلام محظور",
-        "action": "‏لا يزال بإمكانك مراجعة سجل دفعات الاستلام أدناه.",
-        "sessionUnavailable": "‏تعذّر تحميل جلستك.",
-        "capabilityDenied": "‏الصلاحية مرفوضة: {capability}"
+        "title": "إنشاء دفعات الاستلام محظور",
+        "action": "لا يزال بإمكانك مراجعة سجل دفعات الاستلام أدناه.",
+        "sessionUnavailable": "تعذّر تحميل جلستك.",
+        "capabilityDenied": "الصلاحية مرفوضة: {capability}"
       },
       "fields": {
-        "organizationId": "‏معرّف المؤسسة",
-        "branch": "‏الفرع",
-        "plannedDate": "‏التاريخ المخطط",
-        "plannedStart": "‏البداية المخططة",
-        "plannedEnd": "‏النهاية المخططة",
-        "pickupShipments": "‏شحنات الاستلام",
-        "shipmentsPlaceholder": "‏ابحث برقم التتبع أو المرجع",
-        "idempotencyKey": "‏مفتاح منع التكرار",
-        "idempotencyPlaceholder": "‏مفتاح إعادة المحاولة (اختياري)",
-        "metadataJson": "‏البيانات الوصفية (JSON)",
-        "driver": "‏السائق",
-        "vehicle": "‏المركبة",
-        "partner": "‏شريك معروف من المجموعة الخاصة",
-        "partnerHelp": "‏اختياري: اختر شريكًا معتمدًا، أو واصل استخدام تفاصيل الشريك الديناميكية أدناه.",
-        "partnerJson": "‏بيانات الشريك (JSON)",
-        "reassignmentReason": "‏سبب إعادة الإسناد",
-        "reassignmentRequired": "‏مطلوب لاستبدال إسناد السائق أو الشريك الحالي.",
-        "reassignmentOptional": "‏اختياري للإسناد الأول."
+        "organizationId": "معرّف المؤسسة",
+        "branch": "الفرع",
+        "plannedDate": "التاريخ المخطط",
+        "plannedStart": "البداية المخططة",
+        "plannedEnd": "النهاية المخططة",
+        "pickupShipments": "شحنات الاستلام",
+        "shipmentsPlaceholder": "ابحث برقم التتبع أو المرجع",
+        "idempotencyKey": "مفتاح منع التكرار",
+        "idempotencyPlaceholder": "مفتاح إعادة المحاولة (اختياري)",
+        "metadataJson": "البيانات الوصفية (JSON)",
+        "driver": "السائق",
+        "vehicle": "المركبة",
+        "partner": "شريك معروف من المجموعة الخاصة",
+        "partnerHelp": "اختياري: اختر شريكًا معتمدًا، أو واصل استخدام تفاصيل الشريك الديناميكية أدناه.",
+        "partnerJson": "بيانات الشريك (JSON)",
+        "reassignmentReason": "سبب إعادة الإسناد",
+        "reassignmentRequired": "مطلوب لاستبدال إسناد السائق أو الشريك الحالي.",
+        "reassignmentOptional": "اختياري للإسناد الأول."
       },
       "ledger": {
-        "title": "‏سجل دفعات الاستلام",
-        "description": "‏محمّل من pickup_waves. عدد الصفوف في هذه الصفحة: {count}.",
-        "emptyTitle": "‏لا توجد دفعات استلام بعد",
-        "emptyDescription": "‏أنشئ أول دفعة استلام لبدء ترتيب الطلبات في تشغيل مسار.",
-        "shipmentCount": "‏{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
-        "route": "‏المسار",
-        "noWindow": "‏لا توجد نافذة زمنية مخططة.",
-        "pickupStops": "‏نقاط الاستلام",
-        "totalBoxes": "‏إجمالي الصناديق"
+        "title": "سجل دفعات الاستلام",
+        "description": "محمّل من pickup_waves. عدد الصفوف في هذه الصفحة: {count}.",
+        "emptyTitle": "لا توجد دفعات استلام بعد",
+        "emptyDescription": "أنشئ أول دفعة استلام لبدء ترتيب الطلبات في تشغيل مسار.",
+        "shipmentCount": "{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
+        "route": "المسار",
+        "noWindow": "لا توجد نافذة زمنية مخططة.",
+        "pickupStops": "نقاط الاستلام",
+        "totalBoxes": "إجمالي الصناديق"
       },
       "assign": {
-        "driverSubmit": "‏إسناد سائق",
-        "partnerSubmit": "‏إسناد شريك",
-        "pending": "‏جارٍ الإسناد...",
-        "driverHelper": "‏يمكن للإسنادات الداخلية تعيين السائق والمركبة معًا.",
-        "partnerHelper": "‏يقبل إسناد الشريك كائن شريك ديناميكيًا. يتطلب استبدال الملكية الحالية سببًا ويستخدم تسليم المسار المحكوم."
+        "driverSubmit": "إسناد سائق",
+        "partnerSubmit": "إسناد شريك",
+        "pending": "جارٍ الإسناد...",
+        "driverHelper": "يمكن للإسنادات الداخلية تعيين السائق والمركبة معًا.",
+        "partnerHelper": "يقبل إسناد الشريك كائن شريك ديناميكيًا. يتطلب استبدال الملكية الحالية سببًا ويستخدم تسليم المسار المحكوم."
       },
       "messages": {
-        "shipmentRequired": "‏أدخل معرّف شحنة واحدًا على الأقل.",
-        "created": "‏دفعة الاستلام {routeRunId}.",
-        "createdFallback": "‏تم إنشاء دفعة الاستلام.",
-        "createFailed": "‏فشل إنشاء دفعة الاستلام.",
-        "assignmentUpdated": "‏تم تحديث إسناد دفعة الاستلام.",
-        "partnerAssignmentUpdated": "‏تم تحديث إسناد شريك الاستلام.",
-        "assignmentFailed": "‏فشل إسناد دفعة الاستلام."
+        "shipmentRequired": "أدخل معرّف شحنة واحدًا على الأقل.",
+        "created": "دفعة الاستلام {routeRunId}.",
+        "createdFallback": "تم إنشاء دفعة الاستلام.",
+        "createFailed": "فشل إنشاء دفعة الاستلام.",
+        "assignmentUpdated": "تم تحديث إسناد دفعة الاستلام.",
+        "partnerAssignmentUpdated": "تم تحديث إسناد شريك الاستلام.",
+        "assignmentFailed": "فشل إسناد دفعة الاستلام."
       }
     },
     "pickupRequests": {
@@ -4522,65 +4522,65 @@
     },
     "transferManifestCreate": {
       "page": {
-        "title": "‏إنشاء بيان نقل",
-        "description": "‏أنشئ مسودات بيانات نقل المستودعات عبر عقد بيان النقل المعتمد.",
-        "sectionTitle": "‏تفاصيل البيان",
-        "sectionDescription": "‏ينشئ البيان صف المسودة في warehouse_transfers وعضويته في warehouse_transfer_items في خطوة واحدة معتمدة."
+        "title": "إنشاء بيان نقل",
+        "description": "أنشئ مسودات بيانات نقل المستودعات عبر عقد بيان النقل المعتمد.",
+        "sectionTitle": "تفاصيل البيان",
+        "sectionDescription": "ينشئ البيان صف المسودة في warehouse_transfers وعضويته في warehouse_transfer_items في خطوة واحدة معتمدة."
       },
       "form": {
-        "organization": "‏المؤسسة",
-        "unavailable": "‏غير متاح",
-        "sessionScope": "‏نطاق الجلسة",
+        "organization": "المؤسسة",
+        "unavailable": "غير متاح",
+        "sessionScope": "نطاق الجلسة",
         "scope": {
-          "tenant": "‏نطاق المستأجر",
-          "platform": "‏نطاق المنصة",
-          "client": "‏نطاق العميل",
-          "sender": "‏نطاق المرسل",
-          "other": "‏جلسة محددة النطاق"
+          "tenant": "نطاق المستأجر",
+          "platform": "نطاق المنصة",
+          "client": "نطاق العميل",
+          "sender": "نطاق المرسل",
+          "other": "جلسة محددة النطاق"
         },
-        "permissionsDenied": "‏ليست لديك صلاحية إنشاء عمليات نقل المستودعات من هذه الواجهة.",
-        "permissionsUnavailable": "‏صلاحيات إنشاء نقل المستودعات غير متاحة لهذه الجلسة.",
-        "transferCode": "‏رمز النقل",
-        "manifestSize": "‏حجم البيان",
-        "shipmentCount": "‏{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
-        "fromBranch": "‏من الفرع",
-        "toBranch": "‏إلى الفرع",
-        "shipments": "‏الشحنات",
-        "fromBranchPlaceholder": "‏ابحث في فروع المصدر",
-        "toBranchPlaceholder": "‏ابحث في فروع الوجهة",
-        "shipmentsPlaceholder": "‏ابحث برقم تتبع الشحنة أو مرجع العميل",
-        "plannedDispatchLocal": "‏وقت الإرسال المخطط (بالتوقيت المحلي)",
-        "plannedReceiveLocal": "‏وقت الاستلام المخطط (بالتوقيت المحلي)",
-        "rawSection": "‏أدخل معرّفات السجلات والطوابع الزمنية",
-        "fromBranchId": "‏معرّف الفرع المصدر",
-        "toBranchId": "‏معرّف الفرع الوجهة",
-        "branchIdPlaceholder": "‏معرّف UUID للفرع",
-        "plannedDispatchAt": "‏موعد الإرسال المخطط",
-        "plannedReceiveAt": "‏موعد الاستلام المخطط",
-        "shipmentIds": "‏معرّفات الشحنات",
-        "shipmentIdsPlaceholder": "‏معرّف UUID لشحنة واحدة في كل سطر، أو قيم مفصولة بفواصل.",
-        "back": "‏العودة إلى بيانات النقل",
-        "creating": "‏جارٍ الإنشاء...",
-        "submit": "‏إنشاء بيان نقل",
-        "unsavedWarning": "‏لديك مسودة بيان نقل مستودع غير محفوظة."
+        "permissionsDenied": "ليست لديك صلاحية إنشاء عمليات نقل المستودعات من هذه الواجهة.",
+        "permissionsUnavailable": "صلاحيات إنشاء نقل المستودعات غير متاحة لهذه الجلسة.",
+        "transferCode": "رمز النقل",
+        "manifestSize": "حجم البيان",
+        "shipmentCount": "{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
+        "fromBranch": "من الفرع",
+        "toBranch": "إلى الفرع",
+        "shipments": "الشحنات",
+        "fromBranchPlaceholder": "ابحث في فروع المصدر",
+        "toBranchPlaceholder": "ابحث في فروع الوجهة",
+        "shipmentsPlaceholder": "ابحث برقم تتبع الشحنة أو مرجع العميل",
+        "plannedDispatchLocal": "وقت الإرسال المخطط (بالتوقيت المحلي)",
+        "plannedReceiveLocal": "وقت الاستلام المخطط (بالتوقيت المحلي)",
+        "rawSection": "أدخل معرّفات السجلات والطوابع الزمنية",
+        "fromBranchId": "معرّف الفرع المصدر",
+        "toBranchId": "معرّف الفرع الوجهة",
+        "branchIdPlaceholder": "معرّف UUID للفرع",
+        "plannedDispatchAt": "موعد الإرسال المخطط",
+        "plannedReceiveAt": "موعد الاستلام المخطط",
+        "shipmentIds": "معرّفات الشحنات",
+        "shipmentIdsPlaceholder": "معرّف UUID لشحنة واحدة في كل سطر، أو قيم مفصولة بفواصل.",
+        "back": "العودة إلى بيانات النقل",
+        "creating": "جارٍ الإنشاء...",
+        "submit": "إنشاء بيان نقل",
+        "unsavedWarning": "لديك مسودة بيان نقل مستودع غير محفوظة."
       },
       "errors": {
-        "organizationRequired": "‏يتطلب إنشاء بيان نقل المستودع جلسة على مستوى المؤسسة.",
-        "transferCodeRequired": "‏رمز النقل مطلوب.",
-        "branchesRequired": "‏معرّف الفرع المصدر ومعرّف الفرع الوجهة مطلوبان.",
-        "shipmentsRequired": "‏يلزم معرّف شحنة واحد على الأقل.",
-        "permissionDenied": "‏ليست لديك صلاحية إنشاء عمليات نقل المستودعات.",
-        "permissionsUnavailable": "‏صلاحيات إنشاء نقل المستودعات غير متاحة.",
-        "invalidDispatch": "‏أدخل وقت الإرسال المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
-        "invalidReceive": "‏أدخل وقت الاستلام المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
-        "receiveBeforeDispatch": "‏يجب أن يكون وقت الاستلام المخطط في وقت الإرسال المخطط أو بعده.",
-        "missingTransferId": "‏اكتمل إنشاء بيان نقل المستودع دون إرجاع transfer_id.",
-        "createFailed": "‏فشل إنشاء بيان نقل المستودع."
+        "organizationRequired": "يتطلب إنشاء بيان نقل المستودع جلسة على مستوى المؤسسة.",
+        "transferCodeRequired": "رمز النقل مطلوب.",
+        "branchesRequired": "معرّف الفرع المصدر ومعرّف الفرع الوجهة مطلوبان.",
+        "shipmentsRequired": "يلزم معرّف شحنة واحد على الأقل.",
+        "permissionDenied": "ليست لديك صلاحية إنشاء عمليات نقل المستودعات.",
+        "permissionsUnavailable": "صلاحيات إنشاء نقل المستودعات غير متاحة.",
+        "invalidDispatch": "أدخل وقت الإرسال المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
+        "invalidReceive": "أدخل وقت الاستلام المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
+        "receiveBeforeDispatch": "يجب أن يكون وقت الاستلام المخطط في وقت الإرسال المخطط أو بعده.",
+        "missingTransferId": "اكتمل إنشاء بيان نقل المستودع دون إرجاع transfer_id.",
+        "createFailed": "فشل إنشاء بيان نقل المستودع."
       },
       "toast": {
-        "created": "‏تم إنشاء بيان النقل",
-        "reused": "‏تمت إعادة استخدام بيان نقل موجود",
-        "failed": "‏فشل إنشاء بيان النقل"
+        "created": "تم إنشاء بيان النقل",
+        "reused": "تمت إعادة استخدام بيان نقل موجود",
+        "failed": "فشل إنشاء بيان النقل"
       }
     },
     "resourceImport": {

@@ -8,7 +8,7 @@ import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
-import { useI18n } from '@/lib/i18n';
+import { fillNodes, useI18n } from '@/lib/i18n';
 import {
   useCreateLabelDesignDraft,
   useDeleteLabelDesignerAsset,
@@ -722,7 +722,10 @@ export function LabelDesignComposer({
             <>
               <Chip label={t('settingsVersion', { version: publishedReadback.settingsVersionId ?? '-' })} size="xs" kind="good" />
               <Chip
-                label={t('scope', { type: operatorTokenLabel(publishedReadback.scopeType ?? scopeType), id: publishedReadback.scopeId ?? scopeId })}
+                label={fillNodes(t.raw('scope'), {
+                  type: <bdi>{operatorTokenLabel(publishedReadback.scopeType ?? scopeType)}</bdi>,
+                  id: <bdi>{publishedReadback.scopeId ?? scopeId}</bdi>,
+                })}
                 size="xs"
               />
               {publishedReadback.version ? (
