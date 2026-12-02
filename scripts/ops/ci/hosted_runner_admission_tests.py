@@ -130,8 +130,13 @@ class AdmissionTest(unittest.TestCase):
 class StatusPaginationTest(unittest.TestCase):
     path = f"/repos/{REPO}/actions/runs"
 
-    def page(self, total, *ids):
-        return {"total_count": total, "workflow_runs": [{"id": run_id} for run_id in ids]}
+    def page(self, total, *ids, status="waiting"):
+        return {"total_count": total, "workflow_runs": [
+            {"id": run_id, "status": status, "run_attempt": 1, "event": "pull_request",
+             "head_branch": "topic", "head_sha": "a" * 40, "path": CI,
+             "created_at": "2026-12-02T15:00:00Z"}
+            for run_id in ids
+        ]}
 
     def test_contradictory_empty_status_is_read_once_more(self):
         api = Mock()
@@ -155,6 +160,38 @@ class StatusPaginationTest(unittest.TestCase):
         result = gate.active_status_rows(api, self.path, "waiting")
         self.assertEqual([row["id"] for row in result], list(range(201, 303)))
         self.assertEqual([args.kwargs.get("page") for args in api.get.call_args_list], [None, 2, None, 2])
+
+    def test_status_mismatch_on_later_page_rereads_only_that_listing(self):
+        api = Mock()
+        api.get.side_effect = [
+            self.page(0), self.page(0), self.page(0), self.page(0),
+            self.page(101, *range(1, 101), status="in_progress"),
+            self.page(101, 101, status="completed"),
+            self.page(1, 201, status="in_progress"),
+            {"total_count": 1, "jobs": [{"id": 501, "status": "in_progress", "runner_group_id": 0}]},
+        ]
+        result = gate.active_runs(api, REPO)
+        self.assertEqual([(row["id"], row["running"]) for row in result], [(201, 1)])
+        calls = api.get.call_args_list
+        self.assertEqual([c.kwargs.get("status") for c in calls], [*gate.ACTIVE_STATUSES, "in_progress",
+                                                                  "in_progress", None])
+        self.assertEqual(calls[4], calls[6])
+        self.assertEqual(calls[5].kwargs["page"], 2)
+        self.assertEqual(calls[7].args[0], f"{self.path}/201/attempts/1/jobs")
+
+    def test_persistent_status_mismatch_holds_admission(self):
+        api = Mock()
+        api.get.side_effect = [self.page(1, 101, status="completed"), self.page(1, 201, status="queued")]
+        last_good = {"cap": 55, "runs": []}
+        state = {"attempted_at": 100, "snapshot": last_good, "refresh_error": None}
+        with patch.object(gate.time, "time", return_value=130):
+            self.assertIsNone(gate.current_snapshot(
+                state, 130, lambda: gate.active_runs(api, REPO), lambda: None
+            ))
+        self.assertIs(state["snapshot"], last_good)
+        self.assertIn("status does not match", state["refresh_error"])
+        self.assertEqual(api.get.call_count, 2)
+        self.assertEqual(api.get.call_args_list[0], api.get.call_args_list[1])
 
     def test_persistent_inconsistency_keeps_last_good_snapshot_for_diagnostics(self):
         api = Mock()

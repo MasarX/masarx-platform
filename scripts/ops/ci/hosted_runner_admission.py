@@ -52,7 +52,10 @@ def active_status_rows(api, path, status):
         first = api.get(path, status=status, per_page=PAGE_SIZE)
         if page_total(first, "workflow_runs") >= FILTERED_RUN_LIMIT:
             raise ReadUnavailable("active workflow results reach the filtered REST limit")
-        return rows(api, path, "workflow_runs", first, status=status)
+        listing = rows(api, path, "workflow_runs", first, status=status)
+        if any(run.get("status") != status for run in listing):
+            raise InconsistentPage("workflow run status does not match the requested filter")
+        return listing
 
     try:
         return read_status()
