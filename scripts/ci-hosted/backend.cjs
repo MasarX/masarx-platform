@@ -47,7 +47,10 @@ async function hostedStackPorts(probe = canBindPort, withMail = false) {
       return { shadowPort, apiPort, dbPort, ...(withMail ? { mailPort } : {}) };
     }
   }
-  throw new Error(`Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`);
+  throw new ClassifiedFailure(
+    `Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`,
+    'port exhaustion',
+  );
 }
 async function installHostedCli(checked, env, temp, bin) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });

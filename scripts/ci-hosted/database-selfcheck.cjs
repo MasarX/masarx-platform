@@ -313,8 +313,8 @@ async function checkImages(pins) {
   console.log('PASS: exact registry hosts, bounded same-registry digest pulls and verified image IDs');
 }
 
-async function checkDisposableFailures() {
-  const secret = randomBytes(12).toString('base64url');
+async function checkDisposableFailures(inChild = false) {
+  const secret = inChild ? process.env.FIXTURE_VALUE : randomBytes(12).toString('base64url');
   const derived = Buffer.from(secret).toString('base64url');
   const hidden = `fixture output from ?value=${secret}&derived=${derived} failed`;
   const fault = details => Object.assign(new Error(hidden), details);
@@ -355,7 +355,7 @@ async function checkDisposableFailures() {
     }
     async end() {}
   }
-  function evaluate(file, command, { dependencies = {}, fetch = fetchOk } = {}) {
+  function evaluate(file, command, { dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
     const filename = path.join(__dirname, file);
     const fallback = createRequire(filename);
     const module = { exports: {} };
@@ -366,9 +366,10 @@ async function checkDisposableFailures() {
       '../ops/workspace/edge-db-jwt.js': { isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
     const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
     if (command) requireStub.main = module;
+    if (useProcess) process.argv = processStub.argv;
     const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
-      module, require: requireStub, process: processStub, Buffer, URL, AbortSignal, fetch, __dirname,
-      console: { log() {}, error(line) { errors.push(line); } },
+      module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
+      console: useProcess ? console : { log() {}, error(line) { errors.push(line); } },
     }, { filename });
     return { run, errors, processStub, exports: module.exports };
   }
@@ -394,7 +395,7 @@ async function checkDisposableFailures() {
     './process.cjs': { async run(command, args, options) {
       if (command === 'docker' && args[0] === 'pull') {
         if (args.at(-1).includes(first.image + '@')) {
-          return run(process.execPath, ['-e', "process.stdout.write(process.env.FIXTURE_VALUE); process.stderr.write(Buffer.from(process.env.FIXTURE_VALUE).toString('base64url')); process.exit(19);"],
+          return run(process.execPath, ['-e', "process.stdout.write(process.env.FIXTURE_VALUE); process.stderr.write(Buffer.from(process.env.FIXTURE_VALUE).toString('base64url')); process.exitCode = 19;"],
             { ...options, env: { ...options.env, FIXTURE_VALUE: secret } });
         }
         if (args.at(-1).includes(second.image + '@')) throw fault(flags);
@@ -403,15 +404,29 @@ async function checkDisposableFailures() {
       return cliRun(command, args);
     } },
   };
-  await expectFailure('disposable-backend.cjs', 'start', [
-    'prepare: CLI install failed: HTTP 503',
-    `prepare: image ${first.image} failed: docker exit 19`,
-    `prepare: image ${second.image} failed: docker signal SIGTERM`,
-  ], { dependencies: prepare });
+  if (inChild) {
+    await evaluate('disposable-backend.cjs', 'start', { dependencies: prepare, useProcess: true }).run;
+    return;
+  }
+  // Capture the OS process streams, including output written by the real process helper.
+  const child = spawnSync(process.execPath, [__filename, '--disposable-failure-fixture'], {
+    encoding: 'utf8', timeout: 15_000, env: { ...fixtureEnv, PATH: process.env.PATH, HOME: process.env.HOME },
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 1);
+  const output = child.stdout + child.stderr;
+  assert.equal([secret, derived, '?value=', 'fixture output from'].some(value => output.includes(value)), false,
+    'disposable backend leaked a synthetic value into process output');
+  assert.equal(child.stdout, '');
+  assert.deepEqual(child.stderr.trim().split('\n'), [
+    'Disposable backend: prepare: CLI install failed: HTTP 503',
+    `Disposable backend: prepare: image ${first.image} failed: docker exit 19`,
+    `Disposable backend: prepare: image ${second.image} failed: docker signal SIGTERM`,
+  ]);
   for (const [step, cause, options] of [
     ['prepare: configuration', 'validation failed', { dependencies: withBackend({ completePins: () => false }) }],
     ['prepare: workspace', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, mkdirSync() { throw fault({ code: 'EACCES' }); } } } }],
-    ['prepare: ports', 'EADDRINUSE', { dependencies: withBackend({ hostedStackPorts: async () => { throw fault({ code: 'EADDRINUSE' }); } }) }],
+    ['prepare: ports', 'port exhaustion', { dependencies: withBackend({ hostedStackPorts: () => hostedStackPorts(async () => false) }) }],
     ['prepare: Docker data root', 'docker exit 1', { dependencies: withRun(() => { throw fault({ status: 1 }); }) }],
     ['prepare: CLI install', 'checksum mismatch', { dependencies: withBackend({ installHostedCli: installer(async () => new Response(hidden)) }) }],
     ['prepare: CLI install', 'timeout', { dependencies: withBackend({ installHostedCli: installer(async () => { throw fault({ name: 'TimeoutError' }); }) }) }],
@@ -897,4 +912,5 @@ async function main() {
   }
   console.log('PASS: bounded retries, complete redacted errors, migration watchdog and deterministic from-zero pgTAP shards');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const verification = process.argv[2] === '--disposable-failure-fixture' ? checkDisposableFailures(true) : main();
+verification.catch(error => { console.error(error); process.exitCode = 1; });
