@@ -5,12 +5,12 @@ const { test } = require('node:test');
 const { checkHostedEventCeilings } = require('./check-hosted-event-ceilings.cjs');
 
 const table = ceilings => ({
-  version: 1,
+  version: 2,
   updated_at: '2026-12-02T00:00:00Z',
   actor: 'CI',
   reason: 'Regression fixture',
   events: Object.fromEntries(Object.entries(ceilings).map(([event, ceiling]) => [
-    event, { ceiling, reason: 'Fixture row' },
+    event, { ceiling, reservation_ttl_seconds: 600, reason: 'Fixture row' },
   ])),
 });
 const runner = { 'runs-on': 'ubuntu-24.04' };
@@ -58,6 +58,22 @@ test('reports the event, computed width and ceiling when the graph grows', () =>
 test('names the schema-invalid row', () => {
   assert.throws(() => checkHostedEventCeilings({}, table({ pull_request: -1 })),
     /Invalid .*\/events\/pull_request\/ceiling.*>= 0/);
+});
+
+test('requires a positive integer reservation TTL on every event row', () => {
+  const ceilings = table({ issue_comment: 0 });
+  assert.deepEqual(checkHostedEventCeilings({}, ceilings), {});
+
+  const row = ceilings.events.issue_comment;
+  delete row.reservation_ttl_seconds;
+  assert.throws(() => checkHostedEventCeilings({}, ceilings),
+    /Invalid .*\/events\/issue_comment.*required property 'reservation_ttl_seconds'/);
+
+  for (const ttl of [0, -1, 1.5, '600', true]) {
+    row.reservation_ttl_seconds = ttl;
+    assert.throws(() => checkHostedEventCeilings({}, ceilings),
+      /Invalid .*\/events\/issue_comment\/reservation_ttl_seconds/);
+  }
 });
 
 test('allows a zero ceiling until the event gains a hosted job', () => {

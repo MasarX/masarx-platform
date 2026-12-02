@@ -15,9 +15,10 @@
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["ceiling", "reason"],
+        "required": ["ceiling", "reservation_ttl_seconds", "reason"],
         "properties": {
           "ceiling": { "type": "integer", "minimum": 0 },
+          "reservation_ttl_seconds": { "type": "integer", "minimum": 1 },
           "reason": { "type": "string", "pattern": "\\S", "not": { "pattern": "[\\r\\n]" } }
         }
       }
