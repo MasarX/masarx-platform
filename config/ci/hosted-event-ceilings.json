@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "updated_at": "2026-12-02T08:09:18Z",
+  "updated_at": "2026-12-02T08:26:13Z",
   "actor": "tree-publisher[bot]",
   "reason": "Initialize ceilings at the widths computed from the current workflow inventory.",
   "events": {
-    "pull_request": { "ceiling": 27, "reason": "CI and other PR-triggered workflows." },
+    "pull_request": { "ceiling": 28, "reason": "Hosted calculation for CI and other PR-triggered workflows, including follow-ups." },
     "merge_group": { "ceiling": 19, "reason": "The combined CI graph and its reusable jobs." },
     "push": { "ceiling": 20, "reason": "The wider of the branch and tag push graphs, with follow-ups." },
     "workflow_dispatch": { "ceiling": 21, "reason": "The widest manually dispatched workflow, with follow-ups." },
