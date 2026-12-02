@@ -154,13 +154,22 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
-          node-version: '24.22.1'
+          node-version-file: .nvmrc
           package-manager-cache: false
+      - name: Restore locked workspace dependencies
+        id: install
+        if: steps.subject.outputs.present == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          restore-only: 'true'
       - *timing_work
       - name: 'Run tests: pgTAP and integration shards on a database built from zero'
         id: qualification
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          WORKSPACE_CACHE_HIT: ${{ steps.install.outputs.workspace-cache-hit }}
       - *timing_report
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
@@ -208,7 +217,7 @@ jobs:
       fieldops_android_detox_writes: ${{ steps.changes.outputs.fieldops_android_detox_writes }}
       preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -231,6 +240,7 @@ jobs:
           printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
       - *timing_work
       - name: Migrations are append-only
+        timeout-minutes: 1
         env:
           EVENT: ${{ github.event_name }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -256,6 +266,7 @@ jobs:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
       - name: Check proposed helper behavior
+        timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
@@ -280,6 +291,7 @@ jobs:
         run: node scripts/ci-hosted/identity-guard.cjs
       # Last step: it fetches the full commit history without file contents and checks out the candidate head.
       - name: Check candidate commits and added content
+        timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           PRIVACY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -335,14 +347,45 @@ jobs:
         id: install
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-workspace-dependencies
+      - name: Fetch lint base
+        id: lint_base
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule' }}
+        env:
+          LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
+          fi
+          [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
+          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
+          git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
+          printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
+          printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
+      - name: Detect deploy Edge preparation changes
+        id: edge_prep_inputs
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
+             git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
+            .github/workflows/deploy.yml .github/workflows/public-ci.yml \
+            .github/actions/label-renderer-runtime .github/actions/pinned-deno \
+            package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
+            scripts/ci-hosted/tasks.cjs scripts/edge \
+            supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
+            exit 0
+          fi
+          printf 'changed=true\n' >> "$GITHUB_OUTPUT"
       - name: Install pinned Deno
         id: deno
-        if: steps.unit_subject.outputs.present == 'true' || steps.lint_subject.outputs.present == 'true'
-        run: bash scripts/edge/install-pinned-deno.sh
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
+        uses: ./.github/actions/pinned-deno
       - *timing_work
       - name: Run subject
         id: unit_jest
-        if: steps.unit_subject.outputs.present == 'true'
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - name: Report frozen Edge lock cases
         if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
@@ -380,22 +423,6 @@ jobs:
       - name: Report per-file Unit Jest results
         if: always()
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
-      - name: Fetch lint base
-        id: lint_base
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule' }}
-        env:
-          LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
-            LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
-          fi
-          [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
-          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
-          git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
-          printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
-          printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
       - name: Require CI coverage or an active quarantine for every test suite
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
@@ -417,16 +444,8 @@ jobs:
           node scripts/edge/verify-npm-import-lock.js
       - name: Check deploy edge preparation
         id: edge_prep
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.deno.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
-             git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
-            .github/workflows/deploy.yml .github/workflows/public-ci.yml .github/actions/label-renderer-runtime \
-            package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
-            scripts/ci-hosted/tasks.cjs scripts/edge \
-            supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
-            exit 0
-          fi
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
           export EDGE_FROZEN_WORKDIR="$RUNNER_TEMP/edge-frozen"
@@ -460,6 +479,7 @@ jobs:
         run: node scripts/edge/verify-label-renderer-preview.cjs
       - name: Run lint
         id: lint_run
+        timeout-minutes: 1
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
         env:
           MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
@@ -500,7 +520,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -526,7 +546,7 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Run subject
-        timeout-minutes: 5
+        timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
         env:
           UI_JEST_PROGRESS: '1'
@@ -556,6 +576,7 @@ jobs:
           include-hidden-files: false
       - *jest_failure_summary
       - name: Run Console v2 Vitest
+        timeout-minutes: 8
         if: ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
@@ -598,6 +619,7 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - name: Run Next.js Console and Portal signed-in journeys
+        timeout-minutes: 3
         id: console-journeys
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
@@ -652,7 +674,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_console != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -673,12 +695,15 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - name: Build and measure Console V2
+        timeout-minutes: 2
         if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs console-v2-speed
       - name: Build present console
+        timeout-minutes: 1
         if: ${{ !cancelled() && steps.subject.outputs.present == 'true' && steps.install.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs build apps/console
       - name: Build Console V2 in live mode
+        timeout-minutes: 2
         id: console-v2-build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
@@ -709,7 +734,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_portal != 'false' || needs.append-only.outputs.build_landing != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 8
     env:
       BUILD_PORTAL: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_portal || '' }}
       BUILD_LANDING: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_landing || '' }}
@@ -740,11 +765,13 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - name: Build present portal
+        timeout-minutes: 1
         if: steps.subject.outputs.portal == 'true' && steps.chromium.outcome == 'success'
         env:
           CI_PORTAL_SPEED: '1'
         run: node scripts/ci-hosted/tasks.cjs build apps/portal
       - name: Build present landing
+        timeout-minutes: 1
         if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.install.outcome == 'success' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
@@ -755,7 +782,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.e2e != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       SPEED_EVIDENCE_DIR: test-results/speed-evidence
     steps:
@@ -782,6 +809,7 @@ jobs:
       - *chromium_install_failure
       - *timing_work
       - name: 'Run browser tests: synthetic local landing suite'
+        timeout-minutes: 3
         id: landing_e2e
         if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs landing-e2e
@@ -800,12 +828,14 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
+        timeout-minutes: 3
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
         run: node scripts/ci-hosted/tasks.cjs console-a11y
       - name: 'Run browser tests: Console V2 seed-mode E2E'
+        timeout-minutes: 2
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
         id: console_seed_e2e
@@ -905,9 +935,11 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 5
     steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+      - name: Review dependency changes
+        timeout-minutes: 1
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
         with:
           fail-on-severity: high
 

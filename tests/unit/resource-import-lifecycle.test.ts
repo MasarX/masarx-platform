@@ -159,6 +159,8 @@ function harness(kind: string) {
     'npm:@supabase/supabase-js@2.119.0': { createClient: (_url: string, _key: string, options: { global: { headers: Record<string, string> } }) => options.global.headers.Authorization ? userClient : serviceClient },
     './_vendor/exceljs.mjs': { Workbook: TracedWorkbook },
     './_shared/mod.mjs': {
+      resolveSupabaseUrl: (configuredUrl: string) => configuredUrl,
+      databaseErrorCodeForLog: () => null,
       readEnv: (key: string, fallbacks: string[] = []) => [key, ...fallbacks].map((entry) => env[entry]).find(Boolean) || '',
       extractToken: () => state.authenticated ? 'synthetic-session' : '',
       resolveCorrelationId: () => 'request-id', resolveTraceContext: () => ({}),

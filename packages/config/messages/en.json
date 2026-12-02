@@ -945,6 +945,9 @@
         }
       }
     },
+    "resourceDelete": {
+      "failed": "Delete failed"
+    },
     "resourceDownload": {
       "label": "Download labels",
       "labelWithCount": "Download labels ({count})",
@@ -1649,7 +1652,7 @@
         "resourceNotRegisteredSuggested": "Resource \"{resourceKey}\" is not registered in ui_read_registry. Did you mean: {suggestions}?",
         "suggestedResources": "Suggested resources:",
         "openSuggestedResource": "Open {resourceKey}",
-        "loadRegistry": "Unable to load UI registry.",
+        "loadRegistry": "Unable to load this page.",
         "loadCapabilities": "Unable to load user capabilities.",
         "loadViews": "Unable to load saved views.",
         "loadMetrics": "Unable to load dataset metrics.",
@@ -3023,6 +3026,7 @@
           "empty": "No capabilities available."
         },
         "remove": "Remove role",
+        "assignedCount": "{count} assigned",
         "selectHint": "Select a role to edit capabilities.",
         "errors": {
           "required": "Role key is required.",
@@ -3621,11 +3625,11 @@
       "readbackStatus": "status {value}",
       "readbackDelivery": "delivery {value}",
       "readbackCase": "case {value}",
-      "readbackMessage": "{message} Backend readback: {facts}.",
+      "readbackMessage": "{message} Saved details: {facts}.",
       "alreadyResolved": "This shipment change is already resolved.",
       "reviewBlocked": "Review is blocked for this change request.",
       "chooseValidDecision": "Choose a valid review decision.",
-      "readbackMismatch": "Customer shipment change review did not return a matching canonical readback.",
+      "readbackMismatch": "The review was sent, but the saved change could not be confirmed. Reload to check its status.",
       "reviewFailed": "Customer shipment change review failed.",
       "reviewReason": "Review reason",
       "reviewReasonPlaceholder": "Decision notes and context",
@@ -3637,7 +3641,7 @@
       "pageDescription": "Review customer-requested shipment changes, compare before/requested/current values, and apply or reject them.",
       "profileLoadFailed": "Your reviewer profile could not be loaded. Reload the page to try again.",
       "reviewerUnavailable": "Review is unavailable: {error}",
-      "noReviewPermission": "Your account is missing manual_review.resolve capability.",
+      "noReviewPermission": "You don't have permission to review shipment changes.",
       "shipmentStatus": "Shipment status: {status}",
       "notAvailable": "Not available",
       "lastApplyError": "Last apply error",
@@ -3816,6 +3820,28 @@
         "applyReview": "Apply review",
         "alreadyProcessed": "This request has already been processed.",
         "capabilityRequired": "Marketplace participant review capability is required."
+      },
+      "privatePools": {
+        "title": "Private pools",
+        "description": "Private-pool memberships are projected from canonical marketplace requests and stay visible to eligible tenant and platform users.",
+        "summary": {
+          "requestCount": "Requests with private pools",
+          "membershipCount": "Private-pool memberships"
+        },
+        "empty": "No private-pool memberships are visible for the current scope.",
+        "openRequestWorkspace": "Open request workspace",
+        "sections": {
+          "summary": "Summary",
+          "memberships": "Memberships"
+        },
+        "referenceKinds": {
+          "request": "Request",
+          "organization": "Organization"
+        },
+        "requestFallback": "Marketplace request",
+        "requesterLabel": "Requester:",
+        "supplierLabel": "Supplier:",
+        "unknownRequester": "Unknown requester"
       }
     },
     "shipmentStepper": {
@@ -3972,6 +3998,7 @@
       "shipmentCreated": "Shipment created",
       "existingShipmentReused": "Existing shipment reused",
       "createFailed": "Shipment create failed",
+      "savedUnconfirmed": "We couldn't confirm the saved shipment yet. Check again before continuing.",
       "backToShipments": "Back to shipments",
       "creating": "Creating...",
       "createShipment": "Create shipment",
@@ -4849,6 +4876,82 @@
       "spreadsheetPreview": {
         "title": "Spreadsheet preview",
         "empty": "Upload a CSV/XLSX file to inspect headers and sample rows."
+      }
+    },
+    "serviceCatalog": {
+      "errors": {
+        "levelRequired": "Organization, level name, and level key are required.",
+        "permissionDenied": "You do not have permission to manage the service catalog.",
+        "levelCreateFailed": "Service level create failed.",
+        "offeringRequired": "Organization, service level, branch, and display name are required.",
+        "priorityInvalid": "Priority must be a non-negative whole number.",
+        "offeringCreateFailed": "Service offering create failed."
+      },
+      "toast": {
+        "levelCreated": "Service level created",
+        "levelCreateFailed": "Service level create failed",
+        "offeringCreated": "Service offering created",
+        "offeringCreateFailed": "Service offering create failed"
+      },
+      "form": {
+        "readOnly": "You can review this catalog, but your current role cannot change it.",
+        "addLevel": "Add service level",
+        "levelName": "Level name",
+        "levelKey": "Stable key (derived from name when blank)",
+        "levelDescription": "Optional description",
+        "creating": "Creating...",
+        "createLevel": "Create level",
+        "addOffering": "Add service offering",
+        "selectLevel": "Select service level",
+        "selectBranch": "Select branch",
+        "allZones": "All branch zones",
+        "displayName": "Display name",
+        "priority": "Priority",
+        "createOffering": "Create offering"
+      },
+      "list": {
+        "levelsTitle": "Service levels",
+        "levelsEmpty": "No service levels configured.",
+        "offeringsTitle": "Service offerings",
+        "offeringsEmpty": "No service offerings configured.",
+        "unavailable": "unavailable"
+      },
+      "page": {
+        "title": "Service catalog",
+        "description": "Manage tenant service levels and branch or zone offerings from the canonical catalog.",
+        "unavailableTitle": "Catalog unavailable",
+        "unavailable": "Service catalog data could not be loaded. Try again or contact support if the problem continues.",
+        "failedReads": "Failed reads: {reads}.",
+        "reads": {
+          "profile": "profile",
+          "registry": "registry",
+          "serviceLevels": "service levels",
+          "serviceOfferings": "service offerings",
+          "branches": "branches",
+          "branchZones": "branch zones"
+        },
+        "contextTitle": "Product context",
+        "contextDescription": "Shipment creation validates the selected active offering and derives its service-level, branch, and zone lineage on the workflow write."
+      }
+    },
+    "vehicleCreate": {
+      "form": {
+        "organization": "Organization",
+        "selectOrganization": "Select an organization to load its vehicle types and branches."
+      },
+      "page": {
+        "unavailableRetry": "Vehicle creation is unavailable. Try again.",
+        "blocked": "Select an authorized tenant scope with fleet write access to create a vehicle.",
+        "notConfigured": "Vehicle creation is not configured for this scope.",
+        "schemaLoadFailed": "Vehicle form configuration could not be loaded. Try again.",
+        "schemaUnavailable": "Vehicle form configuration is unavailable."
+      },
+      "labels": {
+        "submit": "Create vehicle",
+        "submitting": "Creating vehicle…",
+        "succeeded": "Vehicle created.",
+        "failed": "Vehicle could not be created. Check the fields and try again.",
+        "denied": "Vehicle creation is unavailable."
       }
     },
     "workflowBindings": {

@@ -1482,6 +1482,7 @@
           "^\\.github/",
           "^config/ci/",
           "^scripts/ops/ci/",
+          "^scripts/qa/verify-dev-edge-(?:startup|smoke)\\.cjs$",
           "^scripts/deploy/console-v2-dev\\.mjs$",
           "^tooling/apps/console-v2-worker/",
           "^scripts/ops/security-(?:audit-inventory|scan-gate)\\.js$",
@@ -1549,6 +1550,7 @@
           "^config/"
         ],
         "exclude_re": [
+          "^scripts/qa/verify-dev-edge-(?:startup|smoke)\\.cjs$",
           "^scripts/frontend/",
           "^scripts/ops/audit/auth-email-url-audit\\.js$",
           "^scripts/ops/ci/",

@@ -44,6 +44,7 @@ describe('release workflow contract', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(Object.keys(workflow.jobs)).toEqual(['verify', 'publish']);
     expect(admission).toEqual({ uses: './' + verifierPath, permissions: { contents: 'read', checks: 'read', actions: 'read' } });
+    expect(verifier.permissions).toEqual({ contents: 'read' });
     expect(Object.keys(verifier.jobs)).toEqual(['verify']);
     expect(verify.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
     expect(publish.permissions).toEqual({ contents: 'write', attestations: 'read', actions: 'read' });

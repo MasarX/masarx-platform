@@ -198,13 +198,30 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     INTEGRATION_INCLUDE_EDGE_DEPENDENT: '1',
     INTEGRATION_JEST_TEST_PATH_IGNORE: '',
     INTEGRATION_JEST_RUN_IN_BAND: '1',
+    INTEGRATION_JEST_SUITE_PROGRESS: '1',
     INTEGRATION_JEST_RETRY_COUNT: '0',
     JEST_RETRY_TIMES: '0',
   };
   let failure;
+  let activeSuite = null;
+  const suites = new Set(selected);
+  const onLine = line => {
+    const match = /^(START|END) integration suite (.+)$/.exec(line);
+    if (!match || !suites.has(match[2])) return;
+    if (match[1] === 'START') activeSuite = match[2];
+    else if (activeSuite === match[2]) activeSuite = null;
+  };
   try {
-    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', ...selected], testEnv, remaining());
+    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', ...selected],
+      testEnv, remaining(), { onLine });
   } catch (error) {
+    if (error.failure?.timeout || error.failure?.signal) {
+      const reason = error.failure.timeout ? 'at its deadline' : `on ${error.failure.signal}`;
+      const suite = activeSuite ? `Running suite: ${activeSuite}.` : 'No running suite was recorded.';
+      error.message = `Integration stage stopped ${reason} (${error.message}). ${suite}`;
+      error.failure.integrationSuite = activeSuite;
+      throw error;
+    }
     failure = error;
   }
   try {

@@ -913,6 +913,9 @@
         }
       }
     },
+    "resourceDelete": {
+      "failed": "فشل الحذف"
+    },
     "resourceDownload": {
       "label": "‏Download labels",
       "labelWithCount": "‏Download labels ({count})",
@@ -1649,7 +1652,7 @@
         "resourceNotRegisteredSuggested": "‏Resource \"{resourceKey}\" is not registered in ui_read_registry. Did you mean: {suggestions}?",
         "suggestedResources": "‏Suggested resources:",
         "openSuggestedResource": "‏Open {resourceKey}",
-        "loadRegistry": "‏Unable to load UI registry.",
+        "loadRegistry": "‏تعذّر تحميل هذه الصفحة.",
         "loadCapabilities": "‏Unable to load user capabilities.",
         "loadViews": "‏Unable to load saved views.",
         "loadMetrics": "‏Unable to load dataset metrics.",
@@ -3023,6 +3026,7 @@
           "empty": "‏No capabilities available."
         },
         "remove": "‏Remove role",
+        "assignedCount": "الصلاحيات المسندة: {count}",
         "selectHint": "‏Select a role to edit capabilities.",
         "errors": {
           "required": "‏Role key is required.",
@@ -3621,11 +3625,11 @@
       "readbackStatus": "الحالة {value}",
       "readbackDelivery": "التسليم {value}",
       "readbackCase": "طلب الدعم {value}",
-      "readbackMessage": "{message} قراءة الخادم: {facts}.",
+      "readbackMessage": "{message} التفاصيل المحفوظة: {facts}.",
       "alreadyResolved": "تمت معالجة تغيير الشحنة هذا مسبقًا.",
       "reviewBlocked": "المراجعة محظورة لطلب التغيير هذا.",
       "chooseValidDecision": "اختر قرار مراجعة صالحًا.",
-      "readbackMismatch": "لم تُرجع مراجعة تغيير شحنة العميل قراءة معتمدة مطابقة.",
+      "readbackMismatch": "أُرسلت المراجعة، لكن تعذّر تأكيد التغيير المحفوظ. أعد التحميل للتحقق من حالته.",
       "reviewFailed": "فشلت مراجعة تغيير شحنة العميل.",
       "reviewReason": "سبب المراجعة",
       "reviewReasonPlaceholder": "ملاحظات القرار وسياقه",
@@ -3637,7 +3641,7 @@
       "pageDescription": "راجع تغييرات الشحنات التي طلبها العملاء، وقارن القيم السابقة والمطلوبة والحالية، ثم طبّقها أو ارفضها.",
       "profileLoadFailed": "تعذّر تحميل ملف المراجع الخاص بك. أعد تحميل الصفحة للمحاولة مجددًا.",
       "reviewerUnavailable": "المراجعة غير متاحة: {error}",
-      "noReviewPermission": "حسابك لا يملك صلاحية manual_review.resolve.",
+      "noReviewPermission": "ليست لديك صلاحية مراجعة تغييرات الشحنات.",
       "shipmentStatus": "حالة الشحنة: {status}",
       "notAvailable": "غير متاح",
       "lastApplyError": "آخر خطأ في التطبيق",
@@ -3816,6 +3820,28 @@
         "applyReview": "تطبيق المراجعة",
         "alreadyProcessed": "تمت معالجة هذا الطلب مسبقًا.",
         "capabilityRequired": "تلزم صلاحية مراجعة المشاركين في السوق."
+      },
+      "privatePools": {
+        "title": "المجموعات الخاصة",
+        "description": "تُستمد عضويات المجموعات الخاصة من طلبات السوق المعتمدة، وتبقى مرئية لمستخدمي المستأجر والمنصة المؤهلين.",
+        "summary": {
+          "requestCount": "الطلبات ذات المجموعات الخاصة",
+          "membershipCount": "عضويات المجموعات الخاصة"
+        },
+        "empty": "لا توجد عضويات مجموعات خاصة مرئية للنطاق الحالي.",
+        "openRequestWorkspace": "فتح مساحة عمل الطلب",
+        "sections": {
+          "summary": "الملخص",
+          "memberships": "العضويات"
+        },
+        "referenceKinds": {
+          "request": "طلب",
+          "organization": "مؤسسة"
+        },
+        "requestFallback": "طلب السوق",
+        "requesterLabel": "مقدّم الطلب:",
+        "supplierLabel": "المورّد:",
+        "unknownRequester": "مقدّم طلب غير معروف"
       }
     },
     "shipmentStepper": {
@@ -3972,6 +3998,7 @@
       "shipmentCreated": "‏تم إنشاء الشحنة",
       "existingShipmentReused": "‏تم إعادة استخدام شحنة موجودة",
       "createFailed": "‏فشل إنشاء الشحنة",
+      "savedUnconfirmed": "‏تعذّر تأكيد الشحنة المحفوظة بعد. تحقّق مرة أخرى قبل المتابعة.",
       "backToShipments": "‏العودة إلى الشحنات",
       "creating": "‏جارٍ الإنشاء...",
       "createShipment": "‏إنشاء شحنة",
@@ -4849,6 +4876,82 @@
       "spreadsheetPreview": {
         "title": "معاينة جدول البيانات",
         "empty": "ارفع ملف CSV/XLSX لفحص العناوين وصفوف العيّنة."
+      }
+    },
+    "serviceCatalog": {
+      "errors": {
+        "levelRequired": "المؤسسة واسم المستوى ومفتاح المستوى مطلوبة.",
+        "permissionDenied": "ليست لديك صلاحية إدارة كتالوج الخدمات.",
+        "levelCreateFailed": "فشل إنشاء مستوى الخدمة.",
+        "offeringRequired": "المؤسسة ومستوى الخدمة والفرع والاسم المعروض مطلوبة.",
+        "priorityInvalid": "يجب أن تكون الأولوية عددًا صحيحًا غير سالب.",
+        "offeringCreateFailed": "فشل إنشاء عرض الخدمة."
+      },
+      "toast": {
+        "levelCreated": "تم إنشاء مستوى الخدمة",
+        "levelCreateFailed": "فشل إنشاء مستوى الخدمة",
+        "offeringCreated": "تم إنشاء عرض الخدمة",
+        "offeringCreateFailed": "فشل إنشاء عرض الخدمة"
+      },
+      "form": {
+        "readOnly": "يمكنك مراجعة هذا الكتالوج، لكن دورك الحالي لا يسمح بتغييره.",
+        "addLevel": "إضافة مستوى خدمة",
+        "levelName": "اسم المستوى",
+        "levelKey": "مفتاح ثابت (يُشتق من الاسم إذا تُرك فارغًا)",
+        "levelDescription": "وصف اختياري",
+        "creating": "جارٍ الإنشاء...",
+        "createLevel": "إنشاء المستوى",
+        "addOffering": "إضافة عرض خدمة",
+        "selectLevel": "اختر مستوى الخدمة",
+        "selectBranch": "اختر الفرع",
+        "allZones": "كل مناطق الفرع",
+        "displayName": "الاسم المعروض",
+        "priority": "الأولوية",
+        "createOffering": "إنشاء العرض"
+      },
+      "list": {
+        "levelsTitle": "مستويات الخدمة",
+        "levelsEmpty": "لا توجد مستويات خدمة مهيأة.",
+        "offeringsTitle": "عروض الخدمة",
+        "offeringsEmpty": "لا توجد عروض خدمة مهيأة.",
+        "unavailable": "غير متاح"
+      },
+      "page": {
+        "title": "كتالوج الخدمات",
+        "description": "إدارة مستويات خدمة المستأجر وعروض الفروع أو المناطق من الكتالوج المعتمد.",
+        "unavailableTitle": "الكتالوج غير متاح",
+        "unavailable": "تعذر تحميل بيانات كتالوج الخدمات. حاول مرة أخرى أو تواصل مع الدعم إذا استمرت المشكلة.",
+        "failedReads": "عمليات القراءة الفاشلة: {reads}.",
+        "reads": {
+          "profile": "الملف الشخصي",
+          "registry": "السجل",
+          "serviceLevels": "مستويات الخدمة",
+          "serviceOfferings": "عروض الخدمة",
+          "branches": "الفروع",
+          "branchZones": "مناطق الفروع"
+        },
+        "contextTitle": "سياق المنتج",
+        "contextDescription": "يتحقق إنشاء الشحنة من العرض النشط المحدد ويشتق منه مستوى الخدمة والفرع والمنطقة عند كتابة سير العمل."
+      }
+    },
+    "vehicleCreate": {
+      "form": {
+        "organization": "المؤسسة",
+        "selectOrganization": "اختر مؤسسة لتحميل أنواع مركباتها وفروعها."
+      },
+      "page": {
+        "unavailableRetry": "إنشاء المركبات غير متاح. حاول مرة أخرى.",
+        "blocked": "اختر نطاق مستأجر مصرّحًا به يملك صلاحية الكتابة على الأسطول لإنشاء مركبة.",
+        "notConfigured": "إنشاء المركبات غير مهيأ لهذا النطاق.",
+        "schemaLoadFailed": "تعذر تحميل إعدادات نموذج المركبة. حاول مرة أخرى.",
+        "schemaUnavailable": "إعدادات نموذج المركبة غير متاحة."
+      },
+      "labels": {
+        "submit": "إنشاء مركبة",
+        "submitting": "جارٍ إنشاء المركبة…",
+        "succeeded": "تم إنشاء المركبة.",
+        "failed": "تعذر إنشاء المركبة. تحقق من الحقول وحاول مرة أخرى.",
+        "denied": "إنشاء المركبات غير متاح."
       }
     },
     "workflowBindings": {

@@ -27,13 +27,21 @@ test('installs the root lockfile with scripts disabled before preparing deploy e
 test('runs the deploy edge commands after locked dependencies are ready in CI lint', () => {
   const steps = ci.jobs.unit.steps;
   const install = steps.find(step => step.id === 'install');
+  const detect = steps.find(step => step.id === 'edge_prep_inputs');
+  const deno = steps.find(step => step.name === 'Install pinned Deno');
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
   const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-  expect(check.if)
-    .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.deno.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+  expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+  expect(detect.run).toContain('.github/actions/pinned-deno');
+  expect(deno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
+  expect(deno.uses).toBe('./.github/actions/pinned-deno');
+  expect(deno.with).toBeUndefined();
+  expect(check.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");
   expect(ci.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-  expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(check));
+  expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(detect));
+  expect(steps.indexOf(detect)).toBeLessThan(steps.indexOf(deno));
+  expect(steps.indexOf(deno)).toBeLessThan(steps.indexOf(check));
   expect(edgeCommands(check)).toEqual(edgeCommands(prepare));
 });
 

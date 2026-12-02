@@ -246,7 +246,7 @@ export function ShipmentManualCreateForm({
       }
 
       if (requirePersistedReadback) {
-        // Creation is confirmed from here on; only the persisted decision/audit readback can be pending.
+        // Creation is confirmed from here on; only the persisted decision and audit check can be pending.
         setCommittedResult(result);
         requestStarted = false;
         createConfirmed = true;
@@ -256,7 +256,7 @@ export function ShipmentManualCreateForm({
           p_correlation_id: result?.correlation_id ?? null,
         }), timeoutMs);
         if (readback?.visible !== true) {
-          throw new UiMessageError("Shipment was saved, but its persisted decision and audit readback is not yet available. Check again before continuing.");
+          throw new UiMessageError(t("savedUnconfirmed"));
         }
       }
 
@@ -273,7 +273,7 @@ export function ShipmentManualCreateForm({
     } catch (error) {
       const uncertain = requestStarted;
       if (uncertain) setSubmissionUncertain(true);
-      const detail = formatUiError(error, createConfirmed ? "Persisted readback failed." : t("createFailed"));
+      const detail = formatUiError(error, createConfirmed ? t("savedUnconfirmed") : t("createFailed"));
       const message = createConfirmed
         ? t("savedConfirmationPending", { detail })
         : uncertain

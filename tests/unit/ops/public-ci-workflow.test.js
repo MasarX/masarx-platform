@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
@@ -50,13 +51,12 @@ describe('public CI workflow contract', () => {
     const unit = workflow.jobs.unit.steps;
     const installDeno = unit.find(step => step.name === 'Install pinned Deno');
     const runUnit = unit.find(step => step.name === 'Run subject');
-    expect(installDeno.run).toBe('bash scripts/edge/install-pinned-deno.sh');
-    expect(installDeno.if)
-      .toBe("steps.unit_subject.outputs.present == 'true' || steps.lint_subject.outputs.present == 'true'");
-    expect(runUnit.if).toBe("steps.unit_subject.outputs.present == 'true'");
+    expect(installDeno.uses).toBe('./.github/actions/pinned-deno');
+    expect(installDeno.with).toBeUndefined();
+    expect(installDeno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
+    expect(runUnit.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}");
     const edgePrep = unit.find(step => step.id === 'edge_prep');
-    expect(edgePrep.if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.deno.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+    expect(edgePrep.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");
     expect(edgePrep.run).not.toContain('deno.zip');
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(edgePrep));
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(runUnit));
@@ -70,6 +70,64 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
   });
 
+  test('restores the exact pinned Deno archive before verifying it and saves only verified main-push misses', () => {
+    const use = workflow.jobs.unit.steps.find(step => step.name === 'Install pinned Deno').uses;
+    expect(use).toBe('./.github/actions/pinned-deno');
+    const action = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', use, 'action.yml'), 'utf8'));
+    const [pin, restore, verify, save] = action.runs.steps;
+    expect(pin.run).toContain('bash scripts/edge/install-pinned-deno.sh --print-sha256');
+    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    expect(restore.with).toEqual({
+      path: '${{ runner.temp }}/deno.zip',
+      key: 'deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}',
+    });
+    expect(verify.run).toBe('bash scripts/edge/install-pinned-deno.sh');
+    expect(verify.if).toBeUndefined();
+    expect(action.inputs.save.default).toBe('false');
+    expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
+    expect(save.with).toEqual({
+      path: restore.with.path,
+      key: '${{ steps.archive.outputs.cache-primary-key }}',
+    });
+    expect(save.if).toBe("inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'");
+  });
+
+  test.each([
+    ['verified hit', 'fixture Deno', 'invalid download', 0, ['OK', 'unpacked']],
+    ['cache miss', null, 'fixture Deno', 0, ['downloaded', 'OK', 'unpacked']],
+    ['corrupt hit', 'invalid cache', 'fixture Deno', 0, ['FAILED', 'downloaded', 'OK', 'unpacked']],
+    ['corrupt download', null, 'invalid download', 1, ['downloaded', 'FAILED']],
+  ])('verifies the Deno archive before unpacking on a %s', (_name, cached, download, status, events) => {
+    const installer = path.resolve(__dirname, '../../../scripts/edge/install-pinned-deno.sh');
+    const digest = createHash('sha256').update('fixture Deno').digest('hex');
+    const script = fs.readFileSync(installer, 'utf8').replace(/^sha256=[a-f0-9]{64}$/m, 'sha256=' + digest);
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'pinned-deno-'));
+    try {
+      if (cached !== null) fs.writeFileSync(path.join(fixture, 'deno.zip'), cached);
+      const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-s'], {
+        cwd: fixture,
+        input: String.raw`
+curl() {
+  printf 'downloaded\n'
+  while (( $# > 1 )); do shift; done
+  printf '%s' "$DOWNLOAD" > "$1"
+}
+unzip() { printf 'unpacked\n'; }
+` + script,
+        env: { ...process.env, BASH_ENV: '', LC_ALL: 'C', RUNNER_TEMP: '.', GITHUB_PATH: 'github-path', DOWNLOAD: download },
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(status);
+      expect(result.stdout.match(/downloaded|unpacked|OK|FAILED/g)).toEqual(events);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   test('keeps grouped app checks and runs Ui Jest in two non-cancelling shards', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
@@ -79,7 +137,7 @@ describe('public CI workflow contract', () => {
     expect(jobs.ui.strategy).toEqual({ 'fail-fast': false, matrix: { shard: [1, 2] } });
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
-    expect(jobs.ui['timeout-minutes']).toBe(20);
+    expect(jobs.ui['timeout-minutes']).toBe(27);
     const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
     expect(config).toContain('testEnvironment: "jsdom"');
     expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
@@ -87,6 +145,8 @@ describe('public CI workflow contract', () => {
     const upload = jobs.ui.steps.find(step => step.name === 'Upload ui-summary');
     expect(run.env.UI_JEST_PROGRESS).toBe('1');
     expect(run['timeout-minutes']).toBeLessThan(jobs.ui['timeout-minutes']);
+    const capture = jobs.ui.steps.find(step => step.name === 'Check proposed test-result capture');
+    expect(capture['timeout-minutes']).toBe(5);
     expect(upload.if).toBe("${{ always() && steps.jest.outputs.present == 'true' }}");
     expect(upload.with.name).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
@@ -164,6 +224,32 @@ describe('public CI workflow contract', () => {
     expect(report.if).toBe("${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}");
     expect(report.run).toContain('echo "::warning::$message"');
     expect(report.run).toContain('echo "$message" >> "$GITHUB_STEP_SUMMARY"');
+  });
+
+  test('restores warmed dependency caches before pgTAP without moving cold installs out of the backend', () => {
+    const steps = workflow.jobs['database-pgtap'].steps;
+    const setup = steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+    const restore = steps.find(step => step.id === 'install');
+    const qualify = steps.find(step => step.id === 'qualification');
+    expect(setup.with['node-version-file']).toBe('.nvmrc');
+    expect(setup.with['package-manager-cache']).toBe(false);
+    expect(restore.uses).toBe('./.github/actions/ci-workspace-dependencies');
+    expect(restore.if).toBe(qualify.if);
+    expect(restore.with).toEqual({ 'restore-only': 'true' });
+    expect(steps.indexOf(setup)).toBeLessThan(steps.indexOf(restore));
+    expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(qualify));
+    expect(qualify.env).toEqual({
+      NPM_CONFIG_CACHE: '${{ runner.temp }}/npm-cache',
+      WORKSPACE_CACHE_HIT: '${{ steps.install.outputs.workspace-cache-hit }}',
+    });
+    const action = yaml.parse(fs.readFileSync(path.resolve(__dirname,
+      '../../../.github/actions/ci-workspace-dependencies/action.yml'), 'utf8'));
+    const install = action.runs.steps.find(step => step.name === 'Ensure pinned npm and locked dependencies');
+    const save = action.runs.steps.find(step => step.uses?.startsWith('actions/cache/save@'));
+    expect(action.inputs['restore-only'].default).toBe('false');
+    expect(action.outputs['workspace-cache-hit'].value).toContain('steps.workspace.outputs.cache-hit');
+    expect(install.if).toBe("inputs.restore-only != 'true'");
+    expect(save.if).toContain("inputs.restore-only != 'true'");
   });
 
   test('selects affected jobs from the pull request base and runs every gate when selection is unavailable', () => {
@@ -256,7 +342,7 @@ describe('public CI workflow contract', () => {
     }
     const portalBrowser = portal.steps.find(step => step.uses === setup);
     const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
-    expect(portal['timeout-minutes']).toBe(3);
+    expect(portal['timeout-minutes']).toBe(8);
     expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
     expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
     expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
@@ -354,14 +440,49 @@ describe('public CI workflow contract', () => {
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
   });
 
-  test('sets the Unit Jest timeout for shard 1 with Lint and completion delay', () => {
-    const { jobs: { unit } } = require('../../../.github/ci-timings.json');
-    const { pre_lint_unit_sample: unitSample, standalone_lint_sample: lintSample, completion_delay_sample: completionSample } = unit;
-    const projectedMinutes = unitSample.p95_minutes + lintSample.p95_minutes
-      + completionSample.max_delay_seconds / 60;
-    const timeout = workflow.jobs.unit['timeout-minutes'];
-    expect(timeout).toBe(Math.ceil(projectedMinutes * 1.25));
-    expect(timeout).toBeGreaterThanOrEqual(completionSample.p95_minutes);
+  test.each([
+    'append-only',
+    'unit',
+    'ui',
+    'build-console',
+    'build-portal-landing',
+    'e2e',
+    'dependency-review',
+  ])('sets %s job and step limits from the measured completion-delay sample', jobId => {
+    const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[jobId];
+    const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
+    const runtimeMinutes = runtimeP95 / 60;
+    let projectedMinutes = runtimeMinutes;
+    if (jobId === 'unit') {
+      // Shard 1 runs both workloads. Use their recorded standalone timings until it is sampled.
+      const unit = jobs.unit;
+      const lint = allowance.jobs.lint;
+      const lintRuntime = Math.max(lint.merge_group.runtime_p95_seconds, lint.pull_request.runtime_p95_seconds) / 60;
+      projectedMinutes = Math.max(runtimeMinutes, unit.pre_lint_unit_sample.p95_minutes)
+        + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
+    }
+    const p95 = Math.max(
+      jobs[jobId].p95_minutes ?? 0,
+      jobs[jobId].completion_delay_sample?.p95_minutes ?? 0,
+      (merge_group?.elapsed_p95_seconds ?? 0) / 60,
+      pull_request.elapsed_p95_seconds / 60,
+      projectedMinutes + allowance.max_delay_seconds / 60,
+    );
+    const job = workflow.jobs[jobId];
+    expect(job['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+    expect(Object.keys(step_p95_seconds).length).toBeGreaterThan(0);
+    for (const [name, stepP95] of Object.entries(step_p95_seconds)) {
+      const step = job.steps.find(candidate => candidate.name === name);
+      expect(step['timeout-minutes']).toBe(Math.ceil(stepP95 * 1.25 / 60));
+    }
+  });
+
+  test('sets the Lint step limit on Unit Jest shard 1 from the measured Lint step', () => {
+    const { completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const lint = workflow.jobs.unit.steps.find(step => step.id === 'lint_run');
+    expect(lint.name).toBe('Run lint');
+    expect(lint['timeout-minutes']).toBe(Math.ceil(allowance.jobs.lint.step_p95_seconds[lint.name] * 1.25 / 60));
   });
 
   test('requires every producer and rejects unexpected skips', () => {
@@ -500,7 +621,8 @@ describe('public CI workflow contract', () => {
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    expect(timeout).toBe(8);
+    // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
+    expect(timeout).toBe(12);
     expect(landing.id).toBe('landing_e2e');
     expect(consoleSeed.id).toBe('console_seed_e2e');
     expect(screen).toEqual({
@@ -531,6 +653,8 @@ describe('public CI workflow contract', () => {
     expect(review.if).toBe("github.event_name == 'pull_request'");
     expect(review.permissions).toEqual({ contents: 'read' });
     expect(review.steps).toEqual([{
+      name: 'Review dependency changes',
+      'timeout-minutes': 1,
       uses: expect.stringMatching(/^actions\/dependency-review-action@[a-f0-9]{40}$/),
       with: { 'fail-on-severity': 'high' },
     }]);

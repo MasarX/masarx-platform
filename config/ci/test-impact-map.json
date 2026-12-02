@@ -36,10 +36,10 @@
       "id": "ci",
       "include_re": [
         "^scripts/deploy/apply-guard\\.cjs$",
-        "^scripts/deploy/disable-console-v2-dev-subdomain\\.sh$",
         "^\\.github/",
         "^config/ci/",
         "^scripts/ci-hosted/review-verdict\\.cjs$",
+        "^scripts/qa/verify-dev-edge-(?:startup|smoke)\\.cjs$",
         "^scripts/ops/ci/",
         "^tooling/apps/console-v2-worker/",
         "^scripts/ops/security-(?:audit-inventory|scan-gate)\\.js$",
@@ -291,6 +291,7 @@
         "^config/"
       ],
       "exclude_re": [
+        "^scripts/qa/verify-dev-edge-(?:startup|smoke)\\.cjs$",
         "^scripts/frontend/",
         "^scripts/ops/audit/auth-email-url-audit\\.js$",
         "^scripts/ops/ci/",

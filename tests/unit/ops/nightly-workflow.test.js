@@ -44,17 +44,20 @@ test('runs full lint on a schedule without needing an event base SHA', () => {
   expect(base.if)
     .toBe("${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule' }}");
 
+  const detect = lint.steps.find(step => step.id === 'edge_prep_inputs');
   const prep = lint.steps.find(step => step.id === 'edge_prep');
   const result = spawnSync('bash', ['--noprofile', '--norc', '-ec', `
     git() { return 0; }
     npm() { printf '%s\\n' "$*"; exit 0; }
+    export GITHUB_OUTPUT=/dev/stdout
+    ${detect.run}
     ${prep.run}
   `], {
     encoding: 'utf8',
     env: { ...process.env, GITHUB_EVENT_NAME: 'schedule', LOCAL_GATE_BASE_SHA: '' },
   });
   expect(result.status).toBe(0);
-  expect(result.stdout.trim()).toBe('run edge:sync-shared');
+  expect(result.stdout.trim().split('\n')).toEqual(['changed=true', 'run edge:sync-shared']);
 });
 
 test('checks managed grants across active migrations when the schedule has no diff base', () => {

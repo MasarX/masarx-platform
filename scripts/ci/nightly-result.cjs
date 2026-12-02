@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { outputTail } = require('../ci-hosted/diagnostics.cjs');
 
 const statuses = ['green', 'red', 'error'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -108,6 +109,13 @@ if (require.main === module) {
     }
     fs.appendFileSync(journal, JSON.stringify({ name, status, failed_tests, skipped }) + '\n');
     console.log(status);
+  } else if (command === 'failure-output') {
+    const [name, code] = args;
+    const output = fs.readFileSync(journal, 'utf8').replace(/\r\n?/g, '\n');
+    const tail = outputTail(output, undefined, 12, 4096).trimEnd().replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+    console.error('[nightly] %s exited with code %s', name, code);
+    // Prefix every line so child output cannot issue runner commands.
+    if (tail) console.error(tail.replaceAll('##[', '# #[').split('\n').map(line => '| ' + line).join('\n'));
   } else if (command === 'finish') {
     const [sha, started, code] = args;
     const suites = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));

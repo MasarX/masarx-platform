@@ -102,7 +102,10 @@ function writeReport(file, report) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     const table = report.stages.map(s => `| ${s.name} | ${s.startedAt} | ${s.endedAt} | ${(s.durationMs / 1000).toFixed(3)} | ${s.status} |`).join('\n');
     const { stages, failure, ...counts } = report;
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${report.shard ? `pgTAP ${report.shard}` : 'Database build'}\n\n| Stage | Start UTC | End UTC | Seconds | Result |\n|---|---|---|---:|---|\n${table}\n\n<pre>${sanitize(JSON.stringify(counts, null, 2)).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>\n${failure ? '\nFailure: see the complete sanitized log and diagnostic artifact.\n' : ''}`);
+    const html = value => sanitize(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const failureText = failure?.integrationSuite === undefined
+      ? 'see the complete sanitized log and diagnostic artifact.' : failure.message;
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${report.shard ? `pgTAP ${report.shard}` : 'Database build'}\n\n| Stage | Start UTC | End UTC | Seconds | Result |\n|---|---|---|---:|---|\n${table}\n\n<pre>${html(JSON.stringify(counts, null, 2))}</pre>\n${failure ? `\nFailure: ${html(failureText)}\n` : ''}`);
   }
 }
 
