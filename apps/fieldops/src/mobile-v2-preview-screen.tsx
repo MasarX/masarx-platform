@@ -279,6 +279,7 @@ import {
   projectMobileV2CodLedgerTotals,
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
+import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
@@ -4389,7 +4390,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
                           ? strings.cashDrop.ledgerSubtitle
-                              .replace("{count}", () => formatMobileV2Amount(liveCodLedgerStops.length, ctx.locale))
+                              .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, ctx.locale))
                               .replace("{amount}", () => liveCodLedgerExpectedLabel)
                         : activeTabId === "mobile-settlements"
                           ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
@@ -4397,9 +4398,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                           // EOR route labels are resolver-driven. Empty
                           // labels render the live summary alone instead of
                           // falling back to fixture text.
-                          ? (eorRpc.data === undefined ? "" : liveEor.routeLabel.length > 0
-                              ? `${liveEor.routeLabel} · ${liveEor.summary.delivered}/${liveEor.summary.total} delivered`
-                              : `${liveEor.summary.delivered}/${liveEor.summary.total} delivered`)
+                          ? (eorRpc.data === undefined ? "" : [
+                              liveEor.routeLabel,
+                              strings.eor.deliveryProgress
+                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, ctx.locale))
+                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, ctx.locale)),
+                            ].filter(Boolean).join(" · "))
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
                                 const tr = liveTrips.find((x) => x.id === activeTripId);

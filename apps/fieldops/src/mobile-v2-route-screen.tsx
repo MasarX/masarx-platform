@@ -156,6 +156,7 @@ function StopRow(props: {
   readonly stop: MobileV2RouteStop;
   readonly compact: boolean;
   readonly currency: string;
+  readonly locale?: string;
   readonly strings: FieldOpsStrings;
   readonly onPress?: () => void;
 }): React.ReactElement {
@@ -246,7 +247,7 @@ function StopRow(props: {
                   {/* Design ScrRoute StopRow (flow-route.jsx:107) renders
                       the COD chip as the raw value + ﷼ (`{s.cod} ﷼`) —
                       no thousands separator. */}
-                  {formatMobileV2CurrencyCompact(stop.cod, stop.codCurrency ?? currency, { grouped: false })}
+                  {formatMobileV2CurrencyCompact(stop.cod, stop.codCurrency ?? currency, { grouped: false, locale: props.locale, exact: true })}
                 </FxChip>
               ) : null}
               {stop.fragile ? (
@@ -274,6 +275,7 @@ function StopRows(props: {
   readonly stops: ReadonlyArray<MobileV2RouteStop>;
   readonly compact: boolean;
   readonly currency: string;
+  readonly locale?: string;
   readonly strings: FieldOpsStrings;
   readonly onSelectStop?: (id: string) => void;
 }): React.ReactElement {
@@ -286,6 +288,7 @@ function StopRows(props: {
           stop={s}
           compact={props.compact}
           currency={props.currency}
+          locale={props.locale}
           strings={props.strings}
           onPress={() => props.onSelectStop?.(s.id)}
         />
@@ -635,6 +638,7 @@ export function MobileV2RouteScreen(
                   stops={group.rows}
                   compact={compact}
                   currency={currency}
+                  locale={props.locale}
                   strings={strings}
                   onSelectStop={props.onSelectStop}
                 />
@@ -647,6 +651,7 @@ export function MobileV2RouteScreen(
             stops={rows}
             compact={compact}
             currency={currency}
+            locale={props.locale}
             strings={strings}
             onSelectStop={props.onSelectStop}
           />

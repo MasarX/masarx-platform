@@ -17,6 +17,7 @@ import {
 import { FxButton, FxCard, FxCol, FxMetric, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
@@ -89,7 +90,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const { theme, summary, checklist, checked, cashByCurrency } = props;
   const locale = resolveLocaleCode(props.locale);
   const copy = getStrings(locale).eor;
-  const number = (value: number) => formatMobileV2Amount(value, locale, { maximumSignificantDigits: 21 });
+  const number = (value: number) => resolveFormattedNumber(value, props.locale ?? locale);
   const direction = resolveDirectionForLocale(locale);
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
@@ -111,7 +112,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const formatCash = (amount: number, code: string) =>
     `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency: code, currencyDisplay: "code" }).format(amount)}\u2069`;
   const formatLegacyCount = (amount: number) =>
-    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + number(amount) + "\u2069");
+    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + formatMobileV2Amount(amount, props.locale ?? locale, { maximumSignificantDigits: 21 }) + "\u2069");
   const cashSubtitle = cashByCurrency === null
     ? copy.cashCurrencyUnavailable
     : cashByCurrency?.length === 0

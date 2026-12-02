@@ -1273,6 +1273,7 @@ export const EN_STRINGS = {
     },
   },
   eor: {
+    deliveryProgress: "{delivered}/{total} delivered",
     delivered: "Delivered",
     failed: "Failed",
     onTime: "On-time",

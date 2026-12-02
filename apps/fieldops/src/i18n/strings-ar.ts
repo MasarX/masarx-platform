@@ -1275,6 +1275,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     },
   },
   eor: {
+    deliveryProgress: "تم تسليم {delivered} من {total}",
     delivered: "تم التسليم",
     failed: "فشل",
     onTime: "في الوقت",
