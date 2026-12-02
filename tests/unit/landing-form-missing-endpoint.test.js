@@ -90,8 +90,11 @@ function load({ lang = 'en', page, html, runtime }) {
 const controlsOf = (selector) => [...document.querySelector(selector).querySelectorAll('input, select, textarea, button')];
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const languages = ['en', 'ar'];
+const localizedCases = CASES.flatMap((c) => languages.map((lang) => [c.name, lang, c]));
+
 describe('landing form with a missing endpoint', () => {
-  test.each(CASES.flatMap((c) => ['en', 'ar'].map((lang) => [c.name, lang, c])))(
+  test.each(localizedCases)(
     '%s (%s) is disabled with its unavailable message and sends nothing',
     async (_name, lang, c) => {
       const fetchMock = load({ ...c, lang });
@@ -110,33 +113,33 @@ describe('landing form with a missing endpoint', () => {
     },
   );
 
-  test.each(CASES.map((c) => [c.name, c]))('%s stays enabled when its endpoint is set', (_name, c) => {
-    load({ ...c, runtime: { ...OTHER_ENDPOINTS, contactEndpoint: '/contact', tenantSignupEndpoint: '/tenant' } });
+  test.each(localizedCases)('%s (%s) stays enabled when its endpoint is set', (_name, lang, c) => {
+    load({ ...c, lang, runtime: { ...OTHER_ENDPOINTS, contactEndpoint: '/contact', tenantSignupEndpoint: '/tenant' } });
     expect(controlsOf(c.form).some((control) => control.disabled)).toBe(false);
     expect(document.querySelector(c.status).textContent).toBe('');
   });
 
-  test('contact form stays usable for tenant signup when only the contact endpoint is unset', () => {
-    load({ page: '', html: INDEX_HTML, runtime: { ...OTHER_ENDPOINTS, tenantSignupEndpoint: '/tenant' } });
+  test.each(languages)('contact form stays usable for tenant signup when only the contact endpoint is unset (%s)', (lang) => {
+    load({ page: '', html: INDEX_HTML, lang, runtime: { ...OTHER_ENDPOINTS, tenantSignupEndpoint: '/tenant' } });
     expect(controlsOf('[data-contact-form]').some((control) => control.disabled)).toBe(false);
   });
 
-  test('driver form with an endpoint but no entry key stays enabled and refuses on submit', () => {
-    const fetchMock = load({ page: '', html: INDEX_HTML, runtime: { ...OTHER_ENDPOINTS, driverSignupEntryKey: '' } });
+  test.each(languages)('driver form with an endpoint but no entry key stays enabled and refuses on submit (%s)', (lang) => {
+    const fetchMock = load({ page: '', html: INDEX_HTML, lang, runtime: { ...OTHER_ENDPOINTS, driverSignupEntryKey: '' } });
     expect(controlsOf('[data-driver-form]').some((control) => control.disabled)).toBe(false);
     document.querySelector('[data-driver-form] button[type="submit"]').click();
     expect(document.querySelector('[data-driver-status]').classList.contains('is-error')).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  test.each([['', true], ['/driver-documents', false]])(
-    'requested-documents step with documents endpoint "%s" is disabled: %s',
-    async (documentsEndpoint, disabled) => {
+  test.each(languages.flatMap((lang) => [[lang, '', true], [lang, '/driver-documents', false]]))(
+    'requested-documents step (%s) with documents endpoint "%s" is disabled: %s',
+    async (lang, documentsEndpoint, disabled) => {
       const html = DRIVER_STATUS_HTML + '<form data-driver-documents-form hidden><div data-driver-documents-fields></div>'
         + '<textarea name="note"></textarea><button type="submit">Send</button>'
         + '<button type="button" data-driver-documents-abandon hidden>Abandon</button>'
         + '<p data-driver-documents-status></p></form>';
-      const fetchMock = load({ page: '', html, runtime: {
+      const fetchMock = load({ page: '', html, lang, runtime: {
         ...OTHER_ENDPOINTS, driverApplicationDocumentsEndpoint: documentsEndpoint } });
       fetchMock.mockResolvedValue({ ok: true, text: async () => JSON.stringify({
         ok: true, application_state: 'additional_documents_requested', requested_documents: ['driving_licence'] }) });
@@ -150,7 +153,7 @@ describe('landing form with a missing endpoint', () => {
       expect(controlsOf('[data-driver-documents-form]').map((control) => control.disabled))
         .toEqual(controlsOf('[data-driver-documents-form]').map(() => disabled));
       expect(document.querySelector('[data-driver-documents-status]').textContent)
-        .toBe(disabled ? window.MASARX_LANDING.i18n.driver_status_missing_endpoint.en : '');
+        .toBe(disabled ? window.MASARX_LANDING.i18n.driver_status_missing_endpoint[lang] : '');
       if (!disabled) return;
       form.querySelector('button[type="submit"]').click();
       form.dispatchEvent(new Event('submit', { cancelable: true }));
