@@ -7,7 +7,7 @@ const net = require('node:net');
 const { fork } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
-const { sanitize, environmentSecrets } = require('./diagnostics.cjs');
+const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
@@ -52,10 +52,21 @@ async function hostedStackPorts(probe = canBindPort, withMail = false) {
 async function installHostedCli(checked, env, temp, bin) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
-  const response = await fetch(asset.download_url, { signal: AbortSignal.timeout(120000) });
-  if (!response.ok) throw new Error('Supabase CLI public asset download failed');
-  const archive = Buffer.from(await response.arrayBuffer());
-  if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) throw new Error('Supabase CLI checksum mismatch');
+  const signal = AbortSignal.timeout(120000);
+  let archive;
+  try {
+    const response = await fetch(asset.download_url, { signal });
+    if (!response.ok) {
+      throw new ClassifiedFailure('Supabase CLI public asset download failed', `HTTP ${response.status}`);
+    }
+    archive = Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    throw error;
+  }
+  if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) {
+    throw new ClassifiedFailure('Supabase CLI checksum mismatch', 'checksum mismatch');
+  }
   const archivePath = path.join(temp, 'cli.tar.gz');
   fs.writeFileSync(archivePath, archive, { mode: 0o600 });
   await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);
@@ -510,7 +521,7 @@ async function imageGuard(pins, file, env, initContainer) {
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   try {
     const port = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Digest guard startup timed out')), 10000);
+      const timer = setTimeout(() => reject(new ClassifiedFailure('Digest guard startup timed out', 'timeout')), 10000);
       child.once('error', reject); child.once('exit', () => reject(new Error('Digest guard exited')));
       child.once('message', message => { clearTimeout(timer); resolve(message.port); });
     });
