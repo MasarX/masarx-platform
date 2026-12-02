@@ -4,6 +4,8 @@
 
 Keep real data in approved production databases, identity services, private object storage and protected backups. Limit any copies in approved integrations or on devices to what the feature needs. Restrict access by role and tenant. Use structured logs with request or trace IDs and identify people and records only by opaque IDs. Keep personal values, documents, payloads and tokens out of logs and fixtures. Generate consistent synthetic data for tests and examples.
 
+Use `logStructured` for Edge diagnostics and `emitTraceWithContext` for Node worker diagnostics. Pass fixed events, controlled status values and opaque IDs. Keep URLs, headers, payloads and exception text outside the log context. The hosted Lint job rejects newly introduced direct console diagnostics and recognized private fields in the covered runtime paths.
+
 ## Personal data inventory
 
 Personal data handled by MasarX includes:
@@ -28,3 +30,5 @@ Personal data handled by MasarX includes:
 Use the configured [location partition purge](../../supabase/migrations/202601251090_telemetry_partitioning_config_restore_v1.sql), [communications session and rate-limit cleanup](../../supabase/migrations/202512280020_cache_cleanup_worker_webhook_nonce.sql) and [operational record purge](../../supabase/migrations/20261114121100_database_lint_functions_v1.sql) for their respective records. [Public tracking sessions](../../supabase/migrations/202603061345_public_tracking_policy_and_service_v1.sql) use `expires_at` to end access. Expired rows remain stored. [Issue #295](https://github.com/MasarX/masarx-platform/issues/295) tracks the missing purge and the outstanding retention and deletion work for each personal-data category.
 
 Before using other personal data in production, document an approved retention period and verify deletion or anonymization from active stores, including attached objects. Include backup expiry and account for restored copies.
+
+The [public tracking live cell cleanup](../../supabase/migrations/20261130173718_public_tracking_live_cell_expiry_v1.sql) removes a shipment's cached courier area when the shipment leaves out-for-delivery. A bounded job runs every minute to remove missed cells past the maximum configured ping age once their public refresh interval has elapsed. A publication timestamp can survive the cell briefly to enforce that interval if delivery resumes. It contains no courier identifier or location.

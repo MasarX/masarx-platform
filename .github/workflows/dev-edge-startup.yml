@@ -46,7 +46,7 @@ jobs:
           read -r run attempt <<< "$deploy"
           job=$(gh api "$actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
             jq -er '.jobs[] | select(.name == "database" and .conclusion == "success")
-              | select(any(.steps[]; .name == "Verify Edge frozen lock" and .conclusion == "success"))
+              | select(any(.steps[]; (.name == "Build Edge bundles for upload" or .name == "Verify Edge frozen lock") and .conclusion == "success"))
               | select(any(.steps[]; .name == "Apply migrations and deploy registered edge functions" and .conclusion == "success"))
               | .id') || { echo 'The deployment has no successful frozen build and upload.'; exit 1; }
           printf 'DEV frozen Edge deploy run=%s attempt=%s job=%s sha=%s\n' "$run" "$attempt" "$job" "$GITHUB_SHA"

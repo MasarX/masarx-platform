@@ -204,7 +204,6 @@ test("navigation keyboard shortcut toggles sidebar state", async () => {
   renderWithIntl(
     <NavigationNext sections={sections} appKey="console" userId="user-1" />     
   );
-  await new Promise((resolve) => setTimeout(resolve, 0));
 
   await act(async () => {
     window.dispatchEvent(
@@ -245,7 +244,6 @@ test("command palette opens from keyboard shortcut", async () => {
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
   expect(

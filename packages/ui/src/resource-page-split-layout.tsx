@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { cn } from "./utils";
+import { focusRingClasses } from "./form-classes";
 
 type ResourcePageSplitLayoutProps = {
   enabled: boolean;
@@ -321,7 +322,7 @@ export function ResourcePageSplitLayout({
           className={cn(
             "hidden md:block",
             "absolute top-0 z-30 h-full w-6 cursor-col-resize",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/30 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+            focusRingClasses
           )}
         >
           <span className="sr-only">{t("resizeAria")}</span>

@@ -405,8 +405,14 @@ describeIfDb('communications notification dispatch contracts (integration)', () 
     expect(outboundRows[0]?.context?.operation_template_id).toBe(fixture.operationTemplateId);
 
     const { rows: [{ handoff }] } = await client.query(
-      `SELECT public.dispatch_outbound_call_inline($1::uuid) AS handoff`,
-      [outboundCallId],
+      `SELECT public.dispatch_outbound_call_inline($1::uuid, $2::jsonb) AS handoff`,
+      [outboundCallId, JSON.stringify({
+        timeout_seconds: 5,
+        poll_max_seconds: 0,
+        poll_interval_ms: 50,
+        pending_reschedule_seconds: 30,
+        lease_seconds: 30,
+      })],
     );
     expect(handoff).toMatchObject({ job_id: outboundCallId, http_status: 202, completed: false });
 

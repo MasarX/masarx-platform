@@ -85,7 +85,7 @@ export function TrendChart({
             ))}
           </svg>
           <table className="w-full text-xs">
-            <caption className="sr-only">{title ?? "Trend values"}</caption>
+            <caption className="sr-only">{title ?? t("trendValues")}</caption>
             <thead><tr><th scope="col">{xKey}</th>{series.map(({ key, label }) => <th key={key} scope="col">{label ?? key}</th>)}</tr></thead>
             <tbody>{data.map((row, index) => <tr key={index}>
               <th scope="row">{String(row[xKey] ?? "")}</th>
@@ -93,7 +93,7 @@ export function TrendChart({
             </tr>)}</tbody>
           </table>
         </>
-      ) : <p className="text-sm text-ui-muted">{t.has?.("noDataAvailable") ? t("noDataAvailable") : "No data"}</p>}
+      ) : <p className="text-sm text-ui-muted">{t("noDataAvailable")}</p>}
     </figure>
   );
 }

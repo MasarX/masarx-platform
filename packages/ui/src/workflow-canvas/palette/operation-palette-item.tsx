@@ -4,6 +4,8 @@ import * as React from "react";
 import type { OperationMatch } from "./group-operation-matches";
 import { resolveOperationLabel, resolveOperationDescription } from "./group-operation-matches";
 import { resolveTrustedOperationDocUrl } from "../../url-guard";
+import { focusRingClasses } from "../../form-classes";
+import { createUiTranslator } from "../../i18n";
 
 const notesStyle: React.CSSProperties = {
   display: "-webkit-box",
@@ -35,6 +37,7 @@ export const OperationPaletteItem = React.memo(function OperationPaletteItem({
   onDragStart,
   onDragEnd,
 }: OperationPaletteItemProps) {
+  const t = createUiTranslator("ui.workflowStudio.steps");
   const description = resolveOperationDescription(match);
   const trustedDocUrl = match.docUrl
     ? resolveTrustedOperationDocUrl(match.docUrl)
@@ -47,7 +50,7 @@ export const OperationPaletteItem = React.memo(function OperationPaletteItem({
     >
       <button
         type="button"
-        className="min-w-0 flex-1 space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+        className={`min-w-0 flex-1 space-y-1 text-left ${focusRingClasses}`}
         onClick={() => onQuickAdd(match.handlerKey)}
         draggable={canAdd}
         onDragStart={(event) => onDragStart(match.handlerKey, event)}
@@ -71,16 +74,16 @@ export const OperationPaletteItem = React.memo(function OperationPaletteItem({
       <div className="shrink-0 space-y-2 pt-0.5 text-right">
         {trustedDocUrl ? (
           <a
-            className="inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+            className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
             href={trustedDocUrl}
             target="_blank"
             rel="noreferrer noopener"
           >
-            {docsLabel ?? "Docs"}
+            {docsLabel ?? t("builder.docs")}
           </a>
         ) : null}
         <span className="inline-flex rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
-          {quickAddLabel ?? "Quick add"}
+          {quickAddLabel ?? t("flow.canvas.nodes.quickAdd")}
         </span>
       </div>
     </div>

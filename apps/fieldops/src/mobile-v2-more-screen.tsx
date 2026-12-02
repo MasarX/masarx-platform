@@ -5,13 +5,15 @@
 // stays render-pure.
 
 import * as React from "react";
-import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
-  MOBILE_V2_MORE_SUPPORT_ACTIONS,
+  resolveMobileV2MoreSupportActions,
   type MobileV2MoreSupportActionId,
 } from "./mobile-v2-more-actions";
 import {
@@ -23,6 +25,8 @@ import {
   type MobileV2Theme,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2MoreOutboxEntry {
   readonly id: string;
@@ -36,7 +40,8 @@ export interface MobileV2DriverShiftPanel {
   readonly openedAt: string | null;
   readonly canStart: boolean;
   readonly isMutating: boolean;
-  readonly readinessLabel: string;
+  // null: the More screen shows the catalog device readiness for canStart.
+  readonly readinessLabel: string | null;
   readonly deviceRegistrationFailed?: boolean;
   readonly onStartShift?: () => void;
   readonly onEndShift?: () => void;
@@ -107,23 +112,27 @@ const SECTION_HEAD_STYLE = {
 export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactElement {
   const { theme } = props;
   const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
+  const t = strings.more;
+  const readinessText = (status: string): string => t.readiness.replace("{status}", () => status);
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
   const outboxSegments = [
-    queuedCount > 0 ? `${queuedCount} queued` : null,
-    inFlightCount > 0 ? `${inFlightCount} in-flight` : null,
-    failedCount > 0 ? `${failedCount} failed` : null,
+    queuedCount > 0 ? t.outboxQueued.replace("{count}", String(queuedCount)) : null,
+    inFlightCount > 0 ? t.outboxInFlight.replace("{count}", String(inFlightCount)) : null,
+    failedCount > 0 ? t.outboxFailed.replace("{count}", String(failedCount)) : null,
   ].filter((segment): segment is string => segment !== null);
   const outboxLabel = props.deviceStateUnknownLabel
-    ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : "clear");
-  const syncLabel = props.deviceStateUnknownLabel ?? (props.online ? "Online" : "Offline");
+    ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);
+  const syncLabel = props.deviceStateUnknownLabel ?? (props.online ? strings.shell.online : strings.shell.offline);
   const statusDot = props.deviceStateUnknownLabel !== undefined ? "pending" : props.online ? "current" : "failed";
   const supportActionHandlers: Readonly<Record<MobileV2MoreSupportActionId, (() => void) | undefined>> = {
     "report-incident": props.onOpenIncident,
     diagnostics: props.onOpenDiagnostics,
     "sign-out": props.onSignOut,
   };
+  const shiftOpenedAt = props.driverShift?.openedAt ?? null;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -160,12 +169,12 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
             </View>
             {props.identityState !== undefined ? (
               <FxCol gap={MOBILE_V2_SPACING.md} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-                <Text
-                  accessibilityLiveRegion="polite"
+                <StatusText
+                  politeness={props.identityState.kind === "error" ? "assertive" : "polite"}
                   style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, textAlign: "auto" }}
                 >
                   {props.identityState.kind === "loading" ? props.identityState.label : props.identityState.message}
-                </Text>
+                </StatusText>
                 {props.identityState.kind === "error" ? (
                   <FxButton
                     theme={theme}
@@ -209,7 +218,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
         {/* Sync / outbox */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
           <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>
-            Sync · {syncLabel}
+            {t.syncHeading.replace("{status}", () => syncLabel)}
           </Text>
           <FxCard theme={theme} padding={14}>
             <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
@@ -222,7 +231,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Outbox · {outboxLabel}
+                  {t.outboxHeading.replace("{status}", () => outboxLabel)}
                 </Text>
                 <Text
                   style={{
@@ -232,10 +241,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   }}
                 >
                   {props.outbox.length === 0
-                    ? "All writes in sync with the cloud."
+                    ? t.outboxInSync
                     : inFlightCount > 0
-                      ? "Writes are syncing now."
-                      : "Queued writes will flush on next online window."}
+                      ? t.outboxSyncing
+                      : t.outboxWaiting}
                 </Text>
               </FxCol>
               <FxButton
@@ -244,9 +253,9 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 size="sm"
                 icon="cloud-up"
                 onPress={props.onSyncNow}
-                accessibilityLabel="Sync now"
+                accessibilityLabel={strings.shell.syncNow}
               >
-                Sync now
+                {strings.shell.syncNow}
               </FxButton>
             </FxRow>
             {props.outbox.slice(0, 3).map((o) => (
@@ -279,7 +288,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {o.ageMin}m ago
+                    {t.outboxAge.replace("{minutes}", String(o.ageMin))}
                   </Text>
                 </FxCol>
                 <FxChip
@@ -287,7 +296,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   tone={o.status === "failed" ? "danger" : o.status === "in-flight" ? "info" : "neutral"}
                   dense
                 >
-                  {o.status}
+                  {t.outboxStatus[o.status === "in-flight" ? "inFlight" : o.status]}
                 </FxChip>
               </FxRow>
             ))}
@@ -296,7 +305,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
 
         {props.driverShift !== undefined ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Driver shift</Text>
+            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.driverShift}</Text>
             <FxCard theme={theme} padding={14}>
               <FxCol gap={MOBILE_V2_SPACING.md}>
                 <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
@@ -310,8 +319,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       }}
                     >
                       {props.driverShift.activeOpsSessionId !== null
-                        ? `Shift active${props.driverShift.openedAt ? ` since ${props.driverShift.openedAt}` : ""}`
-                        : "No active driver shift on this device."}
+                        ? shiftOpenedAt
+                          ? t.shiftActiveSince.replace("{time}", () => shiftOpenedAt)
+                          : t.activeShift
+                        : t.noActiveShift}
                     </Text>
                     <Text
                       style={{
@@ -320,7 +331,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.driverShift.readinessLabel}
+                      {readinessText(
+                        props.driverShift.readinessLabel ??
+                          (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
+                      )}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -339,8 +353,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       <FxIcon name="alert" size={16} color={theme.danger} />
                       <Text
                         testID="mobile-v2-more-device-registration-refusal"
-                        accessibilityRole="alert"
-                        accessibilityLiveRegion="assertive"
+                        {...statusAnnouncementProps("assertive")}
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -352,6 +365,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       >
                         {getStrings(locale).more.deviceRegistrationFailed}
                       </Text>
+                      <StatusAnnouncer message={getStrings(locale).more.deviceRegistrationFailed} />
                     </FxRow>
                   </FxCard>
                 ) : null}
@@ -372,12 +386,12 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       !props.driverShift.canStart ||
                       props.driverShift.isMutating
                     }
-                    accessibilityLabel="Start shift"
+                    accessibilityLabel={t.startShift}
                     testID="mobile-v2-start-driver-shift"
                   >
                     {props.driverShift.isMutating && props.driverShift.activeOpsSessionId === null
-                      ? "Starting..."
-                      : "Start shift"}
+                      ? t.starting
+                      : t.startShift}
                   </FxButton>
                   <FxButton
                     theme={theme}
@@ -389,12 +403,12 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       props.driverShift.activeOpsSessionId === null ||
                       props.driverShift.isMutating
                     }
-                    accessibilityLabel="End shift"
+                    accessibilityLabel={t.endShift}
                     testID="mobile-v2-end-driver-shift"
                   >
                     {props.driverShift.isMutating && props.driverShift.activeOpsSessionId !== null
-                      ? "Ending..."
-                      : "End shift"}
+                      ? t.ending
+                      : t.endShift}
                   </FxButton>
                 </FxRow>
               </FxCol>
@@ -404,7 +418,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
 
         {props.loaderSession !== undefined ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Loader session</Text>
+            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.loaderSession}</Text>
             <FxCard theme={theme} padding={14}>
               <FxCol gap={MOBILE_V2_SPACING.md}>
                 <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
@@ -418,8 +432,8 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       }}
                     >
                       {props.loaderSession.activeOpsSessionId !== null
-                        ? "Warehouse scan session active"
-                        : "No active warehouse scan session on this device."}
+                        ? t.loaderSessionActive
+                        : t.loaderSessionNone}
                     </Text>
                     <Text
                       style={{
@@ -428,7 +442,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Readiness: {props.loaderSession.readinessLabel}
+                      {readinessText(props.loaderSession.readinessLabel)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -440,7 +454,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                   {props.loaderSession.bay !== null ? (
                     <FxChip theme={theme} tone="info" dense mono>
-                      Bay {props.loaderSession.bay}
+                      {strings.loaderScan.bay.replace("{bay}", () => props.loaderSession!.bay ?? "")}
                     </FxChip>
                   ) : null}
                   {props.loaderSession.waveLabel !== null ? (
@@ -455,7 +469,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   ) : null}
                   {props.loaderSession.cutOff !== null ? (
                     <FxChip theme={theme} tone="warning" dense mono>
-                      Cut-off {props.loaderSession.cutOff}
+                      {t.cutOff.replace("{time}", () => props.loaderSession!.cutOff ?? "")}
                     </FxChip>
                   ) : null}
                 </FxRow>
@@ -475,12 +489,12 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     !props.loaderSession.canStart ||
                     props.loaderSession.isMutating
                   }
-                  accessibilityLabel="Start loader warehouse scan session"
+                  accessibilityLabel={t.startLoaderSessionA11y}
                   testID="mobile-v2-start-loader-session"
                 >
                   {props.loaderSession.isMutating && props.loaderSession.activeOpsSessionId === null
-                    ? "Starting..."
-                    : "Start loader session"}
+                    ? t.starting
+                    : t.startLoaderSession}
                 </FxButton>
               </FxCol>
             </FxCard>
@@ -489,7 +503,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
 
         {/* Display preferences */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Display</Text>
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.display}</Text>
           <FxCard theme={theme} padding={14}>
             <FxCol gap={MOBILE_V2_SPACING.md}>
               <FxCol gap={MOBILE_V2_SPACING.xs}>
@@ -503,7 +517,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Theme
+                  {t.theme}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                   {props.availableThemeKeys.map((key) => {
@@ -513,7 +527,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         key={key}
                         onPress={() => props.onSelectTheme(key)}
                         accessibilityRole="button"
-                        accessibilityLabel={`Theme ${key}`}
+                        accessibilityLabel={t.themeA11y.replace("{theme}", () => t.themeNames[key])}
                         style={{
                           backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
                           borderColor: on ? theme.accent : theme.border,
@@ -532,7 +546,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                             textTransform: "capitalize",
                           }}
                         >
-                          {key}
+                          {t.themeNames[key]}
                         </Text>
                       </Pressable>
                     );
@@ -545,7 +559,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
 
         {/* Role + access */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Active role</Text>
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.activeRole}</Text>
           <FxCard theme={theme} padding={14}>
             <FxCol gap={MOBILE_V2_SPACING.md}>
               <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
@@ -556,7 +570,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       key={r}
                       onPress={() => props.onSelectRole(r)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Switch to ${r}`}
+                      accessibilityLabel={t.switchRole.replace("{role}", () => r)}
                       style={{
                         backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
                         borderColor: on ? theme.accent : theme.border,
@@ -592,7 +606,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Capabilities · {props.capabilities.length}
+                  {t.capabilities.replace("{count}", String(props.capabilities.length))}
                 </Text>
                 <FxRow gap={6} wrap>
                   {props.capabilities.map((c) => (
@@ -608,8 +622,8 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
 
         {/* Support actions */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Support</Text>
-          {MOBILE_V2_MORE_SUPPORT_ACTIONS.map((action) => {
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.support}</Text>
+          {resolveMobileV2MoreSupportActions(strings).map((action) => {
             const handler = supportActionHandlers[action.id];
             if (handler === undefined) {
               return null;

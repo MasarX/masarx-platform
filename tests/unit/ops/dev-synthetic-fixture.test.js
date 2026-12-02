@@ -92,6 +92,23 @@ test('creates a masked, confirmed synthetic account and verifies cleanup after s
   expect(db.end).toHaveBeenCalledTimes(1);
 });
 
+test.each([undefined, 'fixture database close'])('reports a failed database close after successful use with stage %s', async (databaseClose) => {
+  const { db, fetch, options } = provider();
+  const failure = new Error(randomUUID());
+  db.end.mockRejectedValue(failure);
+  const use = jest.fn().mockResolvedValue('completed');
+  const result = withDevFixture(env, { ...options, exit: { ...options.exit, databaseClose } }, use);
+
+  if (databaseClose) {
+    await expect(result).rejects.toMatchObject({ code: databaseClose, message: 'DEV synthetic fixture failed' });
+  } else {
+    await expect(result).rejects.toBe(failure);
+  }
+  expect(use).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.at(-1)[1].method).toBe('DELETE');
+  expect(db.end).toHaveBeenCalledTimes(1);
+});
+
 test('cleans up after the fixture consumer fails', async () => {
   const { db, fetch, options } = provider();
   const error = new Error('Synthetic read failed');
@@ -119,4 +136,22 @@ test('reports fixed failure codes when the Auth account is still present after c
   const receipt = await withDevFixture(env, options, async () => 'completed');
   expect(receipt).toMatchObject({ result: 'completed', cleanupErrors: [EXIT.cleanupAuth, EXIT.cleanupVerify], cleaned: false });
   expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('only an opted-in caller can use the synthetic fixture on a bound staging release candidate', async () => {
+  const { fetch, options } = provider();
+  const staging = {
+    ...env,
+    DEPLOY_ENV: 'stg',
+    DEPLOY_TARGET_ENV: 'stg',
+    GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
+    GITHUB_EVENT_NAME: 'push',
+    STG_RELEASE_REF_PATTERN: '^refs/tags/v1[.]2[.]3-rc[.]1$',
+  };
+  const use = jest.fn();
+  await expect(withDevFixture(staging, options, use)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
+  const receipt = await withDevFixture(staging, { ...options, allowStaging: true }, use);
+  expect(receipt).toMatchObject({ cleanupErrors: [], cleaned: true });
+  expect(use).toHaveBeenCalledTimes(1);
 });

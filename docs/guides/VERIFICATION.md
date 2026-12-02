@@ -2,6 +2,8 @@
 
 MasarX QA keeps this guide and the journey map current. A UI change is done when its effect has been observed in the running app. Choose a journey that exercises the affected role and behavior. Check the resulting state, such as a scoped shipment list or a scan that persists after reload, and link the tested commit and run evidence on the issue.
 
+Once the change is on DEV, repeat the journey with the [signed-in DEV sweep](../../DELIVERY.md#signed-in-dev-sweep) under the [live verification policy](../../DELIVERY.md#test-policy).
+
 ## Run a journey
 
 Run these Bash commands from the repository root on an authorized Linux runner, with the locked workspace and Chromium installed as described in the [testing guide](TESTING_GUIDE.md#hosted-suite-coverage) and [browser job](../../.github/workflows/public-ci.yml). Keep JSON reports from signed-in runs with the restricted test evidence. `PLAYWRIGHT_JSON_OUTPUT_FILE` sets the destination for the [Playwright JSON reporter](https://playwright.dev/docs/test-reporters#json-reporter).
@@ -33,6 +35,8 @@ Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.
 FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \
   npm run test:e2e:fieldops -- --reporter=json
 ```
+
+For end-of-route cash, sign a cash drop for a synthetic single-currency route and verify the hand-back checklist reads the counted amount from the signed handover. For a synthetic route with collections in two currencies, open the checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance. For a historical handover without a currency on a mixed route, verify the stored count remains visible separately. For a collection with no currency on either the action or the shipment, verify the checklist directs the driver to dispatch to correct it before retrying.
 
 Gap: the runners use separate configurations and fixtures, with no single launcher or combined JSON report; tracked in [#1148](https://github.com/MasarX/masarx-platform/issues/1148).
 

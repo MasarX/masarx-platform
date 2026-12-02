@@ -9,36 +9,44 @@ import { retry } from '../ci-hosted/process.cjs';
 import { RETRYABLE_NETWORK_ERROR_CODES } from '../ops/ci/github-api-retry.js';
 import vercelValidation from '../ops/vercel/validate-build.js';
 import preview from '../ops/workspace/preview-project.js';
+import devHealth from './dev-health.cjs';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
-import { FixtureError, requireFixture, withDevFixture } from './dev-synthetic-fixture.cjs';
+import { FixtureError, isStagingDeployRef, requireFixture, withDevFixture } from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
+const deploymentLabel = env.DEPLOY_ENV === 'stg' ? 'staging' : 'DEV';
 const assets = resolve('apps/console-v2/dist');
 const worker = resolve('tooling/apps/console-v2-worker/index.mjs');
 const wrangler = resolve('tooling/apps/deploy/node_modules/.bin/wrangler');
+const { cloudflareApi } = JSON.parse(readFileSync(new URL('../../config/ci/managed-hosting.json', import.meta.url), 'utf8'));
 const sha = env.GITHUB_SHA;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runNumberPattern = /^\d+$/;
-const versionPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const entryScript = /<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"[^>]*>/;
 const { buildStaticSecurityHeaders, normalizeTrustedOrigin } = securityHeaders;
 const sweepRoles = JSON.parse(readFileSync(new URL('../../config/dev/sweep-roles.json', import.meta.url), 'utf8'));
 const { additionalReadCapabilities } = JSON.parse(
   readFileSync(new URL('../../config/dev/console-v2-readout.json', import.meta.url), 'utf8'),
 );
+const dispatcherSignInWaitMs = 30_000;
 const dispatcherError = 'DEV_DISPATCHER_UNVERIFIED';
-const dispatcherReadError = 'The DEV dispatcher did not render a shipment from the live API.';
+const dispatcherReadError = `The ${deploymentLabel} dispatcher did not render a shipment from the live API.`;
 const dispatcherCleanupError = 'DEV_DISPATCHER_CLEANUP_FAILED';
 const dispatcherCleanupExit = 22;
 const dispatcherRole = 'dispatcher';
 const { scope, required, optional } = sweepRoles[dispatcherRole];
 const dispatcherRequired = [...required, ...additionalReadCapabilities];
+const dispatcherFixtureStages = {
+  configuration: 'fixture configuration',
+  credentials: 'fixture credentials',
+  database: 'fixture database',
+  databaseClose: 'fixture database close',
+  authCreate: 'fixture auth user creation',
+  fixture: 'fixture seeding',
+  signIn: 'fixture sign-in',
+};
 const dispatcherFixtureExit = {
-  configuration: dispatcherError,
-  credentials: dispatcherError,
-  database: dispatcherError,
-  authCreate: dispatcherError,
-  fixture: dispatcherError,
-  signIn: dispatcherError,
+  ...dispatcherFixtureStages,
   cleanupDatabase: dispatcherCleanupError,
   cleanupAuth: dispatcherCleanupError,
   cleanupVerify: dispatcherCleanupError,
@@ -51,8 +59,15 @@ class DeployError extends Error {
   }
 }
 
+class ServedEntryNotReady extends DeployError {}
+
 function requireValue(condition, message) {
   if (!condition) throw new DeployError(message);
+}
+
+function dispatcherStageError(stage, cause, code) {
+  const reason = code ? `${code}, ${cause}` : cause;
+  return new DeployError(`${dispatcherReadError} Stage: ${stage} (${reason}).`);
 }
 
 export async function checkDispatcherStage(stage, check, readStatus, code) {
@@ -65,18 +80,19 @@ export async function checkDispatcherStage(stage, check, readStatus, code) {
       ? `HTTP ${status}`
       : error?.name === 'TimeoutError' ? 'timeout' : 'check failed';
     // Identity stages always carry the fixed code DELIVERY.md documents, however the error was wrapped.
-    const reason = code ? `${code}, ${cause}` : cause;
     const label = typeof stage === 'function' ? stage() : stage;
-    throw new DeployError(`${dispatcherReadError} Stage: ${label} (${reason}).`);
+    throw dispatcherStageError(label, cause, code);
   }
 }
 
-function targetOrigin() {
-  const origin = normalizeTrustedOrigin(env.CONSOLE_V2_DEV_ORIGIN);
-  requireValue(origin?.startsWith('https://') && origin === env.CONSOLE_V2_DEV_ORIGIN
-    && !new URL(origin).port, 'Set CONSOLE_V2_DEV_ORIGIN to the verified HTTPS origin.');
-  requireValue(env.CORS_ALLOW_ORIGIN?.split(',').map(normalizeTrustedOrigin).includes(origin),
-    'The Console V2 origin is missing from the DEV web allowlist.');
+export function targetOrigin(environment = env) {
+  const variable = environment.DEPLOY_ENV === 'stg' ? 'CONSOLE_V2_STG_ORIGIN' : 'CONSOLE_V2_DEV_ORIGIN';
+  const configured = environment[variable];
+  const origin = normalizeTrustedOrigin(configured);
+  requireValue(origin?.startsWith('https://') && origin === configured
+    && !new URL(origin).port, `Set ${variable} to the verified HTTPS origin.`);
+  requireValue(environment.CORS_ALLOW_ORIGIN?.split(',').map(normalizeTrustedOrigin).includes(origin),
+    'The Console V2 origin is missing from the deployment web allowlist.');
   return origin;
 }
 
@@ -87,7 +103,7 @@ function buildId() {
 }
 
 function markerPath() {
-  return `/__deploy/dev-build-${buildId()}.txt`;
+  return `/__deploy/${env.DEPLOY_ENV ?? 'dev'}-build-${buildId()}.txt`;
 }
 
 function configPath() {
@@ -111,8 +127,8 @@ function prepare() {
   const supabase = normalizeTrustedOrigin(env.VITE_SUPABASE_URL);
   requireValue(/^[a-z]{20}$/.test(env.SUPABASE_PROJECT_REF)
     && supabase === preview.buildSupabaseProjectUrl(env.SUPABASE_PROJECT_REF),
-    'Console V2 requires the configured DEV Supabase project origin.');
-  requireValue(env.VITE_USE_SEED === 'false', 'Console V2 DEV must build with VITE_USE_SEED=false.');
+    'Console V2 requires the configured Supabase project origin.');
+  requireValue(env.VITE_USE_SEED === 'false', 'Console V2 must build with VITE_USE_SEED=false.');
   try {
     vercelValidation.validatePublicKey(env.VITE_SUPABASE_ANON_KEY);
   } catch (error) {
@@ -217,40 +233,41 @@ function workerScriptPath(name) {
 }
 
 export async function checkDomain(cf, hostname, name) {
-  const domains = await cf(`/domains?service=${encodeURIComponent(name)}`, 'DEV custom-domain readback');
+  const domains = await cf(`/domains?service=${encodeURIComponent(name)}`, `${deploymentLabel} custom-domain readback`);
   const failed = customDomainFailures(domains, hostname, name);
   const script = workerScriptPath(name);
   if (failed.length && Array.isArray(domains) && !domains.some(domain => matchesCustomDomainHostname(domain, hostname))) {
     const unavailable = error => Number.isInteger(error?.status) ? `unavailable (HTTP ${error.status})` : 'unavailable';
     const [accountDomains, workerVisible] = await Promise.all([
       // shortcut: Count the first page, use pagination metadata if an account-wide total is needed.
-      cf('/domains', 'DEV account domains readback')
+      cf('/domains', `${deploymentLabel} account domains readback`)
         .then(result => Array.isArray(result) ? result.length : 'unavailable', unavailable),
-      cf(`${script}/settings`, 'DEV Worker settings readback')
+      cf(`${script}/settings`, `${deploymentLabel} Worker settings readback`)
         .then(() => 'yes', error => error?.status === 404 || error?.hasCloudflareError === true ? 'no' : unavailable(error)),
     ]);
     failed.push(`account domains=${accountDomains}`, `worker visible=${workerVisible}`);
   }
   requireValue(failed.length === 0,
-    `The approved custom domain must route to the DEV Worker with previews disabled. Failed: ${failed.join(', ')}.`);
-  const subdomain = await cf(`${script}/subdomain`, 'DEV Worker subdomain readback');
+    `The approved custom domain must route to the ${deploymentLabel} Worker with previews disabled. Failed: ${failed.join(', ')}.`);
+  const subdomain = await cf(`${script}/subdomain`, `${deploymentLabel} Worker subdomain readback`);
   requireValue(subdomain.enabled === false && subdomain.previews_enabled === false,
-    'Disable the DEV Worker provider subdomain and preview URLs before deploying.');
+    `Disable the ${deploymentLabel} Worker provider subdomain and preview URLs before deploying.`);
 }
 
 async function deploy() {
   const origin = targetOrigin();
   const name = env.CLOUDFLARE_WORKER_CONSOLE_V2;
   const account = env.CLOUDFLARE_ACCOUNT_ID;
-  requireValue(env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main'
-    && /^[a-f0-9]{32}$/.test(account) && env.CLOUDFLARE_API_TOKEN && env.GH_TOKEN,
-  'The main-branch DEV deployment requires the approved account and deploy credentials.');
+  const staging = isStagingDeployRef(env);
+  const dev = env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main';
+  requireValue((dev || staging) && /^[a-f0-9]{32}$/.test(account) && env.CLOUDFLARE_API_TOKEN && env.GH_TOKEN,
+    'Console V2 requires the approved deployment ref, account and deploy credentials.');
   const config = JSON.parse(readFileSync(configPath(), 'utf8'));
   requireValue(config.name === name && config.vars.DEV_ORIGIN === origin,
-    'The prepared Worker does not match the configured DEV target.');
+    'The prepared Worker does not match the configured target.');
 
   const cf = async (path, operation) => {
-    const body = await providerRead(`https://api.cloudflare.com/client/v4/accounts/${account}/workers${path}`,
+    const body = await providerRead(`${cloudflareApi}/accounts/${account}/workers${path}`,
       env.CLOUDFLARE_API_TOKEN, operation);
     if (body?.success !== true || body.result == null) {
       const error = new DeployError(`${operation} returned no result.`);
@@ -265,18 +282,13 @@ async function deploy() {
     env.GH_TOKEN, operation);
   const hostname = new URL(origin).hostname;
   const activeVersion = async () => {
-    const { deployments } = await cf(`${script}/deployments`, 'DEV Worker deployment readback');
-    requireValue(Array.isArray(deployments), 'Cloudflare did not return a deployment list.');
-    if (deployments.length === 0) return null;
-    const { versions } = deployments[0];
-    requireValue(versions?.length === 1 && versions[0].percentage === 100
-      && versionPattern.test(versions[0].version_id), 'DEV Worker must route all traffic to one known version.');
-    const version = await cf(`${script}/versions/${versions[0].version_id}`, 'DEV Worker version readback');
-    requireValue(version.id === versions[0].version_id, 'Cloudflare returned a different Worker version.');
+    const id = await devHealth.activeWorkerVersion(path => cf(`${script}${path}`, `${deploymentLabel} Worker deployment readback`));
+    if (!id) return null;
+    const version = await cf(`${script}/versions/${id}`, `${deploymentLabel} Worker version readback`);
+    requireValue(version.id === id, 'Cloudflare returned a different Worker version.');
     return version;
   };
-  const deploymentAllowed = async () => {
-    const current = await activeVersion();
+  const deploymentAllowed = async current => {
     const currentTag = current?.annotations?.['workers/tag'];
     const deployedSha = /^(?<sha>[a-f0-9]{40})-\d+-\d+$/.exec(currentTag)?.groups.sha;
     if (!deployedSha) {
@@ -285,17 +297,18 @@ async function deploy() {
       if (tip === sha) return true;
       const comparison = await github(`/compare/${sha}...${tip}`, 'Main ancestry readback');
       requireValue(comparison.status === 'ahead', 'The initial deployment must target a commit on main.');
-      return false;
+      // Staging uses the approved release candidate even when main has advanced.
+      return staging;
     }
     if (deployedSha === sha) return true;
-    const comparison = await github(`/compare/${deployedSha}...${sha}`, 'DEV Worker ancestry readback');
-    requireValue(['ahead', 'behind'].includes(comparison.status), 'DEV Worker commit ancestry is divergent.');
+    const comparison = await github(`/compare/${deployedSha}...${sha}`, `${deploymentLabel} Worker ancestry readback`);
+    requireValue(['ahead', 'behind'].includes(comparison.status), 'The Worker commit ancestry is divergent.');
     return comparison.status === 'ahead';
   };
   const superseded = () => appendFileSync(env.GITHUB_OUTPUT, 'superseded=true\n');
 
   await checkDomain(cf, hostname, name);
-  if (!await deploymentAllowed()) return superseded();
+  if (!await deploymentAllowed(await activeVersion())) return superseded();
   const digest = createHash('sha256');
   for (const file of globSync('**/*', { cwd: assets }).sort()) {
     const path = join(assets, file);
@@ -309,7 +322,12 @@ async function deploy() {
     'Cloudflare rejected the Console V2 Worker version upload.');
 
   await checkDomain(cf, hostname, name);
-  if (!await deploymentAllowed()) return superseded();
+  const previous = await activeVersion();
+  if (!await deploymentAllowed(previous)) return superseded();
+  if (dev) {
+    devHealth.recordPublication('console-v2', { origin, name, previous: previous?.id ?? null, tag },
+      env.CLOUDFLARE_API_TOKEN);
+  }
   workerCommand(['versions', 'deploy', '--version-tag', `${tag}@100%`, '--yes'],
     'Cloudflare rejected the Console V2 Worker version deployment.');
   const uploaded = await activeVersion();
@@ -317,7 +335,9 @@ async function deploy() {
     && uploaded.annotations['workers/message'] === artifactDigest,
   'Active Cloudflare version does not match this checkout and asset digest.');
   await checkDomain(cf, hostname, name);
-  appendFileSync(env.GITHUB_STEP_SUMMARY, `\nConsole V2 DEV · commit \`${sha}\` · assets SHA-256 \`${artifactDigest}\` · Worker version \`${uploaded.id}\`\n`);
+  appendFileSync(env.GITHUB_STEP_SUMMARY,
+    `\nConsole V2 ${deploymentLabel} · commit \`${sha}\` · assets SHA-256 \`${artifactDigest}\` · Worker version \`${uploaded.id}\`\n`
+    + '\nCustom domain enabled. Provider subdomain and preview URLs disabled.\n');
 }
 
 function fetchAsset(origin, path, headers = {}) {
@@ -355,54 +375,80 @@ async function seedDispatcher(db, { organizationId, email, tag }, userId) {
     VALUES ($1, $2, $3, $4, $5, 'active', $6)`, [userId, organizationId, email, tag, dispatcherRole, scope]);
 }
 
+function dispatcherFixtureFailure(error, fallback) {
+  if (error instanceof DeployError) return error;
+  const stage = error instanceof FixtureError && Object.values(dispatcherFixtureStages).includes(error.code)
+    ? error.code : fallback;
+  return dispatcherStageError(stage, 'check failed', dispatcherError);
+}
+
 export async function runDispatcherReadout(environment, readShipment, runFixture = withDevFixture) {
-  requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
-    && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
-    && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF),
-  dispatcherError);
+  await checkDispatcherStage('readout preconditions', () => {
+    requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
+      && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
+      && (environment.DEPLOY_ENV !== 'stg' || isStagingDeployRef(environment))
+      && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF),
+    dispatcherError);
+  }, undefined, dispatcherError);
+  const staging = environment.DEPLOY_ENV === 'stg';
   const receipt = await runFixture(environment, {
-    prefix: 'dev-console-v2-probe',
-    marker: 'dev_console_v2_probe',
+    allowStaging: staging,
+    prefix: staging ? 'stg-console-v2-probe' : 'dev-console-v2-probe',
+    marker: staging ? 'stg_console_v2_probe' : 'dev_console_v2_probe',
     appMetadata: { dev_design_sweep: dispatcherRole },
     exit: dispatcherFixtureExit,
     seedUser: seedDispatcher,
   }, readShipment).catch(error => {
-    if (error instanceof FixtureError) throw new DeployError(dispatcherError);
-    throw error;
+    throw dispatcherFixtureFailure(error, 'fixture setup');
   });
   if (receipt.cleanupErrors.length) {
-    if (receipt.error) console.error(receipt.error instanceof DeployError ? receipt.error.message : dispatcherError);
+    if (receipt.error) console.error(dispatcherFixtureFailure(receipt.error, 'fixture receipt').message);
     throw new DeployError(dispatcherCleanupError, dispatcherCleanupExit);
   }
-  if (receipt.error instanceof DeployError) throw receipt.error;
-  requireValue(!receipt.error && receipt.cleaned, dispatcherError);
+  if (receipt.error || !receipt.cleaned) throw dispatcherFixtureFailure(receipt.error, 'fixture receipt');
+}
+
+export function verifyServedRoutes(origin, entryPath, entryBytes, wait = delay) {
+  // During propagation, the marker, HTML and entry requests can reach different versions.
+  return retry('Console V2 served routes', async () => {
+    const nonces = [];
+    for (const route of ['/', '/auth/callback?code=synthetic', '/operate/shipments']) {
+      const response = await fetchAsset(origin, route, { Accept: 'text/html' });
+      const csp = response.headers.get('content-security-policy');
+      const html = await response.text();
+      const nonce = /(?:^|;\s*)script-src\s+[^;]*'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1];
+      requireValue(response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')
+        && response.headers.get('cache-control') === 'no-store' && csp?.includes("frame-ancestors 'none'")
+        && nonce && !nonces.includes(nonce) && html.includes(`<meta property="csp-nonce" nonce="${nonce}"`)
+        && buildStaticSecurityHeaders().every(({ key, value }) => response.headers.get(key) === value),
+      'Console V2 HTML did not serve a fresh nonce and the shared security headers.');
+      nonces.push(nonce);
+      const script = entryScript.exec(html);
+      requireValue(script?.[0].includes(`nonce="${nonce}"`), 'The hashed Console V2 entry script is missing its CSP nonce.');
+      if (script[1] !== entryPath) {
+        throw new ServedEntryNotReady('Console V2 HTML did not reference the exact checkout entry script.');
+      }
+      const entry = await fetchAsset(origin, entryPath);
+      if (entry.status !== 200) {
+        await entry.body?.cancel().catch(() => {});
+        if (entry.status === 404) throw new ServedEntryNotReady('The exact checkout entry script returned HTTP 404.');
+        throw new DeployError(`The exact checkout entry script returned HTTP ${entry.status}.`);
+      }
+      requireValue(Buffer.from(await entry.arrayBuffer()).equals(entryBytes),
+        'The served entry script differs from the exact checkout build.');
+    }
+  }, wait, { quiet: true, retryable: error => error instanceof ServedEntryNotReady });
 }
 
 async function readout() {
   const origin = targetOrigin();
   for (let attempt = 0; !await markerMatches(origin); attempt += 1) {
-    requireValue(attempt < 2, 'The DEV custom domain did not serve the exact commit marker.');
+    requireValue(attempt < 2, `The ${deploymentLabel} custom domain did not serve the exact commit marker.`);
     await delay(60_000);
   }
-
-  const nonces = [];
-  for (const route of ['/', '/auth/callback?code=synthetic', '/operate/shipments']) {
-    const response = await fetchAsset(origin, route, { Accept: 'text/html' });
-    const csp = response.headers.get('content-security-policy');
-    const html = await response.text();
-    const nonce = /(?:^|;\s*)script-src\s+[^;]*'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1];
-    requireValue(response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')
-      && response.headers.get('cache-control') === 'no-store' && csp?.includes("frame-ancestors 'none'")
-      && nonce && !nonces.includes(nonce) && html.includes(`<meta property="csp-nonce" nonce="${nonce}"`)
-      && buildStaticSecurityHeaders().every(({ key, value }) => response.headers.get(key) === value),
-    'Console V2 HTML did not serve a fresh nonce and the shared security headers.');
-    nonces.push(nonce);
-    const script = /<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"[^>]*>/.exec(html);
-    requireValue(script?.[0].includes(`nonce="${nonce}"`), 'The hashed Console V2 entry script is missing its CSP nonce.');
-    const entry = await fetchAsset(origin, script[1]);
-    requireValue(entry.status === 200 && Buffer.from(await entry.arrayBuffer()).equals(readFileSync(join(assets, script[1]))),
-      'The served entry script differs from the exact checkout build.');
-  }
+  const entryPath = entryScript.exec(readFileSync(join(assets, 'index.html'), 'utf8'))?.[1];
+  requireValue(entryPath, 'The exact checkout build is missing its hashed entry script.');
+  await verifyServedRoutes(origin, entryPath, readFileSync(join(assets, entryPath)));
   const missing = await fetchAsset(origin, `/assets/missing-${buildId()}.js`, { Accept: 'text/html' });
   requireValue(missing.status === 404, 'A missing JavaScript asset must return 404.');
 
@@ -411,7 +457,7 @@ async function readout() {
     '\nExact commit marker, security headers, live dispatcher shipment read, and fixture cleanup verified.\n');
 }
 
-async function readDispatcher(origin, { organizationId, projectUrl, credentials, signIn, tracking }) {
+export async function readDispatcher(origin, { organizationId, projectUrl, credentials, signIn, tracking }) {
   const { chromium } = await import('@playwright/test');
   const { gotoSurface, waitForLiveResourceList, waitForLiveRpc } =
     await import('../../apps/console-v2/tests/e2e/fixtures.ts');
@@ -419,16 +465,17 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
   delete browserEnv.SUPABASE_ACCESS_TOKEN;
   delete browserEnv.SUPABASE_DB_PASSWORD;
   const browser = await checkDispatcherStage('launch Chromium', () => chromium.launch({ env: browserEnv }));
+  let signInTimer;
   try {
     const page = await checkDispatcherStage('open browser page', () => browser.newPage({ baseURL: origin }));
     const dispatcher = Promise.withResolvers();
     let pendingSignIn = 'password sign-in request';
     let passwordUrlSeen = false;
     let passwordPostIntercepted = false;
-    const checkBrowserStage = (stage, check) => checkDispatcherStage(() => {
+    const checkBrowserStage = (stage, check, code) => checkDispatcherStage(() => {
       if (!pendingSignIn) return stage;
       return `${stage} with ${pendingSignIn} pending, password URL seen=${passwordUrlSeen}, password POST intercepted=${passwordPostIntercepted}`;
-    }, check);
+    }, check, undefined, code);
     // Verify the user and policy with the same session before the app can use it.
     await page.route(url => {
       if (url.pathname !== '/auth/v1/token' || url.searchParams.get('grant_type') !== 'password') return false;
@@ -470,8 +517,11 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
         await route.abort().catch(() => {});
       }
     });
+    const signInDeadline = checkBrowserStage('dispatcher sign-in wait', () => new Promise((_, reject) => {
+      signInTimer = setTimeout(() => reject(new DOMException('', 'TimeoutError')), dispatcherSignInWaitMs);
+    }), dispatcherError);
     await Promise.all([
-      dispatcher.promise,
+      Promise.race([dispatcher.promise, signInDeadline]),
       checkBrowserStage('ui_me_v1', () => waitForLiveRpc(page, 'ui_me_v1')),
       checkBrowserStage('shipments resource list', () => waitForLiveResourceList(page, 'shipments')),
       checkBrowserStage('Console navigation and sign-in UI', () => gotoSurface(page, '/operate/shipments', credentials)),
@@ -480,11 +530,12 @@ async function readDispatcher(origin, { organizationId, projectUrl, credentials,
     await checkDispatcherStage('shipment tracking row', () =>
       page.locator('.dt__table tbody tr').getByText(tracking, { exact: true }).waitFor());
     requireValue(await checkDispatcherStage('commit marker readback', () => markerMatches(origin)),
-      'The DEV commit marker changed during the dispatcher readout.');
+      `The ${deploymentLabel} commit marker changed during the dispatcher readout.`);
   } catch (error) {
     if (error instanceof DeployError) throw error;
     throw new DeployError(`${dispatcherReadError} Stage: browser setup (check failed).`);
   } finally {
+    clearTimeout(signInTimer);
     await browser.close();
   }
 }

@@ -9,7 +9,9 @@ export const CONSOLE_AUTH_GATE = "console-auth-required";
 export const CONSOLE_SIGNED_IN_SHELL = "ui-context-strip-sign-out";
 
 type SweepRole = keyof typeof sweepRoles;
-type SweepAccount = SweepRole | "sender_user_empty";
+const portalAccounts = { rows: "sender_user", "other-rows": "sender_user_other", empty: "sender_user_empty" } as const;
+type PortalCase = keyof typeof portalAccounts;
+type SweepAccount = SweepRole | (typeof portalAccounts)[PortalCase];
 type Credentials = { email: string; password: string };
 type FixtureAccount = Credentials & { scopeId?: unknown; shipment?: { tracking_number?: unknown } };
 const timeout = 10_000;
@@ -17,7 +19,9 @@ const timeout = 10_000;
 function readCredentials(accountKey: SweepAccount): FixtureAccount {
   try {
     const file = process.env.E2E_SWEEP_CREDENTIALS_FILE?.trim();
-    if (!file || (accountKey !== "sender_user_empty" && !Object.hasOwn(sweepRoles, accountKey))) throw new Error();
+    if (!file || (!Object.hasOwn(sweepRoles, accountKey) && !Object.values(portalAccounts).some(key => key === accountKey))) {
+      throw new Error();
+    }
     const accounts = JSON.parse(readFileSync(file, "utf8")) as Partial<
       Record<SweepAccount, Partial<FixtureAccount>>
     >;
@@ -52,16 +56,26 @@ export async function strictConsoleSignIn(
   return strictSignIn(context, readCredentials(role), "console", route);
 }
 
-export async function strictPortalSenderSignIn(context: BrowserContext, state: "rows" | "empty") {
-  const account = readCredentials(state === "rows" ? "sender_user" : "sender_user_empty");
+export async function strictPortalSenderSignIn(context: BrowserContext, state: PortalCase) {
+  const account = readCredentials(portalAccounts[state]);
   const { scopeId, shipment } = account;
   const reference = shipment?.tracking_number;
   if (typeof scopeId !== "string" || !scopeId ||
-      (state === "rows" ? typeof reference !== "string" || !reference : shipment !== undefined)) {
+      (state === "empty" ? shipment !== undefined : typeof reference !== "string" || !reference)) {
     throw new Error("FIXTURE_UNAVAILABLE");
   }
+  let excludedReference: string | undefined;
+  if (state !== "empty") {
+    const other = readCredentials(portalAccounts[state === "rows" ? "other-rows" : "rows"]);
+    const otherReference = other.shipment?.tracking_number;
+    if (typeof other.scopeId !== "string" || !other.scopeId || other.scopeId === scopeId ||
+        typeof otherReference !== "string" || !otherReference || otherReference === reference) {
+      throw new Error("FIXTURE_UNAVAILABLE");
+    }
+    excludedReference = otherReference;
+  }
   const page = await strictSignIn(context, account, "portal", "/");
-  return { page, scopeId, reference: typeof reference === "string" ? reference : null };
+  return { page, scopeId, reference: typeof reference === "string" ? reference : null, excludedReference };
 }
 
 async function strictSignIn(context: BrowserContext, { email, password }: Credentials, app: "console" | "portal", route: string) {
@@ -84,6 +98,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
         .and(page.locator('[data-hydrated="true"]'))
         .locator("form");
       await form.waitFor({ state: "visible", timeout });
+      if (new URL(page.url()).origin !== url.origin) throw new Error();
       const method = form.locator('input[type="radio"][name="method"][value="password"]');
       if (await method.count()) await method.check({ timeout });
       await Promise.all([

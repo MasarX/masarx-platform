@@ -6,7 +6,7 @@ This guide explains how to create, test, and deploy database migrations for the 
 
 1. [Migration Workflow Overview](#1-migration-workflow-overview)
 2. [Creating New Migrations](#2-creating-new-migrations)
-3. [Testing Migrations (Cloud and Local)](#3-testing-migrations-cloud-and-local)
+3. [Testing Migrations](TESTING_GUIDE.md#2-pgtap-schema--rls-verification)
 4. [Committing Migrations](#4-committing-migrations)
 5. [Migration Best Practices](#5-migration-best-practices)
 6. [Rollback Procedures](#6-rollback-procedures)
@@ -16,27 +16,9 @@ This guide explains how to create, test, and deploy database migrations for the 
 
 ## 1. Migration Workflow Overview
 
-The migration workflow follows a simple four-step cycle:
+Follow the [migration rules](../product/standards/backend/migrations.md#masarx-migration-rules) when writing new migrations and the [delivery process](../../DELIVERY.md#branching-and-merging) when submitting them.
 
-```
-Create -> Lint -> Push -> Verify -> Commit
-(iterate)
-```
-
-### Workflow Steps
-
-1. **Create** - Write SQL migration file with timestamp prefix
-2. **Lint** - Run `npm run lint:db` and `npm run lint:structure` (fast safety checks)
-3. **Push** - Apply migrations to the target cloud database via `npx supabase db push --db-url "$DATABASE_URL"`
-4. **Verify** - Run cloud verification (`npm run verify:cloud:core`) and confirm behavior
-5. **Commit** - Git commit the migration file (append-only)
-
-### Why This Workflow?
-
-- **Cloud-first correctness:** CI/gates run against cloud; verify changes where they will ship.
-- **Fast safety checks:** db/structure lint catches common mistakes before any push.
-- **Atomic commits:** Keep migrations small and append-only for safe roll-forward.
-- **Local is optional:** Use a local Supabase stack only when you need tight iteration loops or destructive resets.
+Use the [hosted checks](TESTING_GUIDE.md#hosted-suite-coverage) and [pgTAP guidance](TESTING_GUIDE.md#2-pgtap-schema--rls-verification) to verify schema and row-level security. When a migration changes behavior visible in the app, follow the [running-app verification guide](VERIFICATION.md#run-a-journey).
 
 ---
 
@@ -514,11 +496,8 @@ Before committing a migration:
 - [ ] Migration file has timestamp prefix
 - [ ] `npm run lint:db` passes (naming + Supabase lint)
 - [ ] Uses `IF NOT EXISTS` / `IF EXISTS` (idempotent)
-- [ ] Tested on a real database:
-  - Cloud: `npm test` (or `npm run verify:cloud:core`)
-  - Local (optional): `npm run local:start` + `npx supabase@2 db reset --yes`
+- [ ] [Affected tests pass against an isolated database](TESTING_GUIDE.md#2-pgtap-schema--rls-verification).
 - [ ] Verified in Studio UI
-- [ ] All tests pass (`npm test` -> `npm run verify:cloud:core`)
 - [ ] Partition tables created correctly (if applicable)
 - [ ] RLS policies enabled (if needed)
 - [ ] Indexes created with CONCURRENTLY (for large tables)
@@ -530,7 +509,5 @@ Before committing a migration:
 
 ## Next Steps
 
-- **Test Your Migrations:** Prefer `npm test` (cloud gate); use `supabase db reset` only on local sandboxes.
 - **Understand Partitioning:** Study existing migrations 3-6 for partition patterns
 - **Monitor Performance:** Check query plans in Studio for new indexes
-- **Read Testing Guide:** [TESTING_GUIDE.md](./TESTING_GUIDE.md) for test strategies

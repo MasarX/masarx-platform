@@ -8,6 +8,7 @@ import * as React from "react";
 import { Linking, Pressable, Text, TextInput, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
+import { StatusText } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import type { MobilePlatform } from "./mobile-shell-policy";
 import {
@@ -52,6 +53,9 @@ export interface MobileV2StopParcelScanSheetProps {
   readonly reasonsState: "loading" | "error" | "ready";
   readonly onRetryReasons: () => void;
   readonly onBarcode: (barcode: string, mode: MobileScanEntryMode, reasonCode?: string) => void;
+  /** #678: the pickup detail reuses this sheet with its own title and, for "Add manually", manual entry. */
+  readonly title?: string;
+  readonly initialMode?: MobileScanEntryMode;
   readonly onClose: () => void;
 }
 
@@ -61,7 +65,7 @@ export function MobileV2StopParcelScanSheet(
   const { theme } = props;
   const strings = getStrings(resolveLocaleCode(props.locale));
   const copy = strings.stopScan;
-  const [pickedMode, setPickedMode] = React.useState<MobileScanEntryMode | null>(null);
+  const [pickedMode, setPickedMode] = React.useState<MobileScanEntryMode | null>(props.initialMode ?? null);
   const manualAllowed = props.modes.includes("manual_entry");
   // A device mode stays the default; manual entry is the driver's pick.
   const mode: MobileScanEntryMode | null = pickedMode === "manual_entry" && manualAllowed
@@ -125,7 +129,7 @@ export function MobileV2StopParcelScanSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title={copy.title}
+      title={props.title ?? copy.title}
       primary={
         <FxButton theme={theme} variant="primary" full size="lg" onPress={props.onClose} testID="mobile-v2-stop-scan-done">
           {copy.done}
@@ -234,17 +238,16 @@ export function MobileV2StopParcelScanSheet(
             />
             <Text style={{ ...textStyle, color: theme.ink }}>{copy.manualReasonLabel}</Text>
             {props.reasonsState === "loading" ? (
-              <Text style={textStyle} accessibilityLiveRegion="polite">{copy.reasonsLoading}</Text>
+              <StatusText style={textStyle} politeness="polite">{copy.reasonsLoading}</StatusText>
             ) : props.reasonsState === "error" || props.reasons.length === 0 ? (
               <FxCol gap={MOBILE_V2_SPACING.md}>
-                <Text
+                <StatusText
                   style={{ ...textStyle, color: theme.danger }}
-                  accessibilityRole="alert"
-                  accessibilityLiveRegion="assertive"
+                  politeness="assertive"
                   testID="mobile-v2-stop-scan-reasons-error"
                 >
                   {copy.reasonsUnavailable}
-                </Text>
+                </StatusText>
                 <FxButton theme={theme} variant="soft" onPress={props.onRetryReasons}>
                   {copy.reasonsRetry}
                 </FxButton>
@@ -294,16 +297,15 @@ export function MobileV2StopParcelScanSheet(
         ) : null}
 
         {props.busy ? (
-          <Text style={textStyle} accessibilityLiveRegion="polite">{copy.recording}</Text>
+          <StatusText style={textStyle} politeness="polite">{copy.recording}</StatusText>
         ) : props.status ? (
-          <Text
+          <StatusText
             style={{ ...textStyle, color: statusColor }}
-            accessibilityRole={props.status.tone === "error" ? "alert" : "text"}
-            accessibilityLiveRegion={props.status.tone === "error" ? "assertive" : "polite"}
+            politeness={props.status.tone === "error" ? "assertive" : "polite"}
             testID="mobile-v2-stop-scan-status"
           >
             {props.status.text}
-          </Text>
+          </StatusText>
         ) : null}
       </FxCol>
     </MobileV2BottomSheet>

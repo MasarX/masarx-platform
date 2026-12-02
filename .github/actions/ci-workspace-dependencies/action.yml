@@ -7,7 +7,13 @@ inputs:
   download-cache-restored:
     description: Whether the caller has already restored the npm download cache
     default: 'false'
+  restore-only:
+    description: Restore caches and leave installation to the caller
+    default: 'false'
 outputs:
+  workspace-cache-hit:
+    description: Whether the exact installed workspace was restored
+    value: ${{ steps.workspace.outputs.cache-hit == 'true' && 'true' || 'false' }}
   npm-cache-hit:
     description: Whether a dependency cache was restored
     value: ${{ (steps.workspace.outputs.cache-hit == 'true' || steps.downloads.outputs.cache-hit == 'true') && 'true' || 'false' }}
@@ -40,6 +46,7 @@ runs:
         path: ${{ runner.temp }}/npm-cache
         key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}
     - name: Ensure pinned npm and locked dependencies
+      if: inputs.restore-only != 'true'
       shell: bash
       env:
         NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
@@ -51,7 +58,7 @@ runs:
           node scripts/ci-hosted/tasks.cjs install
         fi
     - name: Save installed workspace dependencies
-      if: inputs.save == 'true' && steps.workspace.outputs.cache-hit != 'true' && steps.workspace.outputs.cache-primary-key != ''
+      if: inputs.restore-only != 'true' && inputs.save == 'true' && steps.workspace.outputs.cache-hit != 'true' && steps.workspace.outputs.cache-primary-key != ''
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.paths }}

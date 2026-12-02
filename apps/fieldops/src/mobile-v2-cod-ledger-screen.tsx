@@ -6,13 +6,15 @@
 // via formatMobileV2CurrencyCompact so no currency symbol is hardcoded.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { ScrollView, Text as NativeText, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
-import { formatMobileV2CurrencyCompact, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -21,6 +23,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2CodStopState = "pending" | "paid";
 
@@ -126,16 +130,17 @@ export function MobileV2CodLedgerScreen(
 ): React.ReactElement {
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
+  const lastHandoffCurrency = lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const currency = props.currency ?? "SAR";
   const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
-  // sees warning color when actual collected diverges from what their
+  // sees a signed value when actual collected diverges from what their
   // completed stops imply. Matches design canvas ScrCOD semantics.
   const armedExpected = props.armedExpected ?? 0;
   const variance = collected - armedExpected;
-  const varianceColor = variance === 0 ? theme.success : theme.warning;
   // #600: mixed currencies get one hero line per currency, never a sum.
   const mixed = (props.codTotals?.length ?? 0) > 1;
   const heroLines = mixed
@@ -146,18 +151,18 @@ export function MobileV2CodLedgerScreen(
           collected: formatMobileV2CurrencyCompact(t.collected, t.currency),
           expected: formatMobileV2CurrencyCompact(t.expected, t.currency),
           variance: `${v > 0 ? "+" : ""}${formatMobileV2CurrencyCompact(v, t.currency)}`,
-          varianceColor: v === 0 ? theme.success : theme.warning,
         };
       })
-    : [{ key: currency, collected: collected.toLocaleString(), expected: expected.toLocaleString(), variance: formatVariance(variance), varianceColor }];
+    : [{ key: currency, collected: collected.toLocaleString(), expected: expected.toLocaleString(), variance: formatVariance(variance) }];
   type HeroLine = (typeof heroLines)[number];
-  const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle) =>
+  const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
     heroLines.map((l) => (
       <Text
         key={l.key}
-        // Pin each currency run LTR, as the per-stop amount does.
+        // Pin each currency run, and every signed variance, LTR as the
+        // per-stop amount does, so RTL cannot move the sign or the code.
         // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-        dir={mixed ? "ltr" : undefined}
+        dir={ltr ? "ltr" : undefined}
         style={{ fontSize: mixed ? 16 : 24, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, ...style(l) }}
       >
         {pick(l)}
@@ -197,7 +202,7 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Collected
+                {strings.codLedger.collected}
               </Text>
               {renderHeroValues((l) => l.collected, () => ({ color: theme.onChrome }))}
             </FxCol>
@@ -213,7 +218,7 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Expected
+                {strings.codLedger.expected}
               </Text>
               {renderHeroValues((l) => l.expected, () => ({ color: theme.onChrome, opacity: 0.7 }))}
             </FxCol>
@@ -229,9 +234,11 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Variance
+                {strings.codLedger.variance}
               </Text>
-              {renderHeroValues((l) => l.variance, (l) => ({ color: l.varianceColor }))}
+              {/* onChrome passes 4.5:1 in every theme; light success and warning
+                  do not (#1110). The sign carries over, short or balanced. */}
+              {renderHeroValues((l) => l.variance, () => ({ color: theme.onChrome }), true)}
             </FxCol>
           </FxRow>
         </View>
@@ -271,9 +278,12 @@ export function MobileV2CodLedgerScreen(
                     color: theme.ink,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     fontFamily: MOBILE_V2_FONT_MONO,
+                    writingDirection: "ltr",
                   }}
+                  // @ts-expect-error RN Web Text supports dir.
+                  dir="ltr"
                 >
-                  {formatMobileV2CurrencyCompact(lastHandoff.actualSar, currency)}
+                  {formatMobileV2CurrencyCompact(lastHandoff.actualSar, lastHandoffCurrency)}
                 </Text>
               </FxRow>
               <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
@@ -284,7 +294,14 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Expected {formatMobileV2CurrencyCompact(lastHandoff.expectedSar, currency)}
+                  {strings.codLedger.expected}{" "}
+                  <Text
+                    style={{ writingDirection: "ltr" }}
+                    // @ts-expect-error RN Web Text supports dir.
+                    dir="ltr"
+                  >
+                    {formatMobileV2CurrencyCompact(lastHandoff.expectedSar, lastHandoffCurrency)}
+                  </Text>
                 </Text>
                 <Text
                   style={{
@@ -415,8 +432,7 @@ export function MobileV2CodLedgerScreen(
               <FxIcon name="alert" size={16} color={theme.warning} />
               <Text
                 testID="mobile-v2-cod-ledger-mixed-currency-notice"
-                accessibilityRole="alert"
-                accessibilityLiveRegion="assertive"
+                {...statusAnnouncementProps("assertive")}
                 style={{
                   flex: 1,
                   minWidth: 0,
@@ -428,6 +444,7 @@ export function MobileV2CodLedgerScreen(
               >
                 {getStrings(locale).liveReads.codMixedCurrencyHandover}
               </Text>
+              <StatusAnnouncer message={getStrings(locale).liveReads.codMixedCurrencyHandover} />
             </FxRow>
           </FxCard>
         ) : null}

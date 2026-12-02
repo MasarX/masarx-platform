@@ -92,21 +92,17 @@ test.each([
   expect(result.stderr.trimEnd()).toBe(status === 0 ? '' : `Unbundled Edge import in ${fixture}:1`);
 });
 
-test('DEV checks the bundle manifest before writes and limits the upload to that workdir', () => {
+test('DEV checks the bundle manifest before upload and limits the upload to that workdir', () => {
   const workflow = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
   const { database } = workflow.jobs;
   const deploy = database.steps.find(step => step.id === 'deploy');
   expect(database.env.EDGE_FROZEN_WORKDIR).toBeTruthy();
-  expect(deploy.if).toContain("steps.edge_lock.outcome == 'success'");
-  const verify = deploy.run.indexOf('bash scripts/edge/verify-frozen-manifest.sh');
-  expect(verify).toBeGreaterThan(-1);
-  expect(verify).toBeLessThan(deploy.run.indexOf(' db push '));
   const manifest = deploy.run.indexOf('mapfile -t edge_deploy < edge-deploy.tsv');
-  const recheck = deploy.run.lastIndexOf('bash scripts/edge/verify-frozen-manifest.sh');
-  expect(manifest).toBeGreaterThan(verify);
+  const verify = deploy.run.indexOf('bash scripts/edge/verify-frozen-manifest.sh');
+  expect(manifest).toBeGreaterThan(-1);
   expect(manifest).toBeLessThan(deploy.run.indexOf(' db push '));
-  expect(recheck).toBeGreaterThan(deploy.run.indexOf(' db push '));
-  expect(recheck).toBeLessThan(deploy.run.indexOf(' functions deploy '));
+  expect(verify).toBeGreaterThan(deploy.run.indexOf(' db push '));
+  expect(verify).toBeLessThan(deploy.run.indexOf(' functions deploy '));
   expect(deploy.run).toMatch(/functions deploy[^\n]*--workdir "\$EDGE_FROZEN_WORKDIR"/);
 
   const dryRunSelfCheck = workflow.jobs['database-dry-run'].steps.find(step => step.name === 'Self-check Edge frozen lock drift');

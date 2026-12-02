@@ -237,6 +237,22 @@ test("handleAuthCallback treats exchange exceptions as internal-safe failure", a
   );
 });
 
+test("auth diagnostics keep a request ID and exclude callback input and error detail", async () => {
+  const personalValue = ["Example", "Recipient"].join(" ");
+  const inputId = personalValue.replaceAll(" ", "-");
+  const query = new URLSearchParams({ request_id: inputId, next: `/profile/${inputId}`, error_description: personalValue });
+  const response = await handleAuthCallback(requestFor(`/auth/callback?${query}`));
+
+  const calls = (console.info as jest.Mock).mock.calls;
+  const records = calls.map(([, log]) => JSON.parse(log));
+  expect(records).toHaveLength(2);
+  expect(records[0].requestId).toMatch(/^(?:[a-f0-9-]{36}|auth-[a-f0-9]+-[a-f0-9]+)$/i);
+  expect(records[1].requestId).toBe(records[0].requestId);
+  expect(JSON.stringify(records)).not.toContain(personalValue);
+  expect(JSON.stringify(records)).not.toContain(inputId);
+  expect(response.headers.get("x-request-id")).toBe(inputId);
+});
+
 test("handleAuthCallback sanitizes external error text before redirect", async () => {
   process.env.NEXT_PUBLIC_APP_BASE_PATH = "/console";
   const response = await handleAuthCallback(

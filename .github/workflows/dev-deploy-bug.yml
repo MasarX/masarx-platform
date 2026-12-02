@@ -1,0 +1,50 @@
+name: Report dev deploy failure
+
+'on':
+  workflow_run:
+    workflows: ['Deploy dev']
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/deploy.yml' &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    concurrency:
+      group: dev-deploy-bug
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - name: Check out the shared writer from the workflow commit
+        shell: bash
+        run: |
+          # The public Git remote lets this job check out the script without contents access.
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git config remote.origin.promisor true
+          git sparse-checkout set --no-cone '/scripts/ci-hosted/report-workflow-bug.sh'
+          git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - name: File or update the dev deployment Bug
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: bash scripts/ci-hosted/report-workflow-bug.sh dev-deploy

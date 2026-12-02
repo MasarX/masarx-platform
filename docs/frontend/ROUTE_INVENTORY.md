@@ -255,27 +255,33 @@ All server-side data fetching uses `createUiServerClient()` from `@masarx/api/se
 
 | # | Journey | Routes Involved | E2E Coverage |
 |---|---------|----------------|-------------|
-| 1 | Sign-in → Dashboard overview | `/` | `console-signed-in-coverage`, `portal-signed-in-coverage` |
+| 1 | Sign-in → Dashboard overview | `/` | `console-signed-in-coverage` |
 | 2 | Resource CRUD (list → detail → inline edit) | `/resources/[resource]` | `resource-detail-*.spec`, `resource-table-*.spec`, `action-*.spec` |
 | 3 | Workflow Template Studio (create → edit → preview) | `/workflows/templates/new`, `/workflows/templates/[template_id]` | `console-workflow-template-studio.spec`, `portal-workflow-template-studio.spec` |
-| 4 | Operations workspace (route selection → exception drill-down) | `/operations/routes`, `/operations/routes/[resource]`, `/operations/exceptions`, `/operations/exceptions/[resource]` | `console-signed-in-coverage`, `portal-signed-in-coverage` |
+| 4 | Operations workspace (route selection → exception drill-down) | `/operations/routes`, `/operations/routes/[resource]`, `/operations/exceptions`, `/operations/exceptions/[resource]` | `console-pickup-batch2` (workspace load only) |
 | 5 | Manual review queue (list → resolve task) | `/workflows/queue`, `/workflows/tasks` | `console-manual-review.spec` |
-| 6 | Access policy management (view → request change) | `/access`, `/access-policy`, `/access-policy/request` | `nav-access.spec`, `console-signed-in-coverage` |
-| 7 | Settings request (select category → submit request) | `/settings/request` | `console-signed-in-coverage` |
-| 8 | Workflow run inspection (list → run detail → trace) | `/workflows/runs/[run_id]`, `/observability/trace/[correlation_id]` | `console-signed-in-coverage` |
+| 6 | Access policy management (view → request change) | `/access`, `/access-policy`, `/access-policy/request` | `nav-access.spec` |
+| 7 | Settings request (select category → submit request) | `/settings/request` | — |
+| 8 | Workflow run inspection (list → run detail → trace) | `/workflows/runs/[run_id]`, `/observability/trace/[correlation_id]` | — |
 | 9 | Command catalog (browse → filter → execute) | `/commands` | `console-command-catalog.spec`, `portal-command-catalog.spec` |
-| 10 | Shipment tracking (search → results) | `/tracking` (portal-only) | `portal-tracking.spec`, `portal-signed-in-coverage` |
+| 10 | Shipment tracking (search → results) | `/tracking` (portal-only) | `portal-tracking.spec` |
 
 ## E2E Coverage Matrix
 
-E2E coverage is primarily delivered by the signed-in coverage specs (`console-signed-in-coverage.spec.ts` and `portal-signed-in-coverage.spec.ts`), which combine filesystem discovery with the authenticated navigation contract and validate each reachable route loads without errors. Authenticated sweeps intentionally skip generic `:resource` template expansion, navigation-derived `/resources/*` routes, and the dedicated `/imports/new` flow; feature specs own deep resource and import coverage, while signed-in coverage follows static pages, navigation-exposed non-resource routes, and the focused dynamic route set.
+The signed-in route counts cover the focused journeys observed in hosted PR CI with generated fixture accounts. [Hosted journey run](https://github.com/MasarX/masarx-platform/actions/runs/46210079960)
 
 | Coverage Type | Mechanism | Route Count |
 |--------------|-----------|-------------|
-| Signed-in route load (console) | `console-signed-in-coverage.spec.ts` | 34/34 |
+| Signed-in route load (console) | `console-signed-in-coverage.spec.ts`, `console-pickup-batch2.spec.ts` | 4/4 (`/`, `/operations/routes`, `/operations/pickups/waves`, `/operations/pickups/requests`) |
 | Signed-in route load (portal) | `portal-signed-in-coverage.spec.ts` | 1/1 (`/resources/shipments` as `sender_user`, populated and loaded empty) |
 | Feature-specific flows | Individual spec files | ~15 key flows |
 | Accessibility | `a11y/*.spec.ts` | Shared patterns |
+
+The finance viewer opens `/` and verifies the Dashboard's Settlements link. [Dashboard spec](../../tests/e2e/console-signed-in-coverage.spec.ts)
+
+The dispatcher opens `/operations/routes` and checks the read-only ledgers at `/operations/pickups/waves` and `/operations/pickups/requests`. [Dispatch and pickup spec](../../tests/e2e/console-pickup-batch2.spec.ts)
+
+The Portal shipment and recipient lists show Import only for users with create permission and an enabled import configuration they can use. Shipment import preflight, prepare, and start each require `shipments.write` in the actor's scope. [Portal sender journey](../../tests/e2e/portal-signed-in-coverage.spec.ts) · [Server role tests](../../supabase/tests/pgtap/0zz_portal_shipment_import_permission.sql)
 
 ### Routes with Feature-Specific E2E Coverage
 
@@ -291,12 +297,3 @@ E2E coverage is primarily delivered by the signed-in coverage specs (`console-si
 | `/integrations/provider-auth` | `console-integrations.spec` |
 | `/observability/*` | `console-observability.spec` |
 | `/security/*` | `console-security.spec` |
-
-### Routes Covered Only by Signed-In Coverage (No Feature Spec)
-
-- `/` (Dashboard) — covered by signed-in load test, no dedicated interaction spec
-- `/settings/request` — signed-in load only
-- `/workflows/overlaps` — signed-in load only
-- `/workflows/templates/new` — signed-in load only
-- `/help` (portal) — signed-in load only
-- `/integrations/mappings` (portal) — signed-in load only

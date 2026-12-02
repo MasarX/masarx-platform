@@ -235,13 +235,13 @@ describeIfDb('integration plugin control-plane lifecycle', () => {
   async function rotateCredentials(pluginVersionId, authType, credentials, expiresAt, reason) {
     const { rows } = await client.query(
       `
-        SELECT api.integration_plugin_rotate_credentials_v1(
-          p_plugin_version_id := $1::uuid,
-          p_auth_type := $2::text,
-          p_credentials := $3::jsonb,
-          p_expires_at := $4::timestamptz,
-          p_reason := $5::text
-        ) AS result
+        SELECT api.integration_plugin_rotate_credentials_v1(jsonb_build_object(
+          'plugin_version_id', $1::uuid,
+          'auth_type', $2::text,
+          'credentials', $3::jsonb,
+          'expires_at', $4::timestamptz,
+          'reason', $5::text
+        )) AS result
       `,
       [pluginVersionId, authType, JSON.stringify(credentials ?? {}), expiresAt, reason],
     );

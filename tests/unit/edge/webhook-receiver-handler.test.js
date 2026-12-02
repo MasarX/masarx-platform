@@ -106,6 +106,25 @@ describe('gateway full entrypoint auth composition', () => {
   const intake = '/rest/v1/rpc/workflow_intake_api_gateway_v1';
   const progress = '/rest/v1/rpc/progress_api_gateway_request_workflow_v1';
   const lookup = '/rest/v1/rpc/get_api_gateway_edge_dispatch_jobs_v1';
+
+  test('gateway logs keep trace correlation and exclude request paths and RPC bodies', async () => {
+    const personalValue = ['Example', 'Recipient'].join('-');
+    const app = loadHandler({
+      entrypointName: 'api-gateway',
+      env: { API_GATEWAY_DB_JWT: 'fixture.db.jwt' },
+      fetchImpl: async () => Response.json({ payload: personalValue }, { status: 502 }),
+    });
+    const req = new Request(`http://127.0.0.1:54321/functions/v1/api-gateway/t/fixture-client-token/v1/${personalValue}`, {
+      headers: { 'x-correlation-id': REQUEST_ID, 'x-request-id': personalValue },
+    });
+
+    const response = await app.handler(req);
+    expect(response.status).toBe(500);
+    expect(app.logs.find(log => log.event === 'edge.rpc.intake_failed')).toMatchObject({
+      trace_id: REQUEST_ID.replace(/-/g, ''), request_id: null, rpc_status: 502,
+    });
+    expect(JSON.stringify(app.logs)).not.toContain(personalValue);
+  });
   const dispatch = '/functions/v1/api-caller';
   const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'content-type': 'application/json' },

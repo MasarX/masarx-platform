@@ -88,11 +88,14 @@ function normalizeObject(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
+// IANA time-zone name, shown as-is in every locale.
+const DEFAULT_TIME_ZONE = "UTC";
+
 function resolveTimeZone() {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? DEFAULT_TIME_ZONE;
   } catch {
-    return "UTC";
+    return DEFAULT_TIME_ZONE;
   }
 }
 
@@ -670,7 +673,7 @@ export function WorkflowScheduleTriggersPanel({
                   onChange={(event) =>
                     setEditor((current) => ({ ...current, timezone: event.target.value }))
                   }
-                  placeholder="UTC"
+                  placeholder={DEFAULT_TIME_ZONE}
                   disabled={editor.pending}
                   data-testid={
                     resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-editor-timezone` : undefined

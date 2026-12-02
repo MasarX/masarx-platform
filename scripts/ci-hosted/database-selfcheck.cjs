@@ -416,13 +416,35 @@ async function main() {
     const failure = { function: 'public.synthetic_product_fn', issues: [{ level: 'error', message: 'synthetic product failure' }] };
     assert.equal(lintResult('', 0, registry, ownership).exitCode, 0);
     assert.equal(lintResult('', 7, registry, ownership).exitCode, 7);
-    assert.equal(lintResult(JSON.stringify([ignored]), 1, registry, ownership).exitCode, 0);
+    assert.equal(lintResult(JSON.stringify([ignored]), 1, registry, ownership).exitCode, 1);
     assert.equal(lintResult(JSON.stringify([ignored]), 1, registry, new Map()).exitCode, 1);
     assert.equal(lintResult(JSON.stringify([ignored, failure]), 1, registry, ownership).exitCode, 1);
     assert.equal(lintResult(JSON.stringify([failure]), 0, registry, ownership).exitCode, 1);
     assert.throws(() => lintResult('{}', 0, registry, ownership), /Malformed/);
     assert.throws(() => lintResult('[{"function":"synthetic","issues":[{}]}]', 0, registry, ownership), /Malformed/);
     assert.throws(() => lintResult('[]', null, registry, ownership), /normally/);
+    const known = { level: 'error', sqlState: '55000', message: 'synthetic known error' };
+    const exact = { ...ignored, issues: [known] };
+    const scopedRegistry = [{
+      extension: 'synthetic_extension', function: exact.function, sqlState: known.sqlState, message: known.message,
+    }];
+    assert.deepEqual(lintResult(JSON.stringify([exact]), 1, scopedRegistry, ownership), {
+      kept: [], ignored: [exact], exitCode: 0,
+    });
+    assert.equal(lintResult(JSON.stringify([exact]), 7, scopedRegistry, ownership).exitCode, 7);
+    assert.equal(lintResult(JSON.stringify([exact]), 1, scopedRegistry, new Map()).exitCode, 1);
+    assert.equal(lintResult(JSON.stringify([exact, failure]), 1, scopedRegistry, ownership).exitCode, 1);
+    const nearMisses = [
+      { ...known, message: `${known.message} with different details` },
+      { ...known, sqlState: 'XX000' },
+    ];
+    assert.deepEqual(lintResult(JSON.stringify([{ ...exact, issues: [known, ...nearMisses] }]),
+      1, scopedRegistry, ownership), {
+      kept: [{ ...exact, issues: nearMisses }], ignored: [exact], exitCode: 1,
+    });
+    const otherFunction = { ...exact, function: 'public.synthetic_other_extension_fn' };
+    const sameExtension = new Map([...ownership, [otherFunction.function, 'synthetic_extension']]);
+    assert.equal(lintResult(JSON.stringify([otherFunction]), 1, scopedRegistry, sameExtension).exitCode, 1);
     const lintFile = path.join(temp, 'db-lint.json');
     const finding = { function: 'public.synthetic_product_fn', message: 'synthetic product finding' };
     fs.writeFileSync(lintFile, JSON.stringify({ ok: false, findings: [finding], ignored: 1 }));
@@ -592,6 +614,12 @@ async function main() {
     const flat = aggregate();
     assert.equal(flat.status, 0, flat.error?.message || flat.stderr);
     assert.equal(flat.stdout.includes('| 2324 | 0 | 0 |'), true);
+    const missingPath = 'shards/pgtap-summary-1-123-1/pgtap.json';
+    fs.unlinkSync(path.join(aggregateDir, 'ci-reports/database-result', missingPath));
+    const missingShard = aggregate();
+    assert.equal(missingShard.status, 1);
+    assert.match(missingShard.stdout, new RegExp(`\\| ${shardId(1)} \\| [^\\n]+ \\| FAIL / MISSING \\|`));
+    fixture(missingPath, shardReports[0]);
     fixture('build/backend.json', { ...built, ok: false, lint: { ok: false, findings: [finding], ignored: 1 } });
     const flatLint = aggregate();
     assert.equal(flatLint.status, 1);

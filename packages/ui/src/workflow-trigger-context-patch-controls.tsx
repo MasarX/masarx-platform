@@ -3,7 +3,9 @@
 import * as React from "react";
 import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { Select } from "./select";
+import { focusRingClasses } from "./form-classes";
 
 export type WorkflowTriggerContextLookupOption = {
   value: string;
@@ -209,7 +211,7 @@ export function useWorkflowTriggerContextLookups(enabled: boolean) {
       .catch(() => {
         if (!cancelled) setOptions({
           ...createEmptyWorkflowTriggerContextLookupOptions(),
-          error: "Unable to load context lookup values.",
+          error: createUiTranslator("ui.workflowStudio.triggers.contextPatch")("loadFailed"),
         });
       });
     return () => { cancelled = true; };
@@ -233,6 +235,7 @@ export function WorkflowTriggerContextPatchControls({
   resetTestId,
   textareaClassName,
 }: WorkflowTriggerContextPatchControlsProps) {
+  const t = createUiTranslator("ui.workflowStudio.triggers.contextPatch");
   const contextPatchState = React.useMemo(
     () => parseWorkflowTriggerContextPatch(value, invalidContextPatchMessage),
     [invalidContextPatchMessage, value],
@@ -240,14 +243,14 @@ export function WorkflowTriggerContextPatchControls({
   const textareaId = React.useId();
   const resolvedTextareaClassName =
     textareaClassName ??
-    "min-h-[120px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft focus:outline-none focus:ring-2 focus:ring-ui-border";
+    `min-h-[120px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft ${focusRingClasses}`;
 
   return (
     <div className="space-y-2">
       <label htmlFor={textareaId} className="text-xs font-medium text-ui-muted">{label}</label>
       <div className="grid gap-3 md:grid-cols-3" data-testid={lookupTestId}>
         <label className="space-y-1 text-xs text-ui-muted">
-          <span className="font-medium text-ui-ink">Client</span>
+          <span className="font-medium text-ui-ink">{t("client")}</span>
           <Select
             value={contextPatchValue(contextPatchState.value, "client_id")}
             onChange={(event) =>
@@ -255,7 +258,7 @@ export function WorkflowTriggerContextPatchControls({
             }
             disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error)}
           >
-            <option value="">No client context</option>
+            <option value="">{t("noClient")}</option>
             {lookupOptions.clients.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -264,7 +267,7 @@ export function WorkflowTriggerContextPatchControls({
           </Select>
         </label>
         <label className="space-y-1 text-xs text-ui-muted">
-          <span className="font-medium text-ui-ink">Sender</span>
+          <span className="font-medium text-ui-ink">{t("sender")}</span>
           <Select
             value={contextPatchValue(contextPatchState.value, "sender_id")}
             onChange={(event) =>
@@ -272,7 +275,7 @@ export function WorkflowTriggerContextPatchControls({
             }
             disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error)}
           >
-            <option value="">No sender context</option>
+            <option value="">{t("noSender")}</option>
             {lookupOptions.senders.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -281,7 +284,7 @@ export function WorkflowTriggerContextPatchControls({
           </Select>
         </label>
         <label className="space-y-1 text-xs text-ui-muted">
-          <span className="font-medium text-ui-ink">Service type</span>
+          <span className="font-medium text-ui-ink">{t("serviceType")}</span>
           <Select
             value={contextPatchValue(contextPatchState.value, "service_type")}
             onChange={(event) =>
@@ -291,7 +294,7 @@ export function WorkflowTriggerContextPatchControls({
             }
             disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error)}
           >
-            <option value="">No service type</option>
+            <option value="">{t("noServiceType")}</option>
             {lookupOptions.serviceTypes.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -301,7 +304,7 @@ export function WorkflowTriggerContextPatchControls({
         </label>
       </div>
       {lookupOptions.loading ? (
-        <p className="text-xs text-ui-muted/70">Loading context lookup values...</p>
+        <p className="text-xs text-ui-muted/70">{t("loading")}</p>
       ) : null}
       {lookupOptions.error ? (
         <p className="text-xs text-ui-danger">{lookupOptions.error}</p>

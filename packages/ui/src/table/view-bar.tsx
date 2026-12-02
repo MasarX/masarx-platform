@@ -533,9 +533,9 @@ export function TableViewBar({
               type="button"
               className="mt-0.5 shrink-0 rounded-md border border-ui-accent/30 bg-ui-accent/5 px-2 py-0.5 text-[10px] font-medium text-ui-accent transition hover:bg-ui-accent/10"
               onClick={onSaveFiltersAsView}
-              title="Save current filters as a new view"
+              title={t("viewBar.saveFiltersAsViewTitle")}
             >
-              {"Save filters as view"}
+              {t("viewBar.saveFiltersAsView")}
             </button>
           ) : null}
         </div>

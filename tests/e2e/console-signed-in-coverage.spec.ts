@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence } from "./utils/evidence";
+import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import {
   CONSOLE_AUTH_GATE,
   CONSOLE_SIGNED_IN_SHELL,
@@ -11,6 +11,7 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 test("finance viewer can open the Console Dashboard", async ({ context }) => {
   const role = "finance_viewer";
   const route = "/";
+  const servedSha = readServedAppSha("console");
   const page = await strictConsoleSignIn(context, role, route);
   const failure = "ROUTE_ASSERTION_FAILED/dashboard";
   const ready = page.getByTestId("console-dashboard-ready");
@@ -30,5 +31,5 @@ test("finance viewer can open the Console Dashboard", async ({ context }) => {
   } catch {
     throw new Error(failure);
   }
-  await captureRouteEvidence(page, heading, { role, route });
+  await captureRouteEvidence(page, heading, { role, route, servedSha });
 });

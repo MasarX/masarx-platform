@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { JsonSchemaForm } from "./json-schema-form";
 
 type RecordValue = Record<string, unknown>;
@@ -40,16 +41,17 @@ function ScopedVehicleCreateTargetForm(props: Omit<Props, "organizationId"> & {
   organizationId: string | null;
   canSelectOrganization: boolean;
 }) {
+  const t = React.useMemo(() => createUiTranslator("ui.vehicleCreate.form"), []);
   const [target, setTarget] = React.useState<unknown>({});
   const selected = props.canSelectOrganization ? record(target).organization_id : props.organizationId;
   const organizationId = typeof selected === "string" ? selected : "";
   return <div className="space-y-4">
     {props.canSelectOrganization ? <JsonSchemaForm
-      schema={{ type: "object", properties: { organization_id: { type: "string", title: "Organization",
+      schema={{ type: "object", properties: { organization_id: { type: "string", title: t("organization"),
         "x-ui": { widget: "resource_select", resource: "organizations", label_column: "name" } } } }}
       value={target} onChange={setTarget} testIdPrefix="vehicle-create-target" /> : null}
     {organizationId ? <VehicleCreateForm {...props} organizationId={organizationId} />
-      : <p role="status">Select an organization to load its vehicle types and branches.</p>}
+      : <p role="status">{t("selectOrganization")}</p>}
   </div>;
 }
 

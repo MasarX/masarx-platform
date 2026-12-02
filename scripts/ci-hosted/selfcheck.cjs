@@ -12,6 +12,7 @@ const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./mig
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select } = require('./changes.cjs');
+const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
 const { installCommandPatternSource } = require('./install-policy.cjs');
@@ -21,6 +22,7 @@ const { legacyCmdShimTargetPatternFlags, legacyCmdShimTargetPatternSource } = re
 const { generate } = require('./generate-migration-exceptions.cjs');
 const { rewrite, policyDecision } = require('./docker-images.cjs');
 const { sanitize, outputTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
+const { gradleFailureTail } = require('../../tests/e2e/fieldops-e2e-detox/gradle-failure.cjs');
 const { detect } = require('./tasks.cjs');
 assert.equal(
   installCommandPatternSource,
@@ -57,6 +59,25 @@ assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.i
 
 assert.equal(outputTail('safe\n'.repeat(200)).split('\n').length <= 80, true);
 assert.equal(outputTail('x'.repeat(20000)).length, 16384);
+const gradleLog = [
+  '* What went wrong:',
+  "Execution failed for task ':app:packageRelease'.",
+  '> A failure occurred while executing IncrementalSplitterRunnable',
+  '* Try:',
+  'Run with --info for more log output.',
+  '* Exception is:',
+  'Caused by: org.gradle.workers.WorkerExecutionException: Packaging failed',
+  `Caused by: java.io.IOException: Synthetic file could not be written (${sensitive[0]})`,
+  ...Array(100).fill('    at synthetic.PackageWorker.run(PackageWorker.java:12)'),
+  'BUILD FAILED',
+].join('\r\n');
+const gradleTail = gradleFailureTail(gradleLog, sensitive);
+assert.match(gradleTail, /Execution failed for task ':app:packageRelease'/);
+assert.match(gradleTail, /Caused by: java\.io\.IOException: Synthetic file could not be written \(\[REDACTED\]\)$/);
+const manyCauses = gradleFailureTail(`${'Caused by: synthetic wrapper\n'.repeat(30)}Caused by: synthetic root`);
+assert.equal(manyCauses.split('\n').length, 24);
+assert.ok(manyCauses.endsWith('Caused by: synthetic root'));
+assert.equal(Buffer.byteLength(gradleFailureTail(`Caused by: ${'x'.repeat(5000)}`)), 4096);
 assert.deepEqual(environmentSecrets({ TOKEN: 'synthetic-value', ORDINARY: 'visible' }), ['synthetic-value']);
 const failure = failureDetails({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' }, stderr: rawDiagnostic }, [sensitive[0]]);
 assert.equal(failure.timeout, true); assert.equal(failure.signal, 'SIGTERM'); assert.equal(failure.exitCode, null);
@@ -191,51 +212,242 @@ assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : 
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
 assert.throws(() => guardPlan('jest.cjs', base, () => `120000 blob ${base}\tfile\0`));
-const affected = files => Object.entries(select(files)).filter(([, enabled]) => enabled).map(([gate]) => gate);
+const journeyGates = [
+  'signed_in_browser', 'fieldops_android_detox', 'fieldops_android_detox_writes',
+];
+const affected = files => Object.entries(select(files))
+  .filter(([gate, enabled]) => enabled && !journeyGates.includes(gate)).map(([gate]) => gate);
 for (const file of ['AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md']) {
   assert.deepEqual(affected([file]), ['unit'], file);
 }
 for (const file of ['docs/guides/synthetic.md', 'docs/api/openapi.json']) {
   assert.deepEqual(affected([file]), ['unit']);
 }
-assert.deepEqual(affected(['supabase/migrations/synthetic.sql']), ['database', 'unit', 'signed_in_browser']);
+assert.deepEqual(affected(['supabase/migrations/synthetic.sql']), ['database', 'unit']);
 assert.deepEqual(affected(['docs/marketing/landing-v2/index.html']), ['unit', 'build_landing', 'e2e']);
-assert.deepEqual(affected(['scripts/frontend/serve-landing.js']), ['unit', 'build_landing', 'e2e', 'signed_in_browser']);
+assert.deepEqual(affected(['scripts/frontend/serve-landing.js']), ['unit', 'build_landing', 'e2e']);
 assert.deepEqual(affected(['tests/landing-e2e/synthetic.spec.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['playwright.landing.config.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['apps/console/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_console']);
 assert.deepEqual(affected(['apps/portal/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_portal']);
 assert.deepEqual(affected(['apps/landing/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_landing', 'e2e']);
-assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'signed_in_browser']);
+assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing']);
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 assert.deepEqual(affected(['tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
-const fullWithoutJourney = { ...select(), signed_in_browser: false };
-for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'apps/shared/synthetic.ts',
-  'apps/portal/package.json', 'docs/synthetic/manifest.yaml', '.github/workflows/public-ci.yml', 'config/synthetic.json']) {
-  assert.deepEqual(select(['README.md', file]), fullWithoutJourney, file);
+const scopedJourneys = ['signed_in_browser', 'fieldops_android_detox_writes'];
+const selectedJourneys = (file, event) => scopedJourneys.filter(gate => select([file], event)[gate]);
+for (const [expected, files] of [
+  [['signed_in_browser', 'fieldops_android_detox_writes'], [
+    '.github/workflows/public-ci.yml',
+    '.nvmrc',
+    '.npmrc',
+    'config/ci/cloud-pool-db-local.json',
+    'config/ci/deploy-cli-contract.json',
+    'config/ci/hosted-integration-images.json',
+    'config/ci/hosted-supabase-images.json',
+    'config/ci/nightly-target.json',
+    'config/edge/synthetic.js',
+    'deno.lock',
+    'package.json',
+    'package-lock.json',
+    'packages/synthetic.js',
+    'scripts/ci/nightly-local.cjs',
+    'scripts/ci-hosted/backend.cjs',
+    'scripts/ci-hosted/changes.cjs',
+    'scripts/ci-hosted/diagnostics.cjs',
+    'scripts/ci-hosted/disposable-backend.cjs',
+    'scripts/ci-hosted/docker-images.cjs',
+    'scripts/ci-hosted/images.cjs',
+    'scripts/ci-hosted/integration.cjs',
+    'scripts/ci-hosted/integration-timings.json',
+    'scripts/ci-hosted/jest.cjs',
+    'scripts/ci-hosted/pgtap.cjs',
+    'scripts/ci-hosted/pgtap-exceptions.cjs',
+    'scripts/ci-hosted/pgtap-timings.json',
+    'scripts/ci-hosted/process.cjs',
+    'scripts/ci-hosted/stack-diagnostics.cjs',
+    'scripts/ci-hosted/target-policy.cjs',
+    'scripts/ci-hosted/tasks.cjs',
+    'scripts/ops/ci/cloud-pool-db-local.js',
+    'scripts/ops/ci/require-cli-version.js',
+    'scripts/ops/ci/supabase-cli-asset.js',
+    'scripts/ops/workspace/edge-db-jwt.js',
+    'scripts/utils/synthetic.js',
+    'supabase/config.toml',
+    'supabase/functions/synthetic.js',
+    'supabase/migrations/synthetic.js',
+    'tests/integration/helpers/synthetic.js',
+    'tests/utils/synthetic.js',
+    'apps/fieldops/synthetic.js',
+    'config/ci/mobile-fieldops-release-env-contract.json',
+    'scripts/ci-hosted/fieldops-fixture.cjs',
+    'scripts/ops/fieldops-release-contract.js',
+    'scripts/ops/mobile/synthetic.js',
+    'apps/console-v2/package.json',
+    'apps/portal/package.json',
+    'apps/console/package.json',
+    'config/ci/fieldops-android.json',
+    'scripts/ci-hosted/fieldops-case-evidence.cjs',
+    'scripts/frontend/prepare-map-worker.js',
+    'scripts/ops/ci/github-api.js',
+    'scripts/ops/db-connect-smoke.js',
+    'scripts/ops/workspace/bounded-sync-command.js',
+    'scripts/ops/workspace/docker-runtime/git-metadata.js',
+    'scripts/ops/workspace/preview-supabase-config.js',
+    'scripts/ops/workspace/supabase-api.js',
+    'scripts/ops/workspace/trace-log.js',
+    'scripts/tests/bootstrap/lib/integration-fixtures.js',
+    'tests/fixtures/builders/hosts.js',
+    'tests/fixtures/carrier/vendor-account.synthetic.json',
+    'tsconfig.base.json',
+  ]],
+  [['signed_in_browser'], [
+    '.github/actions/ci-workspace-dependencies/synthetic.js',
+    '.github/workflows/signed-in-browser.yml',
+    'playwright.fieldops.config.ts',
+    'tsconfig.json',
+    'tests/e2e/utils/synthetic.js',
+    'apps/console/synthetic.js',
+    'apps/portal/synthetic.js',
+    'apps/shared/synthetic.js',
+    'config/ci/deploy-surfaces.json',
+    'scripts/frontend/serve-landing.js',
+    'scripts/ops/ci/release-verify-preview.js',
+    'scripts/ops/ci/deploy-surface-registry.js',
+    'scripts/ops/preview/shared.js',
+    'tests/fieldops-e2e/synthetic.js',
+    'config/dev/sweep-roles.json',
+    'scripts/ops/ci/stage-contract.js',
+    'scripts/ops/vercel/fieldops-dev-hosting.js',
+    'scripts/ops/workspace/with-full-preview-stack.js',
+  ]],
+  [['fieldops_android_detox_writes'], [
+    '.github/workflows/fieldops-android-detox.yml',
+    'tests/e2e/fieldops-e2e-detox/synthetic.js',
+  ]],
+  [[], ['docs/guides/synthetic.md', 'apps/landing/src/synthetic.ts', 'scripts/ops/workspace/edge-db-jwt.js.bak',
+    'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'docs/synthetic/manifest.yaml', 'config/synthetic.json']],
+]) {
+  for (const file of files) {
+    assert.deepEqual(selectedJourneys(file, 'pull_request'), expected, file);
+    assert.deepEqual(selectedJourneys(file, 'merge_group'), scopedJourneys, file);
+    assert.deepEqual(selectedJourneys(file, 'push'), scopedJourneys, file);
+  }
 }
+assert.ok(journeyGates.every(gate => select()[gate]));
+const withoutJourneys = Object.fromEntries(journeyGates.map(gate => [gate, false]));
+for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx',
+  'docs/synthetic/manifest.yaml', 'config/synthetic.json']) {
+  assert.deepEqual(select(['README.md', file]), { ...select(), ...withoutJourneys }, file);
+}
+assert.deepEqual(select(['README.md', 'apps/shared/synthetic.ts']), {
+  ...select(), ...withoutJourneys, signed_in_browser: true,
+});
+assert.deepEqual(select(['README.md', 'apps/portal/package.json']), {
+  ...select(), fieldops_android_detox: false,
+});
 for (const file of ['packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs']) {
   assert.deepEqual(select(['README.md', file]), select(), file);
 }
-assert.equal(affected().length, 9);
+assert.equal(affected().length, 8);
 const cdWorkflows = ['.github/workflows/deploy.yml', '.github/workflows/release-on-tag.yml'];
 const cdTests = ['tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js'];
 const cdChanges = [...cdWorkflows, ...cdTests];
-assert.deepEqual(select(cdChanges, 'pull_request'), { ...fullWithoutJourney, database: false });
+assert.deepEqual(select(cdChanges, 'pull_request'), { ...select(), ...withoutJourneys, database: false });
 assert.deepEqual(select(cdChanges, 'merge_group'), select());
 assert.deepEqual(select(cdTests, 'pull_request'), select(['tests/unit/synthetic.test.js']));
 for (const [files, expected] of [
-  [['.github/workflows/public-ci.yml', '.github/workflows/verify-prebuilt.yml', 'CODEOWNERS',
-    'tests/unit/ops/synthetic.test.js', 'docs/guides/synthetic.md', 'apps/console/app/page.tsx'], fullWithoutJourney],
-  [['scripts/ci-hosted/changes.cjs', 'supabase/migrations/synthetic.sql', 'package-lock.json'], select()],
+  [['.github/workflows/public-ci.yml', 'scripts/ci-hosted/changes.cjs',
+    'supabase/migrations/synthetic.sql', 'package-lock.json'], select()],
+  [['.github/workflows/verify-prebuilt.yml', 'CODEOWNERS', 'tests/unit/ops/synthetic.test.js',
+    'docs/guides/synthetic.md'], { ...select(), ...withoutJourneys }],
+  [['apps/console/app/page.tsx'], { ...select(), ...withoutJourneys, signed_in_browser: true }],
 ]) {
   for (const file of files) {
     assert.deepEqual(select([...cdChanges, file], 'pull_request'), expected, file);
     assert.equal(select([...cdTests, file], 'pull_request').database, true, file);
   }
 }
+for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
+  '.github/workflows/fieldops-android-detox.yml', 'tests/e2e/fieldops-e2e-detox/fixture.e2e.js',
+  'supabase/migrations/synthetic.sql', 'apps/fieldops/src/synthetic.ts',
+  'packages/ui/src/synthetic.ts', 'scripts/ci-hosted/changes.cjs']) {
+  assert.equal(select([file]).fieldops_android_detox, true, file);
+}
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
+
+const edgeVerifierPaths = [
+  'scripts/qa/verify-dev-edge-startup.cjs',
+  'scripts/qa/verify-dev-edge-smoke.cjs',
+  'tests/unit/qa/verify-dev-edge-startup.test.js',
+  'tests/unit/qa/verify-dev-edge-smoke.test.js',
+  'tests/unit/ops/stg-health.test.js',
+];
+const { registry } = loadDeploySurfaceRegistry({});
+const impactRegistry = compileRegistry(registry);
+for (const file of edgeVerifierPaths) {
+  const enabledGates = Object.entries(select([file]))
+    .filter(([, enabled]) => enabled).map(([gate]) => gate);
+  assert.deepEqual(enabledGates, ['unit'], file);
+  assert.deepEqual(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites,
+    ['lint_structure', 'test_unit'], file);
+  assert.deepEqual(select([file, 'scripts/qa/unclassified.cjs']), { ...select(), ...withoutJourneys }, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
+
+const hostedJobLimit = 20;
+
+const {
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+} = require('./hosted-workflow-budget.cjs');
+
+function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
+  const count = countHostedJobs(jobs, event, readWorkflow);
+  assert.ok(count <= hostedJobLimit,
+    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
+}
+
+const hostedWorkflows = loadHostedWorkflows(root);
+const readHostedWorkflow = file => workflowAt(hostedWorkflows, file);
+for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
+  for (const event of workflowEvents(on)) {
+    if (event !== 'workflow_call') checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
+  }
+}
+
+const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
+assert.equal(prAdmission.planned, 24);
+assert.deepEqual(prAdmission.reserve, {
+  './.github/workflows/deploy.yml': 6,
+  './.github/workflows/codeql.yml': 2,
+  './.github/workflows/warm-ci-npm-cache.yml': 2,
+  './.github/workflows/dev-deploy-bug.yml': 1,
+});
+assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
+
+const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
+const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };
+const syntheticReadJobs = (length, extraJobs = {}) => () => ({
+  on: { workflow_call: null },
+  jobs: {
+    shard: { strategy: { matrix: { index: Array.from({ length }, (_, index) => index + 1) } } },
+    ...extraJobs,
+  },
+});
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit)));
+assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit + 1)),
+  /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
+
+const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
+const readSyntheticNightlyCall = syntheticReadJobs(19, {
+  visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
+});
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
+assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
+  /schedule can select 21 hosted CI jobs \(limit 20\)/);
+
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
   assert.deepEqual(args, ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--']);

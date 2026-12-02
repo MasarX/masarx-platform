@@ -4,6 +4,15 @@
 
 const messages = {
   dashboard: {
+    // Seed-mode KPI card hints; the adapter fills each number in the display language.
+    kpiHint: {
+      activeRuns: '{n} vs avg',
+      stops: '{percent} on-time',
+      atRisk: '↑ in last {minutes}',
+      failed: 'NDR queue · {n}',
+      unassigned: '{n} partner-eligible',
+      avgSolve: 'p95 · {seconds}',
+    },
     views: {
       my_day: 'My Day',
       ops_focus: 'Operations Focus',

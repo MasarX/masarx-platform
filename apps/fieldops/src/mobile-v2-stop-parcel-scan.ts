@@ -14,6 +14,7 @@ import {
   refreshMobileV2PodReadback,
   type MobileV2PodReadbackOptions,
 } from "./mobile-v2-pod-readback";
+import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { taskRouteStopId } from "./mobile-v2-route-departure";
 import type { MobileV2Task } from "./mobile-v2-tasks-types";
 
@@ -99,7 +100,7 @@ export function mobileV2StopScanTapTarget(
   return modes.length > 0 ? "scan_sheet" : "proof_capture";
 }
 
-function metaText(task: MobileV2Task, key: string): string | null {
+function metaText(task: Pick<MobileV2Task, "meta">, key: string): string | null {
   const value = task.meta[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
@@ -112,7 +113,7 @@ function metaText(task: MobileV2Task, key: string): string | null {
  */
 export function buildMobileV2StopParcelScanArgs(input: {
   readonly id: string;
-  readonly task: MobileV2Task;
+  readonly task: Pick<MobileV2Task, "task_id" | "code" | "meta">;
   readonly barcode: string;
   readonly deviceId: string | null;
   readonly opsSessionId: string | null;
@@ -177,6 +178,8 @@ export async function submitMobileV2StopParcelScan(input: {
   readonly args: MobileV2StopParcelScanArgs;
   readonly record: (args: MobileV2StopParcelScanArgs) => Promise<unknown>;
   readonly refetchStop: () => Promise<unknown>;
+  /** What the refetched data must show to confirm the scan; the stop detail by default. */
+  readonly confirms?: (data: unknown, barcode: string) => boolean;
   readonly isRetryable: (error: unknown) => boolean;
   readonly readbackOptions?: MobileV2PodReadbackOptions;
 }): Promise<MobileV2StopParcelScanOutcome> {
@@ -190,9 +193,67 @@ export async function submitMobileV2StopParcelScan(input: {
     [{
       label: "stop",
       refetch: input.refetchStop,
-      expect: (data) => mobileV2StopParcelIsScanned(data, barcode),
+      expect: (data) => (input.confirms ?? mobileV2StopParcelIsScanned)(data, barcode),
     }],
     input.readbackOptions,
   );
   return readback.ok ? { kind: "confirmed" } : { kind: "unconfirmed" };
+}
+
+/**
+ * #678: a pickup is a route stop on the same `stop_parcel` contract
+ * (resolve_fieldops_pickups_v1 counts those scans), so its scan args come
+ * from the stop builder with the pickup's ids.
+ */
+export function mobileV2PickupScanTask(pickup: MobileV2Pickup): Pick<MobileV2Task, "task_id" | "code" | "meta"> {
+  return {
+    task_id: `pickup:${pickup.id}`,
+    code: pickup.wb,
+    meta: {
+      route_run_id: pickup.routeRunId,
+      route_stop_id: pickup.routeStopId,
+      shipment_id: pickup.shipmentId,
+      client_id: pickup.clientId,
+    },
+  };
+}
+
+function readPickupPicked(data: unknown, pickupId: string): number | null {
+  if (!Array.isArray(data)) return null;
+  const row = (data as ReadonlyArray<Partial<MobileV2Pickup> | null>).find((entry) => entry?.id === pickupId);
+  return typeof row?.picked === "number" ? row.picked : null;
+}
+
+export type MobileV2PickupParcelScanOutcome =
+  | { readonly kind: "confirmed"; readonly picked: number }
+  | Exclude<MobileV2StopParcelScanOutcome, { readonly kind: "confirmed" }>;
+
+/**
+ * #678: record one pickup parcel scan, then read the pickups back. It is
+ * confirmed only when the read-back picked count rises above the count shown
+ * before the write, and returns that count; the screen keeps none of its own.
+ */
+export async function submitMobileV2PickupParcelScan(input: {
+  readonly args: MobileV2StopParcelScanArgs;
+  readonly record: (args: MobileV2StopParcelScanArgs) => Promise<unknown>;
+  readonly refetchPickups: () => Promise<unknown>;
+  readonly pickup: Pick<MobileV2Pickup, "id" | "picked">;
+  readonly isRetryable: (error: unknown) => boolean;
+  readonly readbackOptions?: MobileV2PodReadbackOptions;
+}): Promise<MobileV2PickupParcelScanOutcome> {
+  let picked = input.pickup.picked;
+  const outcome = await submitMobileV2StopParcelScan({
+    args: input.args,
+    record: input.record,
+    refetchStop: input.refetchPickups,
+    confirms: (data) => {
+      const next = readPickupPicked(data, input.pickup.id);
+      if (next === null || next <= input.pickup.picked) return false;
+      picked = next;
+      return true;
+    },
+    isRetryable: input.isRetryable,
+    readbackOptions: input.readbackOptions,
+  });
+  return outcome.kind === "confirmed" ? { kind: "confirmed", picked } : outcome;
 }

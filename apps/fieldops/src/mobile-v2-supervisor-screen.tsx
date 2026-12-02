@@ -15,12 +15,13 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -33,6 +34,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2SupervisorKind =
   | "cod_variance"
@@ -131,8 +134,8 @@ function QueueRow(props: {
         flexDirection: "row",
         alignItems: "flex-start",
         columnGap: MOBILE_V2_SPACING.lg,
-        borderLeftWidth: 3,
-        borderLeftColor: selected ? t.accent : "transparent",
+        borderStartWidth: 3,
+        borderStartColor: selected ? t.accent : "transparent",
       }}
     >
       <View
