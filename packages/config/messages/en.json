@@ -945,9 +945,6 @@
         }
       }
     },
-    "resourceDelete": {
-      "failed": "Delete failed"
-    },
     "resourceDownload": {
       "label": "Download labels",
       "labelWithCount": "Download labels ({count})",
