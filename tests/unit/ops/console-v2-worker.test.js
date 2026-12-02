@@ -1,9 +1,11 @@
+const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
 const { buildSecurityHeaders, buildStaticSecurityHeaders } = require('../../../apps/shared/security-headers');
 const { dispatcher } = require('../../../config/dev/sweep-roles.json');
 const { additionalReadCapabilities } = require('../../../config/dev/console-v2-readout.json');
+const { FixtureError } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
 
 const origin = 'https://console.example.test';
 const placeholder = 'nonce-placeholder';
@@ -11,6 +13,7 @@ let worker;
 let jsonRequest;
 let verifyDispatcher;
 let runDispatcherReadout;
+let readDispatcher;
 let targetOrigin;
 let customDomainFailures;
 let checkDomain;
@@ -21,7 +24,7 @@ let env;
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    verifyServedRoutes } =
+    readDispatcher, verifyServedRoutes } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -480,6 +483,49 @@ test('the runtime fixture can only start on an eligible deployment', async () =>
   expect(runFixture).not.toHaveBeenCalled();
 });
 
+test('reports the readout preconditions stage before starting the fixture', async () => {
+  const runFixture = jest.fn();
+
+  await expect(runDispatcherReadout({ ...readoutEnv, GITHUB_EVENT_NAME: 'pull_request' }, jest.fn(), runFixture))
+    .rejects.toMatchObject({
+      message: 'The DEV dispatcher did not render a shipment from the live API. Stage: readout preconditions (DEV_DISPATCHER_UNVERIFIED, check failed).',
+      exitCode: 1,
+    });
+  expect(runFixture).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['configuration', 'fixture configuration', true],
+  ['credentials', 'fixture credentials', true],
+  ['database', 'fixture database', false],
+  ['databaseClose', 'fixture database close', true],
+  ['authCreate', 'fixture auth user creation', false],
+  ['fixture', 'fixture seeding', false],
+  ['signIn', 'fixture sign-in', false],
+])('reports the %s failure at the %s stage', async (key, stage, rejects) => {
+  const runFixture = jest.fn(async (_, { exit }) => {
+    const error = new FixtureError(exit[key]);
+    if (rejects) throw error;
+    return { error, cleanupErrors: [], cleaned: true };
+  });
+
+  await expect(runDispatcherReadout(readoutEnv, jest.fn(), runFixture)).rejects.toMatchObject({
+    message: `The DEV dispatcher did not render a shipment from the live API. Stage: ${stage} (DEV_DISPATCHER_UNVERIFIED, check failed).`,
+    exitCode: 1,
+  });
+});
+
+test('reports a fixture receipt failure without including a synthetic URL or email', async () => {
+  const privateDetails = `https://${randomUUID()}.example.test ${randomUUID()}@example.invalid`;
+  const error = Object.assign(new FixtureError(privateDetails), { message: privateDetails });
+  const runFixture = jest.fn().mockResolvedValue({ error, cleanupErrors: [], cleaned: false });
+
+  await expect(runDispatcherReadout(readoutEnv, jest.fn(), runFixture)).rejects.toMatchObject({
+    message: 'The DEV dispatcher did not render a shipment from the live API. Stage: fixture receipt (DEV_DISPATCHER_UNVERIFIED, check failed).',
+    exitCode: 1,
+  });
+});
+
 test('readout cleanup failure overrides readout success with a fixed job exit code', async () => {
   const runFixture = jest.fn().mockResolvedValue({ cleanupErrors: ['failure'], cleaned: false });
   await expect(runDispatcherReadout(readoutEnv, jest.fn(), runFixture))
@@ -573,4 +619,36 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   expect(stage.steps.slice(1)).toEqual(jobs['console-v2'].steps.slice(1));
   expect(jobs.summary.needs).toContain('console-v2-stg');
+});
+
+test.each([false, true])('reports pending dispatcher sign-in on timeout with password URL seen=%s', async (passwordUrlSeen) => {
+  const browserWaitsStarted = Promise.withResolvers();
+  const route = jest.fn();
+  const browser = { newPage: async () => ({ route }), close: jest.fn() };
+  jest.resetModules();
+  jest.unstable_mockModule('@playwright/test', () => ({ chromium: { launch: async () => browser } }));
+  jest.unstable_mockModule('../../../apps/console-v2/tests/e2e/fixtures.ts', () => ({
+    waitForLiveRpc: jest.fn(),
+    waitForLiveResourceList: jest.fn(),
+    gotoSurface: () => {
+      if (passwordUrlSeen) {
+        const [[matchesPasswordUrl]] = route.mock.calls;
+        expect(matchesPasswordUrl(new URL('/auth/v1/token?grant_type=password', origin))).toBe(false);
+      }
+      browserWaitsStarted.resolve();
+    },
+  }));
+  jest.useFakeTimers();
+  try {
+    const failure = expect(readDispatcher(origin, { projectUrl: readoutEnv.VITE_SUPABASE_URL })).rejects.toMatchObject({
+      message: `The DEV dispatcher did not render a shipment from the live API. Stage: dispatcher sign-in wait with password sign-in request pending, password URL seen=${passwordUrlSeen}, password POST intercepted=false (DEV_DISPATCHER_UNVERIFIED, timeout).`,
+      exitCode: 1,
+    });
+    await Promise.race([browserWaitsStarted.promise, failure]);
+    await jest.advanceTimersByTimeAsync(30_000);
+    await failure;
+    expect(browser.close).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });
