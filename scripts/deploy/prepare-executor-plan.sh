@@ -14,7 +14,7 @@ shopt -s nullglob
 planner_fix=(supabase/migrations/*_executor_partition_write_plan_v1.sql)
 mode="${1:-executor}"
 case "$mode:${DEPLOY_ENV:-}" in
-  executor:dev|renderer:dev|renderer:stg) screen_pending=true ;;
+  screen:dev|executor:dev|renderer:dev|renderer:stg) screen_pending=true ;;
   renderer:prod) screen_pending=false ;;
   *) refuse ;;
 esac
@@ -51,6 +51,7 @@ state="$(
     PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 PGOPTIONS='-c search_path=pg_catalog -c statement_timeout=15000' \
     timeout 30s psql -X -w -A -q -t -v ON_ERROR_STOP=1 -v "planner_fix=${planner_fix[0]}" \
       -v "renderer_only=$([[ $mode == renderer ]] && echo true || echo false)" \
+      -v "screen_only=$([[ $mode == screen ]] && echo true || echo false)" \
       -v "screen_pending=$screen_pending" -v "managed_schemas=$managed_schemas" 2>/dev/null <<'SQL'
 SELECT to_regclass('supabase_migrations.schema_migrations') IS NOT NULL AS has_history,
        to_regclass('public.outbound_calls') IS NOT NULL AS has_outbound \gset
@@ -89,10 +90,28 @@ SELECT NOT EXISTS (
 \endif
 \else
 \setenv APPLIED_MIGRATION_REVISION :applied_revision
-\! node scripts/deploy/check-pending-migrations.cjs
-\if :SHELL_ERROR
+\set screen_result `node scripts/deploy/check-pending-migrations.cjs`
+SELECT :'screen_result' IN ('passed', 'receipt_guarded') AS screen_passed \gset
+\if :screen_passed
+\else
 \echo pending_migrations_held
 \quit
+\endif
+\if :screen_only
+-- The first receipt is created by 20261114121000. Earlier targets have no sealed predecessor to compare.
+SELECT :'screen_result' = 'receipt_guarded' AND :'applied_revision' >= '20261114121000'
+  AS receipt_preflight_required \gset
+\if :receipt_preflight_required
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\i scripts/deploy/dev-executor-plan-diagnostic.sql
+ROLLBACK;
+\echo :executor_plan_report
+\if :executor_plan_ok
+\else
+\echo executor_plan_held
+\quit
+\endif
+\endif
 \endif
 \endif
 \! printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
@@ -101,7 +120,9 @@ SELECT NOT EXISTS (
 \quit
 \endif
 \endif
-\if :fresh
+\if :screen_only
+\echo screened
+\elif :fresh
 \if :renderer_only
 SELECT CASE WHEN :'has_outbound'::boolean THEN 'renderer_history_unprotected' ELSE 'renderer_fresh' END;
 \else
@@ -141,7 +162,19 @@ SELECT EXISTS (
 SQL
 )" || refuse
 
+# The read-only diagnostic emits catalog evidence before the final pre-apply state.
+if [[ "$mode" == screen && "$state" == *$'\n'* ]]; then
+  report="${state%$'\n'*}"
+  state="${state##*$'\n'}"
+  [[ "$state" == screened || "$state" == executor_plan_held ]] || refuse
+  printf '%s\n' "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+fi
+
 case "$state" in
+  executor_plan_held)
+    echo '::error::DEV executor receipt preflight failed (#1351). See the seal status and missing or extra plan rows in the summary.' >&2
+    exit 1 ;;
+  screened) printf 'pending_migration_screen=passed\n' ;;
   fresh|closure_applied|ready) printf 'executor_plan_preapply=%s\n' "$state" ;;
   renderer_fresh) printf 'renderer_upgrade_preapply=fresh\n' ;;
   renderer_gate_applied|renderer_jobs_held) printf 'renderer_upgrade_preapply=%s\n' "$state" ;;

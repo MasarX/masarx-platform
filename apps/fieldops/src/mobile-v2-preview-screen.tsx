@@ -24,7 +24,7 @@ import * as Network from "expo-network";
 import { confirmMobileV2Action } from "./mobile-v2-confirm";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import type { MobileThemeMode } from "./mobile-shell-display";
+import type { MobileDisplayPolicy, MobileThemeMode } from "./mobile-shell-display";
 import type { AppliedTheme, ThemeTokens } from "./mobile-theme";
 
 import { FxIcon } from "./mobile-v2-icon";
@@ -46,6 +46,7 @@ import {
   collectMobileV2Capabilities,
   filterMobileV2Navigation,
   hasMobileV2Capability,
+  localizeMobileV2Navigation,
   resolveMobileV2GatedTabAccess,
   parseMobileV2NavigationPayload,
   type MobileV2NavigationItem,
@@ -60,7 +61,6 @@ import {
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
   MOBILE_V2_DEVICE_ID_STORAGE_KEY,
   MOBILE_V2_DRIVER_SHIFT_CLOSE_READBACK_FAILED_MESSAGE,
-  MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
   buildMobileV2OpsSessionReadbackInput,
   buildMobileV2EndDriverShiftInput,
   buildMobileV2StartDriverShiftInput,
@@ -279,7 +279,11 @@ import {
   projectMobileV2CodLedgerTotals,
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
-import { resolveMobileV2CodHandover } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2CurrencyCompact,
+  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  resolveMobileV2CodHandover,
+} from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
 import {
   MobileV2EorScreen,
@@ -418,6 +422,7 @@ import {
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
+  type MobileV2LookupCache,
   useFieldopsRecordStopParcelScanMutation,
   isRetryableRpcError,
   useFieldopsRequestWalletWithdrawMutation,
@@ -510,11 +515,13 @@ import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import {
   buildMobileV2StopParcelScanArgs,
   MOBILE_V2_STOP_SCAN_REASON_CATEGORY,
+  mobileV2PickupScanTask,
   mobileV2StopScanTapTarget,
   parseMobileV2ScanPolicy,
   readMobileV2StopScanReasonCodes,
   resolveMobileV2StopScanModes,
   resolveMobileV2StopScanReasons,
+  submitMobileV2PickupParcelScan,
   submitMobileV2StopParcelScan,
 } from "./mobile-v2-stop-parcel-scan";
 import {
@@ -794,7 +801,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // fails closed on backend nav errors or malformed payloads.
   const navigationFallback = isShowcase ? SAMPLE_NAV : EMPTY_MOBILE_V2_NAVIGATION;
   const navigationRpc = useFieldopsNavigationRpc({ fallback: navigationFallback });
-  const resolvedNav = navigationRpc.data ?? navigationFallback;
+  const navigationLocale = resolveLocaleCode(ctx.locale);
+  const resolvedNav = React.useMemo(
+    () => localizeMobileV2Navigation(navigationRpc.data ?? navigationFallback, navigationLocale),
+    [navigationRpc.data, navigationFallback, navigationLocale],
+  );
   // F5 fix: capabilities that gate the drawer + bottom tabs are derived
   // from the resolved `ui_navigation` payload (the canonical access
   // surface) - `collectMobileV2Capabilities` unions every item's
@@ -1155,7 +1166,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const sortationWaveNumber = 3;
   const [holdResolved, setHoldResolved] = React.useState<ReadonlySet<string>>(() => new Set<string>());
   const [hubPickupResolved, setHubPickupResolved] = React.useState<ReadonlySet<string>>(() => new Set<string>());
-  const [pickupPickedBoost, setPickupPickedBoost] = React.useState<ReadonlyMap<string, number>>(() => new Map<string, number>());
   const [pickupHandoffSheet, setPickupHandoffSheet] = React.useState<MobileV2Pickup | null>(null);
   const [pickupHandoffQuantity, setPickupHandoffQuantity] = React.useState("");
   const [pickupHandoffContactName, setPickupHandoffContactName] = React.useState("");
@@ -1312,10 +1322,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   });
   const liveHold = holdRpc.data ?? EMPTY_MOBILE_V2_HOLD;
 
+  const activeRouteRunId = routeRpc.data?.routeRunId ?? null;
   const SAMPLE_CASH_DROP: MobileV2CashDropEnvelope = MOBILE_V2_PREVIEW_CASH_DROP;
   const cashDropRpc = useFieldopsCashDropRpc({
     fallback: SAMPLE_CASH_DROP,
     enabled: cashDropAccessEnabled,
+    routeRunId: activeRouteRunId,
   });
   const liveCashDrop: MobileV2CashDropEnvelope = cashDropRpc.data ?? EMPTY_MOBILE_V2_CASH_DROP;
   const [cashCounted, setCashCounted] = React.useState<number | null>(null);
@@ -1342,6 +1354,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const liveCodLedgerMixed = liveCodLedgerTotals.length > 1;
   const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
+  const liveCashDropCurrency = liveCodLedgerSingle?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const latestDrop = liveCashDrop.lastDrop;
+  const sameCurrencyDrop = latestDrop &&
+    (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === liveCashDropCurrency
+      ? latestDrop
+      : null;
   const liveCodLedgerRouteExpected = liveCodLedgerSingle?.expected ?? 0;
   const liveCodLedgerRoutePaid = liveCodLedgerSingle?.collected ?? 0;
   const liveCodLedgerExpected = isShowcase
@@ -1351,10 +1369,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       : liveCashDrop.expectedSar;
   const liveCodLedgerCollected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
-    : liveCashDrop.lastDrop?.actualSar ?? liveCodLedgerRoutePaid;
+    : sameCurrencyDrop?.actualSar ?? liveCodLedgerRoutePaid;
   const liveCodLedgerArmedExpected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
-    : liveCashDrop.lastDrop?.expectedSar ?? liveCodLedgerRoutePaid;
+    : sameCurrencyDrop?.expectedSar ?? liveCodLedgerRoutePaid;
   const SAMPLE_SETTLEMENTS = MOBILE_V2_PREVIEW_SETTLEMENTS;
   const settlementsRpc = useFieldopsSettlementsRpc({ fallback: SAMPLE_SETTLEMENTS });
   const liveSettlements = resolveFieldopsSettlementsDisplayEnvelope(
@@ -1363,7 +1381,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     isShowcase,
   );
 
-  const activeRouteRunId = routeRpc.data?.routeRunId ?? null;
   const preShiftShiftId = isShowcase
     ? MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId
     : activeRouteRunId ?? props.driverShift?.activeOpsSessionId ?? null;
@@ -1633,7 +1650,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const liveCodLedgerCurrency = isShowcase
     ? SAMPLE_COD_LEDGER.currency
-    : liveCodLedgerSingle?.currency ?? profile.currency;
+    : liveCashDropCurrency;
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => `${t.expected} ${t.currency}`).join(" · ")
     : `${liveCodLedgerExpected} ${liveCodLedgerCurrency}`;
@@ -1720,6 +1737,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [stopScanBusy, setStopScanBusy] = React.useState(false);
   const [stopScanStatus, setStopScanStatus] = React.useState<MobileV2StopParcelScanStatus | null>(null);
   const stopScanInFlight = React.useRef(false);
+  // #678: set while the sheet scans a pickup's parcels instead of the active stop's.
+  const [stopScanPickup, setStopScanPickup] = React.useState<{
+    readonly id: string;
+    readonly mode?: MobileScanEntryMode;
+  } | null>(null);
   const handleStopParcelBarcode = React.useCallback(async (
     barcode: string,
     mode: MobileScanEntryMode,
@@ -1731,7 +1753,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setStopScanStatus({ tone: "error", text: copy.needsDevice });
       return;
     }
-    const task = (tasksRpc.data ?? []).find((entry) => entry.task_id === activeStopTaskId) ?? null;
+    const pickup = stopScanPickup === null
+      ? null
+      : livePickups.find((entry) => entry.id === stopScanPickup.id) ?? null;
+    const task = stopScanPickup !== null
+      ? pickup === null ? null : mobileV2PickupScanTask(pickup)
+      : (tasksRpc.data ?? []).find((entry) => entry.task_id === activeStopTaskId) ?? null;
     const args = task === null ? null : buildMobileV2StopParcelScanArgs({
       id: newIdempotencyKey(),
       task,
@@ -1749,18 +1776,33 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     stopScanInFlight.current = true;
     setStopScanBusy(true);
     try {
-      const outcome = await submitMobileV2StopParcelScan({
-        args,
-        record: recordStopParcelScanMutation.mutateAsync,
-        refetchStop: stopDetailRpc.refetch,
-        isRetryable: isRetryableRpcError,
-      });
+      const outcome = pickup === null
+        ? await submitMobileV2StopParcelScan({
+          args,
+          record: recordStopParcelScanMutation.mutateAsync,
+          refetchStop: stopDetailRpc.refetch,
+          isRetryable: isRetryableRpcError,
+        })
+        : await submitMobileV2PickupParcelScan({
+          args,
+          record: recordStopParcelScanMutation.mutateAsync,
+          refetchPickups: pickupsRpc.refetch,
+          pickup,
+          isRetryable: isRetryableRpcError,
+        });
       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
       setStopScanStatus(
         outcome.kind === "confirmed"
-          ? { tone: "success", text: copy.confirmed.replace("{code}", () => barcode) }
+          ? {
+            tone: "success",
+            text: pickup !== null && "picked" in outcome
+              ? strings.pickupDetail.scanPicked
+                .replace("{picked}", () => String(outcome.picked))
+                .replace("{expected}", () => String(pickup.expectedQty))
+              : copy.confirmed.replace("{code}", () => barcode),
+          }
           : outcome.kind === "unconfirmed"
-            ? { tone: "info", text: copy.notConfirmed }
+            ? { tone: "info", text: pickup === null ? copy.notConfirmed : strings.pickupDetail.scanNotCounted }
             : outcome.kind === "queued"
               ? { tone: "info", text: copy.queued }
               : { tone: "error", text: mode === "manual_entry" ? copy.manualRefused : copy.refused },
@@ -1772,9 +1814,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     activeStopTaskId,
+    livePickups,
+    pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
     registeredDeviceId,
     stopDetailRpc.refetch,
+    stopScanPickup,
+    strings.pickupDetail,
     strings.stopScan,
     tasksRpc.data,
   ]);
@@ -2174,12 +2220,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               throw new Error("Pickup update did not preserve workflow lineage");
             }
           }
-          setPickupPickedBoost((prev) => {
-            if (!prev.has(pickup.id)) return prev;
-            const next = new Map(prev);
-            next.delete(pickup.id);
-            return next;
-          });
           setPickupsTab("done");
           setToast({
             id: `pickup-closeout-${Date.now()}`,
@@ -2718,12 +2758,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       readinessLabel:
         loaderSessionError ??
         (activeOpsSessionId !== null
-          ? "session ready"
+          ? strings.more.readinessSessionReady
           : policyContext === null
-          ? "loader session policy missing active bay"
+          ? strings.more.readinessLoaderNoBay
           : online && registeredDeviceId !== null
-            ? "auth ok - loader policy ready"
-            : "connect online and register device"),
+            ? strings.more.readinessLoaderReady
+            : strings.more.readinessRegisterDevice),
       onStartSession: handleStartLoaderSession,
     };
   }, [
@@ -2740,6 +2780,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     loaderSessionMutating,
     online,
     registeredDeviceId,
+    strings.more,
   ]);
   const activePodPolicy = React.useMemo(
     () => resolveMobileV2PodPolicyForStop(podPolicy, liveStop.proofChecklist),
@@ -3365,9 +3406,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             app: "fieldops",
             surface: "mobile_v2_cash_drop",
             active_role: activeRole,
-            expected_sar: liveCashDrop.expectedSar,
-            actual_sar: countedSar,
-            variance_sar: countedSar - liveCashDrop.expectedSar,
+            expected_amount: liveCashDrop.expectedSar,
+            actual_amount: countedSar,
+            variance_amount: countedSar - liveCashDrop.expectedSar,
+            currency: liveCashDropCurrency,
             proof_type: "cash_drop_envelope",
             artifact_kind: "cash_drop_envelope",
             captured_at: capturedAt,
@@ -3404,6 +3446,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     cashCountedEffective,
     isShowcase,
     liveCashDrop.expectedSar,
+    liveCashDropCurrency,
     mobileRpc.policyContext,
     mobileRpc.supabase,
   ]);
@@ -4024,18 +4067,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     if (driverShiftReadinessAllowsStart) return props.driverShift;
     return {
       ...props.driverShift,
-      readinessLabel: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+      readinessLabel: strings.more.readinessPreShiftBlocked,
       onStartShift: () => {
-        setPreShiftReadbackError(MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE);
+        setPreShiftReadbackError(strings.more.readinessPreShiftBlocked);
         setActiveTabId("mobile-pre-shift");
         setToast({
           id: `driver-shift-readiness-${Date.now()}`,
-          message: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+          message: strings.more.readinessPreShiftBlocked,
           kind: "warning",
         });
       },
     };
-  }, [driverShiftReadinessAllowsStart, props.driverShift]);
+  }, [driverShiftReadinessAllowsStart, props.driverShift, strings.more]);
 
   // Incident type registry is resolved via mobile_incident_policy; the
   // fixture is the preview/offline fallback only (B1 / I2).
@@ -4114,14 +4157,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     (item: MobileV2NavigationItem) => {
       const nextTabId = resolveMobileV2NavigationTargetId(item);
       if (nextTabId === activeTabId) return;
-      startTabTransition(() => {
-        setActiveTabId(nextTabId);
-        setToast({
-          id: `${item.id}-${Date.now()}`,
-          message: `Opened ${item.label}`,
-          kind: "info",
-        });
-      });
+      // #1093: the shell heading announces the destination; navigation raises no toast.
+      startTabTransition(() => setActiveTabId(nextTabId));
     },
     [activeTabId, startTabTransition],
   );
@@ -4546,7 +4583,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           ) : activeTabId === "mobile-cash-drop" ? (
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {`${liveCashDrop.expectedSar} SAR expected`}
+              {strings.cashDrop.expectedAmount.replace("{amount}", () =>
+                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency)
+              )}
             </FxChip>
             )
           ) : activeTabId === "mobile-cod-ledger" ? (
@@ -4659,7 +4698,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             activeThemeKey={ctx.themeKey}
-            availableThemeKeys={MOBILE_V2_THEME_KEYS}
+            availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
             activeRole={activeRole}
             availableRoles={availableRoles}
@@ -4764,6 +4803,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -4886,6 +4926,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             return (
               <MobileV2TripNavScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 trip={{
                   id: tr.id,
                   vehicle: tr.vehicle,
@@ -4958,6 +4999,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 locale={ctx.locale}
                 summary={liveEor.summary}
                 checklist={liveEor.checklist}
+                cashByCurrency={liveEor.recon?.cashByCurrency}
+                legacyCashCounted={liveEor.recon?.legacyCashCounted}
                 checked={eorChecked}
                 lastRecon={liveEor.lastRecon}
                 currency={profile.currency}
@@ -5005,15 +5048,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     });
                     return;
                   }
+                  const routeRunId = recon.routeRunId ?? activeRouteRunId;
                   submitEodReconMutation.mutate(
-                    {
-                      p_parcels_count: recon.parcelsCount,
-                      p_mismatch_count: recon.mismatchCount,
-                      p_cash_declared: recon.cashDeclared,
-                      p_cash_counted: recon.cashCounted,
-                      p_wallet_status: recon.walletStatus,
-                      p_route_run_id: recon.routeRunId ?? activeRouteRunId,
-                    },
+                    routeRunId == null ? recon : { ...recon, routeRunId },
                     {
                       onSuccess: () => {
                         setToast({
@@ -5091,8 +5128,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               const handoffAmount = handover.amount;
               signCashDropMutation.mutate(
                 {
-                  p_expected_sar: handoffAmount,
-                  p_actual_sar: handoffAmount,
+                  p_expected_amount: handoffAmount,
+                  p_actual_amount: handoffAmount,
+                  p_currency: handover.currency,
+                  p_route_run_id: activeRouteRunId,
                   p_supervisor_name: null,
                   p_photo_id: null,
                 },
@@ -5101,6 +5140,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     const [cashDropReadback] = await Promise.all([
                       cashDropRpc.refetch(),
                       routeRpc.refetch(),
+                      eorRpc.refetch(),
                     ]);
                     if (
                       !isShowcase &&
@@ -5120,7 +5160,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     }
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
-                      message: `COD handoff saved - ${handoffAmount} SAR`,
+                      message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency)
+                      ),
                       kind: "success",
                     });
                   },
@@ -5140,10 +5182,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2ListStateView
             theme={ctx.theme}
             locale={ctx.locale}
-            isLoading={isMobileV2ListLoading(cashDropRpc)}
-            isError={cashDropRpc.isError}
-            errorMessage={formatMobileV2UserError(cashDropRpc.error, "Unable to load cash drop")}
-            onRetry={() => { void cashDropRpc.refetch(); }}
+            isLoading={isMobileV2ListLoading(cashDropRpc) || isMobileV2ListLoading(routeRpc)}
+            isError={cashDropRpc.isError || routeRpc.isError}
+            errorMessage={formatMobileV2UserError(cashDropRpc.error ?? routeRpc.error, "Unable to load cash drop")}
+            onRetry={() => {
+              void cashDropRpc.refetch();
+              void routeRpc.refetch();
+            }}
           >
           <MobileV2CashDropScreen
             theme={ctx.theme}
@@ -5153,6 +5198,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             supervisorName={cashSupervisor}
             safeLocation={liveCashDrop.safeLocation}
             lastDrop={liveCashDrop.lastDrop ?? null}
+            currency={liveCashDropCurrency}
             photoCaptured={cashPhotoArtifactId !== null || cashPhotoCaptured}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
@@ -5171,10 +5217,20 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onSubmit={() => {
               const countedSar = cashCountedEffective;
               if (countedSar === null) return;
+              if (liveCodLedgerMixed) {
+                setToast({
+                  id: `cd-mixed-${Date.now()}`,
+                  message: strings.liveReads.codMixedCurrencyHandover,
+                  kind: "warning",
+                });
+                return;
+              }
               signCashDropMutation.mutate(
                 {
-                  p_expected_sar: liveCashDrop.expectedSar,
-                  p_actual_sar: countedSar,
+                  p_expected_amount: liveCashDrop.expectedSar,
+                  p_actual_amount: countedSar,
+                  p_currency: liveCashDropCurrency,
+                  p_route_run_id: activeRouteRunId,
                   // Variance writes require a supervisor name + photo id;
                   // pass-through preserves the migration's CHECK contract.
                   p_supervisor_name: cashSupervisor.trim().length > 0 ? cashSupervisor : null,
@@ -5187,7 +5243,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 },
                 {
                   onSuccess: async (write) => {
-                    const cashDropReadback = await cashDropRpc.refetch();
+                    const [cashDropReadback] = await Promise.all([
+                      cashDropRpc.refetch(),
+                      eorRpc.refetch(),
+                    ]);
                     if (
                       !isShowcase &&
                       !mobileV2CashDropMatchesWrite(
@@ -5209,7 +5268,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     }
                     setToast({
                       id: `cd-sub-${Date.now()}`,
-                      message: `Cash drop submitted · ${countedSar} SAR`,
+                      message: strings.cashDrop.submitted.replace("{amount}", () =>
+                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency)
+                      ),
                       kind: "success",
                     });
                     setCashSupervisor("");
@@ -5729,6 +5790,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           {routeRpc.data !== undefined ? (
           <MobileV2TodayScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -6006,8 +6068,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-pickup-detail" ? (
           (() => {
-            const base = livePickups.find((x) => x.id === activePickupId) ?? livePickups[0];
-            if (base === undefined) {
+            const p = livePickups.find((x) => x.id === activePickupId) ?? livePickups[0];
+            if (p === undefined) {
               return (
                 <MobileV2ListStateView
                   theme={ctx.theme}
@@ -6020,16 +6082,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 </MobileV2ListStateView>
               );
             }
-            const boost = pickupPickedBoost.get(base.id) ?? 0;
-            const p = { ...base, picked: Math.min(base.expectedQty, base.picked + boost) };
-            const incPicked = (delta: number) =>
-              setPickupPickedBoost((prev) => {
-                const cur = prev.get(base.id) ?? 0;
-                const next = Math.max(0, Math.min(base.expectedQty - base.picked, cur + delta));
-                const m = new Map(prev);
-                m.set(base.id, next);
-                return m;
-              });
             return (
               <MobileV2PickupDetailScreen
                 theme={ctx.theme}
@@ -6088,22 +6140,22 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     { success: "Pickup note shared" },
                   )
                 }
-                onScanParcel={() => {
-                  incPicked(1);
-                  setToast({
-                    id: `scan-${Date.now()}`,
-                    message: `Picked ${Math.min(p.expectedQty, p.picked + 1)}/${p.expectedQty}`,
-                    kind: "success",
-                  });
-                }}
-                onAddManually={() => {
-                  incPicked(1);
-                  setToast({
-                    id: `manual-${Date.now()}`,
-                    message: `Manual add · ${Math.min(p.expectedQty, p.picked + 1)}/${p.expectedQty}`,
-                    kind: "info",
-                  });
-                }}
+                // #678: parcels go through the stop_parcel scan command in the
+                // scan sheet; the count shows only what the pickups read-back returns.
+                onScanParcel={mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet" ? () => {
+                  setStopScanStatus(null);
+                  setStopScanPickup({ id: p.id });
+                  setStopScanSheetOpen(true);
+                } : undefined}
+                // isPending, not isLoading: offline with no stored policy is still "loading", never "not allowed".
+                scanPolicyLoading={scanPolicyQuery.isPending}
+                scanPolicyFailed={scanPolicyQuery.isError}
+                onRetryScanPolicy={() => { void scanPolicyQuery.refetch(); }}
+                onAddManually={stopScanModes.includes("manual_entry") ? () => {
+                  setStopScanStatus(null);
+                  setStopScanPickup({ id: p.id, mode: "manual_entry" });
+                  setStopScanSheetOpen(true);
+                } : undefined}
                 onConfirm={() => {
                   setPickupHandoffSheet(p);
                   setPickupHandoffQuantity(String(p.expectedQty));
@@ -6503,6 +6555,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             handoverModes={handoverModeRows.data}
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
+            handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
@@ -6732,6 +6785,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2RouteScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               // F8: the saved-view list + active view are the real
               // design SSOT route views (app-store.jsx DEFAULT_VIEWS).
               activeView={
@@ -7211,9 +7265,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       />
 
       <MobileV2StopParcelScanSheet
+        // #678: a new target (stop or pickup, scan or manual) opens a fresh sheet.
+        key={stopScanPickup === null ? "stop" : `pickup:${stopScanPickup.id}:${stopScanPickup.mode ?? "device"}`}
         theme={ctx.theme}
         locale={ctx.locale}
         visible={stopScanSheetOpen}
+        title={stopScanPickup === null ? undefined : strings.pickupDetail.scanParcels}
+        initialMode={stopScanPickup?.mode}
         platform={stopScanPlatform}
         modes={stopScanModes}
         busy={stopScanBusy}
@@ -7222,7 +7280,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         reasonsState={stopScanReasonRows.isError ? "error" : stopScanReasonRows.data === undefined ? "loading" : "ready"}
         onRetryReasons={() => { void stopScanReasonRows.refetch(); }}
         onBarcode={(barcode, mode, reasonCode) => { void handleStopParcelBarcode(barcode, mode, reasonCode); }}
-        onClose={() => setStopScanSheetOpen(false)}
+        onClose={() => {
+          setStopScanSheetOpen(false);
+          setStopScanPickup(null);
+        }}
       />
 
       <MobileV2DamageHoldSheet
@@ -7722,6 +7783,7 @@ function PreviewLoginGate({ children }: { readonly children: React.ReactNode }):
   return (
     <MobileV2LoginScreen
       theme={ctx.theme}
+      locale={ctx.locale}
       brandGlyph="M"
       step={step}
       employeeId={employeeId}
@@ -7827,15 +7889,19 @@ export interface MobileV2NativeShellProps {
    */
   readonly queryClient?: QueryClient;
   /**
-   * App theme resolved once in App.tsx `MobileThemeBoot` (tenant display
-   * policy + stored mode). The V2 body paints its own display-pref theme;
-   * these cover the backdrop and the status bar until those prefs load.
+   * App theme resolved once in App.tsx `MobileThemeBoot` from the theme the
+   * V2 provider reports (#992), or the tenant display policy before that.
+   * These cover the backdrop and the status bar until the V2 prefs load.
    */
   readonly selectedThemeMode?: MobileThemeMode;
   readonly themeTokens?: ThemeTokens;
   readonly appliedTheme?: AppliedTheme;
   /** App-owned outbox, cache and query stores that sign-out clears (#986). */
   readonly localStores: MobileV2LocalStores;
+  /** #1030: the app's cache store, which keeps the last good lookup lists for offline use. */
+  readonly lookupCache?: MobileV2LookupCache;
+  /** #992: tenant display policy from App.tsx; the V2 theme and Display choices follow it. */
+  readonly displayPolicy?: MobileDisplayPolicy;
 }
 
 /** Status bar contrast: the V2 theme once loaded, the app theme before that. */
@@ -8230,9 +8296,7 @@ function MobileV2NativeShellBody(props: {
       canStart: connectivity.online && deviceId !== null,
       isMutating: shiftMutating,
       deviceRegistrationFailed,
-      readinessLabel:
-        shiftError ??
-        (connectivity.online && deviceId !== null ? "auth ok - device online" : "connect online and register device"),
+      readinessLabel: shiftError,
       onStartShift: handleStartDriverShift,
       onEndShift: handleEndDriverShift,
     }),
@@ -8324,14 +8388,15 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
       <QueryClientProvider client={queryClient}>
         <MobileV2RpcProvider value={rpcContext}>
-          <MobileV2ThemeProvider storage={storage}>
+          <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
             <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody

@@ -5,6 +5,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { resolveBaseRef } = require('./changed-migrations-regex');
 const { listAllActiveMigrations, listChangedActiveMigrations } = require('./migration-fixture-guard');
+const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../pr-validation-focused-isolation');
+const {
+  callArguments, isLiteral, isWord, SQL_NESTING_LIMIT_REASON, trackMigrationRoutines,
+} = require('./migration-routines');
 const policy = require('../../../config/ci/supabase-managed-grants.json');
 
 function withoutComments(source) {
@@ -82,6 +86,54 @@ function scanFile(filePath, source, rules = policy) {
   return { file: filePath, findings, allowed: findings.length === 0 || digest === baseline || Boolean(exception), reason: digest === baseline ? rules.baseline.reason : exception?.reason || '' };
 }
 
+const catalogDefinitionRelations = new Set([
+  'pg_proc', 'pg_attrdef', 'pg_constraint', 'pg_index', 'pg_trigger', 'pg_rewrite', 'pg_policy',
+  'pg_views', 'pg_matviews', 'pg_indexes', 'pg_rules', 'pg_policies',
+  // Definition columns catch information_schema reads made unqualified through search_path.
+  'routine_definition', 'view_definition',
+]);
+const executePrefixes = new Set(['begin', 'then', 'else', 'loop', 'in', 'for', 'query']);
+const executeClauses = new Set(['into', 'using', 'loop']);
+
+function readsCatalogDefinition(token, index, tokens) {
+  if (token.type !== 'identifier' && token.type !== 'quoted_identifier') return false;
+  const next = tokens[index + 1]?.value;
+  if (/^pg_get_(?:[a-z_]+def(?:_[a-z_]+)?|expr|function_sqlbody)$/.test(token.value)) return next === '(';
+  return catalogDefinitionRelations.has(token.value) || (token.value === 'information_schema' && next === '.');
+}
+
+function addCatalogExecuteLines(bodyLine, lexedBody, lines, hasCatalogArgument = false) {
+  if (!hasCatalogArgument && !lexedBody.tokens.some(readsCatalogDefinition)) return;
+  // A computed query can use a catalog value indirectly through local variables or records.
+  for (const { tokens } of splitTopLevelSqlStatements(lexedBody)) {
+    for (const [index, token] of tokens.entries()) {
+      if (!isWord(token, 'execute')) continue;
+      if (index > 0 && !executePrefixes.has(tokens[index - 1].value)) continue;
+      const query = tokens[index + 1];
+      const afterQuery = tokens[index + 2];
+      if (isLiteral(query) && (!afterQuery || executeClauses.has(afterQuery.value))) continue;
+      lines.add(bodyLine + token.line - 1);
+    }
+  }
+}
+
+// A direct catalog argument may supply the query. The lint does not trace values
+// saved in one body and loaded in another or reads inside an EXECUTE string.
+function catalogExecuteLines({ doBlocks, calls, routines }) {
+  const lines = new Set();
+  const catalogTargets = new Set();
+  for (const call of calls) {
+    if (callArguments(call).some(readsCatalogDefinition)) catalogTargets.add(call.routine);
+  }
+  for (const block of doBlocks) addCatalogExecuteLines(block.line, block.lexed, lines);
+  for (const routine of routines) {
+    if (routine.language === 'plpgsql' && routine.lexed) {
+      addCatalogExecuteLines(routine.bodyLine, routine.lexed, lines, catalogTargets.has(routine));
+    }
+  }
+  return [...lines].sort((left, right) => left - right);
+}
+
 function eventBaseSha(event) {
   const base = event.pull_request?.base?.sha || event.merge_group?.base_sha || event.inputs?.base_sha || '';
   if (base && !/^[0-9a-f]{40}$/i.test(base)) throw new Error('Invalid exact base SHA in GitHub event.');
@@ -105,8 +157,19 @@ function main(argv = process.argv.slice(2)) {
   }
   const failures = [];
   for (const file of files) {
-    const result = scanFile(file, fs.readFileSync(path.join(root, file), 'utf8'));
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    const result = scanFile(file, source);
     if (!result.allowed) for (const finding of result.findings) failures.push(`${file}:${finding.line}: ${finding.kind}: ${finding.statement}`);
+    if (!full) {
+      const tracking = trackMigrationRoutines(lexSqlForIsolation(source));
+      if (tracking.limitLine) {
+        failures.push(`${file}:${tracking.limitLine}: ${SQL_NESTING_LIMIT_REASON}`);
+      } else {
+        for (const line of catalogExecuteLines(tracking)) {
+          failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
+        }
+      }
+    }
   }
   if (failures.length) throw new Error(failures.join('\n'));
   const scope = full ? 'active' : 'changed';

@@ -1,5 +1,9 @@
 import * as React from "react";
 
+// Jest 29's CommonJS runtime cannot load next-intl's ESM formatter. Node can.
+const { IntlMessageFormat } = process.getBuiltinModule("module")
+  .createRequire(__filename)("intl-messageformat") as typeof import("intl-messageformat");
+
 type Messages = Record<string, unknown>;
 type TranslationValues = Record<string, unknown> | undefined;
 
@@ -26,23 +30,8 @@ function resolveMessageValue(
   return typeof current === "string" ? current : undefined;
 }
 
-function interpolate(template: string, values: TranslationValues) {
-  if (!values) return template;
-  const pluralPattern =
-    /\{(\w+)\s*,\s*plural\s*,\s*one\s*\{([^}]*)\}\s*other\s*\{([^}]*)\}\s*\}/g;
-  const withPlurals = template.replaceAll(
-    pluralPattern,
-    (_match, key: string, oneBody: string, otherBody: string) => {
-      const raw = (values as Record<string, unknown>)[key];
-      const count = typeof raw === "number" ? raw : Number(raw);
-      const resolvedCount = Number.isFinite(count) ? count : 0;
-      const body = resolvedCount === 1 ? oneBody : otherBody;
-      return body.replaceAll("#", String(resolvedCount));
-    }
-  );
-  return Object.entries(values).reduce((acc, [key, value]) => {
-    return acc.replaceAll(`{${key}}`, String(value));
-  }, withPlurals);
+function formatMessage(template: string, locale: string, values: TranslationValues) {
+  return values ? String(new IntlMessageFormat(template, locale).format(values)) : template;
 }
 
 export function NextIntlClientProvider({
@@ -72,14 +61,16 @@ export function useTranslations(namespace?: string) {
     const fullPath = namespace ? `${namespace}.${key}` : key;
     const value = ctx ? resolveMessageValue(ctx.messages, fullPath) : undefined;
     if (!value) return fullPath;
-    return interpolate(value, values);
+    return formatMessage(value, ctx?.locale ?? "en", values);
   };
 }
 
 export function createTranslator({
+  locale = "en",
   namespace,
   messages,
 }: {
+  locale?: string;
   namespace?: string;
   messages: Messages;
 }) {
@@ -87,6 +78,6 @@ export function createTranslator({
     const fullPath = namespace ? `${namespace}.${key}` : key;
     const value = resolveMessageValue(messages, fullPath);
     if (!value) return fullPath;
-    return interpolate(value, values);
+    return formatMessage(value, locale, values);
   };
 }

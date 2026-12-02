@@ -11,7 +11,7 @@ type RouteErrorPageProps = {
 
 /**
  * Shared error boundary component for Next.js route error.tsx files.
- * Wraps ErrorState and provides a "Try Again" button via router.refresh().
+ * Wraps ErrorState, whose catalog "Try again" action resets and calls router.refresh().
  */
 export function RouteErrorPage({ error, reset }: RouteErrorPageProps) {
   const router = useRouter();
@@ -24,7 +24,6 @@ export function RouteErrorPage({ error, reset }: RouteErrorPageProps) {
   return (
     <ErrorState
       error={error}
-      actionLabel="Try Again"
       onAction={handleRetry}
       variant="page"
       testId="route-error-page"

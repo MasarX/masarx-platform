@@ -4,6 +4,7 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { shardOption } = require('./jest.cjs');
+const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -48,17 +49,31 @@ function integrationFunctionConfig() {
   });
 }
 
-function integrationShards(inventory, { jobs, seconds, fallbackSeconds, jobBudgetSeconds, workflowBudgetSeconds, tailSeconds } = timing) {
+function integrationShards(inventory, { jobs, seconds, fallbackSeconds } = timing) {
   const weight = file => seconds[file] ?? fallbackSeconds;
-  const shards = jobs.map(({ baseSeconds, startSeconds }) => ({ load: baseSeconds, startSeconds, files: [] }));
-  const cost = (shard, file) => Math.max(
-    (shard.load + weight(file)) / jobBudgetSeconds,
-    (shard.startSeconds + shard.load + weight(file)) / (workflowBudgetSeconds - tailSeconds),
-  );
+  // The deadline helper needs a positive job timestamp. Only elapsed time matters here.
+  const jobStartSeconds = 1;
+  const shards = jobs.map(({ baseSeconds, overheadSeconds }, index) => {
+    const stageStartMs = (jobStartSeconds + baseSeconds) * 1000;
+    const remainingSeconds = (pgtapDeadline(stageStartMs, jobStartSeconds) - stageStartMs) / 1000;
+    const capacity = remainingSeconds * 0.85;
+    if (!Number.isFinite(baseSeconds) || baseSeconds < 0 || !(capacity > 0)
+      || !Number.isFinite(overheadSeconds) || overheadSeconds < 0 || overheadSeconds > capacity) {
+      throw new Error(`Invalid integration timing or insufficient headroom for shard ${index + 1}`);
+    }
+    return { load: overheadSeconds, capacity, files: [] };
+  });
+  if (!shards.length) throw new Error('Missing integration shard timings');
+  const cost = (shard, fileSeconds) => (shard.load + fileSeconds) / shard.capacity;
   for (const file of [...inventory].sort().sort((a, b) => weight(b) - weight(a))) {
-    const shard = shards.reduce((best, row) => cost(row, file) < cost(best, file) ? row : best);
+    const fileSeconds = weight(file);
+    if (!Number.isFinite(fileSeconds) || fileSeconds <= 0) throw new Error('Invalid integration timing for ' + file);
+    const shard = shards.reduce((best, row) => cost(row, fileSeconds) < cost(best, fileSeconds) ? row : best);
+    if (shard.load + fileSeconds > shard.capacity) {
+      throw new Error('Cannot place ' + file + ' with 15% integration shard headroom');
+    }
     shard.files.push(file);
-    shard.load += weight(file);
+    shard.load += fileSeconds;
   }
   return shards.map(shard => shard.files.sort());
 }
@@ -183,13 +198,30 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     INTEGRATION_INCLUDE_EDGE_DEPENDENT: '1',
     INTEGRATION_JEST_TEST_PATH_IGNORE: '',
     INTEGRATION_JEST_RUN_IN_BAND: '1',
+    INTEGRATION_JEST_SUITE_PROGRESS: '1',
     INTEGRATION_JEST_RETRY_COUNT: '0',
     JEST_RETRY_TIMES: '0',
   };
   let failure;
+  let activeSuite = null;
+  const suites = new Set(selected);
+  const onLine = line => {
+    const match = /^(START|END) integration suite (.+)$/.exec(line);
+    if (!match || !suites.has(match[2])) return;
+    if (match[1] === 'START') activeSuite = match[2];
+    else if (activeSuite === match[2]) activeSuite = null;
+  };
   try {
-    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', ...selected], testEnv, remaining());
+    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', ...selected],
+      testEnv, remaining(), { onLine });
   } catch (error) {
+    if (error.failure?.timeout || error.failure?.signal) {
+      const reason = error.failure.timeout ? 'at its deadline' : `on ${error.failure.signal}`;
+      const suite = activeSuite ? `Running suite: ${activeSuite}.` : 'No running suite was recorded.';
+      error.message = `Integration stage stopped ${reason} (${error.message}). ${suite}`;
+      error.failure.integrationSuite = activeSuite;
+      throw error;
+    }
     failure = error;
   }
   try {

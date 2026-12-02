@@ -37,6 +37,6 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   await page.waitForSelector('main, [role="main"]', { state: 'attached', timeout: 15_000 });
   await expect(page.locator('html')).toHaveAttribute('data-theme', variant.theme);
   await expect(page.locator('html')).toHaveAttribute('lang', variant.locale);
-  // Same settle window as console.a11y.spec.ts for late-mounting panels.
-  await page.waitForTimeout(1000);
+  await expect(page.locator('main .main__inner > *').first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }

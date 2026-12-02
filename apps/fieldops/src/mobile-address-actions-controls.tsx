@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { StatusText } from "./mobile-status-announcement";
 import type { FieldOpsStrings } from "./i18n";
 import { composeStopAddressText, runStopAddressAction } from "./mobile-address-actions";
 
@@ -68,9 +69,9 @@ export function StopAddressActions({
           </Pressable>
         ))}
       </View>
-      <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
+      <StatusText politeness="polite" style={styles.noticeText}>
         {feedback?.text === text ? feedback.message : null}
-      </Text>
+      </StatusText>
     </View>
   );
 }

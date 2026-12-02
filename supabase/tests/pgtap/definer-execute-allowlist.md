@@ -18,12 +18,15 @@ fails with the signature and role. Delete the entry when removing its last
 role. CI also fails on entries for functions that were dropped or are no
 longer SECURITY DEFINER.
 
-Reasons prefixed with `audit-static:` come from the static audit model.
-PR #1060 reconciled the entries originally labeled
-`unreviewed: pending audit L-secdef-misses`. The original hosted grant
-diagnostics omitted function owners, so those owner values are marked
-`unverified`. The `reviewed:` prefix identifies per-function caller review.
-Pre-existing entries track grants pending remediation or follow-up review.
+Reasons prefixed with `audit-static:` come from the static audit model. The
+original hosted grant diagnostics omitted function owners, so those owner
+values are marked `unverified`. The `reviewed:` prefix identifies per-function
+caller review. Pre-existing entries track grants pending remediation or
+follow-up review.
+
+The import prepare helper `public.tabular_import_prepare_base_v1(jsonb)`
+retains `service_role` EXECUTE. Authenticated imports reach it through the
+SECURITY DEFINER prepare wrapper, which applies the import permission checks.
 
 ## Limits
 
@@ -58,8 +61,9 @@ is stale. Use a temporary copy of the test for mutations and roll back.
 
 The first [hosted pgTAP replay](https://github.com/MasarX/masarx-platform/actions/runs/44792347491/job/136483098616)
 reported 58 unlisted grant rows. They comprise 33 rows on corrected
-signatures, six on excluded extension members, and 19 new application
-grant rows labeled `unreviewed: pending audit L-secdef-misses`.
+signatures, six on excluded extension members, and 19 application grant
+rows initially labeled `unreviewed: pending audit L-secdef-misses`. Per-function
+caller review resolved the pending-audit entries in PR #1060.
 
 | Catalog signature | Roles | Disposition |
 | --- | --- | --- |
@@ -72,7 +76,7 @@ grant rows labeled `unreviewed: pending audit L-secdef-misses`.
 | `api.create_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.create_support_case_v1(jsonb)` | authenticated | Console V2 new case form (support.write) |
 | `api.engage_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | Typed API contract exercised as authenticated by pgTAP |
+| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | EXECUTE revoked from authenticated in #1377. Only the function owner and service_role retain EXECUTE on the typed overload. |
 | `api.release_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
 | `api.reopen_support_case_v1(jsonb)` | authenticated | Console V2 reopen action (support.write) |
 | `api.resolve_support_case_v1(jsonb)` | authenticated | Console V2 resolve action (support.write) |
@@ -101,6 +105,7 @@ grant rows labeled `unreviewed: pending audit L-secdef-misses`.
 | `public.st_estimatedextent(text, text, text)` | anon, authenticated | Extension member, excluded |
 | `public.st_estimatedextent(text, text, text, boolean)` | anon, authenticated | Extension member, excluded |
 | `public.submit_fieldops_eod_recon_v1(integer, integer, numeric, numeric, text, uuid, uuid)` | authenticated | FieldOps reconciliation through its SECURITY INVOKER API wrapper |
+| `public.submit_fieldops_eod_recon_v2(integer, integer, jsonb, text, uuid, uuid)` | authenticated | FieldOps reconciliation by currency with a caller-owned route check |
 | `public.submit_fieldops_reschedule_v1(uuid, timestamp with time zone, timestamp with time zone, text, uuid)` | authenticated | Corrected signature, original reason retained |
 | `public.touch_recipient_channel_session(uuid, text, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
 | `public.ui_execute_shipment_update_geocode_v1_base(text, text, text[], text, integer, jsonb)` | authenticated | Authenticated EXECUTE revoked from the superseded implementation |

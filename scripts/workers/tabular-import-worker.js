@@ -18,6 +18,9 @@ const SERVICE_KEY =
 const DATABASE_URL = process.env.DATABASE_URL;
 const EDGE_RPC_SCHEMA = process.env.RESOURCE_IMPORT_RPC_SCHEMA || process.env.EDGE_RPC_SCHEMA || process.env.API_RPC_SCHEMA || 'api';
 const IMPORT_BUCKET = 'tabular-imports';
+const EXPORT_UPLOAD_FAILURE = { error_message: 'Upload unavailable' };
+
+class ErrorExportUploadError extends Error {}
 
 if (!SUPABASE_URL || !SERVICE_KEY || !DATABASE_URL) {
   console.error('Missing SUPABASE_URL, service key, or DATABASE_URL for tabular import worker.');
@@ -148,7 +151,7 @@ const uploadErrorExport = async ({ run, rows, pgClient }) => {
       contentType: 'text/csv',
     });
   if (uploadError) {
-    throw new Error(uploadError.message || 'Failed to upload tabular import error export');
+    throw new ErrorExportUploadError(EXPORT_UPLOAD_FAILURE.error_message, { cause: uploadError });
   }
 
   const artifactResult = firstRecord(await rpc('register_artifact_v1', {
@@ -340,7 +343,6 @@ const finalizeRun = async ({ runId, pgClient }) => {
 const processClaim = async (claim, pgClient) => {
   emitTraceWithContext(ctx, 'info', {
     event: 'tabular_import.claimed',
-    worker_id: workerId,
     run_id: claim.run_id,
     task_id: claim.task_id,
   });
@@ -366,9 +368,15 @@ const processClaim = async (claim, pgClient) => {
 
   emitTraceWithContext(ctx, 'info', {
     event: 'tabular_import.completed',
-    worker_id: workerId,
     run_id: claim.run_id,
-    result,
+  });
+};
+
+const logFinalizationFailure = (error, runId) => {
+  emitTraceWithContext(ctx, 'error', {
+    event: 'tabular_import.finalize_failed',
+    ...(runId ? { run_id: runId } : {}),
+    ...(error instanceof ErrorExportUploadError ? EXPORT_UPLOAD_FAILURE : {}),
   });
 };
 
@@ -398,11 +406,7 @@ const main = async () => {
         try {
           finalized = await finalizeRun({ pgClient });
         } catch (error) {
-          emitTraceWithContext(ctx, 'error', {
-            event: 'tabular_import.finalize_failed',
-            worker_id: workerId,
-            error_message: error instanceof Error ? error.message : String(error),
-          });
+          logFinalizationFailure(error);
         }
         if (finalized && !once) continue;
         if (once) break;
@@ -415,19 +419,12 @@ const main = async () => {
       } catch (error) {
         emitTraceWithContext(ctx, 'error', {
           event: 'tabular_import.failed',
-          worker_id: workerId,
           run_id: claim.run_id,
-          error_message: error instanceof Error ? error.message : String(error),
         });
         try {
           await finalizeRun({ runId: claim.run_id, pgClient });
         } catch (finalizeError) {
-          emitTraceWithContext(ctx, 'error', {
-            event: 'tabular_import.finalize_failed',
-            worker_id: workerId,
-            run_id: claim.run_id,
-            error_message: finalizeError instanceof Error ? finalizeError.message : String(finalizeError),
-          });
+          logFinalizationFailure(finalizeError, claim.run_id);
         }
         if (runId) throw error;
       }
@@ -439,11 +436,7 @@ const main = async () => {
   }
 };
 
-main().catch((error) => {
-  emitTraceWithContext(ctx, 'error', {
-    event: 'tabular_import.worker_fatal',
-    worker_id: workerId,
-    error_message: error instanceof Error ? error.message : String(error),
-  });
+main().catch(() => {
+  emitTraceWithContext(ctx, 'error', { event: 'tabular_import.worker_fatal' });
   process.exit(1);
 });

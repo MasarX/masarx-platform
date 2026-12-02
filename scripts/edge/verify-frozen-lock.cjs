@@ -33,6 +33,9 @@ function verify(
     throw new Error('Missing root deno.lock');
   }
   if (workdir) workdir = path.resolve(root, workdir);
+  const stampApiCaller = workdir && process.env.DEPLOY_ENV === 'dev' && enabled.includes('api-caller');
+  const sha = process.env.GITHUB_SHA;
+  if (stampApiCaller && !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Invalid DEV API caller commit SHA');
 
   // Deno checks npm integrity on download, so each gate needs a fresh cache.
   const cache = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'edge-frozen-lock-'));
@@ -86,7 +89,15 @@ function verify(
       throw new Error(`Edge bundle size limit exceeded:\n${oversized.join('\n')}`);
     }
     if (workdir) {
-      const config = 'project_id = "frozen-edge"\n';
+      let config = 'project_id = "frozen-edge"\n';
+      if (stampApiCaller) {
+        // Supabase stores the entrypoint alongside the active function version.
+        const entry = `functions/api-caller/index-${sha}.ts`;
+        const wrapper = 'import "./index.ts";\n';
+        fs.writeFileSync(path.join(workdir, 'supabase', entry), wrapper);
+        checksums.push(`${createHash('sha256').update(wrapper).digest('hex')}  supabase/${entry}`);
+        config += `[functions.api-caller]\nentrypoint = "./${entry}"\n`;
+      }
       fs.writeFileSync(path.join(workdir, 'supabase/config.toml'), config);
       checksums.push(`${createHash('sha256').update(config).digest('hex')}  supabase/config.toml`);
       fs.writeFileSync(path.join(workdir, 'SHA256SUMS'), `${checksums.join('\n')}\n`);

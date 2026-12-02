@@ -11,7 +11,7 @@ const { sanitize, environmentSecrets } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
-const { shardFiles, shardEnvironment, shardResults, hostedBatches } = require('./pgtap.cjs');
+const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
@@ -19,11 +19,16 @@ const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { prepareImages } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
 const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
+const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
 
 const root = process.cwd();
 const HOSTED_PORT_MIN = 15420;
 const HOSTED_PORT_MAX = 15431;
 const CLONE_COMMAND_TIMEOUT = 15000;
+const templateCopy = /^CREATE DATABASE ([a-z_][a-z0-9_]*) TEMPLATE /;
+if (!Number.isInteger(templateCopyMs) || templateCopyMs <= 0 || templateCopyMs > 2 ** 31 - 1) {
+  throw new Error('Invalid templateCopyMs in hosted-database-command-limits.json');
+}
 const bucketSections = text => text.split(/(?=^\[)/m).filter(section => section.startsWith('[storage.buckets.')).join('\n');
 function canBindPort(port) {
   return new Promise((resolve, reject) => {
@@ -173,9 +178,18 @@ async function cloneHostedDatabases(admin, databases, created, restore = admin) 
 }
 
 function timeHostedCloneCommand(summary, admin, ...commands) {
-  const clone = /^CREATE DATABASE (pgtap_worker_\d+) TEMPLATE /.exec(commands[0]);
+  const clone = templateCopy.exec(commands[0]);
   if (!clone) return admin(...commands);
   return stage(summary, `database-clone:${clone[1]}`, () => admin(...commands));
+}
+
+function hostedTemplateAdmin(summary, admin, remaining = () => Infinity) {
+  const execute = (...commands) => {
+    // A template copy generates WAL for the full database and can exceed the ordinary admin limit.
+    const limit = templateCopy.test(commands[0]) ? templateCopyMs : CLONE_COMMAND_TIMEOUT;
+    return admin(Math.min(limit, remaining()), ...commands);
+  };
+  return (...commands) => timeHostedCloneCommand(summary, execute, ...commands);
 }
 
 function dropHostedDatabases(summary, admin, databases) {
@@ -313,16 +327,6 @@ function availableMemory() {
 const PGTAP_MEMORY_FLOOR = 2 * 2 ** 30;
 const PGTAP_WORKER_HEADROOM = 512 * 2 ** 20;
 const PGTAP_WORKER_CAP = 4;
-const PGTAP_TIMEOUT = 18 * 60000;
-const DATABASE_JOB_TIMEOUT = 20 * 60000;
-const LOG_CAPTURE_MARGIN = 120000;
-
-function pgtapDeadline(shardStartedAt, jobStartedAt) {
-  const shardDeadline = shardStartedAt + PGTAP_TIMEOUT;
-  const jobStartedAtMs = Number(jobStartedAt) * 1000;
-  if (!Number.isSafeInteger(jobStartedAtMs) || jobStartedAtMs <= 0) return shardDeadline;
-  return Math.min(shardDeadline, jobStartedAtMs + DATABASE_JOB_TIMEOUT - LOG_CAPTURE_MARGIN);
-}
 
 function hostedWorkerLimit(value, cores) {
   if (value === 'nproc') return Math.min(cores, PGTAP_WORKER_CAP);
@@ -375,8 +379,7 @@ async function runHostedShard({ selected, checked, testEnv, admin, summary, dock
   try {
     const [setupResult] = await Promise.allSettled([execute('setup', setup.length ? setup : selected.slice(0, 1), 'postgres', !setup.length)]);
     if (setupResult.status === 'rejected' && !fs.existsSync('ci-reports/pgtap-setup.json')) throw setupResult.reason;
-    const boundedAdmin = (...commands) => admin(Math.min(CLONE_COMMAND_TIMEOUT, remaining()), ...commands);
-    const cloneAdmin = (...commands) => timeHostedCloneCommand(summary, boundedAdmin, ...commands);
+    const cloneAdmin = hostedTemplateAdmin(summary, admin, remaining);
     const migratedDatabaseBytes = Number((await cloneAdmin("SELECT pg_database_size('postgres')")).trim());
     if (!Number.isSafeInteger(migratedDatabaseBytes) || migratedDatabaseBytes < 1) throw new Error('Could not measure migrated database size');
     summary.migratedDatabaseBytes = migratedDatabaseBytes;
@@ -393,7 +396,7 @@ async function runHostedShard({ selected, checked, testEnv, admin, summary, dock
       diskFloor(dockerRoot);
       results = await Promise.allSettled(workers.map((files, index) => execute(`worker-${index}`, files, index === 0 ? 'postgres' : databases[index - 1])));
     } finally {
-      if (created.length) await dropHostedDatabases(summary, boundedAdmin, created);
+      if (created.length) await dropHostedDatabases(summary, cloneAdmin, created);
     }
     // Shared state and database catalog assertions see only the canonical database and no concurrent tests.
     const [serialResult] = await Promise.allSettled([execute('worker-0-serial', serial)]);
@@ -609,7 +612,8 @@ async function qualify(diagnostic) {
     diagnostic.stage = 'prepare-inputs';
     const [dependencies, images] = await Promise.allSettled([
       nightlyNetwork ? undefined : stage(summary, 'npm-install', () =>
-        install((command, args) => checked(command, args, env, undefined, { logPrefix: '[npm] ' }))),
+        install((command, args) => checked(command, args, env, undefined, { logPrefix: '[npm] ' }),
+          disposableShard && env.WORKSPACE_CACHE_HIT === 'true')),
       pinState.qualificationOnly ? undefined : stage(summary, 'image-pulls', () => prepareImages(pins, {
         env, checked, timed: (name, action) => stage(summary, name, action), summary, dockerRoot, logFile, checkDisk: () => diskFloor(dockerRoot),
       })),
@@ -758,9 +762,13 @@ async function qualify(diagnostic) {
         throw new Error('pg_cron launch isolation failed during migration replay');
       }
       console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
+      // Use the migration login so new leaves have the same owner as the RLS helper.
+      if (shard) await timed('partition-lookback', () =>
+        db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8')));
     } finally { await db.end(); }
     if (shard) {
-      const templateAdmin = (...commands) => stackAdminFor('template1', CLONE_COMMAND_TIMEOUT, ...commands);
+      const templateAdmin = hostedTemplateAdmin(summary,
+        (timeout, ...commands) => stackAdminFor('template1', timeout, ...commands));
       const integrationOid = edge && await timed('integration-database-snapshot', () =>
         snapshotIntegrationDatabase({ checked, env, admin: templateAdmin, dockerRoot, project, summary }));
       if (edge) {
@@ -906,4 +914,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };

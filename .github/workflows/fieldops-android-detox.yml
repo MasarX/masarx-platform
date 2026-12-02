@@ -2,6 +2,13 @@ name: FieldOps Android Detox
 
 'on':
   workflow_call:
+    inputs:
+      run_smoke:
+        type: boolean
+        default: true
+      run_writes:
+        type: boolean
+        default: true
   workflow_run:
     workflows: [FieldOps Android CI]
     branches: [main]
@@ -14,13 +21,32 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
+  FIELDOPS_ANDROID_SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
+  SDK_ARCHIVE_DIR: fieldops-sdk-archives
+  KEEP_SDK_ARCHIVES: >-
+    ${{ github.ref == 'refs/heads/main' &&
+    (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+  # https://dl.google.com/android/repository/repository2-1.xml
+  EMULATOR_URL: https://dl.google.com/android/repository/emulator-linux_x64-16970787.zip
+  EMULATOR_SHA1: 5f7314368fc6c05c937f6991bb4106214dc389e7
+  PLATFORM_URL: https://dl.google.com/android/repository/platform-36_r02.zip
+  PLATFORM_SHA1: 2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576
+  BUILD_TOOLS_URL: https://dl.google.com/android/repository/build-tools_r36_linux.zip
+  BUILD_TOOLS_SHA1: b0b6376977657e8ad9b969bacf4093601da2c6fb
+  NDK_URL: https://dl.google.com/android/repository/android-ndk-r27b-linux.zip
+  NDK_SHA1: 6fc476b2e57d7c01ac0c95817746b927035b9749
+  CMAKE_URL: https://dl.google.com/android/repository/cmake-3.22.1-linux.zip
+  CMAKE_SHA1: fd0a48b4a758310df8c7aa51f59840ed48fe7ed8
+  # https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-1.xml
+  SYSTEM_IMAGE_URL: https://dl.google.com/android/repository/sys-img/google_apis/x86_64-35_r09.zip
+  SYSTEM_IMAGE_SHA1: 0103e6dab21290c4b9d16550a3ce99476f884eef
 
 jobs:
   detox:
     name: FieldOps Android emulator
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name != 'workflow_run' && inputs.run_smoke) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -42,6 +68,114 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - &restore_sdk_emulator
+        name: Restore pinned Android SDK emulator archive
+        id: sdk_emulator
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &sdk_emulator_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.EMULATOR_SHA1 }}.zip
+          key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.EMULATOR_SHA1 }}
+      - &restore_sdk_system_image
+        name: Restore pinned Android SDK system image archive
+        id: sdk_system_image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &sdk_system_image_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.SYSTEM_IMAGE_SHA1 }}.zip
+          key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.SYSTEM_IMAGE_SHA1 }}
+      - &install_emulator_sdk
+        name: Install verified Android emulator packages
+        env:
+          SDK_ARCHIVES: &sdk_archives ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}
+          EMULATOR_CACHE_HIT: ${{ steps.sdk_emulator.outputs.cache-hit }}
+          SYSTEM_IMAGE_CACHE_HIT: ${{ steps.sdk_system_image.outputs.cache-hit }}
+          PLATFORM_CACHE_HIT: ${{ steps.sdk_platform.outputs.cache-hit }}
+          BUILD_TOOLS_CACHE_HIT: ${{ steps.sdk_build_tools.outputs.cache-hit }}
+          NDK_CACHE_HIT: ${{ steps.sdk_ndk.outputs.cache-hit }}
+          CMAKE_CACHE_HIT: ${{ steps.sdk_cmake.outputs.cache-hit }}
+        run: |
+          sdk="${ANDROID_HOME:?Missing Android SDK}"
+          stage=$(mktemp -d "$sdk/.fieldops-sdk.XXXXXX")
+          trap 'rm -rf -- "$stage"' EXIT
+          install_package() {
+            local package="$1" url="$2" checksum="$3" cache_hit="$4" archive_root="${5-}"
+            local archive="$SDK_ARCHIVES/$checksum.zip"
+            local unpacked="$stage/${archive_root:-package}.unpacked" target="$sdk/${package//;/\/}"
+            local source="$unpacked${archive_root:+/$archive_root}"
+            if [[ "$cache_hit" != true ]]; then
+              mkdir -p -- "$SDK_ARCHIVES"
+              printf 'Downloading Android SDK package %s (%s)\n' "$package" "${url##*/}"
+              if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                --connect-timeout 20 --max-time 300 --output "$archive" "$url"; then
+                printf '::error::Failed to download Android SDK package %s.\n' "$package"
+                return 1
+              fi
+            fi
+            # Verify the original archive before unpacking it on every run.
+            if ! printf '%s  %s\n' "$checksum" "$archive" | sha1sum --check --status; then
+              printf '::error::Checksum mismatch for Android SDK package %s.\n' "$package"
+              return 1
+            fi
+            # Replace runner-provided copies only after validating the archive and its layout.
+            if ! unzip -q "$archive" -d "$unpacked" || [[ ! -f "$source/source.properties" ]] ||
+              ! mkdir -p -- "${target%/*}" || ! rm -rf -- "$target" || ! mv -T -- "$source" "$target"; then
+              printf '::error::Failed to unpack or install Android SDK package %s.\n' "$package"
+              return 1
+            fi
+            if [[ "$KEEP_SDK_ARCHIVES" != true || "$cache_hit" == true ]]; then
+              rm -- "$archive"
+            fi
+            printf 'Verified and installed Android SDK package %s.\n' "$package"
+          }
+          install_package emulator "$EMULATOR_URL" "$EMULATOR_SHA1" "$EMULATOR_CACHE_HIT" emulator
+          # avdmanager requires an SDK registration for the standalone Emulator archive.
+          revision=$(sed -n 's/^Pkg\.Revision=//p' "$sdk/emulator/source.properties")
+          if [[ ! "$revision" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            printf '::error::Invalid revision for Android SDK package emulator.\n'
+            exit 1
+          fi
+          cat > "$sdk/emulator/package.xml" <<XML
+          <repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/01"
+                           xmlns:generic="http://schemas.android.com/repository/android/generic/01"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+            <localPackage path="emulator">
+              <type-details xsi:type="generic:genericDetailsType"/>
+              <revision>
+                <major>${BASH_REMATCH[1]}</major>
+                <minor>${BASH_REMATCH[2]}</minor>
+                <micro>${BASH_REMATCH[3]}</micro>
+              </revision>
+              <display-name>Android Emulator</display-name>
+            </localPackage>
+          </repo:repository>
+          XML
+          install_package "$FIELDOPS_ANDROID_SYSTEM_IMAGE" "$SYSTEM_IMAGE_URL" "$SYSTEM_IMAGE_SHA1" \
+            "$SYSTEM_IMAGE_CACHE_HIT" "${FIELDOPS_ANDROID_SYSTEM_IMAGE##*;}"
+          if [[ "$GITHUB_JOB" == fixture-detox ]]; then
+            install_package 'platforms;android-36' "$PLATFORM_URL" "$PLATFORM_SHA1" "$PLATFORM_CACHE_HIT" android-36
+            install_package "build-tools;$ANDROID_BUILD_TOOLS" "$BUILD_TOOLS_URL" "$BUILD_TOOLS_SHA1" "$BUILD_TOOLS_CACHE_HIT" android-16
+            install_package 'ndk;27.1.12297006' "$NDK_URL" "$NDK_SHA1" "$NDK_CACHE_HIT" android-ndk-r27b
+            install_package 'cmake;3.22.1' "$CMAKE_URL" "$CMAKE_SHA1" "$CMAKE_CACHE_HIT"
+          fi
+      - &save_sdk_emulator
+        name: Save verified Android SDK emulator archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_emulator.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_emulator_archive
+          key: ${{ steps.sdk_emulator.outputs.cache-primary-key }}
+      - &save_sdk_system_image
+        name: Save verified Android SDK system image archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_system_image.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_system_image_archive
+          key: ${{ steps.sdk_system_image.outputs.cache-primary-key }}
+      - &cleanup_android_sdk
+        name: Remove saved SDK archives before testing
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' }}
+        env:
+          SDK_ARCHIVES: *sdk_archives
+        run: rm -rf -- "$SDK_ARCHIVES"
       - &setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -68,7 +202,7 @@ jobs:
           [[ "$tree" =~ ^[a-f0-9]{40}$ ]]
           printf 'run=%s\nname=fieldops-android-ci-%s\ncommit=%s\ntree=%s\n' \
             "$PRODUCER_RUN" "$PRODUCER_ATTEMPT" "$PRODUCER_COMMIT" "$tree" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.build.outputs.name }}
           run-id: ${{ steps.build.outputs.run }}
@@ -133,7 +267,7 @@ jobs:
 
   fixture-detox:
     name: FieldOps Android persisted writes
-    if: github.event_name != 'workflow_run'
+    if: github.event_name != 'workflow_run' && inputs.run_writes
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -147,17 +281,68 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - *restore_sdk_emulator
+      - *restore_sdk_system_image
+      - name: Restore pinned Android SDK platform archive
+        id: sdk_platform
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &sdk_platform_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.PLATFORM_SHA1 }}.zip
+          key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.PLATFORM_SHA1 }}
+      - name: Restore pinned Android SDK build tools archive
+        id: sdk_build_tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &sdk_build_tools_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.BUILD_TOOLS_SHA1 }}.zip
+          key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.BUILD_TOOLS_SHA1 }}
+      - name: Restore pinned Android SDK NDK archive
+        id: sdk_ndk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &sdk_ndk_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.NDK_SHA1 }}.zip
+          key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_SHA1 }}
+      - name: Restore pinned Android SDK CMake archive
+        id: sdk_cmake
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &sdk_cmake_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.CMAKE_SHA1 }}.zip
+          key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CMAKE_SHA1 }}
+      - *install_emulator_sdk
+      - *save_sdk_emulator
+      - *save_sdk_system_image
+      - name: Save verified Android SDK platform archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_platform.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_platform_archive
+          key: ${{ steps.sdk_platform.outputs.cache-primary-key }}
+      - name: Save verified Android SDK build tools archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_build_tools.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_build_tools_archive
+          key: ${{ steps.sdk_build_tools.outputs.cache-primary-key }}
+      - name: Save verified Android SDK NDK archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_ndk.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_ndk_archive
+          key: ${{ steps.sdk_ndk.outputs.cache-primary-key }}
+      - name: Save verified Android SDK CMake archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_cmake.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_cmake_archive
+          key: ${{ steps.sdk_cmake.outputs.cache-primary-key }}
+      - *cleanup_android_sdk
       - *setup_node
       - *enable_kvm
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin
           java-version: '17.0.21+9'
-      - name: Install locked dependencies and Android toolchain
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          "${ANDROID_HOME:?Missing Android SDK}/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Start and seed the shared disposable backend
         id: backend
         run: |

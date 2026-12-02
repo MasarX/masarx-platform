@@ -49,11 +49,20 @@ function saveCredentials(path, plaintext) {
   }
 }
 
+function decrypt(key, source, input) {
+  const decrypted = spawnSync('openssl', [
+    'cms', '-decrypt', '-binary', '-inform', 'DER', ...source,
+    '-inkey', resolve(key), '-recip', fileURLToPath(new URL('../../config/dev/sweep-recipient.crt', import.meta.url)),
+  ], { input, windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'], timeout: 15_000 });
+  requireOutput(decrypted.status === 0 && decrypted.stdout?.length > 0, 'Could not decrypt the sweep artifact.');
+  return decrypted.stdout;
+}
+
 function main() {
-  const { values: { run, key, out } } = parseArgs({
-    options: { run: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' } },
+  const { values: { run, key, out, owner } } = parseArgs({
+    options: { run: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, owner: { type: 'boolean' } },
   });
-  requireOutput(/^\d+$/.test(run ?? '') && key && out, 'Use --run <id> --key <path> --out <path>.');
+  requireOutput(/^\d+$/.test(run ?? '') && key && out, 'Use --run <id> --key <path> --out <path> [--owner].');
 
   const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
   const path = resolve(out);
@@ -74,12 +83,18 @@ function main() {
     ], { windowsHide: true, stdio: 'ignore', timeout: 60_000 });
     requireOutput(download.status === 0, 'Could not download the encrypted sweep artifact.');
 
-    const decrypted = spawnSync('openssl', [
-      'cms', '-decrypt', '-binary', '-inform', 'DER', '-in', join(directory, 'dev-sweep-credentials.cms'),
-      '-inkey', resolve(key), '-recip', fileURLToPath(new URL('../../config/dev/sweep-recipient.crt', import.meta.url)),
-    ], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 });
-    requireOutput(decrypted.status === 0 && decrypted.stdout?.length > 0, 'Could not decrypt the sweep artifact.');
-    saveCredentials(output, decrypted.stdout);
+    const plaintext = decrypt(key, ['-in', join(directory, 'dev-sweep-credentials.cms')]);
+    try {
+      const { owner_accounts_cms: ownerEnvelope, ...sweep } = JSON.parse(plaintext);
+      if (owner) {
+        requireOutput(typeof ownerEnvelope === 'string', 'This run has no new owner credentials.');
+        saveCredentials(output, decrypt(key, [], Buffer.from(ownerEnvelope, 'base64')));
+      } else {
+        saveCredentials(output, ownerEnvelope === undefined ? plaintext : Buffer.from(JSON.stringify(sweep)));
+      }
+    } finally {
+      plaintext.fill(0);
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

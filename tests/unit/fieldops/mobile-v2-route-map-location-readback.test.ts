@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { getStrings } from "../../../apps/fieldops/src/i18n";
 import {
   parseMobileV2LocationPingReadback,
   type RecordFieldopsLocationPingInput,
@@ -163,6 +164,8 @@ describe("Mobile V2 route-map location ping readback", () => {
         "loc-key-ui",
       ),
       "Stop 2 - Route Customer",
+      null,
+      getStrings("en"),
     );
 
     expect(readback).toEqual({
@@ -234,7 +237,7 @@ describe("Mobile V2 route-map location ping readback", () => {
       }),
     ).toBe(ROUTE_STOP_ID);
 
-    expect(formatMobileV2RouteMapLocationError(new Error("No GPS"))).toBe("No GPS");
+    expect(formatMobileV2RouteMapLocationError(new Error("No GPS"), getStrings("en"))).toBe("No GPS");
     expect(buildMobileV2RouteMapLocationError("No GPS")).toEqual({
       status: "error",
       pingId: null,

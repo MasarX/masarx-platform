@@ -97,7 +97,7 @@ test.each([
   await submitApproval(response);
 
   expect(await screen.findByTestId("shipment-review-error")).toHaveTextContent(
-    "did not return a matching canonical readback",
+    "The review was sent, but the saved change could not be confirmed. Reload to check its status.",
   );
   expect(screen.queryByTestId("shipment-review-success")).not.toBeInTheDocument();
 });

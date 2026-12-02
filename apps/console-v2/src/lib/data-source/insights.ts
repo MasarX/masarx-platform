@@ -1,4 +1,4 @@
-import { translateAdapterMessage } from '../i18n-catalog';
+import { fill, readConsoleLocale, resolveIntlLocale, translateAdapterMessage } from '../i18n-catalog';
 import { CAP } from '../capabilities';
 import {
   backendOutcomeError,
@@ -47,12 +47,15 @@ export async function dashboardKpis(): Promise<
   await sleep(20);
   const runs = seed.route_runs as Array<{ status: string; stops: number; risk?: boolean }>;
   const tasks = seed.tasks as Array<{ task_type: string; status: string }>;
+  const locale = readConsoleLocale();
+  const num = (n: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(resolveIntlLocale(locale), options).format(n);
+  const hint = (key: string, values: Record<string, string>) => fill(translateAdapterMessage(`dashboard.kpiHint.${key}`, locale), values);
   return [
     {
       label: translateAdapterMessage('dashboard.kpi.activeRuns'),
       key: 'active_runs',
       value: runs.filter((r) => r.status !== 'completed' && r.status !== 'cancelled').length,
-      delta: '+12 vs avg',
+      delta: hint('activeRuns', { n: num(12, { signDisplay: 'exceptZero' }) }),
       tone: 'neutral',
       spark: [4, 8, 6, 9, 12, 11, 14],
     },
@@ -60,7 +63,7 @@ export async function dashboardKpis(): Promise<
       label: translateAdapterMessage('dashboard.kpi.stops'),
       key: 'stops',
       value: runs.reduce((s, r) => s + r.stops, 0),
-      delta: '94% on-time',
+      delta: hint('stops', { percent: num(0.94, { style: 'percent' }) }),
       tone: 'good',
       spark: [22, 28, 30, 27, 35, 32, 38],
     },
@@ -70,13 +73,13 @@ export async function dashboardKpis(): Promise<
       value:
         runs.filter((r) => r.risk).length +
         tasks.filter((t) => t.task_type === 'dispatch_exception_review' && t.status === 'open').length,
-      delta: '↑ in last 15m',
+      delta: hint('atRisk', { minutes: num(15, { style: 'unit', unit: 'minute', unitDisplay: 'narrow' }) }),
       tone: 'warn',
       spark: [2, 1, 3, 4, 3, 5, 6],
     },
-    { label: translateAdapterMessage('dashboard.kpi.failed'), key: 'failed', value: 14, delta: 'NDR queue · 6', tone: 'danger', spark: [1, 0, 2, 1, 2, 3, 1] },
-    { label: translateAdapterMessage('dashboard.kpi.unassigned'), key: 'unassigned', value: 23, delta: '4 partner-eligible', tone: 'info', spark: [5, 4, 6, 5, 7, 6, 8] },
-    { label: translateAdapterMessage('dashboard.kpi.avgSolve'), key: 'avg_solve', value: '1.4s', delta: 'p95 · 3.8s', tone: 'neutral', spark: [1.2, 1.4, 1.3, 1.5, 1.2, 1.4, 1.4] },
+    { label: translateAdapterMessage('dashboard.kpi.failed'), key: 'failed', value: 14, delta: hint('failed', { n: num(6) }), tone: 'danger', spark: [1, 0, 2, 1, 2, 3, 1] },
+    { label: translateAdapterMessage('dashboard.kpi.unassigned'), key: 'unassigned', value: 23, delta: hint('unassigned', { n: num(4) }), tone: 'info', spark: [5, 4, 6, 5, 7, 6, 8] },
+    { label: translateAdapterMessage('dashboard.kpi.avgSolve'), key: 'avg_solve', value: '1.4s', delta: hint('avgSolve', { seconds: num(3.8, { style: 'unit', unit: 'second', unitDisplay: 'narrow' }) }), tone: 'neutral', spark: [1.2, 1.4, 1.3, 1.5, 1.2, 1.4, 1.4] },
   ];
 }
 

@@ -293,6 +293,11 @@
       "file": "supabase/migrations/20261127232458_privileged_session_assurance.sql",
       "sha256": "fe0bdf347c837105f0125e81ed44dc557d5bc545d4e7bab699d1ca23e2ebe699",
       "reason": "Sets pgrst.db_pre_request on authenticator to the invoker hook in an unexposed application schema. Every impersonated role can invoke the hook and the separate assurance predicate has specific executor grants."
+    },
+    {
+      "file": "supabase/migrations/20261201050304_partition_archive_executor_receipt_v1.sql",
+      "sha256": "d3edaf34f80005425ce2b270a8b7d0ca1ee7572137300df630c79e36160e41a6",
+      "reason": "Partition retention quotes identifiers for catalog-selected public children of configured public parents. The archive destination is the literal archive schema. The function executes no dynamic grants and targets no managed schema."
     }
   ]
 }

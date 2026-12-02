@@ -94,9 +94,8 @@ for (const [name, route] of ROUTES) {
         timeout: 15_000,
       })
       .catch(() => undefined);
-    // Settle window for late-mounting child components (drawers, charts) and
-    // post-hydration tab/query-param-driven re-renders.
-    await page.waitForTimeout(1000);
+    await expect(page.locator('main .main__inner > *').first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa'])
       // `region` is a structural false-positive in our shell layout (statusbar/sidenav are landmarks

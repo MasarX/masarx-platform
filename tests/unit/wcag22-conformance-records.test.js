@@ -24,6 +24,9 @@ const REQUIRED = {
   "fieldops-trips": CRITERIA,
   "fieldops-stop": CRITERIA,
   "fieldops-pod": CRITERIA,
+  "fieldops-signin": CRITERIA,
+  "fieldops-today": CRITERIA,
+  "fieldops-route": CRITERIA,
   "print-progress-widget": ["reduced-motion"],
   ...Object.fromEntries(CONSOLE_SCREENS.map((screen) => [`console-${screen}`, CONSOLE_CRITERIA])),
 };

@@ -72,7 +72,9 @@ function withUiErrorReference(fallback: string, error: unknown) {
     }
     const ui = resolveUiMessages(locale).ui as { common?: { errorReference?: unknown } } | undefined;
     const template = ui?.common?.errorReference;
-    return typeof template === "string" ? `${fallback} ${template.replace("{id}", id)}` : fallback;
+    // This formatter returns plain text, so isolate the Arabic reference at insertion.
+    const reference = locale.toLowerCase().split("-")[0] === "ar" ? `\u2066${id}\u2069` : id;
+    return typeof template === "string" ? `${fallback} ${template.replace("{id}", reference)}` : fallback;
   } catch {
     return fallback;
   }

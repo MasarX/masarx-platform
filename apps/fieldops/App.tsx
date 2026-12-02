@@ -1,3 +1,4 @@
+import { StatusText } from "./src/mobile-status-announcement";
 import { createPendingEvidence, encodeEvidenceBytes, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear, type PendingEvidence, type EvidenceScope } from "./src/mobile-pending-evidence";
 import { MobileRealMap } from "./src/mobile-real-map";
 import { ContactlessPodQR } from "./src/components/ContactlessPodQR";
@@ -281,7 +282,6 @@ const KV_KEYS = {
   platformOverride: "platform_override_v1",
   localeMode: "locale_mode_v1",
   directionMode: "direction_mode_v1",
-  themeMode: "theme_mode_v1",
   simulatedOffline: "simulated_offline_v1",
   simulatedSpeedKph: "simulated_speed_kph_v1",
   activeOpsSession: "fieldops_active_ops_session_v1",
@@ -857,9 +857,9 @@ function ComposerReadiness({ result, pending, strings, styles }: {
   return (
     <View testID="mobile-composer-readiness" style={styles.noticeCard}>
       <Text accessibilityRole="header" style={styles.noticeText}>{copy.title}</Text>
-      <Text accessibilityLiveRegion="polite" style={styles.noticeSubtext}>
+      <StatusText politeness="polite" style={styles.noticeSubtext}>
         {pending ? copy.pending : result.error ? copy.needed : copy.ready}
-      </Text>
+      </StatusText>
       {result.checks.map(check => (
         <Text key={check.key} testID={`mobile-composer-readiness-${check.key}`} style={styles.noticeSubtext}>
           {strings.composerReadinessLabels[check.key]}{": "}{strings.composerReadinessStates[pending ? "pending" : check.status]}
@@ -1759,12 +1759,12 @@ function SignInScreen({
           <Text style={styles.subtitle}>{strings.auth.signupBrowser}</Text>
         </Pressable>
         <Text style={styles.subtitle}>{driverSignupUrl ? strings.auth.signupPending : strings.auth.signupUnavailable}</Text>
-        {errorMessage ? <Text style={styles.authError}>{errorMessage}</Text> : null}
+        {errorMessage ? <StatusText politeness="assertive" style={styles.authError}>{errorMessage}</StatusText> : null}
 
         {status === "loading" ? (
           <View style={styles.loadingRow}>
             <ActivityIndicator />
-            <Text style={styles.subtitle}>{strings.auth.pleaseWait}</Text>
+            <StatusText politeness="polite" style={styles.subtitle}>{strings.auth.pleaseWait}</StatusText>
           </View>
         ) : null}
       </AuthFormContainer>
@@ -2185,6 +2185,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
           localStores={{ outboxStore, cacheStore, appQueryClient: queryClient }}
+          lookupCache={cacheStore}
+          displayPolicy={displayPolicy}
         />
         </FieldOpsV2Gate>
       );
@@ -2201,20 +2203,19 @@ type MobileThemeBootProps = {
 };
 
 function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: MobileThemeBootProps) {
-  const queryClient = useQueryClient();
   const systemColorScheme = useColorScheme();
-  const themeModeQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.themeMode, cacheReady],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.themeMode);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheReady,
-    staleTime: Infinity,
-  });
+  // #992: one theme key and one pipeline. The V2 theme provider owns the key,
+  // applies the tenant policy and reports the result here through setMode; the
+  // shell maps it to the native appearance below. Signed out, the policy applies.
+  const [reportedThemeMode, setReportedThemeMode] = React.useState<MobileThemeMode | null>(null);
+  // The boot outlives a sign-out, so a report ends with its signed-in scope: the
+  // next user sees their tenant's policy until their own provider reports.
+  if (!cacheReady && reportedThemeMode !== null) setReportedThemeMode(null);
   const selectedThemeMode = React.useMemo<MobileThemeMode>(
-    () => resolveEffectiveTheme({ storedValue: themeModeQuery.data, policy: displayPolicy }),
-    [cacheReady, displayPolicy, themeModeQuery.data]
+    () => cacheReady && reportedThemeMode !== null
+      ? reportedThemeMode
+      : resolveEffectiveTheme({ storedValue: null, policy: displayPolicy }),
+    [cacheReady, displayPolicy, reportedThemeMode]
   );
   const appliedTheme = React.useMemo(
     () => resolveAppliedFieldOpsTheme(selectedThemeMode, systemColorScheme),
@@ -2225,17 +2226,13 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
     [appliedTheme]
   );
   const styles = React.useMemo(() => createFieldOpsStyles(themeTokens), [themeTokens]);
-  const setShellThemeMode = React.useCallback(async (next: MobileThemeMode) => {
-    if (!cacheReady) return;
-    await cacheStore.set(KV_KEYS.themeMode, next);
-    void queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.themeMode] });
-  }, [cacheReady, cacheStore, queryClient]);
   const themeContextValue = React.useMemo<ThemeContextValue>(() => ({
     appliedTheme,
     tokens: getTokensForTheme(appliedTheme, Platform.OS === "web" ? "web" : "native"),
     mode: selectedThemeMode,
-    setMode: setShellThemeMode,
-  }), [appliedTheme, selectedThemeMode, setShellThemeMode]);
+    setMode: setReportedThemeMode,
+    legacyThemeStore: cacheReady ? cacheStore : undefined,
+  }), [appliedTheme, selectedThemeMode, cacheReady, cacheStore]);
   React.useEffect(() => {
     const { setColorScheme } = Appearance;
     if (typeof setColorScheme !== "function") return;
@@ -5888,9 +5885,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   </>
                 ) : null}
                 {signingScope && contactlessSigningAvailable.data === true && customerSigningResults.data === true ? (
-                  <Text accessibilityLiveRegion="polite" style={styles.noticeSubtext}>
+                  <StatusText politeness="polite" style={styles.noticeSubtext}>
                     {strings.customerSigning.received}
-                  </Text>
+                  </StatusText>
                 ) : null}
                 {composerOtpRequired ? (
                   <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
@@ -6093,8 +6090,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             {composerEvidenceRows.filter(row => row.phase !== "registered").map(row => (
               <View key={row.id} style={styles.detailRow}>
                 <Text>{row.kind === "signature" ? strings.pendingEvidence.signature : strings.pendingEvidence.photo}</Text>
-                <Text accessibilityRole="alert">{row.phase === "uploading" ? strings.pendingEvidence.uploadUnconfirmed
-                  : row.errorCode ? strings.pendingEvidence.failed : strings.pendingEvidence.pending}</Text>
+                <StatusText politeness={row.errorCode ? "assertive" : "polite"}>{row.phase === "uploading" ? strings.pendingEvidence.uploadUnconfirmed
+                  : row.errorCode ? strings.pendingEvidence.failed : strings.pendingEvidence.pending}</StatusText>
                 <Pressable accessibilityRole="button" testID={`evidence-retry-${row.id}`}
                   disabled={composerEvidenceBusy || composerSubmitting || row.permanent || row.phase === "uploading"}
                   onPress={() => { void recoverComposerEvidence(row.id); }} style={styles.secondaryButton}>
@@ -6109,7 +6106,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             ))}
           </View>
         ) : null}
-        {composerError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{composerError}</Text> : null}
+        {composerError ? <StatusText politeness="assertive" style={styles.error}>{composerError}</StatusText> : null}
 
         <View style={styles.screenActionsRow}>
           <Pressable
@@ -6335,9 +6332,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             </View>
           ) : null}
           {isRouteSurface && !drivingModeLocked && routeOfferUiMode !== "suppressed" && (pendingRouteOffers.data ?? 0) > 0 ? (
-            <Text accessibilityLiveRegion="polite" style={styles.noticeSubtext}>
+            <StatusText politeness="polite" style={styles.noticeSubtext}>
               {strings.route.offerPending}
-            </Text>
+            </StatusText>
           ) : null}
           {routeSummary && routeSummary.totalStops > 0 && !drivingModeLocked ? (
             <View
@@ -8915,7 +8912,8 @@ function MoreScreen({
           activeLabel={strings.more.activeShift} inactiveLabel={strings.more.noActiveShift}
           openedLabel={strings.more.shiftOpenedAt} textStyle={styles.noticeSubtext} />
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-          Readiness: auth ok - {canStartShift ? "device online" : "connect online and register device"}
+          {strings.more.readiness.replace("{status}", () =>
+            canStartShift ? strings.more.readinessDeviceReady : strings.more.readinessRegisterDevice)}
         </Text>
         <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
           <Pressable
@@ -8935,7 +8933,7 @@ function MoreScreen({
             ]}
           >
             <Text style={styles.primaryButtonText}>
-              {isMutatingDriverShift && !activeDriverShift ? "Starting..." : strings.more.startShift}
+              {isMutatingDriverShift && !activeDriverShift ? strings.more.starting : strings.more.startShift}
             </Text>
           </Pressable>
           <Pressable
@@ -8950,7 +8948,7 @@ function MoreScreen({
             ]}
           >
             <Text style={styles.secondaryButtonText}>
-              {isMutatingDriverShift && activeDriverShift ? "Ending..." : strings.more.endShift}
+              {isMutatingDriverShift && activeDriverShift ? strings.more.ending : strings.more.endShift}
             </Text>
           </Pressable>
         </View>
@@ -10074,8 +10072,8 @@ function RouteSurfaceDetailExtensions({
                 </>
               ) : null}
               {routeLoadMessage ? (
-                <Text accessibilityLiveRegion="polite" accessibilityRole={routeLoadError ? "alert" : undefined}
-                  style={[styles.noticeSubtext, routeLoadError && styles.error, { marginTop: 8 }]}>{routeLoadMessage}</Text>
+                <StatusText politeness={routeLoadError ? "assertive" : "polite"}
+                  style={[styles.noticeSubtext, routeLoadError && styles.error, { marginTop: 8 }]}>{routeLoadMessage}</StatusText>
               ) : null}
             </>
           )}

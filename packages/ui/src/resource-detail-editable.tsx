@@ -178,7 +178,7 @@ export function ResourceDetailEditable({
                             className="h-6 px-2 text-[10px] opacity-0 transition group-hover/field:opacity-100"
                             onClick={() => startEdit(entry.key, entry.rawValue)}
                           >
-                            Edit
+                            {t("edit")}
                           </Button>
                         ) : null}
                       </div>

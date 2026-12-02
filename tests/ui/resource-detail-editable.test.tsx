@@ -4,19 +4,6 @@ jest.mock("next/navigation", () => ({
   usePathname: () => "/test",
 }));
 
-jest.mock("../../packages/ui/src/i18n", () => ({
-  createUiTranslator:
-    (namespace) =>
-    (key) => {
-      const fullKey = namespace ? `${namespace}.${key}` : key;
-      if (fullKey === "ui.resourceDetail.sections.general") return "General";
-      if (fullKey === "ui.resourceDetail.internalIdLabel") return "Internal ID";
-      if (fullKey === "ui.resourceDetail.title") return "Details";
-      if (fullKey === "ui.resourceDetail.emptyMessage") return "No data available";
-      return fullKey;
-    },
-}));
-
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithIntl } from "./test-utils";
 import { ResourceDetailEditable } from "../../packages/ui/src/resource-detail-editable";

@@ -57,10 +57,17 @@ uncovered entries, expired quarantines and selectors that no longer cover a suit
 ### FieldOps native Android
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
-[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on affected pull requests
-and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on pull requests when each job’s inputs change
+and runs both jobs on every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
+
+Both jobs verify the pinned Emulator and system-image archives against Google's
+published checksums before unpacking them. The persisted-writes job uses the same
+verification for its SDK Platform, Build-Tools, NDK and CMake archives. An invalid
+download stops setup before the APK build or installation and identifies the
+affected package in the job log.
+
 The smoke job checks the signed Android CI artifact's commit, tree and APK hashes,
 then installs both APKs and checks that a clean launch using the system theme opens
 the native sign-in screen. Its record includes the stored theme mode or its absence
@@ -68,6 +75,8 @@ and the emulator's night-mode setting.
 
 The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
 before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The job reports available disk blocks, inodes and memory before Gradle and again on failure.
+Gradle failures include a bounded, redacted diagnostic with the exception causes.
 The APKs embed the generated public fixture config. The job checks that both APKs
 have matching test signatures and forwards the job-local API port with `adb reverse`.
 The test APKs and the fixture connection and credential files stay in the job.
@@ -114,6 +123,8 @@ coverage.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
+After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
+
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap
 ```
@@ -143,11 +154,20 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
+The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
+sign in through the disposable stack's loopback gateway. They check that Integration
+Plugin Studio parses a nested webhook sample without saving a draft and Resource
+Import Studio reads a prepared import run. Both Studios use the Edge worker's
+configured gateway. On a projection or import RPC failure, use the correlation
+ID to find the structured log and its allowed upstream error code.
+
 ---
 
 ### 4) Edge Smoke Tests (cloud)
 
-Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it.
+Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
+
+Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. Each request has a 5-second timeout. Network failures and HTTP 502, 503 or 504 without `sb-error-code` allow up to two retries, after 250 ms and 500 ms. The tracing header is for diagnostics. The handler response check below provides invocation evidence.
 
 After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
