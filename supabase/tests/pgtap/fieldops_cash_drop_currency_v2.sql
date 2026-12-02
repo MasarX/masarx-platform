@@ -2,7 +2,19 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(22);
+SELECT plan(29);
+
+-- Compare the four replayed bodies to the public source at the report's base.
+SELECT is(
+  encode(sha256(convert_to(split_part(pg_get_functiondef(signature::regprocedure), '$function$', 2), 'UTF8')), 'hex'),
+  expected_sha256, format('base 3b37fd1366ccf6b52b6e938e0fefd1c22526cd8f catalog body matches %s', signature)
+)
+FROM (VALUES
+  ('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)', 'e90e59b43c2b43c47353716f2d99879146086bd6b5239cb3b369d952db399fe6'),
+  ('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)', '3333fa897be08c3a89445c3a74faf238560b716e614c2579f9beef4944eeb33f'),
+  ('public.resolve_fieldops_cash_drop_v1(text,jsonb)', 'c7a1afe3af97c312688a43bae9b629a32bc3282f461cacf826c9eebc7eed1717'),
+  ('public.resolve_fieldops_eor_v1(text,jsonb)', 'c00ee4dab27e5d6839b4d8ded268b92204222446c4df71ce0f5b84e234cd5c5b')
+) AS expected(signature, expected_sha256);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -44,6 +56,8 @@ DECLARE
   v_sar_shipment UUID := gen_random_uuid();
   v_aed_stop UUID := gen_random_uuid();
   v_sar_stop UUID := gen_random_uuid();
+  v_unrecorded_shipment UUID := gen_random_uuid();
+  v_unrecorded_stop UUID := gen_random_uuid();
   v_key UUID := gen_random_uuid();
   v_write JSONB;
   v_sar_write JSONB;
@@ -187,6 +201,39 @@ BEGIN
   PERFORM throws_ok(
     format('SELECT api.sign_fieldops_cash_drop_v2(0, 0, %L, %L::uuid, NULL, NULL, gen_random_uuid())', 'SAR', v_empty_route),
     '22023', 'cash_drop_currency_mismatch', 'a route without COD refuses a currency other than the configured default'
+  );
+
+  INSERT INTO public.shipments (
+    id, organization_id, client_id, sender_id, service_type, tracking_number,
+    box_count, priority_score, status, status_updated_at, cod_amount, cod_currency
+  ) VALUES (
+    v_unrecorded_shipment, v_org, v_client, v_sender, 'delivery',
+    'WB' || left(v_unrecorded_shipment::text, 8), 1, 50, 'pending', now(), 17.375, NULL
+  );
+  INSERT INTO public.route_stops (
+    id, organization_id, route_run_id, client_id, shipment_id, stop_kind,
+    sequence_order, planned_window_start_at, metadata
+  ) VALUES (v_unrecorded_stop, v_org, v_route, v_client, v_unrecorded_shipment, 'delivery', 3, now(), '{}'::jsonb);
+  INSERT INTO public.shipment_actions (
+    organization_id, client_id, shipment_id, action_type, action_category,
+    canonical_status, action_data, timestamp
+  ) VALUES (
+    v_org, v_client, v_unrecorded_shipment, 'status_change', 'operational', 'delivered',
+    jsonb_build_object('route_stop_id', v_unrecorded_stop, 'delivery_completion',
+      jsonb_build_object('payment_collection', jsonb_build_object('collected_amount', 17.375))),
+    now()
+  );
+
+  PERFORM results_eq(
+    format('SELECT * FROM public.fieldops_cash_drop_route_totals_v1(%L::uuid, %L::uuid) ORDER BY currency', v_org, v_route),
+    $expected$VALUES ('AED'::text, 100::numeric), ('SAR'::text, 67.375::numeric)$expected$,
+    'the baseline cash-drop helper attributes the unrecorded amount to SAR'
+  );
+  PERFORM is(api.resolve_fieldops_eor_v1('driver', v_context) #> '{recon,cash_by_currency}', 'null'::jsonb,
+    'the baseline end-of-route resolver suppresses the currency breakdown');
+  PERFORM throws_ok(
+    format('SELECT api.sign_fieldops_cash_drop_v2(67, 67, %L, %L::uuid, NULL, NULL, gen_random_uuid())', 'SAR', v_route),
+    '22023', 'cash_drop_currency_not_recorded', 'v2 refuses to sign cash while a route collection has no currency'
   );
 
   PERFORM set_config('request.jwt.claim.sub', v_legacy_driver::text, true);
