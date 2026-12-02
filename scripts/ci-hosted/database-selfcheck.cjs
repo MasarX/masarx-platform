@@ -349,7 +349,10 @@ async function checkDisposableFailures() {
   const cliRun = async (_command, args) => args[0] === 'status' ? JSON.stringify(values) : '';
   class Client {
     async connect() {}
-    async query() { return { rows: [], rowCount: 0 }; }
+    async query(sql) {
+      if (sql.startsWith('SELECT to_regclass')) return { rows: [{ history: null }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }
     async end() {}
   }
   function evaluate(file, command, { dependencies = {}, fetch = fetchOk } = {}) {
