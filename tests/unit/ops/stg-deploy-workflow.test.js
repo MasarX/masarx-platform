@@ -67,8 +67,9 @@ test('verifies the target, resets, replays, applies, publishes, rehearses and al
     target: '${{ steps.target.outputs.binding }}',
     started: '${{ steps.reset.outputs.started }}',
   });
-  expect(database.steps.find(step => step.run === 'node scripts/deploy/stg-database.cjs verify')?.env.STG_DATABASE_BINDING)
-    .toBe('${{ inputs.stg_database_binding }}');
+  expect(deploy.env.STG_DATABASE_BINDING).toBe('${{ inputs.stg_database_binding }}');
+  expect(deploy.run).toContain('node scripts/deploy/stg-database.cjs verify');
+  expect(deploy.run.indexOf('node scripts/deploy/stg-database.cjs verify')).toBeLessThan(deploy.run.indexOf('link --project-ref'));
   expect(deploy.run.indexOf('db push --linked --yes')).toBeLessThan(deploy.run.indexOf('functions deploy'));
   expect(backup).toEqual({
     needs: ['verify', 'reset', 'qualify-landing'],

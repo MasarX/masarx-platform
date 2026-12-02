@@ -636,14 +636,6 @@ jobs:
           DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
           DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
         run: node scripts/deploy/apply-guard.cjs
-      - name: Verify the staging database admitted to this run
-        if: env.DEPLOY_ENV == 'stg'
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
-        run: node scripts/deploy/stg-database.cjs verify
       - name: Install locked edge dependencies
         if: &prepare-dev-edge steps.guard.outputs.configured == 'true' && steps.apply_guard.outputs.superseded == 'false'
         working-directory: ${{ github.workspace }}
@@ -697,9 +689,14 @@ jobs:
           MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
           MARKETING_IP_HASH_SALT: ${{ secrets.MARKETING_IP_HASH_SALT }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.DEPLOY_ENV == 'dev' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ env.DEPLOY_ENV == 'stg' && vars.NEXT_PUBLIC_SUPABASE_URL || '' }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            node scripts/deploy/stg-database.cjs verify
+          fi
           if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
             echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
             exit 1
@@ -798,12 +795,8 @@ jobs:
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           apply_status=1
           export NO_COLOR=1
-          if [[ "$DEPLOY_ENV" == stg ]]; then
-            "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log"
-          else
-            "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
-              bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
-          fi
+          "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
+            bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
           apply_status=0
           apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
