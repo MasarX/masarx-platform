@@ -1,4 +1,6 @@
+import { getUiDefaults } from "@masarx/config";
 import { render, screen } from "@testing-library/react";
+import { resolveLocaleDir } from "../../apps/shared/i18n/direction";
 import arMessages from "../../packages/config/messages/ar.json";
 import { ScopeSelector } from "../../packages/ui/src/label-designer/scope-selector";
 
@@ -8,8 +10,9 @@ jest.mock("@masarx/config", () => ({
 }));
 
 test("the Arabic label scope selector renders five catalog messages without bidi controls", () => {
+  const locale = "ar";
   render(
-    <div lang="ar" dir="rtl">
+    <div lang={locale} dir={resolveLocaleDir(locale, getUiDefaults().rtlLocales)}>
       <ScopeSelector
         prefix="label"
         scopeOptions={[]}
@@ -25,7 +28,9 @@ test("the Arabic label scope selector renders five catalog messages without bidi
   const rendered = (["title", "description", "activeScope", "organization", "loading"] as const)
     .map((key) => {
       const expected = catalog[key];
-      const text = screen.getByText(expected).textContent;
+      const message = screen.getByText(expected);
+      expect(message.closest("[dir]")).toHaveAttribute("dir", "rtl");
+      const text = message.textContent;
       expect(text).toBe(expected);
       return text;
     });
