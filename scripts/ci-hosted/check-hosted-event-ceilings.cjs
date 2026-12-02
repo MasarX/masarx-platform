@@ -1,11 +1,10 @@
 'use strict';
 
 const fs = require('node:fs');
-const path = require('node:path');
 const Ajv = require('ajv/dist/2020').default;
 const addFormats = require('ajv-formats');
 const {
-  countHostedJobs, matrixLegs, readWorkflowYaml, workflowAt, workflowEvents,
+  countHostedJobs, matrixLegs, readWorkflowYaml, workflowAt, workflowEvents, workflowName, workflowRunNames,
 } = require('./hosted-workflow-budget.cjs');
 const schema = require('../../config/ci/hosted-event-ceilings.schema.json');
 
@@ -15,7 +14,7 @@ const validateTable = addFormats(new Ajv({ allErrors: true })).compile(schema);
 
 function hostedEventWidths(workflows) {
   const entries = Object.entries(workflows);
-  const sources = new Set(entries.map(([file, workflow]) => (workflow.name ?? path.basename(file)).toLowerCase()));
+  const sources = new Set(entries.map(([file, workflow]) => workflowName(file, workflow)));
   // An unfiltered listener can also receive a source other filters do not name.
   sources.add('');
   const listeners = [];
@@ -31,7 +30,7 @@ function hostedEventWidths(workflows) {
       if (event !== 'workflow_run') continue;
 
       const trigger = workflow.on.workflow_run;
-      const names = trigger?.workflows?.map(name => name.toLowerCase());
+      const names = workflowRunNames(workflow);
       for (const name of names ?? []) sources.add(name);
       listeners.push({ file, names, types: trigger?.types ?? workflowRunActivities });
     }
@@ -51,7 +50,7 @@ function hostedEventWidths(workflows) {
 
     // GitHub allows three workflow_run levels. Count each activity and upstream run separately.
     if (remaining > 0) {
-      const source = (workflow.name ?? path.basename(file)).toLowerCase();
+      const source = workflowName(file, workflow);
       for (const activity of workflowRunActivities) {
         for (const listener of targets(source, activity)) {
           count += runWidth(listener.file, 'workflow_run', remaining - 1);

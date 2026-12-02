@@ -10,7 +10,10 @@
     "reason": { "type": "string", "pattern": "\\S" },
     "events": {
       "type": "object",
-      "minProperties": 1,
+      "required": [
+        "pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "workflow_run",
+        "pull_request_target", "issues", "issue_comment", "label", "milestone"
+      ],
       "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
       "additionalProperties": {
         "type": "object",

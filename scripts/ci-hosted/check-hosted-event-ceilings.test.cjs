@@ -3,13 +3,17 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { checkHostedEventCeilings } = require('./check-hosted-event-ceilings.cjs');
+const { hostedAdmissionPlan } = require('./hosted-workflow-budget.cjs');
+const initialCeilings = require('../../config/ci/hosted-event-ceilings.json');
+
+const eventRows = Object.keys(initialCeilings.events).map(event => [event, 0]);
 
 const table = ceilings => ({
   version: 2,
   updated_at: '2026-12-02T00:00:00Z',
   actor: 'CI',
   reason: 'Regression fixture',
-  events: Object.fromEntries(Object.entries(ceilings).map(([event, ceiling]) => [
+  events: Object.fromEntries([...eventRows, ...Object.entries(ceilings)].map(([event, ceiling]) => [
     event, { ceiling, reservation_ttl_seconds: 600, reason: 'Fixture row' },
   ])),
 });
@@ -49,6 +53,43 @@ test('counts each workflow_run activity from each upstream run', () => {
     { push: 10, workflow_run: 2 });
 });
 
+test('counts single-name and default-path workflow_run matches', () => {
+  const reserves = Object.fromEntries(['deploy', 'codeql', 'warm-ci-npm-cache', 'dev-deploy-bug', 'public-ci']
+    .map(name => ['./.github/workflows/' + name + '.yml', { jobs: { lint: runner } }]));
+  const cases = [
+    [{ name: 'Primary' }, 'primary'],
+    [{}, ['.github/workflows/caller.yml']],
+  ];
+  for (const [upstream, names] of cases) {
+    const workflows = {
+      [caller]: { ...upstream, on: 'push', jobs: { lint: runner } },
+      [listener]: {
+        on: { workflow_run: { workflows: names, types: ['completed'] } },
+        jobs: { report: job({ id: [1, 2] }) },
+      },
+    };
+    assert.deepEqual(checkHostedEventCeilings(workflows, table({ push: 3, workflow_run: 2 })),
+      { push: 3, workflow_run: 2 });
+    const plan = hostedAdmissionPlan(workflows, reserves, 'push');
+    assert.equal(plan.planned, 3);
+    assert.deepEqual(plan.downstream, [listener]);
+  }
+});
+
+test('matches reusable input guards case-insensitively', () => {
+  const workflows = {
+    [caller]: { on: 'push', jobs: { call: { uses: reusable, with: { Run_Build: true } } } },
+    [reusable]: {
+      on: { workflow_call: { inputs: { Run_Build: { type: 'boolean' } } } },
+      jobs: {
+        build: job({ id: [1, 2] }, { if: "github.event_name == 'push' && inputs.run_build" }),
+        absent: { ...runner, if: "github.event_name == 'push' && inputs.undeclared" },
+      },
+    },
+  };
+  assert.deepEqual(checkHostedEventCeilings(workflows, table({ push: 2 })), { push: 2 });
+});
+
 test('reports the event, computed width and ceiling when the graph grows', () => {
   const workflows = { [caller]: { on: 'push', jobs: { build: job({ id: [1, 2] }) } } };
   assert.throws(() => checkHostedEventCeilings(workflows, table({ push: 1 })),
@@ -85,6 +126,14 @@ test('allows a zero ceiling until the event gains a hosted job', () => {
     /issue_comment can start 1 hosted jobs \(ceiling 0\)/);
 });
 
+test('requires admission rows even when no workflow starts on those events', () => {
+  for (const event of ['pull_request_target', 'issues', 'issue_comment', 'label', 'milestone']) {
+    const ceilings = table({});
+    delete ceilings.events[event];
+    assert.throws(() => checkHostedEventCeilings({}, ceilings), new RegExp("required property '" + event + "'"));
+  }
+});
+
 test('rejects an uncovered event', () => {
   const workflows = { [caller]: { on: 'repository_dispatch', jobs: { lint: runner } } };
   assert.throws(() => checkHostedEventCeilings(workflows, table({ push: 1 })),
@@ -92,11 +141,12 @@ test('rejects an uncovered event', () => {
 });
 
 test('names the workflow and job with an unbounded matrix', () => {
-  const workflows = {
-    [caller]: { on: 'push', jobs: { shard: job('${{ fromJSON(needs.plan.outputs.matrix) }}') } },
-  };
-  assert.throws(() => checkHostedEventCeilings(workflows, table({ push: 1 })),
-    /Cannot count hosted CI matrix for .*caller\.yml job shard/);
+  const expression = '${{ fromJSON(needs.plan.outputs.matrix) }}';
+  for (const matrix of [expression, { shard: expression }, { shard: [expression] }]) {
+    const workflows = { [caller]: { on: 'push', jobs: { shard: job(matrix) } } };
+    assert.throws(() => checkHostedEventCeilings(workflows, table({ push: 1 })),
+      /Cannot count hosted CI matrix for .*caller\.yml job shard/);
+  }
 });
 
 test('counts static matrix additions and exclusions', () => {

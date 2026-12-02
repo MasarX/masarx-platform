@@ -14,6 +14,7 @@ function matrixLegs(matrix, job) {
     throw new Error('Cannot count hosted CI matrix for ' + job + ': expected a bounded static matrix');
   }
   if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix)) unbounded();
+  if (JSON.stringify(matrix).includes('${{')) unbounded();
 
   const { include = [], exclude = [], ...axes } = matrix;
   const dimensions = Object.entries(axes);
@@ -24,7 +25,6 @@ function matrixLegs(matrix, job) {
 
   const product = dimensions.reduce((size, [, values]) => size * values.length, 1);
   if (!include.length && !exclude.length) return product;
-  if (JSON.stringify(matrix).includes('${{')) unbounded();
   if (!dimensions.length) return include.length;
   // GitHub permits at most 256 jobs from a matrix. Avoid materializing a larger product.
   if (product > 256) return 256;
@@ -47,10 +47,11 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, ancestry) {
     const legs = matrixLegs(job.strategy?.matrix, location);
     const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
     // A reusable call inherits the event but can only read its declared inputs.
-    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && inputs\.([a-z_]+)(?: == '[a-z_-]+')?)?$/.exec(condition);
+    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && inputs\.([a-z_]+)(?: == '[a-z_-]+')?)?$/i.exec(condition);
     if (eventGuard) {
       const [, op, name, input] = eventGuard;
-      if ((name === event) !== (op === '==') || (input && callInputs && !Object.hasOwn(callInputs, input))) continue;
+      if ((name.toLowerCase() === event.toLowerCase()) !== (op === '==')) continue;
+      if (input && callInputs && !Object.keys(callInputs).some(key => key.toLowerCase() === input.toLowerCase())) continue;
     }
 
     if (!job.uses) {
@@ -134,6 +135,15 @@ function workflowEvents(on) {
   return typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
 }
 
+function workflowName(file, workflow) {
+  return (workflow.name ?? file.replace(/^\.\//, '')).toLowerCase();
+}
+
+function workflowRunNames(workflow) {
+  const names = workflow.on.workflow_run?.workflows;
+  return names == null ? undefined : [names].flat().map(name => name.toLowerCase());
+}
+
 const workflowPath = name => `./.github/workflows/${name}.yml`;
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
@@ -160,9 +170,9 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     .filter(([, workflow]) => workflowEvents(workflow.on).includes(event));
   if (!selected.length) throw new Error('No workflow matches the requested event');
 
-  const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
+  const downstreamNames = new Set(selected.map(([file, workflow]) => workflowName(file, workflow)));
   const downstream = Object.entries(workflows).filter(([, workflow]) =>
-    workflow.on.workflow_run?.workflows?.some(name => downstreamNames.has(name))
+    workflowRunNames(workflow)?.some(name => downstreamNames.has(name))
       && Object.values(workflow.jobs).some(job => {
         const sourceEvent = /^github\.event\.workflow_run\.event == '([a-z_]+)' &&/.exec(String(job.if ?? '').trim());
         return !sourceEvent || sourceEvent[1] === event;
@@ -187,4 +197,5 @@ if (require.main === module) {
 
 module.exports = {
   countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixLegs, readWorkflowYaml, workflowAt, workflowEvents,
+  workflowName, workflowRunNames,
 };
