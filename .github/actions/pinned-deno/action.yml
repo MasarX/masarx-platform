@@ -13,18 +13,10 @@ runs:
       run: |
         sha256=$(bash scripts/edge/install-pinned-deno.sh --print-sha256)
         printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
-    - name: Restore pinned Deno archive
-      id: archive
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Use the verified Deno archive
+      uses: ./.github/actions/ci-verified-cache
       with:
         path: ${{ runner.temp }}/deno.zip
         key: deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}
-    - name: Verify and install pinned Deno
-      shell: bash
-      run: bash scripts/edge/install-pinned-deno.sh
-    - name: Save verified Deno archive
-      if: inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/deno.zip
-        key: ${{ steps.archive.outputs.cache-primary-key }}
+        run: bash scripts/edge/install-pinned-deno.sh
+        warm: ${{ inputs.save == 'true' && github.event_name == 'push' }}

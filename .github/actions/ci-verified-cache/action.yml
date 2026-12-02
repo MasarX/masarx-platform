@@ -1,0 +1,48 @@
+name: Verified CI cache
+description: Restore an exact key and save only after the caller verifies the payload
+inputs:
+  path:
+    description: Cache path
+    required: true
+  key:
+    description: Exact cache key, or empty when verification inputs are unavailable
+    required: true
+  run:
+    description: Repository-owned command that verifies the payload before use or save
+    required: true
+  warm:
+    description: Allow a trusted main run to populate a missing entry
+    default: 'false'
+  lookup-only:
+    description: Look up the key without restoring the archive when warming
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Select trusted cache write mode
+      id: policy
+      shell: bash
+      env:
+        WARM: ${{ inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule') }}
+      run: printf 'warm=%s\n' "$WARM" >> "$GITHUB_OUTPUT"
+    - name: Restore exact cache
+      if: inputs.key != ''
+      id: archive
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        lookup-only: ${{ inputs.lookup-only == 'true' && steps.policy.outputs.warm == 'true' }}
+    - name: Verify cached or downloaded data
+      shell: bash
+      env:
+        VERIFIED_CACHE_COMMAND: ${{ inputs.run }}
+        VERIFIED_CACHE_WARM: ${{ steps.policy.outputs.warm }}
+        VERIFIED_CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
+      run: bash -euo pipefail -c "$VERIFIED_CACHE_COMMAND"
+    - name: Save verified cache miss
+      if: steps.policy.outputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true' && steps.archive.outputs.cache-primary-key != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.archive.outputs.cache-primary-key }}
