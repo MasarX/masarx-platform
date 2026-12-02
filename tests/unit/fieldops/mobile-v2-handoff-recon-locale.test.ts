@@ -5,6 +5,8 @@ import { render, screen } from "@testing-library/react";
 import { MobileV2CodLedgerScreen } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
 import { MobileV2EorScreen } from "../../../apps/fieldops/src/mobile-v2-eor-screen";
 import { getStrings, type LocaleCode } from "../../../apps/fieldops/src/i18n";
+import { MobileV2RouteScreen } from "../../../apps/fieldops/src/mobile-v2-route-screen";
+import { formatMobileV2Currency, formatMobileV2CurrencyCompact } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
@@ -60,4 +62,36 @@ test.each([null, "invalid"])("an absent or malformed submission time uses the Ar
   const { ledger, eor } = renderRecords("ar", "Asia/Tokyo", value);
   expect(ledger).toContain(getStrings("ar").eor.justNow);
   expect(eor).toContain(getStrings("ar").eor.justNow);
+});
+
+test("the stored handover amount and signed variance retain their digits", () => {
+  const { ledger } = renderRecords("ar", "Asia/Tokyo", "2026-03-08T06:45:00Z");
+  expect(ledger).toContain("١٣٫٦٢٥ د.ك");
+  expect(ledger).toContain("١٣٫٢٥ د.ك");
+  expect(ledger).toContain(new Intl.NumberFormat("ar", { numberingSystem: "arab", signDisplay: "exceptZero" }).format(0.375));
+});
+
+test("an invalid display zone shows the localized unavailable label", () => {
+  const { ledger, eor } = renderRecords("ar", "Invalid/Zone", "2026-03-08T06:45:00Z");
+  expect(ledger).toContain(getStrings("ar").shell.unavailable);
+  expect(eor).toContain(getStrings("ar").shell.unavailable);
+});
+
+test.each([false, true])("the Arabic Route stop keeps its ungrouped currency precision (grouped rows: %s)", (grouped) => {
+  const view = { id: "all", name: "All", emoji: "", builtin: true };
+  const rows = [{
+    id: "stop-1", seq: 1, customer: "Sample", address: "", sla: "", status: "pending" as const,
+    cod: 1234.625, codCurrency: "KWD", fragile: false, attempts: 0,
+  }];
+  render(React.createElement(MobileV2RouteScreen, {
+    theme, locale: "ar", activeView: view, views: [view], rows, totalStops: 1,
+    groups: grouped ? [{ key: "group", label: "Group", rows }] : undefined,
+    searchValue: "", density: "comfy", sortLabel: "", groupLabel: "", filterCount: 0, dirty: false,
+  }));
+  expect(screen.getByText("١٢٣٤٫٦٢٥ د.ك")).toBeTruthy();
+});
+
+test("calculated money hides floating-point residue and saved subunits retain their precision", () => {
+  expect(formatMobileV2CurrencyCompact(0.1 + 0.2, "USD")).toBe("0.3 $");
+  expect(formatMobileV2Currency(12.34567, "KWD", { locale: "ar" })).toBe("١٢٫٣٤٥٦٧ د.ك");
 });

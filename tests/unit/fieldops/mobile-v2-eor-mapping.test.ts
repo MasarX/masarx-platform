@@ -164,7 +164,9 @@ describe("FieldOps end-of-route cash by currency", () => {
     expect(rendered).toContain(title);
     expect(rendered).toContain(amount("AED", -5));
     expect(rendered).toContain(amount("SAR", 5));
-    expect(rendered).not.toContain("165.75");
+    for (const aggregate of new Set(["165.75", "١٦٥٫٧٥", new Intl.NumberFormat(locale).format(165.75)])) {
+      expect(rendered).not.toContain(aggregate);
+    }
 
     const { recon: missingCurrency } = mapFieldopsEorEnvelope(realResolverEnvelope({
       recon: { ...rawRecon, cash_by_currency: null },
@@ -194,7 +196,10 @@ describe("FieldOps end-of-route cash by currency", () => {
       checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
     });
     expect(JSON.stringify(historicalScreen)).toContain('"disabled":false');
-    expect(JSON.stringify(historicalScreen).match(/"children":"[^"]*120\.75/g)).toHaveLength(2);
+    const legacyAmount = locale === "ar" ? "١٢٠٫٧٥" : "120.75";
+    const legacyIsolate = "\u2068" + legacyAmount + "\u2069";
+    const childrenWithAmount = JSON.stringify(historicalScreen).match(/"children":"[^"]*"/g) ?? [];
+    expect(childrenWithAmount.filter((child) => child.includes(legacyIsolate))).toHaveLength(2);
   });
 });
 

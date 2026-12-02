@@ -1304,6 +1304,7 @@ export const EN_STRINGS = {
     handBack: "Hand back & end shift",
   },
   cashDrop: {
+    ledgerSubtitle: "{count} cash stops - {amount} expected",
     countedEmpty: "Count the cash and enter the amount to submit",
     expectedAmount: "{amount} expected",
     submitted: "Cash drop submitted · {amount}",

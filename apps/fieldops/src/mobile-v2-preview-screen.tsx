@@ -280,6 +280,7 @@ import {
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
 import {
+  formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveMobileV2CodHandover,
@@ -691,6 +692,7 @@ function buildMobileV2CodLedgerStops(
 }
 
 interface PreviewBodyProps {
+  readonly timeZone?: string | null;
   /**
    * Connectivity snapshot for the shell's "online · N queued" indicator.
    * Engineering audit B3 (BLOCKER): when omitted the body falls back to
@@ -1651,9 +1653,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const liveCodLedgerCurrency = isShowcase
     ? SAMPLE_COD_LEDGER.currency
     : liveCashDropCurrency;
+  const ledgerAmount = (amount: number, currency: string) =>
+    formatMobileV2Amount(amount, ctx.locale) + " " + currency;
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
-    ? liveCodLedgerTotals.map((t) => `${t.expected} ${t.currency}`).join(" · ")
-    : `${liveCodLedgerExpected} ${liveCodLedgerCurrency}`;
+    ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
+    : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
 
   // ---------------------------------------------------------------------
   // Write-side mutations — one hook per RPC shipped in
@@ -4384,7 +4388,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
-                          ? `${liveCodLedgerStops.length} cash stops - ${liveCodLedgerExpectedLabel} expected`
+                          ? strings.cashDrop.ledgerSubtitle
+                              .replace("{count}", () => formatMobileV2Amount(liveCodLedgerStops.length, ctx.locale))
+                              .replace("{amount}", () => liveCodLedgerExpectedLabel)
                         : activeTabId === "mobile-settlements"
                           ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
                         : activeTabId === "mobile-eor"
@@ -4584,13 +4590,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
               {strings.cashDrop.expectedAmount.replace("{amount}", () =>
-                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency)
+                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })
               )}
             </FxChip>
             )
           ) : activeTabId === "mobile-cod-ledger" ? (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {`${liveCodLedgerExpectedLabel} expected`}
+              {strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
@@ -4997,6 +5003,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               <MobileV2EorScreen
                 theme={ctx.theme}
                 locale={ctx.locale}
+                timeZone={props.timeZone}
                 summary={liveEor.summary}
                 checklist={liveEor.checklist}
                 cashByCurrency={liveEor.recon?.cashByCurrency}
@@ -5105,6 +5112,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2CodLedgerScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             collected={liveCodLedgerCollected}
             expected={liveCodLedgerExpected}
             armedExpected={liveCodLedgerArmedExpected}
@@ -5161,7 +5169,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency)
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });
@@ -5269,7 +5277,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency)
+                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });
@@ -7871,6 +7879,7 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
+  readonly timeZone?: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
   /** App-level registered device id from the canonical Mobile shell. */
@@ -7943,6 +7952,7 @@ function MobileV2OutboxDrainerMount(props: {
  * supabase auth session.
  */
 function MobileV2NativeShellBody(props: {
+  readonly timeZone?: string | null;
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
@@ -8315,6 +8325,7 @@ function MobileV2NativeShellBody(props: {
 
   return (
     <PreviewBody
+      timeZone={props.timeZone}
       activeRole={props.activeRole}
       onActiveRoleChange={props.onActiveRoleChange}
       connectivity={connectivity}
@@ -8400,6 +8411,7 @@ export function MobileV2NativeShell(
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
             <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
+              timeZone={props.timeZone}
               outbox={observableOutbox}
               activeRole={activeRole}
               deviceId={props.deviceId}

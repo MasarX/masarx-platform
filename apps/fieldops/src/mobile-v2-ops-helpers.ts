@@ -37,24 +37,14 @@ const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
 export function formatMobileV2Currency(
   amount: number,
   currency: string,
-  options?: { readonly localized?: boolean },
+  options?: { readonly localized?: boolean; readonly locale?: string },
 ): string {
-  const safe = Number.isFinite(amount) ? amount : 0;
-  const code = (currency ?? "").trim().toUpperCase();
-  const useLocale = options?.localized !== false;
-  if (useLocale && typeof Intl !== "undefined" && typeof Intl.NumberFormat === "function") {
-    try {
-      return new Intl.NumberFormat("ar-SA", {
-        style: "currency",
-        currency: code || "SAR",
-        maximumFractionDigits: 0,
-      }).format(safe);
-    } catch {
-      // fall through to manual formatting
-    }
-  }
-  const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  return `${safe.toLocaleString()} ${sym}`;
+  return formatMobileV2CurrencyCompact(amount, currency, { locale: options?.localized === false ? "en" : options?.locale, exact: true });
+}
+
+/** Four places cover ISO currency minor units without displaying floating-point noise in totals. */
+export function formatMobileV2Amount(amount: number, locale: string, options?: Intl.NumberFormatOptions): string {
+  return formatNumber(STATIC_NUMERAL_SYSTEM, amount, locale, { maximumFractionDigits: 4, ...options });
 }
 
 /**
@@ -76,13 +66,14 @@ export function formatMobileV2Currency(
 export function formatMobileV2CurrencyCompact(
   amount: number,
   currency: string,
-  options?: { readonly grouped?: boolean; readonly locale?: string },
+  options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const code = (currency ?? "").trim().toUpperCase();
   const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  const value = formatNumber(STATIC_NUMERAL_SYSTEM, safe, options?.locale ?? "en", {
+  const value = formatMobileV2Amount(safe, options?.locale ?? "en", {
     useGrouping: options?.grouped !== false,
+    ...(options?.exact ? { maximumSignificantDigits: 21 } : {}),
   });
   return `${value} ${sym}`;
 }
