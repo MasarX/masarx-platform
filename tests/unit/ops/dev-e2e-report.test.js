@@ -5,6 +5,7 @@ const { parse } = require('yaml');
 const { checkInstallPolicy } = require('../../../scripts/ci-hosted/install-policy.cjs');
 const { isPreviewOrigin, previewStatus } = require('../../../scripts/ci-hosted/dev-e2e-previews.cjs');
 const DevE2EReporter = require('../../../scripts/ci-hosted/dev-e2e-reporter.cjs');
+const { specs: journeySpecs, describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
 
 const root = resolve(__dirname, '../../..');
 const workflowsDir = '.github/workflows';
@@ -194,6 +195,84 @@ test('DEV Playwright report projects counts and spec names without runtime test 
     partial.onBegin({}, suite([[consoleSpec, 'passed']]));
     expect(partial.onEnd({ status: 'passed' })).toEqual({ status: 'failed' });
     expect(readFileSync(summaryPath, 'utf8')).toContain(`Specs without collected tests: \`${portalSpec}\``);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('protected DEV journey report retains only fixed per-case diagnostics', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dev-journey-report-'));
+  const reportPath = join(dir, 'report.json');
+  const summaryPath = join(dir, 'summary.md');
+  const sentinel = 'private-test-sentinel';
+  const reporter = new DevE2EReporter({
+    specs: journeySpecs, reportPath, summaryPath, rejectSkipped: true, describeCase,
+  });
+  const browserCase = (title, status, message) => ({
+    title,
+    results: status ? [{
+      status,
+      errors: [{ message, stack: sentinel, location: { file: sentinel } }],
+      stdout: [sentinel],
+      stderr: [sentinel],
+      attachments: [{ path: sentinel }],
+    }] : [],
+  });
+  const file = (spec, ...tests) => ({ location: { file: join(dir, sentinel, spec) }, allTests: () => tests });
+
+  try {
+    const [consoleSpec, dispatchSpec, portalSpec] = journeySpecs;
+    reporter.onBegin({}, { suites: [
+      { title: 'desktop-light', suites: [
+        file(consoleSpec, browserCase('finance viewer can open the Console Dashboard', 'failed',
+          'SIGN_IN_FAILED/SHELL_NOT_READY')),
+        file(dispatchSpec, browserCase('dispatcher can open the route workspace and review pickup ledgers',
+          'failed', 'ROUTE_ASSERTION_FAILED/pickup-waves')),
+        file(portalSpec,
+          browserCase('Portal sender sees the loaded shipment list (rows)', 'failed',
+            'ROUTE_ASSERTION_FAILED/pickup-waves ' + sentinel),
+          browserCase('Portal sender sees the loaded shipment list (other-rows)', 'timedOut', sentinel),
+          browserCase('Portal sender sees the loaded shipment list (empty)', 'skipped')),
+      ] },
+      { title: 'phone-dark', suites: [
+        file(consoleSpec, browserCase('finance viewer can open the Console Dashboard', 'passed')),
+        file(dispatchSpec, browserCase('dispatcher can open the route workspace and review pickup ledgers',
+          'failed', 'EVIDENCE_FAILED/MASK_MISSING')),
+        file(portalSpec, browserCase('Portal sender sees the loaded shipment list (rows)', 'failed',
+          'SIGN_IN_FAILED/REJECTED_401')),
+      ] },
+      { title: sentinel, suites: [file(portalSpec, browserCase(sentinel, 'interrupted', sentinel))] },
+    ] });
+    expect(reporter.onEnd({ status: 'passed' })).toEqual({ status: 'failed' });
+
+    const reportText = readFileSync(reportPath, 'utf8');
+    expect(reportText).not.toContain(sentinel);
+    expect(reportText).not.toContain('REJECTED_401');
+    expect(readFileSync(summaryPath, 'utf8')).not.toContain(sentinel);
+    expect(JSON.parse(reportText)).toEqual({
+      status: 'failed',
+      specs: [
+        { spec: consoleSpec, passed: 1, failed: 1, skipped: 0, incomplete: 0 },
+        { spec: dispatchSpec, passed: 0, failed: 2, skipped: 0, incomplete: 0 },
+        { spec: portalSpec, passed: 0, failed: 3, skipped: 1, incomplete: 1 },
+      ],
+      failedSpecs: journeySpecs,
+      cases: [
+        { caseId: 'console-dashboard', variant: 'desktop-light', outcome: 'failed',
+          failureCategory: 'SIGN_IN_FAILED/SHELL_NOT_READY' },
+        { caseId: 'console-dispatch-and-pickups', variant: 'desktop-light', outcome: 'failed',
+          failureCategory: 'ROUTE_ASSERTION_FAILED/pickup-waves' },
+        { caseId: 'portal-shipments-rows', variant: 'desktop-light', outcome: 'failed', failureCategory: 'UNKNOWN' },
+        { caseId: 'portal-shipments-other-rows', variant: 'desktop-light', outcome: 'timedOut', failureCategory: 'TIMEOUT' },
+        { caseId: 'portal-shipments-empty', variant: 'desktop-light', outcome: 'skipped', failureCategory: null },
+        { caseId: 'console-dashboard', variant: 'phone-dark', outcome: 'passed', failureCategory: null },
+        { caseId: 'console-dispatch-and-pickups', variant: 'phone-dark', outcome: 'failed',
+          failureCategory: 'EVIDENCE_FAILED/MASK_MISSING' },
+        { caseId: 'portal-shipments-rows', variant: 'phone-dark', outcome: 'failed',
+          failureCategory: 'SIGN_IN_FAILED/REJECTED' },
+        { caseId: 'unknown-case', variant: 'unknown-variant', outcome: 'incomplete', failureCategory: null },
+      ],
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,12 +1,70 @@
 'use strict';
 
-const specs = [
-  'console-signed-in-coverage.spec.ts', 'console-pickup-batch2.spec.ts', 'portal-signed-in-coverage.spec.ts',
-];
+const caseIds = new Map([
+  ['console-signed-in-coverage.spec.ts', new Map([
+    ['finance viewer can open the Console Dashboard', 'console-dashboard'],
+  ])],
+  ['console-pickup-batch2.spec.ts', new Map([
+    ['dispatcher can open the route workspace and review pickup ledgers', 'console-dispatch-and-pickups'],
+  ])],
+  ['portal-signed-in-coverage.spec.ts', new Map([
+    ['Portal sender sees the loaded shipment list (rows)', 'portal-shipments-rows'],
+    ['Portal sender sees the loaded shipment list (other-rows)', 'portal-shipments-other-rows'],
+    ['Portal sender sees the loaded shipment list (empty)', 'portal-shipments-empty'],
+  ])],
+]);
+const specs = [...caseIds.keys()];
 const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
 const projects = Object.entries(viewports).flatMap(([size, viewport]) =>
   ['light', 'dark'].map(colorScheme => ({
     name: size + '-' + colorScheme, use: { viewport, colorScheme, hasTouch: size === 'phone' },
   })));
 
-module.exports = { specs, projects, testMatch: specs.map(spec => '**/' + spec) };
+const variants = projects.map(project => project.name);
+const failureCategories = [
+  'FIXTURE_UNAVAILABLE',
+  'SIGN_IN_FAILED/FORM_NOT_READY',
+  'SIGN_IN_FAILED/NO_RESPONSE',
+  'SIGN_IN_FAILED/SHELL_NOT_READY',
+  'SIGN_IN_FAILED/IDENTITY_MISMATCH',
+  'SIGN_IN_FAILED/REQUEST_COUNT',
+  'ROUTE_ASSERTION_FAILED/dashboard',
+  'ROUTE_ASSERTION_FAILED/dispatch',
+  'ROUTE_ASSERTION_FAILED/pickup-waves',
+  'ROUTE_ASSERTION_FAILED/pickup-requests',
+  'ROUTE_ASSERTION_FAILED/portal-shipments-rows',
+  'ROUTE_ASSERTION_FAILED/portal-shipments-other-rows',
+  'ROUTE_ASSERTION_FAILED/portal-shipments-empty',
+  'EVIDENCE_FAILED/BAD_ARGUMENT',
+  'EVIDENCE_FAILED/NOT_IN_VIEW',
+  'EVIDENCE_FAILED/MASK_MISSING',
+  'EVIDENCE_FAILED/THEME_MISMATCH',
+  'EVIDENCE_FAILED/NAVIGATION_NOT_READY',
+  'EVIDENCE_FAILED/CAPTURE_FAILED',
+];
+
+function describeCase({ spec, title, variant, outcome, error }) {
+  let failureCategory = null;
+  if (outcome === 'timedOut') {
+    failureCategory = 'TIMEOUT';
+  } else if (outcome === 'failed') {
+    const message = error?.message;
+    const knownCategory = failureCategories.find(category => category === message);
+    if (knownCategory) {
+      failureCategory = knownCategory;
+    } else if (typeof message === 'string' && /^SIGN_IN_FAILED\/REJECTED_[1-5][0-9]{2}$/.test(message)) {
+      failureCategory = 'SIGN_IN_FAILED/REJECTED';
+    } else {
+      failureCategory = 'UNKNOWN';
+    }
+  }
+
+  return {
+    caseId: caseIds.get(spec)?.get(title) ?? 'unknown-case',
+    variant: variants.find(name => name === variant) ?? 'unknown-variant',
+    outcome,
+    failureCategory,
+  };
+}
+
+module.exports = { specs, projects, testMatch: specs.map(spec => '**/' + spec), describeCase };
