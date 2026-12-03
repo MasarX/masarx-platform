@@ -8,7 +8,7 @@ import { Chip, type ChipKind } from './Chip';
 import { StateView } from './StateView';
 import { CapabilityLock } from './CapabilityLock';
 import { pushToast } from './toastStore';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useI18n, useT } from '@/lib/i18n';
 
 type Translate = ReturnType<typeof useT>;
 
@@ -75,16 +75,11 @@ function attestationStatusOf(row: UserDeviceRow): string {
   ).toLowerCase();
 }
 
-function formatSeen(ts: string | null | undefined, t: Translate): string {
+function formatSeen(ts: string | null | undefined, t: Translate, fmtRelative: (at: number) => string): string {
   if (!ts) return t('shell.devices.neverSeen');
   const then = Date.parse(ts);
   if (Number.isNaN(then)) return t('shell.devices.seenUnknown');
-  const minutes = Math.max(0, Math.round((Date.now() - then) / 60000));
-  if (minutes < 1) return t('shell.devices.seenJustNow');
-  if (minutes < 60) return fill(t('shell.devices.seenMinutes'), { n: minutes });
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return fill(t('shell.devices.seenHours'), { n: hours });
-  return fill(t('shell.devices.seenDays'), { n: Math.round(hours / 24) });
+  return fill(t('shell.devices.seen'), { time: fmtRelative(then) });
 }
 
 function formatRevokedAt(ts: string | null | undefined, t: Translate): string {
@@ -106,7 +101,7 @@ export function UserDevicesList({
   readCapability = CAP.USER_DEVICES_READ,
   writeCapability = CAP.USER_DEVICES_WRITE,
 }: UserDevicesListProps) {
-  const t = useT();
+  const { t, fmtRelative } = useI18n();
   const title = titleProp ?? t('shell.devices.title');
   const canRead = useCapability(readCapability);
   const canManage = useCapability(writeCapability);
@@ -218,7 +213,7 @@ export function UserDevicesList({
                     <bdi>{platformOf(row, t)}</bdi> - <bdi>{modelOf(row, t)}</bdi>
                   </div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 2 }}>
-                    {`${row.app_version ?? t('shell.devices.appUnknown')} - ${row.os_version ?? t('shell.devices.osUnknown')} - ${formatSeen(row.last_seen_at, t)}`}
+                    {`${row.app_version ?? t('shell.devices.appUnknown')} - ${row.os_version ?? t('shell.devices.osUnknown')} - ${formatSeen(row.last_seen_at, t, fmtRelative)}`}
                   </div>
                   {revoked ? (
                     <div

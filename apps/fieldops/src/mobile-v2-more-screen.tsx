@@ -10,6 +10,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatRelativeAge } from "./mobile-outbox-aging";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
@@ -288,7 +289,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {t.outboxAge.replace("{minutes}", String(o.ageMin))}
+                    {formatRelativeAge(o.ageMin * 60_000, locale)}
                   </Text>
                 </FxCol>
                 <FxChip

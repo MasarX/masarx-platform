@@ -1,0 +1,71 @@
+import { resolveUiMessages } from "./messages";
+
+// One relative-time rule for every app (#1453). Web apps render a step through
+// Intl.RelativeTimeFormat; FieldOps runs on Hermes, which has no
+// RelativeTimeFormat or PluralRules, so it renders the same step from catalog
+// templates with abbreviated units.
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/** From this many days on, a relative time shows as a date. */
+export const RELATIVE_TIME_DATE_FROM_DAYS = 7;
+
+export type RelativeTimeStep =
+  | { readonly unit: "now" }
+  | { readonly unit: "minute" | "hour" | "day"; readonly value: number }
+  | { readonly unit: "date"; readonly at: number };
+
+/** Formats the instant of a "date" step. */
+export type RelativeDateFormatter = (atMs: number) => string;
+
+/** The step for an instant seen at `nowMs`; null when either instant is not a finite number. */
+export function resolveRelativeTimeStep(thenMs: number, nowMs: number): RelativeTimeStep | null {
+  if (!Number.isFinite(thenMs) || !Number.isFinite(nowMs)) return null;
+  // Past-only: a future instant (clock skew) reads as now.
+  const elapsed = Math.max(0, nowMs - thenMs);
+  if (elapsed < MINUTE_MS) return { unit: "now" };
+  if (elapsed < HOUR_MS) return { unit: "minute", value: Math.floor(elapsed / MINUTE_MS) };
+  if (elapsed < DAY_MS) return { unit: "hour", value: Math.floor(elapsed / HOUR_MS) };
+  if (elapsed < RELATIVE_TIME_DATE_FROM_DAYS * DAY_MS) return { unit: "day", value: Math.floor(elapsed / DAY_MS) };
+  return { unit: "date", at: thenMs };
+}
+
+/** A date in the given language and time zone (the runtime's zone when none is given). */
+export function formatRelativeDate(atMs: number, locale: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", timeZone }).format(atMs);
+}
+
+/** One signed unit through Intl.RelativeTimeFormat, as every web relative time renders. */
+export function formatRelativeUnit(value: number, unit: Intl.RelativeTimeFormatUnit, locale: string): string {
+  return new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }).format(value, unit);
+}
+
+/** Web renderer: the rule's step through Intl.RelativeTimeFormat; null for an unreadable instant. */
+export function formatRelativeTime(
+  thenMs: number,
+  nowMs: number,
+  locale: string,
+  formatDate: RelativeDateFormatter = (atMs) => formatRelativeDate(atMs, locale),
+): string | null {
+  const step = resolveRelativeTimeStep(thenMs, nowMs);
+  if (!step) return null;
+  if (step.unit === "date") return formatDate(step.at);
+  return step.unit === "now" ? formatRelativeUnit(0, "second", locale) : formatRelativeUnit(-step.value, step.unit, locale);
+}
+
+/** Template renderer for runtimes without Intl.RelativeTimeFormat: `ui.relativeTime` catalog templates; null for an unreadable instant. */
+export function formatRelativeTimeFromCatalog(
+  thenMs: number,
+  nowMs: number,
+  locale: string,
+  formatDate: RelativeDateFormatter = (atMs) => formatRelativeDate(atMs, locale),
+): string | null {
+  const step = resolveRelativeTimeStep(thenMs, nowMs);
+  if (!step) return null;
+  if (step.unit === "date") return formatDate(step.at);
+  const templates = (resolveUiMessages(locale).ui as { relativeTime: Record<RelativeTimeStep["unit"], string> }).relativeTime;
+  if (step.unit === "now") return templates.now;
+  return templates[step.unit].replace("{count}", new Intl.NumberFormat(locale).format(step.value));
+}

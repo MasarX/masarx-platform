@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Button } from "../button";
-import { createUiTranslator } from "../i18n";
+import { createUiTranslator, formatUiRelativeTime } from "../i18n";
 import { Textarea } from "../textarea";
 import { cn } from "../utils";
 
@@ -24,18 +24,6 @@ type CommentThreadProps = {
   /** Secondary hint shown below the empty message. */
   emptyHint?: string | null;
 };
-
-function formatCommentTime(ts: string): string {
-  const d = new Date(ts);
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 /**
  * Threaded comment display with input for adding new comments.
@@ -87,7 +75,7 @@ export function CommentThread({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-ui-ink">{comment.userName ?? t("unknownUser")}</span>
-                    <time className="text-[10px] text-ui-muted">{formatCommentTime(comment.createdAt)}</time>
+                    <time className="text-[10px] text-ui-muted">{formatUiRelativeTime(comment.createdAt)}</time>
                   </div>
                   <p className="mt-0.5 text-sm text-ui-ink whitespace-pre-wrap">{comment.body}</p>
                 </div>

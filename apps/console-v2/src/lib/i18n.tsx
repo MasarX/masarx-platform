@@ -2,6 +2,7 @@
 // missing keys return the path so they're easy to spot in screenshots.
 import { Fragment, createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { formatRelativeTime } from '@masarx/config';
 import { useIdentity } from './identity';
 import { useResolveSettings } from './queries';
 import { reportError } from './telemetry';
@@ -31,7 +32,7 @@ interface I18nCtx {
   fmtCurrency: (amount: number, currency?: string) => string;
   fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string;
   tCount: (path: string, count: number) => string;
-  /** Time from now in the app locale, such as "5m ago" or "in 2h", in the largest whole unit up to days. */
+  /** Time since an instant through the shared rule (#1453): now, minutes, hours or days in the app locale; a date from 7 days on. */
   fmtRelative: (iso: string | number | Date | null | undefined, now?: number) => string;
 }
 
@@ -144,15 +145,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const fmtRelative = useCallback(
     (iso: string | number | Date | null | undefined, now = Date.now()) => {
       if (iso == null || iso === '') return '—';
-      const ms = new Date(iso).getTime();
-      if (Number.isNaN(ms)) return '—';
-      const s = Math.trunc((ms - now) / 1000);
-      const abs = Math.abs(s);
-      const [value, unit]: [number, Intl.RelativeTimeFormatUnit] =
-        abs < 60 ? [s, 'second'] : abs < 3600 ? [Math.trunc(s / 60), 'minute'] : abs < 86400 ? [Math.trunc(s / 3600), 'hour'] : [Math.trunc(s / 86400), 'day'];
-      return new Intl.RelativeTimeFormat(intlLocale, { style: 'narrow' }).format(value, unit);
+      const date = (at: number) => fmtDateTime(at, { month: 'short', day: 'numeric', year: 'numeric' });
+      return formatRelativeTime(new Date(iso).getTime(), now, intlLocale, date) ?? '—';
     },
-    [intlLocale]
+    [intlLocale, fmtDateTime]
   );
 
   // Keeps the current language on screen until the next catalog has loaded.

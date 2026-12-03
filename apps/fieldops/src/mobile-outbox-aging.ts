@@ -213,18 +213,5 @@ export function pickDeadEntriesForPurge(
   return candidates.slice(0, batchSize).map((c) => c.entry);
 }
 
-export function formatRelativeAge(agoMs: number): string {
-  if (!Number.isFinite(agoMs) || agoMs < MS_PER_MINUTE) {
-    return "just now";
-  }
-  if (agoMs < MS_PER_HOUR) {
-    const minutes = Math.floor(agoMs / MS_PER_MINUTE);
-    return `${minutes}m ago`;
-  }
-  if (agoMs < MS_PER_DAY) {
-    const hours = Math.floor(agoMs / MS_PER_HOUR);
-    return `${hours}h ago`;
-  }
-  const days = Math.floor(agoMs / MS_PER_DAY);
-  return `${days}d ago`;
-}
+// One renderer for the shared relative-time rule on FieldOps (#1453).
+export { formatRelativeAge } from "@masarx/mobile-core";

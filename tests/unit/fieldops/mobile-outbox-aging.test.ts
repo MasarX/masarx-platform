@@ -268,10 +268,14 @@ describe("pickDeadEntriesForPurge", () => {
 });
 
 describe("formatRelativeAge", () => {
+  // Pins "now" for the 7-day date fallback (#1453; QA ruling, condition 3).
+  beforeEach(() => jest.useFakeTimers({ now: NOW }));
+  afterEach(() => jest.useRealTimers());
+
   test("zero and negative intervals are 'just now'", () => {
-    expect(formatRelativeAge(0)).toBe("just now");
-    expect(formatRelativeAge(-5_000)).toBe("just now");
-    expect(formatRelativeAge(30 * 1_000)).toBe("just now");
+    expect(formatRelativeAge(0)).toBe("now");
+    expect(formatRelativeAge(-5_000)).toBe("now");
+    expect(formatRelativeAge(30 * 1_000)).toBe("now");
   });
 
   test("minutes band", () => {
@@ -290,11 +294,11 @@ describe("formatRelativeAge", () => {
   test("days band rounds down", () => {
     expect(formatRelativeAge(1 * DAY)).toBe("1d ago");
     expect(formatRelativeAge(2 * DAY + 3 * HOUR)).toBe("2d ago");
-    expect(formatRelativeAge(10 * DAY)).toBe("10d ago");
+    expect(formatRelativeAge(10 * DAY)).toBe("Apr 11, 2026");
   });
 
   test("non-finite input is 'just now'", () => {
-    expect(formatRelativeAge(Number.NaN)).toBe("just now");
-    expect(formatRelativeAge(Number.POSITIVE_INFINITY)).toBe("just now");
+    expect(formatRelativeAge(Number.NaN)).toBe("now");
+    expect(formatRelativeAge(Number.POSITIVE_INFINITY)).toBe("now");
   });
 });

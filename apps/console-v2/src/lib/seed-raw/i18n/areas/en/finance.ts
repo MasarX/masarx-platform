@@ -254,11 +254,6 @@ const messages = {
       aging: 'Aging',
     },
     missing: '{ref} (missing)',
-    due: {
-      today: 'today',
-      inDays: 'in {n}d',
-      daysAgo: '{n}d ago',
-    },
     aging: {
       chip: 'overdue {age}',
       title: 'Past due by {age}; overdue-aging policy is {days}d',

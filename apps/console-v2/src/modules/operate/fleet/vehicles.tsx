@@ -73,7 +73,7 @@ import {
   ui_list_resource_complete,
 } from '@/lib/api';
 import { readUrlParam } from '@/lib/url-params';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
 
 // ─── Domain types (mirror canonical columns) ──────────────────────────────
 //
@@ -2716,20 +2716,11 @@ function FuelGauge({ value }: { value: number }) {
 }
 
 function RelativeTime({ iso }: { iso: string | null }) {
-  const t = useT();
-  if (!iso) return <span className="mono" style={{ color: 'var(--ink-3)' }}>—</span>;
-  const ts = new Date(iso).getTime();
-  if (Number.isNaN(ts)) {
+  const { fmtRelative } = useI18n();
+  if (!iso || Number.isNaN(new Date(iso).getTime())) {
     return <span className="mono" style={{ color: 'var(--ink-3)' }}>—</span>;
   }
-  const now = Date.now();
-  const diff = Math.max(0, now - ts);
-  const minutes = Math.round(diff / 60_000);
-  let label: string;
-  if (minutes < 1) label = t('fleetVehicles.time.justNow');
-  else if (minutes < 60) label = fill(t('fleetVehicles.time.minutesAgo'), { n: minutes });
-  else if (minutes < 1440) label = fill(t('fleetVehicles.time.hoursAgo'), { n: Math.round(minutes / 60) });
-  else label = fill(t('fleetVehicles.time.daysAgo'), { n: Math.round(minutes / 1440) });
+  const label = fmtRelative(iso);
   return (
     <span className="mono" style={{ fontSize: '11px' }} title={iso}>
       {label}

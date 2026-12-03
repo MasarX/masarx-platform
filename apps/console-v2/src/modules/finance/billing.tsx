@@ -54,7 +54,8 @@ import { useDrawer, useModal, type OpenDrawerOptions } from '@/hooks/useOverlay'
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { useI18n, useT, fill, englishT, type Translate } from '@/lib/i18n';
+import { formatRelativeUnit } from '@masarx/config';
+import { useI18n, useT, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
 import { agingBucket } from './_matcher';
 import { SeamLine } from './_shared';
 import { getLookups } from '@/lib/api';
@@ -490,7 +491,7 @@ export function BillingModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.BILLING_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, locale, fmtCurrency, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
@@ -1286,13 +1287,8 @@ export function BillingModule() {
       render: (_raw, row) => {
         const dueMs = Date.parse(String(row.due_date));
         if (!Number.isFinite(dueMs)) return '—';
-        const diffDays = Math.round((dueMs - now.getTime()) / 86_400_000);
-        const rel =
-          diffDays === 0
-            ? t('billing.due.today')
-            : diffDays > 0
-              ? fill(t('billing.due.inDays'), { n: diffDays })
-              : fill(t('billing.due.daysAgo'), { n: Math.abs(diffDays) });
+        // The one exception to the past-only relative-time rule (#1453): a due date keeps its sign, by day.
+        const rel = formatRelativeUnit(Math.round((dueMs - now.getTime()) / 86_400_000), 'day', resolveIntlLocale(locale));
         return (
           <span title={String(row.due_date)}>
             <span className="mono">{String(row.due_date)}</span>

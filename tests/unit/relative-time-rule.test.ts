@@ -1,0 +1,104 @@
+// Issue #1453: one relative-time rule in @masarx/config, rendered by the web
+// renderer (Intl.RelativeTimeFormat) and the FieldOps template renderer
+// (catalog templates). Expected text is written out by hand from a CI run on
+// the .nvmrc Node; it is never built from Intl, the helpers or a catalog.
+import * as fs from "fs";
+import * as path from "path";
+import {
+  RELATIVE_TIME_DATE_FROM_DAYS,
+  formatRelativeDate,
+  formatRelativeTime,
+  formatRelativeTimeFromCatalog,
+  resolveRelativeTimeStep,
+} from "@masarx/config";
+import * as en from "../../packages/config/messages/en.json";
+import * as ar from "../../packages/config/messages/ar.json";
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+// 22:30 UTC is 01:30 the next day in Riyadh, so the date fallback shows which zone it used.
+const NOW = Date.parse("2026-04-21T22:30:00.000Z");
+const ZONE = "Asia/Riyadh";
+
+describe("relative-time rule", () => {
+  test.each([
+    [0, { unit: "now" }],
+    [30 * SECOND, { unit: "now" }],
+    [MINUTE - 1, { unit: "now" }],
+    [MINUTE, { unit: "minute", value: 1 }],
+    [HOUR - 1, { unit: "minute", value: 59 }],
+    [HOUR, { unit: "hour", value: 1 }],
+    [DAY - 1, { unit: "hour", value: 23 }],
+    [DAY, { unit: "day", value: 1 }],
+    [7 * DAY - 1, { unit: "day", value: 6 }],
+    [7 * DAY, { unit: "date", at: NOW - 7 * DAY }],
+  ])("%s ms ago", (ago, step) => {
+    expect(resolveRelativeTimeStep(NOW - ago, NOW)).toEqual(step);
+  });
+
+  test("a future instant and a negative interval read as now", () => {
+    expect(resolveRelativeTimeStep(NOW + 5 * MINUTE, NOW)).toEqual({ unit: "now" });
+    expect(resolveRelativeTimeStep(NOW + 3 * DAY, NOW)).toEqual({ unit: "now" });
+  });
+
+  test("an unreadable instant has no step", () => {
+    expect(resolveRelativeTimeStep(Number.NaN, NOW)).toBeNull();
+    expect(resolveRelativeTimeStep(NOW, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(formatRelativeTime(Number.NaN, NOW, "en")).toBeNull();
+    expect(formatRelativeTimeFromCatalog(Number.NaN, NOW, "en")).toBeNull();
+  });
+
+  test("dates start at seven days", () => {
+    expect(RELATIVE_TIME_DATE_FROM_DAYS).toBe(7);
+  });
+});
+
+describe.each([
+  {
+    locale: "en",
+    web: { now: "now", minute: "5m ago", hour: "3h ago", day: "6d ago" },
+    catalog: { now: "now", minute: "5m ago", hour: "3h ago", day: "6d ago" },
+    date: "Apr 15, 2026",
+  },
+  {
+    locale: "ar",
+    web: { now: "الآن", minute: "قبل ٥ د", hour: "قبل ٣ س", day: "قبل ٦ أيام" },
+    catalog: { now: "الآن", minute: "قبل ٥ د", hour: "قبل ٣ س", day: "قبل ٦ ي" },
+    date: "١٥ أبريل ٢٠٢٦",
+  },
+])("relative time in $locale", ({ locale, web, catalog, date }) => {
+  const inZone = (at: number) => formatRelativeDate(at, locale, ZONE);
+
+  test.each([
+    ["web", formatRelativeTime, web],
+    ["template", formatRelativeTimeFromCatalog, catalog],
+  ] as const)("%s renderer: steps, clamp and date fallback", (_name, render, text) => {
+    expect(render(NOW, NOW, locale, inZone)).toBe(text.now);
+    expect(render(NOW + 5 * MINUTE, NOW, locale, inZone)).toBe(text.now);
+    expect(render(NOW - 5 * MINUTE, NOW, locale, inZone)).toBe(text.minute);
+    expect(render(NOW - 3 * HOUR, NOW, locale, inZone)).toBe(text.hour);
+    expect(render(NOW - 6 * DAY, NOW, locale, inZone)).toBe(text.day);
+    expect(render(NOW - 7 * DAY, NOW, locale, inZone)).toBe(date);
+  });
+});
+
+describe("catalogs after the consolidation", () => {
+  test("the shared catalogs drop the table-cell copies and hold the templates in both languages", () => {
+    for (const catalog of [en, ar]) {
+      expect((catalog.ui.resourceTable as Record<string, unknown>).cell).toBeUndefined();
+      expect(Object.keys(catalog.ui.relativeTime).sort()).toEqual(["day", "hour", "minute", "now"]);
+    }
+    for (const unit of ["now", "minute", "hour", "day"] as const) {
+      expect(ar.ui.relativeTime[unit]).not.toBe(en.ui.relativeTime[unit]);
+    }
+  });
+
+  test.each(["en", "ar"])("Console V2 %s catalogs drop the hand-written relative-time keys", (lang) => {
+    const area = (name: string) =>
+      fs.readFileSync(path.join(__dirname, "../../apps/console-v2/src/lib/seed-raw/i18n/areas", lang, `${name}.ts`), "utf8");
+    const removed = /\b(justNow|minutesAgo|hoursAgo|daysAgo|seenJustNow|seenMinutes|seenHours|seenDays|secondsAgo|inDays)\s*:/;
+    for (const name of ["shell", "fleet", "finance"]) expect(area(name)).not.toMatch(removed);
+  });
+});

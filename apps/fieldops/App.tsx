@@ -13,7 +13,7 @@ import { buildMobileMapListEntries, buildMobileRealMapModel } from "./src/mobile
 import { assertMobileCommandSelection, hasMobileCommandDisabledState, validateMobileComposerNumberValue,
   isMobileOutboxSyncBatchSuccessful, describeMobileActionReceiptStatus, formatMobileActionReceipt,
   describeMobileOutboxEntry, type MobileActionReceipt } from "./src/mobile-action-feedback";
-import { normalizeOutboxDisplay } from "@masarx/mobile-core";
+import { formatRelativeAge, normalizeOutboxDisplay } from "@masarx/mobile-core";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
@@ -1257,13 +1257,14 @@ function formatConnectivitySummary(input: {
   reasons: string[];
   outboxCount: number;
   lastSyncSuccessAt: string | null;
+  locale: MobileLocaleMode;
 }): string {
   if (input.status === "online") {
     if (!input.lastSyncSuccessAt) return "Healthy connection";
     const lastSyncMs = Date.parse(input.lastSyncSuccessAt);
     if (!Number.isFinite(lastSyncMs)) return "Healthy connection";
-    const minutes = Math.max(0, Math.round((Date.now() - lastSyncMs) / 60_000));
-    return minutes <= 1 ? "Synced just now" : `Last sync ${minutes}m ago`;
+    const time = formatRelativeAge(Date.now() - lastSyncMs, input.locale);
+    return getFieldOpsStrings(input.locale).shell.lastSync.replace("{time}", () => time);
   }
   if (input.status === "offline") {
     return input.outboxCount > 0
@@ -2808,6 +2809,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   );
   const effectiveOnline = connectivitySnapshot.effectiveOnline;
   const connectivityStatus = connectivitySnapshot.status;
+  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
+    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
+    [displayPolicy, localeModeQuery.data]
+  );
   const connectivitySummary = React.useMemo(
     () =>
       formatConnectivitySummary({
@@ -2815,16 +2820,13 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         reasons: connectivitySnapshot.reasons,
         outboxCount,
         lastSyncSuccessAt,
+        locale: selectedLocaleMode,
       }),
-    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount]
+    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
   const shouldShowConnectivityBanner =
     connectivityStatus === "offline" ||
     (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
-  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
-    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
-    [displayPolicy, localeModeQuery.data]
-  );
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({

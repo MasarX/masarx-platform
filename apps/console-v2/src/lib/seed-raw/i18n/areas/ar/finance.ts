@@ -256,11 +256,6 @@ const messages: CatalogShape<typeof English> = {
       aging: 'التقادم',
     },
     missing: '{ref} (مفقود)',
-    due: {
-      today: 'اليوم',
-      inDays: 'بعد {n} يوم',
-      daysAgo: 'منذ {n} يوم',
-    },
     aging: {
       chip: 'متأخرة {age}',
       title: 'متأخرة بمقدار {age}؛ سياسة تقادم المتأخرات {days} يوم',

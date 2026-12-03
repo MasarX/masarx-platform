@@ -3,7 +3,7 @@
 import * as React from "react";
 import { cn } from "./utils";
 import { Badge } from "./badge";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiRelativeTime } from "./i18n";
 
 export type Notification = {
   id: string;
@@ -31,18 +31,6 @@ const typeIcons: Record<string, string> = {
   workflow: "\u2699\uFE0F",
   system: "\uD83D\uDD14",
 };
-
-function formatNotificationTime(timestamp: string): string {
-  const date = new Date(timestamp);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return "now";
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 /**
  * Notification center with bell icon, badge count, and dropdown panel.
@@ -159,7 +147,7 @@ export function NotificationCenter({
                         <p className="mt-0.5 text-xs text-ui-muted line-clamp-2">{notif.body}</p>
                       ) : null}
                       <time className="mt-1 text-[10px] text-ui-muted/60">
-                        {formatNotificationTime(notif.createdAt)}
+                        {formatUiRelativeTime(notif.createdAt)}
                       </time>
                     </div>
                   </button>

@@ -175,7 +175,7 @@ describe("deriveEntryDiagnostics — full per-entry surface", () => {
     expect(diagnostics.idempotencyKeyShort).toBeNull();
     expect(diagnostics.rowKey).toBe("row-2");
     expect(diagnostics.lastErrorTruncated).toBeNull();
-    expect(diagnostics.createdAtRelative).toBe("just now");
+    expect(diagnostics.createdAtRelative).toBe("now");
   });
 
   test("formats relative time across minute / hour / day boundaries", () => {

@@ -55,7 +55,7 @@ export function deriveEntryDiagnostics(
       : 0;
   const createdMs = toEpochMsLoose(entry.created_at);
   const createdAtRelative =
-    createdMs === null ? null : formatRelativeAge(Math.max(0, now - createdMs));
+    createdMs === null ? null : formatRelativeAge(now - createdMs, "en", now);
   const lastErrorTruncated = truncateError(entry.last_error);
   const rowKey = idempotencyKeyShort ?? entry.id;
   return {
