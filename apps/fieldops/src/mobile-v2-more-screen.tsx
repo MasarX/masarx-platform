@@ -5,7 +5,8 @@
 // stays render-pure.
 
 import * as React from "react";
-import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
@@ -25,6 +26,8 @@ import {
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
 
+const Text = createFieldOpsText(NativeText);
+
 export interface MobileV2MoreOutboxEntry {
   readonly id: string;
   readonly label: string;
@@ -37,7 +40,8 @@ export interface MobileV2DriverShiftPanel {
   readonly openedAt: string | null;
   readonly canStart: boolean;
   readonly isMutating: boolean;
-  readonly readinessLabel: string;
+  // null: the More screen shows the catalog device readiness for canStart.
+  readonly readinessLabel: string | null;
   readonly deviceRegistrationFailed?: boolean;
   readonly onStartShift?: () => void;
   readonly onEndShift?: () => void;
@@ -327,7 +331,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {readinessText(props.driverShift.readinessLabel)}
+                      {readinessText(
+                        props.driverShift.readinessLabel ??
+                          (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
+                      )}
                     </Text>
                   </FxCol>
                   <FxStatusDot

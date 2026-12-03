@@ -83,8 +83,14 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Fail closed until image qualification is authorized
+        id: image_preflight
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs preflight
+      - name: Restore pinned database service image archives
+        if: steps.image_preflight.outputs.pinned == 'true'
+        uses: ./.github/actions/ci-pgtap-images
+        with:
+          integration: 'false'
       - &timing_work
         name: Mark workload timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
@@ -154,13 +160,25 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
-          node-version: '24.22.1'
+          node-version-file: .nvmrc
           package-manager-cache: false
+      - name: Restore locked workspace dependencies
+        id: install
+        if: steps.subject.outputs.present == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          restore-only: 'true'
+      - name: Restore pinned pgTAP service image archives
+        if: steps.subject.outputs.present == 'true'
+        uses: ./.github/actions/ci-pgtap-images
       - *timing_work
       - name: 'Run tests: pgTAP and integration shards on a database built from zero'
         id: qualification
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          WORKSPACE_CACHE_HIT: ${{ steps.install.outputs.workspace-cache-hit }}
       - *timing_report
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
@@ -171,7 +189,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       - name: Upload pgTAP summary
+        id: pgtap-summary-upload
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: pgtap-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -183,6 +203,12 @@ jobs:
             ci-reports/pgtap.log
           if-no-files-found: warn
           retention-days: 1
+      - name: Report pgTAP summary upload failure
+        if: ${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}
+        run: |
+          message="pgTAP shard ${PGTAP_SHARD} summary upload failed. See the upload step for details."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
   append-only:
     name: Append-only migrations
@@ -197,9 +223,10 @@ jobs:
       e2e: ${{ steps.changes.outputs.e2e }}
       signed_in_browser: ${{ steps.changes.outputs.signed_in_browser }}
       fieldops_android_detox: ${{ steps.changes.outputs.fieldops_android_detox }}
+      fieldops_android_detox_writes: ${{ steps.changes.outputs.fieldops_android_detox_writes }}
       preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -222,6 +249,7 @@ jobs:
           printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
       - *timing_work
       - name: Migrations are append-only
+        timeout-minutes: 1
         env:
           EVENT: ${{ github.event_name }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -247,8 +275,10 @@ jobs:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
       - name: Check proposed helper behavior
+        timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
+          python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
@@ -270,6 +300,7 @@ jobs:
         run: node scripts/ci-hosted/identity-guard.cjs
       # Last step: it fetches the full commit history without file contents and checks out the candidate head.
       - name: Check candidate commits and added content
+        timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           PRIVACY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -284,7 +315,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 8
     env:
       LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
@@ -313,6 +344,7 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect lint
       - *timing_node
       - &setup_npm
+        id: setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
@@ -344,26 +376,29 @@ jobs:
             exit 0
           fi
           node scripts/edge/verify-npm-import-lock.js
-      - name: Check deploy edge preparation
-        id: edge_prep
+      - name: Detect deploy Edge preparation changes
+        id: edge_prep_inputs
         if: steps.subject.outputs.present == 'true'
         run: |
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
-            .github/workflows/deploy.yml .github/workflows/public-ci.yml .github/actions/label-renderer-runtime \
+            .github/workflows/deploy.yml .github/workflows/public-ci.yml \
+            .github/actions/label-renderer-runtime .github/actions/pinned-deno \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
             supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
             exit 0
           fi
+          printf 'changed=true\n' >> "$GITHUB_OUTPUT"
+      - name: Install pinned Deno
+        if: &prepare-edge steps.edge_prep_inputs.outputs.changed == 'true'
+        uses: ./.github/actions/pinned-deno
+      - name: Check deploy edge preparation
+        id: edge_prep
+        if: *prepare-edge
+        run: |
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
-          mkdir -p "$RUNNER_TEMP/edge-tools"
-          archive="$RUNNER_TEMP/deno.zip"
-          curl --fail --silent --show-error --location https://github.com/denoland/deno/releases/download/v2.9.6/deno-x86_64-unknown-linux-gnu.zip --output "$archive"
-          printf '394f07f4da2bebe6ce6f1e7ce0fa16429b29b08c35e3fac3fe25972676dff4b2  %s\n' "$archive" | sha256sum --check
-          unzip -q "$archive" deno -d "$RUNNER_TEMP/edge-tools"
-          export PATH="$RUNNER_TEMP/edge-tools:$PATH"
           export EDGE_FROZEN_WORKDIR="$RUNNER_TEMP/edge-frozen"
           node scripts/edge/verify-frozen-lock.cjs
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
@@ -392,6 +427,7 @@ jobs:
           EDGE_FROZEN_WORKDIR: ${{ steps.edge_prep.outputs.workdir }}
         run: node scripts/edge/verify-label-renderer-preview.cjs
       - name: Run lint
+        timeout-minutes: 1
         if: steps.subject.outputs.present == 'true'
         env:
           MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
@@ -402,7 +438,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -419,9 +455,10 @@ jobs:
       - *install_locked
       - name: Install pinned Deno
         if: steps.subject.outputs.present == 'true'
-        run: bash scripts/edge/install-pinned-deno.sh
+        uses: ./.github/actions/pinned-deno
       - *timing_work
       - name: Run subject
+        timeout-minutes: 5
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - *timing_report
@@ -474,7 +511,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -500,26 +537,30 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Run subject
+        timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Run Console v2 Vitest
+        timeout-minutes: 8
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand
-      - name: Install Chromium for signed-in checks
-        id: sweep-browser
+      - name: Install lockfile-selected Chromium
+        id: chromium
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && github.event_name == 'pull_request' && (needs.append-only.result != 'success' || needs.append-only.outputs.preview_sweep != 'false') }}
+        uses: ./.github/actions/ci-chromium
+      - &chromium_install_failure
+        name: Report Chromium install failure
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
         run: |
-          if ! node scripts/ci-hosted/tasks.cjs browser-install >/dev/null 2>&1; then
-            echo 'Preview sweep browser setup failed'
-            exit 1
-          fi
+          echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
+          exit 1
       - name: Capture signed-in previews
         id: preview-sweep
         timeout-minutes: 15
-        if: ${{ !cancelled() && steps.sweep-browser.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           FORCE_COLOR: '0'
         run: |
@@ -543,8 +584,9 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - name: Run Next.js Console and Portal signed-in journeys
+        timeout-minutes: 3
         id: console-journeys
-        if: ${{ !cancelled() && steps.sweep-browser.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           SWEEP_LOCALE: en
           SWEEP_CONSOLE_JOURNEYS: '1'
@@ -614,7 +656,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_console != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -631,13 +673,19 @@ jobs:
       - *install_locked
       - *timing_work
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - name: Build and measure Console V2
+        timeout-minutes: 2
+        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs console-v2-speed
       - name: Build present console
+        timeout-minutes: 1
         if: ${{ !cancelled() && steps.subject.outputs.present == 'true' && steps.install.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs build apps/console
       - name: Build Console V2 in live mode
+        timeout-minutes: 2
         id: console-v2-build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
@@ -668,7 +716,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_portal != 'false' || needs.append-only.outputs.build_landing != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 8
     env:
       BUILD_PORTAL: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_portal || '' }}
       BUILD_LANDING: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_landing || '' }}
@@ -691,18 +739,31 @@ jobs:
       - *timing_node
       - *setup_npm
       - *timing_install
-      - *install_locked
+      - name: Locked dependency installation
+        id: install
+        if: steps.subject.outputs.portal == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
       - *timing_work
       - name: Install lockfile-selected Chromium
+        id: chromium
         if: steps.subject.outputs.portal == 'true'
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - name: Build present portal
-        if: steps.subject.outputs.portal == 'true'
+        timeout-minutes: 1
+        if: steps.subject.outputs.portal == 'true' && steps.chromium.outcome == 'success'
         env:
           CI_PORTAL_SPEED: '1'
         run: node scripts/ci-hosted/tasks.cjs build apps/portal
+      - name: Install locked Landing dependencies
+        id: landing_install
+        if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.setup_node.outcome == 'success' }}
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+        run: npm run ci:install:landing
       - name: Build present landing
-        if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.install.outcome == 'success' }}
+        timeout-minutes: 1
+        if: ${{ !cancelled() && steps.landing_install.outcome == 'success' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
         run: node scripts/ci-hosted/tasks.cjs build landing
@@ -712,7 +773,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.e2e != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       SPEED_EVIDENCE_DIR: test-results/speed-evidence
     steps:
@@ -733,12 +794,15 @@ jobs:
       - *timing_install
       - *install_locked
       - name: Install lockfile-selected Chromium
+        id: chromium
         if: steps.subject.outputs.present == 'true' || steps.console.outputs.present == 'true'
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - *timing_work
       - name: 'Run browser tests: synthetic local landing suite'
+        timeout-minutes: 3
         id: landing_e2e
-        if: steps.subject.outputs.present == 'true'
+        if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs landing-e2e
       - name: Report Landing speed measurements
         if: ${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}
@@ -755,14 +819,17 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
+        timeout-minutes: 3
         id: console_a11y
-        if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
+        if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
         run: node scripts/ci-hosted/tasks.cjs console-a11y
       - name: 'Run browser tests: Console V2 seed-mode E2E'
-        if: ${{ !cancelled() && steps.console.outputs.present == 'true' }}
+        timeout-minutes: 2
+        if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         run: node scripts/ci-hosted/tasks.cjs console-seed
+        id: console_seed_e2e
       - *timing_report
       - name: Upload Console V2 axe evidence
         if: ${{ !cancelled() && steps.console_a11y.outcome != 'skipped' }}
@@ -772,6 +839,22 @@ jobs:
           path: test-results/console-a11y/evidence
           if-no-files-found: error
           retention-days: 14
+          include-hidden-files: false
+      - name: Screen Playwright failure output
+        id: playwright_failure_screen
+        if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
+        run: >-
+          node scripts/ci-hosted/privacy-check.cjs --stage-artifacts "$RUNNER_TEMP/playwright-failures"
+          'test-results/landing/**/error-context.md'
+          'test-results/console-seed/**/error-context.md'
+      - name: Upload Playwright failure output
+        if: ${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/playwright-failures
+          if-no-files-found: ignore
+          retention-days: 1
           include-hidden-files: false
       - name: Explain full-app browser exclusion
         run: |
@@ -787,11 +870,14 @@ jobs:
   fieldops-android-detox:
     name: FieldOps Android Detox
     needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false') }}
+    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false' || needs.append-only.outputs.fieldops_android_detox_writes != 'false') }}
     permissions:
       actions: read
       contents: read
     uses: ./.github/workflows/fieldops-android-detox.yml
+    with:
+      run_smoke: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false' }}
+      run_writes: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox_writes != 'false' }}
 
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
@@ -815,9 +901,12 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+      - *chromium_install_failure
       - *timing_work
       - name: Regenerate visual baselines
+        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs visual
       - *timing_report
       - name: Upload visual-baselines
@@ -837,9 +926,11 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 5
     steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+      - name: Review dependency changes
+        timeout-minutes: 1
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
         with:
           fail-on-severity: high
 
@@ -879,7 +970,7 @@ jobs:
               'build-portal-landing': ('build_portal', 'build_landing'),
               'e2e': ('e2e',),
               'signed-in-browser': ('signed_in_browser',),
-              'fieldops-android-detox': ('fieldops_android_detox',),
+              'fieldops-android-detox': ('fieldops_android_detox', 'fieldops_android_detox_writes'),
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')

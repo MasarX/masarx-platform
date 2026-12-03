@@ -231,7 +231,6 @@ export async function signInWithPassword(
       return false;
     }
 
-    await page.waitForTimeout(1_000);
     if (isDemoUser) {
       effectivePassword = await resolveUsableDemoPassword({
         email,

@@ -82,7 +82,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
   const authGate = app === "console" ? CONSOLE_AUTH_GATE : "portal-auth-required";
   let failure = "SIGN_IN_FAILED/FORM_NOT_READY";
   let passwordRequests = 0;
-  let submitted = false;
+  let grantResponseReceived = false;
   try {
     const page = await context.newPage();
     const url = new URL(route, app === "console" ? getConsoleBaseUrl() : getPortalBaseUrl());
@@ -98,6 +98,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
         .and(page.locator('[data-hydrated="true"]'))
         .locator("form");
       await form.waitFor({ state: "visible", timeout });
+      if (new URL(page.url()).origin !== url.origin) throw new Error();
       const method = form.locator('input[type="radio"][name="method"][value="password"]');
       if (await method.count()) await method.check({ timeout });
       await Promise.all([
@@ -123,9 +124,14 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
         page.waitForResponse((result) => isPasswordGrant(result.request()), { timeout }),
         form.locator('button[type="submit"]').click({ timeout }),
       ]);
-      submitted = submission.status === "fulfilled";
-      if (submitted) failure = "SIGN_IN_FAILED/NO_RESPONSE";
-      if (!submitted || response.status === "rejected") throw new Error();
+      if (submission.status === "rejected") throw new Error();
+      if (response.status === "rejected") {
+        failure = passwordRequests === 0
+          ? "SIGN_IN_FAILED/NO_GRANT_REQUEST"
+          : "SIGN_IN_FAILED/GRANT_NO_RESPONSE";
+        throw new Error();
+      }
+      grantResponseReceived = true;
       if (!response.value.ok()) {
         failure = "SIGN_IN_FAILED/REJECTED_" + response.value.status();
         throw new Error();
@@ -146,7 +152,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
       page.off("request", countGrants);
     }
   } catch {
-    const wrongRequestCount = passwordRequests > 1 || (submitted && passwordRequests === 0);
+    const wrongRequestCount = passwordRequests > 1 || (grantResponseReceived && passwordRequests === 0);
     throw new Error(wrongRequestCount ? "SIGN_IN_FAILED/REQUEST_COUNT" : failure);
   }
 }

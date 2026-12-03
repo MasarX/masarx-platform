@@ -40,8 +40,6 @@ async function shot(page: Page, name: string): Promise<void> {
 
 async function selectScreen(page: Page, label: string): Promise<void> {
   await page.getByText(new RegExp(`^${label}$`)).first().click();
-  // Allow the gallery to swap the rendered demo into the phone frame.
-  await page.waitForTimeout(150);
 }
 
 test("driver onboarding chain · login → role-select → pre-shift checklist → pre-shift gate → today/tasks", async ({ page }) => {

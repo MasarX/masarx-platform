@@ -6,8 +6,8 @@ const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
 
 const insertSyntheticShipment = `INSERT INTO public.shipments
-  (id, organization_id, client_id, tracking_number, service_type, status)
-  SELECT id, organization_id, client_id, tracking_number, 'delivery', 'pending' FROM shipment_fixture`;
+  (id, organization_id, client_id, tracking_number, sender_id, recipient_id, service_type, status)
+  SELECT id, organization_id, client_id, tracking_number, sender_id, recipient_id, 'delivery', 'pending' FROM shipment_fixture`;
 
 const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -70,8 +70,8 @@ async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
     await db.query('INSERT INTO public.clients (id, organization_id, name, slug) VALUES ($1, $2, $3, $3)',
       [clientId, organizationId, tag]);
     await seedUser(db, fixture, userId);
-    await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number) AS (
-      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text)
+    await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number, sender_id, recipient_id) AS (
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, NULL::uuid, NULL::uuid)
     ) ${insertSyntheticShipment}`, [shipmentId, organizationId, clientId, tracking]);
     await seedExtra?.(db, fixture, userId);
   });
@@ -165,6 +165,14 @@ function isStagingDeployRef(env) {
     && Boolean(env.STG_RELEASE_REF_PATTERN && env.GITHUB_REF?.match(env.STG_RELEASE_REF_PATTERN));
 }
 
+function verifyFixtureSession(session, userId, exitCode) {
+  mask(session?.access_token, exitCode);
+  mask(session?.refresh_token, exitCode);
+  const claims = decodeJwtPayload(session.access_token);
+  requireFixture(uuid.test(userId) && claims?.role === 'authenticated' && claims.sub === userId, exitCode);
+  return session;
+}
+
 async function withDevFixture(env, options, use) {
   const { prefix, marker, appMetadata, exit, allowStaging } = options;
   const projectRef = env.SUPABASE_PROJECT_REF;
@@ -245,13 +253,7 @@ async function withDevFixture(env, options, use) {
       `${projectUrl}/auth/v1/token?grant_type=password`, { apikey: anonKey }, exit.signIn, 'POST', credentials,
     )) => {
       try {
-        const session = await readSession();
-        const jwt = session?.access_token;
-        mask(jwt, exit.signIn);
-        mask(session?.refresh_token, exit.signIn);
-        const claims = decodeJwtPayload(jwt);
-        requireFixture(claims?.role === 'authenticated' && claims.sub === userId, exit.signIn);
-        return session;
+        return verifyFixtureSession(await readSession(), userId, exit.signIn);
       } catch {
         throw new FixtureError(exit.signIn);
       }
@@ -266,11 +268,13 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) throw failure;
+        if (!cleanupErrors.length) {
+          throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
+        }
       }
     }
   }
   return { result, error, cleanupErrors, cleaned: createAttempted && cleanupErrors.length === 0 };
 }
 
-module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, requireFixture, request, withDevFixture };
+module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture, request, verifyFixtureSession, withDevFixture };

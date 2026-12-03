@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { getVerifiedAccessToken } from "@masarx/auth";
 import { createUiServerClient } from "@masarx/api/server";
-import { Button, EmptyState, createUiTranslator, hasCapability, resolveCapabilitySet, resolveSafeHref } from "@masarx/ui";
+import { Button, EmptyState, createUiTranslator, hasCapability, isAccessRefusalUiError, resolveCapabilitySet, resolveSafeHref } from "@masarx/ui";
 import { ResourcePage } from "../../../_components/resource-page";
 import type { MarketplaceAccess } from "./marketplace-form";
 
@@ -54,8 +54,10 @@ export async function MarketplacePage({ capability, children }: { capability: st
     if (!me?.user?.id || me.user.id !== user.id || !hasCapability(resolveCapabilitySet(capabilities), capability)) return unavailable();
     const scopeKey = `${me?.org?.id ?? ""}/${me?.access_scope?.scope_type ?? ""}/${me?.access_scope?.scope_id ?? ""}`;
     return await children({ userId: user.id, capabilities, scopeKey }, ui);
-  } catch {
-    return unavailable();
+  } catch (error) {
+    // A refusal keeps the access-denied state; any other failure reaches the app error page with Try again (#1526).
+    if (isAccessRefusalUiError(error)) return unavailable();
+    throw error;
   }
 }
 

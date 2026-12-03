@@ -1,11 +1,13 @@
 import { Skeleton } from "./skeleton";
+import { createUiTranslator } from "./i18n";
 
 /**
  * Skeleton placeholder matching the ResourceDetail layout structure.
  */
 export function ResourceDetailSkeleton() {
+  const t = createUiTranslator("ui.skeleton");
   return (
-    <div className="py-2 space-y-4" role="status" aria-busy="true" aria-label="Loading details">
+    <div className="py-2 space-y-4" role="status" aria-busy="true" aria-label={t("loadingDetails")}>
       <Skeleton aria-hidden className="h-4 w-24" />
       <div className="space-y-2">
         <Skeleton aria-hidden className="h-3 w-36" />

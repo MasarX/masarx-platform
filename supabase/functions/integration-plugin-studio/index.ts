@@ -6,11 +6,13 @@ import { projectStudioPayload } from "./studio-response.mjs";
 import { isPublicIpAddress } from "../api-caller/egress.mjs";
 import {
   buildErrorEnvelope,
+  databaseErrorCodeForLog,
   extractToken,
   logStructured,
   parseRequestBody,
   readEnv,
   resolveCorrelationId,
+  resolveSupabaseUrl,
   resolveTraceContext,
 } from "./_shared/mod.mjs";
 
@@ -68,7 +70,6 @@ type NormalizedContract = {
 };
 
 const SERVICE_NAME = "integration-plugin-studio";
-const LOCAL_EDGE_SUPABASE_HOSTS = new Set(["kong", "rvzwwjlztwwisjthghnipgjr.example.invalid"]);
 
 const SUPABASE_URL = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
 const SUPABASE_ANON_KEY = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
@@ -232,24 +233,6 @@ const errorResponse = (
     correlationId,
     trace,
   );
-};
-
-const resolveSupabaseUrl = (req: Request) => {
-  const rawUrl = asString(SUPABASE_URL);
-  if (!rawUrl) return "";
-  try {
-    const configured = new URL(rawUrl);
-    const requestUrl = new URL(req.url);
-    if (
-      /^(127\.0\.0\.1|localhost)$/i.test(requestUrl.hostname) &&
-      LOCAL_EDGE_SUPABASE_HOSTS.has(configured.hostname.toLowerCase())
-    ) {
-      return requestUrl.origin;
-    }
-    return configured.origin;
-  } catch {
-    return rawUrl.replace(/\/+$/g, "");
-  }
 };
 
 const resolveEndpoint = (req: Request, body: JsonRecord): StudioEndpoint | null => {
@@ -1742,7 +1725,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  const supabaseUrl = resolveSupabaseUrl(req);
+  const supabaseUrl = resolveSupabaseUrl(SUPABASE_URL);
   const userClient = createUserClient(supabaseUrl, token);
   const studioResponse = async (
     status: number, payload: JsonRecord, responseOrigin: string | null,
@@ -1751,7 +1734,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     try {
       const projected = await projectStudioPayload(userClient, payload);
       return jsonResponse(status, projected, responseOrigin, responseCorrelationId, responseTrace);
-    } catch {
+    } catch (error) {
+      logStructured("error", "edge.integration_plugin_studio.redaction_failed", {
+        service: SERVICE_NAME,
+        correlation_id: responseCorrelationId,
+        endpoint,
+        rpc_error_code: databaseErrorCodeForLog(asRecord(error)?.code) ?? "unclassified",
+      });
       const denied = status === 403 ? asRecord(payload.error) : null;
       if (denied) {
         const deniedCode = asString(denied.code);

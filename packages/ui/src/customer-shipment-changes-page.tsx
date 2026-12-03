@@ -11,6 +11,7 @@ import {
 import { formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildHref } from "./url";
+import { createUiTranslator } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -36,17 +37,25 @@ const FILTER_KEYS = [
   "detail_layout",
 ] as const;
 
-const FIELD_LABELS: Record<string, string> = {
-  promised_delivery_date: "Promised delivery date",
-  "address.raw_input": "Requested address",
-  "address.short_national_address": "Short national address",
-  "address.landmark": "Landmark",
-  landmark: "Landmark",
-  "address.drop_point": "Drop-point details",
-  drop_point: "Drop-point details",
-  "address.map_pin": "Map pin",
-  notes: "Customer notes",
+type Translator = ReturnType<typeof createUiTranslator>;
+
+// Catalog keys under `ui`; the delivery date reuses the shipment amend label.
+const FIELD_LABEL_KEYS: Record<string, string> = {
+  promised_delivery_date: "shipmentAmendCancel.promisedDeliveryDate",
+  "address.raw_input": "customerShipmentChanges.fields.requestedAddress",
+  "address.short_national_address": "customerShipmentChanges.fields.shortNationalAddress",
+  "address.landmark": "customerShipmentChanges.fields.landmark",
+  landmark: "customerShipmentChanges.fields.landmark",
+  "address.drop_point": "customerShipmentChanges.fields.dropPoint",
+  drop_point: "customerShipmentChanges.fields.dropPoint",
+  "address.map_pin": "customerShipmentChanges.fields.mapPin",
+  notes: "customerShipmentChanges.fields.customerNotes",
 };
+
+function fieldLabel(tUi: Translator, field: string) {
+  const key = FIELD_LABEL_KEYS[field];
+  return key ? tUi(key) : field.replaceAll(".", " -> ");
+}
 
 function firstValue(value: string | string[] | undefined) {
   if (Array.isArray(value)) return value[0];
@@ -70,16 +79,16 @@ function stringArrayValue(value: unknown): string[] {
     .filter(Boolean);
 }
 
-function resolveOutcome(value: string | null) {
-  if (value === "applied") return { label: "Applied", tone: "success" as const };
-  if (value === "rejected") return { label: "Rejected", tone: "danger" as const };
-  return { label: "Needs review", tone: "warning" as const };
+function resolveOutcome(value: string | null, t: Translator) {
+  if (value === "applied") return { label: t("tabs.applied"), tone: "success" as const };
+  if (value === "rejected") return { label: t("tabs.rejected"), tone: "danger" as const };
+  return { label: t("tabs.needsReview"), tone: "warning" as const };
 }
 
-function resolveRequestTypeLabel(value: string | null) {
-  if (value === "reschedule_date") return "Reschedule date";
-  if (value === "location_change") return "Location change";
-  return "Shipment change";
+function resolveRequestTypeLabel(value: string | null, t: Translator) {
+  if (value === "reschedule_date") return t("requestTypes.rescheduleDate");
+  if (value === "location_change") return t("requestTypes.locationChange");
+  return t("requestTypes.shipmentChange");
 }
 
 function normalizeChangedFields(fields: string[]) {
@@ -117,32 +126,34 @@ function pathValue(snapshot: Snapshot | null, field: string) {
   }, snapshot);
 }
 
-function formatSnapshotValue(value: unknown): string {
-  if (value === null || value === undefined) return "Not available";
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!trimmed) return "Not available";
-    return trimmed;
-  }
+// Null means no value; the row shows the catalog's "not available" text instead.
+function formatSnapshotValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value.trim() || null;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) {
-    const items: string[] = value
+    const items = value
       .map((entry) => formatSnapshotValue(entry))
-      .filter((entry) => entry !== "Not available");
-    return items.length ? items.join(", ") : "Not available";
+      .filter((entry): entry is string => entry !== null);
+    return items.length ? items.join(", ") : null;
   }
   try {
     return JSON.stringify(value);
   } catch {
-    return "Not available";
+    return null;
   }
 }
 
-function buildSnapshotRows(snapshot: Snapshot | null, fields: string[]) {
+function buildSnapshotRows(
+  snapshot: Snapshot | null,
+  fields: string[],
+  t: Translator,
+  tUi: Translator,
+) {
   return fields.map((field) => ({
     key: field,
-    label: FIELD_LABELS[field] ?? field.replaceAll(".", " -> "),
-    value: formatSnapshotValue(pathValue(snapshot, field)),
+    label: fieldLabel(tUi, field),
+    value: formatSnapshotValue(pathValue(snapshot, field)) ?? t("notAvailable"),
   }));
 }
 
@@ -185,6 +196,8 @@ export async function CustomerShipmentChangesPage({
   defaultOutcome = "all",
 }: CustomerShipmentChangesPageProps) {
   const ui = createUiServerClient();
+  const t = createUiTranslator("ui.customerShipmentChanges");
+  const tUi = createUiTranslator("ui");
   let meError: string | null = null;
   let capabilities: string[] = [];
 
@@ -192,7 +205,7 @@ export async function CustomerShipmentChangesPage({
     const me = await ui.me();
     capabilities = me?.capabilities ?? [];
   } catch (error) {
-    meError = formatUiError(error, "Unable to load current reviewer profile.");
+    meError = formatUiError(error, t("profileLoadFailed"));
   }
 
   const canReview = hasCapability(
@@ -222,25 +235,25 @@ export async function CustomerShipmentChangesPage({
   const filterTabs = [
     {
       key: "pending_review",
-      label: "Needs review",
+      label: t("tabs.needsReview"),
       active: selectedOutcome === "pending_review",
       href: buildTabHref(baseHref, searchParams, "pending_review"),
     },
     {
       key: "applied",
-      label: "Applied",
+      label: t("tabs.applied"),
       active: selectedOutcome === "applied",
       href: buildTabHref(baseHref, searchParams, "applied"),
     },
     {
       key: "rejected",
-      label: "Rejected",
+      label: t("tabs.rejected"),
       active: selectedOutcome === "rejected",
       href: buildTabHref(baseHref, searchParams, "rejected"),
     },
     {
       key: "all",
-      label: "All",
+      label: t("tabs.all"),
       active: selectedOutcome === "all",
       href: buildTabHref(baseHref, searchParams, "all"),
     },
@@ -254,8 +267,7 @@ export async function CustomerShipmentChangesPage({
       appBasePath={appBasePath}
       baseHref={baseHref}
       description={
-        description ??
-        "Review customer-requested shipment changes, compare before/requested/current values, and apply or reject them."
+        description ?? t("pageDescription")
       }
       testIdPrefix={testIdPrefix}
       headerActions={
@@ -283,8 +295,8 @@ export async function CustomerShipmentChangesPage({
           (stringValue(detail.status) === "resolved" && stringValue(detail.status_reason) === "applied"
             ? "applied"
             : "pending_review");
-        const outcomeBadge = resolveOutcome(requestOutcome);
-        const requestTypeLabel = resolveRequestTypeLabel(requestType);
+        const outcomeBadge = resolveOutcome(requestOutcome, t);
+        const requestTypeLabel = resolveRequestTypeLabel(requestType, t);
         const requesterChannel = stringValue(detail.requester_channel) ?? stringValue(metadata?.requester_channel);
         const changeSummary = stringValue(detail.change_summary) ?? stringValue(metadata?.change_summary);
         const beforeSnapshot = recordValue(metadata?.before_snapshot);
@@ -295,24 +307,24 @@ export async function CustomerShipmentChangesPage({
         const changedFields = normalizeChangedFields(
           stringArrayValue(detail.changed_fields ?? metadata?.changed_fields),
         );
-        const beforeRows = buildSnapshotRows(beforeSnapshot, changedFields);
-        const requestedRows = buildSnapshotRows(requestedSnapshot, changedFields);
-        const currentRows = buildSnapshotRows(currentSnapshot, changedFields);
+        const beforeRows = buildSnapshotRows(beforeSnapshot, changedFields, t, tUi);
+        const requestedRows = buildSnapshotRows(requestedSnapshot, changedFields, t, tUi);
+        const currentRows = buildSnapshotRows(currentSnapshot, changedFields, t, tUi);
 
         let blockedMessage: string | undefined;
         if (!canReview) {
           blockedMessage = meError
-            ? `Reviewer context unavailable: ${meError}`
-            : "Your account is missing manual_review.resolve capability.";
+            ? t("reviewerUnavailable", { error: meError })
+            : t("noReviewPermission");
         } else if (stringValue(detail.status) === "resolved") {
-          blockedMessage = "This shipment change is already resolved.";
+          blockedMessage = t("alreadyResolved");
         }
 
         return (
           <div className="space-y-4">
             <Section
-              title="Change review"
-              description="Compare what the customer requested against the original and current shipment state."
+              title={t("sections.changeReview")}
+              description={t("sections.changeReviewDescription")}
               collapsible
               collapseKey="customer-shipment-changes.review"
             >
@@ -323,7 +335,7 @@ export async function CustomerShipmentChangesPage({
                   {requesterChannel ? <Badge tone="neutral">{requesterChannel}</Badge> : null}
                   {stringValue(detail.shipment_status_snapshot) ? (
                     <span className="text-xs">
-                      Shipment status: {stringValue(detail.shipment_status_snapshot)}
+                      {t("shipmentStatus", { status: stringValue(detail.shipment_status_snapshot) ?? "" })}
                     </span>
                   ) : null}
                 </div>
@@ -338,7 +350,7 @@ export async function CustomerShipmentChangesPage({
                   <div className="flex flex-wrap gap-2">
                     {changedFields.map((field) => (
                       <Badge key={field} tone="accent">
-                        {FIELD_LABELS[field] ?? field}
+                        {fieldLabel(tUi, field)}
                       </Badge>
                     ))}
                   </div>
@@ -346,11 +358,11 @@ export async function CustomerShipmentChangesPage({
 
                 <div className="grid gap-4 lg:grid-cols-3">
                   <div className="rounded-xl border border-ui-border bg-ui-surface/70 p-4">
-                    <div className="mb-3 text-sm font-semibold text-ui-ink">Before</div>
+                    <div className="mb-3 text-sm font-semibold text-ui-ink">{t("columns.before")}</div>
                     <div className="space-y-3 text-sm text-ui-muted">
                       {beforeRows.map((row) => (
                         <div key={`before-${row.key}`} className="space-y-1">
-                          <div className="text-xs uppercase tracking-wide text-ui-muted/80">{row.label}</div>
+                          <div className="text-xs uppercase tracking-wide text-ui-muted">{row.label}</div>
                           <div className="rounded-lg bg-ui-paper/70 px-3 py-2 text-ui-ink">{row.value}</div>
                         </div>
                       ))}
@@ -358,11 +370,11 @@ export async function CustomerShipmentChangesPage({
                   </div>
 
                   <div className="rounded-xl border border-ui-border bg-ui-surface/70 p-4">
-                    <div className="mb-3 text-sm font-semibold text-ui-ink">Requested</div>
+                    <div className="mb-3 text-sm font-semibold text-ui-ink">{t("columns.requested")}</div>
                     <div className="space-y-3 text-sm text-ui-muted">
                       {requestedRows.map((row) => (
                         <div key={`requested-${row.key}`} className="space-y-1">
-                          <div className="text-xs uppercase tracking-wide text-ui-muted/80">{row.label}</div>
+                          <div className="text-xs uppercase tracking-wide text-ui-muted">{row.label}</div>
                           <div className="rounded-lg bg-ui-paper/70 px-3 py-2 text-ui-ink">{row.value}</div>
                         </div>
                       ))}
@@ -371,12 +383,12 @@ export async function CustomerShipmentChangesPage({
 
                   <div className="rounded-xl border border-ui-border bg-ui-surface/70 p-4">
                     <div className="mb-3 text-sm font-semibold text-ui-ink">
-                      {requestOutcome === "applied" ? "Current / Applied" : "Current"}
+                      {requestOutcome === "applied" ? t("columns.currentApplied") : t("columns.current")}
                     </div>
                     <div className="space-y-3 text-sm text-ui-muted">
                       {currentRows.map((row) => (
                         <div key={`current-${row.key}`} className="space-y-1">
-                          <div className="text-xs uppercase tracking-wide text-ui-muted/80">{row.label}</div>
+                          <div className="text-xs uppercase tracking-wide text-ui-muted">{row.label}</div>
                           <div className="rounded-lg bg-ui-paper/70 px-3 py-2 text-ui-ink">{row.value}</div>
                         </div>
                       ))}
@@ -386,33 +398,29 @@ export async function CustomerShipmentChangesPage({
 
                 {lastApplyError ? (
                   <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-xs text-ui-muted">
-                    Last apply error
-                    {stringValue(lastApplyError.code) ? ` (${stringValue(lastApplyError.code)})` : ""}
-                    {stringValue(lastApplyError.message)
-                      ? `: ${stringValue(lastApplyError.message)}`
-                      : "."}
+                    {formatUiError(lastApplyError, t("lastApplyError"))}
                   </div>
                 ) : null}
 
                 {reviewReason ? (
                   <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-xs text-ui-muted">
-                    Review reason: {reviewReason}
+                    {t("reviewReasonValue", { reason: reviewReason })}
                   </div>
                 ) : null}
               </div>
             </Section>
 
             <Section
-              title="Reviewer action"
-              description="Approve to apply the canonical shipment change or reject it with context."
+              title={t("sections.reviewerAction")}
+              description={t("sections.reviewerActionDescription")}
               collapsible
               collapseKey="customer-shipment-changes.resolve"
             >
               <CustomerShipmentChangeReviewForm
                 supportCaseId={detailId}
                 decisionOptions={[
-                  { value: "approved", label: "Approve and apply change" },
-                  { value: "rejected", label: "Reject customer change" },
+                  { value: "approved", label: t("decisions.approve") },
+                  { value: "rejected", label: t("decisions.reject") },
                 ]}
                 disabled={Boolean(blockedMessage)}
                 disabledMessage={blockedMessage}

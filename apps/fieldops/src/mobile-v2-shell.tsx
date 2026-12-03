@@ -11,12 +11,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
+  Text as NativeText,
   View,
   type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
@@ -53,6 +54,8 @@ import type {
   MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
 import { useMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
 // FxFrame — root container with safe-area-aware padding. Replaces the

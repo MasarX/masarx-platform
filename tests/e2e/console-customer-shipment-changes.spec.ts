@@ -108,7 +108,7 @@ test.describe("console customer shipment changes", () => {
     ).toContainText("already resolved");
     await expect(
       page.locator('[data-testid$="-review-success"]'),
-    ).toContainText("Backend readback:");
+    ).toContainText("Shipment change approved and applied. Saved details:");
     await page.screenshot({
       path: testInfo.outputPath("customer-shipment-changes-detail-applied.png"),
       fullPage: true,

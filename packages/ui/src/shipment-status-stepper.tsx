@@ -103,7 +103,7 @@ export function ShipmentStatusStepper({
       className={cn("w-full", className)}
       data-testid={testIdPrefix ? `${testIdPrefix}-status-stepper` : undefined}
       role="group"
-      aria-label={t.has?.("ariaLabel") ? t("ariaLabel") : "Shipment status"}
+      aria-label={t("ariaLabel")}
     >
       <div className="flex items-center justify-between">
         {steps.map((step, index) => {
@@ -127,13 +127,13 @@ export function ShipmentStatusStepper({
                   className={cn(
                     "flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-semibold transition-all",
                     isCompleted &&
-                      "border-emerald-500 bg-emerald-500 text-white",
+                      "border-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success))] text-ui-surface",
                     isCurrent &&
                       !isFailed &&
-                      "border-blue-500 bg-blue-50 text-blue-700 ring-4 ring-blue-100 dark:bg-blue-950 dark:text-blue-300 dark:ring-blue-900/40",
+                      "border-ui-accent bg-ui-accent-soft text-ui-ink ring-4 ring-ui-accent/20",
                     isCurrent &&
                       isFailed &&
-                      "border-amber-500 bg-amber-50 text-amber-700 ring-4 ring-amber-100 dark:bg-amber-950 dark:text-amber-300 dark:ring-amber-900/40",
+                      "border-[rgb(var(--ui-warning))] bg-[rgb(var(--ui-warning)/0.12)] text-[rgb(var(--ui-warning))] ring-4 ring-[rgb(var(--ui-warning)/0.2)]",
                     isFuture &&
                       "border-ui-border/60 bg-ui-surface text-ui-muted"
                   )}
@@ -158,10 +158,10 @@ export function ShipmentStatusStepper({
                 </div>
                 <span
                   className={cn(
-                    "mt-1.5 text-center text-[10px] leading-tight",
-                    isCompleted && "font-medium text-emerald-700 dark:text-emerald-400",
-                    isCurrent && !isFailed && "font-semibold text-blue-700 dark:text-blue-300",
-                    isCurrent && isFailed && "font-semibold text-amber-700 dark:text-amber-300",
+                    "mt-1.5 text-center text-xs leading-tight",
+                    isCompleted && "font-medium text-[rgb(var(--ui-success))]",
+                    isCurrent && !isFailed && "font-semibold text-ui-accent",
+                    isCurrent && isFailed && "font-semibold text-[rgb(var(--ui-warning))]",
                     isFuture && "text-ui-muted"
                   )}
                 >
@@ -175,7 +175,7 @@ export function ShipmentStatusStepper({
                   className={cn(
                     "mx-1 h-0.5 flex-1 rounded-full transition-colors",
                     index < currentIndex
-                      ? "bg-emerald-500"
+                      ? "bg-[rgb(var(--ui-success))]"
                       : "bg-ui-border/40"
                   )}
                   aria-hidden="true"

@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "../utils";
+import { createUiTranslator } from "../i18n";
 import type { CellDisplay } from "./cell-display";
 import type { ResourceColumn } from "./columns";
 import {
@@ -24,13 +25,14 @@ function CellDateDisplay({ value }: { value: string }) {
   const now = Date.now();
   const diff = now - date.getTime();
   const days = Math.round(diff / 86_400_000);
+  const t = createUiTranslator("ui.resourceTable.cell");
   const relative =
     days === 0
-      ? "Today"
+      ? t("today")
       : days === 1
-        ? "Yesterday"
+        ? t("yesterday")
         : days > 0 && days < 30
-          ? `${days}d ago`
+          ? t("daysAgo", { days })
           : null;
   return (
     <span className="whitespace-nowrap" title={relative ?? value}>
@@ -58,7 +60,7 @@ function CellIdDisplay({ value }: { value: string }) {
   const display = isUuid ? `${value.slice(0, 8)}…` : value;
   return (
     <span
-      className="inline-flex items-center gap-1 font-mono text-[11px] text-ui-muted"
+      className="inline-flex items-center gap-1 font-mono text-xs text-ui-muted"
       title={value}
     >
       <span className="truncate max-w-[100px]">{display}</span>
@@ -210,7 +212,7 @@ export function renderTypedCell(
       </span>
       {cellDisplay.secondary ? (
         <span
-          className="block truncate text-[10px] text-ui-muted"
+          className="block truncate text-xs text-ui-muted"
           style={textColor ? { color: textColor } : undefined}
           title={cellDisplay.secondaryTitle}
         >

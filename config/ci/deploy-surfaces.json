@@ -1465,6 +1465,7 @@
           "^\\.github/",
           "^config/ci/",
           "^scripts/ops/ci/",
+          "^scripts/qa/verify-dev-edge-(?:startup|smoke)\\.cjs$",
           "^scripts/deploy/console-v2-dev\\.mjs$",
           "^tooling/apps/console-v2-worker/",
           "^scripts/ops/security-(?:audit-inventory|scan-gate)\\.js$",
@@ -1501,6 +1502,21 @@
         "propagates_to_surface_ids": []
       },
       {
+        "impact_id": "integration",
+        "display_name": "Hosted Jest integration",
+        "impact_tags": [
+          "integration"
+        ],
+        "include_re": [
+          "^tests/integration/"
+        ],
+        "exclude_re": [],
+        "required_suites": [
+          "integration"
+        ],
+        "propagates_to_surface_ids": []
+      },
+      {
         "impact_id": "shared_client_runtime",
         "display_name": "Shared client runtime fanout",
         "impact_tags": [
@@ -1532,6 +1548,7 @@
           "^config/"
         ],
         "exclude_re": [
+          "^scripts/qa/verify-dev-edge-(?:startup|smoke)\\.cjs$",
           "^scripts/frontend/",
           "^scripts/ops/audit/auth-email-url-audit\\.js$",
           "^scripts/ops/ci/",

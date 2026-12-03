@@ -263,7 +263,7 @@ export function RelatedResourceTableClient({
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-ui-ink">{title}</span>
                     {orderValue ? (
-                      <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-[10px] text-ui-muted">
+                      <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-xs text-ui-muted">
                         {orderValue}
                       </span>
                     ) : null}
