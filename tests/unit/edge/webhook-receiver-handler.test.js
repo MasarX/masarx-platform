@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
-const { webcrypto } = require('crypto');
+const { createHmac, webcrypto } = require('crypto');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const functionsRoot = path.join(repoRoot, 'supabase/functions');
@@ -533,8 +533,9 @@ describe('webhook full entrypoint canonical identity', () => {
 
   describe('hosted webhook preflight', () => {
     const origin = 'https://console.example.test';
+    const receiverUrl = 'https://edge.example.test/functions/v1/webhook-receiver';
     const preflight = requestOrigin => new Request(
-      'https://edge.example.test/functions/v1/webhook-receiver',
+      receiverUrl,
       {
         method: 'OPTIONS',
         headers: {
@@ -558,9 +559,13 @@ describe('webhook full entrypoint canonical identity', () => {
 
     test.each([
       [origin, 'https://unlisted.example.invalid'],
+      [origin, 'http://console.example.test'],
+      [origin, 'https://console.example.test:8443'],
+      [origin, 'https://other.console.example.test'],
       [undefined, origin],
       ['', origin],
       ['*', origin],
+      [`${origin},*`, origin],
     ])('refuses hosted preflight with config %j and origin %s', async (configured, requestOrigin) => {
       const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: configured } });
       const response = await app.handler(preflight(requestOrigin));
@@ -571,6 +576,36 @@ describe('webhook full entrypoint canonical identity', () => {
       expect(response.headers.has('access-control-allow-methods')).toBe(false);
       await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
       expect(app.calls).toEqual([]);
+    });
+
+    test('forwards a signed server POST without an Origin header to intake', async () => {
+      const body = '{"event":{"id":"signed-server-post","type":"shipment.created"}}';
+      const signature = createHmac('sha256', 'fixture-signing-key').update(body).digest('hex');
+      const sourceToken = 'fixture-source-token';
+      const app = loadHandler({
+        env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: `${origin},*` },
+        result: { status: 202, body: { status: 'accepted_async' } },
+      });
+      const response = await app.handler(new Request(receiverUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-webhook-token': sourceToken,
+          'x-signature': signature,
+        },
+        body,
+      }));
+      await app.drain();
+
+      expect(response.status).toBe(202);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(app.calls).toHaveLength(1);
+      expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
+      expect(app.calls[0].body).toMatchObject({
+        p_token: sourceToken,
+        p_raw_body: body,
+        p_headers: { 'x-signature': signature },
+      });
     });
   });
 
