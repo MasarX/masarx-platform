@@ -161,6 +161,52 @@ unzip() { printf 'unpacked\n'; }
     expect(landing).toMatch(/^  retries: 0,$/m);
   });
 
+  test('keeps landing specs on the hosted test timeout and logs the active case', () => {
+    const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
+    const configModule = { exports: {} };
+    runInNewContext(fs.readFileSync(configFile, 'utf8'), {
+      module: configModule,
+      __dirname: path.dirname(configFile),
+      process: { env: { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' } },
+      require: name => name === '@playwright/test' ? { defineConfig: config => config } : require(name),
+    });
+    const config = configModule.exports;
+    expect(config.timeout).toBe(60_000);
+    expect(config.reporter).toEqual([
+      ['list', { printFailuresInline: true }],
+      ['./playwright.landing-progress.cjs'],
+      ['json'],
+    ]);
+
+    const timeoutOverrides = fs.readdirSync(config.testDir)
+      .filter(file => file.endsWith('.ts'))
+      .filter(file => /\btest\.(?:setTimeout|slow)\s*\(/.test(
+        fs.readFileSync(path.join(config.testDir, file), 'utf8'),
+      ));
+    expect(timeoutOverrides).toEqual([]);
+
+    const Reporter = require(path.resolve(path.dirname(configFile), config.reporter[1][0]));
+    const reporter = new Reporter();
+    const testCase = {
+      location: { file: path.resolve('tests/landing-e2e/example.spec.ts'), line: 12, column: 5 },
+      titlePath: () => ['', 'landing', 'example.spec.ts', 'public tracking', 'checks keyboard focus'],
+    };
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const worker = { parallelIndex: 1 };
+      reporter.onTestBegin(testCase, worker);
+      reporter.onStepBegin(testCase, worker, { category: 'test.step', title: 'Tab through results' });
+      reporter.onStepBegin(testCase, worker, { category: 'pw:api', title: 'keyboard.press' });
+      const file = path.join('tests', 'landing-e2e', 'example.spec.ts');
+      expect(log.mock.calls).toEqual([
+        [`[landing worker 1] START ${file}:12:5 › public tracking › checks keyboard focus`],
+        ['[landing worker 1] STEP Tab through results'],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   test('fits the 20-job cap on pull request and merge group graphs with both Detox jobs', () => {
     const jobs = Object.entries(workflow.jobs)
       .filter(([name]) => name !== 'visual-baselines' && name !== 'dependency-review')
