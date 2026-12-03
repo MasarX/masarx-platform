@@ -11,7 +11,7 @@ const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select } = require('./changes.cjs');
+const { changedPaths, select, selectPreviewSweep } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -335,6 +335,10 @@ for (const [expected, files] of [
   }
 }
 assert.ok(journeyGates.every(gate => select()[gate]));
+for (const file of ['.gitattributes', '.npmrc', '.nvmrc']) {
+  assert.deepEqual(select([file]), select(), file);
+  assert.equal(selectPreviewSweep([file]), true, file);
+}
 const withoutJourneys = Object.fromEntries(journeyGates.map(gate => [gate, false]));
 for (const file of ['unknown/path.ts', 'unknown/path.md', 'synthetic.mdx',
   'docs/synthetic/manifest.yaml', 'config/synthetic.json']) {
