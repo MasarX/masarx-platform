@@ -51,7 +51,7 @@ describe("relative-time rule", () => {
   test("an unreadable instant has no step", () => {
     expect(resolveRelativeTimeStep(Number.NaN, NOW)).toBeNull();
     expect(resolveRelativeTimeStep(NOW, Number.POSITIVE_INFINITY)).toBeNull();
-    expect(formatRelativeTime(Number.NaN, NOW, "en")).toBeNull();
+    expect(formatRelativeTime(Number.NaN, NOW, "en", ZONE)).toBeNull();
     expect(formatRelativeTimeFromTemplates(Number.NaN, NOW, "en", en.ui.relativeTime)).toBeNull();
   });
 
@@ -80,8 +80,11 @@ describe.each([
   const fromTemplates = (then: number, now: number, lang: string, formatDate: RelativeDateFormatter) =>
     formatRelativeTimeFromTemplates(then, now, lang, templates, formatDate);
 
+  // The web renderer takes the display zone itself (#1453 finding 2); the template renderer takes a date formatter.
+  const webInZone = (then: number, now: number, lang: string, _formatDate: RelativeDateFormatter) =>
+    formatRelativeTime(then, now, lang, ZONE);
   test.each([
-    ["web", formatRelativeTime, web],
+    ["web", webInZone, web],
     ["template", fromTemplates, catalog],
   ] as const)("%s renderer: steps, clamp and date fallback", (_name, render, text) => {
     expect(render(NOW, NOW, locale, inZone)).toBe(text.now);

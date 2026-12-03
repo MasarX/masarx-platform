@@ -145,10 +145,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const fmtRelative = useCallback(
     (iso: string | number | Date | null | undefined, now = Date.now()) => {
       if (iso == null || iso === '') return '—';
-      const date = (at: number) => fmtDateTime(at, { month: 'short', day: 'numeric', year: 'numeric' });
-      return formatRelativeTime(new Date(iso).getTime(), now, intlLocale, date) ?? '—';
+      return formatRelativeTime(new Date(iso).getTime(), now, intlLocale, timeZone) ?? '—';
     },
-    [intlLocale, fmtDateTime]
+    [intlLocale, timeZone]
   );
 
   // Keeps the current language on screen until the next catalog has loaded.

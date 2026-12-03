@@ -23,6 +23,8 @@ type CommentThreadProps = {
   emptyMessage?: string | null;
   /** Secondary hint shown below the empty message. */
   emptyHint?: string | null;
+  /** Display time zone (IANA) for comment dates 7 days and older. */
+  timeZone: string;
 };
 
 /**
@@ -36,6 +38,7 @@ export function CommentThread({
   className,
   emptyMessage,
   emptyHint,
+  timeZone,
 }: CommentThreadProps) {
   const t = createUiTranslator("ui.commentThread");
   const [body, setBody] = React.useState("");
@@ -75,7 +78,7 @@ export function CommentThread({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-ui-ink">{comment.userName ?? t("unknownUser")}</span>
-                    <time className="text-xs text-ui-muted">{formatUiRelativeTime(comment.createdAt)}</time>
+                    <time className="text-xs text-ui-muted">{formatUiRelativeTime(comment.createdAt, timeZone)}</time>
                   </div>
                   <p className="mt-0.5 text-sm text-ui-ink whitespace-pre-wrap">{comment.body}</p>
                 </div>

@@ -3,7 +3,7 @@
 // Pure presentational: caller passes `expiresAt` and the chip computes the
 // tone label automatically against `thresholds`. Wraps the existing `<Chip>`
 // primitive so tone classes/styles cascade from one place. The tone ladder is:
-//   - days < 0  → danger ("Expired N days ago")
+//   - days < 0  → danger ("Expired {time}", time through the shared relative-time rule, #1453)
 //   - 0 ≤ days ≤ thresholds.danger → danger ("Expires in N days")
 //   - thresholds.danger < days ≤ thresholds.warn → warn ("Expires in N days")
 //   - days > thresholds.warn → neutral ("N days left")
@@ -18,6 +18,7 @@
 import { Chip, type ChipSize } from './Chip';
 import { computeExpiryDescriptor } from './expiryDescriptor';
 import { useResolveSettings } from '@/lib/queries';
+import { fill, useI18n } from '@/lib/i18n';
 
 export interface ExpiryChipProps {
   expiresAt: string | null;
@@ -38,6 +39,7 @@ export function ExpiryChip({
   className,
   now,
 }: ExpiryChipProps) {
+  const { t, fmtRelative } = useI18n();
   // Resolve canonical UX-presentation thresholds. Caller-supplied `thresholds`
   // wins so storybook + targeted tests can pin specific values.
   const policy = useResolveSettings('ui_presentation_policy', undefined);
@@ -70,11 +72,11 @@ export function ExpiryChip({
 
   const effectiveThresholds =
     thresholds ?? { warn: warnDays as number, danger: dangerDays as number };
-  const descriptor = computeExpiryDescriptor(
-    expiresAt,
-    effectiveThresholds,
-    now == null ? new Date() : new Date(now),
-  );
-  const label = prefix ? `${prefix} · ${descriptor.label}` : descriptor.label;
+  const at = now == null ? new Date() : new Date(now);
+  const descriptor = computeExpiryDescriptor(expiresAt, effectiveThresholds, at);
+  const text = descriptor.expiredAt
+    ? fill(t('shell.expired'), { time: fmtRelative(descriptor.expiredAt, at.getTime()) })
+    : descriptor.label;
+  const label = prefix ? `${prefix} · ${text}` : text;
   return <Chip label={label} kind={descriptor.kind} size={size} className={className} />;
 }

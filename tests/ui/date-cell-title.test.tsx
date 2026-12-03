@@ -7,11 +7,11 @@ import { renderTypedCell } from '../../packages/ui/src/table/cell-renderer-dispa
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn(), refresh: jest.fn() }), usePathname: () => '/' }));
 
-// Local noon on 3 Dec 2026, so "today" is the same calendar day in every runner time zone (QA ruling, condition 3).
-const NOW = new Date(2026, 11, 3, 12, 0).getTime();
+// Noon UTC on 3 Dec 2026 in an explicit display zone, so no case reads the runner's zone (QA ruling, condition 3).
+const NOW = Date.UTC(2026, 11, 3, 12, 0);
 const HOUR = 3_600_000;
 const title = (value: string) =>
-  render(<>{renderTypedCell({ key: 'd', label: 'D', renderType: 'date' }, value, { primary: '' }, false)}</>)
+  render(<>{renderTypedCell({ key: 'd', label: 'D', renderType: 'date' }, value, { primary: '' }, false, undefined, 'UTC')}</>)
     .container.querySelector('span')?.getAttribute('title');
 
 describe.each([
@@ -34,8 +34,8 @@ describe.each([
   });
 
   test('a future instant shows its date and time, never "now"', () => {
-    // 9:30 local time on 5 Dec, so the text is the same in every runner time zone.
-    expect(title(new Date(2026, 11, 5, 9, 30).toISOString())).toBe(future);
+    // 9:30 on 5 Dec in the display zone (UTC).
+    expect(title(new Date(Date.UTC(2026, 11, 5, 9, 30)).toISOString())).toBe(future);
   });
 
   test('a date-only value shows "today" or its date, never hours', () => {

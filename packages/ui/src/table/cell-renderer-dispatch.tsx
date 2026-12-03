@@ -2,7 +2,7 @@
 
 import { formatRelativeDate, formatRelativeUnit } from "@masarx/config";
 import { cn } from "../utils";
-import { formatUiRelativeTime, resolveUiLocale } from "../i18n";
+import { formatUiRelativeTime, resolveUiLocale, resolveUiTimeZone } from "../i18n";
 import { formatDateTime } from "../pickup-operations-utils";
 import type { CellDisplay } from "./cell-display";
 import type { ResourceColumn } from "./columns";
@@ -20,21 +20,23 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * Date-cell title: time since a past instant, through the shared rule (#1453).
  * A future instant (due, expiry, schedule) shows its date and time, never "now".
- * A date-only value has no time of day: "today" on the local calendar day, else its date.
+ * A date-only value has no time of day: "today" on the display zone's calendar day, else its date.
+ * Dates and "today" use the display time zone, never the browser's.
  */
-function dateCellTitle(value: string, nowMs = Date.now()): string {
+function dateCellTitle(value: string, timeZone: string, nowMs = Date.now()): string {
   const atMs = new Date(value).getTime();
   const locale = resolveUiLocale();
   if (DATE_ONLY.test(value)) {
-    const today = new Date(nowMs - new Date(nowMs).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    // en-CA writes the calendar date as YYYY-MM-DD.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone }).format(nowMs);
     // Date-only values parse as UTC midnight, so format them in UTC to keep their calendar day.
     return value === today ? formatRelativeUnit(0, "day", locale) : formatRelativeDate(atMs, locale, "UTC");
   }
-  if (atMs > nowMs) return formatDateTime(value, locale) ?? value;
-  return formatUiRelativeTime(atMs, nowMs);
+  if (atMs > nowMs) return formatDateTime(value, locale, timeZone) ?? value;
+  return formatUiRelativeTime(atMs, timeZone, nowMs);
 }
 
-function CellDateDisplay({ value }: { value: string }) {
+function CellDateDisplay({ value, timeZone }: { value: string; timeZone: string }) {
   if (!value) return <span className="text-ui-muted">&mdash;</span>;
   const date = new Date(value);
   if (isNaN(date.getTime())) return <span title={value}>{value}</span>;
@@ -42,10 +44,10 @@ function CellDateDisplay({ value }: { value: string }) {
     year: "numeric",
     month: "short",
     day: "numeric",
-    timeZone: DATE_ONLY.test(value) ? "UTC" : undefined,
+    timeZone: DATE_ONLY.test(value) ? "UTC" : timeZone,
   });
   return (
-    <span className="whitespace-nowrap" title={dateCellTitle(value)}>
+    <span className="whitespace-nowrap" title={dateCellTitle(value, timeZone)}>
       {formatted}
     </span>
   );
@@ -158,6 +160,8 @@ export function renderTypedCell(
   cellDisplay: CellDisplay,
   isPrimary: boolean,
   textColor?: React.CSSProperties["color"],
+  /** Display time zone (IANA) of the page; UTC when the page has none (resolveUiTimeZone). */
+  timeZone: string = resolveUiTimeZone(null),
 ): React.ReactNode {
   const renderType = resolveRenderType(column);
 
@@ -176,7 +180,7 @@ export function renderTypedCell(
 
   if (renderType === "date" || renderType === "datetime") {
     if (rawValue != null && String(rawValue) !== "") {
-      return <CellDateDisplay value={String(rawValue)} />;
+      return <CellDateDisplay value={String(rawValue)} timeZone={timeZone} />;
     }
   }
 

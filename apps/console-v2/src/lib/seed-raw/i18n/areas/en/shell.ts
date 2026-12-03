@@ -3,6 +3,8 @@
 const messages = {
   shell: {
     close: 'Close',
+    // {time} is the shared relative time (#1453): "3d ago", "yesterday" or a date.
+    expired: 'Expired {time}',
     notifications: 'Notifications',
     unknown: 'unknown',
     unknownError: 'unknown error',

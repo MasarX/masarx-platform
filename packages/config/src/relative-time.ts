@@ -41,16 +41,14 @@ export function formatRelativeUnit(value: number, unit: Intl.RelativeTimeFormatU
   return new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }).format(value, unit);
 }
 
-/** Web renderer: the rule's step through Intl.RelativeTimeFormat; null for an unreadable instant. */
-export function formatRelativeTime(
-  thenMs: number,
-  nowMs: number,
-  locale: string,
-  formatDate: RelativeDateFormatter = (atMs) => formatRelativeDate(atMs, locale),
-): string | null {
+/**
+ * Web renderer: the rule's step through Intl.RelativeTimeFormat, and the 7-day date in the display time zone the
+ * caller passes (never the runtime's); null for an unreadable instant.
+ */
+export function formatRelativeTime(thenMs: number, nowMs: number, locale: string, timeZone: string): string | null {
   const step = resolveRelativeTimeStep(thenMs, nowMs);
   if (!step) return null;
-  if (step.unit === "date") return formatDate(step.at);
+  if (step.unit === "date") return formatRelativeDate(step.at, locale, timeZone);
   return step.unit === "now" ? formatRelativeUnit(0, "second", locale) : formatRelativeUnit(-step.value, step.unit, locale);
 }
 
