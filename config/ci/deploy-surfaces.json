@@ -390,8 +390,7 @@
             "tests/integration/edge/driver-signup-intake-e2e.test.js"
           ],
           "browser": [
-            "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/portal-tracking-flow.spec.ts"
+            "tests/e2e/console-tracking-map.spec.ts"
           ],
           "landing": [
             "tests/landing-e2e/landing-driver-signup.spec.ts",
@@ -406,8 +405,7 @@
             "tests/integration/workflows/route-run-assignment-lifecycle.test.js"
           ],
           "browser": [
-            "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/portal-tracking-flow.spec.ts"
+            "tests/e2e/console-tracking-map.spec.ts"
           ],
           "landing": [
             "tests/landing-e2e/landing-tracking.spec.ts"
@@ -523,7 +521,6 @@
           ],
           "browser": [
             "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/portal-tracking-flow.spec.ts",
             "tests/e2e/console-vehicle-create.spec.ts",
             "tests/e2e/console-portal-studio-test-intake.spec.ts"
           ],

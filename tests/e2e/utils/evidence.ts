@@ -128,6 +128,7 @@ const routeKeys = new Map([
   ["/operations/pickups/requests", "pickup-requests"],
   ["/operations/routes", "dispatch"],
   ["/resources/shipments", "portal-shipments"],
+  ["/tracking", "portal-tracking"],
 ]);
 
 type RouteEvidenceOptions = {
@@ -250,7 +251,7 @@ export async function captureRouteEvidence(
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
     const entry = buildRouteEvidenceEntry(args, info.project.name);
-    const app = args.route === "portal-shipments" ? "portal" : "console";
+    const app = args.route.startsWith("portal-") ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
       console.log([box.viewportWidth, box.viewportHeight, box.x, box.y, box.width, box.height, box.ratio].join(" "));
@@ -285,6 +286,13 @@ export async function captureRouteEvidence(
     const imagePath = info.outputPath(entry.image);
     const mask = [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
+    if (args.route === "portal-tracking") {
+      mask.push(
+        page.getByTestId("portal-tracking-input"),
+        page.getByTestId("portal-tracking-query-readback"),
+        page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
+      );
+    }
     await page.screenshot({
       path: imagePath,
       type: "png",

@@ -43,6 +43,7 @@ test('selects the signed-in journey for affected PRs and every merge group', () 
   expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);
   expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(true);
+  expect(select(['tests/e2e/portal-tracking-flow.spec.ts']).signed_in_browser).toBe(true);
   expect(select(['docs/guide.md']).signed_in_browser).toBe(false);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js.bak']).signed_in_browser).toBe(false);
   expect(select([], 'merge_group').signed_in_browser).toBe(true);
@@ -105,6 +106,11 @@ test('pins every signed-in driver journey selection path', () => {
     'playwright.fieldops.config.ts',
     'tsconfig.json',
     'tests/e2e/utils/',
+    'tests/e2e/portal-tracking-flow.spec.ts',
+    'scripts/ci-hosted/portal-sender-fixture.cjs',
+    'scripts/ci-hosted/preview-sweep.config.cjs',
+    'scripts/ci-hosted/preview-sweep-fixture.cjs',
+    'scripts/ci-hosted/signed-in-journeys.cjs',
     'apps/console/',
     'apps/portal/',
     'apps/shared/',

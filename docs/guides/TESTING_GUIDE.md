@@ -320,6 +320,13 @@ on affected pull requests and every merge group. `ci-gate` requires the journey
 to pass whenever CI schedules it. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
 
+The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against the disposable backend. Sign-in uses generated sender accounts. The
+test searches by reference, checks the returned shipment and status, and
+verifies another sender's reference returns an empty result. The Portal
+journey artifact contains masked screenshots from the Arabic, right-to-left
+run on desktop and phone in light and dark.
+
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
