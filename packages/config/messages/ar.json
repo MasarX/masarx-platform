@@ -913,9 +913,6 @@
         }
       }
     },
-    "resourceDelete": {
-      "failed": "فشل الحذف"
-    },
     "resourceDownload": {
       "label": "تنزيل الملصقات",
       "labelWithCount": "تنزيل الملصقات ({count})",
@@ -1994,7 +1991,8 @@
           "serviceType": "نوع الخدمة",
           "noServiceType": "بدون نوع خدمة",
           "loading": "جارٍ تحميل قيم البحث الخاصة بالسياق…",
-          "loadFailed": "تعذّر تحميل قيم البحث الخاصة بالسياق."
+          "loadFailed": "تعذّر تحميل قيم البحث الخاصة بالسياق.",
+          "refused": "دورك لا يملك صلاحية قراءة بعض هذه القوائم. أدخل المعرّف في JSON أدناه إن كان لديك."
         }
       },
       "overlaps": {
@@ -3418,7 +3416,8 @@
         "loading": "جارٍ التحميل…",
         "tenantOption": "المستأجر • {id}",
         "clientOption": "العميل • {name}",
-        "senderOption": "المرسِل • {name}"
+        "senderOption": "المرسِل • {name}",
+        "refused": "نطاقات العملاء والمرسِلين مخفية لأن دورك لا يملك صلاحية قراءة العملاء أو المرسِلين."
       },
       "draft": {
         "title": "سير عمل المسودات",
@@ -3468,7 +3467,8 @@
         "showDebug": "إظهار الاستجابة الخام (تصحيح)",
         "hideDebug": "إخفاء الاستجابة الخام",
         "pdfLoadFailed": "تعذّر تحميل ملف PDF.",
-        "boxOption": "الصندوق {number}"
+        "boxOption": "الصندوق {number}",
+        "shipmentsRefused": "معاينة الشحنة غير متاحة لأن دورك لا يملك صلاحية قراءة الشحنات."
       },
       "assets": {
         "title": "الأصول",
@@ -4603,7 +4603,9 @@
       },
       "editor": {
         "currentValue": "القيمة الحالية: {value}",
-        "noReferenceResults": "لم يُعثر على {resource}"
+        "noReferenceResults": "لم يُعثر على {resource}",
+        "referenceRefused": "دورك لا يملك صلاحية قراءة {resource}، لذا هذا المنتقي غير متاح.",
+        "referenceFailed": "تعذّر تحميل {resource}."
       },
       "coverage": {
         "fixedValue": "ستُطبَّق قيمة واحدة على كل الصفوف.",

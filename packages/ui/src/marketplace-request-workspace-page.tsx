@@ -110,8 +110,9 @@ export async function MarketplaceRequestWorkspacePage({
 }: MarketplaceRequestWorkspacePageProps) {
   const ui = createUiServerClient();
   const [workspace, releaseStateLookupRows] = await Promise.all([
-    ui.marketplaceRequestWorkspace({ requestId }).catch(() => null),
-    ui.listLookupValues("marketplace_request_release_state").catch(() => []),
+    // Failed reads throw to the route error boundary (retry); an ok:false reply keeps the unavailable state (#1526).
+    ui.marketplaceRequestWorkspace({ requestId }),
+    ui.listLookupValues("marketplace_request_release_state"),
   ]);
   const workspaceRecord = normalizeObject(workspace);
   const workspaceError = normalizeObject(workspaceRecord?.error);

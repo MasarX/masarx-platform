@@ -37,7 +37,8 @@ export async function MarketplaceContractRoomPage({
   testIdPrefix,
 }: MarketplaceContractRoomPageProps) {
   const ui = createUiServerClient();
-  const room = await ui.marketplaceContractRoom({ contractId }).catch(() => null);
+  // A failed read throws to the route error boundary (retry); an ok:false reply keeps the unavailable state (#1526).
+  const room = await ui.marketplaceContractRoom({ contractId });
   const roomRecord = normalizeObject(room);
   const roomError = normalizeObject(roomRecord?.error);
   const contract = normalizeObject(roomRecord?.contract);

@@ -107,7 +107,8 @@ export async function MarketplaceParticipantRequestsPage({
 }: MarketplaceParticipantRequestsPageProps) {
   const t = requestsTranslator();
   const ui = createUiServerClient();
-  const decisionRows = await ui.listLookupValues?.("marketplace_participant_request_review_decision").catch(() => []);
+  // A failed lookup read throws to the route error boundary, never an empty decision list (#1526).
+  const decisionRows = await ui.listLookupValues?.("marketplace_participant_request_review_decision");
   const reviewDecisionOptions = decisionRows?.length ? normalizeReviewDecisionOptions(
     decisionRows,
     ["approved", "rejected", "request_additional_docs"],
