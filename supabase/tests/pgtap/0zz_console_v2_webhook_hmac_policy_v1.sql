@@ -6,7 +6,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-SELECT plan(43);
+SELECT plan(47);
 
 SELECT has_function(
   'public',
@@ -327,6 +327,30 @@ FROM public.decision_log dl
 WHERE dl.resource_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)
   AND dl.resource_type = 'webhook_inbox'
 GROUP BY dl.resource_id;
+
+CREATE TEMP TABLE _webhook_hmac_valid_ack_count AS
+SELECT count(*) AS count
+FROM public.webhook_ack_history ah
+WHERE ah.webhook_inbox_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid);
+
+-- A known idempotency key without a valid signature must get the generic refusal.
+CREATE TEMP TABLE _webhook_hmac_known_key_invalid AS
+SELECT public.workflow_intake_webhook_core_v1(
+  token,
+  jsonb_build_object('x-signature', 'not-a-valid-signature', 'idempotency-key', headers->>'idempotency-key'),
+  raw_body,
+  raw_body::jsonb
+) AS result
+FROM _webhook_hmac_signed_request;
+
+CREATE TEMP TABLE _webhook_hmac_known_key_unsigned AS
+SELECT public.workflow_intake_webhook_core_v1(
+  token,
+  jsonb_build_object('idempotency-key', headers->>'idempotency-key'),
+  raw_body,
+  raw_body::jsonb
+) AS result
+FROM _webhook_hmac_signed_request;
 
 CREATE TEMP TABLE _webhook_hmac_invalid AS
 WITH source AS (
@@ -847,6 +871,38 @@ SELECT ok(position(marker IN definition.prosrc) > 0, description)
  ) AS preserved(marker, description)
  WHERE definition.oid = 'public.workflow_intake_webhook_core_v1(text,jsonb,text,jsonb)'::regprocedure
  ORDER BY marker;
+
+SELECT is(
+  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body') FROM _webhook_hmac_known_key_invalid),
+  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body') FROM _webhook_hmac_invalid),
+  'a known idempotency key with an invalid signature gets the same refusal as an unseen key'
+);
+
+SELECT is(
+  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body') FROM _webhook_hmac_known_key_unsigned),
+  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body') FROM _webhook_hmac_missing_signature),
+  'a known idempotency key without a signature gets the same refusal as an unseen key'
+);
+
+SELECT ok(
+  NOT EXISTS (
+    SELECT 1
+      FROM (SELECT result FROM _webhook_hmac_known_key_invalid
+            UNION ALL
+            SELECT result FROM _webhook_hmac_known_key_unsigned) AS refused
+     WHERE refused.result->>'ack_outcome' = 'ack_replayed'
+        OR refused.result->>'webhook_id' = (SELECT webhook_inbox_id::text FROM _webhook_hmac_stored)
+        OR refused.result->'body' = (SELECT ack_body FROM _webhook_hmac_stored)
+  ),
+  'refusals for a known idempotency key return nothing from the stored delivery'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.webhook_ack_history ah
+    WHERE ah.webhook_inbox_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)),
+  (SELECT count FROM _webhook_hmac_valid_ack_count),
+  'refusals for a known idempotency key add no acknowledgement to the stored delivery'
+);
 
 SELECT * FROM finish();
 
