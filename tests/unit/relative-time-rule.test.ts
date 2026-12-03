@@ -14,6 +14,8 @@ import {
 } from "@masarx/config";
 import * as en from "../../packages/config/messages/en.json";
 import * as ar from "../../packages/config/messages/ar.json";
+import { formatRelativeAge } from "../../apps/fieldops/src/mobile-outbox-aging";
+import { deriveEntryDiagnostics } from "../../apps/fieldops/src/screens/outbox-screen-helpers";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -22,6 +24,8 @@ const DAY = 24 * HOUR;
 // 22:30 UTC is 01:30 the next day in Riyadh, so the date fallback shows which zone it used.
 const NOW = Date.parse("2026-04-21T22:30:00.000Z");
 const ZONE = "Asia/Riyadh";
+const area = (lang: string, name: string) =>
+  fs.readFileSync(path.join(__dirname, "../../apps/console-v2/src/lib/seed-raw/i18n/areas", lang, `${name}.ts`), "utf8");
 
 describe("relative-time rule", () => {
   test.each([
@@ -66,7 +70,7 @@ describe.each([
   {
     locale: "ar",
     web: { now: "الآن", minute: "قبل 5 دقائق", hour: "قبل 3 ساعات", day: "قبل 6 أيام" },
-    catalog: { now: "الآن", minute: "قبل 5 د", hour: "قبل 3 س", day: "قبل 6 ي" },
+    catalog: { now: "الآن", minute: "قبل 5 دقائق", hour: "قبل 3 ساعات", day: "قبل 6 أيام" },
     date: "15 أبريل 2026",
   },
 ])("relative time in $locale", ({ locale, web, catalog, date }) => {
@@ -89,6 +93,40 @@ describe.each([
   });
 });
 
+describe("template renderer plural forms", () => {
+  const ago = (ms: number, lang: "en" | "ar") =>
+    formatRelativeTimeFromTemplates(NOW - ms, NOW, lang, (lang === "ar" ? ar : en).ui.relativeTime);
+
+  test("Arabic spells each unit out in its plural form, never a one-letter abbreviation", () => {
+    expect([1, 2, 3, 10, 11, 59].map((n) => ago(n * MINUTE, "ar"))).toEqual([
+      "قبل دقيقة واحدة", "قبل دقيقتين", "قبل 3 دقائق", "قبل 10 دقائق", "قبل 11 دقيقة", "قبل 59 دقيقة",
+    ]);
+    expect([1, 2, 3, 11, 23].map((n) => ago(n * HOUR, "ar"))).toEqual([
+      "قبل ساعة واحدة", "قبل ساعتين", "قبل 3 ساعات", "قبل 11 ساعة", "قبل 23 ساعة",
+    ]);
+    expect([1, 2, 3, 6].map((n) => ago(n * DAY, "ar"))).toEqual(["أمس", "أول أمس", "قبل 3 أيام", "قبل 6 أيام"]);
+  });
+
+  test("English keeps the abbreviated units for every count", () => {
+    expect([1, 2, 11].map((n) => ago(n * MINUTE, "en"))).toEqual(["1m ago", "2m ago", "11m ago"]);
+    expect([1, 2].map((n) => ago(n * DAY, "en"))).toEqual(["1d ago", "2d ago"]);
+  });
+});
+
+describe("FieldOps callers", () => {
+  test("the outbox age shows its 7-day date in the given time zone", () => {
+    expect(formatRelativeAge(7 * DAY, "en", NOW, "UTC")).toBe("Apr 14, 2026");
+    expect(formatRelativeAge(7 * DAY, "en", NOW, ZONE)).toBe("Apr 15, 2026");
+    expect(formatRelativeAge(7 * DAY, "ar", NOW, ZONE)).toBe("15 أبريل 2026");
+  });
+
+  test("outbox diagnostics take the reader's language, English by default", () => {
+    const entry = { id: "a", created_at: NOW - 5 * MINUTE };
+    expect(deriveEntryDiagnostics(entry, NOW, "ar").createdAtRelative).toBe("قبل 5 دقائق");
+    expect(deriveEntryDiagnostics(entry, NOW).createdAtRelative).toBe("5m ago");
+  });
+});
+
 describe("catalogs after the consolidation", () => {
   test("the shared catalogs drop the table-cell copies and hold the templates in both languages", () => {
     for (const catalog of [en, ar]) {
@@ -101,9 +139,15 @@ describe("catalogs after the consolidation", () => {
   });
 
   test.each(["en", "ar"])("Console V2 %s catalogs drop the hand-written relative-time keys", (lang) => {
-    const area = (name: string) =>
-      fs.readFileSync(path.join(__dirname, "../../apps/console-v2/src/lib/seed-raw/i18n/areas", lang, `${name}.ts`), "utf8");
     const removed = /\b(justNow|minutesAgo|hoursAgo|daysAgo|seenJustNow|seenMinutes|seenHours|seenDays|secondsAgo|inDays)\s*:/;
-    for (const name of ["shell", "fleet", "finance"]) expect(area(name)).not.toMatch(removed);
+    for (const name of ["shell", "fleet", "finance"]) expect(area(lang, name)).not.toMatch(removed);
+  });
+
+  test("the live chip and dispute copy take the rule's {time}, not a hand-written '{age} ago'", () => {
+    for (const lang of ["en", "ar"]) expect(area(lang, "operate-live")).not.toMatch(/\{age\}/);
+    expect(area("en", "operate-live")).toMatch(/connectedTitle: 'Connected\. Last change \{time\}\.'[\s\S]*lastUpdate: 'last update \{time\}'/);
+    expect(area("ar", "operate-live")).toMatch(/connectedTitle: 'متصل\. آخر تغيير \{time\}\.'[\s\S]*lastUpdate: 'آخر تحديث \{time\}'/);
+    expect(area("en", "finance")).toContain("agingTitle: 'Filed {time} · SLA {hours}h'");
+    expect(area("ar", "finance")).toContain("agingTitle: 'قُدّم {time} · المهلة {hours} ساعة'");
   });
 });

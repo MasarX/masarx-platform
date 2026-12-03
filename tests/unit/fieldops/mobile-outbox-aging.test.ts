@@ -272,7 +272,7 @@ describe("formatRelativeAge", () => {
   beforeEach(() => jest.useFakeTimers({ now: NOW }));
   afterEach(() => jest.useRealTimers());
 
-  test("zero and negative intervals are 'just now'", () => {
+  test("zero and negative intervals are 'now'", () => {
     expect(formatRelativeAge(0)).toBe("now");
     expect(formatRelativeAge(-5_000)).toBe("now");
     expect(formatRelativeAge(30 * 1_000)).toBe("now");
@@ -294,10 +294,10 @@ describe("formatRelativeAge", () => {
   test("days band rounds down", () => {
     expect(formatRelativeAge(1 * DAY)).toBe("1d ago");
     expect(formatRelativeAge(2 * DAY + 3 * HOUR)).toBe("2d ago");
-    expect(formatRelativeAge(10 * DAY)).toBe("Apr 11, 2026");
+    expect(formatRelativeAge(10 * DAY, "en", NOW, "UTC")).toBe("Apr 11, 2026");
   });
 
-  test("non-finite input is 'just now'", () => {
+  test("non-finite input is 'now'", () => {
     expect(formatRelativeAge(Number.NaN)).toBe("now");
     expect(formatRelativeAge(Number.POSITIVE_INFINITY)).toBe("now");
   });

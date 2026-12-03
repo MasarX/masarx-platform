@@ -681,7 +681,7 @@ const messages: CatalogShape<typeof English> = {
     drawer: {
       title: 'نزاع · {id}',
       aging: 'العمر {age}',
-      agingTitle: 'قُدّم منذ {age} · المهلة {hours} ساعة',
+      agingTitle: 'قُدّم {time} · المهلة {hours} ساعة',
       escalatedCount: 'صُعّد ×{n}',
       lastEscalation: 'آخر تصعيد {at}',
       escalatedForReview: 'صُعّد للمراجعة',

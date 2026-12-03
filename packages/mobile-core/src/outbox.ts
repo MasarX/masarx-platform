@@ -1,4 +1,5 @@
-import { formatRelativeTimeFromTemplates, unwrapMessagesImport, type RelativeTimeTemplates } from "@masarx/config";
+import { formatRelativeDate, formatRelativeTimeFromTemplates, unwrapMessagesImport, type RelativeTimeTemplates } from "@masarx/config";
+// Temporary third catalog reader (#1607): remove by 2026-12-08 for the one shared loader in packages/config/src/messages.ts.
 // Namespace imports load the catalogs with and without module interop (Metro, ts-jest).
 import * as enCatalog from "@masarx/config/messages/en.json";
 import * as arCatalog from "@masarx/config/messages/ar.json";
@@ -939,8 +940,12 @@ export function pickDeadEntriesForPurge<T extends OutboxAgingEntry>(
     .map(item => item.entry);
 }
 
-/** How long ago an entry was queued, through the shared relative-time rule (#1453); a non-finite or negative age reads as now. */
-export function formatRelativeAge(agoMs: number, locale = "en", nowMs = Date.now()): string {
+/**
+ * How long ago an entry was queued, through the shared relative-time rule (#1453); a non-finite or negative age reads as now.
+ * From 7 days on it is a date in `timeZone` (the device zone when none is given).
+ */
+export function formatRelativeAge(agoMs: number, locale = "en", nowMs = Date.now(), timeZone?: string): string {
   const templates = RELATIVE_TIME_TEMPLATES[locale.toLowerCase().split("-")[0] ?? ""] ?? EN_TEMPLATES;
-  return formatRelativeTimeFromTemplates(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale, templates) ?? "";
+  const formatDate = (atMs: number) => formatRelativeDate(atMs, locale, timeZone);
+  return formatRelativeTimeFromTemplates(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale, templates, formatDate) ?? "";
 }

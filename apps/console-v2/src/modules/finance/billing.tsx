@@ -54,9 +54,8 @@ import { useDrawer, useModal, type OpenDrawerOptions } from '@/hooks/useOverlay'
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { formatRelativeUnit } from '@masarx/config';
 import { useI18n, useT, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
-import { agingBucket } from './_matcher';
+import { agingBucket, formatDueDays } from './_matcher';
 import { SeamLine } from './_shared';
 import { getLookups } from '@/lib/api';
 
@@ -1287,8 +1286,7 @@ export function BillingModule() {
       render: (_raw, row) => {
         const dueMs = Date.parse(String(row.due_date));
         if (!Number.isFinite(dueMs)) return '—';
-        // The one exception to the past-only relative-time rule (#1453): a due date keeps its sign, by day.
-        const rel = formatRelativeUnit(Math.round((dueMs - now.getTime()) / 86_400_000), 'day', resolveIntlLocale(locale));
+        const rel = formatDueDays(dueMs, now.getTime(), resolveIntlLocale(locale));
         return (
           <span title={String(row.due_date)}>
             <span className="mono">{String(row.due_date)}</span>

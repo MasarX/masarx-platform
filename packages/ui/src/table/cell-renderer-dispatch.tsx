@@ -1,7 +1,9 @@
 "use client";
 
+import { formatRelativeDate, formatRelativeUnit } from "@masarx/config";
 import { cn } from "../utils";
-import { formatUiRelativeTime } from "../i18n";
+import { formatUiRelativeTime, resolveUiLocale } from "../i18n";
+import { formatDateTime } from "../pickup-operations-utils";
 import type { CellDisplay } from "./cell-display";
 import type { ResourceColumn } from "./columns";
 import {
@@ -13,6 +15,25 @@ import {
 
 /* ── Typed cell display components ── */
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Date-cell title: time since a past instant, through the shared rule (#1453).
+ * A future instant (due, expiry, schedule) shows its date and time, never "now".
+ * A date-only value has no time of day: "today" on the local calendar day, else its date.
+ */
+function dateCellTitle(value: string, nowMs = Date.now()): string {
+  const atMs = new Date(value).getTime();
+  const locale = resolveUiLocale();
+  if (DATE_ONLY.test(value)) {
+    const today = new Date(nowMs - new Date(nowMs).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    // Date-only values parse as UTC midnight, so format them in UTC to keep their calendar day.
+    return value === today ? formatRelativeUnit(0, "day", locale) : formatRelativeDate(atMs, locale, "UTC");
+  }
+  if (atMs > nowMs) return formatDateTime(value, locale) ?? value;
+  return formatUiRelativeTime(atMs, nowMs);
+}
+
 function CellDateDisplay({ value }: { value: string }) {
   if (!value) return <span className="text-ui-muted">&mdash;</span>;
   const date = new Date(value);
@@ -21,9 +42,10 @@ function CellDateDisplay({ value }: { value: string }) {
     year: "numeric",
     month: "short",
     day: "numeric",
+    timeZone: DATE_ONLY.test(value) ? "UTC" : undefined,
   });
   return (
-    <span className="whitespace-nowrap" title={formatUiRelativeTime(date)}>
+    <span className="whitespace-nowrap" title={dateCellTitle(value)}>
       {formatted}
     </span>
   );

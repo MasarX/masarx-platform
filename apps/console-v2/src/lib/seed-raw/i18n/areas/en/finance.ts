@@ -679,7 +679,7 @@ const messages = {
     drawer: {
       title: 'Dispute · {id}',
       aging: 'aging {age}',
-      agingTitle: 'Filed {age} ago · SLA {hours}h',
+      agingTitle: 'Filed {time} · SLA {hours}h',
       escalatedCount: 'escalated ×{n}',
       lastEscalation: 'Last escalation {at}',
       escalatedForReview: 'Escalated for review',

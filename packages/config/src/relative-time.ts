@@ -1,7 +1,8 @@
 // One relative-time rule for every app (#1453). Web apps render a step through
 // Intl.RelativeTimeFormat; FieldOps runs on Hermes, which has no
 // RelativeTimeFormat or PluralRules, so it renders the same step from catalog
-// templates with abbreviated units.
+// templates: abbreviated units in English, full words in Arabic (ICU plural
+// forms, because Arabic has no conventional abbreviation for these units).
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -53,8 +54,28 @@ export function formatRelativeTime(
   return step.unit === "now" ? formatRelativeUnit(0, "second", locale) : formatRelativeUnit(-step.value, step.unit, locale);
 }
 
-/** Catalog templates (`ui.relativeTime`): `now`, and `minute`, `hour` and `day` with a `{count}` slot. */
+/**
+ * Catalog templates (`ui.relativeTime`): `now`, and `minute`, `hour` and `day`, each either a `{count}` template
+ * or an ICU plural (`{count, plural, one {...} other {# ...}}`).
+ */
 export type RelativeTimeTemplates = { readonly now: string; readonly minute: string; readonly hour: string; readonly day: string };
+
+// shortcut: CLDR cardinal rules for the shipped languages (en, ar) only, because Hermes has no Intl.PluralRules;
+// use Intl.PluralRules when Hermes ships it or a third language is added.
+function pluralCategory(locale: string, count: number): string {
+  if (locale.toLowerCase().split("-")[0] !== "ar") return count === 1 ? "one" : "other";
+  const rem = count % 100;
+  return count === 0 ? "zero" : count === 1 ? "one" : count === 2 ? "two" : rem >= 3 && rem <= 10 ? "few" : rem >= 11 ? "many" : "other";
+}
+
+/** Fills a `{count}` template, or picks the count's form from an ICU plural template. */
+function fillCountTemplate(template: string, count: number, locale: string): string {
+  const formatted = new Intl.NumberFormat(locale).format(count);
+  const plural = /^\{count, plural,(.*)\}$/.exec(template);
+  if (!plural) return template.replace("{count}", formatted);
+  const forms = new Map(Array.from(plural[1]!.matchAll(/(\w+)\s*\{([^{}]*)\}/g), (m) => [m[1]!, m[2]!]));
+  return (forms.get(pluralCategory(locale, count)) ?? forms.get("other") ?? "").replace("#", formatted);
+}
 
 /** Template renderer for runtimes without Intl.RelativeTimeFormat; null for an unreadable instant. */
 export function formatRelativeTimeFromTemplates(
@@ -68,5 +89,5 @@ export function formatRelativeTimeFromTemplates(
   if (!step) return null;
   if (step.unit === "date") return formatDate(step.at);
   if (step.unit === "now") return templates.now;
-  return templates[step.unit].replace("{count}", new Intl.NumberFormat(locale).format(step.value));
+  return fillCountTemplate(templates[step.unit], step.value, locale);
 }
