@@ -4,7 +4,7 @@ const fontkit = require('@pdf-lib/fontkit');
 const { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } = require('pdf-lib');
 const { Client } = require('pg');
 const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
-const { createServiceClient, removeStoragePathsWithClient } = require('../../../scripts/utils/supabase-storage');
+const { createServiceClient, removeStoragePaths } = require('../../../scripts/utils/supabase-storage');
 const { assertEnv } = require('../../utils/test-env');
 const { signedRendererHeaders } = require('../helpers/renderer-request');
 const { createClient, createOrganization, createShipment } = require('../helpers/tenant-utils');
@@ -41,6 +41,12 @@ async function expectConnectedRtlText(bytes, fontBytes) {
   expect(glyphIds.map(id => embedded.getGlyph(id).path.commands)).toEqual(expected);
 }
 
+let cleanupFixture;
+
+afterAll(async () => {
+  await cleanupFixture?.();
+});
+
 test('renders connected Arabic glyphs in right-to-left order in a shipment label PDF', async () => {
   assertEnv([
     'DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
@@ -56,67 +62,69 @@ test('renders connected Arabic glyphs in right-to-left order in a shipment label
   const jobId = randomUUID();
   let fontPath, pdfPath;
 
-  try {
-    await db.connect();
-    const { id: orgId } = await createOrganization(db, 'Arabic label fixture');
-    const { id: clientId } = await createClient(db, orgId, 'Arabic label fixture client');
-    const shipment = await createShipment(db, {
-      organizationId: orgId,
-      clientId,
-      trackingNumber: `AR${jobId.replaceAll('-', '').toUpperCase()}`,
-      metadata: { label_text: 'ID سم' },
-    });
-    const box = await db.query(`INSERT INTO public.shipment_boxes
-        (shipment_id, organization_id, client_id, box_number, barcode)
-      VALUES ($1, $2, $3, 1, $4) RETURNING id`, [shipment.id, orgId, clientId, `${shipment.trackingNumber}:1`]);
-    fontPath = `${orgId}/arabic-label.woff`;
-    pdfPath = `${orgId}/labels/${jobId}.pdf`;
-    const upload = await service.storage.from(assetBucket).upload(fontPath, fontBytes, { contentType: 'font/woff' });
-    if (upload.error) throw new Error(`Arabic font fixture upload failed: ${upload.error.message}`);
-
-    await db.query(`SELECT public.upsert_settings_value_v1(
-        'label_render_policy', 'client', $1,
-        jsonb_set(policy.value, '{arabic}', $2::jsonb), 1, 'Arabic label rendering fixture')
-      FROM public.resolve_settings_row('label_render_policy', 'global', NULL) policy`,
-    [clientId, { enabled: true, direction: 'rtl', font_asset_regular: fontPath }]);
-
-    const rendererConfig = {
-      page: { width_inch: 4, height_inch: 6 },
-      blocks: [{ type: 'text', x: 24, y: 24, width: 240, height: 24, font_size: 12,
-        value_path: 'shipment_metadata.label_text' }],
-    };
-    const template = await db.query(`INSERT INTO public.label_template_specs
-        (organization_id, template_key, template_scope_type, template_scope_id, renderer_config)
-      VALUES ($1, 'arabic_test', 'tenant', $1, $2) RETURNING id`, [orgId, rendererConfig]);
-    await db.query(`INSERT INTO public.label_jobs
-        (id, organization_id, client_id, shipment_id, shipment_box_id, label_type, template_id,
-         template_version, template_snapshot, idempotency_key, scheduled_at)
-      VALUES ($1, $2, $3, $4, $5, 'shipping', $6, 1, $7, $1::uuid::text, 'infinity')`,
-    [jobId, orgId, clientId, shipment.id, box.rows[0].id, template.rows[0].id, {
-      renderer_config: rendererConfig, schema_version: 2,
-    }]);
-
-    const url = new URL('/functions/v1/label-renderer', SUPABASE_URL).href;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { ...await signedRendererHeaders(url), 'content-type': 'application/json' },
-      body: JSON.stringify({ organization_id: orgId, job_id: jobId }),
-    });
-    expect(response.status).toBe(200);
-    const { status, job_id: resultId, file_url: fileUrl, reason } = await response.json();
-    expect({ status, resultId, fileUrl, reason }).toMatchObject({ status: 'ok', resultId: jobId, fileUrl: pdfPath });
-
-    const { data, error } = await service.storage.from(labelBucket).download(pdfPath);
-    if (error) throw new Error(`Label PDF download failed: ${error.message}`);
-    await expectConnectedRtlText(await data.arrayBuffer(), fontBytes);
-  } finally {
-    // The integration shard disposes of the database, including the label job and its audit rows.
+  // A cleanup failure is reported separately from a render or PDF assertion failure.
+  cleanupFixture = async () => {
     await db.end();
     if (fontPath) {
+      const storage = { supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY };
+      const options = { retry: { attempts: 1 } };
       await Promise.all([
-        removeStoragePathsWithClient(service, assetBucket, [fontPath]),
-        removeStoragePathsWithClient(service, labelBucket, [pdfPath]),
+        removeStoragePaths({ ...storage, bucket: assetBucket, paths: [fontPath] }, options),
+        removeStoragePaths({ ...storage, bucket: labelBucket, paths: [pdfPath] }, options),
       ]);
     }
-  }
+  };
+
+  await db.connect();
+  const { id: orgId } = await createOrganization(db, 'Arabic label fixture');
+  const { id: clientId } = await createClient(db, orgId, 'Arabic label fixture client');
+  const shipment = await createShipment(db, {
+    organizationId: orgId,
+    clientId,
+    trackingNumber: `AR${jobId.replaceAll('-', '').toUpperCase()}`,
+    metadata: { label_text: 'ID سم' },
+  });
+  const box = await db.query(`INSERT INTO public.shipment_boxes
+      (shipment_id, organization_id, client_id, box_number, barcode)
+    VALUES ($1, $2, $3, 1, $4) RETURNING id`, [shipment.id, orgId, clientId, `${shipment.trackingNumber}:1`]);
+  fontPath = `${orgId}/arabic-label.woff`;
+  pdfPath = `${orgId}/labels/${jobId}.pdf`;
+  const upload = await service.storage.from(assetBucket).upload(fontPath, fontBytes, { contentType: 'font/woff' });
+  if (upload.error) throw new Error(`Arabic font fixture upload failed: ${upload.error.message}`);
+
+  await db.query(`SELECT public.upsert_settings_value_v1(
+      'label_render_policy', 'client', $1,
+      jsonb_set(policy.value, '{arabic}', $2::jsonb), 1, 'Arabic label rendering fixture')
+    FROM public.resolve_settings_row('label_render_policy', 'global', NULL) policy`,
+  [clientId, { enabled: true, direction: 'rtl', font_asset_regular: fontPath }]);
+
+  const rendererConfig = {
+    page: { width_inch: 4, height_inch: 6 },
+    blocks: [{ type: 'text', x: 24, y: 24, width: 240, height: 24, font_size: 12,
+      value_path: 'shipment_metadata.label_text' }],
+  };
+  const template = await db.query(`INSERT INTO public.label_template_specs
+      (organization_id, template_key, template_scope_type, template_scope_id, renderer_config)
+    VALUES ($1, 'arabic_test', 'tenant', $1, $2) RETURNING id`, [orgId, rendererConfig]);
+  await db.query(`INSERT INTO public.label_jobs
+      (id, organization_id, client_id, shipment_id, shipment_box_id, label_type, template_id,
+       template_version, template_snapshot, idempotency_key, scheduled_at)
+    VALUES ($1, $2, $3, $4, $5, 'shipping', $6, 1, $7, $1::uuid::text, 'infinity')`,
+  [jobId, orgId, clientId, shipment.id, box.rows[0].id, template.rows[0].id, {
+    renderer_config: rendererConfig, schema_version: 2,
+  }]);
+
+  const url = new URL('/functions/v1/label-renderer', SUPABASE_URL).href;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { ...await signedRendererHeaders(url), 'content-type': 'application/json' },
+    body: JSON.stringify({ organization_id: orgId, job_id: jobId }),
+  });
+  expect(response.status).toBe(200);
+  const { status, job_id: resultId, file_url: fileUrl, reason } = await response.json();
+  expect({ status, resultId, fileUrl, reason }).toMatchObject({ status: 'ok', resultId: jobId, fileUrl: pdfPath });
+
+  const { data, error } = await service.storage.from(labelBucket).download(pdfPath);
+  if (error) throw new Error(`Label PDF download failed: ${error.message}`);
+  await expectConnectedRtlText(await data.arrayBuffer(), fontBytes);
 });
