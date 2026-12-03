@@ -17,3 +17,13 @@ export function formatList(items: readonly string[], locale: string, fallback?: 
   if (!fallback) return values.join(", ");
   return values.join(values.length === 2 ? fallback.pair : fallback.separator);
 }
+
+/**
+ * Joins distinct fields of one record, such as "name | code" or "engine / router". That is not
+ * a list, so the separator stays; in Arabic each field is a first-strong isolate (U+2068..U+2069)
+ * so a Latin code beside Arabic text keeps its place, as utils.ts does for ids.
+ */
+export function joinFields(fields: readonly string[], separator: string, locale: string): string {
+  const isolate = locale.toLowerCase().split("-")[0] === "ar";
+  return fields.map((field) => (isolate ? `\u2068${field}\u2069` : field)).join(separator);
+}

@@ -81,7 +81,7 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishFmtList, englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -1240,7 +1240,7 @@ function dispatchReadErrorMessage(reason: unknown, t: Translate = englishT): str
     : t('dispatch.readError');
 }
 
-function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate = englishT, fmtList = englishFmtList): string {
+function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate, fmtList: FmtList): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? '');
   const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t, fmtList);
   if (departureScanOutMessage) return departureScanOutMessage;
@@ -1249,7 +1249,7 @@ function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Tran
     : fallback;
 }
 
-function dispatchDepartureScanOutErrorMessage(message: string, t: Translate = englishT, fmtList = englishFmtList): string | null {
+function dispatchDepartureScanOutErrorMessage(message: string, t: Translate, fmtList: FmtList): string | null {
   const missing = dispatchBracketedValues(message, 'missing_route_stop_ids');
   const duplicate = dispatchBracketedValues(message, 'duplicate_route_stop_ids');
   const unexpected = dispatchBracketedValues(message, 'unexpected_barcodes');

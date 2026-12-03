@@ -1910,6 +1910,7 @@
           "editTitle": "تعديل محفز الجدولة",
           "timezoneDefault": "المنطقة الزمنية الافتراضية",
           "unknownTime": "وقت غير معروف",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "الشحنات المتكررة",
             "reserveDescription": "يحجز هذا القالب معرف الشحنة ورقم التتبع قبل تشغيل خطوة create_shipment.",

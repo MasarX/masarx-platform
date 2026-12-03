@@ -27,7 +27,7 @@ import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow, resolve_resource_download_url_v1 } from '@/lib/api';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
 import { labelReprintReasonOptions } from '@/lib/label-reprint';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import {
   type LabelSpec,
   type LabelTypeOption,
@@ -355,10 +355,6 @@ function readinessValue(value: unknown): Record<string, unknown> {
   return objectRecord(objectRecord(value).value);
 }
 
-function formatReadinessMissing(value: unknown): string {
-  const missing = arrayOfStrings(objectRecord(value).missing);
-  return missing.length ? missing.map(operatorTokenLabel).join(', ') : 'None';
-}
 
 function labelPrintProfileSummary(value: unknown): string {
   const profile = readinessValue(value);
@@ -385,9 +381,11 @@ function labelRenderPolicySummary(value: unknown): string {
   ].filter(Boolean).join(' - ') || 'Render policy missing';
 }
 
-function friendlyMissingList(value: unknown): string {
-  const missing = formatReadinessMissing(value);
-  return missing === 'None' ? 'Nothing missing' : `Missing ${missing}`;
+function friendlyMissingList(value: unknown, t: Translate, fmtList: FmtList): string {
+  const missing = arrayOfStrings(objectRecord(value).missing);
+  return missing.length
+    ? fill(t('platformLabels.labelRendererReadinessCard.missingItems'), { list: fmtList(missing.map(operatorTokenLabel)) })
+    : t('platformLabels.labelRendererReadinessCard.nothingMissing');
 }
 
 function parseMetadata(value: unknown): Record<string, unknown> {
@@ -1105,7 +1103,7 @@ function LabelRendererReadinessCard({
     testArtifactRef?: string | null;
   }) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const [evidenceReference, setEvidenceReference] = useState('');
   const [printerModel, setPrinterModel] = useState('');
   const [testArtifactRef, setTestArtifactRef] = useState('');
@@ -1181,21 +1179,21 @@ function LabelRendererReadinessCard({
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.effectiveLabelPrintProfile')}</label>
           <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             <div>{labelPrintProfileSummary(printProfile)}</div>
-            <div>{friendlyMissingList(printProfile)}</div>
+            <div>{friendlyMissingList(printProfile, t, fmtList)}</div>
           </div>
         </div>
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.effectiveLabelRenderPolicy')}</label>
           <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             <div>{labelRenderPolicySummary(renderPolicy)}</div>
-            <div>{friendlyMissingList(renderPolicy)}</div>
+            <div>{friendlyMissingList(renderPolicy, t, fmtList)}</div>
           </div>
         </div>
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.printerCertificationReadiness')}</label>
           <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             <div>{fill(t('platformLabels.labelRendererReadinessCard.status'), { value: String(operatorTokenLabel(certificationStatus)) })}</div>
-            <div>{friendlyMissingList(certification)}</div>
+            <div>{friendlyMissingList(certification, t, fmtList)}</div>
             {certificationStatus === 'ready' ? (
               <textarea
                 aria-label={t('platformLabels.labelRendererReadinessCard.printerCertificationEvidence')}

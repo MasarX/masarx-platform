@@ -66,6 +66,8 @@ const messages = {
       timeoutMs: 'Timeout {value} ms',
       labelRendererProviderNeeds: 'Label renderer provider needs attention',
       labelRendererProviderIs: 'Label renderer provider is missing or not active',
+      nothingMissing: 'Nothing missing',
+      missingItems: 'Missing {list}',
       effectiveLabelPrintProfile: 'Effective label print profile',
       effectiveLabelRenderPolicy: 'Effective label render policy',
       printerCertificationReadiness: 'Printer certification readiness',

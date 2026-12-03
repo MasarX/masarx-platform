@@ -47,7 +47,7 @@ import {
   useResolveSettings,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, fill, useFmtList, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtFields, useFmtList, useI18n, useT, type Translate } from '@/lib/i18n';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import type { ScopeType, SettingsResolution } from '@/types/domain';
@@ -2266,6 +2266,7 @@ function PolicyCapabilitySummary({
 }) {
   const t = useT();
   const fmtList = useFmtList();
+  const fmtFields = useFmtFields();
   const tile = mapPolicy?.tile_provider;
   const stack = mapPolicy?.logistics_stack ?? geocodingPolicy?.metadata?.open_geocoding_stack;
   const stackRecord = recordValue(stack);
@@ -2315,11 +2316,11 @@ function PolicyCapabilitySummary({
         />
         <PolicySignal
           label={t('geocoding.capability.geoStack')}
-          value={[
+          value={fmtFields([
             stringValue(stackRecord?.spatial_source_of_truth) ?? stringValue(stackRecord?.geospatial_source_of_truth),
             stringValue(stackRecord?.routing_engine),
             stringValue(stackRecord?.optimization_engine),
-          ].filter(Boolean).map((value) => titleCaseToken(String(value))).join(' / ') || t('geocoding.capability.stackMissing')}
+          ].filter(Boolean).map((value) => titleCaseToken(String(value))), ' / ') || t('geocoding.capability.stackMissing')}
           kind={stackRecord ? 'good' : 'warn'}
         />
         <PolicySignal

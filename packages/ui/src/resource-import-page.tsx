@@ -45,7 +45,7 @@ import { isTabularLimitError } from "./resource-import/tabular-file-limits";
 import { parseTabularFileWithWorker } from "./resource-import/tabular-file-parser-worker-client";
 import { sanitizeTargetFieldForTestId } from "./resource-import/target-field-test-id";
 import { buildHref } from "./url";
-import { createUiTranslator, formatUiList } from "./i18n";
+import { createUiTranslator, formatUiList, joinUiFields } from "./i18n";
 import { formatUiError, UiMessageError } from "./utils";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
@@ -209,7 +209,7 @@ function buildReferenceOptionLabel(
     .map((key) => stringifyImportValue(item[key]).trim())
     .filter(Boolean);
   if (labels.length > 0) {
-    return labels.join(" | ");
+    return joinUiFields(labels, " | ");
   }
   const fallbackId = stringifyImportValue(item[targetResource?.id_column ?? "id"]).trim();
   return fallbackId || stringifyImportValue(item.id).trim() || fallbackLabel;
@@ -2936,11 +2936,11 @@ export function ResourceImportPage({
                 <div className="rounded-xl border border-ui-border/40 bg-ui-surface/70 p-3 text-sm text-ui-muted">
                   <div>{tr("summary.targetTable")} <span className="font-medium text-ui-ink">{selectedResource?.label ?? selectedResource?.key ?? effectiveResourceKey}</span></div>
                   <div>{tr("summary.writeMode")} <span className="font-medium text-ui-ink">{tr(`writeModes.${writeMode}`)}</span></div>
-                  <div>{tr("summary.importScope")} <span className="font-medium text-ui-ink">{Object.entries(effectiveScopeContext).map(([scopeType, value]) => `${resolveScopeTypeLabel(scopeType as ScopeContextKey, tr)} ${value}`).join(" | ") || tr("summary.currentAccessScope")}</span></div>
+                  <div>{tr("summary.importScope")} <span className="font-medium text-ui-ink">{formatUiList(Object.entries(effectiveScopeContext).map(([scopeType, value]) => `${resolveScopeTypeLabel(scopeType as ScopeContextKey, tr)} ${value}`)) || tr("summary.currentAccessScope")}</span></div>
                   <div>{tr("summary.sourceFile")} <span className="font-medium text-ui-ink">{parsedFile?.fileName ?? tr("summary.notAvailable")}</span></div>
                   <div>{tr("summary.worksheet")} <span className="font-medium text-ui-ink">{dryRun.sheet_name ?? parsedFile?.selectedSheet ?? tr("summary.notAvailable")}</span></div>
                   <div>{tr("summary.rowsStaged")} <span className="font-medium text-ui-ink">{dryRun.total_rows ?? 0}</span></div>
-                  <div>{tr("summary.relatedNodes")} <span className="font-medium text-ui-ink">{activeRelatedNodes.length > 0 ? activeRelatedNodes.map((node) => node.node_label ?? node.node_key).join(" | ") : tr("summary.noneAttached")}</span></div>
+                  <div>{tr("summary.relatedNodes")} <span className="font-medium text-ui-ink">{activeRelatedNodes.length > 0 ? formatUiList(activeRelatedNodes.map((node) => node.node_label ?? node.node_key)) : tr("summary.noneAttached")}</span></div>
                 </div>
               </div>
 

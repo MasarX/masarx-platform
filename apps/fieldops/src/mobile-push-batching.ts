@@ -1,3 +1,5 @@
+import { EN_STRINGS, formatFieldOpsList, type FieldOpsStrings } from "./i18n";
+
 export type PushPayload = {
   id: string;
   title: string;
@@ -107,14 +109,15 @@ export function isInQuietHours(policy: PushBatchingPolicy, now: Date): boolean {
 
 function buildDigestPayload(
   pending: PushPayload[],
-  now: number
+  now: number,
+  strings: FieldOpsStrings
 ): PushPayload {
   const count = pending.length;
   const previewTitles = pending.slice(0, 3).map((p) => p.title);
   return {
     id: `digest-${now}`,
-    title: `${count} new alerts`,
-    body: previewTitles.join("; "),
+    title: strings.pushDigest.title.replace("{count}", () => strings.taskControls.formatCount(count)),
+    body: formatFieldOpsList(previewTitles, strings),
     receivedAt: now,
     priority: "normal",
     category: "digest",
@@ -144,7 +147,9 @@ export function enqueuePush(
   state: PushBatchState,
   payload: PushPayload,
   policy: PushBatchingPolicy,
-  now: number
+  now: number,
+  // The device catalog; English is the default like resolveCommandInputFields in App.tsx.
+  strings: FieldOpsStrings = EN_STRINGS
 ): { nextState: PushBatchState; emit: PushPayload[] | null } {
   if (!policy.enabled) {
     return { nextState: state, emit: [payload] };
@@ -158,7 +163,7 @@ export function enqueuePush(
   // including the new payload as part of the digest.
   if (state.pending.length + 1 >= policy.max_batch_size) {
     const combined = [...state.pending, payload];
-    const digest = buildDigestPayload(combined, now);
+    const digest = buildDigestPayload(combined, now, strings);
     return {
       nextState: { pending: [], lastFlushAt: now },
       emit: [digest],
@@ -175,7 +180,8 @@ export function enqueuePush(
 export function flushPushBatch(
   state: PushBatchState,
   policy: PushBatchingPolicy,
-  now: number
+  now: number,
+  strings: FieldOpsStrings = EN_STRINGS
 ): { nextState: PushBatchState; digest: PushPayload | null } {
   void policy;
   if (state.pending.length === 0) {
@@ -191,7 +197,7 @@ export function flushPushBatch(
       digest: only,
     };
   }
-  const digest = buildDigestPayload(state.pending, now);
+  const digest = buildDigestPayload(state.pending, now, strings);
   return {
     nextState: { pending: [], lastFlushAt: now },
     digest,

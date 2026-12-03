@@ -35,6 +35,7 @@ const messages = {
       acceptedFormats: 'Accepted formats',
       importFormatsAreNot: 'Import formats are not configured',
       seedAcceptedFormatsOn: 'Seed accepted_formats on the {kind} import policy before preparing files.',
+      fileTypeNotAccepted: 'File type .{extension} is not accepted for {kind}. Accepted formats: {formats}.',
       preparedRows: 'Prepared rows',
       notPrepared: 'Not prepared.',
       preparedRun: 'Prepared run',

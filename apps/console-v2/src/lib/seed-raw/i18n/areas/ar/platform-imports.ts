@@ -37,6 +37,7 @@ const messages: CatalogShape<typeof English> = {
       acceptedFormats: 'الصيغ المقبولة',
       importFormatsAreNot: 'صيغ الاستيراد غير مهيأة',
       seedAcceptedFormatsOn: 'أضف accepted_formats إلى سياسة استيراد {kind} قبل تجهيز الملفات.',
+      fileTypeNotAccepted: 'نوع الملف .{extension} غير مقبول لاستيراد {kind}. الصيغ المقبولة: {formats}.',
       preparedRows: 'الصفوف المجهزة',
       notPrepared: 'غير مجهز.',
       preparedRun: 'التشغيل المجهز',

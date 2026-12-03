@@ -277,6 +277,13 @@ const messages = {
       policySet: 'Policy set: Applied policy',
       policyRevision: 'Policy revision: Recorded',
     },
+    // Scope ladder values (LadderViz): a list value, an object summary and a scope with no row.
+    ladder: {
+      inherit: 'inherit',
+      none: 'none',
+      field: '{key}: {value}',
+      policyFields: '{count} policy fields',
+    },
     table: {
       section: {
         views: 'Views',

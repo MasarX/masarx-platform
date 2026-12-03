@@ -2,7 +2,7 @@
 // missing keys return the path so they're easy to spot in screenshots.
 import { Fragment, createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
-import { formatList } from '@masarx/config/list-format';
+import { formatList, joinFields } from '@masarx/config/list-format';
 import { useIdentity } from './identity';
 import { useResolveSettings } from './queries';
 import { reportError } from './telemetry';
@@ -16,6 +16,9 @@ export function fillNodes(template: string, values: Record<string, ReactNode>): 
     index % 2 === 0 ? part : <Fragment key={index}>{part in values ? values[part] : `{${part}}`}</Fragment>,
   );
 }
+
+/** Formats a visible list in the app locale; helpers take it as a required argument so no call can fall back to English. */
+export type FmtList = (items: readonly string[]) => string;
 
 interface I18nCtx {
   locale: Locale;
@@ -35,7 +38,7 @@ interface I18nCtx {
   /** Time from now in the app locale, such as "5m ago" or "in 2h", in the largest whole unit up to days. */
   fmtRelative: (iso: string | number | Date | null | undefined, now?: number) => string;
   /** A visible list in the app locale ("a, b, c"; Arabic uses "،" and "و"). */
-  fmtList: (items: readonly string[]) => string;
+  fmtList: FmtList;
 }
 
 // Display zone, decided here only: the tenant's `tenant_default_timezone.iana`
@@ -223,6 +226,12 @@ export const englishFmtList: I18nCtx['fmtList'] = (items) => formatList(items, '
 /** The list formatter that goes with `useT`. */
 export function useFmtList(): I18nCtx['fmtList'] {
   return useContext(Ctx)?.fmtList ?? englishFmtList;
+}
+
+/** Joins distinct fields of one record, such as "engine / router", in the active locale (see joinFields). */
+export function useFmtFields(): (fields: readonly string[], separator: string) => string {
+  const locale = useContext(Ctx)?.locale ?? 'en';
+  return useCallback((fields: readonly string[], separator: string) => joinFields(fields, separator, locale), [locale]);
 }
 
 /**

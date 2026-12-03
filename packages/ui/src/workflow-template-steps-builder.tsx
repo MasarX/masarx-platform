@@ -6,7 +6,7 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { UiReadReorder } from "@masarx/api";
 import { createUiClient } from "@masarx/api";
-import { createUiTranslator, formatUiList } from "./i18n";
+import { createUiTranslator, formatUiList, formatUiNumber } from "./i18n";
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -1214,7 +1214,7 @@ export function WorkflowTemplateStepsBuilder({
       if (resolution.status === "ambiguous") {
         return {
           hint: t("steps.builder.editor.routing.hints.nextOperationMultiple", {
-            indexes: formatUiList(resolution.indexes.map((index) => String(index + 1))),
+            indexes: formatUiList(resolution.indexes.map((index) => formatUiNumber(index + 1))),
           }),
           tone: "warning" as const,
         };
@@ -3357,7 +3357,7 @@ export function WorkflowTemplateStepsBuilder({
                           >
                             {t("steps.builder.editor.routing.hints.nextOperationMultiple", {
                               indexes: formatUiList(routingNextOperationTargets.matched
-                                .map((match) => String(match.index + 1))),
+                                .map((match) => formatUiNumber(match.index + 1))),
                             })}
                           </div>
                         ) : (

@@ -1144,7 +1144,11 @@ function ImportSubmitPanel({
     const extension = fileExtension(importFile);
     if (!acceptedFormats.includes(extension)) {
       const error = new Error(
-        `File type .${extension || 'unknown'} is not accepted for ${kind}. Accepted formats: ${acceptedFormats.join(', ')}.`,
+        fill(t('platformImports.importSubmitPanel.fileTypeNotAccepted'), {
+          extension: extension || t('shell.unknown'),
+          kind,
+          formats: fmtList(acceptedFormats),
+        }),
       );
       setLocalPrepareError(error);
       pushToast(error.message, 'warn');

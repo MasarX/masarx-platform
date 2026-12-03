@@ -13,7 +13,6 @@
 // the inline fail-reason flow (filterPodFailReasons / resolvePodSubmitGate).
 
 import * as React from "react";
-import { formatList } from "@masarx/config";
 import { StatusText } from "./mobile-status-announcement";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
@@ -33,7 +32,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
@@ -214,8 +213,7 @@ const EMPTY_MOBILE_V2_HANDOVER_MODES: ReadonlyArray<MobileV2LookupValue> = Objec
 export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactElement {
   const { theme, policy } = props;
   const t = theme;
-  const locale = resolveLocaleCode(props.locale);
-  const strings = getStrings(locale);
+  const strings = getStrings(resolveLocaleCode(props.locale));
   const hasCod = props.hasCod ?? false;
   const customer = props.customerName ?? strings.pod.theRecipient;
   const phone = props.customerPhone ?? strings.pod.theRecipient;
@@ -449,9 +447,9 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   const artifactGateHint = React.useMemo(() => {
     const missing = isFinalStep ? allMissingArtifactMethods : activeMissingArtifactMethods;
     if (missing.length === 0) return null;
-    const missingList = formatList(missing.map((method) => strings.pod[POD_METHOD_LABEL_KEY[method]]), locale);
+    const missingList = formatFieldOpsList(missing.map((method) => strings.pod[POD_METHOD_LABEL_KEY[method]]), strings);
     return (isFinalStep ? strings.pod.gateFinal : strings.pod.gateStep).replace("{list}", () => missingList);
-  }, [activeMissingArtifactMethods, allMissingArtifactMethods, isFinalStep, locale, strings]);
+  }, [activeMissingArtifactMethods, allMissingArtifactMethods, isFinalStep, strings]);
   const scanGateHint = React.useMemo(() => {
     if (activeStep !== "scan") return null;
     if (scanExpectedCodes.length === 0) return strings.pod.noBarcodeForScan;
@@ -625,7 +623,6 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             <PodHandoverCard
               theme={theme}
               strings={strings}
-              locale={locale}
               modes={handoverModes}
               selected={handoverMode}
               steps={steps}
@@ -814,7 +811,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                         }}
                       >
                         {strings.pod.missing.replace("{items}", () =>
-                          formatList(submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]), locale))}
+                          formatFieldOpsList(submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]), strings))}
                       </Text>
                     ) : null}
                   </FxCol>
@@ -905,7 +902,6 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
 function PodHandoverCard(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
-  readonly locale: string;
   readonly modes: ReadonlyArray<MobileV2LookupValue>;
   readonly selected: string | null;
   readonly steps: ReadonlyArray<MobileV2PodMethod>;
@@ -978,7 +974,7 @@ function PodHandoverCard(props: {
             {props.selected !== null ? (
               <StatusText style={textStyle} politeness="polite">
                 {pod.handoverRequires.replace("{list}", () =>
-                  formatList(props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]), props.locale))}
+                  formatFieldOpsList(props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]), props.strings))}
               </StatusText>
             ) : null}
           </View>

@@ -67,7 +67,7 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishFmtList, englishT, fill, useFmtList, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useI18n, useT, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
 import { LiveChip, NewRowsStrip, StaleBanner, StaleLabel, useWritePause } from '@/components/LiveStatus';
@@ -168,8 +168,8 @@ function operationGuardStringArray(value: unknown): string[] {
 function policyBlockedReasonText(
   guard: api.ShipmentOperationGuardState | null,
   actionLabel: string,
-  t: Translate = englishT,
-  fmtList = englishFmtList,
+  t: Translate,
+  fmtList: FmtList,
 ): string {
   const reason = typeof guard?.reason === 'string' && guard.reason.trim()
     ? humanizeToken(guard.reason)
@@ -192,8 +192,8 @@ function operationDisabledReason(
   state: { isLoading: boolean; hasError: boolean },
   operation: ShipmentOperationName,
   actionLabel: string,
-  t: Translate = englishT,
-  fmtList = englishFmtList,
+  t: Translate,
+  fmtList: FmtList,
 ): string | undefined {
   if (state.isLoading) return t('shipments.policy.checkingShipmentPolicy');
   if (state.hasError || !options) return t('shipments.policy.shipmentPolicyUnavailable');
@@ -207,8 +207,8 @@ function anyOperationDisabledReason(
   state: { isLoading: boolean; hasError: boolean },
   operations: ShipmentOperationName[],
   actionLabel: string,
-  t: Translate = englishT,
-  fmtList = englishFmtList,
+  t: Translate,
+  fmtList: FmtList,
 ): string | undefined {
   if (state.isLoading) return t('shipments.policy.checkingShipmentPolicy');
   if (state.hasError || !options) return t('shipments.policy.shipmentPolicyUnavailable');
@@ -1304,7 +1304,7 @@ function ShipmentFooterReprintLabelButton({
   );
 }
 
-function ShipmentDrawerFooter({
+export function ShipmentDrawerFooter({
   shipment,
   onResort,
   onOpenReschedule,
@@ -1349,6 +1349,7 @@ function ShipmentDrawerFooter({
     ['modify', 'address'],
     t('shipments.policy.actionAmend'),
     t,
+    fmtList,
   );
 
   return (

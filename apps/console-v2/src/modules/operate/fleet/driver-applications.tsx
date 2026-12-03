@@ -1077,7 +1077,8 @@ function ProfileTab({ application }: { application: DriverApplicationRow }) {
 function AttestationsTab({ application }: { application: DriverApplicationRow }) {
   const t = useT();
   const fmtList = useFmtList();
-  const capabilities = application.capabilities_requested ?? [];
+  // The generic directory read does not check this JSON column; the list helper converts each item to text.
+  const capabilities = Array.isArray(application.capabilities_requested) ? application.capabilities_requested : [];
   const marketing = application.marketing ?? {};
   const meta = application.metadata ?? {};
 
