@@ -88,9 +88,14 @@ describe("V2 stop parcel scan policy gate", () => {
     ["stop_parcel not accepted", { ...allowed, accepted_scan_types: ["load"] }],
     ["policy disabled", { ...allowed, enabled: false }],
     ["no input modes", { ...allowed, scan_input_modes: [] }],
-    ["no policy", null],
   ])("the stop scan tap falls back to proof capture when %s", (_label, policy) => {
-    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(policy, "android"))).toBe("proof_capture");
+    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(policy, "android"), "loaded")).toBe("proof_capture");
+  });
+
+  test("the same empty mode list depends on whether the policy is loaded", () => {
+    const modes = resolveMobileV2StopScanModes(null, "android");
+    expect(mobileV2StopScanTapTarget(modes, "unknown")).toBe("unavailable");
+    expect(mobileV2StopScanTapTarget(modes, "loaded")).toBe("proof_capture");
   });
 
   test("rejects a non-object policy value", () => {

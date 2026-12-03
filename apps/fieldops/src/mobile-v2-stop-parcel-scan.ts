@@ -91,13 +91,16 @@ export function resolveMobileV2StopScanReasons(input: {
 }
 
 /**
- * Where the stop's scan tap goes: the stop scan sheet when the gate above
- * allows an input mode, otherwise proof capture, as before #983.
+ * Proof capture requires an explicitly loaded policy with no scan mode
+ * Callers that supply only resolved modes can open the scan sheet
  */
 export function mobileV2StopScanTapTarget(
   modes: ReadonlyArray<MobileScanEntryMode>,
-): "scan_sheet" | "proof_capture" {
-  return modes.length > 0 ? "scan_sheet" : "proof_capture";
+  policyState?: "unknown" | "loaded",
+): "scan_sheet" | "proof_capture" | "unavailable" {
+  if (policyState === "unknown") return "unavailable";
+  if (modes.length > 0) return "scan_sheet";
+  return policyState === "loaded" ? "proof_capture" : "unavailable";
 }
 
 function metaText(task: Pick<MobileV2Task, "meta">, key: string): string | null {

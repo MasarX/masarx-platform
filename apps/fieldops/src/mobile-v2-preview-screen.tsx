@@ -512,14 +512,13 @@ import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
+import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
 import {
   buildMobileV2StopParcelScanArgs,
   MOBILE_V2_STOP_SCAN_REASON_CATEGORY,
   mobileV2PickupScanTask,
-  mobileV2StopScanTapTarget,
   parseMobileV2ScanPolicy,
   readMobileV2StopScanReasonCodes,
-  resolveMobileV2StopScanModes,
   resolveMobileV2StopScanReasons,
   submitMobileV2PickupParcelScan,
   submitMobileV2StopParcelScan,
@@ -1713,12 +1712,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     requireResolved: true,
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
-  const stopScanModes = React.useMemo(
-    () => scanPolicyQuery.data === undefined
-      ? []
-      : resolveMobileV2StopScanModes(scanPolicyQuery.data, stopScanPlatform),
-    [scanPolicyQuery.data, stopScanPlatform],
-  );
+  const { modes: stopScanModes, target: stopScanTarget, notice: scanPolicyNotice } =
+    useMobileV2ScanPolicyControls(scanPolicyQuery, stopScanPlatform, online);
   // #602: manual-entry reasons come from the lookup the stop scan command
   // declares, limited to the policy's codes, with catalog text by code.
   const stopScanReasonRows = useFieldopsLookupValues(MOBILE_V2_STOP_SCAN_REASON_CATEGORY, {
@@ -6142,15 +6137,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 }
                 // #678: parcels go through the stop_parcel scan command in the
                 // scan sheet; the count shows only what the pickups read-back returns.
-                onScanParcel={mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet" ? () => {
+                onScanParcel={stopScanTarget === "scan_sheet" ? () => {
                   setStopScanStatus(null);
                   setStopScanPickup({ id: p.id });
                   setStopScanSheetOpen(true);
                 } : undefined}
-                // isPending, not isLoading: offline with no stored policy is still "loading", never "not allowed".
-                scanPolicyLoading={scanPolicyQuery.isPending}
-                scanPolicyFailed={scanPolicyQuery.isError}
-                onRetryScanPolicy={() => { void scanPolicyQuery.refetch(); }}
+                scanPolicyNotice={scanPolicyNotice}
                 onAddManually={stopScanModes.includes("manual_entry") ? () => {
                   setStopScanStatus(null);
                   setStopScanPickup({ id: p.id, mode: "manual_entry" });
@@ -6732,12 +6724,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 { success: "Share sheet opened", missing: "No address on this stop" },
               )
             }
-            // #983: with a scan policy that accepts stop_parcel, parcel scans go
-            // to the scan ledger. Otherwise the proof capture flow
-            // (submit_fieldops_proof_v1) records them. The stop shows both
-            // from its read-back.
-            onScanParcel={() => {
-              if (mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet") {
+            // #983: proof capture is the fallback only after the policy is known
+            scanPolicyNotice={scanPolicyNotice}
+            onScanParcel={stopScanTarget === "unavailable" ? undefined : () => {
+              if (stopScanTarget === "scan_sheet") {
                 setPodFailSheetOpen(false);
                 setStopScanStatus(null);
                 setStopScanSheetOpen(true);
