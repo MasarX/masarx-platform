@@ -514,12 +514,13 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test.each([
-    ['verified verdict-only evaluation', {}, true],
-    ['reuse recorded in the preceding attempt', { reused: true }, true],
-    ['failed prior coverage', { failed: true }, false],
-    ['producer re-execution', { reran: true }, false],
-    ['missing producer record', { missing: true }, false],
-    ['wrong head', { wrongHead: true }, false],
+    // Every row sets the logged refusal reason (null: none); a shorter row would receive Jest's done callback.
+    ['verified verdict-only evaluation', {}, true, null],
+    ['reuse recorded in the preceding attempt', { reused: true }, true, null],
+    ['failed prior coverage', { failed: true }, false, null],
+    ['producer re-execution', { reran: true }, false, null],
+    ['missing producer record', { missing: true }, false, null],
+    ['wrong head', { wrongHead: true }, false, 'Job history is incomplete or belongs to another run'],
     ['failed history request', { unavailable: true }, false, 'Job history unavailable (exit 1)'],
     ['timed-out history request', { timedOut: true }, false, 'Job history unavailable (ETIMEDOUT)'],
   ])('checks database evidence for %s', (_label, fixture, expected, reason) => {
@@ -562,7 +563,7 @@ unzip() { printf 'unpacked\n'; }
       console: { log },
     }, { timeout: 1000 });
     expect(appendFileSync.mock.calls).toEqual(expected ? [['output', 'reuse=true\n' ]] : []);
-    if (reason) expect(log.mock.calls[0][0]).toContain(reason);
+    expect(log.mock.calls.map(([message]) => message)).toEqual(reason ? [expect.stringContaining(reason)] : []);
   });
 
   test('shares UI setup while keeping typecheck selection independent', () => {
