@@ -130,6 +130,16 @@ function ciCoverage(files) {
     addScripts('package.json', ['test:' + kind]);
   }
 
+  ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  const { scenarios } = readJson('config/ci/load-performance.json');
+  addFiles(covered, Object.values(scenarios).map(row => row.file));
+  const loadScripts = ['test:load', 'test:load:cloud'];
+  for (const name of loadScripts) {
+    assert.equal(readJson('package.json').scripts[name], 'node scripts/qa/run-load-test.js', 'Incorrect load entry point: ' + name);
+  }
+  addScripts('package.json', loadScripts);
+
   const workspace = 'apps/console-v2';
   const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');

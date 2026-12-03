@@ -67,6 +67,10 @@ export default function () {
   const headers = {
     'content-type': 'application/json',
     'x-webhook-token': TOKEN,
+    ...(__ENV.SUPABASE_ANON_KEY ? {
+      authorization: 'Bearer ' + __ENV.SUPABASE_ANON_KEY,
+      apikey: __ENV.SUPABASE_ANON_KEY,
+    } : {}),
   };
 
   const url = `${BASE_URL}${PATH.startsWith('/') ? PATH : `/${PATH}`}`;

@@ -213,8 +213,17 @@ assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
 assert.throws(() => guardPlan('jest.cjs', base, () => `120000 blob ${base}\tfile\0`));
 const journeyGates = [
-  'signed_in_browser', 'fieldops_android_detox', 'fieldops_android_detox_writes',
+  'signed_in_browser', 'fieldops_android_detox', 'fieldops_android_detox_writes', 'load_performance',
 ];
+const loadProfile = require('../../config/ci/load-performance.json').profile;
+const { compare } = require('./load-performance.cjs');
+const sample = { iterations: { count: loadProfile.iterations }, checks: { passes: 8, fails: 0 },
+  duration: { 'p(95)': 24 } };
+assert.deepEqual(compare(sample, { duration: 25 }).failures, []);
+assert.deepEqual(compare(sample, { duration: 24, missing: 25 }).failures, ['duration', 'missing']);
+assert.deepEqual(compare({}, {}).failures, ['iteration count', 'assertion results']);
+assert.equal(select(['tests/load/synthetic.k6.js']).load_performance, true);
+assert.equal(select(['docs/guides/synthetic.md']).load_performance, false);
 const affected = files => Object.entries(select(files))
   .filter(([gate, enabled]) => enabled && !journeyGates.includes(gate)).map(([gate]) => gate);
 for (const file of ['AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md']) {
@@ -344,7 +353,7 @@ assert.deepEqual(select(['README.md', 'apps/shared/synthetic.ts']), {
   ...select(), ...withoutJourneys, signed_in_browser: true,
 });
 assert.deepEqual(select(['README.md', 'apps/portal/package.json']), {
-  ...select(), fieldops_android_detox: false,
+  ...select(), fieldops_android_detox: false, load_performance: true,
 });
 for (const file of ['packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs']) {
   assert.deepEqual(select(['README.md', file]), select(), file);

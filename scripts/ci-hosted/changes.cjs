@@ -140,6 +140,15 @@ const fieldopsAndroidDetoxInputs = [
 ];
 
 const journeyInputs = {
+  load_performance: [
+    ...disposableBackendInputs,
+    '.github/actions/ci-pgtap-images/',
+    '.github/workflows/load-performance.yml',
+    'config/ci/load-performance.json',
+    'scripts/ci-hosted/load-performance.cjs',
+    'scripts/qa/run-load-test.js',
+    'tests/load/',
+  ],
   signed_in_browser: fieldopsDriverInputs,
   fieldops_android_detox: fieldopsAndroidDetoxInputs,
   fieldops_android_detox_writes: fieldopsAndroidWritesInputs,
@@ -177,6 +186,7 @@ function select(files, event = 'pull_request') {
     } else if (/^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)) affected.unit = true;
     else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file)) affected.unit = affected.ui = true;
     else if (/^(?:tests\/unit|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)) affected.unit = true;
+    else if (file.startsWith('tests/load/')) affected.unit = true;
     else if (file.startsWith('tests/ui/')) affected.unit = affected.ui = true;
     else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
     else if (/^tests\/landing-e2e\/|^playwright\.landing\.config\.ts$/.test(file)) affected.unit = affected.e2e = true;

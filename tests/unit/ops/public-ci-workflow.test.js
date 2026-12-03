@@ -232,7 +232,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = {
-      'database-build': ['database'],
+      'database-build': ['database', 'load_performance'],
       'database-pgtap': ['database'],
       unit: ['unit'],
       ui: ['ui', 'typecheck'],
@@ -251,7 +251,9 @@ unzip() { printf 'unpacked\n'; }
       }
     }
     for (const [name, gates] of Object.entries(affected)) {
-      const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
+      const outputs = gates.map(gate => gate === 'load_performance'
+        ? "(github.event_name == 'pull_request' && needs.append-only.outputs.load_performance != 'false')"
+        : `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect([jobs[name].needs].flat()).toContain('append-only');
       expect(jobs[name].if).toBe(`\${{ !cancelled() && (needs.append-only.result != 'success' || ${outputs}) }}`);
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);

@@ -182,7 +182,14 @@ ENV_FILE=path/to/cloud-config npm run test:edge-smoke
 
 ### 5) Load Tests (k6)
 
-The load runner uses Docker when available, and can fall back to a local Go toolchain
+[Load performance](../../.github/workflows/load-performance.yml) runs daily and
+on manual dispatch. Affected pull requests run the same scenarios in the
+database-build job. Each run uses a disposable loopback Supabase stack with
+generated data and uploads commit-bound metrics and threshold comparisons.
+See [load performance validation](../tests/workflows/load-performance.md)
+for the profile, limits and baseline evidence.
+
+For operator-run scenarios on a dedicated test stack, the load runner uses Docker when available, and can fall back to a local Go toolchain
 build for xk6 when Docker is unavailable.
 
 ```bash

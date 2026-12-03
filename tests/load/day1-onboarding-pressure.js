@@ -9,6 +9,8 @@
 import { check, sleep } from 'k6';
 import { Rate, Trend } from 'k6/metrics';
 import http from 'k6/http';
+import exec from 'k6/execution';
+import encoding from 'k6/encoding';
 import sql from 'k6/x/sql';
 import postgres from 'k6/x/sql/driver/postgres';
 
@@ -57,6 +59,8 @@ const DB_URL = __ENV.DATABASE_URL || (['postgres',":","/","/",'postgres',":",'po
 const SUPABASE_URL = String(__ENV.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_ANON_KEY = String(__ENV.SUPABASE_ANON_KEY || __ENV.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const LABEL_RENDERER_TOKEN = String(__ENV.LABEL_RENDERER_DB_JWT || __ENV.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const HOSTED_HEADERS = __ENV.LOAD_RENDERER_HEADERS && JSON.parse(__ENV.LOAD_RENDERER_HEADERS);
+const HOSTED_PDF = 'synthetic-load.pdf';
 const ENABLE_LABEL_HTTP = SUPABASE_URL.length > 0
   && SUPABASE_ANON_KEY.length > 0
   && LABEL_RENDERER_TOKEN.length > 0
@@ -295,7 +299,8 @@ function createTenant(db, runId, index) {
 }
 
 function getTenantPool(db, targetCount, runId) {
-  const rows = dbQuery(
+  // Measure tenant creation in the disposable hosted profile.
+  const rows = HOSTED_HEADERS ? [] : dbQuery(
     db,
     `SELECT DISTINCT ON (o.id)
         o.id::text AS org_id,
@@ -425,6 +430,20 @@ export function setup() {
     try {
       const tenants = getTenantPool(db, DAY1_TENANTS, runId);
       const labelPressurePolicy = readDay1LabelPressurePolicy(db);
+      if (HOSTED_HEADERS) {
+        labelPressurePolicy.label_http_retry_attempts = 1;
+        for (const tenant of tenants) {
+          const result = http.post(
+            SUPABASE_URL + '/storage/v1/object/labels/' + tenant.org_id + '/labels/' + HOSTED_PDF,
+            encoding.b64decode(__ENV.LOAD_SYNTHETIC_PDF), {
+              headers: { 'content-type': 'application/pdf',
+                authorization: 'Bearer ' + __ENV.SUPABASE_SERVICE_ROLE_KEY },
+              redirects: 0,
+            },
+          );
+          if (result.status !== 200) throw new Error('Synthetic label upload failed: ' + result.status);
+        }
+      }
       if (tenants.length < DAY1_TENANTS) {
         throw new Error(
           `Insufficient active tenant pool for day1 profile. required=${DAY1_TENANTS}, available=${tenants.length}`,
@@ -559,7 +578,7 @@ export default function (data) {
           barcode,
         );
 
-        const fileUrl = `${tenant.org_id}/labels/${barcode}.pdf`;
+        const fileUrl = `${tenant.org_id}/labels/${HOSTED_HEADERS ? HOSTED_PDF : barcode + '.pdf'}`;
         insertLabel(db, shipmentId, tenant.org_id, tenant.client_id, barcode, fileUrl);
 
         const shipmentOk = check(shipmentRows, {
@@ -599,6 +618,7 @@ export default function (data) {
               headers: {
                 'content-type': 'application/json',
                 authorization: `Bearer ${LABEL_RENDERER_TOKEN}`,
+                ...HOSTED_HEADERS?.[exec.scenario.iterationInTest],
                 apikey: SUPABASE_ANON_KEY,
               },
               tags: { scenario: 'day1-onboarding-pressure', endpoint: 'label-renderer-bundle' },

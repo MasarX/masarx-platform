@@ -566,10 +566,16 @@ async function qualify(diagnostic) {
   }
   const shard = process.env.PGTAP_SHARD;
   const nightlyNetwork = process.env.NIGHTLY_DOCKER_NETWORK;
+  const performance = process.argv[2] === 'performance' || process.env.LOAD_PERFORMANCE_REQUESTED === 'true';
+  if (performance && (shard || nightlyNetwork || process.env.GITHUB_ACTIONS !== 'true' ||
+      process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.platform !== 'linux')) {
+    throw new Error('Performance requires its own disposable GitHub-hosted job');
+  }
   const disposableShard = isHostedPgtap(process.env);
-  if (disposableShard && pinState.qualificationOnly) throw new Error('Hosted pgTAP database init requires the digest-pinned Docker guard');
-  const useDatabaseInit = !pinState.qualificationOnly && needsHostedDatabaseInit(process.env);
-  if (disposableShard) pins = hostedPgtapPins(pins);
+  const withEdge = disposableShard || performance;
+  if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
+  const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
+  if (withEdge) pins = hostedPgtapPins(pins);
   const workers = process.env.PGTAP_WORKERS || 'nproc';
   if (disposableShard) hostedWorkerLimit(workers, PGTAP_WORKER_CAP);
   const selected = shard ? shardFiles(fs.readdirSync('supabase/tests/pgtap'), shard, { hosted: disposableShard }) : undefined;
@@ -591,6 +597,8 @@ async function qualify(diagnostic) {
   fs.mkdirSync(bin);
   const project = `hosted-${crypto.randomBytes(8).toString('hex')}`;
   const databaseContainer = `supabase_db_${project}`;
+  const stackNetwork = performance ? project : nightlyNetwork;
+  let performanceNetworkCreated = false;
   const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
     QA_RUN_ID: '', NX_DAEMON: 'false', PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const cli = path.join(bin, 'supabase');
@@ -604,10 +612,10 @@ async function qualify(diagnostic) {
   const logFile = `ci-reports/${reportName}.log`;
   const checked = async (command, args, commandEnv, timeout, options = {}) => {
     const settings = { env: commandEnv, timeout, logFile, ...options };
-    if (!nightlyNetwork || command !== cli || args[0] !== 'start') return run(command, args, settings);
+    if (!stackNetwork || command !== cli || args[0] !== 'start') return run(command, args, settings);
     const { checkDockerBindings, checkFixtureNetwork } = require('../ci/nightly-local.cjs');
-    checkFixtureNetwork(nightlyNetwork);
-    const output = await run(command, ['--network-id', nightlyNetwork, ...args], settings);
+    checkFixtureNetwork(stackNetwork);
+    const output = await run(command, ['--network-id', stackNetwork, ...args], settings);
     checkDockerBindings(project);
     return output;
   };
@@ -620,11 +628,16 @@ async function qualify(diagnostic) {
     if (!pinState.qualificationOnly && env.DOCKER_HOST && !env.DOCKER_HOST.startsWith('unix://')) {
       throw new Error('Digest-pinned startup requires the hosted Unix Docker daemon');
     }
+    if (performance) {
+      await checked('docker', ['network', 'create', '--driver', 'bridge',
+        '--opt', 'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', stackNetwork], env, 15_000);
+      performanceNetworkCreated = true;
+    }
     diagnostic.stage = 'prepare-inputs';
     const [dependencies, images] = await Promise.allSettled([
       nightlyNetwork ? undefined : stage(summary, 'npm-install', () =>
         install((command, args) => checked(command, args, env, undefined, { logPrefix: '[npm] ' }),
-          disposableShard && env.WORKSPACE_CACHE_HIT === 'true')),
+          withEdge && env.WORKSPACE_CACHE_HIT === 'true')),
       pinState.qualificationOnly ? undefined : stage(summary, 'image-pulls', () => prepareImages(pins, {
         env, checked, timed: (name, action) => stage(summary, name, action), summary, dockerRoot, logFile, checkDisk: () => diskFloor(dockerRoot),
         cacheRoot: useDatabaseInit ? env.RUNNER_TEMP : undefined,
@@ -650,16 +663,16 @@ async function qualify(diagnostic) {
     // This workdir owns an empty DB. No remote profiles, seed files or cached schema are copied.
     const sb = path.join(temp, 'supabase');
     diagnostic.stage = 'stack-configuration';
-    if (disposableShard) {
+    if (withEdge) {
       await timed('edge-preparation', async () => {
         await checked('npm', ['run', 'edge:sync-shared'], env);
         await checked('npm', ['run', 'edge:prepare-resource-import-exceljs'], env);
         fs.cpSync('supabase/functions', path.join(sb, 'functions'), { recursive: true });
       });
     }
-    summary.stackPorts = await hostedStackPorts(canBindPort, disposableShard);
+    summary.stackPorts = await hostedStackPorts(canBindPort, withEdge);
     const { apiPort, dbPort, mailPort } = summary.stackPorts;
-    const edge = disposableShard ? integrationEdgeEnvironment(apiPort) : undefined;
+    const edge = withEdge ? integrationEdgeEnvironment(apiPort) : undefined;
     const edgeRuntimeEnv = edge && { ...edge.vars, RUST_LOG: 'info,deno::cache::cache_db=trace' };
     if (edge) {
       Object.assign(env, edge.vars);
@@ -685,7 +698,9 @@ async function qualify(diagnostic) {
       summary.databasePid1 = await timed('database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
     }
     diagnostic.stage = 'stack-status';
-    const status = JSON.parse(await checked(cli, ['status', '--workdir', temp, '-o', 'json'], cliEnv, undefined, { quiet: true }));
+    const stackStatus = async () => JSON.parse(await checked(cli, ['status', '--workdir', temp, '-o', 'json'],
+      cliEnv, undefined, { quiet: true, printQuietFailure: false }));
+    const status = await stackStatus();
     if (!status.DB_URL?.trim()) throw new Error('Local stack did not provide DB_URL for DATABASE_URL');
     if (new URL(status.DB_URL).port !== String(dbPort)) throw new Error('Local stack reported an unexpected database port');
     Object.assign(env, { DATABASE_URL: status.DB_URL, DATABASE_URL_DIRECT: status.DB_URL,
@@ -857,6 +872,17 @@ async function qualify(diagnostic) {
       }, lint.timeout_ms));
       summary.pgtap = 'DEFERRED_TO_SHARDS';
       summary.ok = summary.lint.ok;
+      if (performance) {
+        await timed('integration-stack-stop', () => checked(cli, ['stop', '--workdir', temp], cliEnv, 120000));
+        await startStack('integration-stack-start', lane.exclude.filter(service => !Object.hasOwn(integrationImages, service)));
+        const restarted = await stackStatus();
+        if (restarted.DB_URL !== env.DATABASE_URL || restarted.API_URL !== env.SUPABASE_URL ||
+            restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
+          throw new Error('Disposable performance stack changed connection binding');
+        }
+        await timed('performance', () => checked('npm', ['run', 'test:load', '--', '--hosted'], env, 10 * 60_000));
+        if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
+      }
     }
     console.log(summary.integration);
     diagnostic.stage = 'complete';
@@ -896,6 +922,10 @@ async function qualify(diagnostic) {
           saveFailure(diagnostic, error, environmentSecrets(env));
         }
       }
+    }
+    if (performanceNetworkCreated) {
+      try { await checked('docker', ['network', 'rm', stackNetwork], env, 15_000); }
+      catch { summary.ok = false; process.exitCode = 1; console.error('Performance fixture network teardown failed'); }
     }
     if (guard) {
       summary.imagePolicy = JSON.parse(fs.readFileSync(guard.policyFile, 'utf8'));

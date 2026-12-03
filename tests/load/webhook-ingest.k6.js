@@ -12,6 +12,7 @@ const DB_URL =
   (['postgres',":","/","/",'postgres',":",'postgres',"@",'localhost',":",'54322',"/",'postgres',"?",'sslmode=disable'].join(""));
 
 const connections = new Map();
+const providerType = 'observability';
 
 const insertDuration = new Trend('webhook_ingest_insert_duration_ms', true);
 const duplicateConflicts = new Counter('webhook_ingest_duplicate_conflicts');
@@ -81,7 +82,7 @@ export function setup() {
         $1::uuid,
         $2,
         'Load Test Webhook Source',
-        'load_test',
+        $5,
         $3,
         $4::uuid,
         25000,
@@ -91,7 +92,8 @@ export function setup() {
     organizationId,
     `loadtest-${Math.random().toString(36).slice(2, 10)}`,
     `token-${Math.random().toString(36).slice(2, 16)}`,
-    mappingConfigId
+    mappingConfigId,
+    providerType
   );
   const webhookSourceId = sourceResult[0].id;
 
@@ -101,7 +103,7 @@ export function setup() {
     organizationId,
     mappingConfigId,
     webhookSourceId,
-    providerType: 'load_test'
+    providerType
   };
 }
 

@@ -1,6 +1,32 @@
 # Workflow: Load & Performance Validation
 
-## Objective
+## Hosted runs
+
+[Load performance](../../../.github/workflows/load-performance.yml) runs daily
+on the default branch and via **Run workflow**. For a release candidate, select
+its branch or tag in the manual dispatch. Pull requests that affect the suite
+run it in the existing database-build job. The initial rollout leaves load out
+of merge groups until the job timing is measured.
+
+The hosted job starts a disposable Supabase stack from the tested commit,
+verifies loopback bindings and generates fixtures for the SQL, webhook, gateway,
+onboarding and label-rendering scenarios. The
+[performance profile](../../../config/ci/load-performance.json) pins the k6
+and PostgreSQL extension releases and defines the fixed iteration, concurrency
+and HTTP rate budgets. The runner checks release module checksums before building
+and verifies the linked modules against those pins.
+
+The profile records the p95 ceilings in milliseconds. The k6 scripts also
+enforce their own thresholds, including their p99 limits where declared. The
+hosted comparison requires every iteration to complete and every assertion to
+pass. Download the commit-bound `load-performance-*` artifact for the observed
+p95 values, the configured ceilings and the failure list for each scenario.
+Record the first successful run and its measurements in
+[#135](https://github.com/MasarX/masarx-platform/issues/135) before the first
+production release.
+
+## Operator runs
+
 
 Validate partition routing and core write performance under realistic load, with
 thresholds driven by environment and Supabase tier. Defaults target a "strict"
@@ -11,12 +37,6 @@ profile; free-tier runs can relax via env without changing code.
 ```bash
 node scripts/data/seed-test-data.js 10000  # ensures realistic dataset
 npm run test:load:cloud                   # Docker/xk6 based load test (cloud DB)
-```
-
-If Docker is blocked locally, dispatch the load workflow in CI and pass a ref:
-
-```bash
-gh workflow run "Weekly Load Test" -f ref=<branch-or-sha>
 ```
 
 ## What the Script Does
