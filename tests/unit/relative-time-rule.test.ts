@@ -111,6 +111,14 @@ describe("template renderer plural forms", () => {
     expect([1, 2, 11].map((n) => ago(n * MINUTE, "en"))).toEqual(["1m ago", "2m ago", "11m ago"]);
     expect([1, 2].map((n) => ago(n * DAY, "en"))).toEqual(["1d ago", "2d ago"]);
   });
+
+  test("a malformed plural template reads in linear time (CodeQL js/polynomial-redos)", () => {
+    // The earlier selector regex backtracked quadratically on a long run of word characters with no "{".
+    const minute = `{count, plural, ${"0".repeat(100_000)}}`;
+    const started = Date.now();
+    expect(formatRelativeTimeFromTemplates(NOW - 5 * MINUTE, NOW, "en", { ...en.ui.relativeTime, minute })).toBe("");
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe("FieldOps callers", () => {

@@ -73,7 +73,12 @@ function fillCountTemplate(template: string, count: number, locale: string): str
   const formatted = new Intl.NumberFormat(locale).format(count);
   const plural = /^\{count, plural,(.*)\}$/.exec(template);
   if (!plural) return template.replace("{count}", formatted);
-  const forms = new Map(Array.from(plural[1]!.matchAll(/(\w+)\s*\{([^{}]*)\}/g), (m) => [m[1]!, m[2]!]));
+  // Split on "}" instead of a selector regex: linear on any input (CodeQL js/polynomial-redos).
+  const forms = new Map<string, string>();
+  for (const part of plural[1]!.split("}")) {
+    const open = part.indexOf("{");
+    if (open > 0) forms.set(part.slice(0, open).trim(), part.slice(open + 1));
+  }
   return (forms.get(pluralCategory(locale, count)) ?? forms.get("other") ?? "").replace("#", formatted);
 }
 
