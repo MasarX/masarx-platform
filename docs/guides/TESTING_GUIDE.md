@@ -350,6 +350,12 @@ synthetic camera, and a signature through the wizard. One case verifies the
 server's stale handover mode refusal and unchanged closeout. The other verifies
 the completion receipt and persisted proof after reloading the stop.
 
+The rider delivery case signs in a generated rider with a separate assigned
+stop. It selects Rider in More, checks that the same-tenant drivers' stops
+are absent, and verifies the rider's delivery proof, completion event and
+delivered shipment after reload. It captures the completed delivery at
+desktop and phone widths in light and dark, in English and Arabic.
+
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
 to pass. The strict mobile verifier and the default
