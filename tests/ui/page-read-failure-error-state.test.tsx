@@ -72,6 +72,7 @@ const readFailure = () => new Error("Synthetic read failure");
 // The two refusal shapes the shared classifier (isAccessRefusalUiError) recognises.
 const tableRefusal = () => Object.assign(new Error("permission denied for table synthetic_rows"), { code: "42501" });
 const capabilityRefusal = () => new Error("Capability denied: synthetic.read");
+const throws = (makeError: () => Error) => () => { throw makeError(); };
 const mockBrowserClient = (client: Record<string, unknown>) =>
   jest.mocked(createUiClient).mockReturnValue(client as unknown as ReturnType<typeof createUiClient>);
 const mockClient = (client: Record<string, unknown>) =>
@@ -225,7 +226,9 @@ describe("label designer bootstrap lists (#1526)", () => {
   );
 
   it("explains refused client, sender and shipment lists instead of showing them as empty", async () => {
-    mockBrowserClient(designerClient(lists({ clients: tableRefusal, senders: capabilityRefusal, shipments: tableRefusal })));
+    mockBrowserClient(designerClient(lists({
+      clients: throws(tableRefusal), senders: throws(capabilityRefusal), shipments: throws(tableRefusal),
+    })));
     renderWithIntl(<LabelDesignerPage appBasePath="/console" testIdPrefix="ld" />);
 
     await screen.findByTestId("ld-ready");
@@ -266,7 +269,7 @@ describe("workflow trigger context lookups (#1526)", () => {
 
   it("marks refused lists and disables their pickers with an explanation", async () => {
     const options = await loadWorkflowTriggerContextLookupOptions(
-      lookupClient({ senders: capabilityRefusal, service_type: tableRefusal }),
+      lookupClient({ senders: throws(capabilityRefusal), service_type: throws(tableRefusal) }),
     );
     expect([...options.refused].sort()).toEqual(["senders", "serviceTypes"]);
 
@@ -369,6 +372,8 @@ describe("resource import reference picker (#1526)", () => {
 
     const errorState = await within(picker).findByTestId("resource-import-fixed-client_id-error");
     expect(errorState).toHaveTextContent(uiText("resourceImport.editor.referenceFailed", { resource: "Clients" }));
+    // The field wrapper is not a <label>, so the picker is named by its visible label and Try again keeps its own name.
+    expect(within(picker).getByRole("combobox")).toHaveAccessibleName(uiText("resourceImport.mapping.sharedValue"));
     fireEvent.click(within(errorState).getByRole("button", { name: uiText("feedback.error.action") }));
     await waitFor(() => expect(within(picker).queryByTestId("resource-import-fixed-client_id-error")).toBeNull());
     expect(listResource.mock.calls.filter(([resource]) => resource === "clients")).toHaveLength(2);

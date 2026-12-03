@@ -232,6 +232,8 @@ type ImportValueEditorProps = {
   referenceOptions: ReferenceOptionState | null;
   referenceFilters?: Record<string, string>;
   testId?: string;
+  // Id of the visible field label; the editor's notes and Try again button must not sit inside a <label>.
+  labelId?: string;
   placeholder: string;
   disabled?: boolean;
 };
@@ -245,6 +247,7 @@ function ImportValueEditor({
   referenceOptions,
   referenceFilters,
   testId,
+  labelId,
   placeholder,
   disabled = false,
 }: ImportValueEditorProps) {
@@ -291,6 +294,7 @@ function ImportValueEditor({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
+        aria-labelledby={labelId}
         data-testid={testId}
       >
         <option value="">{placeholder}</option>
@@ -322,6 +326,7 @@ function ImportValueEditor({
           onChange={(nextValue) => onChange(String(nextValue ?? ""))}
           loading={referenceOptions?.loading ?? false}
           disabled={disabled || refused}
+          aria-labelledby={labelId}
           aria-describedby={refused ? refusedId : undefined}
           placeholder={placeholder}
           emptyMessage={tr("noReferenceResults", { resource: resourceLabel })}
@@ -345,6 +350,7 @@ function ImportValueEditor({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
+      aria-labelledby={labelId}
       data-testid={testId}
       disabled={disabled}
     />
@@ -2094,9 +2100,10 @@ export function ResourceImportPage({
                 {scopeProvidedReasonMap[targetField] ?? tr("mapping.scopeResolved")}
               </div>
             ) : mode === "fixed" ? (
-              <label className="space-y-2 text-sm">
-                <span className="font-medium text-ui-ink">{tr("mapping.sharedValue")}</span>
+              <div className="space-y-2 text-sm">
+                <span id={`${prefix}-fixed-${testIdKey}-label`} className="font-medium text-ui-ink">{tr("mapping.sharedValue")}</span>
                 <ImportValueEditor
+                  labelId={`${prefix}-fixed-${testIdKey}-label`}
                   column={column}
                   registry={registry}
                   value={rule?.fixed_value == null ? "" : String(rule.fixed_value)}
@@ -2114,7 +2121,7 @@ export function ResourceImportPage({
                       ? tr("mapping.optionsHint")
                       : tr("mapping.coerceHint")}
                 </p>
-              </label>
+              </div>
             ) : mode === "source" || required ? (
               <label className="space-y-2 text-sm">
                 <span className="font-medium text-ui-ink">{tr("mapping.sourceColumn")}</span>
@@ -2288,9 +2295,10 @@ export function ResourceImportPage({
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                   {scopeSelectorRows.map((entry) => (
-                    <label key={entry.scopeType} className="space-y-2 text-sm">
-                      <span className="font-medium text-ui-ink">{resolveScopeTypeLabel(entry.scopeType, tr)}</span>
+                    <div key={entry.scopeType} className="space-y-2 text-sm">
+                      <span id={`${prefix}-scope-${entry.scopeType}-label`} className="font-medium text-ui-ink">{resolveScopeTypeLabel(entry.scopeType, tr)}</span>
                       <ImportValueEditor
+                        labelId={`${prefix}-scope-${entry.scopeType}-label`}
                         column={entry.column}
                         registry={registry}
                         value={entry.value}
@@ -2315,7 +2323,7 @@ export function ResourceImportPage({
                               ? tr("source.scopeNeedsClient")
                               : tr("source.scopeAutoHint")}
                       </p>
-                    </label>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -2821,12 +2829,16 @@ export function ResourceImportPage({
                         ) : null}
                         <div className="mt-4 grid gap-3 md:grid-cols-2">
                           {fixableFields.map((descriptor) => (
-                            <label key={`${row.row_number}-${descriptor.targetField}`} className="space-y-2 text-sm">
-                              <span className="font-medium text-ui-ink">
+                            <div key={`${row.row_number}-${descriptor.targetField}`} className="space-y-2 text-sm">
+                              <span
+                                id={`${prefix}-row-${row.row_number}-${sanitizeTargetFieldForTestId(descriptor.targetField)}-label`}
+                                className="font-medium text-ui-ink"
+                              >
                                 {descriptor.isRelated && descriptor.nodeLabel ? `${descriptor.nodeLabel} / ` : ""}
                                 {descriptor.column.label ?? descriptor.column.key}
                               </span>
                               <ImportValueEditor
+                                labelId={`${prefix}-row-${row.row_number}-${sanitizeTargetFieldForTestId(descriptor.targetField)}-label`}
                                 column={descriptor.column}
                                 registry={registry}
                                 value={
@@ -2851,7 +2863,7 @@ export function ResourceImportPage({
                               <p className="text-xs text-ui-muted">
                                 {tr("review.rowFixScope", { row: row.row_number })}
                               </p>
-                            </label>
+                            </div>
                           ))}
                         </div>
                       </div>
