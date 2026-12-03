@@ -691,6 +691,7 @@ function buildMobileV2CodLedgerStops(
 }
 
 interface PreviewBodyProps {
+  readonly timeZone?: string | null;
   /**
    * Connectivity snapshot for the shell's "online · N queued" indicator.
    * Engineering audit B3 (BLOCKER): when omitted the body falls back to
@@ -957,6 +958,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // saved-views / sort / density chrome (no resolver for those yet) and
   // is the rows fallback in preview / offline.
   const routeRpc = useFieldopsRouteRpc({
+    locale: resolveLocaleCode(ctx.locale),
+    timeZone: props.timeZone,
     fallback: {
       rows: MOBILE_V2_PREVIEW_ROUTE.rows,
       totalStops: MOBILE_V2_PREVIEW_ROUTE.totalStops,
@@ -7871,6 +7874,7 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
+  readonly timeZone?: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
   /** App-level registered device id from the canonical Mobile shell. */
@@ -7943,6 +7947,7 @@ function MobileV2OutboxDrainerMount(props: {
  * supabase auth session.
  */
 function MobileV2NativeShellBody(props: {
+  readonly timeZone?: string | null;
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
@@ -8315,6 +8320,7 @@ function MobileV2NativeShellBody(props: {
 
   return (
     <PreviewBody
+      timeZone={props.timeZone}
       activeRole={props.activeRole}
       onActiveRoleChange={props.onActiveRoleChange}
       connectivity={connectivity}
@@ -8400,6 +8406,7 @@ export function MobileV2NativeShell(
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
             <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
+              timeZone={props.timeZone}
               outbox={observableOutbox}
               activeRole={activeRole}
               deviceId={props.deviceId}

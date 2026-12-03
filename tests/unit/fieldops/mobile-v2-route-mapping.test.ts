@@ -2,6 +2,7 @@
 // turns a `resolve_fieldops_tasks_v1` driver task (`stop:<UUID>`) into the
 // `MobileV2RouteStop` the Route screen renders.
 
+import { createFieldOpsTimeFormatter } from "../../../apps/fieldops/src/i18n";
 import {
   buildConfirmFieldopsRouteDepartureRpcInput,
   mapMobileV2TaskToRouteStop,
@@ -71,12 +72,16 @@ describe("mapMobileV2TaskToRouteStop", () => {
     expect(stop.address).toBe("");
   });
 
-  test("formats eta_iso into an HH:MM sla string", () => {
+  test.each([
+    ["en", "12:05 PM"],
+    ["ar", "١٢:٠٥ م"],
+  ] as const)("formats eta_iso in %s using the display time zone", (locale, expected) => {
     const stop = mapMobileV2TaskToRouteStop(
       makeTask({ eta_iso: "2026-05-17T09:05:00.000Z" }),
       0,
+      createFieldOpsTimeFormatter(locale, "Asia/Riyadh"),
     );
-    expect(stop.sla).toMatch(/^\d{2}:\d{2}$/);
+    expect(stop.sla).toBe(expected);
   });
 
   test("renders dash for sla when eta_iso is null", () => {
