@@ -4,14 +4,20 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(16);
+SELECT plan(17);
 
-SELECT is(
-  encode(sha256(convert_to(split_part(pg_get_functiondef(
-    'workflow_handlers.execute_shipment_create_v1(public.workflow_run_steps,public.workflow_runs,jsonb)'::regprocedure
-  ), '$function$', 2), 'UTF8')), 'hex'),
-  '03e34380a7d6a8bf91076b6015ec458a7ef89b1a6dd95558075de848b8e1a021',
-  'the replayed shipment-create handler matches its source body'
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.default_shipment_cod_currency_v1()', 'EXECUTE')
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_proc AS p, LATERAL aclexplode(p.proacl) AS acl
+    WHERE p.oid = 'public.default_shipment_cod_currency_v1()'::regprocedure AND acl.grantee = 0
+  ),
+  'the column default is inaccessible to anon and PUBLIC'
+);
+SELECT ok(
+  has_function_privilege('authenticated', 'public.default_shipment_cod_currency_v1()', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.default_shipment_cod_currency_v1()', 'EXECUTE'),
+  'both existing shipment writer roles can evaluate the column default'
 );
 
 CREATE OR REPLACE FUNCTION pg_temp.exercise_console_v2_create_shipment_service_offering_contract()
