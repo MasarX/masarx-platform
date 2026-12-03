@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import readinessReport from '../../../../scripts/ci-hosted/console-v2-readiness-report.cjs';
 import {
   expectToastWithRpc,
   gotoSurfaceBySidebar,
@@ -82,10 +83,17 @@ test('Lifecycle edge @live-readiness - Release proof and onboarding readiness ex
     route.fulfill({ contentType: 'text/css', body: '' }),
   );
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  const settingsRpc = 'resolve_settings_row_from_policy_context_v1';
+  const settingsFailures = new Set<number>();
+  page.on('pageerror', (error) => errors.push(`pageerror: ${readinessReport.safeDiagnosticLine(error.toString())}`));
   page.on('console', (message) => {
     if (message.type() === 'error' && !/\[vite\]|\[HMR\]/i.test(message.text())) {
-      errors.push(message.text());
+      errors.push(`console: ${readinessReport.safeDiagnosticLine(message.text())}`);
+    }
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400 && new URL(response.url()).pathname === `/rest/v1/rpc/${settingsRpc}`) {
+      settingsFailures.add(response.status());
     }
   });
 
@@ -103,7 +111,15 @@ test('Lifecycle edge @live-readiness - Release proof and onboarding readiness ex
   await expect(page.locator('[data-testid="release-proof-kpis"]')).toBeVisible();
   await expect(page.locator('main')).toContainText(/Evidence gaps/i);
 
-  expect(errors, `Unexpected lifecycle edge browser errors:\n${errors.join('\n')}`).toHaveLength(0);
+  try {
+    expect(errors, `Unexpected lifecycle edge browser errors:\n${errors.join('\n')}`).toHaveLength(0);
+  } catch (error) {
+    const rpcFailures = [...settingsFailures].map((status) => `RPC ${settingsRpc}: HTTP ${status}`);
+    await test.info().attach('lifecycle-browser-errors', {
+      body: [...errors, ...rpcFailures].join('\n'), contentType: 'text/plain',
+    });
+    throw error;
+  }
 });
 
 test('Lifecycle edge @live-readiness - API Gateway shipment tester seeds payload from route policy', async ({

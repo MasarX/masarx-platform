@@ -112,6 +112,7 @@ test('pins every signed-in driver journey selection path', () => {
     'apps/console-v2/',
     '.github/actions/ci-chromium/',
     'scripts/ci-hosted/console-v2-readiness-fixture.cjs',
+    'scripts/ci-hosted/console-v2-readiness-report.cjs',
     'scripts/ci-hosted/deny-egress.cjs',
     'scripts/ci-hosted/dev-e2e-reporter.cjs',
     'scripts/ci-hosted/playwright.console-hosted.cjs',

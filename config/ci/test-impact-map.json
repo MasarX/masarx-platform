@@ -107,7 +107,7 @@
       "id": "console-v2-browser",
       "include_re": [
         "^apps/console-v2/",
-        "^scripts/ci-hosted/(?:console-v2-readiness-fixture|playwright\\.console-(?:hosted|live\\.config)|dev-e2e-reporter|deny-egress|disposable-backend)\\.cjs$",
+        "^scripts/ci-hosted/(?:console-v2-readiness-(?:fixture|report)|playwright\\.console-(?:hosted|live\\.config)|dev-e2e-reporter|deny-egress|disposable-backend)\\.cjs$",
         "^\\.github/workflows/signed-in-browser\\.yml$"
       ],
       "exclude_re": [],

@@ -3,6 +3,7 @@
 const { defineConfig } = require('@playwright/test');
 const path = require('node:path');
 const hosted = require('./playwright.console-hosted.cjs');
+const { describeCase } = require('./console-v2-readiness-report.cjs');
 const root = path.resolve(__dirname, '../..');
 
 module.exports = defineConfig({
@@ -30,12 +31,8 @@ module.exports = defineConfig({
     reportPath: path.join(process.env.RUNNER_TEMP, 'console-v2-readiness.json'),
     summaryPath: process.env.GITHUB_STEP_SUMMARY,
     rejectSkipped: true,
-    describeCase: ({ spec, title, line, outcome, error }) => ({
-      spec, title, line, outcome,
-      failureLine: Number(
-        error?.stack?.split(spec + ':')[1]?.match(/^\d+(?=:)/)?.[0],
-      ) || null,
-    }),
+    casePrefix: 'CONSOLE_V2_CASE',
+    describeCase,
   }]],
   outputDir: path.join(process.env.RUNNER_TEMP, 'console-v2-readiness-results'),
 });

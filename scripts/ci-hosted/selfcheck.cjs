@@ -314,6 +314,7 @@ for (const [expected, files] of [
     'apps/console-v2/synthetic.ts',
     '.github/actions/ci-chromium/synthetic.ts',
     'scripts/ci-hosted/console-v2-readiness-fixture.cjs',
+    'scripts/ci-hosted/console-v2-readiness-report.cjs',
     'scripts/ci-hosted/deny-egress.cjs',
     'scripts/ci-hosted/dev-e2e-reporter.cjs',
     'scripts/ci-hosted/playwright.console-hosted.cjs',

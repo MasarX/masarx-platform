@@ -32,6 +32,7 @@
 //   never fall back to seed text.
 
 import { test, expect, type Page } from '@playwright/test';
+import readinessReport from '../../../../scripts/ci-hosted/console-v2-readiness-report.cjs';
 import {
   expectToastWithRpc,
   expectButtonEnabled,
@@ -129,7 +130,8 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   await modal.locator('button', { hasText: /^New recipient$/ }).click();
   const ref = `E2E-INLINE-${Date.now()}`;
   const phone = `+9665${String(Date.now()).slice(-8)}`;
-  await modal.getByLabel('Name').fill('E2E Inline Recipient');
+  const recipientName = 'E2E Inline Recipient';
+  await modal.getByLabel('Name').fill(recipientName);
   await modal.getByLabel('Phone').fill(phone);
   await modal.getByLabel('Email').fill(`${ref.toLowerCase()}@example.test`);
   await modal.getByLabel('External ID').fill(`EXT-${ref}`);
@@ -151,16 +153,28 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   // Real submit: the created shipment must become visible and focused in the
   // same operator surface instead of returning a toast-only success.
   await modal.locator('button', { hasText: /^Create$/ }).click();
-  await expect(
-    page.locator('.toast', { hasText: 'Recipient, shipment and address created' }).first(),
-  ).toBeAttached({ timeout: 6_000 });
+  const creationToast = page.locator('.toast', { hasText: 'Recipient, shipment and address created' }).first();
+  await expect(creationToast).toBeAttached({ timeout: 6_000 });
+  const [toastMessage] = await creationToast.locator('span').last().allTextContents();
+  const createdReference = toastMessage?.split(' · ').at(-1)?.trim();
   await expect(page).toHaveURL(
     /\/operate\/shipments\?focus=(?:shp_|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i,
   );
   if (isLiveConsoleE2E()) {
     expect(observedRpcs).toContain('ui_create_manual_shipment_intake_v1');
   }
-  await expect(page.locator('.dt__table tbody')).toContainText('E2E Inline Recipient', { timeout: 10_000 });
+  const shipmentTable = page.locator('.dt__table tbody');
+  try {
+    await expect(shipmentTable).toContainText(recipientName, { timeout: 10_000 });
+  } catch (error) {
+    const rows = await shipmentTable.locator('tr').evaluateAll((rows) =>
+      rows.map((row) => Array.from(row.querySelectorAll('td'), (cell) => cell.textContent ?? '')),
+    ).catch(() => null);
+    await test.info().attach('shipment-table-text', {
+      body: readinessReport.projectShipmentTable(rows, recipientName, createdReference), contentType: 'text/plain',
+    });
+    throw error;
+  }
   await expect(page.locator('.dt__table tbody')).not.toContainText('service_type/delivery (missing)');
   const drawer = page.locator('.drawer').first();
   await expect(drawer).toBeVisible({ timeout: 10_000 });

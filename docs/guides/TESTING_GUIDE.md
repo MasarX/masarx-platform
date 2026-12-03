@@ -330,8 +330,11 @@ route policy and checks the Label Designer asset function against the job-owned
 storage before the browser runs. The cases cover onboarding
 readiness, shipment dry-run and creation, the release-proof read, API Gateway
 payload generation, and the Label Designer workbench and asset upload. The
-`console-v2-readiness` artifact records individual case results without session
-data. This is CI coverage against synthetic data.
+readiness step prints one `CONSOLE_V2_CASE` line per case, with its status,
+source location, and first error line when it fails. The `console-v2-readiness`
+artifact records the same results, with redacted lifecycle browser messages and
+shipment table text on the corresponding failures. This is CI coverage against
+synthetic data.
 
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.
