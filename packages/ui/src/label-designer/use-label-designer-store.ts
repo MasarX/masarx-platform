@@ -5,12 +5,15 @@ export type LabelDesignerState = {
   bootLoading: boolean;
   scopeLoading: boolean;
   pageError: string | null;
+  bootError: unknown;
 
   organizationId: string;
   capabilities: string[];
 
   scopeOptions: ScopeOption[];
   selectedScopeKey: string;
+  scopesRefused: boolean;
+  shipmentsRefused: boolean;
 
   effectiveDesignJson: string;
   effectiveRenderPolicyJson: string;
@@ -44,12 +47,15 @@ export const initialState: LabelDesignerState = {
   bootLoading: true,
   scopeLoading: false,
   pageError: null,
+  bootError: null,
 
   organizationId: "",
   capabilities: [],
 
   scopeOptions: [],
   selectedScopeKey: "",
+  scopesRefused: false,
+  shipmentsRefused: false,
 
   effectiveDesignJson: "{}",
   effectiveRenderPolicyJson: "{}",
@@ -84,6 +90,7 @@ export type LabelDesignerAction =
   | { type: "SET_BOOT_LOADING"; payload: boolean }
   | { type: "SET_SCOPE_LOADING"; payload: boolean }
   | { type: "SET_PAGE_ERROR"; payload: string | null }
+  | { type: "SET_BOOT_ERROR"; payload: unknown }
   | { type: "SET_BOOTSTRAP"; payload: {
       organizationId: string;
       capabilities: string[];
@@ -91,6 +98,8 @@ export type LabelDesignerAction =
       selectedScopeKey: string;
       shipments: ShipmentOption[];
       selectedShipmentId: string;
+      scopesRefused: boolean;
+      shipmentsRefused: boolean;
     }}
   | { type: "SET_SELECTED_SCOPE_KEY"; payload: string }
   | { type: "SET_SCOPE_DATA"; payload: {
@@ -140,6 +149,8 @@ export function labelDesignerReducer(
       return { ...state, scopeLoading: action.payload, labelTypeOptions: action.payload ? [] : state.labelTypeOptions };
     case "SET_PAGE_ERROR":
       return { ...state, pageError: action.payload };
+    case "SET_BOOT_ERROR":
+      return { ...state, bootError: action.payload };
     case "SET_BOOTSTRAP":
       return {
         ...state,
@@ -151,6 +162,8 @@ export function labelDesignerReducer(
         selectedScopeKey: action.payload.selectedScopeKey,
         shipments: action.payload.shipments,
         selectedShipmentId: action.payload.selectedShipmentId,
+        scopesRefused: action.payload.scopesRefused,
+        shipmentsRefused: action.payload.shipmentsRefused,
       };
     case "SET_SELECTED_SCOPE_KEY":
       return { ...state, selectedScopeKey: action.payload, labelTypeOptions: [] };

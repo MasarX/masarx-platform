@@ -122,7 +122,11 @@ test('actual shared UI RPC client passes the token from the same verified-sessio
     'server-only': {},
     react: { cache: (fn) => fn },
     '@masarx/auth/server': { getVerifiedAccessToken: verifySession, createServerClient },
-    './rpc': { createRpc: () => async (fn, args) => fn === 'ui_me_v1' ? me() : rpc(fn, args) },
+    './rpc': {
+      createRpc: () => async (fn, args) => fn === 'ui_me_v1' ? me() : rpc(fn, args),
+      // The create flow asserted here never reads the review decisions; the review-form case below returns rows.
+      listUiLookupValues: async () => [],
+    },
     './scope-normalize': { normalizeUiScopeType: (scope) => scope },
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
@@ -136,6 +140,44 @@ test('actual shared UI RPC client passes the token from the same verified-sessio
   expect(verifySession.mock.calls.every(([options]) => options.allowCookieSet === false)).toBe(true);
   expect(createServerClient).toHaveBeenLastCalledWith({ allowCookieSet: false, accessToken: 'verified-session' });
   expect(rpc).toHaveBeenCalledWith('tenant_signup_request_create_reviewer_v1', expect.any(Object));
+});
+
+// The page reads its review decisions through the actual shared server client (#1526).
+function actualClientPage(listUiLookupValues) {
+  const { createUiServerClient } = loadComponent('packages/api/src/server.ts', {
+    'server-only': {},
+    react: { cache: (fn) => fn },
+    '@masarx/auth/server': { getVerifiedAccessToken: verifySession, createServerClient: (options) => ({ options }) },
+    './rpc': { createRpc: () => async (fn, args) => fn === 'ui_me_v1' ? me() : rpc(fn, args), listUiLookupValues },
+    './scope-normalize': { normalizeUiScopeType: (scope) => scope },
+    './marketplace-client': { attachMarketplaceClient: () => ({}) },
+    './settings-change-compat': {},
+  });
+  const { normalizeReviewDecisionOptions } = loadComponent('packages/ui/src/review-decision-options.ts', {});
+  const { TenantSignupRequestsPage: ActualClientPage } = loadComponent('packages/ui/src/tenant-signup-requests-page.tsx', {
+    ...pageImports,
+    '@masarx/api/server': { createUiServerClient },
+    './utils': { ...pageImports['./utils'], normalizeReviewDecisionOptions },
+  });
+  return ActualClientPage({ appKey: 'console', searchParams: {}, appBasePath: '', baseHref: '/organizations/requests', testIdPrefix: 'requests' });
+}
+
+test('review form receives the decision options read from the lookup', async () => {
+  const listUiLookupValues = jest.fn(async (_rpc, category) => category === 'tenant_signup_review_decision'
+    ? [{ value: 'approved', label: 'Approve' }, { value: 'rejected', label: 'Reject' }, { value: 'archived', label: 'Archive' }]
+    : []);
+  const resource = findElement(await actualClientPage(listUiLookupValues), 'resource-page');
+  const form = findElement(resource.props.renderDetailFooter({ detail: { status: 'pending' }, detailId: requestId }), 'review-form');
+  expect(listUiLookupValues).toHaveBeenCalledWith(expect.any(Function), 'tenant_signup_review_decision');
+  expect(form.props.decisionOptions).toEqual([{ value: 'approved', label: 'Approve' }, { value: 'rejected', label: 'Reject' }]);
+});
+
+test('a rejected decision lookup rejects the page to its route error state and creates no account', async () => {
+  // On main the page swallowed this rejection and rendered the review form with no decisions.
+  await expect(actualClientPage(jest.fn().mockRejectedValue(new Error('synthetic lookup failure'))))
+    .rejects.toThrow('synthetic lookup failure');
+  expect(rpc).not.toHaveBeenCalled();
+  expect(revalidatePath).not.toHaveBeenCalled();
 });
 
 test.each([{ email: 'invalid' }, { full_name: ' ' }, { organization_name: '' }])('invalid required input cannot reach RPC: %j', async (invalid) => {

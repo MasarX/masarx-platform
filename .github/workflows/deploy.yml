@@ -36,9 +36,9 @@ name: Deploy dev
 permissions:
   contents: read
 
-# Keep each dev publication, health check and restore under the same lock.
+# DEV diagnostics and deploys use the same database.
 concurrency:
-  group: ${{ (inputs.environment || 'dev') == 'dev' && (github.event_name == 'push' || inputs.mode == 'deploy') && 'dev-release' || format('deploy-run-{0}', github.run_id) }}
+  group: ${{ (inputs.environment || 'dev') == 'dev' && 'dev-release' || format('deploy-run-{0}', github.run_id) }}
   cancel-in-progress: false
   queue: max
 
@@ -565,6 +565,7 @@ jobs:
       database_apply: ${{ steps.record_apply_completion.outcome == 'success' && 'success' || steps.deploy.outputs.attempted == 'true' && 'incomplete' || 'unrecorded' }}
       edge_publication: ${{ steps.deploy.outputs.apply_completed == 'true' && steps.deploy.outcome || 'skipped' }}
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
+      staging_publishers: ${{ steps.staging-health.outputs.staging_publishers }}
       api_caller_publication: ${{ steps.deploy.outputs.api_caller_publication }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -874,6 +875,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check staging database and Edge health
+        id: staging-health
         if: env.DEPLOY_ENV == 'stg' && steps.deploy.outcome == 'success'
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -1078,6 +1080,7 @@ jobs:
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
       served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
+      staging_healthy: ${{ steps.deploy.outcome == 'success' }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1157,7 +1160,8 @@ jobs:
           fi
 
   console-v2:
-    needs: database
+    # Let the label probe finish using the DEV database before the live dispatcher read.
+    needs: [database, label-render-probe]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -1220,13 +1224,18 @@ jobs:
           CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/deploy/console-v2-dev.mjs deploy
-      - &console-v2-readout
-        name: Verify served assets, security headers, and a live dispatcher read
+      - name: Select the DEV dispatcher credential
+        if: steps.deploy.outputs.superseded != 'true'
+        id: dispatcher-credential
+        env:
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: node scripts/deploy/dev-journey-accounts.cjs
+      - name: Verify served assets, security headers, and a live dispatcher read
         if: steps.deploy.outputs.superseded != 'true'
         env:
           E2E_CONSOLE_LIVE: '1'
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          DEV_SWEEP_DISPATCHER_PASSWORD: ${{ steps.dispatcher-credential.outputs.password }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
         run: node scripts/deploy/console-v2-dev.mjs readout
 
@@ -1245,6 +1254,8 @@ jobs:
       cancel-in-progress: false
     outputs:
       superseded: ${{ steps.deploy.outputs.superseded }}
+      # A superseded deploy exits successfully and skips the readout.
+      staging_healthy: ${{ steps.deploy.outcome == 'success' && steps.deploy.outputs.superseded != 'true' }}
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
@@ -1269,7 +1280,14 @@ jobs:
       - *console-v2-build
       - *console-v2-chromium
       - *console-v2-deploy
-      - *console-v2-readout
+      - name: Verify served assets, security headers, and a live dispatcher read
+        if: steps.deploy.outputs.superseded != 'true'
+        env:
+          E2E_CONSOLE_LIVE: '1'
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: node scripts/deploy/console-v2-dev.mjs readout
 
   portal:
     needs: database
@@ -1285,6 +1303,7 @@ jobs:
     outputs:
       preview_origin: ${{ steps.deploy.outputs.preview_origin }}
       served_build_marker: ${{ steps.deploy.outputs.served_build_marker }}
+      staging_healthy: ${{ steps.deploy.outcome == 'success' }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
     steps:
@@ -1388,34 +1407,48 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Check anonymous preview access
+      - name: Require scoped DEV preview access
+        env:
+          CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' && secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
+        run: |
+          if [[ "$CONFIGURED" != true ]]; then
+            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Install locked dependencies
+        run: node scripts/ci-hosted/tasks.cjs install
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Verify and open the two DEV preview sessions
         id: previews
         env:
           CONSOLE_BASE_URL: ${{ needs.console.outputs.preview_origin }}
           PORTAL_BASE_URL: ${{ needs.portal.outputs.preview_origin }}
-        run: node scripts/ci-hosted/dev-e2e-previews.cjs probe
-      - name: Install locked dependencies
-        if: steps.previews.outputs.ready == 'true'
-        run: node scripts/ci-hosted/tasks.cjs install
-      - name: Install lockfile-selected Chromium
-        if: steps.previews.outputs.ready == 'true'
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+          DEV_CONSOLE_HEALTH_BYPASS: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS }}
+          DEV_PORTAL_HEALTH_BYPASS: ${{ secrets.DEV_PORTAL_HEALTH_BYPASS }}
+        run: node scripts/ci-hosted/dev-e2e-previews.cjs prepare
       - name: Run anonymous Console and Portal specs
-        if: steps.previews.outputs.ready == 'true'
         env:
           CONSOLE_BASE_URL: ${{ needs.console.outputs.preview_origin }}
           PORTAL_BASE_URL: ${{ needs.portal.outputs.preview_origin }}
+          E2E_PREVIEW_COOKIE_FILE: ${{ runner.temp }}/dev-e2e-preview-state.json
           E2E_REQUIRE_BASE_URLS: 'true'
         # Only the custom reporter may publish Playwright output.
         run: node node_modules/@playwright/test/cli.js test --config playwright.dev-report.config.ts > /dev/null 2>&1
-      - name: Verify a redacted report was produced
+      - name: Verify both previews and the ten redacted results
         id: report
-        if: ${{ !cancelled() && (steps.previews.outputs.ready == 'true' || steps.previews.outcome == 'skipped') }}
-        run: |
-          if [[ ! -s "$RUNNER_TEMP/dev-e2e-report.json" ]]; then
-            printf '%s\n' '## DEV browser report' '' 'No spec results were produced. Check the report setup steps.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+        if: ${{ !cancelled() && steps.previews.outcome == 'success' }}
+        env:
+          CONSOLE_BASE_URL: ${{ needs.console.outputs.preview_origin }}
+          PORTAL_BASE_URL: ${{ needs.portal.outputs.preview_origin }}
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+        run: node scripts/ci-hosted/dev-e2e-previews.cjs verify
+      - name: Remove temporary preview session
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/dev-e2e-preview-state.json"
       - name: Upload redacted Playwright report
         if: ${{ !cancelled() && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
@@ -1433,16 +1466,16 @@ jobs:
       (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    environment: ${{ inputs.environment || 'dev' }}
+    environment: dev
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency: &landing-concurrency
       group: deploy-${{ inputs.environment || 'dev' }}-landing
       cancel-in-progress: false
-    outputs: &landing-outputs
-      url: ${{ steps.deploy.outputs.url }}
-      configured: ${{ steps.guard.outputs.configured }}
-      publication: ${{ steps.deploy.outputs.publication }}
+    outputs:
+      url: &landing-url ${{ steps.deploy.outputs.url }}
+      configured: &landing-configured ${{ steps.guard.outputs.configured }}
+      publication: &landing-publication ${{ steps.deploy.outputs.publication }}
     steps: &landing-steps
       - name: Guard configuration
         id: guard
@@ -1459,11 +1492,9 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
-      - name: Install locked dependencies
+      - name: Install locked Landing dependencies
         if: steps.guard.outputs.configured == 'true'
-        run: |
-          for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+        run: npm run ci:install:landing
       - name: Resolve Landing endpoints
         id: landing-endpoints
         if: steps.guard.outputs.configured == 'true'
@@ -1574,6 +1605,7 @@ jobs:
           compression-level: 0
 
       - name: Check staging Landing health
+        id: staging-health
         if: env.DEPLOY_ENV == 'stg'
         env:
           STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
@@ -1592,7 +1624,11 @@ jobs:
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency: *landing-concurrency
-    outputs: *landing-outputs
+    outputs:
+      url: *landing-url
+      configured: *landing-configured
+      publication: *landing-publication
+      staging_healthy: &staging-health-outcome ${{ steps.staging-health.outcome == 'success' }}
     steps: *landing-steps
 
   ingress:
@@ -1610,6 +1646,7 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
       configured: ${{ steps.guard.outputs.configured }}
       publication: ${{ steps.deploy.outputs.publication }}
+      staging_healthy: *staging-health-outcome
     steps:
       - name: Guard configuration
         id: guard
@@ -1695,6 +1732,7 @@ jobs:
           PY
 
       - name: Check staging ingress health
+        id: staging-health
         if: env.DEPLOY_ENV == 'stg'
         env:
           STG_HEALTH_ORIGIN: ${{ steps.deploy.outputs.url }}
@@ -1877,9 +1915,23 @@ jobs:
         if: env.DEPLOY_ENV == 'stg'
         env:
           DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
-          WEB_READY: ${{ needs.console.result == 'success' && needs.portal.result == 'success' && needs['landing-stg'].result == 'success' && needs.ingress.result == 'success' }}
+          STAGING_PUBLISHERS: ${{ needs.database.outputs.staging_publishers }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          if [[ "$DATABASE_READY" != true || "$WEB_READY" != true ]]; then
-            echo '::error::A required staging publisher or health check did not succeed.'
-            exit 1
-          fi
+          python3 - <<'PY'
+          import json, os
+
+          if os.environ['DATABASE_READY'] != 'true':
+              raise SystemExit('::error::Staging database and Edge health did not succeed.')
+          publishers = json.loads(os.environ['STAGING_PUBLISHERS'] or '[]')
+          if not publishers:
+              raise SystemExit('::error::The staging publisher inventory is missing.')
+          results = json.loads(os.environ['RESULTS'])
+          failures = [
+              name for name in publishers
+              if results.get(name, {}).get('result') != 'success'
+              or results[name].get('outputs', {}).get('staging_healthy') != 'true'
+          ]
+          if failures:
+              raise SystemExit(f'::error::Required staging publishers did not pass health checks: {", ".join(failures)}')
+          PY
