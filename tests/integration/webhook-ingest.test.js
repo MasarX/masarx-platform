@@ -3,6 +3,30 @@ const { Client } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
 const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures');
 
+test('allows the signed tester preflight on the isolated Edge stack', async () => {
+  const { SUPABASE_URL, PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS } = process.env;
+  if (!SUPABASE_URL?.trim()) throw new Error('Webhook preflight requires the isolated Edge stack');
+  assertLoopbackOnly({ SUPABASE_URL }, 'webhook preflight fixture');
+  const url = new URL('/functions/v1/webhook-receiver', SUPABASE_URL);
+  const allowedOrigins = PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS?.split(',') ?? [];
+  const origin = allowedOrigins.map(value => value.trim()).find(value => value && value !== url.origin);
+  if (!origin) throw new Error('Expected an allowed cross-origin Edge fixture');
+
+  const response = await fetch(url, {
+    method: 'OPTIONS',
+    redirect: 'error',
+    headers: {
+      origin,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type, idempotency-key, x-signature, x-webhook-token',
+    },
+  });
+
+  expect(response.status).toBe(204);
+  expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+  expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+});
+
 test('returns a correlated HTTP error without recording a malformed webhook', async () => {
   const { DATABASE_URL, SUPABASE_URL } = process.env;
   if (!DATABASE_URL?.trim() || !SUPABASE_URL?.trim()) {

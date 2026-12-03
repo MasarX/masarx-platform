@@ -30,6 +30,7 @@ const WEBHOOK_CORS_HEADERS = [
   "x-client-info",
   "x-correlation-id",
   "x-request-id",
+  "x-signature",
   "x-webhook-token",
 ];
 const PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS = readEnv(

@@ -500,6 +500,50 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(app.calls).toEqual([]);
   });
 
+  test('OPTIONS allows the signed tester preflight from an allowed origin', async () => {
+    const app = loadHandler();
+    const response = await app.handler(request({ method: 'OPTIONS', headers: {
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization, apikey, content-type, x-client-info, x-webhook-token, idempotency-key, x-signature, x-correlation-id',
+    } }));
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:3333');
+    expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+    expect(app.calls).toEqual([]);
+  });
+
+  test.each(['content-type', 'content-type, x-signature'])(
+    'OPTIONS rejects a denied origin requesting %s',
+    async requestedHeaders => {
+      const app = loadHandler();
+      const response = await app.handler(request({ method: 'OPTIONS', headers: {
+        origin: 'https://untrusted.invalid',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': requestedHeaders,
+      } }));
+
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(response.headers.has('access-control-allow-headers')).toBe(false);
+      await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
+      expect(app.calls).toEqual([]);
+    },
+  );
+
+  test('POST forwards the signature to intake and preserves a signature rejection', async () => {
+    const signature = 'invalid-signature';
+    const app = loadHandler({ result: { status: 400, body: { error: 'HMAC signature mismatch' } } });
+    const response = await app.handler(request({ headers: { 'x-signature': signature } }));
+    await app.drain();
+
+    expect(app.calls).toHaveLength(1);
+    expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
+    expect(app.calls[0].body.p_headers['x-signature']).toBe(signature);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: 'HMAC signature mismatch' });
+  });
+
   test('missing DB credentials remains fail-closed without a service-role fallback', async () => {
     const app = loadHandler({ env: { WEBHOOK_DB_JWT: '', EDGE_SUPABASE_SERVICE_ROLE_KEY: 'fixture-service-key' } });
     const response = await app.handler(request());
