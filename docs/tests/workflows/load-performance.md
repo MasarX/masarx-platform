@@ -10,7 +10,9 @@ of merge groups until the job timing is measured.
 
 The hosted job starts a disposable Supabase stack from the tested commit,
 verifies loopback bindings and generates fixtures for the SQL, webhook, gateway,
-onboarding and label-rendering scenarios. The
+onboarding and label-rendering scenarios. The k6 PostgreSQL driver uses the
+disposable stack's plain loopback database connection. The API gateway scenario
+measures the accepted response using a reserved upstream domain. The
 [performance profile](../../../config/ci/load-performance.json) pins the k6
 and PostgreSQL extension releases and defines the fixed iteration, concurrency
 and HTTP rate budgets. The runner checks release module checksums before building

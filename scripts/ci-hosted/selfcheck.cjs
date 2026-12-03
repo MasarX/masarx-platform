@@ -216,14 +216,24 @@ const journeyGates = [
   'signed_in_browser', 'fieldops_android_detox', 'fieldops_android_detox_writes', 'load_performance',
 ];
 const loadProfile = require('../../config/ci/load-performance.json').profile;
-const { compare } = require('./load-performance.cjs');
+const { compare, performanceDatabaseUrl } = require('./load-performance.cjs');
+const localPerformanceDb = 'postgresql://127.0.0.1:15420/postgres';
+assert.equal(performanceDatabaseUrl(localPerformanceDb), localPerformanceDb + '?sslmode=disable');
+assert.throws(() => performanceDatabaseUrl('postgresql://db.example.test/postgres'), /non-loopback/);
+assert.throws(() => performanceDatabaseUrl(localPerformanceDb + '?host=db.example.test'), /authority/);
 const sample = { iterations: { count: loadProfile.iterations }, checks: { passes: 8, fails: 0 },
   duration: { 'p(95)': 24 } };
 assert.deepEqual(compare(sample, { duration: 25 }).failures, []);
 assert.deepEqual(compare(sample, { duration: 24, missing: 25 }).failures, ['duration', 'missing']);
 assert.deepEqual(compare({}, {}).failures, ['iteration count', 'assertion results']);
-assert.equal(select(['tests/load/synthetic.k6.js']).load_performance, true);
-assert.equal(select(['docs/guides/synthetic.md']).load_performance, false);
+for (const file of ['.github/actions/ci-pgtap-images/action.yml', '.github/workflows/load-performance.yml',
+  'config/ci/load-performance.json', 'scripts/ci-hosted/load-performance.cjs', 'scripts/qa/run-load-test.js',
+  'tests/load/synthetic.k6.js', 'tests/fixtures/builders/hosts.js']) {
+  assert.equal(select([file], 'pull_request').load_performance, true, file);
+}
+for (const file of ['docs/guides/synthetic.md', 'scripts/qa/run-load-test.js.bak']) {
+  assert.equal(select([file], 'pull_request').load_performance, false, file);
+}
 const affected = files => Object.entries(select(files))
   .filter(([gate, enabled]) => enabled && !journeyGates.includes(gate)).map(([gate]) => gate);
 for (const file of ['AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md']) {
@@ -353,7 +363,7 @@ assert.deepEqual(select(['README.md', 'apps/shared/synthetic.ts']), {
   ...select(), ...withoutJourneys, signed_in_browser: true,
 });
 assert.deepEqual(select(['README.md', 'apps/portal/package.json']), {
-  ...select(), fieldops_android_detox: false, load_performance: true,
+  ...select(), fieldops_android_detox: false, load_performance: false,
 });
 for (const file of ['packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs']) {
   assert.deepEqual(select(['README.md', file]), select(), file);
@@ -395,6 +405,15 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
+for (const file of [
+  'tests/integration/edge/api-caller-native-jwt.test.js',
+  'tests/integration/fieldops/fieldops-driver-go-live.test.js',
+  'tests/integration/helpers/integration-fixtures.js',
+]) {
+  assert.equal(select([file], 'pull_request').database, true, file);
+  assert.equal(select([file], 'merge_group').database, true, file);
+  assert.ok(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites.includes('integration'), file);
+}
 for (const file of edgeVerifierPaths) {
   const enabledGates = Object.entries(select([file]))
     .filter(([, enabled]) => enabled).map(([gate]) => gate);

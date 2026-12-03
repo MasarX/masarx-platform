@@ -206,9 +206,8 @@ function logLabelFailure(attempt, response, body) {
   const status = Number(response && response.status ? response.status : 0);
   const bodyStatus = String(body && body.status ? body.status : '').toLowerCase();
   const bodyError = clipLogValue(body && (body.error || body.message || body.details || body.reason || ''));
-  const bodyRaw = clipLogValue(response && response.body ? response.body : '');
   console.error(
-    `[day1-load] label bundle failure sample attempt=${attempt} status=${status} body_status=${bodyStatus} body_error=${bodyError} body_raw=${bodyRaw}`,
+    `[day1-load] label bundle failure sample attempt=${attempt} status=${status} body_status=${bodyStatus} body_error=${bodyError}`,
   );
 }
 
@@ -437,7 +436,8 @@ export function setup() {
             SUPABASE_URL + '/storage/v1/object/labels/' + tenant.org_id + '/labels/' + HOSTED_PDF,
             encoding.b64decode(__ENV.LOAD_SYNTHETIC_PDF), {
               headers: { 'content-type': 'application/pdf',
-                authorization: 'Bearer ' + __ENV.SUPABASE_SERVICE_ROLE_KEY },
+                authorization: 'Bearer ' + __ENV.SUPABASE_SERVICE_ROLE_KEY,
+                apikey: __ENV.SUPABASE_SERVICE_ROLE_KEY },
               redirects: 0,
             },
           );

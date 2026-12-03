@@ -880,7 +880,8 @@ async function qualify(diagnostic) {
             restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
           throw new Error('Disposable performance stack changed connection binding');
         }
-        await timed('performance', () => checked('npm', ['run', 'test:load', '--', '--hosted'], env, 10 * 60_000));
+        diagnostic.stage = 'performance';
+        await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
         if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
       }
     }

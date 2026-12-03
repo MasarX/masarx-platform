@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { run } = require('./process.cjs');
+const { sanitize } = require('./diagnostics.cjs');
+const { fixtureHost } = require('../../tests/fixtures/builders/hosts.js');
 const { assertLoopbackOnly } = require('../ops/ci/cloud-pool-db-local.js');
 const { profile, scenarios, toolchain } = require('../../config/ci/load-performance.json');
 
@@ -71,7 +73,7 @@ async function seedFixtures(env) {
     const { rows: [provider] } = await db.query(
       "INSERT INTO public.providers (organization_id, name, provider_type, enabled, metadata) " +
       "VALUES ($1, 'Synthetic performance provider', 'delivery', true, $2::jsonb) RETURNING id",
-      [org, JSON.stringify({ base_url: env.SUPABASE_URL })]);
+      [org, JSON.stringify({ base_url: 'https://' + fixtureHost('api-gateway', 'example.test') })]);
     await db.query(
       'INSERT INTO public.api_routes (pack_id, route_name, method, path_template, scope_type, scope_id, provider_id, ' +
       'upstream_method, upstream_path_template, policy) ' +
@@ -110,6 +112,17 @@ async function seedFixtures(env) {
   };
 }
 
+function performanceDatabaseUrl(value) {
+  assertLoopbackOnly({ DATABASE_URL: value }, 'performance fixture');
+  const url = new URL(value);
+  assert(['postgres:', 'postgresql:'].includes(url.protocol) &&
+    !['host', 'hostaddr', 'service', 'servicefile'].some(key => url.searchParams.has(key)),
+  'Performance database URL must specify its loopback host in the authority');
+  // The xk6 PostgreSQL driver requires TLS by default, while the disposable stack uses plain loopback.
+  url.searchParams.set('sslmode', 'disable');
+  return url.toString();
+}
+
 async function runPerformance(env) {
   assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && process.platform === 'linux',
     'Performance tests require a disposable Linux GitHub-hosted runner');
@@ -117,6 +130,7 @@ async function runPerformance(env) {
     assert(env[key], 'Missing disposable stack setting ' + key);
   }
   assertLoopbackOnly(env, 'performance fixture');
+  const databaseUrl = performanceDatabaseUrl(env.DATABASE_URL);
   assert(/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? ''), 'Missing tested commit');
   assert(Number.isInteger(profile.iterations) && profile.iterations > 0 && profile.iterations <= 10 &&
     Number.isInteger(profile.vus) && profile.vus > 0 && profile.vus <= 2 &&
@@ -159,13 +173,16 @@ async function runPerformance(env) {
         '--max-redirects', '0', '--summary-trend-stats', 'p(95),p(99)', '--summary-export', exportPath];
       if (name !== 'label-renderer-concurrency') args.push('--vus', String(profile.vus),
         '--iterations', String(profile.iterations), '--duration', profile.maxDuration);
-      const k6Env = { PATH: env.PATH, HOME: env.HOME, DATABASE_URL: env.DATABASE_URL, SUPABASE_URL: env.SUPABASE_URL,
+      const k6Env = { PATH: env.PATH, HOME: env.HOME, DATABASE_URL: databaseUrl, SUPABASE_URL: env.SUPABASE_URL,
         SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY, LABEL_RENDERER_DB_JWT: env.LABEL_RENDERER_DB_JWT,
         SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY, K6_NO_USAGE_REPORT: 'true', ...options };
       let exitCode = 0;
       try { await run(binary, [...args, file], { env: k6Env, timeout: 90_000,
         quiet: true, printQuietFailure: false }); }
-      catch (error) { exitCode = error.failure?.exitCode ?? null; }
+      catch (error) {
+        exitCode = error.failure?.exitCode ?? null;
+        console.error(name + ': ' + (error.failure?.outputTail?.trim() || error.message));
+      }
       const metrics = fs.existsSync(exportPath) ? (JSON.parse(fs.readFileSync(exportPath, 'utf8')).metrics ?? {}) : {};
       const result = compare(metrics, limits);
       if (exitCode !== 0) result.failures.push('k6 exit ' + exitCode);
@@ -179,4 +196,11 @@ async function runPerformance(env) {
   }
 }
 
-module.exports = { compare, runPerformance };
+if (require.main === module) {
+  runPerformance(process.env).catch(error => {
+    console.error('[load-test] ' + sanitize(error.message));
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { compare, performanceDatabaseUrl, runPerformance };

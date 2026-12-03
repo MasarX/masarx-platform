@@ -8,6 +8,10 @@ function loadProfile({ env = {}, policy = {}, responses = [], random = () => 0.5
   const db = { close: jest.fn(), query: jest.fn((text) => {
     if (text.includes('AS policy')) return [{ policy: JSON.stringify(policy) }];
     if (text.includes('FROM public.organizations')) return [tenant];
+    if (text.includes('AS ttl')) return [{ ttl: 120 }];
+    if (text.includes('INSERT INTO public.organizations')) return [{ id: tenant.org_id }];
+    if (text.includes('INSERT INTO public.clients')) return [{ id: tenant.client_id }];
+    if (text.includes('INSERT INTO public.senders')) return [{ id: tenant.sender_id }];
     if (text.includes('INSERT INTO public.shipments')) return [{ id: 'synthetic-shipment' }];
     return [];
   }) };
@@ -18,6 +22,8 @@ function loadProfile({ env = {}, policy = {}, responses = [], random = () => 0.5
     k6: { sleep, check: (data, checks) => Object.values(checks).every(check => check(data)) },
     'k6/metrics': { Rate: class { add() {} }, Trend: class { add() {} } },
     'k6/http': { post },
+    'k6/execution': { scenario: { iterationInTest: 0 } },
+    'k6/encoding': { b64decode: value => Buffer.from(value, 'base64') },
     'k6/x/sql': { open: () => db },
     'k6/x/sql/driver/postgres': {},
   };
@@ -149,6 +155,37 @@ describe('day1 onboarding pressure script', () => {
     expect(data.label_pressure_policy.label_http_retry_attempts).toBe(10);
     f.run.default(data);
     expect(f.post).toHaveBeenCalledTimes(10);
+  });
+
+  test('uses authenticated synthetic storage and signed renderer requests in the hosted profile', () => {
+    const signed = { authorization: 'Bearer synthetic-renderer' };
+    const pdf = Buffer.from('synthetic-pdf');
+    const f = loadProfile({
+      env: {
+        DAY1_AUTO_CREATE_TENANTS: '1',
+        SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-role',
+        LOAD_RENDERER_HEADERS: JSON.stringify([signed]),
+        LOAD_SYNTHETIC_PDF: pdf.toString('base64'),
+      },
+      responses: [{ status: 200 }, { status: 200, body: '{"status":"ok"}' }],
+    });
+    const data = f.run.setup();
+    expect(data.label_pressure_policy.label_http_retry_attempts).toBe(1);
+    f.run.default(data);
+    expect(f.post).toHaveBeenCalledTimes(2);
+    expect(f.post).toHaveBeenNthCalledWith(1,
+      'https://synthetic.invalid/storage/v1/object/labels/synthetic-org/labels/synthetic-load.pdf', pdf, {
+        headers: {
+          'content-type': 'application/pdf',
+          authorization: 'Bearer synthetic-service-role',
+          apikey: 'synthetic-service-role',
+        },
+        redirects: 0,
+      });
+    expect(f.post).toHaveBeenNthCalledWith(2, 'https://synthetic.invalid/functions/v1/label-renderer',
+      expect.any(String), expect.objectContaining({
+        headers: { ...signed, 'content-type': 'application/json', apikey: 'synthetic-public' },
+      }));
   });
 
   test('forward migration adds only optional schema knobs and does not rewrite policy history', () => {

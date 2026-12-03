@@ -227,6 +227,17 @@
       "propagates_to": []
     },
     {
+      "id": "integration",
+      "include_re": [
+        "^tests/integration/"
+      ],
+      "exclude_re": [],
+      "required_suites": [
+        "integration"
+      ],
+      "propagates_to": []
+    },
+    {
       "id": "landing",
       "include_re": [
         "^docs/marketing/",

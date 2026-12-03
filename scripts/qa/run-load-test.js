@@ -9,13 +9,6 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const args = process.argv.slice(2);
-if (args.length === 1 && args[0] === '--hosted') {
-  require('../ci-hosted/load-performance.cjs').runPerformance(process.env).catch(error => {
-    console.error('[load-test] ' + require('../ci-hosted/diagnostics.cjs').sanitize(error.message));
-    process.exitCode = 1;
-  });
-  return;
-}
 const scenarioMap = {
   partition: 'tests/load/partition-performance.js',
   'partition-performance': 'tests/load/partition-performance.js',

@@ -10,20 +10,6 @@
   },
   {
     "match": [
-      "config/tooling/jest.config.js",
-      "package.json#test:integration",
-      "package.json#test:integration:cloud",
-      "tests/integration/*.test.js",
-      "tests/integration/!(workflows)/**/*.test.js",
-      "tests/integration/workflows/!(communications|outbound-3pl).test.js",
-      "tests/integration/workflows/*/**/*.test.js"
-    ],
-    "owner": "MasarX QA",
-    "reason": "The remaining integration suites require hosted Supabase API, database, Auth and Edge services with synthetic seed fixtures (#707).",
-    "expires": "2026-12-15"
-  },
-  {
-    "match": [
       "playwright.config.ts",
       "package.json#test:e2e",
       "tests/e2e/**/*.spec.ts"
