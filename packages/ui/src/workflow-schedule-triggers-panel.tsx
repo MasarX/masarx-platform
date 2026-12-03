@@ -11,7 +11,7 @@ import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
 import { Input } from "./input";
 import { Select } from "./select";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import {
   Modal,
   ModalClose,
@@ -193,10 +193,10 @@ function buildScheduleSummary(
     const weekdayLabel =
       weekdays.length === 0
         ? t("triggers.schedules.weekdays.unknown")
-        : weekdays
+        : formatUiList(weekdays
             .slice(0, 3)
-            .map((weekday) => t(`triggers.schedules.weekdays.${String(weekday)}`))
-            .join(", ") + (weekdays.length > 3 ? ` +${weekdays.length - 3}` : "");
+            .map((weekday) => t(`triggers.schedules.weekdays.${String(weekday)}`)))
+            + (weekdays.length > 3 ? ` +${weekdays.length - 3}` : "");
     return {
       title: t("triggers.schedules.type.weekly"),
       detail: `${weekdayLabel} · ${at} · ${timezone}`,

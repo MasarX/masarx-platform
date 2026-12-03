@@ -1,5 +1,5 @@
 import { createTranslator, type AbstractIntlMessages } from "next-intl";
-import { getPublicConfig, resolveUiMessages } from "@masarx/config";
+import { formatList, getPublicConfig, resolveUiMessages } from "@masarx/config";
 import type { UiNavigation, UiNavigationItem } from "@masarx/api";
 
 type UiTranslatorOptions = {
@@ -33,18 +33,26 @@ export function localizeNavigation(input: UiNavigation, locale?: string | null):
   };
 }
 
+/** The given locale, else the configured one, else English: the same locale createUiTranslator uses. */
+function resolveUiLocale(locale?: string | null): string {
+  if (locale) return locale;
+  try {
+    return getPublicConfig().locale || "en";
+  } catch {
+    return "en";
+  }
+}
+
+/** A visible list in the UI locale (see formatList); pass useLocale() in client components. */
+export function formatUiList(items: readonly string[], locale?: string | null): string {
+  return formatList(items, resolveUiLocale(locale));
+}
+
 export function createUiTranslator(
   namespace?: string,
   options: UiTranslatorOptions = {}
 ) {
-  let locale = options.locale ?? "en";
-  try {
-    if (!options.locale) {
-      locale = getPublicConfig().locale || "en";
-    }
-  } catch {
-    locale = "en";
-  }
+  const locale = resolveUiLocale(options.locale);
   const localeKey = locale.toLowerCase().split("-")[0] ?? locale.toLowerCase();
   const resolvedMessages = hasMessages(options.messages)
     ? options.messages

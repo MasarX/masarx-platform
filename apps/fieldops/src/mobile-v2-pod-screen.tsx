@@ -13,6 +13,7 @@
 // the inline fail-reason flow (filterPodFailReasons / resolvePodSubmitGate).
 
 import * as React from "react";
+import { formatList } from "@masarx/config";
 import { StatusText } from "./mobile-status-announcement";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
@@ -213,7 +214,8 @@ const EMPTY_MOBILE_V2_HANDOVER_MODES: ReadonlyArray<MobileV2LookupValue> = Objec
 export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactElement {
   const { theme, policy } = props;
   const t = theme;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   const hasCod = props.hasCod ?? false;
   const customer = props.customerName ?? strings.pod.theRecipient;
   const phone = props.customerPhone ?? strings.pod.theRecipient;
@@ -447,9 +449,9 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   const artifactGateHint = React.useMemo(() => {
     const missing = isFinalStep ? allMissingArtifactMethods : activeMissingArtifactMethods;
     if (missing.length === 0) return null;
-    const missingList = missing.map((method) => strings.pod[POD_METHOD_LABEL_KEY[method]]).join(", ");
+    const missingList = formatList(missing.map((method) => strings.pod[POD_METHOD_LABEL_KEY[method]]), locale);
     return (isFinalStep ? strings.pod.gateFinal : strings.pod.gateStep).replace("{list}", () => missingList);
-  }, [activeMissingArtifactMethods, allMissingArtifactMethods, isFinalStep, strings]);
+  }, [activeMissingArtifactMethods, allMissingArtifactMethods, isFinalStep, locale, strings]);
   const scanGateHint = React.useMemo(() => {
     if (activeStep !== "scan") return null;
     if (scanExpectedCodes.length === 0) return strings.pod.noBarcodeForScan;
@@ -623,6 +625,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             <PodHandoverCard
               theme={theme}
               strings={strings}
+              locale={locale}
               modes={handoverModes}
               selected={handoverMode}
               steps={steps}
@@ -811,7 +814,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                         }}
                       >
                         {strings.pod.missing.replace("{items}", () =>
-                          submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]).join(", "))}
+                          formatList(submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]), locale))}
                       </Text>
                     ) : null}
                   </FxCol>
@@ -902,6 +905,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
 function PodHandoverCard(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
+  readonly locale: string;
   readonly modes: ReadonlyArray<MobileV2LookupValue>;
   readonly selected: string | null;
   readonly steps: ReadonlyArray<MobileV2PodMethod>;
@@ -974,7 +978,7 @@ function PodHandoverCard(props: {
             {props.selected !== null ? (
               <StatusText style={textStyle} politeness="polite">
                 {pod.handoverRequires.replace("{list}", () =>
-                  props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]).join(", "))}
+                  formatList(props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]), props.locale))}
               </StatusText>
             ) : null}
           </View>

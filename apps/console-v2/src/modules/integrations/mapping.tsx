@@ -456,7 +456,7 @@ function MappingTypeChip({ value }: { value: string }) {
 }
 
 export function MappingModule() {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -771,7 +771,7 @@ export function MappingModule() {
             {sourceLabels.length > 0 ? (
               <div className="kvgrid__row">
                 <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.sources')}</span>
-                <span className="kvgrid__val">{sourceLabels.join(', ')}</span>
+                <span className="kvgrid__val">{fmtList(sourceLabels)}</span>
               </div>
             ) : null}
           </div>
@@ -1419,7 +1419,7 @@ export function MappingModule() {
                   failed
                     ? t('integrationsMapping.mappingModule.mappingTestNeedsReview')
                     : missingOutput.length > 0
-                    ? fill(t('integrationsMapping.mappingModule.mappingTestOutputMissing'), { value: String(missingOutput.map((item) => item.label).join(', ')) })
+                    ? fill(t('integrationsMapping.mappingModule.mappingTestOutputMissing'), { value: fmtList(missingOutput.map((item) => item.label)) })
                     : reportId
                     ? t('integrationsMapping.mappingModule.mappingTestCompleted')
                     : seedDiagnosticsEnabled
@@ -1450,7 +1450,7 @@ export function MappingModule() {
                         <StateView
                           kind="error"
                           title={t('integrationsMapping.mappingModule.outputMissingRequiredFields')}
-                          hint={fill(t('integrationsMapping.mappingModule.theMappingTestCompleted'), { target: String(target), value: String(missingOutput.map((item) => item.label).join(', ')) })}
+                          hint={fill(t('integrationsMapping.mappingModule.theMappingTestCompleted'), { target: String(target), value: fmtList(missingOutput.map((item) => item.label)) })}
                         />
                       ) : null}
                       <StateView

@@ -11,7 +11,7 @@ import {
 import { formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildHref } from "./url";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -135,7 +135,7 @@ function formatSnapshotValue(value: unknown): string | null {
     const items = value
       .map((entry) => formatSnapshotValue(entry))
       .filter((entry): entry is string => entry !== null);
-    return items.length ? items.join(", ") : null;
+    return items.length ? formatUiList(items) : null;
   }
   try {
     return JSON.stringify(value);

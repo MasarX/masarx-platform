@@ -47,7 +47,7 @@ import {
   useResolveSettings,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useI18n, useT, type Translate } from '@/lib/i18n';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import type { ScopeType, SettingsResolution } from '@/types/domain';
@@ -2265,6 +2265,7 @@ function PolicyCapabilitySummary({
   geocodingPolicy: GeocodingPolicyValue | null;
 }) {
   const t = useT();
+  const fmtList = useFmtList();
   const tile = mapPolicy?.tile_provider;
   const stack = mapPolicy?.logistics_stack ?? geocodingPolicy?.metadata?.open_geocoding_stack;
   const stackRecord = recordValue(stack);
@@ -2353,7 +2354,7 @@ function PolicyCapabilitySummary({
         />
         <PolicySignal
           label={t('geocoding.capability.externalProviders')}
-          value={providerPriority.length ? providerPriority.map((provider) => policyDisplayLabel(provider, t)).join(', ') : t('geocoding.capability.explicitOnly')}
+          value={providerPriority.length ? fmtList(providerPriority.map((provider) => policyDisplayLabel(provider, t))) : t('geocoding.capability.explicitOnly')}
           kind={providerPriority.length ? 'info' : 'good'}
         />
       </div>

@@ -980,7 +980,7 @@ function ImportSubmitPanel({
   onRunStarted?: (run: TabularImportRunRow, result: ResourceImportStudioStartResult) => void;
   organizationId?: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const [kind, setKind] = useState('shipments');
   const [source, setSource] = useState(defaultImportSource);
   const [writeMode, setWriteMode] = useState<'create' | 'upsert'>(() => defaultImportWriteMode('shipments'));
@@ -1596,7 +1596,7 @@ function ImportSubmitPanel({
         >
           {preparedUnresolvedTargets.length > 0 ? (
             <div data-testid="resource-import-studio-unresolved-targets">
-              <strong>{t('platformImports.importSubmitPanel.unresolvedTargets')}</strong> {preparedUnresolvedTargets.join(', ')}
+              <strong>{t('platformImports.importSubmitPanel.unresolvedTargets')}</strong> {fmtList(preparedUnresolvedTargets)}
             </div>
           ) : null}
           {preparedBlockingDiagnostics.length > 0 ? (

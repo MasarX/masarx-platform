@@ -59,7 +59,7 @@ import {
   type ResourceColumn,
 } from "./resource-page-utils";
 import { DEFAULT_LIMIT, resolvePaginationDisplay, resolvePaginationSettings } from "./pagination-utils";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, formatUiList, resolveRowDisplayText } from "./i18n";
 import { buildTestId } from "./test-ids";
 import {
   cn,
@@ -443,7 +443,7 @@ export async function ResourcePage({
         resourceKeySuggestions.length > 0
           ? t("errors.resourceNotRegisteredSuggested", {
               resourceKey,
-              suggestions: resourceKeySuggestions.join(", "),
+              suggestions: formatUiList(resourceKeySuggestions),
             })
           : t("errors.resourceNotRegistered", { resourceKey });
     }

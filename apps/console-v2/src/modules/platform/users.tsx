@@ -402,7 +402,7 @@ function ProfileTab({
   user: UserRow;
   directory?: UserDirectoryRow;
 }) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const rows: KvRow[] = [
     { key: 'id', label: t('platformUsers.profileTab.userId'), value: user.id, mono: true, editable: false },
     { key: 'email', label: t('platformUsers.profileTab.email'), value: user.email, mono: true, editable: false },
@@ -482,7 +482,7 @@ function ProfileTab({
             <span style={{ marginLeft: 6 }}>
               ·{' '}
               <span className="mono" data-testid="users-drawer-active-role-keys">
-                {activeRoleKeys.join(', ')}
+                {fmtList(activeRoleKeys)}
               </span>
             </span>
           ) : null}
@@ -707,7 +707,7 @@ function RolesTab({
   onRevoke: (roleKey: string) => void;
   pending: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const effectiveActiveRoleKeys = activeRoleKeys;
 
   return (
@@ -716,7 +716,7 @@ function RolesTab({
       <p className="state__hint" style={{ padding: '4px 14px 8px', fontSize: 11.5 }}>
         {t('platformUsers.rolesTab.activeRoles')}{' '}
         <code className="mono" data-testid="users-active-role-rollup">
-          {effectiveActiveRoleKeys.length > 0 ? effectiveActiveRoleKeys.join(', ') : t('platformUsers.rolesTab.noActiveRbacRoles')}
+          {effectiveActiveRoleKeys.length > 0 ? fmtList(effectiveActiveRoleKeys) : t('platformUsers.rolesTab.noActiveRbacRoles')}
         </code>
         .{' '}
         {t('platformUsers.rolesTab.revokeDetachesTheSelected')}

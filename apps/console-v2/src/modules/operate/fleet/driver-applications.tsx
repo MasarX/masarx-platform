@@ -54,7 +54,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { readUrlParam } from '@/lib/url-params';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useT, type Translate } from '@/lib/i18n';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
 // Missing canonical row → caller renders a `danger` chip with `(missing)`
@@ -1076,6 +1076,7 @@ function ProfileTab({ application }: { application: DriverApplicationRow }) {
 // ─── Attestations tab ───────────────────────────────────────────────────
 function AttestationsTab({ application }: { application: DriverApplicationRow }) {
   const t = useT();
+  const fmtList = useFmtList();
   const capabilities = application.capabilities_requested ?? [];
   const marketing = application.marketing ?? {};
   const meta = application.metadata ?? {};
@@ -1090,7 +1091,7 @@ function AttestationsTab({ application }: { application: DriverApplicationRow })
     {
       key: 'capabilities_requested',
       label: t('fleetApplications.attestations.capabilities'),
-      value: capabilities.length > 0 ? capabilities.join(', ') : '—',
+      value: capabilities.length > 0 ? fmtList(capabilities) : '—',
       mono: true,
     },
     { key: 'page_url', label: t('fleetApplications.attestations.landingPage'), value: application.page_url ?? '—', mono: true },
@@ -1215,6 +1216,7 @@ function DecisionsTab({
   reviewDisabledReason: string;
 }) {
   const t = useT();
+  const fmtList = useFmtList();
   const reviewMutation = useReviewMarketplaceParticipantRequest();
   const reasonQuery = useResourceList<LookupValueRow>(
     'lookup_values',
@@ -1355,7 +1357,7 @@ function DecisionsTab({
       type: 'application.request_additional_docs',
       actor: application.reviewed_by ? reviewerDisplay(application, t) : t('fleetApplications.assignedStaff'),
       summary: fill(t('fleetApplications.decisions.docsRequested'), {
-        docs: requestedDocuments.length > 0 ? requestedDocuments.join(', ') : t('fleetApplications.decisions.unspecified'),
+        docs: requestedDocuments.length > 0 ? fmtList(requestedDocuments) : t('fleetApplications.decisions.unspecified'),
         note,
       }),
       tone: 'neutral',
@@ -1365,7 +1367,7 @@ function DecisionsTab({
             {
               key: 'requested_documents',
               label: t('fleetApplications.decisions.requestedDocuments'),
-              value: requestedDocuments.length > 0 ? requestedDocuments.join(', ') : '—',
+              value: requestedDocuments.length > 0 ? fmtList(requestedDocuments) : '—',
               mono: true,
             },
             {

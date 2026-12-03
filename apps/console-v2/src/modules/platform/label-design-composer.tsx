@@ -241,7 +241,7 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, fmtList } = useI18n();
   const t = createUiTranslator('ui.labelDesigner.studio', { locale });
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
@@ -536,7 +536,7 @@ export function LabelDesignComposer({
     const validation = await validateDraft.mutateAsync(savedDraft.id);
     if (!validation.ok) {
       const detail = validation.errors.length
-        ? validation.errors.map((item) => item.message ?? item.code).join('; ')
+        ? fmtList(validation.errors.map((item) => String(item.message ?? item.code ?? '')))
         : describeDraftError(validation.error);
       setError(t('validationFailed', { detail }));
       return;
@@ -550,7 +550,7 @@ export function LabelDesignComposer({
     });
     if (!published.ok) {
       const detail = published.validation_errors?.length
-        ? published.validation_errors.map((item) => item.message ?? item.code).join('; ')
+        ? fmtList(published.validation_errors.map((item) => String(item.message ?? item.code ?? '')))
         : describeDraftError(published.error);
       setError(t('publishFailed', { detail }));
       return;
@@ -700,7 +700,7 @@ export function LabelDesignComposer({
     const validation = await validateDraft.mutateAsync(savedDraft.id);
     if (!validation.ok) {
       const detail = validation.errors.length
-        ? validation.errors.map((item) => item.message ?? item.code).join('; ')
+        ? fmtList(validation.errors.map((item) => String(item.message ?? item.code ?? '')))
         : describeDraftError(validation.error);
       setError(t('validationFailed', { detail }));
       return;

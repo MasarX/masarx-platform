@@ -44,7 +44,7 @@ import { isTabularLimitError } from "./resource-import/tabular-file-limits";
 import { parseTabularFileWithWorker } from "./resource-import/tabular-file-parser-worker-client";
 import { sanitizeTargetFieldForTestId } from "./resource-import/target-field-test-id";
 import { buildHref } from "./url";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
 import type { ComboboxOption } from "./use-combobox";
@@ -1296,7 +1296,7 @@ export function ResourceImportPage({
         const acceptedFormats = resolveImportAcceptedFormats(selectedResource);
         if (!acceptedFormats.includes(parsed.format)) {
           throw new Error(
-            tr("errors.acceptedFormats", { formats: acceptedFormats.join(", "), format: parsed.format }),
+            tr("errors.acceptedFormats", { formats: formatUiList(acceptedFormats), format: parsed.format }),
           );
         }
         const inferred = inferTabularFieldRules(parsed.headers, selectedResource, registry);
@@ -2424,7 +2424,7 @@ export function ResourceImportPage({
               ) : null}
               {availableProfiles.length > 0 ? (
                 <div className="rounded-xl border border-ui-border/40 bg-ui-surface/70 p-3 text-xs text-ui-muted">
-                  {tr("profile.existing", { profiles: availableProfiles.map((profile) => profile.profile_name).filter(Boolean).join(", ") })}
+                  {tr("profile.existing", { profiles: formatUiList(availableProfiles.map((profile) => profile.profile_name).filter((name): name is string => Boolean(name))) })}
                 </div>
               ) : null}
               <div className="rounded-xl border border-ui-border/40 bg-ui-surface/70 p-3 text-xs text-ui-muted">
@@ -2487,7 +2487,7 @@ export function ResourceImportPage({
               <div className="rounded-2xl border border-[rgb(var(--ui-info)/0.35)] bg-[rgb(var(--ui-info)/0.08)] p-4 text-sm text-ui-ink">
                 {tr("mapping.runtimeRequired", {
                   count: runtimeDiscoveredRequiredColumns.length,
-                  fields: runtimeDiscoveredRequiredColumns.map((column) => column.label ?? column.key).join(", "),
+                  fields: formatUiList(runtimeDiscoveredRequiredColumns.map((column) => column.label ?? column.key)),
                 })}
               </div>
             ) : null}
@@ -2556,7 +2556,7 @@ export function ResourceImportPage({
                           ? tr("mapping.nodeCreateOnly")
                           : tr("mapping.nodeMatchOrCreate")}
                       {(section.contract.match_fields?.length ?? 0) > 0
-                        ? ` ${tr("mapping.nodeMatchFields", { fields: section.contract.match_fields?.join(", ") ?? "" })}`
+                        ? ` ${tr("mapping.nodeMatchFields", { fields: formatUiList(section.contract.match_fields ?? []) })}`
                         : ""}
                     </div>
                   </div>

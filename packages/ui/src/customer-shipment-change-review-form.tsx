@@ -5,7 +5,7 @@ import type { ReviewDecisionOption } from "./review-decision-options";
 import { useRouter } from "next/navigation";
 import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import { Textarea } from "./textarea";
 import { formatUiError } from "./utils";
 
@@ -66,7 +66,7 @@ function buildReviewSuccessMessage(
   ].filter(Boolean);
 
   if (readbackFacts.length < 1) return baseMessage;
-  return t("readbackMessage", { message: baseMessage, facts: readbackFacts.join("; ") });
+  return t("readbackMessage", { message: baseMessage, facts: formatUiList(readbackFacts as string[]) });
 }
 
 export function CustomerShipmentChangeReviewForm({

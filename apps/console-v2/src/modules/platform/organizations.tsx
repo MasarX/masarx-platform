@@ -377,7 +377,7 @@ function orgProfileSaveEvidenceFromResult(
 }
 
 function OrgProfileReadbackPanel({ evidence }: { evidence: OrgProfileSaveEvidence }) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   return (
     <div className="state__hint" role="status" data-testid="org-profile-save-readback" style={{ padding: '8px 4px 0' }}>
       <div className="section-eyebrow">{t('platformOrganizations.orgProfileReadbackPanel.savedResult')}</div>
@@ -390,7 +390,7 @@ function OrgProfileReadbackPanel({ evidence }: { evidence: OrgProfileSaveEvidenc
         <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.requestTrail')}>{evidence.correlationId ? t('platformOrganizations.orgProfileReadbackPanel.recorded') : t('platformOrganizations.orgProfileReadbackPanel.notReturned')}</KvRow>
         <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.settingsStatus')}>{evidence.settingsResolutionId ? t('platformOrganizations.orgProfileReadbackPanel.recorded') : t('platformOrganizations.orgProfileReadbackPanel.notReturned')}</KvRow>
         <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.defaults')}>
-          {evidence.defaultKeys.length > 0 ? evidence.defaultKeys.join(', ') : t('platformOrganizations.orgProfileReadbackPanel.noNonBrandingDefaults')}
+          {evidence.defaultKeys.length > 0 ? fmtList(evidence.defaultKeys) : t('platformOrganizations.orgProfileReadbackPanel.noNonBrandingDefaults')}
         </KvRow>
         <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.saved')}>{evidence.savedAt}</KvRow>
       </div>

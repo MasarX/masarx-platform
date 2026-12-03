@@ -34,7 +34,7 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam } from '@/lib/url-params';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useT, type Translate } from '@/lib/i18n';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
 // `slug` (public.clients has no `code`). All references below were migrated to
@@ -192,6 +192,7 @@ function objectSummaryRows(value: Record<string, unknown> | null | undefined, pr
 export function ClientsModule() {
   const { scope, currentTenantId } = useIdentity();
   const t = useT();
+  const fmtList = useFmtList();
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -728,7 +729,7 @@ export function ClientsModule() {
             if (key === 'sla_tier') {
               const allowed = slaLookup().map((s) => s.value);
               if (!allowed.includes(String(val))) {
-                return { ok: false, error: fill(t('clients.error.invalidSla'), { list: allowed.join(', ') }) };
+                return { ok: false, error: fill(t('clients.error.invalidSla'), { list: fmtList(allowed) }) };
               }
             }
             // All other editable fields go through client_update_v1 (Wave 6).

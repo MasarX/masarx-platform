@@ -2,6 +2,7 @@
 // missing keys return the path so they're easy to spot in screenshots.
 import { Fragment, createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { formatList } from '@masarx/config/list-format';
 import { useIdentity } from './identity';
 import { useResolveSettings } from './queries';
 import { reportError } from './telemetry';
@@ -33,6 +34,8 @@ interface I18nCtx {
   tCount: (path: string, count: number) => string;
   /** Time from now in the app locale, such as "5m ago" or "in 2h", in the largest whole unit up to days. */
   fmtRelative: (iso: string | number | Date | null | undefined, now?: number) => string;
+  /** A visible list in the app locale ("a, b, c"; Arabic uses "،" and "و"). */
+  fmtList: (items: readonly string[]) => string;
 }
 
 // Display zone, decided here only: the tenant's `tenant_default_timezone.iana`
@@ -155,6 +158,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [intlLocale]
   );
 
+  const fmtList = useCallback((items: readonly string[]) => formatList(items, intlLocale), [intlLocale]);
+
   // Keeps the current language on screen until the next catalog has loaded.
   const setLocale = useCallback((next: Locale) => {
     requested.current = next;
@@ -184,9 +189,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       fmtCurrency,
       fmtNumber,
       fmtRelative,
+      fmtList,
       tCount,
     }),
-    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtCurrency, fmtNumber, fmtRelative, tCount]
+    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtCurrency, fmtNumber, fmtRelative, fmtList, tCount]
   );
 
   // After every hook, so the hook order is the same on every render.
@@ -209,6 +215,14 @@ export function useI18n() {
 /** Shared components use the active locale or the preloaded English catalog. */
 export function useT(): I18nCtx['t'] {
   return useContext(Ctx)?.t ?? englishT;
+}
+
+/** English list for callers outside a component or provider, like `englishT`. */
+export const englishFmtList: I18nCtx['fmtList'] = (items) => formatList(items, 'en');
+
+/** The list formatter that goes with `useT`. */
+export function useFmtList(): I18nCtx['fmtList'] {
+  return useContext(Ctx)?.fmtList ?? englishFmtList;
 }
 
 /**
