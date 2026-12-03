@@ -830,7 +830,11 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
   async ({ browser, baseURL }, info) => {
     const { drivers: [other], failedDeliveryDriver: driver } = fixture();
     const evidence: CaseEvidence = { drivers: [driver, other], rpcs: [] };
-    const context = await browser.newContext({ baseURL, viewport: info.project.use.viewport, serviceWorkers: 'block' });
+    const context = await browser.newContext({
+      baseURL, viewport: info.project.use.viewport, serviceWorkers: 'block',
+      // Override the project's saved Driver A session before signing in.
+      storageState: { cookies: [], origins: [] },
+    });
     const note = 'Generated delivery attempt. Recipient was unavailable.';
     try {
       const page = await context.newPage();
