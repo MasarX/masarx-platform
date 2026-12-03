@@ -340,6 +340,12 @@ synthetic camera, and a signature through the wizard. One case verifies the
 server's stale handover mode refusal and unchanged closeout. The other verifies
 the completion receipt and persisted proof after reloading the stop.
 
+The rider pickup case uses separate same-tenant pickup assignments. It
+checks that Rider can open only the assigned pickup, scan its parcel and
+confirm handoff. After reload it checks the saved scan, completion event
+and workflow and shipment-action IDs. It captures the completed pickup
+detail at desktop and phone widths in light and dark, in English and Arabic.
+
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 on affected pull requests and every merge group. `ci-gate` requires the journey
 to pass whenever CI schedules it. The strict mobile verifier and the default

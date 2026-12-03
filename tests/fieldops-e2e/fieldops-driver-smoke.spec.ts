@@ -14,17 +14,15 @@ const {
 const hosted = '@disposable-backend';
 const policyCategories: readonly string[] = fieldopsPolicyCategories;
 
+type Credentials = { id: string; email: string; password: string };
 type Driver = {
-  id: string;
-  email: string;
-  password: string;
   routeStopId: string;
   routeStopTaskId: string;
   routeRunId: string;
   shipmentId: string;
   trackingNumber: string;
   parcels: { id: string; barcode: string }[];
-};
+} & Credentials;
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
 type HandoverMode = { id: string; label: string; value: string };
@@ -75,6 +73,8 @@ const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
+  riderPickup: Driver;
+  otherPickup: Pick<Driver, 'trackingNumber' | 'routeStopId'>;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
@@ -139,6 +139,27 @@ async function allowFixtureOrigins(page: Page, baseURL: string) {
   });
 }
 
+async function submitFixturePassword(page: Page, user: Credentials, onSubmit?: () => void) {
+  const email = page.getByTestId('mobile-signin-email');
+  const password = page.getByTestId('mobile-signin-password');
+  await expect(email).toBeVisible();
+  await expect(password).toBeVisible();
+  await email.fill(user.email);
+  await password.fill(user.password);
+  const submit = page.getByTestId('mobile-signin-submit');
+  await expect(submit).toBeEnabled();
+  onSubmit?.();
+  const [auth] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.origin === apiOrigin() && url.pathname === '/auth/v1/token'
+        && url.searchParams.get('grant_type') === 'password' && response.request().method() === 'POST';
+    }),
+    submit.click(),
+  ]);
+  expect(auth.ok(), 'password sign-in succeeded').toBe(true);
+}
+
 async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 'b') {
   await allowFixtureOrigins(page, baseURL);
   const api = apiOrigin();
@@ -164,23 +185,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 
     statuses.document = document?.status() ?? 'missing';
     expect(document?.ok()).toBe(true);
     stage = 'password-form';
-    const email = page.getByTestId('mobile-signin-email');
-    const password = page.getByTestId('mobile-signin-password');
-    await expect(email).toBeVisible();
-    await expect(password).toBeVisible();
-    await email.fill(driver.email);
-    await password.fill(driver.password);
-    const submit = page.getByTestId('mobile-signin-submit');
-    await expect(submit).toBeEnabled();
-    stage = 'password-response';
-    const [auth] = await Promise.all([
-      page.waitForResponse(response => {
-        const url = new URL(response.url());
-        return url.origin === api && url.pathname === '/auth/v1/token'
-          && url.searchParams.get('grant_type') === 'password' && response.request().method() === 'POST';
-      }), submit.click(),
-    ]);
-    expect(auth.ok(), 'password sign-in succeeded').toBe(true);
+    await submitFixturePassword(page, driver, () => { stage = 'password-response'; });
     stage = 'driver-shell';
     await expect(tasksTab(page)).toBeVisible();
     await expect(page.getByText(driver.trackingNumber, { exact: true }).first()).toBeVisible();
@@ -244,11 +249,12 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
 }
 
 function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
-  diagnostics?: Pick<CaseEvidence, 'rpcs' | 'taskRows'> & { proof?: unknown; failure?: ReturnType<typeof failureEvidence> }) {
-  writeCase(artifactDir(), project, name, result, blockedBy, diagnostics);
+  diagnostics?: Pick<CaseEvidence, 'rpcs' | 'taskRows'> & { proof?: unknown; failure?: ReturnType<typeof failureEvidence> },
+  role = 'driver') {
+  writeCase(artifactDir(), project, name, result, blockedBy, diagnostics, role);
 }
 
-async function phase(info: TestInfo, name: string, action: () => Promise<void>, evidence?: CaseEvidence) {
+async function phase(info: TestInfo, name: string, action: () => Promise<void>, evidence?: CaseEvidence, role = 'driver') {
   const diagnostics = (error?: unknown) => evidence && {
     rpcs: evidence.rpcs,
     taskRows: evidence.taskRows,
@@ -258,10 +264,10 @@ async function phase(info: TestInfo, name: string, action: () => Promise<void>, 
   try {
     await test.step(name, action);
   } catch (error) {
-    recordCase(info.project.name, name, 'FAIL', undefined, diagnostics(error));
+    recordCase(info.project.name, name, 'FAIL', undefined, diagnostics(error), role);
     throw error;
   }
-  recordCase(info.project.name, name, 'PASS', undefined, diagnostics());
+  recordCase(info.project.name, name, 'PASS', undefined, diagnostics(), role);
 }
 
 test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
@@ -281,6 +287,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       const cases = ['route-isolation', 'stop-readback', 'design-capture'];
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan', ...proofCases);
+        recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
@@ -820,4 +827,113 @@ test.describe('driver B delivery proof', () => {
       }, evidence);
     });
   }
+});
+
+test.describe('rider pickup', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('confirm the assigned pickup as a rider', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
+    const { drivers, riderPickup: rider, otherPickup, organizationId } = fixture();
+    await phase(info, 'rider-pickup', async () => {
+      await page.goto('/');
+      await submitFixturePassword(page, rider);
+      await page.getByRole('tab', { name: 'More', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Switch to supervisor', exact: true })).toHaveCount(0);
+      const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
+        && response.request().postDataJSON().p_active_role === 'rider';
+      const [selected, initial] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')), page.waitForResponse(riderRead),
+        page.getByRole('button', { name: 'Switch to rider', exact: true }).click(),
+      ]);
+      expect(selected.ok(), 'rider role selection succeeded').toBe(true);
+      expect(await selected.json()).toMatchObject({ active_role: 'rider', organization_id: organizationId });
+      expect(initial.ok(), 'rider pickup read succeeded').toBe(true);
+      const initialRows = await initial.json();
+      expect(initialRows.map((item: { meta: { route_stop_id: string } }) => item.meta.route_stop_id))
+        .toEqual([rider.routeStopId]);
+
+      const openPickups = async (menu: string, label: string) => {
+        await page.getByRole('button', { name: menu, exact: true }).click();
+        await page.getByRole('link', { name: label, exact: true }).click();
+      };
+      const row = (tracking: string) => page.getByRole('button', { name: /^Open pickup / })
+        .filter({ has: page.getByText(tracking, { exact: true }) });
+      await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
+      await expect(row(rider.trackingNumber)).toBeVisible();
+      await expect(row(otherPickup.trackingNumber)).toHaveCount(0);
+      await row(rider.trackingNumber).click();
+
+      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.scanParcelBarcode, exact: true }).click();
+      const scanner = page.getByTestId('mobile-v2-stop-scan-scanner-input');
+      await expect(scanner).toBeVisible();
+      const [scan] = await Promise.all([
+        page.waitForResponse(rpc('record_scan_event_v1')),
+        scanner.fill(rider.parcels[0].barcode).then(() => scanner.press('Enter')),
+      ]);
+      expect(scan.ok(), 'assigned pickup parcel scan succeeded').toBe(true);
+      await expect(page.getByTestId('mobile-v2-stop-scan-status')).toContainText(rider.parcels[0].barcode);
+      await scanSheet(page).click();
+      await page.getByTestId('mobile-action-tasks.complete').click();
+      await page.getByPlaceholder('Who received the pickup?').fill('Generated pickup contact');
+      const [closeout] = await Promise.all([
+        page.waitForResponse(rpc(proofRpc)),
+        page.getByTestId('mobile-action-composer-queue').click(),
+      ]);
+      expect(closeout.ok(), 'assigned pickup closeout succeeded').toBe(true);
+      const receipt = await responseRow(closeout);
+      expect(receipt).toMatchObject({
+        ok: true, stop_id: rider.routeStopId, task_event_id: expect.stringMatching(opaqueId),
+        workflow_run_id: expect.stringMatching(opaqueId), shipment_action_id: expect.stringMatching(opaqueId),
+      });
+      await expect(row(rider.trackingNumber).getByText('Picked up', { exact: true })).toBeVisible();
+
+      const [persisted] = await Promise.all([page.waitForResponse(riderRead), page.reload()]);
+      expect(persisted.ok(), 'pickup reload read succeeded').toBe(true);
+      expect(await persisted.json()).toMatchObject([{
+        meta: {
+          route_stop_id: rider.routeStopId, pickup_status: 'completed', picked: 1,
+          task_event_id: receipt.task_event_id, workflow_run_id: receipt.workflow_run_id,
+          shipment_action_id: receipt.shipment_action_id,
+        },
+      }]);
+      const stored = await proofState(rider);
+      expect(stored).toMatchObject({
+        status: 'done', actor_user_id: rider.id, task_status: 'completed', task_event_id: receipt.task_event_id,
+      });
+      const scans = (await ledger(rider, drivers[0])).filter(scan => scan.route_stop_id === rider.routeStopId);
+      expect(scans).toEqual([expect.objectContaining({
+        actor_user_id: rider.id, barcode: rider.parcels[0].barcode, mode: 'scanner',
+      })]);
+
+      mkdirSync(artifactDir(), { recursive: true });
+      const desktop = page.viewportSize()!;
+      for (const [language, strings, label] of [
+        ['en', EN_STRINGS, 'Pickups'], ['ar', AR_STRINGS, 'الاستلامات'],
+      ] as const) {
+        for (const theme of ['light', 'dark'] as const) {
+          await page.evaluate(({ keys, locale, theme }) => {
+            window.localStorage.setItem(keys.locale, locale);
+            window.localStorage.setItem(keys.theme, theme);
+          }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
+          await page.reload();
+          await openPickups(strings.shell.openMenu, label);
+          await page.getByRole('button', { name: 'Show completed pickups', exact: true }).click();
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await row(rider.trackingNumber).click();
+          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', '1').replace('{expected}', '1');
+          for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
+            await page.setViewportSize(dimensions);
+            const complete = page.getByText(quantity, { exact: true });
+            await complete.scrollIntoViewIfNeeded();
+            await expect(complete).toBeInViewport();
+            await page.screenshot({
+              path: join(artifactDir(), `rider-pickup-${size}-${theme}-${language}.png`),
+              animations: 'disabled',
+            });
+          }
+        }
+      }
+    }, { drivers, rpcs: [] }, 'rider');
+  });
 });

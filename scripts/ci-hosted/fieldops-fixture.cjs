@@ -44,12 +44,21 @@ async function upsertPolicy(db, category, scope, id, value, version) {
   return rows[0];
 }
 
+async function createFieldOpsAccount(service, fullName) {
+  const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
+  const password = randomBytes(24).toString('base64url') + 'A1!';
+  const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
+  assert(!error && data.user?.id);
+  return { id: data.user.id, fullName, email, password };
+}
+
 async function seed(db, values, stage) {
   const { createClient } = require('@supabase/supabase-js');
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
   } = require('../../tests/integration/helpers/cross-surface-utils');
   const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const { createPickupRequest } = require('../../tests/integration/helpers/pickup-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (input, init) => fetch(input, {
@@ -59,11 +68,7 @@ async function seed(db, values, stage) {
   stage('create generated Auth accounts');
   const drivers = [];
   for (const label of ['A', 'B']) {
-    const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
-    const password = randomBytes(24).toString('base64url') + 'A1!';
-    const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
-    assert(!error && data.user?.id);
-    drivers.push({ id: data.user.id, fullName: 'Synthetic Driver ' + label, email, password });
+    drivers.push(await createFieldOpsAccount(service, 'Synthetic Driver ' + label));
   }
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
@@ -116,30 +121,62 @@ async function seed(db, values, stage) {
   );
   assert.equal(modeCount, 1);
 
-  for (const [index, driver] of drivers.entries()) {
+  stage('seed generated pickup rider role');
+  const rider = await createFieldOpsAccount(service, 'Synthetic Pickup Rider');
+  await createUser(db, organizationId, rider.email, {
+    id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
+  });
+  const { rowCount: riderAssignments } = await db.query(
+    `WITH role AS (
+       INSERT INTO public.rbac_roles (organization_id, key, name)
+       VALUES ($1, 'rider', 'Rider')
+       RETURNING id
+     )
+     INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+     SELECT $1, $2, id, $3 FROM role`,
+    [organizationId, rider.id, operatorUserId],
+  );
+  assert.equal(riderAssignments, 1);
+
+  stage('seed unrelated pickup assignee');
+  const otherPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Assignee');
+  await createUser(db, organizationId, otherPickup.email, {
+    id: otherPickup.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: otherPickup.fullName,
+  });
+
+  for (const [index, driver] of [...drivers, rider, otherPickup].entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
+    const pickup = index >= drivers.length;
     await setServiceContext(db, operatorUserId, organizationId);
-    const { rows: [{ shipment }] } = await db.query(
-      'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
-      [{
-        organization_id: organizationId,
-        client_id: clientId,
-        sender_id: senderId,
-        tracking_number: 'CS-' + randomUUID(),
-        client_reference_number: 'CS-REF-' + randomUUID(),
-        service_type: 'delivery',
-        status: 'pending',
-        box_count: boxCount,
-      }],
-    );
-    assert.equal(shipment.workflow_status, 'completed');
-    // The create handler can omit the operation on a fresh insert.
-    assert.equal(shipment.operation ?? 'inserted', 'inserted');
+    let shipmentId;
+    let trackingNumber;
+    if (pickup) {
+      const request = await createPickupRequest(db, input, { branch_id: branchId, box_count: boxCount });
+      assert.equal(request.created, true);
+      ({ shipment_id: shipmentId, tracking_number: trackingNumber } = request);
+    } else {
+      const { rows: [{ shipment }] } = await db.query(
+        'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
+        [{
+          organization_id: organizationId,
+          client_id: clientId,
+          sender_id: senderId,
+          tracking_number: 'CS-' + randomUUID(),
+          client_reference_number: 'CS-REF-' + randomUUID(),
+          service_type: 'delivery',
+          status: 'pending',
+          box_count: boxCount,
+        }],
+      );
+      assert.equal(shipment.workflow_status, 'completed');
+      // The create handler can omit the operation on a fresh insert.
+      assert.equal(shipment.operation ?? 'inserted', 'inserted');
+      ({ id: shipmentId, tracking_number: trackingNumber } = shipment);
+    }
 
     stage('prepare labels and verify generated parcel counts');
-    const { id: shipmentId, tracking_number: trackingNumber } = shipment;
     await db.query('SELECT public.resolve_label_print_targets_v1($1, $2)', [
       organizationId, JSON.stringify([{ shipment_id: shipmentId }]),
     ]);
@@ -154,10 +191,10 @@ async function seed(db, values, stage) {
     assert.equal(stored.box_count, parcels.length);
     assert.equal(parcels.length, boxCount);
     stage('create and assign generated route stop');
-    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
+    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId, stopKind: pickup ? 'pickup' : 'delivery' });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
-    if (index === 1) {
+    if (index > 0) {
       stage('prepare assigned proof delivery');
       await markRouteRunInProgress(db, { ...input, ...route, status: 'in_progress' });
     }
@@ -178,7 +215,10 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode };
+  return {
+    organizationId, branchId, operatorUserId, drivers, policies, handoverMode, riderPickup: rider,
+    otherPickup: { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId },
+  };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
