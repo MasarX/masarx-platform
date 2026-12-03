@@ -208,9 +208,11 @@
       "apps/fieldops/plugins/with-fieldops-android-cleartext.js",
       "apps/portal/next.config.js",
       "apps/shared/security-headers.js",
+      "apps/shared/tenant-user-invite-origin.js",
       "scripts/ops/shared/api-ingress-public-host.js",
       "scripts/ops/verify-api-caller-guarded-egress-proxy.js",
       "scripts/ops/workspace/local-auth-redirects.js",
+      "supabase/templates/recovery.html",
       "tooling/apps/api-ingress-worker/**"
     ]
   },

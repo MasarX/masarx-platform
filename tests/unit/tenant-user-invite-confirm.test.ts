@@ -14,6 +14,7 @@ jest.mock("@masarx/auth", () => ({
 }));
 jest.mock("../../apps/shared/tenant-user-invite-provider", () => ({ createTenantUserInviteProviderClient }));
 import { GET, POST } from "../../apps/console/app/auth/invite-confirm/route";
+import { inviteCallbackRefusalCases } from "./fixtures/tenant-user-invite-callback";
 
 const token = "a".repeat(64);
 const requestId = "10000000-0000-4000-8000-000000000001";
@@ -342,15 +343,7 @@ describe("disposable CI confirmation", () => {
     expect(result.headers.get("location")).toBe(origin + "/?invite=accepted_pending_manager");
   });
 
-  test.each([
-    ["CI_INVITE_CALLBACK_ORIGIN", undefined],
-    ["CI_INVITE_CALLBACK_ORIGIN", "http://127.0.0.1:5176"],
-    ["DEPLOY_ENV", "dev"],
-    ["DEPLOY_ENV", "stg"],
-    ["DEPLOY_ENV", "prod"],
-    ["DEPLOY_ENV", undefined],
-    ["GITHUB_ACTIONS", undefined],
-  ] as const)("refuses %s=%s for GET and POST before changing Auth", async (key, value) => {
+  test.each(inviteCallbackRefusalCases)("refuses %s=%s for GET and POST before changing Auth", async (key, value) => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
     expect((await GET(request())).status).toBe(503);

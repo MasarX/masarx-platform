@@ -15,6 +15,7 @@ jest.mock("@masarx/auth/server", () => ({ createServerReachableFetch: () => unde
 jest.mock("@masarx/config", () => ({ getPublicConfig: () => ({ supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL || "https://auth.example.test", supabaseAnonKey: "public-key" }) }));
 jest.mock("@supabase/supabase-js", () => ({ createClient }));
 import { POST } from "../../apps/console/app/api/tenant-user-invite/route";
+import { inviteCallbackRefusalCases } from "./fixtures/tenant-user-invite-callback";
 import { createHash } from "node:crypto";
 
 const requestId = "1282d522-ea52-44c7-a870-c958cd087f80";
@@ -218,18 +219,7 @@ describe("tenant user invite route (fake provider only)", () => {
       expect(acceptance.searchParams.get("request_id")).toBe(requestId);
     });
 
-    test.each([
-      ["CI_INVITE_CALLBACK_ORIGIN", undefined],
-      ["CI_INVITE_CALLBACK_ORIGIN", "http://127.0.0.1:5176"],
-      ["CI_INVITE_CALLBACK_ORIGIN", "http://localhost.example.test"],
-      ["DEPLOY_ENV", "dev"],
-      ["DEPLOY_ENV", "stg"],
-      ["DEPLOY_ENV", "prod"],
-      ["DEPLOY_ENV", undefined],
-      ["RUNNER_ENVIRONMENT", "unknown"],
-      ["NEXT_PUBLIC_SUPABASE_URL", "https://auth.example.test"],
-      ["SUPABASE_INTERNAL_URL", "https://auth.example.test"],
-    ] as const)("refuses %s=%s before dispatch, account creation or email", async (key, value) => {
+    test.each(inviteCallbackRefusalCases)("refuses %s=%s before dispatch, account creation or email", async (key, value) => {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
       expect((await POST(request())).status).toBe(503);
