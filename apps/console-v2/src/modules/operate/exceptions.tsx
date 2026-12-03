@@ -16,7 +16,7 @@
 //   • bulk dry-run now opens a summary modal with per-row results
 //     (ShipStation pattern), then a single Confirm to apply
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { CapabilityLock } from '@/components/CapabilityLock';
 import { Chip } from '@/components/Chip';
@@ -237,6 +237,7 @@ function RecommendedChip({ task }: { task: TaskRow }) {
 }
 
 export function ExceptionsModule() {
+  const fieldId = useId();
   const t = useT();
   const { fmtDateTime, fmtTime } = useI18n();
   const { scope } = useIdentity();
@@ -508,7 +509,7 @@ export function ExceptionsModule() {
           ))}
         </div>
         <div className="field">
-          <label className="field__label">
+          <label htmlFor={`${fieldId}-notes`} className="field__label">
             {t('exceptions.resolution.notes')}
             {task.evidence_required ? (
               <span className="mono" style={{ color: 'var(--ink-3)', marginInlineStart: '6px' }}>
@@ -517,6 +518,7 @@ export function ExceptionsModule() {
             ) : null}
           </label>
           <textarea
+            id={`${fieldId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

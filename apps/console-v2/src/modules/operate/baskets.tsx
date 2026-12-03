@@ -6,7 +6,7 @@
 //   - public.basket_transitions
 //   - public.ui_update_basket_state_v1(p_args jsonb)
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -921,6 +921,7 @@ function BasketDrawerContent({
 }
 
 export function BasketsModule() {
+  const fieldId = useId();
   const { t, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
@@ -1072,8 +1073,9 @@ export function BasketsModule() {
           <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10, alignItems: 'center', marginTop: 8 }}>
             <label className="mono">{t('baskets.fields.current')}</label>
             <Chip label={stateLabel(row.state)} kind={stateTone(row.state)} size="xs" />
-            <label className="mono">{t('baskets.fields.nextState')}</label>
+            <label htmlFor={`${fieldId}-next-state`} className="mono">{t('baskets.fields.nextState')}</label>
             <select
+              id={`${fieldId}-next-state`}
               className="dt-inline-input"
               aria-label={t('baskets.fields.nextState')}
               defaultValue={nextState}
@@ -1088,8 +1090,9 @@ export function BasketsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('baskets.fields.reason')}</label>
+            <label htmlFor={`${fieldId}-reason`} className="mono">{t('baskets.fields.reason')}</label>
             <input
+              id={`${fieldId}-reason`}
               className="dt-inline-input"
               aria-label={t('baskets.aria.transitionReason')}
               placeholder={t('baskets.values.optional')}

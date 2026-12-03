@@ -32,7 +32,7 @@
 //   - Editor drawer (open via row click or "New rule"): tabs for
 //     Condition / Severity & channel / Triggers history / Active alerts.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -836,6 +836,7 @@ function TestRuleBody({ rule, triggers }: TestRuleBodyProps) {
 // ---------- Module ----------
 
 export function AlertsModule() {
+  const fieldId = useId();
   const { t, fmtRelative } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
@@ -1098,8 +1099,8 @@ export function AlertsModule() {
 
           <div className="section-eyebrow">{t('platformAlerts.alertsModule.severityChannel')}</div>
           <div style={{ padding: '0 14px 8px', display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10, alignItems: 'center' }}>
-            <label className="mono">{t('platformAlerts.alertsModule.severity')}</label>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <label id={`${fieldId}-severity-group`} className="mono">{t('platformAlerts.alertsModule.severity')}</label>
+            <div role="radiogroup" aria-labelledby={`${fieldId}-severity-group`} style={{ display: 'flex', gap: 8 }}>
               {severityOptions().map((opt) => (
                 <label key={opt.value} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <input
@@ -1123,8 +1124,9 @@ export function AlertsModule() {
                 </label>
               ))}
             </div>
-            <label className="mono">{t('platformAlerts.alertsModule.channel')}</label>
+            <label htmlFor={`${fieldId}-channel`} className="mono">{t('platformAlerts.alertsModule.channel')}</label>
             <select
+              id={`${fieldId}-channel`}
               className="dt-inline-input"
               defaultValue={rule.channel}
               aria-label={t('platformAlerts.alertsModule.channel')}
@@ -1344,8 +1346,9 @@ export function AlertsModule() {
               padding: '0 4px',
             }}
           >
-            <label className="mono">{t('platformAlerts.alertsModule.name')}</label>
+            <label htmlFor={`${fieldId}-name`} className="mono">{t('platformAlerts.alertsModule.name')}</label>
             <input
+              id={`${fieldId}-name`}
               className="dt-inline-input"
               type="text"
               defaultValue={name}
@@ -1354,8 +1357,9 @@ export function AlertsModule() {
               }}
               aria-label={t('platformAlerts.alertsModule.ruleName')}
             />
-            <label className="mono">{t('platformAlerts.alertsModule.severity')}</label>
+            <label htmlFor={`${fieldId}-severity`} className="mono">{t('platformAlerts.alertsModule.severity')}</label>
             <select
+              id={`${fieldId}-severity`}
               className="dt-inline-input"
               defaultValue={severity}
               onChange={(e) => {
@@ -1367,8 +1371,9 @@ export function AlertsModule() {
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
-            <label className="mono">{t('platformAlerts.alertsModule.channel')}</label>
+            <label htmlFor={`${fieldId}-channel-2`} className="mono">{t('platformAlerts.alertsModule.channel')}</label>
             <select
+              id={`${fieldId}-channel-2`}
               className="dt-inline-input"
               defaultValue={channel}
               onChange={(e) => {

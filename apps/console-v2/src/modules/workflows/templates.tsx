@@ -14,6 +14,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -2237,6 +2238,7 @@ function HistoryTab({
 type PaletteTab = 'templates' | 'operations' | 'snippets';
 
 export function TemplatesModule() {
+  const fieldId = useId();
   const t = useTemplatesT();
   const navigate = useNavigate();
   const drawer = useDrawer();
@@ -2871,15 +2873,16 @@ export function TemplatesModule() {
               alignItems: 'center',
             }}
           >
-            <label className="mono">{t('create.name')}</label>
+            <label htmlFor={`${fieldId}-name`} className="mono">{t('create.name')}</label>
             <input
+              id={`${fieldId}-name`}
               className="dt-inline-input"
               placeholder={t('create.namePlaceholder')}
               onChange={(e) => {
                 name = e.target.value;
               }}
             />
-            <label className="mono">{t('create.triggerEvent')}</label>
+            <label htmlFor={`${fieldId}-trigger-event`} className="mono">{t('create.triggerEvent')}</label>
             {/*
               W27 Cycle D closure: trigger event picker reads strictly from
               the canonical `workflow_binding_event` lookup. Replaces the
@@ -2887,6 +2890,7 @@ export function TemplatesModule() {
               §4 SSOT). Values are sorted canonically by the lookup `rank`.
             */}
             <select
+              id={`${fieldId}-trigger-event`}
               className="dt-inline-input"
               defaultValue={trigger}
               onChange={(e) => {
