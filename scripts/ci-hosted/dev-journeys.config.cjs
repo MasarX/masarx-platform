@@ -2,7 +2,7 @@
 
 const { defineConfig } = require('@playwright/test');
 const { join } = require('node:path');
-const { projects, specs, testMatch } = require('./signed-in-journeys.cjs');
+const { projects, specs, testMatch, describeCase } = require('./signed-in-journeys.cjs');
 
 const { RUNNER_TEMP, GITHUB_STEP_SUMMARY } = process.env;
 
@@ -21,6 +21,7 @@ module.exports = defineConfig({
     reportPath: join(RUNNER_TEMP, 'dev-journey-report.json'),
     summaryPath: GITHUB_STEP_SUMMARY,
     rejectSkipped: true,
+    describeCase,
     environment: process.env.DEPLOY_ENV === 'stg' ? 'Staging' : 'DEV',
   }]],
   use: {

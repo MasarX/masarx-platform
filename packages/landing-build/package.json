@@ -1,0 +1,13 @@
+{
+  "name": "@masarx/landing-build",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "leaflet": "^1.9.4",
+    "lottie-web": "^5.12.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

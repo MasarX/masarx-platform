@@ -577,14 +577,17 @@
   function applyTheme(next) {
     root.dataset.theme = next;
 
-    const lang = root.lang || 'en';
-    if (themeToggle) {
-      const labelKey = next === 'dark' ? 'theme_light' : 'theme_dark';
-      themeToggle.textContent = getText(labelKey, lang);
-      themeToggle.setAttribute('aria-pressed', String(next === 'dark'));
-    }
+    labelThemeToggle(root.lang || 'en');
 
     refreshTurnstileTheme();
+  }
+
+  // Plain action button: its name says what a click does, so it carries no aria-pressed (#426).
+  function labelThemeToggle(lang) {
+    if (!themeToggle) return;
+    const dark = isDarkTheme();
+    themeToggle.textContent = getText(dark ? 'theme_light' : 'theme_dark', lang);
+    themeToggle.setAttribute('aria-label', getText(dark ? 'theme_light_aria' : 'theme_dark_aria', lang));
   }
 
   let motionMode = 'system';
@@ -3749,14 +3752,10 @@
 
     if (langToggle) {
       langToggle.textContent = next === 'ar' ? 'EN' : 'AR';
-      langToggle.setAttribute('aria-pressed', String(next === 'ar'));
+      langToggle.setAttribute('aria-label', getText('lang_toggle_aria', next));
     }
 
-    if (themeToggle) {
-      const labelKey = isDarkTheme() ? 'theme_light' : 'theme_dark';
-      themeToggle.textContent = getText(labelKey, next);
-      themeToggle.setAttribute('aria-pressed', String(isDarkTheme()));
-    }
+    labelThemeToggle(next);
     labelMotionToggle(next);
 
     document.querySelectorAll('[data-i18n]').forEach((el) => {

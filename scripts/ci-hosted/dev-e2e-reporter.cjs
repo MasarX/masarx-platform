@@ -4,30 +4,41 @@ const { appendFileSync, writeFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
 module.exports = class DevE2EReporter {
-  constructor({ specs, reportPath, summaryPath, rejectSkipped = false, environment = 'DEV' }) {
+  constructor({ specs, reportPath, summaryPath, rejectSkipped = false, describeCase, environment = 'DEV' }) {
     this.specs = new Map(specs.map(spec => [spec, { spec, passed: 0, failed: 0, skipped: 0, incomplete: 0 }]));
     this.reportPath = reportPath;
     this.summaryPath = summaryPath;
     this.rejectSkipped = rejectSkipped;
+    this.describeCase = describeCase;
     this.environment = environment;
   }
 
   onBegin(_config, suite) {
-    this.files = suite.suites.flatMap(project => project.suites);
+    this.files = suite.suites.flatMap(project =>
+      project.suites.map(file => ({ file, variant: project.title })));
   }
 
   onEnd(result) {
-    for (const file of this.files ?? []) {
-      const counts = this.specs.get(basename(file.location.file));
+    const cases = [];
+    for (const { file, variant } of this.files ?? []) {
+      const spec = basename(file.location.file);
+      const counts = this.specs.get(spec);
       if (!counts) continue;
       // A shared helper can declare tests for more than one spec file.
       for (const test of file.allTests()) {
-        switch (test.results.at(-1)?.status) {
+        const lastResult = test.results.at(-1);
+        let outcome = lastResult?.status;
+        switch (outcome) {
           case 'passed': counts.passed++; break;
           case 'failed':
           case 'timedOut': counts.failed++; break;
           case 'skipped': counts.skipped++; break;
-          default: counts.incomplete++;
+          default: counts.incomplete++; outcome = 'incomplete';
+        }
+        if (this.describeCase) {
+          cases.push(this.describeCase({
+            spec, title: test.title, variant, outcome, error: lastResult?.errors?.[0],
+          }));
         }
       }
     }
@@ -52,7 +63,8 @@ module.exports = class DevE2EReporter {
       '',
     ];
     appendFileSync(this.summaryPath, summary.join('\n'));
-    writeFileSync(this.reportPath, `${JSON.stringify({ status, specs, failedSpecs }, null, 2)}\n`);
+    const report = { status, specs, failedSpecs, ...(this.describeCase && { cases }) };
+    writeFileSync(this.reportPath, `${JSON.stringify(report, null, 2)}\n`);
     return { status };
   }
 };
