@@ -590,6 +590,8 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       });
       expect(result.pass_id).not.toBe(blockedPassId);
       evidence.proof = result;
+      // Finish the submit-triggered readback before listening for the reload's readback.
+      await expect(page.getByText('Shift saved - cleared', { exact: true })).toBeVisible();
 
       mkdirSync(artifactDir(), { recursive: true });
       for (const locale of ['en', 'ar'] as const) {
@@ -609,7 +611,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
         await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
         await openReadiness(locale);
         await expect(page.getByText(driver.routeRunId, { exact: false }).first()).toBeVisible();
-        await expect(page.getByRole('checkbox')).toHaveCount(0);
+        await expect(page.getByRole('checkbox')).toBeChecked();
         await page.screenshot({
           path: join(artifactDir(), info.project.name + '-driver-readiness-' + locale + '.png'),
           animations: 'disabled',
