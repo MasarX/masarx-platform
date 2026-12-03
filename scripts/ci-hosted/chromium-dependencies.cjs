@@ -92,6 +92,7 @@ async function install(plan, cache, directory, {
 async function main(mode, env) {
   const directory = fs.mkdtempSync(path.join(env.RUNNER_TEMP, 'chromium-apt-'));
   const planFile = path.join(env.RUNNER_TEMP, planName);
+  let failed = false;
   try {
     if (mode === 'plan') {
       let plan;
@@ -111,8 +112,22 @@ async function main(mode, env) {
     const hit = env.VERIFIED_CACHE_HIT === 'true';
     if (warm && plan?.key && !hit) fs.mkdirSync(cache);
     await install(plan, cache, directory, { warm, hit });
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
+    try {
+      // Privileged APT can leave a 0700 archive subdirectory owned by its sandbox user.
+      const partial = path.join(directory, 'partial');
+      const owner = fs.lstatSync(partial, { throwIfNoEntry: false });
+      if (owner?.isDirectory() && owner.uid !== process.getuid()) {
+        await run('sudo', ['rm', '-rf', '--', partial]);
+      }
+      fs.rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      if (!failed) throw error;
+      console.warn('Chromium dependency scratch cleanup failed: ' + error.message);
+    }
   }
 }
 

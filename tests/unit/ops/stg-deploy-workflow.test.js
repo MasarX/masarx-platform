@@ -1,8 +1,10 @@
+const { ok } = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
+const { satisfies } = require('semver');
 const { parse } = require('yaml');
 const { evaluate } = require('../../../scripts/deploy/apply-guard.cjs');
 
@@ -58,7 +60,7 @@ test('reuses deploy jobs with a target environment and the release evidence perm
   expect(database.permissions.checks).toBe('read');
   for (const name of deployJobs) {
     const job = workflow.jobs[name];
-    expect(job.environment).toBe(workflow.env.DEPLOY_ENV);
+    expect(job.environment).toBe(name === 'landing' ? 'dev' : workflow.env.DEPLOY_ENV);
     expect(job.concurrency).toEqual({
       group: `deploy-${workflow.env.DEPLOY_ENV}-${name}`,
       'cancel-in-progress': false,
@@ -144,7 +146,7 @@ test('DEV and staging build Landing with the configured site key and publish the
   for (const name of ['landing', 'landing-stg']) {
     const job = workflow.jobs[name];
     const build = job.steps.find(step => step.name === 'Build landing and install locked CLIs');
-    expect(job.environment).toBe(database.environment);
+    expect(job.environment).toBe(name === 'landing' ? 'dev' : database.environment);
     expect(job.needs).toContain('database');
     expect(job.if).toContain("needs.database.result == 'success'");
     expect(build.env.LANDING_TURNSTILE_SITE_KEY).toBe(guard.env.LANDING_TURNSTILE_SITE_KEY);
@@ -386,12 +388,55 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     expect(stagingLanding.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true'");
     expect(ingress.outputs.configured).toBe('${{ steps.guard.outputs.configured }}');
     expect(stagingLanding.env.DEPLOY_TARGET_ENV).toBe(landing.env.DEPLOY_TARGET_ENV);
-    expect(stagingLanding.environment).toBe(landing.environment);
+    expect(landing.environment).toBe('dev');
+    expect(stagingLanding.environment).toBe(workflow.env.DEPLOY_ENV);
     expect(stagingLanding.concurrency).toEqual(landing.concurrency);
     expect(stagingLanding.steps).toEqual(landing.steps);
     expect(summary.needs).toContain('landing-stg');
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function assertLandingDependenciesHoisted(packages, dependencies) {
+  for (const [name, range] of Object.entries(dependencies)) {
+    const rootPath = `node_modules/${name}`;
+    const version = packages[rootPath]?.version;
+    ok(version && satisfies(version, range), `${rootPath} must satisfy ${range}; found ${version ?? 'no root copy'}`);
+  }
+  const nested = Object.keys(packages).find(path => path.startsWith('packages/landing-build/node_modules/'));
+  ok(!nested, `Unexpected nested Landing dependency: ${nested}`);
+}
+
+test.each([
+  ['a missing root copy', {}, 'found no root copy'],
+  ['root version drift', {
+    'node_modules/esbuild': { version: '0.29.0' },
+    'packages/landing-build/node_modules/esbuild': { version: '0.28.2' },
+  }, 'node_modules/esbuild must satisfy ^0.28.2; found 0.29.0'],
+  ['a nested copy with a compatible root', {
+    'node_modules/esbuild': { version: '0.28.2' },
+    'packages/landing-build/node_modules/esbuild': { version: '0.28.2' },
+  }, 'Unexpected nested Landing dependency: packages/landing-build/node_modules/esbuild'],
+])('rejects %s in the Landing lockfile', (_, packages, expected) => {
+  expect(() => assertLandingDependenciesHoisted(packages, { esbuild: '^0.28.2' })).toThrow(expected);
+});
+
+test('DEV and staging install only the locked Landing build workspace', () => {
+  const { scripts } = require('../../../package.json');
+  const manifest = require('../../../packages/landing-build/package.json');
+  const lock = require('../../../package-lock.json');
+  expect(lock.packages['packages/landing-build']).toMatchObject({
+    dependencies: manifest.dependencies,
+    devDependencies: manifest.devDependencies,
+  });
+  assertLandingDependenciesHoisted(lock.packages, { ...manifest.dependencies, ...manifest.devDependencies });
+  expect(scripts['ci:install:landing']).toBe(
+    'npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund',
+  );
+  for (const job of ['landing', 'landing-stg']) {
+    const install = workflow.jobs[job].steps.find(step => step.name === 'Install locked Landing dependencies');
+    expect(install?.run).toBe('npm run ci:install:landing');
   }
 });
 

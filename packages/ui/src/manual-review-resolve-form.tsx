@@ -52,7 +52,7 @@ export function ManualReviewResolveForm({
     enabled: true,
     isSubmitting: isPending,
     hasChanges: dirty && state.status !== "success" && !disabled,
-    warningMessage: "Leave this review without submitting your changes?",
+    warningMessage: t("unsavedWarning"),
   });
   const blockedMessage = disabled
     ? disabledMessage ?? t("blocked")
@@ -89,9 +89,9 @@ export function ManualReviewResolveForm({
       digest: scopeDigest,
       meta: scopeMeta,
     });
-    if (state.status === "success") toast({ tone: "success", title: "Review submitted" });
-    if (state.status === "error") toast({ tone: "error", title: "Review failed" });
-  }, [scopeDigest, scopeMeta, state.message, state.status, toast]);
+    if (state.status === "success") toast({ tone: "success", title: t("toast.submitted") });
+    if (state.status === "error") toast({ tone: "error", title: t("toast.failed") });
+  }, [scopeDigest, scopeMeta, state.message, state.status, t, toast]);
 
   return (
     <form

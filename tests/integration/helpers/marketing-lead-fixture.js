@@ -22,9 +22,12 @@ async function withMarketingLeadFixture(check) {
     body: JSON.stringify({ email, ...fields, turnstile_token: 'EXAMPLE_PASSWORD' }),
   });
 
+  const failures = [];
   await db.connect();
   try {
     await check({ db, email, marker, origin, submit });
+  } catch (error) {
+    failures.push(error);
   } finally {
     try {
       await db.query('BEGIN');
@@ -50,11 +53,25 @@ async function withMarketingLeadFixture(check) {
       }
       await db.query('COMMIT');
     } catch (error) {
-      await db.query('ROLLBACK');
-      throw error;
+      failures.push(error);
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        failures.push(rollbackError);
+      }
     } finally {
-      await db.end();
+      try {
+        await db.end();
+      } catch (closeError) {
+        failures.push(closeError);
+      }
     }
+  }
+
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    const messages = failures.map((error) => error?.message ?? String(error));
+    throw new AggregateError(failures, messages.join('\n'), { cause: failures[0] });
   }
 }
 

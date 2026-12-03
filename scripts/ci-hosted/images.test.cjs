@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -13,7 +14,7 @@ let fixture;
 mock.method(childProcess, 'spawn', (...args) => fixture.spawn(...args));
 mock.method(childProcess, 'execFile', (...args) => fixture.execFile(...args));
 const { run } = require('./process.cjs');
-const { prepareImages } = require('./images.cjs');
+const { imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 
 const PIN = { role: 'database', mirror: 'ghcr.io', image: 'example/database', digest: 'sha256:fixture', image_id: 'sha256:image', cli_tag: 'fixture' };
 const TOKEN = 'synthetic-test-credential';
@@ -209,4 +210,119 @@ test('progressing retry is killed at the shared 600s image deadline and captures
   assert.equal(f.pulls.length, 2);
   assert.equal(f.diagnostics.length, 4);
   assert.match(fs.readFileSync(f.logFile, 'utf8'), /exceeded its 600s overall budget/);
+});
+
+const hash = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+const manifest = JSON.stringify({ config: { digest: PIN.image_id } });
+const changedId = hash('new image config');
+const changedManifest = JSON.stringify({ config: { digest: changedId } });
+const indexFor = (amd64, arm64) => JSON.stringify({
+  manifests: [
+    { digest: hash(arm64), platform: { os: 'linux', architecture: 'arm64' } },
+    { digest: hash(amd64), platform: { os: 'linux', architecture: 'amd64' } },
+  ],
+});
+const index = indexFor(manifest, changedManifest);
+const changedIndex = indexFor(changedManifest, manifest);
+const cachedPin = { ...PIN, digest: hash(index), amd64_manifest: hash(manifest) };
+const stalePin = { ...cachedPin, digest: hash(changedIndex) };
+
+for (const { name, archive, archivedIndex = index, pin: fixturePin = cachedPin, loadedId, loadError, expected } of [
+  { name: 'a verified hit succeeds even when the registry would time out awaiting headers',
+    archive: manifest, loadedId: PIN.image_id, expected: ['copy', 'image', 'tag'] },
+  { name: 'an archive with the wrong index digest is rejected before loading and pulls the pin',
+    archive: manifest, archivedIndex: changedIndex, expected: ['pull', 'image', 'tag'] },
+  { name: 'a valid index with stale amd64 metadata is rejected before loading and pulls the new index',
+    archive: manifest, archivedIndex: changedIndex, pin: stalePin, loadedId: PIN.image_id, expected: ['pull', 'image'] },
+  { name: 'a wrong archive digest is rejected before loading and pulls the pin',
+    archive: '{}', expected: ['pull', 'image', 'tag'] },
+  { name: 'a loaded image with the wrong ID is rejected and pulls the pin',
+    archive: manifest, loadedId: 'sha256:unexpected', expected: ['copy', 'image', 'pull', 'image', 'tag'] },
+  { name: 'a failed archive load falls back to pulling the pin',
+    archive: manifest, loadError: true, expected: ['copy', 'pull', 'image', 'tag'] },
+  { name: 'a miss pulls the pin', expected: ['pull', 'image', 'tag'] },
+]) {
+  test(name, async t => {
+    const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pgtap-image-cache-'));
+    t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+    const pin = { ...fixturePin };
+    const key = imageCacheKey(pin);
+    const directory = path.join(cacheRoot, key);
+    if (archive) {
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, 'manifest.json'), archive);
+      fs.writeFileSync(path.join(directory, 'pinned-manifest.json'), archivedIndex);
+    }
+    const commands = [];
+    const summary = {};
+    const reference = pin.mirror + '/' + pin.image + '@' + pin.digest;
+    const preparing = prepareImages([pin], {
+      cacheRoot, env: {}, summary, quiet: true, timed: (_label, action) => action(), wait: async () => {},
+      checked: async (command, args) => {
+        commands.push(args[0]);
+        if (command === 'skopeo') {
+          assert.deepEqual(args, [
+            'copy', 'dir:' + directory, 'docker-daemon:' + key + ':local',
+          ]);
+          if (loadError) throw new Error('Invalid image archive');
+        }
+        if (args[0] === 'pull') {
+          if (expected[0] === 'copy' && loadedId === PIN.image_id) {
+            throw new Error('Client.Timeout exceeded while awaiting headers');
+          }
+          assert.deepEqual(args, ['pull', '--platform', 'linux/amd64', reference]);
+        }
+        if (args[0] === 'image') {
+          if (args.at(-1) === reference) return fixturePin === stalePin ? changedId : PIN.image_id;
+          assert.equal(args.at(-1), key + ':local');
+          return loadedId;
+        }
+        if (args[0] === 'tag') assert.equal(args[1], PIN.image_id);
+      },
+    });
+    if (fixturePin === stalePin) {
+      await assert.rejects(preparing, /Reviewed image ID mismatch/);
+      assert.equal(pin.runtimeId, undefined);
+      assert.deepEqual(summary.images, []);
+    } else {
+      await preparing;
+      assert.equal(pin.runtimeId, PIN.image_id);
+      assert.equal(summary.images[0].served, expected.includes('pull') ? PIN.mirror : 'cache');
+    }
+    assert.deepEqual(commands, expected);
+    assert.equal(fs.existsSync(directory), false);
+  });
+}
+
+test('cache warming verifies the downloaded manifest before returning an archive to save', async t => {
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'warm-pgtap-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const directory = path.join(cacheRoot, imageCacheKey(cachedPin));
+  let downloaded = '{}';
+  const repository = 'docker://' + PIN.mirror + '/' + PIN.image + '@';
+  const checked = async (command, args) => {
+    assert.equal(command, 'skopeo');
+    if (args[0] === 'inspect') {
+      assert.deepEqual(args, ['inspect', '--raw', repository + cachedPin.digest]);
+      return index;
+    }
+    assert.deepEqual(args, ['copy', '--preserve-digests', repository + cachedPin.amd64_manifest, 'dir:' + directory]);
+    fs.writeFileSync(path.join(directory, 'manifest.json'), downloaded);
+  };
+  await assert.rejects(warmImageArchive(cachedPin, cacheRoot, checked), /manifest digest mismatch/);
+  downloaded = manifest;
+  await warmImageArchive(cachedPin, cacheRoot, checked);
+  assert.equal(fs.readFileSync(path.join(directory, 'pinned-manifest.json'), 'utf8'), index);
+});
+
+test('cache warming rejects stale platform metadata before copying image layers', async t => {
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'warm-pgtap-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const checked = async (command, args) => {
+    assert.equal(command, 'skopeo');
+    assert.deepEqual(args, ['inspect', '--raw', 'docker://' + PIN.mirror + '/' + PIN.image + '@' + stalePin.digest]);
+    return changedIndex;
+  };
+  await assert.rejects(warmImageArchive(stalePin, cacheRoot, checked), /Reviewed index platform pin mismatch/);
+  assert.deepEqual(fs.readdirSync(cacheRoot), []);
 });

@@ -20,6 +20,12 @@ name: Warm CI caches
       - .github/actions/label-renderer-runtime/action.yml
       - scripts/edge/install-pinned-deno.sh
       - .github/actions/pinned-deno/action.yml
+      - config/ci/hosted-supabase-images.json
+      - config/ci/hosted-integration-images.json
+      - scripts/ci-hosted/backend.cjs
+      - scripts/ci-hosted/images.cjs
+      - .github/actions/ci-pgtap-image/action.yml
+      - .github/actions/ci-pgtap-images/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -77,5 +83,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/label-renderer-runtime
+        with:
+          warm: 'true'
+
+  warm-pgtap-images:
+    # Keep the cache warming wave within its two reserved runners.
+    needs: warm-label-renderer
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-pgtap-images
         with:
           warm: 'true'
