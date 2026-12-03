@@ -25,7 +25,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(107);
+SELECT plan(108);
 
 -- ===========================================================================
 -- A) Existence — public.*
@@ -640,6 +640,20 @@ BEGIN
     1::bigint,
     'refusals on a reused key leave its one decision unchanged'
   );
+
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', gen_random_uuid())::text,
+    true);
+  v_resp2 := public.submit_fieldops_auth_otp_v1('EMP-1234', '123456', v_k_otp);
+  PERFORM ok(
+    v_resp2->>'state' = 'authenticated'
+      AND v_resp2->>'decision_log_id' IS NOT NULL
+      AND v_resp2->>'decision_log_id' <> v_resp->>'decision_log_id',
+    'a different verified sign-in session gets its own decision for the same key'
+  );
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', v_auth_session)::text,
+    true);
 
   -- "cross-tenant" for auth-OTP = no org context (already covered by E
   -- unauth above on auth side; here we re-assert the missing-employee
