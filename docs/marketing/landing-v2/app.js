@@ -1908,22 +1908,16 @@
   }
 
   function formatDateRange(startAt, endAt, fallbackDate) {
-    if (!startAt && !endAt && !fallbackDate) return getText('track_not_available', root.lang || 'en') || '';
-    if (!startAt && !endAt) return formatDate(fallbackDate);
-    try {
-      const formatter = new Intl.DateTimeFormat(root.lang || 'en', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
-      const startLabel = startAt ? formatter.format(new Date(startAt)) : '';
-      const endLabel = endAt ? formatter.format(new Date(endAt)) : '';
-      return [startLabel, endLabel].filter(Boolean).join(' - ');
-    } catch {
-      return formatDate(fallbackDate || startAt || endAt);
-    }
+    const label = formatTrackingTimeRange(startAt || endAt, endAt || startAt, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      calendar: 'gregory',
+      hour12: true,
+    });
+    return label || formatDate(fallbackDate || startAt || endAt);
   }
 
   function saveTrackingSession(token) {
@@ -2036,13 +2030,11 @@
     if (trackShipmentCarrierRef) trackShipmentCarrierRef.textContent = shipment.carrier_reference_number || (getText('track_not_available', root.lang || 'en') || '');
     if (trackShipmentStatus) trackShipmentStatus.textContent = resolveTrackingValueLabel('status', shipment.status);
     if (trackShipmentService) trackShipmentService.textContent = shipment.service_type ? resolveTrackingValueLabel('service', shipment.service_type) : (getText('track_not_available', root.lang || 'en') || '');
-    if (trackShipmentPromise) {
-      trackShipmentPromise.textContent = formatDateRange(
-        shipment.promised_window_start_at,
-        shipment.promised_window_end_at,
-        shipment.promised_delivery_date
-      );
-    }
+    setBdiText(trackShipmentPromise, formatDateRange(
+      shipment.promised_window_start_at,
+      shipment.promised_window_end_at,
+      shipment.promised_delivery_date
+    ));
     if (trackShipmentCreated) trackShipmentCreated.textContent = formatDate(shipment.created_at);
     if (trackRecipientName) trackRecipientName.textContent = recipient.name || '';
     if (trackRecipientPhone) trackRecipientPhone.textContent = recipient.phone || '';
@@ -2141,9 +2133,7 @@
     if (!startAt || !endAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return '';
     try {
       const formatter = new Intl.DateTimeFormat(root.lang || 'en', options);
-      return typeof formatter.formatRange === 'function'
-        ? formatter.formatRange(start, end)
-        : `${formatter.format(start)} – ${formatter.format(end)}`;
+      return formatter.formatRange(start, end);
     } catch {
       return '';
     }
