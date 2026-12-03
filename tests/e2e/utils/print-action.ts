@@ -184,6 +184,7 @@ export async function runPrintLabelsAction(params: {
   actionButton: Locator;
   bulkActionsTestIdPrefix: string;
   expectedSelectionCount: number;
+  expectedTitles: readonly [string, string];
   expectedSelectionId?: string | null;
   contextLabel: string;
   actionKey?: string;
@@ -193,6 +194,7 @@ export async function runPrintLabelsAction(params: {
     actionButton,
     bulkActionsTestIdPrefix,
     expectedSelectionCount,
+    expectedTitles,
     expectedSelectionId,
     contextLabel,
     actionKey = SHIPMENTS_PRINT_ACTION_KEY,
@@ -258,9 +260,7 @@ export async function runPrintLabelsAction(params: {
   );
   await expect(progressWidget).toBeVisible({ timeout: 60_000 });
   await expect(progressWidget).toContainText(
-    messagePattern(progressMessages.map((messages) => expectedSelectionCount === 1
-      ? messages.titleSingle
-      : messages.titleMulti.replace("{count}", String(expectedSelectionCount))))
+    messagePattern([...expectedTitles])
   );
   const activityReference = messagePattern(progressMessages.map((messages) => messages.diagnostics.runId.replace("{workflowRunId}", workflowRunId)));
   await expect(progressWidget).not.toContainText(activityReference);

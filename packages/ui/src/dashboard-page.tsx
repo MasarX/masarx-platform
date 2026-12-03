@@ -776,7 +776,7 @@ export async function DashboardPage({
             <div className="mt-1 text-xs text-ui-muted">
               {commandCenterIssues.length > 0
                 ? t("commandCenter.summary.registryReadbackIssues", {
-                    count: String(commandCenterIssues.length),
+                    count: commandCenterIssues.length,
                   })
                 : t("commandCenter.summary.registryReadbackDetail")}
             </div>
@@ -836,7 +836,8 @@ export async function DashboardPage({
                       </div>
                       <div className="mt-1 text-xs text-ui-muted">
                         {t("commandCenter.lanes.records", {
-                          count: recordsLabel,
+                          count: lane.metricTotal ?? 0,
+                          displayCount: recordsLabel,
                         })}
                       </div>
                     </div>
@@ -850,8 +851,8 @@ export async function DashboardPage({
                       {commandRegistryError
                         ? t("commandCenter.summary.unavailableValue")
                         : t("commandCenter.lanes.commands", {
-                            count: String(lane.allowedCommandCount),
-                            total: String(lane.commandCount),
+                            count: lane.allowedCommandCount,
+                            total: lane.commandCount,
                           })}
                     </Badge>
                   </div>
@@ -1021,15 +1022,12 @@ export async function DashboardPage({
                         : !itemReadState.readAllowed
                           ? t("commandCenter.lanes.permissionRequired")
                           : t("moduleUnavailable");
-                      const countLabel = formatCount(
-                        item.resourceKey
-                          ? resourceCounts.get(item.resourceKey)
-                          : null,
-                      );
+                      const count = item.resourceKey ? resourceCounts.get(item.resourceKey) : null;
+                      const countLabel = formatCount(count);
                       const meta = disabled
                         ? (item.disabledReason ?? readDisabledReason)
                         : countLabel
-                          ? t("moduleRecords", { count: countLabel })
+                          ? t("moduleRecords", { count: count ?? 0, displayCount: countLabel })
                           : t("moduleOpen");
                       const content = (
                         <div className="flex items-center justify-between gap-3">
