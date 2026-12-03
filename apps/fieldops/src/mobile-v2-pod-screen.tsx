@@ -34,7 +34,7 @@ import Svg, { Path } from "react-native-svg";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   buildMobileV2SignatureArtifactCaptureInput,
   listMissingMobileV2PodArtifactMethods,
@@ -267,8 +267,8 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   const showHandover = safeIndex === 0 || isFinalStep;
   const stepTitle = strings.pod[POD_STEP_TITLE_KEY[activeStep]];
   const stepSubtitle = strings.pod.stepOf
-    .replace("{step}", () => String(safeIndex + 1))
-    .replace("{count}", () => String(stepCount))
+    .replace("{step}", () => formatMobileV2Number(safeIndex + 1, props.locale))
+    .replace("{count}", () => formatMobileV2Number(stepCount, props.locale))
     .replace("{customer}", () => customer);
 
   // Fail-flow state (preserved from the prior screen contract).
@@ -455,7 +455,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     if (scanExpectedCodes.length === 0) return strings.pod.noBarcodeForScan;
     return scannedCodes.length > 0
       ? null
-      : strings.pod.scanGate.replace("{count}", () => String(scanExpectedCodes.length));
+      : strings.pod.scanGate.replace("{count}", () => formatMobileV2Number(scanExpectedCodes.length, props.locale));
   }, [activeStep, scanExpectedCodes, scannedCodes.length, strings]);
   const otpGateHint = React.useMemo(() => {
     if (activeStep !== "otp") return null;
@@ -637,6 +637,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             step={activeStep}
             theme={theme}
             strings={strings}
+            locale={props.locale}
             ctx={wizardCtx}
             artifacts={artifacts}
             captureError={captureError}
@@ -993,6 +994,7 @@ function PodStepBody(props: {
   readonly step: MobileV2PodMethod;
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
+  readonly locale?: string;
   readonly ctx: PodWizardContext;
   readonly artifacts: ReadonlyArray<MobileV2PodCapturedArtifact>;
   readonly captureError: string | null;
@@ -1026,6 +1028,7 @@ function PodStepBody(props: {
         <PodScanBody
           theme={props.theme}
           strings={props.strings}
+          locale={props.locale}
           parcels={props.scanParcels}
           expectedCodes={props.scanExpectedCodes}
           scannedCodes={props.scannedCodes}
@@ -1084,6 +1087,7 @@ function PodStepBody(props: {
         <PodCodBody
           theme={props.theme}
           strings={props.strings}
+          locale={props.locale}
           amount={props.ctx.codAmount}
           currency={props.ctx.codCurrency}
           tendered={props.codTenderedAmount}
@@ -1095,6 +1099,7 @@ function PodStepBody(props: {
         <PodScanBody
           theme={props.theme}
           strings={props.strings}
+          locale={props.locale}
           parcels={props.scanParcels}
           expectedCodes={props.scanExpectedCodes}
           scannedCodes={props.scannedCodes}
@@ -1134,6 +1139,7 @@ function PodArtifactGateMessage(props: {
 function PodScanBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
+  readonly locale?: string;
   readonly parcels: ReadonlyArray<MobileV2PodScanParcel>;
   readonly expectedCodes: ReadonlyArray<string>;
   readonly scannedCodes: ReadonlyArray<string>;
@@ -1194,8 +1200,8 @@ function PodScanBody(props: {
           </FxChip>
           <FxChip theme={t} dense mono>
             {pod.scanCount
-              .replace("{scanned}", () => String(scannedCount))
-              .replace("{expected}", () => String(expectedCount))}
+              .replace("{scanned}", () => formatMobileV2Number(scannedCount, props.locale))
+              .replace("{expected}", () => formatMobileV2Number(expectedCount, props.locale))}
           </FxChip>
         </FxRow>
         <View style={{ marginTop: 12, rowGap: 8 }}>
@@ -1206,7 +1212,7 @@ function PodScanBody(props: {
                 key={parcel.code}
                 accessibilityRole="button"
                 accessibilityLabel={pod.parcelA11y
-                  .replace("{index}", () => String(index + 1))
+                  .replace("{index}", () => formatMobileV2Number(index + 1, props.locale))
                   .replace("{code}", () => parcel.code)}
                 onPress={() => props.onToggleScanCode(parcel.code)}
                 style={{
@@ -1758,6 +1764,7 @@ function PodIdBody(props: {
 function PodCodBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
+  readonly locale?: string;
   readonly amount: number;
   readonly currency: string;
   readonly tendered: number;
@@ -1771,7 +1778,7 @@ function PodCodBody(props: {
   // Design PodCod (flow-pod.jsx:175-187) renders cash values as
   // `<value>.toLocaleString() ﷼` — the resolved currency symbol (SAR → ﷼)
   // sits after a grouped amount. No hardcoded symbol literal.
-  const money = (n: number): string => formatMobileV2CurrencyCompact(n, props.currency);
+  const money = (n: number): string => formatMobileV2CurrencyCompact(n, props.currency, { locale: props.locale });
   const labelStyle = {
     fontSize: 11,
     color: t.muted,

@@ -64,6 +64,16 @@ export function formatMobileV2Amount(
 }
 
 /**
+ * Every other number a FieldOps screen shows (counts, sequence numbers,
+ * distances, minutes): bare `ar` gives Arabic-Indic digits, `ar_AE` and `en`
+ * give Latin (#1761). Pass the raw display locale, not the catalog code, so
+ * the region policy applies. No grouping, like the `String()` it replaces.
+ */
+export function formatMobileV2Number(value: number, locale?: string, options?: Intl.NumberFormatOptions): string {
+  return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
+}
+
+/**
  * Plain compact form used by chips / inline contexts where a full
  * Intl.NumberFormat string is too long (e.g. "12,345 ﷼"). The symbol
  * sits AFTER the value, matching the FieldOps Mobile V2 design.
@@ -189,8 +199,7 @@ export function formatMobileV2Eta(etaMin: number, locale?: string): string {
   const t = getStrings(resolveLocaleCode(locale)).trips;
   if (!Number.isFinite(etaMin) || etaMin <= 0) return t.etaNow;
   const total = Math.floor(etaMin);
-  const digits = (n: number): string =>
-    formatNumber(STATIC_NUMERAL_SYSTEM, n, locale ?? "en", { useGrouping: false });
+  const digits = (n: number): string => formatMobileV2Number(n, locale);
   const minutes = digits(total % 60);
   if (total < 60) return t.etaMinutes.replace("{minutes}", () => minutes);
   return t.etaDuration

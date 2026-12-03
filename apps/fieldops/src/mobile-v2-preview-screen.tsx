@@ -283,6 +283,7 @@ import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
@@ -1804,8 +1805,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             tone: "success",
             text: pickup !== null && "picked" in outcome
               ? strings.pickupDetail.scanPicked
-                .replace("{picked}", () => String(outcome.picked))
-                .replace("{expected}", () => String(pickup.expectedQty))
+                .replace("{picked}", () => formatMobileV2Number(outcome.picked, ctx.locale))
+                .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, ctx.locale))
               : copy.confirmed.replace("{code}", () => barcode),
           }
           : outcome.kind === "unconfirmed"
@@ -4653,7 +4654,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             // F1: supervisor-home right chip — pending-approvals count.
             supervisorQueueRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="alert" dense>
-              {String(liveSupervisorQueue.queue.length)}
+              {formatMobileV2Number(liveSupervisorQueue.queue.length, ctx.locale)}
             </FxChip>
             )
           ) : (
