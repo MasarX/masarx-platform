@@ -78,8 +78,8 @@ function commonUiCopy(locale: string, key: string) {
   }
 }
 
-// This formatter returns plain text, so isolate a Latin value at insertion into Arabic copy.
-function isolateForLocale(locale: string, value: string) {
+// Isolates a Latin value (a capability key, a reference ID) inserted into app-language copy; RTL text needs it (DESIGN.md).
+export function isolateForLocale(value: string, locale: string = uiLocale()) {
   return locale.toLowerCase().split("-")[0] === "ar" ? `\u2066${value}\u2069` : value;
 }
 
@@ -89,7 +89,7 @@ function withUiErrorReference(fallback: string, error: unknown) {
   if (!id) return fallback;
   const locale = uiLocale();
   const template = commonUiCopy(locale, "errorReference");
-  return template === null ? fallback : `${fallback} ${template.replace("{id}", isolateForLocale(locale, id))}`;
+  return template === null ? fallback : `${fallback} ${template.replace("{id}", isolateForLocale(id, locale))}`;
 }
 
 // Classifies a capability denial from the original error; formatUiError's text is in the app language, so never classify that.
@@ -105,7 +105,7 @@ export function formatCapabilityDenied(capability: string | null, fallback: stri
   const locale = uiLocale();
   const template = commonUiCopy(locale, capability ? "capabilityDeniedWithKey" : "capabilityDenied");
   if (template === null) return fallback;
-  return capability ? template.replace("{capability}", isolateForLocale(locale, capability)) : template;
+  return capability ? template.replace("{capability}", isolateForLocale(capability, locale)) : template;
 }
 
 // Visible error text is the caller's translated fallback plus an opaque reference ID; backend text never passes through (#723).

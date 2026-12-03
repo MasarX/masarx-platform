@@ -33,7 +33,7 @@ import {
   pickupRelationshipLabel,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
-import { formatUiError } from "./utils";
+import { formatCapabilityDenied, formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 
@@ -268,7 +268,7 @@ export async function PickupWavesPage({
           <ContextNotice
             title={t("blocked.title")}
             action={t("blocked.action")}
-            detail={me ? t("blocked.capabilityDenied", { capability: "fleet.write" }) : t("blocked.sessionUnavailable")}
+            detail={me ? formatCapabilityDenied("fleet.write", t("blocked.title")) : t("blocked.sessionUnavailable")}
             testId={`${testIdPrefix}-blocked`}
           />
         ) : (

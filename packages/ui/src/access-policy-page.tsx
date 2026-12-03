@@ -11,7 +11,7 @@ import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
-import { formatUiError, getCapabilityDenial } from "./utils";
+import { formatUiError, getCapabilityDenial, isolateForLocale } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 
 type AccessPolicyPageProps = {
@@ -112,7 +112,7 @@ export async function AccessPolicyPage({
         variant="ghost"
         disabled
         title={t("request.requiresCapability", {
-          capability: requestCapabilityKey,
+          capability: isolateForLocale(requestCapabilityKey),
         })}
         data-testid={requestTestId}
       >
@@ -128,7 +128,7 @@ export async function AccessPolicyPage({
 
   if (errorMessage && capabilityDenial) {
     deniedMessage = capabilityDenial.capability
-      ? t("request.requiresCapability", { capability: capabilityDenial.capability })
+      ? t("request.requiresCapability", { capability: isolateForLocale(capabilityDenial.capability) })
       : errorMessage;
     errorMessage = null;
   }

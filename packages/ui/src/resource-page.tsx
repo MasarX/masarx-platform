@@ -65,6 +65,7 @@ import {
   cn,
   formatUiError,
   getCapabilityDenial,
+  isolateForLocale,
   isAuthorizationUiError,
   isStatementTimeoutUiError,
 } from "./utils";
@@ -1102,7 +1103,7 @@ export async function ResourcePage({
     resource && !importConfigured
       ? t("actions.importDisabled")
       : resource && importCapability && !hasCapability(capabilitySet, importCapability)
-        ? t("actions.importRequiresCapability", { capability: importCapability })
+        ? t("actions.importRequiresCapability", { capability: isolateForLocale(importCapability) })
         : null;
   const importReturnHref = buildHref(safeBaseHref, (() => {
     const params = new URLSearchParams();
@@ -1328,7 +1329,7 @@ export async function ResourcePage({
   const capabilityDeniedKey = capabilityDenial?.capability ?? null;
   const blockedDetail = capabilityDeniedKey
     ? t("diagnostics.blockedDetailWithCapability", {
-        capability: capabilityDeniedKey,
+        capability: isolateForLocale(capabilityDeniedKey),
       })
     : deniedMessage;
   const blockedDetailNode = buildNoticeDiagnostics({
