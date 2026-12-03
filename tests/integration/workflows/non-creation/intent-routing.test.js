@@ -83,27 +83,54 @@ describe('Non-creation workflow intake intent routing', () => {
   };
 
   let client;
+  let intakeScope;
 
   beforeAll(async () => {
-    const connection = await pool.connect();
-    await connection.query('SELECT 1');
-    connection.release();
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    const organizationId = randomUUID();
+    const clientId = randomUUID();
+    const senderId = randomUUID();
+
+    await client.query(
+      `INSERT INTO organizations (id, name, slug, timezone, locale, billing_status)
+       VALUES ($1::uuid, $2::text, $3::text, 'Asia/Riyadh', 'en-US', 'active')`,
+      [organizationId, 'NonCreation Org', `non-create-${organizationId.slice(2, 10)}`]
+    );
+
+    await client.query(
+      `INSERT INTO clients (id, organization_id, name, slug, sla_tier, status)
+       VALUES ($1::uuid, $2::uuid, $3::text, $4::text, 'standard', 'active')`,
+      [clientId, organizationId, 'NonCreation Client', `nc-client-${clientId.slice(0, 8)}`]
+    );
+
+    await client.query(
+      `INSERT INTO senders (id, client_id, name, brand_name, status)
+       VALUES ($1::uuid, $2::uuid, $3::text, $3::text, 'active')`,
+      [senderId, clientId, 'NonCreation Sender']
+    );
+
+    // Each case rolls back its own source, mapping, policy and workflow runs.
+    intakeScope = { organizationId, clientId, senderId };
   });
 
   afterAll(async () => {
-    await pool.end();
+    try {
+      if (client) await client.query('ROLLBACK');
+    } finally {
+      client?.release();
+      await pool.end();
+    }
   });
 
   beforeEach(async () => {
-    client = await pool.connect();
-    await client.query('BEGIN');
+    await client.query('SAVEPOINT test_case');
   });
 
   afterEach(async () => {
-    if (client) {
-      await client.query('ROLLBACK');
-      client.release();
-    }
+    if (!intakeScope) return;
+    await client.query('ROLLBACK TO SAVEPOINT test_case; RELEASE SAVEPOINT test_case');
   });
 
   async function resolveTemplateIds(templateNames) {
@@ -117,33 +144,12 @@ describe('Non-creation workflow intake intent routing', () => {
   }
 
   async function seedSourceWithPolicy(intent, templateRef, workflowOverrides = {}) {
-    const organizationId = randomUUID();
-    const clientId = randomUUID();
-    const senderId = randomUUID();
+    const { organizationId, clientId, senderId } = intakeScope;
     const mappingId = randomUUID();
     const sourceId = randomUUID();
     const token = `tok-${randomUUID()}`;
     const normalizedIntent = intent.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
-    const orgSlug = `non-create-${normalizedIntent}-${organizationId.slice(2, 10)}`;
     const sourceSlug = `nc-source-${normalizedIntent}-${sourceId.slice(2, 10)}`;
-
-    await client.query(
-      `INSERT INTO organizations (id, name, slug, timezone, locale, billing_status)
-       VALUES ($1::uuid, $2::text, $3::text, 'Asia/Riyadh', 'en-US', 'active')`,
-      [organizationId, `NonCreation Org ${intent}`, orgSlug]
-    );
-
-    await client.query(
-      `INSERT INTO clients (id, organization_id, name, slug, sla_tier, status)
-       VALUES ($1::uuid, $2::uuid, $3::text, $4::text, 'standard', 'active')`,
-      [clientId, organizationId, `NonCreation Client ${intent}`, `nc-client-${clientId.slice(0, 8)}`]
-    );
-
-    await client.query(
-      `INSERT INTO senders (id, client_id, name, brand_name, status)
-       VALUES ($1::uuid, $2::uuid, $3::text, $3::text, 'active')`,
-      [senderId, clientId, `NonCreation Sender ${intent}`]
-    );
 
     await client.query(
       `INSERT INTO mapping_configs (id, mapping_type, mapping_key, mapping_config, mapping_version, notes)
