@@ -17,7 +17,8 @@ export async function MarketplacePrivatePoolsPage({
   appBasePath,
   testIdPrefix,
 }: MarketplacePrivatePoolsPageProps) {
-  const workspace = await createUiServerClient().marketplacePrivatePoolsWorkspace().catch(() => null);
+  // A failed read throws to the route error boundary, never an empty pool list (#1526).
+  const workspace = await createUiServerClient().marketplacePrivatePoolsWorkspace();
   const workspaceRecord = normalizeObject(workspace);
   const summary = normalizeObject(workspaceRecord?.summary);
   const memberships = normalizeArray(workspaceRecord?.private_pools);

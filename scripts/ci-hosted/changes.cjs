@@ -15,6 +15,7 @@ const cdPaths = new Set([
 ]);
 const repositoryBootstrapInputs = ['.gitattributes', '.nvmrc', '.npmrc'];
 const sharedInputs = [
+  /^tests\/integration\//,
   /^(?:\.github|scripts\/ci-hosted|config|packages)\/|(?:^|\/)\.yarn\//,
   /(?:^|\/)(?:[^/]*manifest[^/]*\.(?:jsonc?|ya?ml|toml|xml)|(?:package|project|deno|composer)\.jsonc?|[^/]+\.webmanifest)$/i,
   /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,

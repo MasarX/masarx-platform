@@ -451,7 +451,8 @@
       "errorReference": "المرجع: {id}",
       "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
-      "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
+      "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى.",
+      "optionsUnavailable": "تعذّر تحميل الخيارات. حاول مرة أخرى لاحقًا."
     },
     "operationReport": {
       "title": "تقرير العملية",
@@ -623,7 +624,8 @@
     "mutationToast": {
       "success": "اكتملت العملية بنجاح",
       "failed": "فشلت العملية",
-      "retry": "أعد المحاولة"
+      "retry": "أعد المحاولة",
+      "failedDescription": "حدث خطأ ما. حاول مرة أخرى."
     },
     "datePicker": {
       "placeholder": "اختر التاريخ",
@@ -913,9 +915,6 @@
         }
       }
     },
-    "resourceDelete": {
-      "failed": "فشل الحذف"
-    },
     "resourceDownload": {
       "label": "تنزيل الملصقات",
       "labelWithCount": "تنزيل الملصقات ({count})",
@@ -960,7 +959,8 @@
       "editor": {
         "save": "حفظ",
         "saving": "جارٍ الحفظ…",
-        "cancel": "إلغاء"
+        "cancel": "إلغاء",
+        "saveFailed": "تعذّر حفظ هذا الحقل. حاول مرة أخرى."
       }
     },
     "recordNavigation": {
@@ -1994,7 +1994,8 @@
           "serviceType": "نوع الخدمة",
           "noServiceType": "بدون نوع خدمة",
           "loading": "جارٍ تحميل قيم البحث الخاصة بالسياق…",
-          "loadFailed": "تعذّر تحميل قيم البحث الخاصة بالسياق."
+          "loadFailed": "تعذّر تحميل قيم البحث الخاصة بالسياق.",
+          "refused": "دورك لا يملك صلاحية قراءة بعض هذه القوائم. أدخل المعرّف في JSON أدناه إن كان لديك."
         }
       },
       "overlaps": {
@@ -2246,7 +2247,8 @@
             "hint": "اسحب إلى التدفق",
             "loading": "جارٍ تحميل العمليات…",
             "unavailable": "مكتبة العمليات غير متاحة.",
-            "managePlugins": "إدارة الإضافات"
+            "managePlugins": "إدارة الإضافات",
+            "unavailableDetail": "غيّر البحث أو حاول مرة أخرى بعد قليل."
           },
           "add": {
             "label": "إضافة خطوة",
@@ -3418,7 +3420,8 @@
         "loading": "جارٍ التحميل…",
         "tenantOption": "المستأجر • {id}",
         "clientOption": "العميل • {name}",
-        "senderOption": "المرسِل • {name}"
+        "senderOption": "المرسِل • {name}",
+        "refused": "نطاقات العملاء والمرسِلين مخفية لأن دورك لا يملك صلاحية قراءة العملاء أو المرسِلين."
       },
       "draft": {
         "title": "سير عمل المسودات",
@@ -3468,7 +3471,8 @@
         "showDebug": "إظهار الاستجابة الخام (تصحيح)",
         "hideDebug": "إخفاء الاستجابة الخام",
         "pdfLoadFailed": "تعذّر تحميل ملف PDF.",
-        "boxOption": "الصندوق {number}"
+        "boxOption": "الصندوق {number}",
+        "shipmentsRefused": "معاينة الشحنة غير متاحة لأن دورك لا يملك صلاحية قراءة الشحنات."
       },
       "assets": {
         "title": "الأصول",
@@ -3649,7 +3653,7 @@
       "noReviewPermission": "ليست لديك صلاحية مراجعة تغييرات الشحنات.",
       "shipmentStatus": "حالة الشحنة: {status}",
       "notAvailable": "غير متاح",
-      "lastApplyError": "آخر خطأ في التطبيق",
+      "lastApplyError": "تعذّر تطبيق هذا التغيير في المحاولة الأخيرة.",
       "reviewReasonValue": "سبب المراجعة: {reason}",
       "tabs": {
         "needsReview": "بحاجة إلى مراجعة",
@@ -3732,7 +3736,8 @@
           "title": "طلب السوق",
           "description": "تعذّر تحميل مساحة عمل الطلب لهذا المستخدم وهذا الطلب.",
           "section": "غير متاح",
-          "fallback": "مساحة عمل الطلب غير متاحة."
+          "fallback": "مساحة عمل الطلب غير متاحة.",
+          "back": "العودة إلى الطلبات"
         },
         "sections": {
           "overview": "نظرة عامة على الطلب",
@@ -3922,7 +3927,8 @@
           "title": "غرفة عقد السوق",
           "description": "تعذّر تحميل غرفة العقد لهذا العقد.",
           "section": "غير متاح",
-          "fallback": "غرفة العقد غير متاحة."
+          "fallback": "غرفة العقد غير متاحة.",
+          "back": "العودة إلى العقود"
         },
         "sections": {
           "summary": "ملخص العقد",
@@ -4603,7 +4609,9 @@
       },
       "editor": {
         "currentValue": "القيمة الحالية: {value}",
-        "noReferenceResults": "لم يُعثر على {resource}"
+        "noReferenceResults": "لم يُعثر على {resource}",
+        "referenceRefused": "دورك لا يملك صلاحية قراءة {resource}، لذا هذا المنتقي غير متاح.",
+        "referenceFailed": "تعذّر تحميل {resource}."
       },
       "coverage": {
         "fixedValue": "ستُطبَّق قيمة واحدة على كل الصفوف.",

@@ -14,10 +14,9 @@ type CanvasLayersPanelProps = {
   onBlocksChange: (blocks: TemplateBlock[]) => void;
 };
 
-// Both apps switch themes with root data-theme="dark" (not a .dark class or the OS media query),
-// so the dark variant keys on that attribute and outranks the light palette classes.
+// One --ui-* pair serves both themes (#1528); the data-theme variants repeat it as tests/ui/label-designer-layer-row-dark.test.tsx:28-29 pins them.
 const SELECTED_ROW =
-  "bg-blue-50 text-blue-700 [[data-theme=dark]_&]:bg-ui-accent-soft [[data-theme=dark]_&]:text-ui-ink";
+  "bg-ui-accent-soft text-ui-ink [[data-theme=dark]_&]:bg-ui-accent-soft [[data-theme=dark]_&]:text-ui-ink";
 
 export function CanvasLayersPanel({
   blocks,
@@ -52,7 +51,7 @@ export function CanvasLayersPanel({
 
   return (
     <div className="space-y-1" data-testid="layers-panel">
-      <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
+      <p className="text-xs font-semibold tracking-wide text-ui-muted">
         {t("layers")}
       </p>
       <div className="max-h-48 overflow-y-auto space-y-0.5">
@@ -75,7 +74,7 @@ export function CanvasLayersPanel({
             >
               <button
                 type="button"
-                className="h-4 w-4 shrink-0 text-[10px]"
+                className="h-4 w-4 shrink-0 text-xs"
                 onClick={(e) => toggleVisibility(index, e)}
                 disabled={readOnly}
                 title={isHidden ? t("hidden") : t("visible")}
@@ -89,7 +88,7 @@ export function CanvasLayersPanel({
               </button>
               <button
                 type="button"
-                className="h-4 w-4 shrink-0 text-[10px]"
+                className="h-4 w-4 shrink-0 text-xs"
                 onClick={(e) => toggleLock(index, e)}
                 disabled={readOnly}
                 title={isLocked ? t("locked") : t("unlocked")}
