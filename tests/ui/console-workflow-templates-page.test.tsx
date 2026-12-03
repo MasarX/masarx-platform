@@ -12,7 +12,7 @@ jest.mock("@masarx/api/server", () => ({
 
 jest.mock("@masarx/ui", () => ({
   Button: ({ children }: { children: unknown }) => children,
-  createUiTranslator: jest.requireActual("@masarx/ui").createUiTranslator,
+  createUiTranslator: jest.requireActual("../../packages/ui/src/i18n").createUiTranslator,
 }));
 
 jest.mock("../../apps/console/app/app-context", () => ({

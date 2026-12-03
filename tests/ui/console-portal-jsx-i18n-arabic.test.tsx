@@ -69,6 +69,13 @@ jest.mock("@masarx/ui/client", () => ({
     </header>
   ),
 }));
+// Serve only the package modules these pages use: the whole barrel is slow to load in the serial UI lane
+jest.mock("@masarx/ui", () => ({
+  ...jest.requireActual("../../packages/ui/src/button"),
+  ...jest.requireActual("../../packages/ui/src/page-header"),
+  ...jest.requireActual("../../packages/ui/src/section"),
+  ...jest.requireActual("../../packages/ui/src/i18n"),
+}));
 jest.mock("../../packages/ui/src/integrations/webhook-tester", () => ({
   WebhookTester: ({ onSendTest }: { onSendTest: () => Promise<{ statusText: string; body: string }> }) => {
     mockSendTest.current = onSendTest;

@@ -6,7 +6,7 @@ jest.mock("@masarx/ui", () => ({
   Button: ({ children }: { children: unknown }) => children,
   PageHeader: ({ children }: { children: unknown }) => children,
   Section: ({ children }: { children: unknown }) => children,
-  createUiTranslator: jest.requireActual("@masarx/ui").createUiTranslator,
+  createUiTranslator: jest.requireActual("../../packages/ui/src/i18n").createUiTranslator,
 }));
 
 import { render, screen } from "@testing-library/react";
