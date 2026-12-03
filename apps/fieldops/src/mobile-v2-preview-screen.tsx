@@ -80,8 +80,9 @@ import {
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
-  toMobileShellThemeMode,
+  toMobileV2SystemChrome,
 } from "./mobile-v2-display-prefs";
+import { useMobileWebThemeColor } from "./mobile-web-theme-color";
 import {
   MOBILE_V2_SPACING,
   MOBILE_V2_THEME_KEYS,
@@ -7905,13 +7906,19 @@ export interface MobileV2NativeShellProps {
   readonly displayPolicy?: MobileDisplayPolicy;
 }
 
-/** Status bar contrast: the V2 theme once loaded (Hi-Vis is dark-based, #1440), the app theme before that. */
+/**
+ * System chrome (#1440): the status bar, and on web the browser theme-color,
+ * follow the V2 theme once loaded. Before that the status bar follows the app
+ * theme and App.tsx MobileThemeBoot keeps the theme-color.
+ */
 function MobileV2NativeStatusBar(props: {
   readonly selectedThemeMode?: MobileThemeMode;
   readonly appliedTheme?: AppliedTheme;
 }): React.ReactElement {
   const { isHydrated, themeKey } = useMobileV2Theme();
-  if (isHydrated) return <StatusBar style={toMobileShellThemeMode(themeKey) === "dark" ? "light" : "dark"} />;
+  const chrome = toMobileV2SystemChrome(themeKey);
+  useMobileWebThemeColor(isHydrated ? chrome.webThemeColor : null);
+  if (isHydrated) return <StatusBar style={chrome.statusBarStyle} />;
   if (props.selectedThemeMode === "system" || props.appliedTheme === undefined) return <StatusBar style="auto" />;
   return <StatusBar style={props.appliedTheme === "dark" ? "light" : "dark"} />;
 }

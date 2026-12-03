@@ -224,6 +224,7 @@ import {
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
+import { useMobileWebThemeColor } from "./src/mobile-web-theme-color";
 import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
@@ -2242,6 +2243,9 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
       logDebugFailure("failed to apply color scheme", error);
     }
   }, [selectedThemeMode]);
+  // #1440: the web theme-color follows the app theme until the V2 provider
+  // reports; from then the V2 status bar sets it from the V2 theme.
+  useMobileWebThemeColor(cacheReady && reportedThemeMode !== null ? null : themeContextValue.tokens.color.pageBg);
   return (
     <FieldOpsStylesContext.Provider value={styles}>
       <ThemeProvider value={themeContextValue}>
