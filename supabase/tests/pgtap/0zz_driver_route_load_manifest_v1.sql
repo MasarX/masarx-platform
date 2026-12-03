@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(46);
+SELECT plan(56);
 
 CREATE FUNCTION pg_temp.test_driver_route_load_manifest_v1()
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
@@ -9,7 +9,8 @@ DECLARE
   v_org UUID := gen_random_uuid(); v_branch UUID := gen_random_uuid(); v_client UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid(); v_other UUID := gen_random_uuid(); v_route UUID;
   v_other_org UUID := gen_random_uuid(); v_outside UUID := gen_random_uuid(); v_policy_before JSONB;
-  v_loader UUID := gen_random_uuid();
+  v_loader UUID := gen_random_uuid(); v_dispatch UUID := gen_random_uuid();
+  v_warehouse_role UUID;
   v_other_branch UUID := gen_random_uuid(); v_foreign_branch UUID := gen_random_uuid();
   v_other_branch_route UUID := gen_random_uuid(); v_foreign_route UUID := gen_random_uuid();
   v_no_branch_route UUID := gen_random_uuid();
@@ -28,7 +29,8 @@ BEGIN
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type) VALUES
     (v_driver, v_org, 'sg52-' || v_driver || '@example.com', 'Driver', 'driver', 'active', 'tenant'),
     (v_other, v_org, 'sg52-' || v_other || '@example.com', 'Other driver', 'driver', 'active', 'tenant'),
-    (v_loader, v_org, 'sg52-' || v_loader || '@example.com', 'Warehouse loader', 'driver', 'active', 'tenant'),
+    (v_loader, v_org, 'sg52-' || v_loader || '@example.com', 'Warehouse loader', 'account_manager', 'active', 'tenant'),
+    (v_dispatch, v_org, 'sg52-' || v_dispatch || '@example.com', 'Dispatch operator', 'ops_admin', 'active', 'tenant'),
     (v_outside, v_other_org, 'sg52-' || v_outside || '@example.com', 'Outside driver', 'driver', 'active', 'tenant');
   INSERT INTO public.shipments (organization_id, client_id, tracking_number, service_type, status)
     SELECT v_org, v_client, 'SG52' || upper(left(v_org::text, 8)) || n, 'delivery', 'pending' FROM generate_series(1, 3) n;
@@ -49,14 +51,19 @@ BEGIN
   VALUES (v_other_branch_route, v_org, v_other_branch),
          (v_foreign_route, v_other_org, v_foreign_branch),
          (v_no_branch_route, v_org, NULL);
-  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['warehouse_operator'], v_loader);
+  SELECT role_id INTO STRICT v_warehouse_role
+  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['warehouse_operator'], v_loader);
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_loader);
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org, v_loader, id FROM public.rbac_roles
-  WHERE organization_id = v_org AND key = 'warehouse_operator';
+  VALUES (v_org, v_loader, v_warehouse_role);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_other, id FROM public.rbac_roles
+  WHERE organization_id = v_org AND key = 'driver';
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from, effective_to)
   VALUES (v_branch, v_loader, 'warehouse_operator', now(), NULL),
          (v_other_branch, v_loader, 'warehouse_operator', now() - interval '2 days', now()),
-         (v_other_branch, v_loader, 'other_warehouse_role', now(), NULL);
+         (v_other_branch, v_loader, 'other_warehouse_role', now(), NULL),
+         (v_branch, v_other, 'driver', now(), NULL);
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -110,6 +117,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_other::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_other, 'role', 'authenticated')::text, true);
   RETURN NEXT throws_ok(format('SELECT api.ui_record_route_load_action_v1(%L::jsonb)', v_input || jsonb_build_object('actor_user_id', v_other)), '42501', format('route_run %s is not visible to the current actor', v_route), 'another driver cannot change the route');
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', NULL, 'an unassigned driver with an active membership at the warehouse cannot read its manifest');
   PERFORM set_config('request.jwt.claim.sub', v_outside::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_outside, 'role', 'authenticated')::text, true);
   RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', format('route_run %s is outside the current organization', v_route), 'foreign organization cannot read parcel data');
@@ -138,6 +146,31 @@ BEGIN
     AND NOT has_function_privilege('authenticated', 'public.route_run_assignment_projection_current_v1(uuid,boolean)', 'EXECUTE')
     AND NOT has_function_privilege('authenticated', 'public.route_stop_load_scan_readback_v1(uuid,uuid,uuid,uuid,uuid,boolean)', 'EXECUTE'),
     'authorization and projection helpers stay private');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.branch_memberships SET is_active = FALSE
+  WHERE branch_id = v_branch AND user_id = v_loader AND role_key = 'warehouse_operator';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', NULL, 'an in-date but inactive warehouse membership cannot read the manifest');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.branch_memberships SET is_active = TRUE
+  WHERE branch_id = v_branch AND user_id = v_loader AND role_key = 'warehouse_operator';
+  UPDATE public.rbac_user_role_assignments SET revoked_at = now()
+  WHERE organization_id = v_org AND user_id = v_loader AND role_id = v_warehouse_role;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', NULL, 'a revoked warehouse role assignment cannot read the manifest');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.rbac_user_role_assignments SET revoked_at = NULL
+  WHERE organization_id = v_org AND user_id = v_loader AND role_id = v_warehouse_role;
+  UPDATE public.rbac_roles SET is_active = FALSE WHERE id = v_warehouse_role;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', NULL, 'an active assignment to an inactive warehouse role cannot read the manifest');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.rbac_roles SET is_active = TRUE WHERE id = v_warehouse_role;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader, 'role', 'authenticated', 'organization_id', v_other_org)::text, true);
   RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', NULL, 'loader cannot read with a contradictory organization claim');
   EXECUTE 'SET LOCAL ROLE postgres';
@@ -162,6 +195,21 @@ BEGIN
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT throws_ok(format('SELECT api.ui_record_route_load_action_v1(%L::jsonb)', v_input || '{"idempotency_key":"terminal-new"}'::jsonb), '23514', 'route_load_terminal', 'terminal route cannot receive new loading mutations');
+
+  -- PostgREST executes GET and STABLE RPC reads in a read-only transaction.
+  SET LOCAL transaction_read_only = on;
+  RETURN NEXT is(api.ui_route_run_execution_manifest_v1(v_route)->>'route_run_id', v_route::text, 'assigned driver reads the manifest RPC in a read-only transaction');
+  RETURN NEXT is((SELECT route_execution_manifest->>'route_run_id' FROM api.route_runs WHERE id = v_route), v_route::text, 'assigned driver reads the route view manifest in a read-only transaction');
+
+  PERFORM set_config('request.jwt.claim.sub', v_dispatch::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_dispatch, 'role', 'authenticated')::text, true);
+  RETURN NEXT is(api.ui_route_run_execution_manifest_v1(v_route)->>'route_run_id', v_route::text, 'dispatch operator reads the manifest RPC in a read-only transaction');
+  RETURN NEXT is((SELECT route_execution_manifest->>'route_run_id' FROM api.route_runs WHERE id = v_route), v_route::text, 'dispatch operator reads the route view manifest in a read-only transaction');
+
+  PERFORM set_config('request.jwt.claim.sub', v_loader::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader, 'role', 'authenticated', 'organization_id', v_org)::text, true);
+  RETURN NEXT is(api.ui_route_run_execution_manifest_v1(v_route)->>'route_run_id', v_route::text, 'warehouse operator reads the manifest RPC in a read-only transaction');
+  RETURN NEXT is((SELECT id FROM api.route_runs WHERE id = v_route), NULL::uuid, 'warehouse operator is still denied general route view access in a read-only transaction');
 END;
 $test$;
 SELECT * FROM pg_temp.test_driver_route_load_manifest_v1();

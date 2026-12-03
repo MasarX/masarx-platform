@@ -35,6 +35,7 @@ ON CONFLICT ON CONSTRAINT rbac_role_permissions_unique DO NOTHING;
 CREATE OR REPLACE FUNCTION public.warehouse_route_manifest_visible_v1(p_route_run_id UUID)
 RETURNS public.route_runs
 LANGUAGE sql
+STABLE
 SECURITY INVOKER
 SET search_path TO public, extensions, pg_temp
 AS $function$
@@ -66,9 +67,7 @@ AS $function$
       WHERE a.organization_id = rr.organization_id AND a.user_id = auth.uid() AND a.revoked_at IS NULL
         AND bm.is_active AND bm.effective_from <= now()
         AND (bm.effective_to IS NULL OR bm.effective_to > now())
-    )
-  -- Keep the warehouse assignment fixed until the manifest has been read.
-  FOR SHARE OF rr;
+    );
 $function$;
 REVOKE ALL ON FUNCTION public.warehouse_route_manifest_visible_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.warehouse_route_manifest_visible_v1(UUID) TO postgres;
@@ -404,6 +403,14 @@ BEGIN
       WHERE rs.route_run_id = v_route_run.id
     ) AS item;
 
+  -- A dispatch change can move the route while the manifest is being assembled.
+  IF v_warehouse_manifest AND NOT EXISTS (
+    SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route_run.id) rr
+    WHERE rr.branch_id = v_route_run.branch_id
+  ) THEN
+    RETURN NULL;
+  END IF;
+
   v_manifest_core := jsonb_strip_nulls(
     jsonb_build_object(
       'route_run_id', v_route_run.id,
@@ -508,6 +515,12 @@ BEGIN
   ) item;
   SELECT note INTO v_last_note FROM public.route_load_manifest_actions
     WHERE organization_id = v_route.organization_id AND route_run_id = v_route.id AND action = 'report_discrepancy' ORDER BY id DESC LIMIT 1;
+  IF v_warehouse_manifest AND NOT EXISTS (
+    SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route.id) rr
+    WHERE rr.branch_id = v_route.branch_id
+  ) THEN
+    RETURN NULL;
+  END IF;
   RETURN jsonb_build_object(
     'parcels', v_parcels, 'last_discrepancy', v_last_note,
     'can_record_actions', auth.uid() IS NOT NULL
@@ -537,6 +550,7 @@ BEGIN
   v_manifest := public.route_run_execution_manifest_current_v1(v_route.id);
   IF v_manifest IS NULL THEN RETURN NULL; END IF;
   v_load_manifest := public.route_load_manifest_v1(v_route.id);
+  IF v_load_manifest IS NULL THEN RETURN NULL; END IF;
   -- Preserve the legacy manifest hash also exposed by api.route_runs.
   RETURN v_manifest || jsonb_build_object('load_manifest', v_load_manifest,
     'load_manifest_hash', public.route_plan_execution_pack_hash_v1(v_load_manifest));
