@@ -330,6 +330,8 @@ describe('FieldOps Android disposable fixture', () => {
       await scrollTo(startShift, stage, 'blocked-start-shift-control', 'mobile-v2-start-driver-shift');
       stage('start-shift-disabled', 'toBe', 'mobile-v2-start-driver-shift');
       expectAndroidControlEnabled(isStartShiftNode, false);
+      stage('attempt-blocked-start-shift', 'tap', startShiftId);
+      tapScreenCenter((await element(startShift).getAttributes()).frame);
     }
     stage('refusal-readback', 'toEqual');
     expect(await writes(organizationId, denied)).toEqual(before);
