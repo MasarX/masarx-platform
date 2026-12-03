@@ -802,6 +802,12 @@
       "rail";
   }
   .app-shell[data-notifs-pinned="true"] .main { padding-right: 0; } /* physical: resets the right-side notifications panel offset on phones */
+  /* The document scrolls, not an inner box (#433); the top bar and status bar stay in view, so the drawer offsets hold. */
+  .app-shell { height: auto; min-height: 100dvh; width: 100%; overflow: visible; }
+  .app-shell .topbar { position: sticky; top: 0; }
+  .app-shell .statusbar { position: sticky; bottom: 0; }
+  .app-shell .main,
+  .app-shell .main__inner { overflow: visible; overscroll-behavior: auto; }
   .topbar .topbar__nav-toggle { display: inline-flex; }
   .app-shell .sidenav { display: none; }
   .app-shell[data-nav-pinned="true"] .sidenav {
