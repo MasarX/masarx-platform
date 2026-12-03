@@ -958,7 +958,7 @@ export async function WorkflowTemplateStudioPage({
           <div className="space-y-3">
             <div className="space-y-1 text-xs text-ui-muted">
               <div>
-                {t("overlaps.badge", { count: String(overlapsCount) })}
+                {t("overlaps.badge", { count: overlapsCount })}
               </div>
               {detail?.steps_checksum ? (
                 <div>{t("overlaps.source", { value: String(detail.steps_checksum) })}</div>
