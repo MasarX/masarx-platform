@@ -333,28 +333,6 @@ function AppShellLayout({
               >
                 {appName}
               </div>
-              <div className="flex items-center gap-2">
-                {canToggleLayout ? (
-                  <button
-                    type="button"
-                    className="rounded-md border border-ui-border/60 bg-ui-highlight/40 px-2 py-1 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
-                    onClick={handleLayoutToggle}
-                    aria-label={layoutToggleAria}
-                    data-testid={`${testIdPrefix}-app-shell-layout-toggle`}
-                  >
-                    {layoutToggleLabel}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="rounded-md border border-ui-border px-2 py-1 text-xs font-medium text-ui-muted transition hover:text-ui-ink"
-                  onClick={handleSidebarToggle}
-                  aria-label={navToggleAria}
-                  data-testid={`${testIdPrefix}-app-shell-sidebar-toggle`}
-                >
-                  {navToggleLabel}
-                </button>
-              </div>
             </div>
             <div className="space-y-4 px-4 py-4">{sidebarContent}</div>
           </div>
