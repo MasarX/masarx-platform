@@ -5,7 +5,7 @@ import { isTruthy } from "./env";
 
 type MaskFault = "MASK_NOT_VISIBLE" | "MASK_NOT_IN_VIEW" | "MASK_COVERED";
 const { findUncoveredMaskFault } = require("./mask-coverage.cjs") as {
-  findUncoveredMaskFault: (elements: Element[]) => MaskFault | null;
+  findUncoveredMaskFault: (elements: Element[], fullPage: boolean) => MaskFault | null;
 };
 
 const deterministicCss = `
@@ -291,14 +291,15 @@ export async function captureRouteEvidence(
     const imagePath = info.outputPath(entry.image);
     const mask = [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
+    const fullPage = false;
     for (const target of mask) {
-      const fault = await target.evaluateAll(findUncoveredMaskFault);
+      const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
       if (fault) throw new EvidenceError(fault);
     }
     await page.screenshot({
       path: imagePath,
       type: "png",
-      fullPage: false,
+      fullPage,
       animations: "disabled",
       mask,
       style: "nextjs-portal { display: none }",

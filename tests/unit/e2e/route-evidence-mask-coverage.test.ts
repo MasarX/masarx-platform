@@ -35,6 +35,7 @@ test.each(["MASK_NOT_VISIBLE", "MASK_NOT_IN_VIEW", "MASK_COVERED"])(
       role: "finance_viewer", route: "/",
     })).rejects.toHaveProperty("message", "EVIDENCE_FAILED/" + fault);
     expect(mask.evaluateAll).toHaveBeenCalledTimes(1);
+    expect(mask.evaluateAll).toHaveBeenCalledWith(expect.any(Function), false);
     expect(page.screenshot).not.toHaveBeenCalled();
   },
 );

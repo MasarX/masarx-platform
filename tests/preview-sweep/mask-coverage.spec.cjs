@@ -26,8 +26,13 @@ test.describe('capture masks must be fully visible and uncovered', () => {
     await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_COVERED');
   });
 
-  test('a mask below the viewport fails', async ({ page }) => {
+  test('a mask wholly below a viewport-only capture is not in the image and passes', async ({ page }) => {
     await page.setContent(shell('<div style="height:2000px"></div><p id="m" style="margin:0;height:20px">id</p>'));
+    await assertMasksUncovered(page.locator('#m'));
+  });
+
+  test('a mask partly below the viewport fails', async ({ page }) => {
+    await page.setContent(shell('<div style="height:774px"></div><p id="m" style="margin:0;height:20px">id</p>'));
     await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_NOT_IN_VIEW');
   });
 
