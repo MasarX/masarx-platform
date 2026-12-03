@@ -196,7 +196,7 @@ async function main(command, directory) {
     const port = published.stdout?.trim().match(/^127\.0\.0\.1:(\d{1,5})$/)?.[1];
     if (published.status !== 0 || !port) throw new Error(stage);
 
-    stage = 'preview_request';
+    stage = 'embedded_arabic_font';
     const userJwt = randomUUID();
     const response = await fetch(`http://127.0.0.1:${port}/functions/v1/label-renderer`, {
       method: 'POST',
@@ -220,7 +220,6 @@ async function main(command, directory) {
       console.error(`LABEL_RENDERER_EDGE_FAIL status=${response.status} handler=${marked} probe_code=${preview.code}`);
       throw new Error(stage);
     }
-    stage = 'embedded_arabic_font';
     const { PDFArray, PDFDict, PDFDocument, PDFName } = require('pdf-lib');
     const document = await PDFDocument.load(Buffer.from(body.pdf_base64, 'base64'));
     const fonts = document.getPage(0).node.Resources().lookup(PDFName.of('Font'), PDFDict);

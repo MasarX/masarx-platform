@@ -26,7 +26,7 @@ beforeAll(async () => {
 // Execute the real entrypoint and private construction boundaries with substituted
 // external modules. This is isolate-loading proof, not native JWT/PDF/DB proof.
 function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFailure, env = {}, client, fetch, File,
-  authorized = false, setTimeout: schedule = setTimeout } = {}) {
+  authorized = false, resolveCorsPolicy = cors.resolveCorsPolicy, setTimeout: schedule = setTimeout } = {}) {
   const imports = [];
   const reachedPdf = new Error('fixture reached PDF construction');
   const createPdf = jest.fn(() => { throw reachedPdf; });
@@ -61,7 +61,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
       throw new Error('unexpected database access');
     }) },
     './_shared/mod.mjs': { ...edgeHelpers, logStructured, readEnv: key => env[key] ?? '' },
-    './_shared/cors.mjs': cors,
+    './_shared/cors.mjs': { ...cors, resolveCorsPolicy },
     './_shared/pdf-fontkit.mjs': pdfFontkit,
     './error-response.mjs': errorResponse,
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
@@ -165,6 +165,29 @@ describe('label renderer CORS', () => {
     const response = await handler(request);
     expect(response.status).toBe(500);
     expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['CORS evaluation', false],
+    ['CORS evaluation and logging', true],
+  ])('keeps the request correlation ID when %s throw before dispatch', async (_failure, loggingFails) => {
+    const resolveCorsPolicy = jest.fn(() => { throw new ReferenceError('fixture CORS detail'); });
+    const { handler, authorize, logStructured } = loadRenderer({ env: hostedEnv, resolveCorsPolicy });
+    if (loggingFails) logStructured.mockImplementationOnce(() => { throw new Error('fixture log detail'); });
+    const request = new Request(endpoint, {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'x-correlation-id': correlationId },
+    });
+
+    const response = await handler(request);
+    expect(resolveCorsPolicy).toHaveBeenCalledWith(request, expect.objectContaining({ hostedAllowedOrigins: allowedOrigin }));
+    expect(logStructured).toHaveBeenLastCalledWith('error', 'label_renderer.request_failed', expect.any(Object));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
     expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
