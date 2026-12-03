@@ -6,6 +6,7 @@ const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
+const { workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -155,10 +156,31 @@ unzip() { printf 'unpacked\n'; }
       if: "${{ !cancelled() && steps.landing_install.outcome == 'success' }}",
       run: 'node scripts/ci-hosted/tasks.cjs build landing',
     });
-    for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
     expect(landing).toMatch(/^  retries: 0,$/m);
+  });
+
+  test('caps PR matrix concurrency and leaves other events at full matrix width', () => {
+    const directory = path.resolve(__dirname, '../../../.github/workflows');
+    const workflows = new Map(fs.readdirSync(directory).filter(file => /\.ya?ml$/.test(file)).map(file => [
+      file, yaml.parse(fs.readFileSync(path.join(directory, file), 'utf8')),
+    ]));
+    const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
+      .map(([file]) => file));
+    for (const file of prWorkflows) {
+      for (const [id, { uses, strategy }] of Object.entries(workflows.get(file).jobs)) {
+        if (uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
+        const limit = strategy?.['max-parallel'];
+        if (!strategy?.matrix) {
+          expect(limit).toBeUndefined();
+          continue;
+        }
+        const prWidth = file === 'public-ci.yml' && id === 'database-pgtap' ? 2 : 1;
+        const fullWidth = Object.values(strategy.matrix).reduce((width, axis) => width * axis.length, 1);
+        expect(limit).toBe(`\${{ github.event_name == 'pull_request' && ${prWidth} || ${fullWidth} }}`);
+      }
+    }
   });
 
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
