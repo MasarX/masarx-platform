@@ -6542,6 +6542,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             customerName={liveStop.customerName}
             customerPhone={liveStop.customerPhone}
             codAmount={liveStop.cod?.amount}
+            codCurrency={liveStop.paymentCollection?.currency ?? liveStop.cod?.currency ?? null}
             contextKey={activeStopId}
             scanExpectedCodes={liveStop.parcels.map((parcel) => parcel.code).filter((code) => code.trim() !== "")}
             scanExpectedParcels={
@@ -6583,7 +6584,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   otpCode: commitContext.otpCode,
                   cod: {
                     amount: liveStop.cod?.amount,
-                    currency: liveStop.cod?.currency ?? activePodPolicy.codCurrency,
+                    currency: liveStop.paymentCollection?.currency ?? liveStop.cod?.currency,
                     method: "cash",
                     tenderedAmount: commitContext.codTenderedAmount,
                   },

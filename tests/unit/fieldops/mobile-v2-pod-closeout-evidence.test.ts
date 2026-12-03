@@ -85,6 +85,17 @@ describe("buildMobileV2PodCloseoutEvidence", () => {
     });
   });
 
+  test("omits unrecorded currency from closeout evidence", () => {
+    const evidence = buildMobileV2PodCloseoutEvidence({
+      methods: ["cod"],
+      capturedAt: "2026-05-26T10:00:00.000Z",
+      cod: { amount: 42.5, currency: " " },
+    });
+
+    expect(evidence.payment_collection).toMatchObject({ collected_amount: 42.5 });
+    expect(evidence.payment_collection).not.toHaveProperty("currency");
+  });
+
   test("carries partial POD delivered-box lineage for route-stop closeout", () => {
     expect(
       buildMobileV2PodCloseoutEvidence({

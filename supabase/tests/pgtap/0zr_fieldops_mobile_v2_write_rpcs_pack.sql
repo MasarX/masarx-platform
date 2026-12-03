@@ -23,20 +23,6 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(128);
 
-WITH routines(label, signature) AS (VALUES
-  ('terms', 'public.resolve_route_stop_payment_terms_v1(uuid,uuid,uuid,uuid,numeric,text)'),
-  ('validation', 'public.assert_route_stop_completion_payload_v1(uuid,text,jsonb)'),
-  ('proof', 'public.submit_fieldops_proof_v1(uuid,text,jsonb,uuid)'),
-  ('detail', 'public.resolve_fieldops_stop_detail_v1(uuid,text,jsonb)')
-), encoded AS (
-  SELECT label, replace(encode(convert_to(pg_get_functiondef(signature::regprocedure), 'UTF8'), 'base64'), chr(10), '') AS ddl
-  FROM routines
-)
-SELECT 'CATALOG1568/' || label || '/' || part || '/' || substr(ddl, part, 2400)
-FROM encoded CROSS JOIN LATERAL generate_series(1, length(ddl), 2400) AS parts(part)
-ORDER BY label, part;
-
-
 WITH named_first_tenant AS (
   SELECT o.id
     FROM public.organizations o
@@ -908,9 +894,9 @@ BEGIN
 
   PERFORM public.upsert_settings_value_v1(
     'cod_policy', 'tenant', v_org,
-    (SELECT cached_value - 'currency' FROM public.settings
+    (SELECT cached_value || '{"enabled":false,"currency":"SAR"}'::jsonb FROM public.settings
      WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
-    1, 'pgTAP collection currency without policy override'
+    1, 'pgTAP disabled policy cannot supply collection currency'
   );
   PERFORM public.upsert_settings_value_v1(
     'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP default collection currency'

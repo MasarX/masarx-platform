@@ -115,7 +115,7 @@ interface PodWizardContext {
   readonly customer: string;
   readonly phone: string;
   readonly codAmount: number;
-  readonly codCurrency: string;
+  readonly codCurrency: string | null;
 }
 
 export interface MobileV2PodScanParcel {
@@ -164,6 +164,7 @@ export interface MobileV2PodScreenProps {
   readonly customerPhone?: string;
   /** COD amount due, rendered in the COD step. */
   readonly codAmount?: number;
+  readonly codCurrency?: string | null;
   /** Display locale for wizard text and accessibility labels; defaults to English. */
   readonly locale?: string;
   /** True while the final write + same-context confirmation is pending. */
@@ -245,7 +246,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     customer,
     phone,
     codAmount,
-    codCurrency: policy.codCurrency,
+    codCurrency: props.codCurrency === undefined ? policy.codCurrency : props.codCurrency,
   };
 
   // Wizard step sequence is the policy.methods order (config-driven), plus
@@ -1759,7 +1760,7 @@ function PodCodBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly amount: number;
-  readonly currency: string;
+  readonly currency: string | null;
   readonly tendered: number;
   readonly onTenderedChange: (amount: number) => void;
 }): React.ReactElement {
@@ -1771,7 +1772,9 @@ function PodCodBody(props: {
   // Design PodCod (flow-pod.jsx:175-187) renders cash values as
   // `<value>.toLocaleString() ﷼` — the resolved currency symbol (SAR → ﷼)
   // sits after a grouped amount. No hardcoded symbol literal.
-  const money = (n: number): string => formatMobileV2CurrencyCompact(n, props.currency);
+  const money = (n: number): string => props.currency === null
+    ? n.toLocaleString()
+    : formatMobileV2CurrencyCompact(n, props.currency);
   const labelStyle = {
     fontSize: 11,
     color: t.muted,
@@ -1782,7 +1785,10 @@ function PodCodBody(props: {
   };
   return (
     <FxCard theme={t}>
-      <Text style={labelStyle}>{props.strings.pod.amountDue}</Text>
+      <Text style={labelStyle}>
+        {props.strings.pod.amountDue}
+        {props.currency === null ? ` · ${props.strings.eor.cashUnassigned}` : null}
+      </Text>
       <Text
         style={{
           fontSize: 36,

@@ -3518,7 +3518,7 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
           return typeof c.amount === "number" && Number.isFinite(c.amount)
             ? Object.freeze({
                 amount: c.amount,
-                currency: typeof c.currency === "string" && c.currency.length > 0 ? c.currency : "SAR",
+                currency: asNonEmpty(c.currency),
               })
             : undefined;
         })()
@@ -3551,7 +3551,7 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
             collectedAmount,
             tenderedAmount,
             changeDueAmount,
-            currency: typeof p.currency === "string" && p.currency.length > 0 ? p.currency : "SAR",
+            currency: asNonEmpty(p.currency),
             source: typeof p.source === "string" && p.source.length > 0
               ? p.source
               : "resolve_fieldops_stop_detail_v1",

@@ -92,7 +92,7 @@ export interface MobileV2StopPaymentCollection {
   readonly collectedAmount: number | null;
   readonly tenderedAmount: number | null;
   readonly changeDueAmount: number | null;
-  readonly currency: string;
+  readonly currency: string | null;
   readonly source: string;
   readonly shipmentActionId?: string | null;
 }
@@ -123,7 +123,7 @@ export interface MobileV2StopDetail {
   readonly parcelsTotalLabel?: string;
   readonly proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>;
   readonly timeline: ReadonlyArray<MobileV2StopTimelineEntry>;
-  readonly cod?: { readonly amount: number; readonly currency: string };
+  readonly cod?: { readonly amount: number; readonly currency: string | null };
   readonly paymentCollection?: MobileV2StopPaymentCollection | null;
 }
 
@@ -390,6 +390,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const podDoneCount = stop.proofChecklist.filter((c) => c.status === "done").length;
   const parcelDoneCount = countMobileV2ResolvedScannedParcels(stop.parcels, stop.proofChecklist);
   const paymentCollection = stop.paymentCollection ?? null;
+  const paymentCurrency = paymentCollection?.currency ? ` ${paymentCollection.currency}` : "";
   const terminalCopy =
     terminalState === "done"
       ? { label: strings.stop.deliveryCompleted, icon: "check" as const, tone: "success" as const }
@@ -954,6 +955,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                       }}
                     >
                       {formatPaymentMethod(paymentCollection.method, strings)} · {paymentCollection.source}
+                      {paymentCollection.currency === null ? ` · ${strings.eor.cashUnassigned}` : null}
                     </Text>
                   </View>
                   <FxChip
@@ -968,14 +970,14 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   <StopStat
                     theme={theme}
                     label={strings.stop.expected}
-                    value={`${paymentCollection.expectedAmount.toLocaleString()} ${paymentCollection.currency}`}
+                    value={`${paymentCollection.expectedAmount.toLocaleString()}${paymentCurrency}`}
                     icon="calendar"
                     tone="muted"
                   />
                   <StopStat
                     theme={theme}
                     label={strings.stop.collected}
-                    value={`${(paymentCollection.collectedAmount ?? 0).toLocaleString()} ${paymentCollection.currency}`}
+                    value={`${(paymentCollection.collectedAmount ?? 0).toLocaleString()}${paymentCurrency}`}
                     icon="clock"
                     tone={paymentCollection.outcome === "collected" ? "success" : "warning"}
                   />
@@ -990,11 +992,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   >
                     {strings.stop.tendered
                       .replace("{amount}", () => (paymentCollection.tenderedAmount ?? paymentCollection.collectedAmount ?? 0).toLocaleString())
-                      .replace("{currency}", () => paymentCollection.currency)}
+                      .replace("{currency}", () => paymentCollection.currency ?? "").trim()}
                     {" · "}
                     {strings.stop.change
                       .replace("{amount}", () => (paymentCollection.changeDueAmount ?? 0).toLocaleString())
-                      .replace("{currency}", () => paymentCollection.currency)}
+                      .replace("{currency}", () => paymentCollection.currency ?? "").trim()}
                   </Text>
                 ) : null}
               </FxCol>
