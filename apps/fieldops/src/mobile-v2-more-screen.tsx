@@ -26,6 +26,7 @@ import {
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
 import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
+import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -462,7 +463,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                   {props.loaderSession.bay !== null ? (
                     <FxChip theme={theme} tone="info" dense mono>
-                      {strings.loaderScan.bay.replace("{bay}", () => props.loaderSession!.bay ?? "")}
+                      {strings.loaderScan.bay.replace("{bay}", () => formatMobileV2Bay(props.loaderSession!.bay ?? "", props.locale))}
                     </FxChip>
                   ) : null}
                   {props.loaderSession.waveLabel !== null ? (

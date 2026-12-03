@@ -167,6 +167,7 @@ describe("Mobile V2 More device registration", () => {
       expect(readinessText).toBe(`Readiness: ${readinessLabel}`);
     } else {
       expect(readinessText).not.toContain("Readiness");
+      expect(readinessText).not.toContain("Driver shift did not confirm the open session");
     }
     expect(nodes.find((node) => node.testID === NOTICE_ID)).toMatchObject({
       children: copy,

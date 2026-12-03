@@ -73,7 +73,6 @@ import {
 } from "./mobile-v2-driver-shift";
 import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
 import { logDebugFailure } from "./mobile-debug";
-import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
@@ -285,6 +284,7 @@ import {
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
+  formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveMobileV2CodHandover,
@@ -2718,13 +2718,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       }
       setActiveLoaderSession({ opsSessionId, openedAt, context: loaderSessionContext });
       await Promise.all([loaderTodayRpc.refetch(), sortationRpc.refetch()]);
-      // Bay digits follow the FieldOps numeral policy for the active language.
-      const bay = loaderSessionContext.bay.replace(/\d/g, (digit) =>
-        formatNumber(STATIC_NUMERAL_SYSTEM, Number(digit), localeCode),
-      );
       setToast({
         id: `loader-session-${Date.now()}`,
-        message: strings.more.loaderSessionReady.replace("{bay}", () => bay),
+        message: strings.more.loaderSessionReady.replace("{bay}", () => formatMobileV2Bay(loaderSessionContext.bay, ctx.locale)),
         kind: "success",
       });
     })()
@@ -2736,11 +2732,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeLoaderSession,
     activeRole,
+    ctx.locale,
     liveLoaderToday.activeOpsSessionId,
     loaderSessionContext,
     loaderSessionMutating,
     loaderTodayRpc,
-    localeCode,
     mobileRpc.attestRpc,
     mobileRpc.supabase,
     online,

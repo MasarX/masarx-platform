@@ -3,14 +3,15 @@
 // handler inside the native shell. RPCs are mocked at the Supabase client.
 // A refused start shows catalog text on the More card in the active language
 // and sends the error to logDebugFailure once; a confirmed start raises the
-// catalog toast with the bay in the FieldOps numerals. Synthetic ids only.
+// catalog toast with the bay in the FieldOps numerals. A failed shift start
+// never hides the pre-shift blocker on the driver More card. Synthetic ids only.
 
 import { dirname } from "node:path";
 import * as React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 
 import { MOBILE_V2_DEVICE_ID_STORAGE_KEY } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
-import type { MobileV2LoaderSessionPanel } from "../../../apps/fieldops/src/mobile-v2-more-screen";
+import type { MobileV2DriverShiftPanel, MobileV2LoaderSessionPanel } from "../../../apps/fieldops/src/mobile-v2-more-screen";
 
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const moreModule = "../../../apps/fieldops/src/mobile-v2-more-screen";
@@ -32,6 +33,8 @@ type ShellProps = {
 };
 
 const mockTrees: AnyElement[] = [];
+// The driver shift panel the native shell hands to the preview body.
+let mockShellPanel: MobileV2DriverShiftPanel | undefined;
 const mockLogDebugFailure = jest.fn<void, [string, unknown]>();
 let mockLocale: "en-SA" | "ar-SA" = "en-SA";
 const mockStorage = {
@@ -102,6 +105,7 @@ beforeAll(() => {
       if (!React.isValidElement(previewBody) || typeof previewBody.type !== "function") {
         throw new Error("Expected the preview body");
       }
+      mockShellPanel = (previewBody.props as { readonly driverShift?: MobileV2DriverShiftPanel }).driverShift;
       mockTrees.push((previewBody.type as Render)(previewBody.props));
       return null;
     }
@@ -178,10 +182,11 @@ function apiRpcWith(openResult: { readonly data: unknown; readonly error: unknow
   });
 }
 
-async function openLoaderMore(locale: "en-SA" | "ar-SA", apiRpc: jest.Mock): Promise<{
-  readonly view: ReturnType<typeof render>;
-  readonly panel: MobileV2LoaderSessionPanel;
-}> {
+async function openMore(
+  locale: "en-SA" | "ar-SA",
+  apiRpc: jest.Mock,
+  activeRole: "loader" | "driver",
+): Promise<ReturnType<typeof render>> {
   mockLocale = locale;
   mockTrees.length = 0;
   const { MobileV2NativeShell } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
@@ -190,7 +195,7 @@ async function openLoaderMore(locale: "en-SA" | "ar-SA", apiRpc: jest.Mock): Pro
     name === "resolve_mobile_attestation_policy" ? { data: [], error: null } : { data: null, error: null });
   const view = render(React.createElement(MobileV2NativeShell, {
     supabase: { rpc, schema: () => ({ rpc: apiRpc }) } as unknown as React.ComponentProps<typeof MobileV2NativeShell>["supabase"],
-    activeRole: "loader",
+    activeRole,
     deviceId: DEVICE,
     localStores: {
       outboxStore: { clear: jest.fn() },
@@ -199,6 +204,14 @@ async function openLoaderMore(locale: "en-SA" | "ar-SA", apiRpc: jest.Mock): Pro
     },
   }));
   act(() => latestShell().tabs.onPressTab({ id: "mobile-more", label: "More" }));
+  return view;
+}
+
+async function openLoaderMore(locale: "en-SA" | "ar-SA", apiRpc: jest.Mock): Promise<{
+  readonly view: ReturnType<typeof render>;
+  readonly panel: MobileV2LoaderSessionPanel;
+}> {
+  const view = await openMore(locale, apiRpc, "loader");
   const panel = await waitFor(() => {
     const current = latestLoaderPanel();
     if (current?.canStart !== true) throw new Error("Expected a loader session ready to start");
@@ -257,6 +270,33 @@ describe("Mobile V2 loader session start", () => {
     expect(toast).toEqual({ id: toast?.id, message: expected, kind: "success" });
     expect(latestLoaderPanel()).toMatchObject({ activeOpsSessionId: SESSION, errorCode: null });
     expect(mockLogDebugFailure.mock.calls.filter(([context]) => context === LOG_CONTEXT)).toEqual([]);
+    view.unmount();
+  });
+
+  test.each([
+    ["en-SA", "Readiness: Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift", "Could not start the shift"],
+    ["ar-SA", "الجاهزية: أكمل المستندات والمركبة والصور والتنظيف وتصريح ما قبل الوردية قبل بدء الوردية", "تعذّر بدء الوردية"],
+  ] as const)("the %s pre-shift blocker stays on the More card after a failed shift start", async (locale, blocker, failure) => {
+    const view = await openMore(locale, apiRpcWith({ data: null, error: REFUSAL }), "driver");
+    const ready = await waitFor(() => {
+      if (mockShellPanel?.canStart !== true) throw new Error("Expected a registered, online device");
+      return mockShellPanel;
+    });
+
+    // The shell's own start handler; the More card's button opens the pre-shift tab instead.
+    await act(async () => {
+      ready.onStartShift?.();
+    });
+    await waitFor(() => {
+      if (mockShellPanel?.errorCode !== "shift_start_failed" || mockShellPanel.isMutating) {
+        throw new Error("Expected a failed shift start on the shell panel");
+      }
+    });
+
+    expect(latestMore().props.driverShift).toMatchObject({ errorCode: null, activeOpsSessionId: null });
+    const texts = renderedMoreTexts();
+    expect(texts).toContain(blocker);
+    expect(texts.join("\n")).not.toContain(failure);
     view.unmount();
   });
 });

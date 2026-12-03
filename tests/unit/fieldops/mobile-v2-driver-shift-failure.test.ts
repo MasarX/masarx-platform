@@ -2,7 +2,9 @@
 // #912: a refused shift start or end runs through the native shell's real
 // handlers. The RPC refusal is mocked at the Supabase boundary; the More card
 // then shows catalog text in the active language, and the handler sends the
-// error to logDebugFailure once. Synthetic ids and messages only.
+// error to logDebugFailure once. The handlers' own English diagnostics (no
+// session id back, a close the readback does not confirm) never reach the
+// Arabic card (QA ruling 7383251181, condition 2). Synthetic ids and messages only.
 
 import { dirname } from "node:path";
 import * as React from "react";
@@ -21,6 +23,8 @@ const debugModule = "../../../apps/fieldops/src/mobile-debug";
 const DEVICE = "00000000-0000-4000-8000-000000000912";
 const SESSION = "00000000-0000-4000-8000-000000000913";
 const REFUSAL = Object.freeze({ code: "P0001", message: "Synthetic session refusal" });
+const NO_SESSION_ID = "Driver shift did not return an ops_session_id.";
+const CLOSE_NOT_CONFIRMED = "Driver shift did not confirm the closed session";
 
 type ShellSnapshot = { readonly driverShift: MobileV2DriverShiftPanel };
 
@@ -149,6 +153,14 @@ function refusing(rpcName: string): jest.Mock {
     name === rpcName ? { data: null, error: REFUSAL } : { data: null, error: null });
 }
 
+// Every RPC succeeds; the readback still shows the shift open, so the close is not confirmed.
+function readbackStillOpen(): jest.Mock {
+  return jest.fn(async (name: string) =>
+    name === "ui_get_resource_v1"
+      ? { data: [{ id: SESSION, session_type: "driver_shift", status: "open" }], error: null }
+      : { data: null, error: null });
+}
+
 beforeEach(() => {
   mockShellSnapshot.mockClear();
   mockLogDebugFailure.mockClear();
@@ -159,10 +171,11 @@ beforeEach(() => {
 
 describe("Mobile V2 driver shift failures", () => {
   test.each([
-    ["en", "Readiness: Could not start the shift. Check the shift status before trying again"],
-    ["ar", "الجاهزية: تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا"],
-  ])("a refused start shows the %s catalog text and logs the error once", async (locale, expected) => {
-    const apiRpc = refusing("open_ops_session_v1");
+    ["en", "a refusal", "Readiness: Could not start the shift. Check the shift status before trying again", () => refusing("open_ops_session_v1"), REFUSAL.message],
+    ["ar", "a refusal", "الجاهزية: تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => refusing("open_ops_session_v1"), REFUSAL.message],
+    ["ar", "no session id", "الجاهزية: تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => jest.fn(async () => ({ data: null, error: null })), NO_SESSION_ID],
+  ] as const)("a failed start shows the %s catalog text after %s and logs the error once", async (locale, _cause, expected, api, hidden) => {
+    const apiRpc = api();
     const view = renderShell(apiRpc);
     const ready = await waitFor(() => {
       const shift = latestShift();
@@ -184,18 +197,19 @@ describe("Mobile V2 driver shift failures", () => {
     expect(failed.activeOpsSessionId).toBeNull();
     const texts = moreTexts(locale, failed);
     expect(texts).toContain(expected);
-    expect(texts.join("\n")).not.toContain(REFUSAL.message);
+    expect(texts.join("\n")).not.toContain(hidden);
     expect(mockLogDebugFailure.mock.calls.filter(([context]) => context === "failed to start driver shift"))
-      .toEqual([["failed to start driver shift", REFUSAL]]);
+      .toEqual([["failed to start driver shift", expect.objectContaining({ message: hidden })]]);
     view.unmount();
   });
 
   test.each([
-    ["en", "Readiness: Could not end the shift. Check the shift status before trying again"],
-    ["ar", "الجاهزية: تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا"],
-  ])("a refused end shows the %s catalog text and logs the error once", async (locale, expected) => {
+    ["en", "a refusal", "Readiness: Could not end the shift. Check the shift status before trying again", () => refusing("transition_ops_session_v1"), REFUSAL.message],
+    ["ar", "a refusal", "الجاهزية: تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => refusing("transition_ops_session_v1"), REFUSAL.message],
+    ["ar", "an unconfirmed close", "الجاهزية: تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", readbackStillOpen, CLOSE_NOT_CONFIRMED],
+  ] as const)("a failed end shows the %s catalog text after %s and logs the error once", async (locale, _cause, expected, api, hidden) => {
     mockStoredShift = JSON.stringify({ opsSessionId: SESSION, openedAt: "2026-12-03T06:00:00.000Z" });
-    const apiRpc = refusing("transition_ops_session_v1");
+    const apiRpc = api();
     const view = renderShell(apiRpc);
     const active = await waitFor(() => {
       const shift = latestShift();
@@ -217,9 +231,9 @@ describe("Mobile V2 driver shift failures", () => {
     expect(failed.activeOpsSessionId).toBe(SESSION);
     const texts = moreTexts(locale, failed);
     expect(texts).toContain(expected);
-    expect(texts.join("\n")).not.toContain(REFUSAL.message);
+    expect(texts.join("\n")).not.toContain(hidden);
     expect(mockLogDebugFailure.mock.calls.filter(([context]) => context === "failed to end driver shift"))
-      .toEqual([["failed to end driver shift", REFUSAL]]);
+      .toEqual([["failed to end driver shift", expect.objectContaining({ message: hidden })]]);
     view.unmount();
   });
 });
