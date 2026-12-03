@@ -279,7 +279,7 @@ function StepJsonBlock({
   return (
     <div className="space-y-2">
       <div className="text-xs font-medium text-ui-muted">{title}</div>
-      <pre className="max-h-72 overflow-auto whitespace-pre rounded-xl border border-ui-border bg-ui-paper/60 p-3 font-mono text-[11px] leading-5 text-ui-ink">
+      <pre className="max-h-72 overflow-auto whitespace-pre rounded-xl border border-ui-border bg-ui-paper/60 p-3 font-mono text-xs leading-5 text-ui-ink">
         {formatted}
       </pre>
     </div>
@@ -353,7 +353,7 @@ function SimpleLogView({
                     {step.operationLabel}
                   </div>
                   {typeof step.sequenceOrder === "number" ? (
-                    <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 font-mono text-[11px] text-ui-muted">
+                    <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 font-mono text-xs text-ui-muted">
                       #{step.sequenceOrder}
                     </span>
                   ) : null}
@@ -459,7 +459,7 @@ function AdvancedLogView({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-1 flex-wrap items-end gap-3">
           <div className="min-w-[220px] flex-1">
-            <div className="text-[11px] font-medium text-ui-muted">{labels.filters.searchPlaceholder}</div>
+            <div className="text-xs font-medium text-ui-muted">{labels.filters.searchPlaceholder}</div>
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -468,7 +468,7 @@ function AdvancedLogView({
             />
           </div>
           <div className="min-w-[180px]">
-            <div className="text-[11px] font-medium text-ui-muted">{labels.filters.statusLabel}</div>
+            <div className="text-xs font-medium text-ui-muted">{labels.filters.statusLabel}</div>
             <Select
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -547,7 +547,7 @@ function AdvancedLogView({
                       {step.operationLabel}
                     </div>
                     {typeof step.sequenceOrder === "number" ? (
-                      <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 font-mono text-[11px] text-ui-muted">
+                      <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 font-mono text-xs text-ui-muted">
                         #{step.sequenceOrder}
                       </span>
                     ) : null}
@@ -562,7 +562,7 @@ function AdvancedLogView({
               <div className="space-y-4 border-t border-ui-border px-4 py-4">
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-ui-muted">
+                    <div className="text-xs font-medium text-ui-muted">
                       {labels.step.statusLabel}
                     </div>
                     <div className="text-sm text-ui-ink">
@@ -570,13 +570,13 @@ function AdvancedLogView({
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-ui-muted">
+                    <div className="text-xs font-medium text-ui-muted">
                       {labels.step.durationLabel}
                     </div>
                     <div className="text-sm text-ui-ink">{step.durationLabel ?? "-"}</div>
                   </div>
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-ui-muted">
+                    <div className="text-xs font-medium text-ui-muted">
                       {labels.step.attemptLabel}
                     </div>
                     <div className="text-sm text-ui-ink">
@@ -587,7 +587,7 @@ function AdvancedLogView({
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-ui-muted">
+                    <div className="text-xs font-medium text-ui-muted">
                       {labels.step.decisionLogLabel}
                     </div>
                     {step.decisionLogId ? (
@@ -610,19 +610,19 @@ function AdvancedLogView({
                   </div>
                   <div className="mt-2 grid gap-2 text-xs text-ui-ink md:grid-cols-3">
                     <div>
-                      <div className="text-[11px] text-ui-muted">{labels.step.enqueuedAtLabel}</div>
+                      <div className="text-xs text-ui-muted">{labels.step.enqueuedAtLabel}</div>
                       <div className="mt-0.5 font-mono">
                         {formatResourceValue(step.enqueuedAt, { renderType: "datetime" })}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] text-ui-muted">{labels.step.startedAtLabel}</div>
+                      <div className="text-xs text-ui-muted">{labels.step.startedAtLabel}</div>
                       <div className="mt-0.5 font-mono">
                         {formatResourceValue(step.startedAt, { renderType: "datetime" })}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] text-ui-muted">{labels.step.completedAtLabel}</div>
+                      <div className="text-xs text-ui-muted">{labels.step.completedAtLabel}</div>
                       <div className="mt-0.5 font-mono">
                         {formatResourceValue(step.completedAt, { renderType: "datetime" })}
                       </div>

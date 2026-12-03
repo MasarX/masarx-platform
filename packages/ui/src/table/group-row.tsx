@@ -101,7 +101,7 @@ export function TableGroupRow({
               </span>
             </button>
             <span className="text-ui-ink">{row.label}</span>
-            <span className="inline-flex items-center rounded-full bg-ui-highlight px-2 py-0.5 text-[11px] font-medium text-ui-muted">
+            <span className="inline-flex items-center rounded-full bg-ui-highlight px-2 py-0.5 text-xs font-medium text-ui-muted">
               {row.count}
             </span>
           </div>
@@ -190,7 +190,7 @@ export function TableGroupRow({
             )}
             style={cellStyle}
           >
-            <div className="space-y-1 text-[10px] leading-tight text-ui-muted">
+            <div className="space-y-1 text-xs leading-tight text-ui-muted">
               <div>{t("metrics.count", { value: metric.count })}</div>
               <div>{t("metrics.sum", { value: formatMetricValue(metric.sum) })}</div>
               <div>{t("metrics.avg", { value: formatMetricValue(metric.avg) })}</div>

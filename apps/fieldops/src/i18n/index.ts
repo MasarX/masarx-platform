@@ -1,4 +1,5 @@
 import type { MobileLocaleMode } from "../mobile-shell-display";
+import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
 import { AR_STRINGS } from "./strings-ar";
 import { EN_STRINGS, type FieldOpsStrings } from "./strings-en";
 
@@ -23,6 +24,22 @@ export function getStrings(locale: LocaleCode): StringsSchema {
 
 export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
+}
+
+/** Saved instants use the organization zone returned by ui_me_v1. */
+export function formatFieldOpsSubmittedTime(value: string | null | undefined, locale: LocaleCode, timeZone?: string | null): string {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return getStrings(locale).eor.justNow;
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      // Mirrors the server default COALESCE(v_org.timezone, 'UTC') in
+      // supabase/migrations/202608161610_b3_command_scope_identity_guard_v1.sql.
+      hour: "2-digit", minute: "2-digit", timeZone: timeZone ?? "UTC",
+      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
+    }).format(date);
+  } catch {
+    return getStrings(locale).shell.unavailable;
+  }
 }
 
 export { EN_STRINGS, AR_STRINGS };

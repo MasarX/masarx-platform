@@ -180,7 +180,7 @@ export function ResourceDetailClient({
           </svg>
           <span className="whitespace-nowrap">{t("detail.backToList")}</span>
         </button>
-        <span className="hidden max-w-[14rem] truncate text-[11px] text-ui-muted sm:inline">
+        <span className="hidden max-w-[14rem] truncate text-xs text-ui-muted sm:inline">
           {detailTitle}
         </span>
       </div>
@@ -196,7 +196,7 @@ export function ResourceDetailClient({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-8 min-h-0 border border-ui-border/40 bg-ui-paper/80 px-2.5 py-1 text-[11px]"
+          className="h-8 min-h-0 border border-ui-border/40 bg-ui-paper/80 px-2.5 py-1 text-xs"
           onClick={handleToggleLayout}
         >
           {detailLayout === "full"
@@ -207,7 +207,7 @@ export function ResourceDetailClient({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-8 min-h-0 border border-ui-border/40 bg-ui-paper/80 px-2.5 py-1 text-[11px]"
+          className="h-8 min-h-0 border border-ui-border/40 bg-ui-paper/80 px-2.5 py-1 text-xs"
           onClick={handleToggleOpen}
           data-testid={detailToggleTestId}
         >

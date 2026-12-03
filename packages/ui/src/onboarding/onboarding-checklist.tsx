@@ -49,7 +49,7 @@ export function OnboardingChecklist({
           </p>
         </div>
         {onDismiss ? (
-          <button type="button" className="shrink-0 rounded-md p-1 text-ui-muted/50 hover:text-ui-ink" onClick={onDismiss} aria-label={t("dismissAriaLabel")}>
+          <button type="button" className="shrink-0 rounded-md p-1 text-ui-muted hover:text-ui-ink" onClick={onDismiss} aria-label={t("dismissAriaLabel")}>
             <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" /></svg>
           </button>
         ) : null}
@@ -62,7 +62,7 @@ export function OnboardingChecklist({
       <div className="mt-4 space-y-2">
         {steps.map((step) => (
           <button key={step.id} type="button" className={cn("flex w-full items-start gap-3 rounded-lg p-2.5 text-left transition", step.completed ? "opacity-60" : "hover:bg-ui-accent/5")} onClick={() => onStepClick?.(step)} disabled={step.completed}>
-            <div className={cn("mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 text-xs", step.completed ? "border-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success))] text-white" : "border-ui-border text-transparent")}>
+            <div className={cn("mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 text-xs", step.completed ? "border-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success))] text-ui-surface" : "border-ui-border text-transparent")}>
               {step.completed ? "\u2713" : null}
             </div>
             <div className="min-w-0 flex-1">
