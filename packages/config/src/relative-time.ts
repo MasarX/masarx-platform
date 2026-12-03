@@ -1,5 +1,3 @@
-import { resolveUiMessages } from "./messages";
-
 // One relative-time rule for every app (#1453). Web apps render a step through
 // Intl.RelativeTimeFormat; FieldOps runs on Hermes, which has no
 // RelativeTimeFormat or PluralRules, so it renders the same step from catalog
@@ -55,17 +53,20 @@ export function formatRelativeTime(
   return step.unit === "now" ? formatRelativeUnit(0, "second", locale) : formatRelativeUnit(-step.value, step.unit, locale);
 }
 
-/** Template renderer for runtimes without Intl.RelativeTimeFormat: `ui.relativeTime` catalog templates; null for an unreadable instant. */
-export function formatRelativeTimeFromCatalog(
+/** Catalog templates (`ui.relativeTime`): `now`, and `minute`, `hour` and `day` with a `{count}` slot. */
+export type RelativeTimeTemplates = { readonly now: string; readonly minute: string; readonly hour: string; readonly day: string };
+
+/** Template renderer for runtimes without Intl.RelativeTimeFormat; null for an unreadable instant. */
+export function formatRelativeTimeFromTemplates(
   thenMs: number,
   nowMs: number,
   locale: string,
+  templates: RelativeTimeTemplates,
   formatDate: RelativeDateFormatter = (atMs) => formatRelativeDate(atMs, locale),
 ): string | null {
   const step = resolveRelativeTimeStep(thenMs, nowMs);
   if (!step) return null;
   if (step.unit === "date") return formatDate(step.at);
-  const templates = (resolveUiMessages(locale).ui as { relativeTime: Record<RelativeTimeStep["unit"], string> }).relativeTime;
   if (step.unit === "now") return templates.now;
   return templates[step.unit].replace("{count}", new Intl.NumberFormat(locale).format(step.value));
 }

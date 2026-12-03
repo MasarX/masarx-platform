@@ -162,7 +162,7 @@ describe.each([
       .container.querySelector('span');
     expect(cell(0)).toHaveAttribute('title', locale === 'ar' ? 'الآن' : 'now');
     expect(cell(day)).toHaveAttribute('title', locale === 'ar' ? 'أمس' : 'yesterday');
-    expect(cell(3 * day)).toHaveAttribute('title', locale === 'ar' ? 'قبل ٣ أيام' : '3d ago');
+    expect(cell(3 * day)).toHaveAttribute('title', locale === 'ar' ? 'قبل 3 أيام' : '3d ago');
   });
 
   test('workflow canvas empty state, palette item and trigger context controls', async () => {

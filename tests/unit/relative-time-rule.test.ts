@@ -8,8 +8,9 @@ import {
   RELATIVE_TIME_DATE_FROM_DAYS,
   formatRelativeDate,
   formatRelativeTime,
-  formatRelativeTimeFromCatalog,
+  formatRelativeTimeFromTemplates,
   resolveRelativeTimeStep,
+  type RelativeDateFormatter,
 } from "@masarx/config";
 import * as en from "../../packages/config/messages/en.json";
 import * as ar from "../../packages/config/messages/ar.json";
@@ -47,7 +48,7 @@ describe("relative-time rule", () => {
     expect(resolveRelativeTimeStep(Number.NaN, NOW)).toBeNull();
     expect(resolveRelativeTimeStep(NOW, Number.POSITIVE_INFINITY)).toBeNull();
     expect(formatRelativeTime(Number.NaN, NOW, "en")).toBeNull();
-    expect(formatRelativeTimeFromCatalog(Number.NaN, NOW, "en")).toBeNull();
+    expect(formatRelativeTimeFromTemplates(Number.NaN, NOW, "en", en.ui.relativeTime)).toBeNull();
   });
 
   test("dates start at seven days", () => {
@@ -64,16 +65,20 @@ describe.each([
   },
   {
     locale: "ar",
-    web: { now: "الآن", minute: "قبل ٥ د", hour: "قبل ٣ س", day: "قبل ٦ أيام" },
-    catalog: { now: "الآن", minute: "قبل ٥ د", hour: "قبل ٣ س", day: "قبل ٦ ي" },
-    date: "١٥ أبريل ٢٠٢٦",
+    web: { now: "الآن", minute: "قبل 5 دقائق", hour: "قبل 3 ساعات", day: "قبل 6 أيام" },
+    catalog: { now: "الآن", minute: "قبل 5 د", hour: "قبل 3 س", day: "قبل 6 ي" },
+    date: "15 أبريل 2026",
   },
 ])("relative time in $locale", ({ locale, web, catalog, date }) => {
   const inZone = (at: number) => formatRelativeDate(at, locale, ZONE);
+  // The template renderer reads the shared catalog's templates for this language.
+  const templates = (locale === "ar" ? ar : en).ui.relativeTime;
+  const fromTemplates = (then: number, now: number, lang: string, formatDate: RelativeDateFormatter) =>
+    formatRelativeTimeFromTemplates(then, now, lang, templates, formatDate);
 
   test.each([
     ["web", formatRelativeTime, web],
-    ["template", formatRelativeTimeFromCatalog, catalog],
+    ["template", fromTemplates, catalog],
   ] as const)("%s renderer: steps, clamp and date fallback", (_name, render, text) => {
     expect(render(NOW, NOW, locale, inZone)).toBe(text.now);
     expect(render(NOW + 5 * MINUTE, NOW, locale, inZone)).toBe(text.now);

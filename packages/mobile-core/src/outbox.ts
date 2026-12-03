@@ -1,4 +1,12 @@
-import { formatRelativeTimeFromCatalog } from "@masarx/config";
+import { formatRelativeTimeFromTemplates, unwrapMessagesImport, type RelativeTimeTemplates } from "@masarx/config";
+// Namespace imports load the catalogs with and without module interop (Metro, ts-jest).
+import * as enCatalog from "@masarx/config/messages/en.json";
+import * as arCatalog from "@masarx/config/messages/ar.json";
+
+const templatesOf = (catalog: object): RelativeTimeTemplates =>
+  (unwrapMessagesImport(catalog as Record<string, unknown>).ui as { relativeTime: RelativeTimeTemplates }).relativeTime;
+const EN_TEMPLATES = templatesOf(enCatalog);
+const RELATIVE_TIME_TEMPLATES: Record<string, RelativeTimeTemplates | undefined> = { en: EN_TEMPLATES, ar: templatesOf(arCatalog) };
 
 export type OutboxDisplay = {
   actionLabel?: string | null;
@@ -933,5 +941,6 @@ export function pickDeadEntriesForPurge<T extends OutboxAgingEntry>(
 
 /** How long ago an entry was queued, through the shared relative-time rule (#1453); a non-finite or negative age reads as now. */
 export function formatRelativeAge(agoMs: number, locale = "en", nowMs = Date.now()): string {
-  return formatRelativeTimeFromCatalog(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale) ?? "";
+  const templates = RELATIVE_TIME_TEMPLATES[locale.toLowerCase().split("-")[0] ?? ""] ?? EN_TEMPLATES;
+  return formatRelativeTimeFromTemplates(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale, templates) ?? "";
 }
