@@ -502,6 +502,11 @@
           "email": "Enter your email address to sign in.",
           "password": "Enter your password to sign in."
         },
+        "failure": {
+          "invalidCredentials": "Sign-in failed. Check your email and password, then try again.",
+          "rateLimited": "Too many sign-in attempts. Wait a few minutes, then try again.",
+          "network": "Could not reach the server. Check your connection, then try again."
+        },
         "errors": {
           "email": "Enter a valid email.",
           "passwordRequired": "Password is required.",

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { classifySignInError } from '@masarx/ui/auth-errors';
 import { AuthMfa } from '@masarx/ui/auth-mfa';
 import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
@@ -13,7 +14,6 @@ import {
 } from '@/lib/auth';
 import { useT } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
-import { reportEvent } from '@/lib/telemetry';
 
 // Same rule as the input's `pattern`, checked in code so the translated message replaces the browser's bubble.
 const EMAIL_PATTERN = '[^@\\s]+@[^@\\s]+\\.[^@\\s]+';
@@ -21,13 +21,10 @@ const EMAIL_RE = new RegExp(`^${EMAIL_PATTERN}$`);
 const EMAIL_ERROR_ID = 'login-email-error';
 const SUBMIT_REASON_ID = 'login-submit-reason';
 
-// Users see catalog copy; telemetry gets only the auth error's code and status, never its text.
-function reportSignInError(context: string, error: unknown) {
-  const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
-  reportEvent({
-    kind: 'ui.auth.signin.error',
-    payload: { context, code: typeof code === 'string' ? code : null, status: typeof status === 'number' ? status : null },
-  });
+// Users see catalog copy chosen by the auth error's code, never its text; any other failure gets the caller's fallback.
+function failureKey(error: unknown, fallback: string) {
+  const kind = classifySignInError(error);
+  return kind === 'other' ? fallback : `login.${kind}`;
 }
 
 function redirectToStoredTarget() {
@@ -84,12 +81,11 @@ export function LoginModule() {
     setSubmitting(true);
     setMessage(null);
     try {
-      await signInConsoleWithPassword({ email: email.trim(), password });
+      await signInConsoleWithPassword({ email, password });
       await identity.refreshSession();
       redirectToStoredTarget();
     } catch (error) {
-      reportSignInError('password', error);
-      setMessage(t('login.signInFailed'));
+      setMessage(t(failureKey(error, 'login.signInFailed')));
     } finally {
       setSubmitting(false);
     }
@@ -100,11 +96,10 @@ export function LoginModule() {
     setLinkSubmitting(true);
     setMessage(null);
     try {
-      await sendConsoleMagicLink(email.trim());
+      await sendConsoleMagicLink(email);
       setMessage(t('login.linkSent'));
     } catch (error) {
-      reportSignInError('magic_link', error);
-      setMessage(t('login.linkFailed'));
+      setMessage(t(failureKey(error, 'login.linkFailed')));
     } finally {
       setLinkSubmitting(false);
     }

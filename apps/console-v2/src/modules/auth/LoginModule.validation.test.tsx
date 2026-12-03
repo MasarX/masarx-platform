@@ -8,12 +8,6 @@ import { getConsoleCatalog } from '@/lib/i18n-catalog';
 const authMocks = vi.hoisted(() => ({
   signInConsoleWithPassword: vi.fn(async () => ({ access_token: 'tok' })),
   sendConsoleMagicLink: vi.fn(async () => {}),
-  reportEvent: vi.fn(),
-}));
-
-vi.mock('@/lib/telemetry', async () => ({
-  ...(await vi.importActual<typeof import('@/lib/telemetry')>('@/lib/telemetry')),
-  reportEvent: authMocks.reportEvent,
 }));
 
 vi.mock('@/lib/auth', async () => {
@@ -30,7 +24,8 @@ import { LoginModule } from './LoginModule';
 
 const KEYS = [
   'sectionLabel', 'title', 'intro', 'email', 'password', 'submit', 'submitting', 'sendLink', 'sendingLink', 'linkSent',
-  'emailInvalid', 'reasonEmail', 'reasonPassword', 'signInFailed', 'linkFailed', 'notReadyTitle', 'notReadyHint',
+  'emailInvalid', 'reasonEmail', 'reasonPassword', 'invalidCredentials', 'rateLimited', 'network', 'signInFailed',
+  'linkFailed', 'notReadyTitle', 'notReadyHint',
 ] as const;
 type Copy = Record<(typeof KEYS)[number], string>;
 
@@ -60,7 +55,6 @@ describe.each(['en', 'ar'] as const)('LoginModule validation (%s)', (locale) => 
     localStorage.clear();
     authMocks.signInConsoleWithPassword.mockReset().mockResolvedValue({ access_token: 'tok' });
     authMocks.sendConsoleMagicLink.mockReset().mockResolvedValue(undefined);
-    authMocks.reportEvent.mockReset();
     copy = loginCopy(locale);
   });
 
@@ -148,14 +142,42 @@ describe.each(['en', 'ar'] as const)('LoginModule validation (%s)', (locale) => 
     await user.click(screen.getByRole('button', { name: copy.submit }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(copy.signInFailed));
     expect(screen.queryByText(/Raw backend/)).toBeNull();
-    // Telemetry carries the error's code and status only, never its text.
-    const signInEvents = authMocks.reportEvent.mock.calls
-      .map(([event]) => event as { kind?: string })
-      .filter((event) => event.kind === 'ui.auth.signin.error');
-    expect(signInEvents).toHaveLength(2);
-    for (const event of signInEvents) {
-      expect(event).toEqual({ kind: 'ui.auth.signin.error', payload: expect.objectContaining({ code: null, status: null }) });
-      expect(JSON.stringify(event)).not.toMatch(/Raw backend|synthetic/);
+  });
+
+  // Only a wrong email or password asks the user to check them; a rate limit asks them to wait.
+  it.each([
+    ['password', 'invalidCredentials', { code: 'invalid_credentials', status: 400, message: 'Raw backend detail' }],
+    ['password', 'rateLimited', { code: 'over_request_rate_limit', status: 429, message: 'Raw backend detail' }],
+    ['password', 'network', { name: 'AuthRetryableFetchError', status: 0, message: 'Raw backend detail' }],
+    ['password', 'signInFailed', { code: 'unexpected_failure', status: 500, message: 'Raw backend detail' }],
+    ['link', 'rateLimited', { code: 'over_email_send_rate_limit', status: 429, message: 'Raw backend detail' }],
+    ['link', 'network', { name: 'AuthRetryableFetchError', status: 0, message: 'Raw backend detail' }],
+    ['link', 'linkFailed', { code: 'unexpected_failure', status: 500, message: 'Raw backend detail' }],
+  ] as const)('a %s failure shows login.%s', async (action, key, error) => {
+    const user = userEvent.setup();
+    renderLogin(locale);
+    await user.type(screen.getByLabelText(copy.email, { selector: 'input' }), 'ops@example.com');
+    if (action === 'link') {
+      authMocks.sendConsoleMagicLink.mockRejectedValueOnce(error);
+      await user.click(screen.getByRole('button', { name: copy.sendLink }));
+    } else {
+      authMocks.signInConsoleWithPassword.mockRejectedValueOnce(error);
+      await user.type(screen.getByLabelText(copy.password, { selector: 'input' }), 'secret');
+      await user.click(screen.getByRole('button', { name: copy.submit }));
     }
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(copy[key]));
+    expect(screen.queryByText(/Raw backend/)).toBeNull();
+  });
+
+  it('passes the email to the auth calls as typed; auth.ts trims it', async () => {
+    const user = userEvent.setup();
+    renderLogin(locale);
+    await user.type(screen.getByLabelText(copy.email, { selector: 'input' }), ' ops@example.com ');
+    await user.click(screen.getByRole('button', { name: copy.sendLink }));
+    await user.type(screen.getByLabelText(copy.password, { selector: 'input' }), 'secret');
+    await user.click(screen.getByRole('button', { name: copy.submit }));
+    await waitFor(() => expect(authMocks.signInConsoleWithPassword).toHaveBeenCalled());
+    expect(authMocks.sendConsoleMagicLink).toHaveBeenCalledWith(' ops@example.com ');
+    expect(authMocks.signInConsoleWithPassword).toHaveBeenCalledWith({ email: ' ops@example.com ', password: 'secret' });
   });
 });

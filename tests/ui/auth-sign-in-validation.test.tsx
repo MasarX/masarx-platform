@@ -8,7 +8,7 @@ import { unwrapMessagesImport } from "@masarx/config";
 import * as enRaw from "../../packages/config/messages/en.json";
 import * as arRaw from "../../packages/config/messages/ar.json";
 import { AuthSignIn } from "../../packages/ui/src/auth-sign-in";
-import { radioClasses } from "../../packages/ui/src/form-classes";
+import { radioClasses, switchThumbClasses } from "../../packages/ui/src/form-classes";
 import { renderWithIntl } from "./test-utils";
 
 const signInWithPassword = jest.fn().mockResolvedValue({ error: null });
@@ -36,7 +36,8 @@ const copyFor = (locale: "en" | "ar") => {
     emailLabel: string;
     passwordLabel: string;
     submit: string;
-    errors: { email: string };
+    errors: { email: string; signInFailed: string };
+    failure?: Record<"invalidCredentials" | "rateLimited" | "network", string>;
     submitReason?: { email?: string; password?: string };
   };
   return signIn;
@@ -107,8 +108,46 @@ describe.each(["en", "ar"] as const)("shared sign-in validation (%s)", (locale) 
     const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(2);
     for (const radio of radios) {
-      expect(radio.className.split(/\s+/)).toEqual(expect.arrayContaining(["appearance-none", "rounded-full"]));
+      expect(radio.className.split(/\s+/)).toEqual(
+        expect.arrayContaining(["appearance-none", "rounded-full", "forced-colors:appearance-auto"])
+      );
+      // The 20px circle takes its 44px target from the wrapping label.
+      expect(radio.closest("label")?.className.split(/\s+/)).toContain("min-h-[44px]");
     }
+  });
+
+  // #427: only a wrong email or password asks the user to check them; the server's text never shows.
+  test.each([
+    ["password", "invalidCredentials", { code: "invalid_credentials", status: 400, message: "Raw backend detail" }],
+    ["password", "rateLimited", { code: "over_request_rate_limit", status: 429, message: "Raw backend detail" }],
+    ["magic_link", "rateLimited", { code: "over_email_send_rate_limit", status: 429, message: "Raw backend detail" }],
+    ["password", "network", { name: "AuthRetryableFetchError", status: 0, message: "Raw backend detail" }],
+    ["password", "signInFailed", { code: "unexpected_failure", status: 500, message: "Raw backend detail" }],
+  ] as const)("a %s failure shows the %s message", async (method, key, error) => {
+    (method === "password" ? signInWithPassword : signInWithOtp).mockResolvedValueOnce({ error });
+    const user = userEvent.setup();
+    renderSignIn(locale, [method]);
+    await user.type(screen.getByLabelText(copy.emailLabel), "ops@example.com");
+    if (method === "password") await user.type(screen.getByLabelText(copy.passwordLabel), "synthetic-password");
+    await user.click(screen.getByRole("button", { name: copy.submit }));
+
+    const text = key === "signInFailed" ? copy.errors.signInFailed : copy.failure?.[key];
+    expect(typeof text).toBe("string");
+    expect(await screen.findByText(text!, { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(/Raw backend/)).toBeNull();
+    // New copy is hand-written Arabic, not the English text.
+    if (locale === "ar" && key !== "signInFailed") expect(text).not.toBe(copyFor("en").failure?.[key]);
+  });
+});
+
+// #440: forced colors (Windows High Contrast) replace drawn fills with system colours and drop shadows.
+describe("drawn controls in forced colors (#440)", () => {
+  test("the radio returns to the native control, so the system draws its checked state", () => {
+    expect(radioClasses.split(/\s+/)).toContain("forced-colors:appearance-auto");
+  });
+
+  test("the switch thumb keeps a system-colour outline, so its position shows the state", () => {
+    expect(switchThumbClasses.split(/\s+/)).toContain("forced-colors:border");
   });
 });
 
