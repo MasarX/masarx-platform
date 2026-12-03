@@ -484,24 +484,24 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "Workflow-first",
-        "title": "{appLabel} sign-in",
-        "description": "Authenticate to load your workflow context.",
-        "methodLabel": "Sign-in method",
-        "emailLabel": "Email",
+        "workflowFirst": "قائم على سير العمل",
+        "title": "تسجيل الدخول إلى {appLabel}",
+        "description": "تحقّق من هويتك لتحميل سياق سير العمل الخاص بك.",
+        "methodLabel": "طريقة تسجيل الدخول",
+        "emailLabel": "البريد الإلكتروني",
         "emailPlaceholder": "lhwmilsokgrmgptsihhuoljt@example.invalid",
-        "passwordLabel": "Password",
-        "submit": "Sign in",
-        "submitting": "Signing in...",
-        "passwordHint": "Use your account credentials to continue.",
-        "magicLinkHint": "We will email a secure sign-in link.",
+        "passwordLabel": "كلمة المرور",
+        "submit": "تسجيل الدخول",
+        "submitting": "جارٍ تسجيل الدخول...",
+        "passwordHint": "استخدم بيانات اعتماد حسابك للمتابعة.",
+        "magicLinkHint": "سنرسل رابط تسجيل دخول آمنًا إلى بريدك الإلكتروني.",
         "messages": {
-          "linkSent": "Check your inbox for the sign-in link."
+          "linkSent": "تحقق من صندوق الوارد للعثور على رابط تسجيل الدخول."
         },
         "errors": {
-          "email": "Enter a valid email.",
-          "passwordRequired": "Password is required.",
-          "signInFailed": "Sign-in failed. Try again or contact support."
+          "email": "أدخل بريدًا إلكترونيًا صالحًا.",
+          "passwordRequired": "كلمة المرور مطلوبة.",
+          "signInFailed": "تعذّر تسجيل الدخول. حاول مرة أخرى أو تواصل مع الدعم."
         }
       },
       "mfa": {
@@ -520,20 +520,20 @@
         "signOutFailed": "تعذّر تسجيل الخروج. حاول مرة أخرى."
       },
       "gate": {
-        "contextError": "Failed to load UI context.",
-        "authRequiredTitle": "{appLabel} access requires authentication.",
-        "contextUnavailableTitle": "UI context unavailable.",
-        "authRequiredDiagnosis": "Authentication required.",
-        "contextUnavailableDiagnosis": "UI context could not be loaded.",
-        "authRequiredAction": "Sign in to continue or request access from your organization admin.",
-        "contextUnavailableAction": "Confirm the UI read RPCs and RLS policies are provisioned.",
-        "diagnosis": "Diagnosis: {diagnosis}",
-        "recommendedAction": "Recommended action: {action}",
-        "details": "Details: {details}",
+        "contextError": "تعذّر تحميل سياق الواجهة.",
+        "authRequiredTitle": "يتطلب الوصول إلى {appLabel} المصادقة.",
+        "contextUnavailableTitle": "سياق الواجهة غير متاح.",
+        "authRequiredDiagnosis": "المصادقة مطلوبة.",
+        "contextUnavailableDiagnosis": "تعذّر تحميل سياق الواجهة.",
+        "authRequiredAction": "سجّل الدخول للمتابعة أو اطلب الوصول من مسؤول مؤسستك.",
+        "contextUnavailableAction": "تأكد من تجهيز RPC قراءة الواجهة وسياسات RLS.",
+        "diagnosis": "التشخيص: {diagnosis}",
+        "recommendedAction": "الإجراء الموصى به: {action}",
+        "details": "التفاصيل: {details}",
         "contextHints": {
-          "profile": "Ensure the signed-in user has a public.users profile row and an access scope.",
-          "registry": "Confirm UI registry/navigation settings are seeded and readable.",
-          "network": "Confirm the Supabase URL/anon key are set for this workspace and the project is reachable."
+          "profile": "تأكد من أن للمستخدم المسجّل دخوله صف ملف في public.users ونطاق وصول.",
+          "registry": "تأكد من تهيئة إعدادات سجل الواجهة والتنقل وإمكانية قراءتها.",
+          "network": "تأكد من ضبط عنوان URL ومفتاح anon الخاصين بـ Supabase لمساحة العمل هذه، ومن إمكانية الوصول إلى المشروع."
         }
       }
     },
@@ -3183,129 +3183,129 @@
         "requestHint": "أرسل تغيير إعدادات المستأجر للموافقة. اترك الحقل فارغًا للحفاظ عليه؛ تُحفظ الخيارات الحالية. الإرسال لا يفعّل العارض."
       },
       "labels": {
-        "unknown": "unknown"
+        "unknown": "غير معروف"
       },
       "sections": {
-        "previewSelectionTitle": "Preview selection",
-        "previewSelectionDescription": "Choose category and scope before loading current settings.",
-        "previewCurrentDescription": "Review the resolved settings before making changes.",
-        "requestTitle": "Request details",
-        "requestDescription": "Edit the JSON payload and submit for approval."
+        "previewSelectionTitle": "معاينة الاختيار",
+        "previewSelectionDescription": "اختر الفئة والنطاق قبل تحميل الإعدادات الحالية.",
+        "previewCurrentDescription": "راجع الإعدادات المحدَّدة قبل إجراء التغييرات.",
+        "requestTitle": "تفاصيل الطلب",
+        "requestDescription": "عدّل حمولة JSON وأرسلها للموافقة."
       },
       "blocked": {
-        "previewSelection": "Preview the updated selection before submitting.",
-        "previewFailed": "Preview failed. Update the selection and try again.",
-        "previewSeed": "Preview current settings to seed the JSON editor.",
-        "jsonRequired": "Settings JSON is required."
+        "previewSelection": "عاين الاختيار المحدَّث قبل الإرسال.",
+        "previewFailed": "تعذّرت المعاينة. حدّث الاختيار وحاول مرة أخرى.",
+        "previewSeed": "عاين الإعدادات الحالية لتعبئة محرر JSON.",
+        "jsonRequired": "الإعدادات بصيغة JSON مطلوبة."
       },
       "preview": {
-        "categoryLabel": "Category",
-        "scopeTypeLabel": "Scope type",
-        "scopeIdLabel": "Scope id",
-        "scopeIdPlaceholder": "UUID (required for non-global scopes)",
-        "noScopes": "No scopes configured",
-        "requestCapabilityLabel": "Request capability:",
-        "loadAction": "Load current settings",
-        "hint": "Preview uses the settings resolver and logs a resolution event.",
-        "currentTitle": "Current settings",
-        "failedTitle": "Preview failed",
-        "emptyHint": "Preview a category and scope to load the current settings payload.",
-        "requestedScopeLabel": "Requested scope:",
-        "resolvedScopeLabel": "Resolved scope:",
-        "settingsResolutionLabel": "Settings resolution:",
-        "settingsVersionLabel": "Settings version:"
+        "categoryLabel": "الفئة",
+        "scopeTypeLabel": "نوع النطاق",
+        "scopeIdLabel": "معرّف النطاق",
+        "scopeIdPlaceholder": "معرّف UUID (مطلوب للنطاقات غير العامة)",
+        "noScopes": "لا توجد نطاقات مُعدّة",
+        "requestCapabilityLabel": "صلاحية الطلب:",
+        "loadAction": "تحميل الإعدادات الحالية",
+        "hint": "تستخدم المعاينة أداة تحديد الإعدادات وتسجّل حدث تحديد.",
+        "currentTitle": "الإعدادات الحالية",
+        "failedTitle": "تعذّرت المعاينة",
+        "emptyHint": "عاين فئة ونطاقًا لتحميل حمولة الإعدادات الحالية.",
+        "requestedScopeLabel": "النطاق المطلوب:",
+        "resolvedScopeLabel": "النطاق المحدَّد:",
+        "settingsResolutionLabel": "نتيجة تحديد الإعدادات:",
+        "settingsVersionLabel": "إصدار الإعدادات:"
       },
       "request": {
-        "changeReasonLabel": "Change reason",
-        "changeReasonPlaceholder": "Why is this change needed?",
-        "effectiveFromLabel": "Effective from",
-        "settingsJsonLabel": "Settings JSON",
-        "submit": "Submit request",
-        "submitting": "Submitting…",
-        "hint": "Requests are routed through the workflow approval queue.",
-        "errorFallback": "Request failed. Check inputs and try again.",
-        "successTitle": "Request queued",
-        "successSettingsVersion": "Settings version:",
-        "successDomainEvent": "Domain event:"
+        "changeReasonLabel": "سبب التغيير",
+        "changeReasonPlaceholder": "لماذا يلزم هذا التغيير؟",
+        "effectiveFromLabel": "تاريخ السريان",
+        "settingsJsonLabel": "الإعدادات بصيغة JSON",
+        "submit": "إرسال الطلب",
+        "submitting": "جارٍ الإرسال…",
+        "hint": "تُحال الطلبات عبر قائمة انتظار موافقات سير العمل.",
+        "errorFallback": "فشل الطلب. تحقق من المدخلات وحاول مرة أخرى.",
+        "successTitle": "أُضيف الطلب إلى قائمة الانتظار",
+        "successSettingsVersion": "إصدار الإعدادات:",
+        "successDomainEvent": "حدث النظام:"
       }
     },
     "settingsRequestPage": {
       "blocked": {
-        "title": "Settings requests are not available for your role.",
-        "action": "Request access from your organization admin, then refresh."
+        "title": "طلبات الإعدادات غير متاحة لدورك.",
+        "action": "اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "actions": {
-        "backToCategories": "Back to settings categories"
+        "backToCategories": "العودة إلى فئات الإعدادات"
       },
-      "title": "{appLabel} settings request",
-      "description": "Submit settings changes through the workflow approval queue.",
+      "title": "طلب إعدادات {appLabel}",
+      "description": "أرسل تغييرات الإعدادات عبر قائمة انتظار موافقات سير العمل.",
       "errors": {
-        "loadCategories": "Unable to load settings categories.",
-        "noCategories": "No settings categories are registered yet.",
-        "previewFailed": "Unable to load settings preview.",
-        "noScopesConfigured": "No allowed scopes are configured for this category.",
-        "categoryRequired": "Category is required.",
-        "scopeTypeRequired": "Scope type is required.",
-        "settingsRequired": "Settings JSON is required.",
-        "scopeIdInvalid": "Scope id must be a valid UUID.",
-        "settingsInvalid": "Settings JSON must be valid JSON.",
-        "settingsNull": "Settings JSON must not be null.",
-        "effectiveInvalid": "Effective from must be a valid date.",
-        "submitFailed": "Unable to submit settings request.",
-        "settingsRequestRpcUnavailable": "Settings request service is syncing. Retry in a few seconds.",
-        "unavailableTitle": "Settings requests are unavailable.",
-        "unavailableAction": "Confirm settings registry access, then refresh or sign in again.",
-        "scopeNotAllowed": "Selected scope is not available for this settings category."
+        "loadCategories": "تعذّر تحميل فئات الإعدادات.",
+        "noCategories": "لا توجد فئات إعدادات مسجّلة بعد.",
+        "previewFailed": "تعذّر تحميل معاينة الإعدادات.",
+        "noScopesConfigured": "لا توجد نطاقات مسموح بها مُعدّة لهذه الفئة.",
+        "categoryRequired": "الفئة مطلوبة.",
+        "scopeTypeRequired": "نوع النطاق مطلوب.",
+        "settingsRequired": "الإعدادات بصيغة JSON مطلوبة.",
+        "scopeIdInvalid": "يجب أن يكون معرّف النطاق معرّف UUID صالحًا.",
+        "settingsInvalid": "يجب أن تكون الإعدادات بصيغة JSON صالحة.",
+        "settingsNull": "يجب ألا تكون قيمة الإعدادات بصيغة JSON فارغة (null).",
+        "effectiveInvalid": "يجب أن يكون تاريخ السريان تاريخًا صالحًا.",
+        "submitFailed": "تعذّر إرسال طلب الإعدادات.",
+        "settingsRequestRpcUnavailable": "خدمة طلبات الإعدادات قيد المزامنة. أعد المحاولة بعد بضع ثوانٍ.",
+        "unavailableTitle": "طلبات الإعدادات غير متاحة.",
+        "unavailableAction": "تأكد من الوصول إلى سجل الإعدادات، ثم حدّث الصفحة أو سجّل الدخول مرة أخرى.",
+        "scopeNotAllowed": "النطاق المختار غير متاح لفئة الإعدادات هذه."
       }
     },
     "settings": {},
     "manualReview": {
-      "description": "Manual review tasks routed from workflow approvals and exception handling.",
+      "description": "مهام المراجعة اليدوية المحالة من موافقات سير العمل ومعالجة الاستثناءات.",
       "sections": {
-        "resolveTitle": "Resolution",
-        "resolveDescription": "Approve or reject the workflow task."
+        "resolveTitle": "القرار",
+        "resolveDescription": "وافق على مهمة سير العمل أو ارفضها."
       },
       "errors": {
-        "loadUser": "Unable to load user.",
-        "invalidTaskId": "Task id is missing or invalid.",
-        "selectOutcome": "Select approved or rejected.",
-        "resolveFailed": "Unable to resolve manual review task."
+        "loadUser": "تعذّر تحميل المستخدم.",
+        "invalidTaskId": "معرّف المهمة مفقود أو غير صالح.",
+        "selectOutcome": "اختر «معتمد» أو «مرفوض».",
+        "resolveFailed": "تعذّر البتّ في مهمة المراجعة اليدوية."
       },
       "status": {
-        "unknown": "unknown"
+        "unknown": "غير معروف"
       },
       "blocked": {
-        "unavailable": "Resolution unavailable: {error}",
-        "noPermission": "You do not have permission to resolve manual review tasks.",
-        "alreadyResolved": "This task has already been resolved."
+        "unavailable": "البتّ غير متاح: {error}",
+        "noPermission": "ليست لديك صلاحية البتّ في مهام المراجعة اليدوية.",
+        "alreadyResolved": "تم البتّ في هذه المهمة بالفعل."
       },
       "labels": {
-        "status": "Status",
-        "assignedTo": "Assigned to {assignee}",
-        "queue": "Queue: {queue}",
-        "resolvedAt": "Resolved at {time}"
+        "status": "الحالة",
+        "assignedTo": "مُسندة إلى {assignee}",
+        "queue": "قائمة الانتظار: {queue}",
+        "resolvedAt": "تم البتّ في {time}"
       },
       "form": {
-        "blocked": "Resolution is not available for this task.",
+        "blocked": "البتّ غير متاح لهذه المهمة.",
         "outcome": {
-          "label": "Outcome",
-          "placeholder": "Choose outcome",
-          "approved": "Approved",
-          "rejected": "Rejected"
+          "label": "النتيجة",
+          "placeholder": "اختر النتيجة",
+          "approved": "معتمد",
+          "rejected": "مرفوض"
         },
         "notes": {
-          "label": "Resolution notes",
-          "placeholder": "Optional notes for the workflow log."
+          "label": "ملاحظات القرار",
+          "placeholder": "ملاحظات اختيارية لسجل سير العمل."
         },
         "actions": {
-          "resolve": "Resolve task",
-          "resolving": "Resolving…"
+          "resolve": "البتّ في المهمة",
+          "resolving": "جارٍ البتّ…"
         },
-        "hint": "Resolution outcomes are logged in decision history.",
+        "hint": "تُسجَّل نتائج البتّ في سجل القرارات.",
         "errors": {
-          "generic": "Resolution failed. Check inputs and try again."
+          "generic": "تعذّر البتّ. تحقق من المدخلات وحاول مرة أخرى."
         },
-        "success": "Resolution saved.",
+        "success": "تم حفظ القرار.",
         "unsavedWarning": "هل تريد مغادرة هذه المراجعة دون إرسال تغييراتك؟",
         "toast": {
           "submitted": "تم إرسال المراجعة",
