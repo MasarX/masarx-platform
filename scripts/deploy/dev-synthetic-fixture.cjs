@@ -165,6 +165,14 @@ function isStagingDeployRef(env) {
     && Boolean(env.STG_RELEASE_REF_PATTERN && env.GITHUB_REF?.match(env.STG_RELEASE_REF_PATTERN));
 }
 
+function verifyFixtureSession(session, userId, exitCode) {
+  mask(session?.access_token, exitCode);
+  mask(session?.refresh_token, exitCode);
+  const claims = decodeJwtPayload(session.access_token);
+  requireFixture(uuid.test(userId) && claims?.role === 'authenticated' && claims.sub === userId, exitCode);
+  return session;
+}
+
 async function withDevFixture(env, options, use) {
   const { prefix, marker, appMetadata, exit, allowStaging } = options;
   const projectRef = env.SUPABASE_PROJECT_REF;
@@ -245,13 +253,7 @@ async function withDevFixture(env, options, use) {
       `${projectUrl}/auth/v1/token?grant_type=password`, { apikey: anonKey }, exit.signIn, 'POST', credentials,
     )) => {
       try {
-        const session = await readSession();
-        const jwt = session?.access_token;
-        mask(jwt, exit.signIn);
-        mask(session?.refresh_token, exit.signIn);
-        const claims = decodeJwtPayload(jwt);
-        requireFixture(claims?.role === 'authenticated' && claims.sub === userId, exit.signIn);
-        return session;
+        return verifyFixtureSession(await readSession(), userId, exit.signIn);
       } catch {
         throw new FixtureError(exit.signIn);
       }
@@ -266,11 +268,13 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) throw failure;
+        if (!cleanupErrors.length) {
+          throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
+        }
       }
     }
   }
   return { result, error, cleanupErrors, cleaned: createAttempted && cleanupErrors.length === 0 };
 }
 
-module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, requireFixture, request, withDevFixture };
+module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture, request, verifyFixtureSession, withDevFixture };

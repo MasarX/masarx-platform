@@ -29,10 +29,10 @@ describe("createUiTranslator", () => {
     const en = createUiTranslator("ui", { locale: "en", messages: enMessages });
     const values = { label: "User", count: 3, total: 5 };
     for (const [path, expected] of [
-      ["contextStrip.copyAria", "\u200Fنسخ User"],
-      ["resourcePage.blocked.title", "\u200Fعرض المورد غير متاح لدورك."],
-      ["resourcePage.blocked.action", "\u200Fاطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."],
-      ["resourceTable.paging.title", "\u200Fترقيم الصفحات"],
+      ["contextStrip.copyAria", "نسخ User"],
+      ["resourcePage.blocked.title", "عرض المورد غير متاح لدورك."],
+      ["resourcePage.blocked.action", "اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."],
+      ["resourceTable.paging.title", "ترقيم الصفحات"],
     ] as const) {
       expect(t(path, values)).toBe(expected);
       expect(t(path, values).replace(/^\u200F/, "")).not.toBe(en(path, values));
@@ -175,7 +175,7 @@ describe("createUiTranslator", () => {
       messages: arMessages,
     });
 
-    expect(t("workflowFirst")).toBe("\u200Fقائم على سير العمل");
+    expect(t("workflowFirst")).toBe("قائم على سير العمل");
     expect(t("workflowFirst").replace(/^\u200F/, "")).not.toBe(enMessages.ui.common.workflowFirst);
   });
 

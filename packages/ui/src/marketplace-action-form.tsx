@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { Input } from "./input";
 import { Select } from "./select";
 import { Textarea } from "./textarea";
@@ -43,6 +44,7 @@ export function MarketplaceActionForm({
   fields,
 }: MarketplaceActionFormProps) {
   const router = useRouter();
+  const t = React.useMemo(() => createUiTranslator("ui.marketplace.actionForm"), []);
   const [state, formAction, isPending] = React.useActionState(action, initialState);
 
   React.useEffect(() => {
@@ -127,7 +129,7 @@ export function MarketplaceActionForm({
       })}
 
       <Button type="submit" disabled={isPending} data-testid={`${testIdPrefix}-submit`}>
-        {isPending ? "Saving..." : submitLabel}
+        {isPending ? t("saving") : submitLabel}
       </Button>
 
       {state.status === "error" ? (
@@ -135,7 +137,7 @@ export function MarketplaceActionForm({
           className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
           data-testid={`${testIdPrefix}-error`}
         >
-          {state.message ?? "Action failed."}
+          {state.message ?? t("failed")}
         </div>
       ) : null}
 
@@ -144,7 +146,7 @@ export function MarketplaceActionForm({
           className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm"
           data-testid={`${testIdPrefix}-success`}
         >
-          {state.message ?? "Action applied."}
+          {state.message ?? t("applied")}
         </div>
       ) : null}
     </form>

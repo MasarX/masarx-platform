@@ -16,12 +16,16 @@ import {
 } from "./marketplace-page-utils";
 import { formatUiError } from "./utils";
 import { labelFromKey } from "./resource-query";
+import { createUiTranslator } from "./i18n";
 
 type MarketplaceProviderWorkboardPageProps = {
   appBasePath: string;
   baseHref: string;
   testIdPrefix: string;
 };
+
+// Server actions cannot close over a translator function, so each one creates its own.
+const workboardTranslator = () => createUiTranslator("ui.marketplace.providerWorkboard");
 
 function parseProofRequirements(value: FormDataEntryValue | null) {
   return String(value ?? "").split(/[,\n]/u).map((entry) => entry.trim()).filter(Boolean);
@@ -32,8 +36,12 @@ export async function MarketplaceProviderWorkboardPage({
   baseHref,
   testIdPrefix,
 }: MarketplaceProviderWorkboardPageProps) {
+  const t = workboardTranslator();
+  // Strings shared with other marketplace pages are kept once under ui.marketplace.
+  const tMarketplace = createUiTranslator("ui.marketplace");
   const ui = createUiServerClient();
-  const workboard = await ui.marketplaceProviderWorkboard().catch(() => null);
+  // A failed read throws to the route error boundary (shared error state with retry), never empty lists (#1526).
+  const workboard = await ui.marketplaceProviderWorkboard();
   const workboardRecord = normalizeObject(workboard);
   const provider = normalizeObject(workboardRecord?.participant_profile);
   const requests = normalizeArray(workboardRecord?.visible_requests);
@@ -42,7 +50,7 @@ export async function MarketplaceProviderWorkboardPage({
   const workPackages = normalizeArray(workboardRecord?.work_packages);
   const availabilityWindows = normalizeArray(workboardRecord?.availability_windows);
   const lookupValues = async (category: string) =>
-    (await ui.listLookupValues?.(category).catch(() => [])) ?? [];
+    (await ui.listLookupValues?.(category)) ?? [];
   const [currencies, serviceLevels, rateBases] = await Promise.all([
     lookupValues("currency"),
     lookupValues("service_level"),
@@ -63,6 +71,7 @@ export async function MarketplaceProviderWorkboardPage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = workboardTranslator();
     const capacityResult = parseJsonValue(String(formData.get("capacity_json") ?? "{}"), {});
     if (!capacityResult.ok) return { status: "error", message: capacityResult.message };
     try {
@@ -77,13 +86,13 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Availability update failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.availabilityFailed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Availability update failed.") };
+      return { status: "error", message: formatUiError(error, t("errors.availabilityFailed")) };
     }
-    return { status: "success", message: "Availability window saved." };
+    return { status: "success", message: t("success.availabilitySaved") };
   }
 
   async function submitOffer(
@@ -91,6 +100,7 @@ export async function MarketplaceProviderWorkboardPage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = workboardTranslator();
     const requestId = String(formData.get("request_id") ?? "").trim();
     const termsResult = parseJsonValue(String(formData.get("terms_json") ?? "{}"), {});
     if (!termsResult.ok) return { status: "error", message: termsResult.message };
@@ -105,12 +115,12 @@ export async function MarketplaceProviderWorkboardPage({
       const rateBasis = String(formData.get("rate_basis") ?? "").trim();
       const serviceLevel = String(formData.get("service_level") ?? "").trim();
       if (!rawAmount || !Number.isFinite(amount) || amount < 0) {
-        return { status: "error", message: "Enter a valid non-negative price." };
+        return { status: "error", message: t("errors.invalidPrice") };
       }
       if (!currencies.some((row) => row.value === currency) ||
           !rateBases.some((row) => row.value === rateBasis) ||
           !serviceLevels.some((row) => row.value === serviceLevel)) {
-        return { status: "error", message: "Select a valid currency, rate basis, and service level." };
+        return { status: "error", message: t("errors.invalidLookups") };
       }
       const requirements = parseProofRequirements(formData.get("proof_requirements"));
       const notes = String(formData.get("terms_notes") ?? "").trim();
@@ -133,13 +143,13 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Offer failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.offerFailed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Offer failed.") };
+      return { status: "error", message: formatUiError(error, t("errors.offerFailed")) };
     }
-    return { status: "success", message: "Offer submitted." };
+    return { status: "success", message: t("success.offerSubmitted") };
   }
 
   async function respondToAward(
@@ -147,6 +157,7 @@ export async function MarketplaceProviderWorkboardPage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = workboardTranslator();
     try {
       const result = await createUiServerClient().marketplaceRespondToAward({
         awardId: String(formData.get("award_id") ?? "").trim(),
@@ -157,14 +168,14 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Award response failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.awardResponseFailed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Award response failed.") };
+      return { status: "error", message: formatUiError(error, t("errors.awardResponseFailed")) };
     }
     revalidatePath(`${appBasePath}/marketplace/contracts`);
-    return { status: "success", message: "Award response recorded." };
+    return { status: "success", message: t("success.awardRecorded") };
   }
 
   async function completeWorkPackage(
@@ -172,6 +183,7 @@ export async function MarketplaceProviderWorkboardPage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = workboardTranslator();
     const proofResult = parseJsonValue(String(formData.get("proof_json") ?? "{}"), {});
     if (!proofResult.ok) return { status: "error", message: proofResult.message };
     let proof = normalizeObject(proofResult.value) ?? {};
@@ -179,10 +191,10 @@ export async function MarketplaceProviderWorkboardPage({
       const quality = Number(String(formData.get("proof_quality") ?? "").trim());
       const feedback = Number(String(formData.get("feedback_score") ?? "").trim());
       if (!Number.isInteger(quality) || quality < 1 || quality > 5) {
-        return { status: "error", message: quality > 5 ? "Proof quality score must be at most 5." : "Proof quality score must be between 1 and 5." };
+        return { status: "error", message: quality > 5 ? t("errors.proofQualityMax") : t("errors.proofQualityRange") };
       }
       if (!Number.isInteger(feedback) || feedback < 1 || feedback > 5) {
-        return { status: "error", message: "Feedback score must be between 1 and 5." };
+        return { status: "error", message: t("errors.feedbackRange") };
       }
       const requirements = parseProofRequirements(formData.get("proof_requirements"));
       const notes = String(formData.get("completion_notes") ?? "").trim();
@@ -203,49 +215,49 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Completion failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.completionFailed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Completion failed.") };
+      return { status: "error", message: formatUiError(error, t("errors.completionFailed")) };
     }
-    return { status: "success", message: "Work package completion recorded." };
+    return { status: "success", message: t("success.completionRecorded") };
   }
 
   return (
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
-        title={stringValue(provider?.display_name) ?? "Provider workboard"}
-        description="Offers, pending awards, active work packages, and availability all stay on the same provider-facing marketplace surface."
+        title={stringValue(provider?.display_name) ?? t("title")}
+        description={t("description")}
       />
 
-      <Section title="Availability" collapsible={false}>
+      <Section title={t("availability.title")} collapsible={false}>
         <div className="grid gap-4 lg:grid-cols-[1fr,1fr]">
           <MarketplaceActionForm
             action={upsertAvailability}
-            submitLabel="Save availability"
+            submitLabel={t("availability.submit")}
             testIdPrefix={`${testIdPrefix}-availability`}
             fields={[
-              { name: "starts_at", label: "Starts at", kind: "datetime-local", required: true },
-              { name: "ends_at", label: "Ends at", kind: "datetime-local", required: true },
+              { name: "starts_at", label: t("fields.startsAt"), kind: "datetime-local", required: true },
+              { name: "ends_at", label: t("fields.endsAt"), kind: "datetime-local", required: true },
               {
                 name: "availability_status",
-                label: "Status",
+                label: t("fields.status"),
                 kind: "select",
                 defaultValue: "available",
                 options: [
-                  { label: "Available", value: "available" },
-                  { label: "Unavailable", value: "unavailable" },
-                  { label: "Reserved", value: "reserved" },
+                  { label: t("availability.statusAvailable"), value: "available" },
+                  { label: t("availability.statusUnavailable"), value: "unavailable" },
+                  { label: t("availability.statusReserved"), value: "reserved" },
                 ],
               },
-              { name: "capacity_json", label: "Capacity JSON", kind: "textarea", rows: 4, defaultValue: "{\"shipments\": 20}" },
+              { name: "capacity_json", label: t("fields.capacityJson"), kind: "textarea", rows: 4, defaultValue: "{\"shipments\": 20}" },
             ]}
           />
           <div className="grid gap-3">
             {availabilityWindows.length === 0 ? (
               <div className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
-                No availability windows are published yet.
+                {t("availability.empty")}
               </div>
             ) : (
               availabilityWindows.map((window) => (
@@ -261,9 +273,9 @@ export async function MarketplaceProviderWorkboardPage({
         </div>
       </Section>
 
-      <Section title="Visible requests" collapsible={false}>
+      <Section title={t("requests.title")} collapsible={false}>
         {requests.length === 0 ? (
-          <div className="text-sm text-ui-muted">No visible marketplace requests are currently available for this provider.</div>
+          <div className="text-sm text-ui-muted">{t("requests.empty")}</div>
         ) : (
           <div className="grid gap-4">
             {requests.map((request) => {
@@ -276,25 +288,25 @@ export async function MarketplaceProviderWorkboardPage({
                       {stringValue(request.request_kind_key) ? <Badge>{labelFromKey(String(request.request_kind_key))}</Badge> : null}
                     </div>
                     <div className="text-sm font-medium text-ui-ink">{stringValue(request.title) ?? requestId}</div>
-                    <div className="text-sm text-ui-muted">{stringValue(request.summary) ?? "No summary recorded."}</div>
+                    <div className="text-sm text-ui-muted">{stringValue(request.summary) ?? tMarketplace("requestWorkspace.noSummary")}</div>
                   </div>
                   <MarketplaceActionForm
                     action={submitOffer}
-                    submitLabel="Submit offer"
+                    submitLabel={t("requests.submitOffer")}
                     testIdPrefix={`${testIdPrefix}-offer-${requestId}`}
                     fields={[
                       { name: "request_id", kind: "hidden", defaultValue: requestId },
-                      { name: "message", label: "Message", kind: "textarea", rows: 3, placeholder: "Coverage, SLA, and notes" },
+                      { name: "message", label: t("fields.message"), kind: "textarea", rows: 3, placeholder: t("fields.messagePlaceholder") },
                       ...(hasOfferLookups ? [
-                        { name: "pricing_amount", label: "Amount", kind: "text" as const, required: true },
-                        lookupSelect("pricing_currency", "Currency", currencies),
-                        lookupSelect("rate_basis", "Rate basis", rateBases),
-                        lookupSelect("service_level", "Service level", serviceLevels),
-                        { name: "proof_requirements", label: "Proof requirements", kind: "textarea" as const },
-                        { name: "terms_notes", label: "Terms notes", kind: "textarea" as const },
+                        { name: "pricing_amount", label: t("fields.amount"), kind: "text" as const, required: true },
+                        lookupSelect("pricing_currency", t("fields.currency"), currencies),
+                        lookupSelect("rate_basis", t("fields.rateBasis"), rateBases),
+                        lookupSelect("service_level", t("fields.serviceLevel"), serviceLevels),
+                        { name: "proof_requirements", label: t("fields.proofRequirements"), kind: "textarea" as const },
+                        { name: "terms_notes", label: t("fields.termsNotes"), kind: "textarea" as const },
                       ] : [
-                        { name: "terms_json", label: "Terms JSON", kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ service_level: "same_day" }) },
-                        { name: "pricing_json", label: "Pricing JSON", kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ amount: 0, currency: "SAR" }) },
+                        { name: "terms_json", label: t("fields.termsJson"), kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ service_level: "same_day" }) },
+                        { name: "pricing_json", label: t("fields.pricingJson"), kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ amount: 0, currency: "SAR" }) },
                       ]),
                     ]}
                   />
@@ -305,9 +317,9 @@ export async function MarketplaceProviderWorkboardPage({
         )}
       </Section>
 
-      <Section title="Pending awards" collapsible={false}>
+      <Section title={t("awards.title")} collapsible={false}>
         {awards.length === 0 ? (
-          <div className="text-sm text-ui-muted">No awards are waiting for provider response.</div>
+          <div className="text-sm text-ui-muted">{t("awards.empty")}</div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {awards.map((award) => {
@@ -317,11 +329,11 @@ export async function MarketplaceProviderWorkboardPage({
                   <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
                     <Badge>{labelFromKey(stringValue(award.status) ?? "pending_acceptance")}</Badge>
                   </div>
-                  <div className="mt-3 text-sm text-ui-muted">{stringValue(award.award_reason) ?? "No award reason provided."}</div>
+                  <div className="mt-3 text-sm text-ui-muted">{stringValue(award.award_reason) ?? t("awards.noReason")}</div>
                   <div className="mt-4 grid gap-3 md:grid-cols-2">
                     <MarketplaceActionForm
                       action={respondToAward}
-                      submitLabel="Accept"
+                      submitLabel={t("awards.accept")}
                       testIdPrefix={`${testIdPrefix}-award-accept-${awardId}`}
                       fields={[
                         { name: "award_id", kind: "hidden", defaultValue: awardId },
@@ -330,7 +342,7 @@ export async function MarketplaceProviderWorkboardPage({
                     />
                     <MarketplaceActionForm
                       action={respondToAward}
-                      submitLabel="Reject"
+                      submitLabel={t("awards.reject")}
                       testIdPrefix={`${testIdPrefix}-award-reject-${awardId}`}
                       fields={[
                         { name: "award_id", kind: "hidden", defaultValue: awardId },
@@ -345,12 +357,12 @@ export async function MarketplaceProviderWorkboardPage({
         )}
       </Section>
 
-      <Section title="Contracts and active work" collapsible={false}>
+      <Section title={t("work.title")} collapsible={false}>
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="grid gap-3">
             {contracts.length === 0 ? (
               <div className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
-                No marketplace contracts are active for this provider.
+                {t("work.noContracts")}
               </div>
             ) : (
               contracts.map((contract) => {
@@ -362,7 +374,7 @@ export async function MarketplaceProviderWorkboardPage({
                     </div>
                     <div className="mt-3">
                       <Link className="text-sm font-medium text-ui-ink underline-offset-4 hover:underline" href={`${appBasePath}/marketplace/contracts/${contractId}`}>
-                        Open contract room
+                        {tMarketplace("requestWorkspace.contracts.open")}
                       </Link>
                     </div>
                   </div>
@@ -373,7 +385,7 @@ export async function MarketplaceProviderWorkboardPage({
           <div className="grid gap-4">
             {workPackages.length === 0 ? (
               <div className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
-                No active work packages have been materialized yet.
+                {t("work.noWorkPackages")}
               </div>
             ) : (
               workPackages.map((workPackage) => {
@@ -386,17 +398,17 @@ export async function MarketplaceProviderWorkboardPage({
                     <div className="mt-4">
                       <MarketplaceActionForm
                         action={completeWorkPackage}
-                        submitLabel="Mark complete"
+                        submitLabel={t("work.markComplete")}
                         testIdPrefix={`${testIdPrefix}-complete-${workPackageId}`}
                         fields={[
                           { name: "work_package_id", kind: "hidden", defaultValue: workPackageId },
                           ...(hasOfferLookups ? [
-                            { name: "proof_requirements", label: "Proof requirements", kind: "textarea" as const },
-                            { name: "proof_quality", label: "Proof quality", defaultValue: "5", required: true },
-                            { name: "feedback_score", label: "Feedback score", defaultValue: "5", required: true },
-                            { name: "completion_notes", label: "Completion notes", kind: "textarea" as const },
+                            { name: "proof_requirements", label: t("fields.proofRequirements"), kind: "textarea" as const },
+                            { name: "proof_quality", label: t("fields.proofQuality"), defaultValue: "5", required: true },
+                            { name: "feedback_score", label: t("fields.feedbackScore"), defaultValue: "5", required: true },
+                            { name: "completion_notes", label: t("fields.completionNotes"), kind: "textarea" as const },
                           ] : [
-                            { name: "proof_json", label: "Proof JSON", kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ proof_quality: 5, feedback_score: 5 }) },
+                            { name: "proof_json", label: t("fields.proofJson"), kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ proof_quality: 5, feedback_score: 5 }) },
                           ]),
                         ]}
                       />

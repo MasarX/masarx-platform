@@ -1,5 +1,4 @@
 /* eslint-disable no-console */
-const { spawnSync } = require('node:child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -299,22 +298,36 @@ if (violations.length) {
   process.exit(1);
 }
 
-if (scanArgs.length === 0) {
-  const extension = '{js,jsx,cjs,mjs,ts,tsx,cts,mts}';
-  const eslint = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
-  const result = spawnSync(process.execPath, [
-    eslint,
-    '--config', 'config/lint/eslint-test-timing.mjs',
-    '--no-error-on-unmatched-pattern',
-    `tests/**/*.${extension}`,
-    `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
-    `**/*.{test,spec,e2e}.${extension}`,
-    'config/tooling/jest*.{js,cjs,mjs,ts}',
-  ], { stdio: 'inherit' });
-  if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
-  console.log('[lint:frontend] Test timing OK');
+async function finish() {
+  if (scanArgs.length === 0) {
+    const { ESLint } = require('eslint');
+    const { requireTimingReasons } = await import('../../config/lint/eslint-test-timing.mjs');
+    const extension = '{js,jsx,cjs,mjs,ts,tsx,cts,mts}';
+    const eslint = new ESLint({
+      cwd: repoRoot,
+      overrideConfigFile: 'config/lint/eslint-test-timing.mjs',
+      errorOnUnmatchedPattern: false,
+    });
+    const results = requireTimingReasons(await eslint.lintFiles([
+      `tests/**/*.${extension}`,
+      `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
+      `**/*.{test,spec,e2e}.${extension}`,
+      'config/tooling/jest*.{js,cjs,mjs,ts}',
+    ]));
+    const formatter = await eslint.loadFormatter('stylish');
+    const output = await formatter.format(results);
+    if (output) process.stdout.write(output);
+    if (results.some(({ errorCount }) => errorCount > 0)) {
+      process.exitCode = 1;
+      return;
+    }
+    console.log('[lint:frontend] Test timing OK');
+  }
+
+  console.log('[lint:frontend] OK');
 }
 
-console.log('[lint:frontend] OK');
-process.exit(0);
+finish().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
