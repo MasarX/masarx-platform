@@ -396,6 +396,21 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
   }
 });
 
+test('DEV and staging install only the locked Landing build workspace', () => {
+  const manifest = require('../../../packages/landing-build/package.json');
+  const lock = require('../../../package-lock.json');
+  expect(lock.packages['packages/landing-build']).toMatchObject({
+    dependencies: manifest.dependencies,
+    devDependencies: manifest.devDependencies,
+  });
+  for (const job of ['landing', 'landing-stg']) {
+    const install = workflow.jobs[job].steps.find(step => step.name === 'Install locked Landing dependencies');
+    expect(install?.run).toBe(
+      'npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund',
+    );
+  }
+});
+
 test.each([['dev', 'landing'], ['stg', 'landing-stg']])(
   '%s Landing derives its intake endpoints and refuses a build without tracking',
   (environment, job) => {

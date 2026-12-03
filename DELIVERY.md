@@ -150,6 +150,8 @@ Store private hosting account and project identifiers used by DEV deploys as `de
 
 ### Hosted Landing endpoints
 
+DEV and staging install the [Landing build workspace](packages/landing-build/package.json) from the root lockfile before building Landing.
+
 The [shared Landing build](.github/workflows/deploy.yml) derives the contact, tenant signup, driver signup, driver application status and documents, and public tracking endpoints from the environment's browser-public `NEXT_PUBLIC_SUPABASE_URL`. Tracking uses `/functions/v1/public-shipment-tracking`, and the build step fails before building if `LANDING_TRACKING_ENDPOINT` is blank. DEV accepts explicit endpoint variables as overrides. Staging uses the derived endpoints after ingress has verified the staging Supabase origin. The build derives the client feed from the contact endpoint.
 
 ### DEV Management API credentials
