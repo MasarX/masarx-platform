@@ -175,7 +175,10 @@ export async function MarketplaceRequestCreatePage({
     if (createResult.ok === false || createError) {
       return {
         status: "error",
-        message: formatUiError(createError, t("errors.failed")),
+        message:
+          (typeof createError?.message === "string" && createError.message.trim()) ||
+          (typeof createError?.code === "string" && createError.code.trim()) ||
+          t("errors.failed"),
       };
     }
 
