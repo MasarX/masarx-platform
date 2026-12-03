@@ -74,7 +74,7 @@ describe("mapMobileV2TaskToRouteStop", () => {
 
   test.each([
     ["en", "12:05 PM"],
-    ["ar", "12:05 م"],
+    ["ar", "١٢:٠٥ م"],
   ] as const)("formats eta_iso in %s using the display time zone", (locale, expected) => {
     const stop = mapMobileV2TaskToRouteStop(
       makeTask({ eta_iso: "2026-05-17T09:05:00.000Z" }),

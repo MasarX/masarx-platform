@@ -1,5 +1,5 @@
 import type { MobileLocaleMode } from "../mobile-shell-display";
-import { STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
+import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
 import { AR_STRINGS } from "./strings-ar";
 import { EN_STRINGS, type FieldOpsStrings } from "./strings-en";
 
@@ -36,7 +36,7 @@ export function createFieldOpsTimeFormatter(locale: LocaleCode, timeZone?: strin
       hourCycle: "h12",
       hour: "numeric",
       minute: "2-digit",
-      numberingSystem: STATIC_NUMERAL_SYSTEM.default_numbering_system,
+      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
     });
     return { timeZone: zone, format: (date: Date) => clock.format(date) };
   } catch (error) {

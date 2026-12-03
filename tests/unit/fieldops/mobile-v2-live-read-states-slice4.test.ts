@@ -433,16 +433,16 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
   });
 
   test.each([
-    ["en", "3:42 PM", "2:00 PM"],
-    ["ar", "3:42 م", "2:00 م"],
-  ] as const)("Today: the showcase renders the fixture in %s", (locale, finish, active) => {
+    ["en", "3:42 PM", "2:00 PM", "km"],
+    ["ar", "٣:٤٢ م", "٢:٠٠ م", "كم"],
+  ] as const)("Today: the showcase renders the fixture in %s", (locale, finish, active, distanceUnit) => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
     const fixture = buildMobileV2PreviewToday(locale, "UTC");
     const text = collectText(MobileV2TodayScreen({ theme: THEME, locale, ...fixture }));
     expect(text).toContain(finish);
     expect(text).toContain(active);
-    expect(text).toContain(`${MOBILE_V2_PREVIEW_TODAY.distanceKm} km`);
+    expect(text).toContain(`${MOBILE_V2_PREVIEW_TODAY.distanceKm} ${distanceUnit}`);
     expect(text).toContain(MOBILE_V2_PREVIEW_TODAY.activeStop!.customer);
   });
 
