@@ -1,7 +1,7 @@
 // App.tsx - top-level providers: QueryClient + Router + i18n + Theme + Identity.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { RouterProvider, createRouter } from '@tanstack/react-router';
+import { RouterProvider, createRouter, useLocation } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { routeTree } from './routeTree.gen';
 import { I18nProvider, TenantTimeZoneSync, useI18n } from './lib/i18n';
@@ -31,14 +31,9 @@ const queryClient = new QueryClient({
 });
 
 function LegacyAwareNotFound() {
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const pathname = useLocation({ select: (location) => location.pathname });
   const target = resolveLegacyConsoleRoute(pathname);
   const { t } = useI18n();
-
-  useEffect(() => {
-    if (!target) return;
-    void router.navigate({ to: target, replace: true });
-  }, [target]);
 
   if (target) {
     return (

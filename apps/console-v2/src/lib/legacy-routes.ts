@@ -1,7 +1,7 @@
 import type { RoutePath } from './route-meta';
-import { trimTrailingSlashes } from './trim-trailing-slashes';
+import { trimTrailingSlashes } from './trim-trailing-slashes.ts';
 
-const LEGACY_RESOURCE_REDIRECTS = {
+export const LEGACY_RESOURCE_REDIRECTS = {
   addresses: '/network/geocoding',
   api_call_log: '/insights/api-gateway',
   api_route_packs: '/insights/api-gateway',
@@ -97,53 +97,130 @@ const LEGACY_RESOURCE_REDIRECTS = {
 
 export type LegacyConsoleResource = keyof typeof LEGACY_RESOURCE_REDIRECTS;
 
-const LEGACY_CONSOLE_ROUTE_REDIRECTS = {
-  '/console': '/',
-  '/dashboard': '/',
-  '/overview': '/',
-  '/console/dashboard': '/',
-  '/console/overview': '/',
-  '/console/workflows/queue': '/workflows/review-queue',
-  '/console/workflows/tasks': '/workflows/review-queue',
-  '/console/workflows/requests': '/workflows/review-queue',
-  '/console/workflows/templates': '/workflows/templates',
-  '/console/workflows/runs': '/workflows/runs',
-  '/organizations/requests': '/platform/organizations',
-  '/onboarding/readiness': '/platform/onboarding-readiness',
-  '/console/observability/workflow-runs': '/workflows/runs',
-  '/console/observability/domain-events': '/insights/domain-events',
-  '/console/security/audit-logs': '/insights/audit',
-  '/console/security/token-rotation': '/platform/access',
-  '/console/integrations/plugins': '/integrations/catalog',
-  '/console/integrations/provider-auth': '/integrations/credentials',
+const RESOURCE_PAGE_PATTERN = '/resources/:resource';
+const RESOURCE_SUBPAGE_PATTERN = '/resources/:resource/:subpage';
+
+// Sources use Next.js redirect syntax. Exact paths take precedence over parameterized pages.
+export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
+  '/': '/',
+  '/access': '/platform/access',
+  '/access-policy': '/platform/access',
+  '/access-policy/request': '/platform/access',
+  '/automation/marketplace': '/integrations/catalog',
+  '/automation/marketplace/:listing_id': '/integrations/catalog',
+  '/automation/marketplace/connections': '/integrations/credentials',
+  '/automation/marketplace/connections/manage': '/integrations/credentials',
+  '/automation/marketplace/install': '/integrations/catalog',
+  '/automation/marketplace/installs': '/integrations/catalog',
+  '/automation/marketplace/installs/manage': '/integrations/catalog',
+  '/automation/marketplace/publish': '/integrations/catalog',
+  '/automation/marketplace/reviews': '/integrations/catalog',
+  '/automation/marketplace/reviews/decide': '/integrations/catalog',
+  '/catalog/service-offerings': '/catalog/service-offerings',
+  '/commands': '/platform/commands',
+  '/commands/shipments.create': '/operate/shipments',
+  '/fleet/vehicles/new': '/operate/fleet/vehicles',
+  '/imports/new': '/platform/imports',
+  '/integrations/health': '/integrations/health',
+  '/integrations/mappings/new': '/integrations/mapping',
+  '/integrations/plugins': '/integrations/catalog',
+  '/integrations/plugins/:plugin_id': '/integrations/catalog',
+  '/integrations/plugins/:plugin_id/versions/:version': '/integrations/catalog',
+  '/integrations/plugins/new': '/integrations/plugin-studio',
+  '/integrations/provider-auth': '/integrations/credentials',
+  '/integrations/webhook-tester': '/integrations/webhook-tester',
   '/labels/designer': '/platform/labels',
-  '/console/labels/designer': '/platform/labels',
-  '/console/marketplace/contracts': '/network/marketplace',
-  '/console/marketplace/disputes': '/network/marketplace',
-  '/console/marketplace/participants': '/network/marketplace',
-  '/console/marketplace/reviews': '/network/marketplace',
-  '/console/marketplace/settlements': '/network/marketplace',
-  '/console/operations/customer-shipment-changes': '/operate/amend-cancel',
-  '/console/operations/public-tracking-requests': '/operate/tracking-map',
-  '/console/operations/exceptions/dispatch_exception_review': '/operate/exceptions',
-  '/console/operations/exceptions/dispatch_exception_review_mine': '/operate/exceptions',
-  '/console/operations/exceptions/mis_sort_exceptions': '/operate/exceptions',
-  '/console/operations/exceptions/sla_deadline_alerts': '/operate/exceptions',
-  '/console/operations/exceptions/unassigned_exceptions': '/operate/exceptions',
-  '/console/operations/exceptions/wrong_zone_exceptions': '/operate/exceptions',
-  '/console/operations/pickups/failures': '/operate/pickups',
-  '/console/operations/pickups/requests': '/operate/pickups',
-  '/console/operations/pickups/waves': '/operate/pickups',
-  '/console/organizations/requests': '/platform/organizations',
-  '/console/onboarding/readiness': '/platform/onboarding-readiness',
+  '/marketplace/cod-reconciliation': '/finance/cod',
+  '/marketplace/contracts': '/network/marketplace',
+  '/marketplace/contracts/:id': '/network/marketplace',
+  '/marketplace/disputes': '/finance/disputes',
+  '/marketplace/participants': '/network/marketplace',
+  '/marketplace/requests': '/network/marketplace',
+  '/marketplace/requests/:id': '/network/marketplace',
+  '/marketplace/requests/new': '/network/marketplace',
+  '/marketplace/reviews': '/network/participant-applications',
+  '/marketplace/settlements': '/network/marketplace',
+  '/observability/domain-events': '/insights/domain-events',
+  '/observability/domain-events/:event_id': '/insights/domain-events',
+  '/observability/trace/:correlation_id': '/insights/traces',
+  '/observability/workflow-runs': '/workflows/runs',
+  '/observability/workflow-runs/:run_id': '/workflows/runs',
+  '/onboarding/readiness': '/platform/onboarding-readiness',
+  '/operate/shipments': '/operate/shipments',
+  '/operations/customer-shipment-changes': '/support/cases',
+  '/operations/exceptions': '/operate/exceptions',
+  '/operations/exceptions/:resource': '/operate/exceptions',
+  '/operations/pickups/failures': '/operate/pickups',
+  '/operations/pickups/requests': '/operate/pickups',
+  '/operations/pickups/waves': '/operate/pickups',
+  '/operations/public-tracking-requests': '/support/cases',
+  '/operations/routes': '/operate/dispatch',
+  '/operations/routes/:resource': '/operate/dispatch',
+  '/operations/shipment-amend-cancel': '/operate/amend-cancel',
+  '/operations/tracking-map': '/operate/tracking-map',
+  '/organizations/readiness': '/platform/onboarding-readiness',
+  '/organizations/requests': '/platform/organizations',
+  '/reporting': '/insights/reporting',
+  [RESOURCE_PAGE_PATTERN]: '/',
+  '/security/audit-logs': '/insights/audit',
+  '/security/token-rotation': '/platform/access',
+  '/settings/request': '/platform/config',
+  '/signin': '/login',
+  '/workflows/bindings': '/workflows/bindings',
+  '/workflows/overlaps': '/workflows/templates',
+  '/workflows/queue': '/workflows/review-queue',
+  '/workflows/queue/:task_id': '/workflows/review-queue',
+  '/workflows/requests': '/workflows/review-queue',
+  '/workflows/runs': '/workflows/runs',
+  '/workflows/runs/:run_id': '/workflows/runs',
+  '/workflows/tasks': '/workflows/review-queue',
+  '/workflows/templates': '/workflows/templates',
+  '/workflows/templates/:template_id': '/workflows/templates',
+  '/workflows/templates/new': '/workflows/templates',
 } as const satisfies Record<string, RoutePath>;
 
+const exactPageRedirects = new Map<string, RoutePath>();
+const parameterizedRedirects: [string, RoutePath][] = [];
+for (const [resource, to] of Object.entries(LEGACY_RESOURCE_REDIRECTS)) {
+  exactPageRedirects.set(RESOURCE_PAGE_PATTERN.replace(':resource', resource), to);
+  parameterizedRedirects.push([RESOURCE_SUBPAGE_PATTERN.replace(':resource', resource), to]);
+}
+
+for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
+  if (source.includes('/:')) parameterizedRedirects.push([source, to]);
+  else exactPageRedirects.set(source, to);
+}
+
+const routePatterns = parameterizedRedirects.map(([source, to]) => [source.split('/'), to] as const);
+
 export function resolveLegacyConsoleResourceRoute(resource: string): RoutePath | null {
-  const key = resource.trim().toLowerCase();
-  return (LEGACY_RESOURCE_REDIRECTS as Record<string, RoutePath | undefined>)[key] ?? null;
+  const key = resource.trim().toLowerCase() as LegacyConsoleResource;
+  return Object.hasOwn(LEGACY_RESOURCE_REDIRECTS, key) ? LEGACY_RESOURCE_REDIRECTS[key] : null;
 }
 
 export function resolveLegacyConsoleRoute(path: string): RoutePath | null {
-  const key = trimTrailingSlashes(path.trim().toLowerCase()) || '/';
-  return (LEGACY_CONSOLE_ROUTE_REDIRECTS as Record<string, RoutePath | undefined>)[key] ?? null;
+  const pathname = trimTrailingSlashes(path.trim().toLowerCase()) || '/';
+  const key = pathname.replace(/^\/console(?=\/|$)/, '') || '/';
+  if (key === '/dashboard' || key === '/overview') return '/';
+
+  const segments = key.split('/');
+  const target = exactPageRedirects.get(key) ?? routePatterns.find(([parts]) =>
+    parts.length === segments.length && parts.every((part, index) =>
+      part.startsWith(':') ? Boolean(segments[index]) : part === segments[index],
+    ),
+  )?.[1];
+  return target && target !== pathname ? target : null;
+}
+
+export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
+  const origin = URL.parse(configuredOrigin);
+  if (origin?.protocol !== 'https:' || origin.origin !== configuredOrigin || origin.port) {
+    throw new Error('CONSOLE_V2_ORIGIN must be an HTTPS origin for legacy console redirects.');
+  }
+  return [...exactPageRedirects, ...parameterizedRedirects].map(([source, target]) => ({
+    source,
+    destination: `${origin.origin}${target}`,
+    permanent: false as const,
+    basePath: false as const,
+  }));
 }

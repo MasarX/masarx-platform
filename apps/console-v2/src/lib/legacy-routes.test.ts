@@ -1,11 +1,20 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { resolveLegacyConsoleResourceRoute, resolveLegacyConsoleRoute } from './legacy-routes';
+import {
+  buildLegacyConsoleHostRedirects,
+  LEGACY_RESOURCE_REDIRECTS,
+  resolveLegacyConsoleResourceRoute,
+  resolveLegacyConsoleRoute,
+} from './legacy-routes';
 
 describe('resolveLegacyConsoleResourceRoute', () => {
   it('maps legacy Console resource URLs to Console V2 modules', () => {
     expect(resolveLegacyConsoleResourceRoute('shipments')).toBe('/operate/shipments');
     expect(resolveLegacyConsoleResourceRoute('SHIPMENTS')).toBe('/operate/shipments');
     expect(resolveLegacyConsoleResourceRoute('drivers')).toBe('/operate/fleet/drivers');
+    expect(resolveLegacyConsoleResourceRoute('users')).toBe('/platform/users');
     expect(resolveLegacyConsoleResourceRoute('organizations')).toBe('/platform/organizations');
     expect(resolveLegacyConsoleResourceRoute('tenant-signup-requests')).toBe('/platform/organizations');
     expect(resolveLegacyConsoleResourceRoute('tenant_signup_requests')).toBe('/platform/organizations');
@@ -96,7 +105,10 @@ describe('resolveLegacyConsoleRoute', () => {
     expect(resolveLegacyConsoleRoute('/console/workflows/queue')).toBe('/workflows/review-queue');
     expect(resolveLegacyConsoleRoute('/console/workflows/templates')).toBe('/workflows/templates');
     expect(resolveLegacyConsoleRoute('/console/onboarding/readiness')).toBe('/platform/onboarding-readiness');
-    expect(resolveLegacyConsoleRoute('/console/operations/customer-shipment-changes')).toBe('/operate/amend-cancel');
+    for (const prefix of ['', '/console']) {
+      expect(resolveLegacyConsoleRoute(`${prefix}/operations/customer-shipment-changes`)).toBe('/support/cases');
+      expect(resolveLegacyConsoleRoute(`${prefix}/operations/public-tracking-requests`)).toBe('/support/cases');
+    }
     expect(resolveLegacyConsoleRoute('/console/operations/exceptions/unassigned_exceptions')).toBe('/operate/exceptions');
     expect(resolveLegacyConsoleRoute('/console/integrations/provider-auth')).toBe('/integrations/credentials');
     expect(resolveLegacyConsoleRoute('/console/security/audit-logs')).toBe('/insights/audit');
@@ -106,5 +118,108 @@ describe('resolveLegacyConsoleRoute', () => {
 
   it('fails closed for unknown legacy Console routes', () => {
     expect(resolveLegacyConsoleRoute('/console/unknown/route')).toBeNull();
+  });
+});
+
+const here = dirname(fileURLToPath(import.meta.url));
+const legacyFiles = readdirSync(join(here, '../../../console/app'), { recursive: true }).map(
+  (file) => file.split(sep).join('/'),
+);
+const legacyOrigin = 'https://console-v2.example';
+const hostRedirects = buildLegacyConsoleHostRedirects(legacyOrigin);
+const resourceTargets = new Map<string, string>(Object.entries(LEGACY_RESOURCE_REDIRECTS));
+
+function findHostRedirect(path: string) {
+  const segments = path.split('/');
+  return hostRedirects.find(({ source }) => {
+    const parts = source.split('/');
+    return parts.length === segments.length && parts.every((part, index) =>
+      part.startsWith(':') ? Boolean(segments[index]) : part === segments[index],
+    );
+  });
+}
+
+function legacySource(file: string) {
+  return '/' + file.replace(/(?:^|\/)(?:page\.tsx|route\.ts)$/, '').replace(/\[([^\]]+)\]/g, ':$1');
+}
+
+function v2RouteFile(target: string) {
+  return join(here, '../routes', target === '/' ? 'index.tsx' : `${target.slice(1)}.tsx`);
+}
+
+describe('Next.js Console route inventory', () => {
+  const pages = legacyFiles.filter((file) => /(?:^|\/)page\.tsx$/.test(file));
+  const handlers = legacyFiles.filter((file) => /(?:^|\/)route\.ts$/.test(file));
+  const exclusions: Record<string, string> = {
+    '/api/automation-marketplace/oauth/callback': 'Completes the OAuth exchange on the issuing host.',
+    '/api/automation-marketplace/oauth/refresh': 'Refreshes the existing OAuth connection.',
+    '/api/automation-marketplace/oauth/start': 'Starts the OAuth exchange on the issuing host.',
+    '/api/automation-marketplace/oauth-stub/authorize': 'Handles authorization for the OAuth test flow.',
+    '/api/automation-marketplace/oauth-stub/token': 'Handles the token exchange for the OAuth test flow.',
+    '/api/resource-download': 'Returns a resource download.',
+    '/api/resource-import': 'Handles the existing import request.',
+    '/api/tenant-user-invite': 'Handles the existing invite request.',
+    '/api/ui-event': 'Accepts console event requests.',
+    '/auth/callback': 'Exchanges the code for the Next.js Console session.',
+    '/auth/invite-confirm': 'Confirms invites against the Next.js Console session.',
+    '/auth/sign-out': 'Clears the Next.js Console session.',
+  };
+
+  it.each(pages)('maps %s to an existing V2 route on both hosts', (file) => {
+    const source = legacySource(file);
+    const path = source.replace(/:[^/]+/g, 'sample-id');
+    const rule = findHostRedirect(path);
+    expect(rule, `No host redirect for ${source}`).toBeDefined();
+
+    const target = new URL(rule!.destination).pathname;
+    const [, section, resource] = source.split('/');
+    const resourceTarget = section === 'resources' ? resourceTargets.get(resource) : undefined;
+    if (resourceTarget) expect(target).toBe(resourceTarget);
+    expect(resolveLegacyConsoleRoute(path) ?? path).toBe(target);
+    expect(existsSync(v2RouteFile(target)), `No V2 route file for ${target}`).toBe(true);
+  });
+
+  it.each(Object.entries(LEGACY_RESOURCE_REDIRECTS))('maps %s pages to the same V2 workspace', (resource, target) => {
+    const resourcePage = `/resources/${resource}`;
+    for (const path of [resourcePage, `${resourcePage}/sample-subpage`]) {
+      expect(findHostRedirect(path)?.destination, path).toBe(legacyOrigin + target);
+      expect(resolveLegacyConsoleRoute(path), path).toBe(target);
+    }
+  });
+
+  it('documents every server handler exclusion and keeps the FieldOps mount out of the map', () => {
+    expect(handlers.map(legacySource).sort()).toEqual(Object.keys(exclusions).sort());
+    for (const path of [...handlers.map(legacySource), '/fieldops', '/fieldops/index.html']) {
+      expect(findHostRedirect(path), path).toBeUndefined();
+      expect(resolveLegacyConsoleRoute(path), path).toBeNull();
+    }
+  });
+
+  it.each([
+    ['/integrations/plugins/new', '/integrations/plugin-studio'],
+    ['/integrations/plugins/example/versions/v1', '/integrations/catalog'],
+    ['/operations/routes/route_runs', '/operate/dispatch'],
+    ['/resources/shipments', '/operate/shipments'],
+    ['/resources/warehouse_transfers', '/platform/warehouse'],
+    ['/resources/unknown-resource', '/'],
+  ])('resolves %s before dynamic fallbacks when paths overlap', (source, target) => {
+    expect(resolveLegacyConsoleRoute(source)).toBe(target);
+    expect(findHostRedirect(source)?.destination).toBe(legacyOrigin + target);
+  });
+
+  it('leaves subpages of unknown resources unmapped', () => {
+    const path = '/resources/unknown-resource/sample-subpage';
+    expect(findHostRedirect(path)).toBeUndefined();
+    expect(resolveLegacyConsoleRoute(path)).toBeNull();
+  });
+
+  it('only builds temporary redirects with an HTTPS origin', () => {
+    expect(hostRedirects.every((rule) => !rule.permanent && !rule.basePath)).toBe(true);
+    for (const rule of hostRedirects) {
+      expect(existsSync(v2RouteFile(new URL(rule.destination).pathname)), rule.source).toBe(true);
+    }
+    for (const invalid of ['', 'http://console-v2.example', 'https://console-v2.example/login']) {
+      expect(() => buildLegacyConsoleHostRedirects(invalid)).toThrow('CONSOLE_V2_ORIGIN');
+    }
   });
 });

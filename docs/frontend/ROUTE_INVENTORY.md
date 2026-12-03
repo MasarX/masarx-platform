@@ -3,7 +3,9 @@
 Generated: 2026-02-15
 Updated: 2026-08-16 (Added the canonical Console service-offering catalog route)
 
-## Summary
+## Snapshot summary
+
+The tables below describe the recorded Next.js Console and Portal snapshot. The current redirect inventory is derived from the route files.
 
 | App     | Route Count |
 |---------|-------------|
@@ -21,6 +23,14 @@ All page routes use the `withConsoleConfig` or `withPortalConfig` HOC pattern. M
 - Success: Normal data-present rendering path
 
 ---
+
+## Console transition to V2
+
+The [legacy redirect map](../../apps/console-v2/src/lib/legacy-routes.ts) handles root paths from the Next.js Console and older `/console` bookmarks. V2 replaces a matching legacy URL in browser history and carries its query parameters to the target. Customer shipment changes and public tracking requests both land in Support Cases. Detail URLs land on the corresponding V2 list or workspace. Known resource keys use their workbench, and unmapped resource keys land on the dashboard.
+
+The workflow overlap explorer points to Workflow Templates. Automation marketplace links point to Integration Catalog or Credentials for connection links. These destinations are navigation fallbacks. Feature coverage and retirement decisions are tracked in [#1727](https://github.com/MasarX/masarx-platform/issues/1727).
+
+At the soak, the `CONSOLE_V2_LEGACY_REDIRECTS` environment variable enables temporary host redirects when set to `true`. The Next.js build uses the existing Console V2 origin for that deployment environment. API and auth handlers stay on the Next.js host, as does `/fieldops/` wherever FieldOps web is hosted there. The [route inventory test](../../apps/console-v2/src/lib/legacy-routes.test.ts) discovers Console pages and handlers from disk and checks their redirect destinations or documented exclusions.
 
 ## Console Routes
 

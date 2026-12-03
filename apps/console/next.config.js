@@ -23,6 +23,7 @@ const publicEnv = {
 };
 const securityHeaders = buildStaticSecurityHeaders();
 const fieldopsDevHosting = isFieldopsDevHosting({ env: process.env, workspace: "@masarx/console" });
+const legacyRedirectsEnabled = process.env.CONSOLE_V2_LEGACY_REDIRECTS === "true";
 const fieldopsHeaders = fieldopsDevHosting ? buildSecurityHeaders({
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
   nodeEnv: "production",
@@ -48,16 +49,24 @@ const nextConfig = {
     "@masarx/config"
   ],
   env: publicEnv,
+  ...(fieldopsDevHosting || legacyRedirectsEnabled ? {
+    async redirects() {
+      const legacyRedirects = legacyRedirectsEnabled
+        ? require("../console-v2/src/lib/legacy-routes.ts").buildLegacyConsoleHostRedirects(process.env.CONSOLE_V2_ORIGIN)
+        : [];
+      return [
+        ...(fieldopsDevHosting ? [
+          // Next permits an optional final slash; anchor the parameter to avoid redirecting /fieldops/ to itself.
+          { source: "/:path(fieldops$)", destination: "/fieldops/", permanent: false },
+          { source: "/:path((?!fieldops/$).+)/", destination: "/:path", permanent: true },
+        ] : []),
+        ...legacyRedirects,
+      ];
+    },
+  } : {}),
   ...(fieldopsDevHosting ? {
     // Preserve Next's canonical redirects except the directory used by the PWA scope.
     skipTrailingSlashRedirect: true,
-    async redirects() {
-      return [
-        // Next permits an optional final slash; anchor the parameter to avoid redirecting /fieldops/ to itself.
-        { source: "/:path(fieldops$)", destination: "/fieldops/", permanent: false },
-        { source: "/:path((?!fieldops/$).+)/", destination: "/:path", permanent: true },
-      ];
-    },
     async rewrites() {
       return { beforeFiles: [{ source: "/fieldops/", destination: "/fieldops/index.html" }] };
     },
