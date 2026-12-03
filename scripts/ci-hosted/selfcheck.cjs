@@ -231,7 +231,18 @@ assert.deepEqual(affected(['playwright.landing.config.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['apps/console/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_console']);
 assert.deepEqual(affected(['apps/portal/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_portal']);
 assert.deepEqual(affected(['apps/landing/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_landing', 'e2e']);
-assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing']);
+assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui']);
+assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts', 'apps/portal/app/page.tsx']),
+  ['typecheck', 'unit', 'ui', 'build_portal']);
+for (const [file, journeys] of [
+  ['playwright.fieldops.config.ts', ['signed_in_browser']],
+  ['tests/fieldops-e2e/fieldops-driver-smoke.spec.ts', ['signed_in_browser']],
+  ['tests/e2e/fieldops-e2e-detox/fixture.e2e.js', ['fieldops_android_detox', 'fieldops_android_detox_writes']],
+]) {
+  assert.deepEqual(affected([file]), ['unit'], file);
+  assert.deepEqual(journeyGates.filter(gate => select([file])[gate]), journeys, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 assert.deepEqual(affected(['tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 const scopedJourneys = ['signed_in_browser', 'fieldops_android_detox_writes'];
