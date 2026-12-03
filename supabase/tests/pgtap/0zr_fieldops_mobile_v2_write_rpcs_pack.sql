@@ -21,7 +21,21 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(122);
+SELECT plan(128);
+
+WITH routines(label, signature) AS (VALUES
+  ('terms', 'public.resolve_route_stop_payment_terms_v1(uuid,uuid,uuid,uuid,numeric,text)'),
+  ('validation', 'public.assert_route_stop_completion_payload_v1(uuid,text,jsonb)'),
+  ('proof', 'public.submit_fieldops_proof_v1(uuid,text,jsonb,uuid)'),
+  ('detail', 'public.resolve_fieldops_stop_detail_v1(uuid,text,jsonb)')
+), encoded AS (
+  SELECT label, replace(encode(convert_to(pg_get_functiondef(signature::regprocedure), 'UTF8'), 'base64'), chr(10), '') AS ddl
+  FROM routines
+)
+SELECT 'CATALOG1568/' || label || '/' || part || '/' || substr(ddl, part, 2400)
+FROM encoded CROSS JOIN LATERAL generate_series(1, length(ddl), 2400) AS parts(part)
+ORDER BY label, part;
+
 
 WITH named_first_tenant AS (
   SELECT o.id
@@ -892,6 +906,31 @@ BEGIN
     'resolve_fieldops_tasks_v1 exposes done status, CTA, and tone for Route tab readback'
   );
 
+  PERFORM public.upsert_settings_value_v1(
+    'cod_policy', 'tenant', v_org,
+    (SELECT cached_value - 'currency' FROM public.settings
+     WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
+    1, 'pgTAP collection currency without policy override'
+  );
+  PERFORM public.upsert_settings_value_v1(
+    'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP default collection currency'
+  );
+  PERFORM is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, NULL)->>'currency',
+    'AED', 'closeout uses the global currency when the shipment and payment policy have no currency'
+  );
+  PERFORM is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, 'KWD')->>'currency',
+    'KWD', 'closeout keeps the recorded shipment currency ahead of the global default'
+  );
+  DELETE FROM public.settings
+   WHERE category = 'tenant_currency' AND scope_type = 'global' AND scope_id IS NULL;
+  UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship_cod AND client_id = v_client;
+  PERFORM is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, NULL)->>'currency',
+    NULL::text, 'payment terms leave currency unrecorded when configuration is absent'
+  );
+
   v_resp := public.submit_fieldops_proof_v1(
     v_stop_cod,
     'delivered',
@@ -929,6 +968,15 @@ BEGIN
   PERFORM ok(
     (v_resp ? 'shipment_action_id') AND (v_resp->>'workflow_status') = 'completed',
     'submit_fieldops_proof_v1 COD path returns canonical closeout readback'
+  );
+  PERFORM is(
+    (SELECT sa.payment_currency FROM public.shipment_actions AS sa
+     WHERE sa.id = (v_resp->>'shipment_action_id')::uuid AND sa.shipment_id = v_ship_cod),
+    NULL::text, 'delivered cash is stored without a guessed currency'
+  );
+  PERFORM is(
+    (SELECT collected_amount FROM public.fieldops_cash_drop_route_totals_v1(v_org, v_run) WHERE currency IS NULL),
+    42.50::numeric, 'collected cash reaches the unrecorded route currency bucket'
   );
   PERFORM ok(
     EXISTS (
@@ -985,6 +1033,10 @@ BEGIN
     AND (v_stop_detail #>> '{paymentCollection,changeDueAmount}')::numeric = 7.50
     AND v_stop_detail #>> '{paymentCollection,source}' = 'shipment_action',
     'resolve_fieldops_stop_detail_v1 exposes COD collection amounts for same-screen native readback'
+  );
+  PERFORM ok(
+    v_stop_detail #>> '{paymentCollection,currency}' IS NULL AND v_stop_detail #>> '{cod,currency}' IS NULL,
+    'completed-stop readback presents the collection without a guessed currency'
   );
 
   PERFORM throws_ok(
