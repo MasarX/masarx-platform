@@ -47,6 +47,8 @@ jobs:
         id: node
         env:
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
         with:
           node-version-file: .nvmrc
           cache: npm
