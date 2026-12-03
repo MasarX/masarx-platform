@@ -978,6 +978,7 @@ export const EN_STRINGS = {
     partialDeliveryRecorded: "Partial delivery recorded",
     actionLoggedOne: "Action logged: {status} - {count} update",
     actionLoggedOther: "Action logged: {status} - {count} updates",
+    actionStatus: { synced: "synced", queued_offline: "queued offline", queued_pending_sync: "pending sync", retryable_failure: "retry needed", readback_mismatch: "needs review" },
     eta: "ETA",
     etaMinutes: "+{n}m",
     etaNow: "now",

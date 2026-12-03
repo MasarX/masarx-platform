@@ -980,6 +980,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     partialDeliveryRecorded: "تم تسجيل تسليم جزئي",
     actionLoggedOne: "تم تسجيل الإجراء: {status} - {count} تحديث",
     actionLoggedOther: "تم تسجيل الإجراء: {status} - {count} تحديثات",
+    actionStatus: { synced: "تمت المزامنة", queued_offline: "في الانتظار دون اتصال", queued_pending_sync: "بانتظار المزامنة", retryable_failure: "تلزم إعادة المحاولة", readback_mismatch: "يحتاج إلى مراجعة" },
     eta: "الوصول المتوقع",
     etaMinutes: "+{n} د",
     etaNow: "الآن",

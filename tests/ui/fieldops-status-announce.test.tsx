@@ -75,15 +75,15 @@ function podScreen(locale: string, onCaptureArtifact?: () => Promise<never>) {
 }
 
 test.each([
-  ["en-SA", EN_STRINGS.stop, "1"],
-  ["ar-SA", AR_STRINGS.stop, "١"],
-])("the stop action readback is a polite live region, announced on iOS when it appears (%s)", (locale, strings, count) => {
+  ["en-SA", EN_STRINGS.stop, "1", "synced"],
+  ["ar-SA", AR_STRINGS.stop, "١", "تمت المزامنة"],
+])("the stop action readback is a polite live region, announced on iOS when it appears (%s)", (locale, strings, count, label) => {
   Platform.OS = "ios";
   const view = render(stopScreen(locale, null));
   expect(announce).not.toHaveBeenCalled();
 
   view.rerender(stopScreen(locale, { status: "synced", eventType: null, eventCount: 1 }));
-  const text = strings.actionLoggedOne.replace("{status}", "synced").replace("{count}", count);
+  const text = strings.actionLoggedOne.replace("{status}", label).replace("{count}", count);
   expect(screen.getByText(text)).toHaveAttribute("aria-live", "polite");
   expect(announce).toHaveBeenCalledTimes(1);
   expect(announce).toHaveBeenCalledWith(text);

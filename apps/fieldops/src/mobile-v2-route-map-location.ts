@@ -85,10 +85,11 @@ export function formatMobileV2SaveLocationMessage(
 export function formatMobileV2SaveLocationToast(
   stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
   strings: FieldOpsStrings,
+  locale?: string,
 ): string {
   if (stop === null) return strings.routeMap.routeLocationSaved;
   // shortcut: the stop label has no bidi isolation because FieldOps has no isolation helper yet; add one when a second caller needs it.
-  const label = formatMobileV2SavedStopLabel(stop, strings);
+  const label = formatMobileV2SavedStopLabel(stop, strings, locale);
   return strings.routeMap.locationSavedForStop.replace("{stop}", () => label);
 }
 

@@ -449,11 +449,13 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           ? { label: strings.stop.partialDeliveryRecorded, icon: "alert" as const, tone: "warning" as const }
           : null;
   const intentReadback = props.intentReadback ?? null;
+  const actionStatus: Readonly<Record<string, string>> = strings.stop.actionStatus;
   const actionLoggedText =
     intentReadback === null
       ? ""
       : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
-          .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
+          // An unknown server status shows the review label, never the raw value.
+          .replace("{status}", () => (Object.hasOwn(actionStatus, intentReadback.status) ? actionStatus[intentReadback.status] : strings.stop.actionStatus.readback_mismatch))
           .replace("{count}", () => formatMobileV2Number(intentReadback.eventCount, props.locale));
   const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
     resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);

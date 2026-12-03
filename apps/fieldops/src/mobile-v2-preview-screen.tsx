@@ -2095,7 +2095,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
-          message: formatMobileV2SaveLocationToast(selectedStop, strings),
+          message: formatMobileV2SaveLocationToast(selectedStop, strings, ctx.locale),
           kind: "success",
         });
       } catch (err) {
