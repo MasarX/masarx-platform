@@ -228,6 +228,14 @@ assert.deepEqual(affected(['docs/marketing/landing-v2/index.html']), ['unit', 'b
 assert.deepEqual(affected(['scripts/frontend/serve-landing.js']), ['unit', 'build_landing', 'e2e']);
 assert.deepEqual(affected(['tests/landing-e2e/synthetic.spec.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['playwright.landing.config.ts']), ['unit', 'e2e']);
+for (const [file, expected] of [
+  ['tests/speed-e2e/console-v2-speed-p75.spec.ts', ['build_console']],
+  ['tests/speed-e2e/portal-speed-p75.spec.ts', ['build_portal']],
+  ['tests/speed-e2e/measure-speed.ts', ['build_console', 'build_portal']],
+]) {
+  assert.deepEqual(affected([file]), expected, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
 assert.deepEqual(affected(['apps/console/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_console']);
 assert.deepEqual(affected(['apps/portal/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_portal']);
 assert.deepEqual(affected(['apps/landing/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_landing', 'e2e']);
