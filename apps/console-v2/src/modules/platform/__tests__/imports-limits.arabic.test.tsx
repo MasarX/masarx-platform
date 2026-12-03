@@ -91,7 +91,8 @@ describe('Import studio file type error in Arabic', () => {
   });
 
   it('names the rejected file type in Arabic', async () => {
-    const user = userEvent.setup();
+    // The input's accept attribute would drop the .txt file before the app's own type check runs.
+    const user = userEvent.setup({ applyAccept: false });
     renderWithProviders(<ImportsModule />, { locale: 'ar', capabilities: CAPS });
 
     await user.click(await screen.findByRole('button', { name: 'رفع ملف' }));
