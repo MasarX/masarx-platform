@@ -2,7 +2,15 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(32);
+SELECT plan(35);
+
+SELECT is(
+  encode(sha256(convert_to(split_part(pg_get_functiondef(
+    'public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'::regprocedure
+  ), '$function$', 2), 'UTF8')), 'hex'),
+  'f2431e64382f06640791db2c538a3ec241da7322061e6c87352cf1f8c747259c',
+  'the replayed route cash helper matches its source body'
+);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -225,6 +233,28 @@ BEGIN
   EXCEPTION WHEN SQLSTATE '22023' THEN
     PERFORM set_config('pgtap.cash_drop_unrecorded_signer', SQLERRM, true);
   END;
+
+  UPDATE public.shipment_actions
+     SET action_data = action_data || '{"task_event_payload":{"payment_collection":{"currency":"KWD"}}}'::jsonb
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
+  PERFORM is(api.resolve_fieldops_cash_drop_v1('driver', v_context)->'route_cash_totals',
+    current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',
+    'a task-event currency without an amount cannot label a different collection');
+
+  UPDATE public.shipment_actions
+     SET action_data = (action_data - 'delivery_completion') ||
+       '{"task_event_payload":{"payment_collection":{"collected_amount":17.375,"currency":"KWD"}}}'::jsonb
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
+  PERFORM results_eq(
+    format('SELECT * FROM public.fieldops_cash_drop_route_totals_v1(%L::uuid, %L::uuid) ORDER BY currency', v_org, v_route),
+    $expected$VALUES ('AED'::text, 100::numeric), ('KWD'::text, 17.375::numeric), ('SAR'::text, 50::numeric)$expected$,
+    'a task-event collection with its own amount and currency counts once'
+  );
+
+  UPDATE public.shipment_actions
+     SET action_data = (action_data - 'task_event_payload') ||
+       '{"delivery_completion":{"payment_collection":{"collected_amount":17.375}}}'::jsonb
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
 
   UPDATE public.shipment_actions
      SET action_data = jsonb_set(action_data, '{delivery_completion,payment_collection,collected_amount}', '0')
