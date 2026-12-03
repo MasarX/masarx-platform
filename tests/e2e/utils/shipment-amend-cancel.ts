@@ -63,7 +63,7 @@ async function provisionShipments(pool: Pool, supabaseUrl: string) {
         statement_timestamp() - make_interval(hours => $6::int))`,
     [allowed, blocked, organization.id, client.id, sender, policy.window_hours + 1],
   );
-  return { allowed, blocked, email, password };
+  return { allowed, blocked, email, password, userId: data.user.id };
 }
 
 export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, surface: Surface, operation: Operation) {
@@ -84,7 +84,7 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
     connectionTimeoutMillis: 5_000, query_timeout: 5_000,
   });
   try {
-    const { allowed, blocked, email, password } = await provisionShipments(pool, supabaseUrl);
+    const { allowed, blocked, email, password, userId } = await provisionShipments(pool, supabaseUrl);
     await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: surface });
 
     const basePath = surface === "portal" ? getPortalBasePath() : getConsoleBasePath();
@@ -129,13 +129,15 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
 
     const audit = await pool.query(
       `SELECT performed_by_system, action_data #>> '{audit_actor,source}' AS source,
-              action_data #>> '{audit_actor,surface}' AS surface
+              action_data #>> '{audit_actor,surface}' AS surface,
+              action_data #>> '{audit_actor,user_id}' AS user_id,
+              action_data #>> '{audit_actor,scope_type}' AS scope_type
          FROM public.shipment_actions
         WHERE shipment_id = $1::uuid AND action_type = $2`,
       [allowed, operation === "cancel" ? "delete" : "modify"],
     );
     const actor = `${surface}.shipment_amend_cancel`;
-    expect(audit.rows, "Exactly one audit action identifies the submitting surface").toEqual([{ performed_by_system: actor, source: actor, surface }]);
+    expect(audit.rows, "Exactly one audit action identifies the submitting surface and user").toEqual([{ performed_by_system: actor, source: actor, surface, user_id: userId, scope_type: "tenant" }]);
     await expect(page.getByTestId(`${prefix}-success`), "The shipment change reports completion in the UI").toContainText(
       operation === "modify" ? "Shipment modify completed." : "Shipment soft-cancel completed.",
     );
