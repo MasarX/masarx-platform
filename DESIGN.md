@@ -124,7 +124,7 @@ The landing build prepends the shared `--ui-*` declarations from `packages/ui/sr
 
 ### FieldOps V2 cash handover
 
-The COD ledger totals stops by currency. A handover records one of the route's COD currencies. For a route without COD, the signer uses the configured default currency. The latest-handoff card uses the saved currency. Records created by the previous signer display in SAR. Keep each amount and its currency together in right-to-left layouts.
+The COD ledger totals stops by currency. A handover records one of the route's COD currencies. For a route without COD, the signer uses the configured default currency. The latest-handoff card uses the saved currency. Records created by the previous signer display in SAR. Keep each amount and its currency together in right-to-left layouts. The ledger handover and End of Route reconciliation display saved times in the signed-in organization’s time zone and counts in the app language.
 
 ### FieldOps V2 navigation
 

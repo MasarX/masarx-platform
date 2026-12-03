@@ -1273,6 +1273,7 @@ export const EN_STRINGS = {
     },
   },
   eor: {
+    deliveryProgress: "{delivered}/{total} delivered",
     delivered: "Delivered",
     failed: "Failed",
     onTime: "On-time",
@@ -1287,6 +1288,7 @@ export const EN_STRINGS = {
     cashCountRecovery: "Complete the cash handover for each currency, then reopen this checklist.",
     legacyCashCounted: "Counted at handover: {amount} (currency not recorded)",
     reconSaved: "Latest reconciliation saved",
+    reconStates: { clean: "Clean", with_variances: "With Variances" },
     justNow: "Just now",
     parcels: "Parcels",
     mismatchUnit: "/{count} mismatch",
@@ -1304,6 +1306,7 @@ export const EN_STRINGS = {
     handBack: "Hand back & end shift",
   },
   cashDrop: {
+    ledgerSubtitle: "{count} cash stops - {amount} expected",
     countedEmpty: "Count the cash and enter the amount to submit",
     expectedAmount: "{amount} expected",
     submitted: "Cash drop submitted · {amount}",
@@ -1313,6 +1316,17 @@ export const EN_STRINGS = {
     collected: "Collected",
     expected: "Expected",
     variance: "Variance",
+  },
+  // The ledger card and stop rows; codLedger above stays the hero labels only.
+  codLedgerCard: {
+    handoffSaved: "Latest COD handoff saved",
+    handoffStates: { balanced: "Balanced", variance: "Variance" },
+    savedState: "Saved",
+    decisionSaved: "Decision {id} saved {time}",
+    perStop: "Per-stop ledger",
+    stopRef: "{id} · stop {seq}",
+    handOver: "Hand over to cashier",
+    handOverLabel: "Hand over collected cash to cashier",
   },
   loaderToday: {
     quickActionsErrorTitle: "Quick actions unavailable",
