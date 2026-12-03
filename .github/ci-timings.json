@@ -305,7 +305,14 @@
       "stack": {
         "p95_minutes": 5.55,
         "max_minutes": 5.55,
-        "p95_job": 142593963001
+        "p95_job": 142593963001,
+        "stage_max_seconds": {
+          "setup": 16,
+          "lockedDependencies": 44.531,
+          "isolatedSupabase": 265.730,
+          "teardown": 11.085,
+          "after_proof": 6
+        }
       }
     }
   },
