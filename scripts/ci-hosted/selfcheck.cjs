@@ -230,6 +230,18 @@ assert.deepEqual(affected(['tests/landing-e2e/synthetic.spec.ts']), ['unit', 'e2
 assert.deepEqual(affected(['playwright.landing.config.ts']), ['unit', 'e2e']);
 assert.deepEqual(affected(['apps/console/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_console']);
 assert.deepEqual(affected(['apps/portal/app/page.tsx']), ['typecheck', 'unit', 'ui', 'build_portal']);
+const browserSelection = (files, event) => {
+  const { e2e, landing_e2e, console_v2_e2e } = select(files, event);
+  return [e2e, landing_e2e, console_v2_e2e];
+};
+const consoleV2Source = 'apps/console-v2/src/synthetic.tsx';
+const landingSource = 'docs/marketing/landing-v2/index.html';
+assert.deepEqual(affected([consoleV2Source]), ['typecheck', 'unit', 'ui', 'build_console', 'e2e']);
+assert.deepEqual(browserSelection([consoleV2Source]), [true, false, true]);
+assert.deepEqual(browserSelection([landingSource]), [true, true, false]);
+assert.deepEqual(browserSelection([consoleV2Source, landingSource]), [true, true, true]);
+assert.deepEqual(browserSelection([consoleV2Source], 'merge_group'), [true, true, true]);
+assert.deepEqual(browserSelection(undefined), [true, true, true]);
 assert.deepEqual(affected(['apps/landing/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_landing', 'e2e']);
 assert.deepEqual(affected(['apps/fieldops/src/synthetic.ts']), ['typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing']);
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
