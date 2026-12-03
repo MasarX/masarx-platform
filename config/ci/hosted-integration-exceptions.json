@@ -1,5 +1,11 @@
 [
   {
+    "file": "tests/integration/label/arabic-render.test.js",
+    "runner": "Hosted integration",
+    "reason": "Existing rendering placeholder pending a redistributable font fixture",
+    "issue": "#514"
+  },
+  {
     "file": "tests/integration/workflows/communications.test.js",
     "runner": "Live-provider certification",
     "reason": "Sends a message through the provider sandbox",
