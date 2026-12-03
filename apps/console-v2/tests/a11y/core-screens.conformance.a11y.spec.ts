@@ -223,6 +223,8 @@ async function newlyClippedBySpacing(page: Page) {
         }
         const box = a.getBoundingClientRect();
         if ((clipX && (r.left < box.left - 1 || r.right > box.right + 1)) || (clipY && (r.top < box.top - 1 || r.bottom > box.bottom + 1))) return true;
+        // Text a scroll container moves out of view can still be scrolled to, as the reflow check allows.
+        if (/auto|scroll/.test(`${s.overflowX} ${s.overflowY}`)) break;
       }
       return false;
     }));

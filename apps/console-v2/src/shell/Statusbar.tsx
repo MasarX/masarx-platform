@@ -438,8 +438,6 @@ export function Statusbar({
         <span className="status-seg__value mono">{fill(t('shell.status.runs'), { n: metrics.activeWorkflowRuns })}</span>
       </button>
 
-      <div className="statusbar__spacer" />
-
       <span
         className="status-evidence mono"
         role="button"
