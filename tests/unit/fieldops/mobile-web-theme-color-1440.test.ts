@@ -5,16 +5,17 @@
 // until the V2 provider reports, and the static first-paint defaults match the
 // default V2 theme (Hi-Vis).
 
-import { renderHook } from "@testing-library/react";
+import { render, renderHook } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
+import { createElement } from "react";
 import { Platform } from "react-native";
 import * as ts from "typescript";
 
 import { toMobileV2SystemChrome } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import { MOBILE_V2_DEFAULT_THEME, MOBILE_V2_THEMES, type MobileV2ThemeKey } from "../../../apps/fieldops/src/mobile-v2-themes";
-import { useMobileWebThemeColor } from "../../../apps/fieldops/src/mobile-web-theme-color";
+import { MobileWebThemeColor, useMobileWebThemeColor } from "../../../apps/fieldops/src/mobile-web-theme-color";
 
 jest.mock("react-native", () => ({ Platform: { OS: "web" } }));
 
@@ -55,6 +56,12 @@ describe("web theme-color hook (#1440)", () => {
     expect(themeColor()).toBe("#000000");
   });
 
+  it("sets it from an element too, rendering nothing", () => {
+    const { container } = render(createElement(MobileWebThemeColor, { color: MOBILE_V2_THEMES.hivis.bg }));
+    expect(themeColor()).toBe(MOBILE_V2_THEMES.hivis.bg);
+    expect(container.innerHTML).toBe("");
+  });
+
   it("writes nothing off web", () => {
     (Platform as { OS: string }).OS = "ios";
     renderHook(() => useMobileWebThemeColor(MOBILE_V2_THEMES.light.bg));
@@ -63,32 +70,30 @@ describe("web theme-color hook (#1440)", () => {
 });
 
 describe("MobileThemeBoot web theme-color (#1440)", () => {
-  // Run the boot's theme-color call from App.tsx without its native dependencies.
+  // Evaluate the color the boot passes to <MobileWebThemeColor> in App.tsx, without its native dependencies.
   function bootThemeColor(cacheReady: boolean, reportedThemeMode: string | null): string | null {
     const appPath = resolve(fieldopsDir, "App.tsx");
-    const app = ts.createSourceFile(appPath, readFileSync(appPath, "utf8"), ts.ScriptTarget.Latest, true);
+    const app = ts.createSourceFile(appPath, readFileSync(appPath, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const boot = app.statements.find(
       (statement): statement is ts.FunctionDeclaration =>
         ts.isFunctionDeclaration(statement) && statement.name?.text === "MobileThemeBoot",
     );
-    const call = boot?.body?.statements.find(
-      (statement) =>
-        ts.isExpressionStatement(statement) &&
-        ts.isCallExpression(statement.expression) &&
-        ts.isIdentifier(statement.expression.expression) &&
-        statement.expression.expression.text === "useMobileWebThemeColor",
-    );
-    if (!call) throw new Error("MobileThemeBoot does not set the web theme-color");
-    const code = ts.transpileModule(`(cacheReady, reportedThemeMode, themeContextValue) => { ${call.getText(app)} }`, {
+    let color: ts.Expression | undefined;
+    const visit = (node: ts.Node): void => {
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(app) === "MobileWebThemeColor") {
+        const attribute = node.attributes.properties.find(
+          (property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(app) === "color",
+        );
+        if (attribute?.initializer && ts.isJsxExpression(attribute.initializer)) color = attribute.initializer.expression;
+      }
+      ts.forEachChild(node, visit);
+    };
+    if (boot) visit(boot);
+    if (!color) throw new Error("MobileThemeBoot does not set the web theme-color");
+    const code = ts.transpileModule(`(cacheReady, reportedThemeMode, themeContextValue) => (${color.getText(app)})`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText;
-    const colors: Array<string | null> = [];
-    runInNewContext(code, { useMobileWebThemeColor: (color: string | null) => colors.push(color) })(
-      cacheReady,
-      reportedThemeMode,
-      { tokens: { color: { pageBg: "app-page-bg" } } },
-    );
-    return colors[0];
+    return runInNewContext(code, {})(cacheReady, reportedThemeMode, { tokens: { color: { pageBg: "app-page-bg" } } });
   }
 
   it("follows the app theme while signed out or before the V2 provider reports", () => {

@@ -12,3 +12,9 @@ export function useMobileWebThemeColor(color: string | null): void {
     globalThis.document?.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
   }, [color]);
 }
+
+/** The same, as an element a parent renders (App.tsx MobileThemeBoot). */
+export function MobileWebThemeColor(props: { readonly color: string | null }): null {
+  useMobileWebThemeColor(props.color);
+  return null;
+}
