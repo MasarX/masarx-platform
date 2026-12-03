@@ -117,9 +117,11 @@ jobs:
         with:
           name: portal-journeys-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/portal-journey-results/*/*.png
-            ${{ runner.temp }}/portal-journey-results/*/*.json
-          if-no-files-found: ${{ steps.portal-journeys.outcome == 'success' && 'error' || 'ignore' }}
+            ${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.png
+            ${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.json
+            ${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.png
+            ${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.json
+          if-no-files-found: ${{ steps.portal-journeys.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
       - name: Dispose of the backend and generated data

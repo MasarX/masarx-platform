@@ -39,6 +39,18 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   }
 });
 
+test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const upload = workflow.jobs.fieldops.steps.find((step) => step.name === 'Upload Portal sender journey evidence');
+  expect(upload.if).toContain("steps.portal-journeys.outcome == 'failure'");
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.png',
+    '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.json',
+    '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.png',
+    '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.json',
+  ]);
+});
+
 test('selects the signed-in journey for affected PRs and every merge group', () => {
   expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);

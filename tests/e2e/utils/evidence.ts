@@ -241,6 +241,15 @@ function measureViewport(elements: Element[]) {
   });
 }
 
+export function portalTrackingEvidenceMask(page: Page) {
+  return [
+    page.locator("[data-evidence-mask]"),
+    page.getByTestId("portal-tracking-input"),
+    page.getByTestId("portal-tracking-query-readback"),
+    page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
+  ];
+}
+
 export async function captureRouteEvidence(
   page: Page,
   assertedLocator: Locator,
@@ -284,15 +293,10 @@ export async function captureRouteEvidence(
 
     failure = "CAPTURE_FAILED";
     const imagePath = info.outputPath(entry.image);
-    const mask = [page.locator("[data-evidence-mask]")];
+    const mask = args.route === "portal-tracking"
+      ? portalTrackingEvidenceMask(page)
+      : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
-    if (args.route === "portal-tracking") {
-      mask.push(
-        page.getByTestId("portal-tracking-input"),
-        page.getByTestId("portal-tracking-query-readback"),
-        page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
-      );
-    }
     await page.screenshot({
       path: imagePath,
       type: "png",

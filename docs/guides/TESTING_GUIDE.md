@@ -325,8 +325,10 @@ against the disposable backend. Sign-in uses generated sender accounts. The
 test searches by reference, checks the returned shipment and status, and
 verifies another sender's reference returns an empty result. The Portal
 journey artifact contains masked screenshots from the Arabic, right-to-left
-run on desktop and phone in light and dark. The nightly workflow runs this case
-through the hosted job, which provisions the exact sender accounts.
+run on desktop and phone in light and dark. A failed signed-in case records its
+checkpoint, completed checks and locator observations, with a masked screenshot
+when Chromium can capture it. The nightly workflow runs this case through the
+hosted job, which provisions the exact sender accounts.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
