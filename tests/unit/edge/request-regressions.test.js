@@ -541,7 +541,7 @@ describe('UI resource download storage paths', () => {
     ['registered resource', 'resource=exports&id=fixture'],
   ])('returns the browser Storage origin for %s', async (_case, query) => {
     const filePath = `${organizationId}/proof image.png`;
-    const storage = `/storage/v1/object/sign/reports/${filePath.replace(' ', '%20')}?token=${randomUUID()}`;
+    const storage = `/storage/v1/object/sign/reports/${encodeURI(filePath)}?token=${randomUUID()}`;
     const internal = 'http://gateway.example.test:8000';
     const browser = 'http://127.0.0.1:15421';
     const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: internal + storage }] }));
