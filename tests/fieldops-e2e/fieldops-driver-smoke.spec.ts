@@ -856,12 +856,13 @@ test.describe('rider pickup', () => {
         await page.getByRole('button', { name: menu, exact: true }).click();
         await page.getByRole('link', { name: label, exact: true }).click();
       };
-      const row = (tracking: string) => page.getByRole('button', { name: /^Open pickup / })
-        .filter({ has: page.getByText(tracking, { exact: true }) });
+      const row = (routeStopId: string) => page.getByRole('button', { name: /^Open pickup / })
+        .filter({ has: page.getByText(routeStopId, { exact: true }) });
       await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
-      await expect(row(rider.trackingNumber)).toBeVisible();
-      await expect(row(otherPickup.trackingNumber)).toHaveCount(0);
-      await row(rider.trackingNumber).click();
+      await expect(row(rider.routeStopId)).toBeVisible();
+      await expect(row(otherPickup.routeStopId)).toHaveCount(0);
+      await row(rider.routeStopId).click();
+      await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
 
       await page.getByRole('button', { name: EN_STRINGS.pickupDetail.scanParcelBarcode, exact: true }).click();
       const scanner = page.getByTestId('mobile-v2-stop-scan-scanner-input');
@@ -871,7 +872,10 @@ test.describe('rider pickup', () => {
         scanner.fill(rider.parcels[0].barcode).then(() => scanner.press('Enter')),
       ]);
       expect(scan.ok(), 'assigned pickup parcel scan succeeded').toBe(true);
-      await expect(page.getByTestId('mobile-v2-stop-scan-status')).toContainText(rider.parcels[0].barcode);
+      expect(scan.request().postDataJSON().p_scan.barcode).toBe(rider.parcels[0].barcode);
+      await expect(page.getByTestId('mobile-v2-stop-scan-status')).toHaveText(
+        EN_STRINGS.pickupDetail.scanPicked.replace('{picked}', '1').replace('{expected}', '1'),
+      );
       await scanSheet(page).click();
       await page.getByTestId('mobile-action-tasks.complete').click();
       await page.getByPlaceholder('Who received the pickup?').fill('Generated pickup contact');
@@ -885,7 +889,7 @@ test.describe('rider pickup', () => {
         ok: true, stop_id: rider.routeStopId, task_event_id: expect.stringMatching(opaqueId),
         workflow_run_id: expect.stringMatching(opaqueId), shipment_action_id: expect.stringMatching(opaqueId),
       });
-      await expect(row(rider.trackingNumber).getByText('Picked up', { exact: true })).toBeVisible();
+      await expect(row(rider.routeStopId).getByText('Picked up', { exact: true })).toBeVisible();
 
       const [persisted] = await Promise.all([page.waitForResponse(riderRead), page.reload()]);
       expect(persisted.ok(), 'pickup reload read succeeded').toBe(true);
@@ -920,7 +924,7 @@ test.describe('rider pickup', () => {
           await page.getByRole('button', { name: 'Show completed pickups', exact: true }).click();
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
-          await row(rider.trackingNumber).click();
+          await row(rider.routeStopId).click();
           const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', '1').replace('{expected}', '1');
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
