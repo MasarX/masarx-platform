@@ -108,6 +108,12 @@ describe('day1 onboarding pressure script', () => {
     const organizationDeletes = db.query.mock.calls.filter(([sql]) => sql.includes('DELETE FROM public.organizations'));
     expect(organizationDeletes).toEqual([[expect.stringContaining('DELETE FROM public.providers'), 'created-org']]);
     const [[cleanup]] = organizationDeletes;
+    expect(cleanup).toContain('DELETE FROM public.api_routes AS route');
+    expect(cleanup).toContain('binding.organization_id = $1::uuid');
+    expect(cleanup).toContain('binding.runtime_resource_id = route.id');
+    expect(cleanup).toContain("route.managed_by = 'integration_plugin'");
+    expect(cleanup).toContain('DELETE FROM public.api_route_packs AS pack');
+    expect(cleanup).toContain('route.id NOT IN (SELECT id FROM deleted_routes)');
     expect(cleanup).toContain('DELETE FROM public.webhook_sources');
     expect(cleanup).toContain('DELETE FROM public.mapping_configs');
   });

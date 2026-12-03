@@ -98,7 +98,7 @@ export function TableViewPanel({
             <div className="space-y-1 text-xs">
               {viewScopeValue ? (
                 <>
-                  <div className="text-[10px] font-medium text-ui-muted">
+                  <div className="text-xs font-medium text-ui-muted">
                     {t("views.scopeLabel")}
                   </div>
                   <div className="text-ui-ink">{viewScopeValue}</div>
@@ -106,7 +106,7 @@ export function TableViewPanel({
               ) : null}
               {settingsResolutionValue ? (
                 <>
-                  <div className="text-[10px] font-medium text-ui-muted">
+                  <div className="text-xs font-medium text-ui-muted">
                     {t("views.settingsResolutionLabel")}
                   </div>
                   <div className="font-mono text-ui-ink">

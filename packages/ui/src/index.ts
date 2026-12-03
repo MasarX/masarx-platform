@@ -214,4 +214,4 @@ export { labelFromKey } from "./resource-query";
 export { buildHref } from "./url";
 export { resolveSafeHref } from "./url-guard";
 export { useOptimisticMutation } from "./optimistic";
-export { cn, formatUiError } from "./utils";
+export { cn, formatUiError, isAccessRefusalUiError } from "./utils";
