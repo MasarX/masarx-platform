@@ -155,19 +155,23 @@ unzip() { printf 'unpacked\n'; }
       if: "${{ !cancelled() && steps.landing_install.outcome == 'success' }}",
       run: 'node scripts/ci-hosted/tasks.cjs build landing',
     });
-    for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
     expect(landing).toMatch(/^  retries: 0,$/m);
   });
 
-  test('fits the 20-job cap on pull request and merge group graphs with both Detox jobs', () => {
+  test('caps PR matrix concurrency and keeps both Detox jobs within the 20-job graph budget', () => {
     const jobs = Object.entries(workflow.jobs)
       .filter(([name]) => name !== 'visual-baselines' && name !== 'dependency-review')
-      .flatMap(([, job]) => job.uses
-        ? Object.values(yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', job.uses), 'utf8')).jobs)
-        : [job]);
-    const count = jobs.reduce((total, job) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
+      .flatMap(([name, job]) => job.uses
+        ? Object.entries(yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', job.uses), 'utf8')).jobs)
+        : [[name, job]]);
+    const matrices = jobs.filter(([, job]) => job.strategy?.matrix);
+    expect(Object.fromEntries(matrices.map(([name, job]) => [name, job.strategy['max-parallel']]))).toEqual({
+      'database-pgtap': "${{ github.event_name == 'pull_request' && 3 || 6 }}",
+      unit: "${{ github.event_name == 'pull_request' && 1 || 2 }}",
+    });
+    const count = jobs.reduce((total, [, job]) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
     // The largest PR also runs the single PR-only dependency review job.
     const largestGraphs = { pull_request: count + 1, merge_group: count };
     expect(largestGraphs).toEqual({ pull_request: 20, merge_group: 19 });
