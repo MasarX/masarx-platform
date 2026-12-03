@@ -2919,258 +2919,258 @@
       }
     },
     "access": {
-      "unknown": "unknown",
-      "title": "{appLabel} access",
-      "description": "Current identity and capability context.",
+      "unknown": "غير معروف",
+      "title": "الوصول في {appLabel}",
+      "description": "سياق الهوية والصلاحيات الحالي.",
       "errors": {
-        "loadContext": "Unable to load access context.",
-        "unavailable": "Access context unavailable. Sign in or confirm RLS/RPC availability."
+        "loadContext": "تعذّر تحميل سياق الوصول.",
+        "unavailable": "سياق الوصول غير متاح. سجّل الدخول مرة أخرى أو تأكّد من إمكانية الوصول إلى مساحة العمل هذه."
       },
       "scopeLabel": "{scopeType}: {scopeLabel}",
       "labels": {
-        "user": "User",
-        "role": "Role",
-        "org": "Org",
-        "scope": "Scope",
-        "locale": "Locale",
-        "timezone": "Timezone"
+        "user": "المستخدم",
+        "role": "الدور",
+        "org": "المؤسسة",
+        "scope": "النطاق",
+        "locale": "اللغة والمنطقة",
+        "timezone": "المنطقة الزمنية"
       },
-      "settingsResolution": "Settings resolution:",
+      "settingsResolution": "نتيجة تحديد الإعدادات:",
       "sections": {
         "contextTitle": "الهوية والنطاق"
       },
       "capabilities": {
-        "title": "Capabilities",
-        "empty": "No capabilities resolved for this session."
+        "title": "الصلاحيات",
+        "empty": "لم تُحدَّد أي صلاحيات لهذه الجلسة."
       }
     },
     "accessPolicy": {
-      "unknown": "unknown",
-      "title": "{appLabel} access policy",
-      "description": "Capability rules resolved for the current scope.",
+      "unknown": "غير معروف",
+      "title": "سياسة الوصول في {appLabel}",
+      "description": "قواعد الصلاحيات المحدَّدة للنطاق الحالي.",
       "errors": {
-        "load": "Unable to load access policy.",
-        "missingPayload": "Access policy payload is missing.",
-        "unavailable": "Access policy unavailable. Confirm permissions or resolver health."
+        "load": "تعذّر تحميل سياسة الوصول.",
+        "missingPayload": "بيانات سياسة الوصول مفقودة.",
+        "unavailable": "سياسة الوصول غير متاحة. تحقّق من الصلاحيات أو من سلامة خدمة تحديد السياسة."
       },
       "denied": {
-        "description": "You do not have permission to view the access policy for this scope."
+        "description": "ليست لديك صلاحية عرض سياسة الوصول لهذا النطاق."
       },
       "request": {
-        "label": "Request change",
-        "requiresCapability": "Requires {capability} capability."
+        "label": "طلب تغيير",
+        "requiresCapability": "يتطلب صلاحية {capability}."
       },
       "summary": {
         "title": "الملخص",
-        "scope": "Scope:",
-        "settingsResolution": "Settings resolution:"
+        "scope": "النطاق:",
+        "settingsResolution": "نتيجة تحديد الإعدادات:"
       },
       "capabilities": {
-        "title": "Capabilities ({count})",
-        "empty": "No capabilities defined."
+        "title": "الصلاحيات ({count})",
+        "empty": "لا توجد صلاحيات معرَّفة."
       },
       "roles": {
-        "title": "Roles ({count})",
-        "empty": "No roles defined.",
-        "capabilitiesEmpty": "No capabilities assigned."
+        "title": "الأدوار ({count})",
+        "empty": "لا توجد أدوار معرَّفة.",
+        "capabilitiesEmpty": "لا توجد صلاحيات مسندة."
       },
       "assignments": {
-        "title": "Assignments",
-        "empty": "No assignments configured."
+        "title": "الإسنادات",
+        "empty": "لا توجد إسنادات مُعدّة."
       },
       "denies": {
-        "title": "Deny rules ({count})",
-        "empty": "No deny overrides defined.",
-        "scope": "scope: {scopeType} {scopeId}"
+        "title": "قواعد الرفض ({count})",
+        "empty": "لا توجد تجاوزات رفض معرَّفة.",
+        "scope": "النطاق: {scopeType} {scopeId}"
       }
     },
     "accessPolicyEditor": {
       "common": {
-        "remove": "Remove"
+        "remove": "إزالة"
       },
       "confirm": {
-        "cancel": "Cancel",
-        "action": "Remove",
+        "cancel": "إلغاء",
+        "action": "إزالة",
         "role": {
-          "title": "Remove role {label}?",
-          "description": "This removes the role and unassigns it from users and user types."
+          "title": "إزالة الدور {label}؟",
+          "description": "يؤدي هذا إلى إزالة الدور وإلغاء إسناده من المستخدمين وأنواع المستخدمين."
         },
         "capability": {
-          "title": "Remove capability {label}?",
-          "description": "This removes the capability from the catalog and any roles that use it."
+          "title": "إزالة الصلاحية {label}؟",
+          "description": "يؤدي هذا إلى إزالة الصلاحية من الدليل ومن جميع الأدوار التي تستخدمها."
         }
       },
       "roles": {
-        "title": "Role catalog ({count})",
-        "subtitle": "Create and manage role keys and their assigned capabilities.",
-        "searchPlaceholder": "Search roles",
-        "empty": "No roles match your filter.",
+        "title": "دليل الأدوار ({count})",
+        "subtitle": "أنشئ مفاتيح الأدوار وأدِرها مع الصلاحيات المسندة إليها.",
+        "searchPlaceholder": "البحث في الأدوار",
+        "empty": "لا توجد أدوار تطابق عامل التصفية.",
         "add": {
-          "title": "Add role",
+          "title": "إضافة دور",
           "keyPlaceholder": "role_key",
-          "keyAria": "Role key",
-          "labelPlaceholder": "Role label",
-          "labelAria": "Role label",
-          "descriptionPlaceholder": "Role description",
-          "descriptionAria": "Role description",
-          "action": "Add role"
+          "keyAria": "مفتاح الدور",
+          "labelPlaceholder": "اسم الدور",
+          "labelAria": "اسم الدور",
+          "descriptionPlaceholder": "وصف الدور",
+          "descriptionAria": "وصف الدور",
+          "action": "إضافة دور"
         },
         "details": {
-          "title": "Role details",
-          "key": "Key",
-          "label": "Label",
-          "description": "Description"
+          "title": "تفاصيل الدور",
+          "key": "المفتاح",
+          "label": "الاسم",
+          "description": "الوصف"
         },
         "capabilities": {
-          "title": "Capabilities",
-          "fullAccess": "Full access (*)",
-          "searchPlaceholder": "Search capabilities",
-          "empty": "No capabilities available."
+          "title": "الصلاحيات",
+          "fullAccess": "وصول كامل (*)",
+          "searchPlaceholder": "البحث في الصلاحيات",
+          "empty": "لا توجد صلاحيات متاحة."
         },
-        "remove": "Remove role",
+        "remove": "إزالة الدور",
         "assignedCount": "الصلاحيات المسندة: {count}",
-        "selectHint": "Select a role to edit capabilities.",
+        "selectHint": "اختر دورًا لتعديل صلاحياته.",
         "errors": {
-          "required": "Role key is required.",
-          "duplicate": "Role key already exists."
+          "required": "مفتاح الدور مطلوب.",
+          "duplicate": "مفتاح الدور موجود بالفعل."
         }
       },
       "capabilities": {
-        "title": "Capability catalog ({count})",
-        "subtitle": "Add or remove capability keys available to roles.",
+        "title": "دليل الصلاحيات ({count})",
+        "subtitle": "أضف مفاتيح الصلاحيات المتاحة للأدوار أو أزلها.",
         "add": {
           "keyPlaceholder": "capability.key",
-          "keyAria": "Capability key",
-          "labelPlaceholder": "Capability label",
-          "labelAria": "Capability label",
-          "descriptionPlaceholder": "Capability description",
-          "descriptionAria": "Capability description",
-          "action": "Add capability"
+          "keyAria": "مفتاح الصلاحية",
+          "labelPlaceholder": "اسم الصلاحية",
+          "labelAria": "اسم الصلاحية",
+          "descriptionPlaceholder": "وصف الصلاحية",
+          "descriptionAria": "وصف الصلاحية",
+          "action": "إضافة صلاحية"
         },
-        "remove": "Remove",
+        "remove": "إزالة",
         "errors": {
-          "required": "Capability key is required.",
-          "duplicate": "Capability key already exists."
+          "required": "مفتاح الصلاحية مطلوب.",
+          "duplicate": "مفتاح الصلاحية موجود بالفعل."
         }
       },
       "assignments": {
-        "title": "Role assignments",
-        "userTypePlaceholder": "Add user type",
-        "userTypeAria": "User type",
-        "addUserType": "Add user type",
-        "userTypeEmpty": "No user-type assignments configured.",
-        "userIdTitle": "User-specific assignments",
-        "userIdPlaceholder": "User id",
-        "userIdAria": "User id",
-        "userRoleAria": "User role",
-        "userRolePlaceholder": "Select role",
-        "addUserId": "Add assignment",
-        "userIdEmpty": "No user-specific assignments configured."
+        "title": "إسنادات الأدوار",
+        "userTypePlaceholder": "إضافة نوع مستخدم",
+        "userTypeAria": "نوع المستخدم",
+        "addUserType": "إضافة نوع مستخدم",
+        "userTypeEmpty": "لا توجد إسنادات مُعدّة لأنواع المستخدمين.",
+        "userIdTitle": "إسنادات خاصة بمستخدمين",
+        "userIdPlaceholder": "معرّف المستخدم",
+        "userIdAria": "معرّف المستخدم",
+        "userRoleAria": "دور المستخدم",
+        "userRolePlaceholder": "اختر دورًا",
+        "addUserId": "إضافة إسناد",
+        "userIdEmpty": "لا توجد إسنادات مُعدّة خاصة بمستخدمين."
       },
       "denies": {
-        "title": "Deny overrides ({count})",
+        "title": "تجاوزات الرفض ({count})",
         "add": {
           "capabilityPlaceholder": "capability.key",
-          "capabilityAria": "Deny capability key",
-          "scopeTypePlaceholder": "scope type",
-          "scopeTypeAria": "Deny scope type",
-          "scopeIdPlaceholder": "scope id",
-          "scopeIdAria": "Deny scope id",
-          "reasonPlaceholder": "reason",
-          "reasonAria": "Deny reason",
-          "action": "Add deny"
+          "capabilityAria": "مفتاح الصلاحية المرفوضة",
+          "scopeTypePlaceholder": "نوع النطاق",
+          "scopeTypeAria": "نوع نطاق الرفض",
+          "scopeIdPlaceholder": "معرّف النطاق",
+          "scopeIdAria": "معرّف نطاق الرفض",
+          "reasonPlaceholder": "السبب",
+          "reasonAria": "سبب الرفض",
+          "action": "إضافة رفض"
         },
-        "empty": "No deny overrides configured.",
+        "empty": "لا توجد تجاوزات رفض مُعدّة.",
         "edit": {
-          "capabilityAria": "Deny capability {index}",
-          "scopeTypeAria": "Deny scope type {index}",
-          "scopeIdAria": "Deny scope id {index}",
-          "reasonAria": "Deny reason {index}"
+          "capabilityAria": "الصلاحية المرفوضة {index}",
+          "scopeTypeAria": "نوع نطاق الرفض {index}",
+          "scopeIdAria": "معرّف نطاق الرفض {index}",
+          "reasonAria": "سبب الرفض {index}"
         },
         "errors": {
-          "capabilityRequired": "Capability key is required.",
-          "scopeTypeRequired": "Scope type is required when scope id is set."
+          "capabilityRequired": "مفتاح الصلاحية مطلوب.",
+          "scopeTypeRequired": "نوع النطاق مطلوب عند تحديد معرّف النطاق."
         }
       }
     },
     "accessPolicyRequest": {
       "unsavedWarning": "لديك تعديلات غير محفوظة على سياسة الوصول. هل تريد المغادرة؟",
       "errors": {
-        "invalidJson": "Invalid JSON. Fix the policy and try again.",
-        "requestFailed": "Request failed. Check inputs and try again."
+        "invalidJson": "صيغة JSON غير صالحة. صحّح السياسة وحاول مرة أخرى.",
+        "requestFailed": "فشل الطلب. تحقّق من المدخلات وحاول مرة أخرى."
       },
       "scope": {
-        "typeLabel": "Scope type",
+        "typeLabel": "نوع النطاق",
         "typePlaceholder": "org | client | sender",
-        "idLabel": "Scope id",
-        "idPlaceholder": "scope identifier"
+        "idLabel": "معرّف النطاق",
+        "idPlaceholder": "أدخل معرّف النطاق"
       },
       "changeReason": {
-        "label": "Change reason",
-        "placeholder": "Why are you requesting this change?"
+        "label": "سبب التغيير",
+        "placeholder": "لماذا تطلب هذا التغيير؟"
       },
       "effectiveFrom": {
-        "label": "Effective from"
+        "label": "يسري اعتبارًا من"
       },
       "editor": {
-        "title": "Policy editor",
+        "title": "محرر السياسة",
         "advancedHidden": "استخدم عناصر التحكم أعلاه لإجراء تعديلات السياسة المعتادة. افتح المحرر المتقدم عند طلب فريق الدعم تفاصيل السياسة الدقيقة فقط.",
-        "hideRaw": "Hide advanced editor",
-        "showRaw": "Show advanced editor",
-        "unavailable": "Policy editor unavailable for invalid details.",
-        "rawLabel": "Policy details"
+        "hideRaw": "إخفاء المحرر المتقدم",
+        "showRaw": "إظهار المحرر المتقدم",
+        "unavailable": "محرر السياسة غير متاح لأن صيغة JSON غير صالحة.",
+        "rawLabel": "تفاصيل السياسة"
       },
       "summary": {
-        "title": "Change summary",
-        "capabilities": "Capabilities: +{added} / -{removed}",
-        "roles": "Roles: +{added} / -{removed} / ~{updated}",
-        "assignments": "Assignments: {userTypes} scope type updates, {userIds} scope id updates",
-        "denies": "Denies: +{added} / -{removed}",
-        "empty": "No changes detected.",
-        "unavailable": "Change summary unavailable for current policy."
+        "title": "ملخص التغيير",
+        "capabilities": "الصلاحيات: +{added} / -{removed}",
+        "roles": "الأدوار: +{added} / -{removed} / ~{updated}",
+        "assignments": "الإسنادات — تحديثات نوع النطاق: {userTypes}، تحديثات معرّف النطاق: {userIds}",
+        "denies": "قواعد الرفض: +{added} / -{removed}",
+        "empty": "لم تُرصد أي تغييرات.",
+        "unavailable": "ملخص التغيير غير متاح للسياسة الحالية."
       },
       "actions": {
-        "submit": "Submit request",
-        "submitting": "Submitting…",
-        "hint": "Requests require workflow approval.",
-        "updateHint": "Update the policy to enable submission."
+        "submit": "إرسال الطلب",
+        "submitting": "جارٍ الإرسال…",
+        "hint": "تتطلب الطلبات موافقة عبر سير العمل.",
+        "updateHint": "عدّل السياسة لتفعيل الإرسال."
       },
       "success": {
-        "title": "Request queued",
-        "settingsVersionLabel": "Settings version:",
-        "domainEventLabel": "Domain event:"
+        "title": "أُضيف الطلب إلى قائمة الانتظار",
+        "settingsVersionLabel": "إصدار الإعدادات:",
+        "domainEventLabel": "حدث النظام:"
       }
     },
     "accessPolicyRequestPage": {
       "blocked": {
-        "title": "Access policy requests are not available for your role.",
-        "action": "Request access from your organization admin, then refresh."
+        "title": "طلبات سياسة الوصول غير متاحة لدورك.",
+        "action": "اطلب صلاحية الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."
       },
       "actions": {
-        "backToPolicy": "Back to access policy"
+        "backToPolicy": "العودة إلى سياسة الوصول"
       },
-      "title": "{appLabel} access policy request",
-      "description": "Submit changes to the capability policy for approval.",
+      "title": "طلب سياسة الوصول في {appLabel}",
+      "description": "أرسل تغييرات سياسة الصلاحيات للموافقة عليها.",
       "labels": {
-        "unknown": "unknown"
+        "unknown": "غير معروف"
       },
       "summary": {
         "title": "ملخص النطاق",
-        "scopeLabel": "Scope:",
-        "settingsResolutionLabel": "Settings resolution:",
-        "currentPolicy": "Current policy",
+        "scopeLabel": "النطاق:",
+        "settingsResolutionLabel": "نتيجة تحديد الإعدادات:",
+        "currentPolicy": "السياسة الحالية",
         "requestTitle": "تفاصيل الطلب"
       },
       "errors": {
-        "loadPolicy": "Unable to load access policy.",
-        "missingPolicy": "Access policy payload is missing.",
-        "policyRequired": "Policy JSON is required.",
-        "policyInvalid": "Policy JSON must be valid JSON.",
-        "scopeIdInvalid": "Scope id must be a valid UUID.",
-        "effectiveInvalid": "Effective from must be a valid date.",
-        "submitFailed": "Unable to submit access policy request.",
-        "unavailableTitle": "Access policy request is unavailable.",
-        "unavailableAction": "Confirm settings access is available for this scope, then retry."
+        "loadPolicy": "تعذّر تحميل سياسة الوصول.",
+        "missingPolicy": "بيانات سياسة الوصول مفقودة.",
+        "policyRequired": "السياسة بصيغة JSON مطلوبة.",
+        "policyInvalid": "يجب أن تكون السياسة بصيغة JSON صالحة.",
+        "scopeIdInvalid": "يجب أن يكون معرّف النطاق UUID صالحًا.",
+        "effectiveInvalid": "يجب أن يكون تاريخ بدء السريان تاريخًا صالحًا.",
+        "submitFailed": "تعذّر إرسال طلب سياسة الوصول.",
+        "unavailableTitle": "طلب سياسة الوصول غير متاح.",
+        "unavailableAction": "تأكّد من توفّر صلاحية الوصول إلى الإعدادات لهذا النطاق، ثم أعد المحاولة."
       }
     },
     "settingsRequest": {
