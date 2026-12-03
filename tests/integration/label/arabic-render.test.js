@@ -58,8 +58,8 @@ test('renders connected Arabic glyphs in right-to-left order in a shipment label
 
   try {
     await db.connect();
-    const orgId = await createOrganization(db, 'Arabic label fixture');
-    const clientId = await createClient(db, orgId, 'Arabic label fixture client');
+    const { id: orgId } = await createOrganization(db, 'Arabic label fixture');
+    const { id: clientId } = await createClient(db, orgId, 'Arabic label fixture client');
     const shipment = await createShipment(db, {
       organizationId: orgId,
       clientId,
