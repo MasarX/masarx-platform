@@ -322,6 +322,15 @@ artifact keeps the RPC outcome and opaque IDs without the policy values.
 
 #### Console V2 readiness
 
+The [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
+runs the `@live-readiness` cases on affected pull requests and on every merge
+group. Console V2 uses a live-mode production build with the shared disposable
+Supabase stack and a generated platform operator. The cases cover onboarding
+readiness, shipment dry-run and creation, the release-proof read, API Gateway
+payload generation, and the Label Designer workbench and asset upload. The
+`console-v2-readiness` artifact records individual case results without session
+data. This is CI coverage against synthetic data.
+
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.
 - Treat pgTAP as necessary but not sufficient for Console V2 readiness. Each production-readiness slice also needs frontend route/action tests, Browser-click proof from the operator shell, at least one unbiased frontend lifecycle auditor, and an evidence table covering frontend surface, backend/API/RPC wiring, CRUD/action coverage, Browser status, automated tests, gaps, fixes, and final verdict.

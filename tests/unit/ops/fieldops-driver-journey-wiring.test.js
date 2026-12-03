@@ -43,6 +43,7 @@ test('selects the signed-in journey for affected PRs and every merge group', () 
   expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);
   expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(true);
+  expect(select(['apps/console-v2/tests/e2e/console.label-designer.e2e.spec.ts']).signed_in_browser).toBe(true);
   expect(select(['docs/guide.md']).signed_in_browser).toBe(false);
   expect(select(['scripts/ops/workspace/edge-db-jwt.js.bak']).signed_in_browser).toBe(false);
   expect(select([], 'merge_group').signed_in_browser).toBe(true);
@@ -108,6 +109,13 @@ test('pins every signed-in driver journey selection path', () => {
     'apps/console/',
     'apps/portal/',
     'apps/shared/',
+    'apps/console-v2/',
+    '.github/actions/ci-chromium/',
+    'scripts/ci-hosted/console-v2-readiness-fixture.cjs',
+    'scripts/ci-hosted/deny-egress.cjs',
+    'scripts/ci-hosted/dev-e2e-reporter.cjs',
+    'scripts/ci-hosted/playwright.console-hosted.cjs',
+    'scripts/ci-hosted/playwright.console-live.config.cjs',
     'apps/fieldops/',
     'config/ci/fieldops-android.json',
     'config/ci/mobile-fieldops-release-env-contract.json',

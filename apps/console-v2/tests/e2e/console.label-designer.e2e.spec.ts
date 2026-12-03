@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { Buffer } from 'node:buffer';
-import { gotoSurfaceBySidebar } from './fixtures';
+import { gotoSurfaceBySidebar, waitForLiveResourceList } from './fixtures';
 
 test('Label Designer workbench @live-readiness opens from visible shell navigation and accepts native asset upload', async ({
   page,
 }) => {
+  const directoryRead = waitForLiveResourceList(page, 'label_template_directory');
   await gotoSurfaceBySidebar(page, /Label Designer & templates/i, '/platform/labels');
+  await directoryRead;
 
   await expect(page.getByRole('heading', { name: /Label Designer & templates/i })).toBeVisible();
   const workbench = page.getByTestId('label-designer-workbench');

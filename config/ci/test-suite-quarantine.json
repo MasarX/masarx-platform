@@ -55,15 +55,6 @@
   },
   {
     "match": [
-      "apps/console-v2/package.json#test:e2e:console:live*",
-      "apps/console-v2/tests/e2e/console.label-designer.e2e.spec.ts"
-    ],
-    "owner": "MasarX QA",
-    "reason": "Console V2 live-readiness scenarios need a separately provisioned backend and role fixtures (#684).",
-    "expires": "2026-12-15"
-  },
-  {
-    "match": [
       "apps/console-v2/playwright.visual.config.ts",
       "apps/console-v2/package.json#test:visual*"
     ],

@@ -4,12 +4,13 @@ const { appendFileSync, writeFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
 module.exports = class DevE2EReporter {
-  constructor({ specs, reportPath, summaryPath, rejectSkipped = false, describeCase }) {
+  constructor({ specs, reportPath, summaryPath, rejectSkipped = false, describeCase, title = 'DEV browser report' }) {
     this.specs = new Map(specs.map(spec => [spec, { spec, passed: 0, failed: 0, skipped: 0, incomplete: 0 }]));
     this.reportPath = reportPath;
     this.summaryPath = summaryPath;
     this.rejectSkipped = rejectSkipped;
     this.describeCase = describeCase;
+    this.title = title;
   }
 
   onBegin(_config, suite) {
@@ -36,7 +37,7 @@ module.exports = class DevE2EReporter {
         }
         if (this.describeCase) {
           cases.push(this.describeCase({
-            spec, title: test.title, variant, outcome, error: lastResult?.errors?.[0],
+            spec, title: test.title, line: test.location.line, variant, outcome, error: lastResult?.errors?.[0],
           }));
         }
       }
@@ -48,7 +49,7 @@ module.exports = class DevE2EReporter {
     const status = result.status === 'passed' && (missingSpecs.length || incomplete) ? 'failed' : result.status;
     const failedSpecs = specs.filter(row => row.failed > 0).map(row => row.spec);
     const summary = [
-      '## DEV browser report',
+      '## ' + this.title,
       '',
       `Playwright run: **${status}**`,
       '',

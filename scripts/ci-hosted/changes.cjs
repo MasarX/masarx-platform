@@ -97,6 +97,13 @@ const fieldopsInputs = [
 ];
 const fieldopsDriverInputs = [
   ...signedInBrowserInputs,
+  'apps/console-v2/',
+  '.github/actions/ci-chromium/',
+  'scripts/ci-hosted/console-v2-readiness-fixture.cjs',
+  'scripts/ci-hosted/deny-egress.cjs',
+  'scripts/ci-hosted/dev-e2e-reporter.cjs',
+  'scripts/ci-hosted/playwright.console-hosted.cjs',
+  'scripts/ci-hosted/playwright.console-live.config.cjs',
   ...fieldopsInputs,
   'config/ci/deploy-surfaces.json',
   'config/dev/sweep-roles.json',
