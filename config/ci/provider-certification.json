@@ -1,0 +1,14 @@
+{
+  "dialog360": {
+    "file": "tests/integration/workflows/communications.test.js",
+    "flag": "RUN_LIVE_COMMS_TESTS",
+    "provider": "dialog360_whatsapp",
+    "path": "/v1/messages"
+  },
+  "logestechs": {
+    "file": "tests/integration/workflows/outbound-3pl.test.js",
+    "flag": "RUN_LIVE_3PL_TESTS",
+    "provider": "logestechs_3pl",
+    "path": "/api/ship/request/by-email"
+  }
+}
