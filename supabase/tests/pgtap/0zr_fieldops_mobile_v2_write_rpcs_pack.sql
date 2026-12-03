@@ -197,7 +197,10 @@ SELECT has_function('api', 'auth_set_active_role_v1',
 -- C) SECURITY DEFINER on public.*
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_pairs TEXT[][] := ARRAY[
     ARRAY['submit_fieldops_proof_v1',           'submit_fieldops_proof_v1(uuid, text, jsonb, uuid)'],
@@ -219,9 +222,12 @@ BEGIN
       JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = 'public' AND p.proname = v_pairs[i][1]
      LIMIT 1;
-    PERFORM ok(COALESCE(is_def, FALSE), format('public.%s is SECURITY DEFINER', v_pairs[i][1]));
+    RETURN NEXT ok(COALESCE(is_def, FALSE), format('public.%s is SECURITY DEFINER', v_pairs[i][1]));
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT ok(
   has_function_privilege('authenticated', 'api.submit_fieldops_proof_v1(uuid, text, jsonb, uuid)', 'EXECUTE')
@@ -245,7 +251,10 @@ SELECT ok(
 -- D) Grants: no anon EXECUTE, authenticated has EXECUTE on public.*
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_sigs TEXT[] := ARRAY[
     'submit_fieldops_proof_v1(uuid, text, jsonb, uuid)',
@@ -260,63 +269,75 @@ DECLARE
   s TEXT;
 BEGIN
   FOREACH s IN ARRAY v_sigs LOOP
-    PERFORM ok(
+    RETURN NEXT ok(
       has_function_privilege('authenticated', 'public.' || s, 'EXECUTE')
       AND NOT has_function_privilege('anon', 'public.' || s, 'EXECUTE'),
       format('public.%s: authenticated EXECUTE granted; anon revoked', s)
     );
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- ===========================================================================
 -- E) Unauthenticated 42501 — every write rejects when auth.uid() is NULL.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'anon', true);
   PERFORM set_config('request.jwt.claims', '{}', true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_proof_v1(gen_random_uuid(), ''delivered'', ''{}''::jsonb, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.advance_fieldops_trip_stage_v1(gen_random_uuid(), ''gate-in'', NULL, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.induct_fieldops_parcel_v1(''BAY-A1'', ''TRACK-1'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.sign_fieldops_cash_drop_v1(100, 100, NULL, NULL, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.request_fieldops_wallet_withdraw_v1(50, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_hold_decision_v1(gen_random_uuid(), ''reinduct'', NULL, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.release_fieldops_hub_pickup_v1(gen_random_uuid(), ''123456'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.mark_fieldops_return_received_v1(gen_random_uuid(), gen_random_uuid())',
     '42501'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 -- ===========================================================================
 -- F) Happy-path + invalid-input + idempotency — seeded fixture data.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_4()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_other_org UUID := gen_random_uuid();
@@ -597,23 +618,23 @@ BEGIN
     true);
 
   v_active_role_readback := public.auth_get_active_role_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_active_role_readback->'assigned_roles' ? 'loader',
     'auth_get_active_role_v1 exposes warehouse_operator as Mobile V2 loader persona'
   );
   v_active_role_readback := public.auth_set_active_role_v1('loader');
-  PERFORM is(
+  RETURN NEXT is(
     v_active_role_readback->>'active_role',
     'loader',
     'auth_set_active_role_v1 accepts loader persona via warehouse_operator metadata alias'
   );
   v_active_role_readback := api.auth_get_active_role_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_active_role_readback->'assigned_roles' ? 'loader',
     'api.auth_get_active_role_v1 exposes warehouse_operator as Mobile V2 loader persona'
   );
   v_active_role_readback := api.auth_set_active_role_v1('loader');
-  PERFORM is(
+  RETURN NEXT is(
     v_active_role_readback->>'active_role',
     'loader',
     'api.auth_set_active_role_v1 accepts loader persona for exposed-schema Mobile V2 clients'
@@ -633,17 +654,17 @@ BEGIN
     )) s
    LIMIT 1;
   v_loader_today := api.resolve_fieldops_loader_today_v1('loader', '{}'::jsonb);
-  PERFORM is(
+  RETURN NEXT is(
     v_loader_today->>'bay',
     'BAY-A1',
     'api.resolve_fieldops_loader_today_v1 reads active loader bay from warehouse_scan ops_session'
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_loader_today->>'wave_label',
     'Wave pgTAP',
     'api.resolve_fieldops_loader_today_v1 reads active loader wave from warehouse_scan ops_session'
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_loader_today->>'active_ops_session_id',
     v_loader_session_readback->>'ops_session_id',
     'api.resolve_fieldops_loader_today_v1 exposes active warehouse_scan ops_session id for Mobile V2 restart hydration'
@@ -652,7 +673,7 @@ BEGIN
   ------------------------------------------------------------------------
   -- 1) submit_fieldops_proof_v1 — happy path + idempotency + invalid.
   ------------------------------------------------------------------------
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_missing_artifact,
            'delivered',
@@ -662,7 +683,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects delivered photo/signature POD without registered artifact_ids'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_unregistered_artifact,
            'delivered',
@@ -672,7 +693,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects unregistered artifact_ids'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_foreign_artifact,
            'delivered',
@@ -682,7 +703,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects cross-tenant artifact_ids'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_missing_artifact,
            'delivered',
@@ -697,7 +718,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects signature proof backed only by a photo artifact'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_missing_artifact,
            'delivered',
@@ -711,7 +732,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects scan proof without submitted barcode codes'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_missing_artifact,
            'delivered',
@@ -739,16 +760,16 @@ BEGIN
     ),
     v_idem_proof
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'decision_log_id') AND (v_resp->>'state') = 'done' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_proof_v1 happy path returns state=done'
   );
   v_resp_proof := v_resp;
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'task_event_id') AND (v_resp ? 'workflow_run_id') AND (v_resp ? 'shipment_action_id') AND (v_resp->>'workflow_status') = 'completed',
     'submit_fieldops_proof_v1 returns canonical task/workflow/shipment_action closeout readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.tasks t
@@ -758,7 +779,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 completes the route_stop_execute task'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipment_actions sa
@@ -767,7 +788,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 projects shipment_action through the workflow closeout path'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipments s
@@ -791,11 +812,11 @@ BEGIN
     ),
     v_idem_proof_autosync
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'task_id') AND (v_resp ? 'task_event_id') AND (v_resp->>'workflow_status') = 'completed',
     'submit_fieldops_proof_v1 auto-syncs a missing route_stop_execute task before closeout'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.tasks t
@@ -811,7 +832,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 auto-synced task is assigned to driver and completed'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.task_events te
@@ -821,7 +842,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 auto-synced task has completed task event readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipment_boxes sb
@@ -848,12 +869,12 @@ BEGIN
     ),
     v_idem_proof
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp_proof->>'decision_log_id'),
     'submit_fieldops_proof_v1 idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.route_stops rs
@@ -870,7 +891,7 @@ BEGIN
     'driver',
     jsonb_build_object('correlation_id', v_idem_proof::text)
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (
       SELECT COUNT(*) = 3
         FROM jsonb_array_elements(v_stop_detail->'proofChecklist') item
@@ -880,7 +901,7 @@ BEGIN
     'resolve_fieldops_stop_detail_v1 exposes committed POD proof flags for same-context readback'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
@@ -916,7 +937,7 @@ BEGIN
     ),
     v_idem_proof_cod
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.route_stops rs
@@ -926,11 +947,11 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 persists COD and OTP proof flags for COD stop readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'shipment_action_id') AND (v_resp->>'workflow_status') = 'completed',
     'submit_fieldops_proof_v1 COD path returns canonical closeout readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipment_actions sa
@@ -942,7 +963,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 COD path projects payment collection, tendered amount, and change through shipment_action'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.route_stops rs
@@ -952,7 +973,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 redacts OTP code while preserving verified OTP evidence'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipments s
@@ -968,7 +989,7 @@ BEGIN
     'driver',
     jsonb_build_object('correlation_id', v_idem_proof_cod::text)
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_stop_detail->'proofChecklist') item
@@ -977,7 +998,7 @@ BEGIN
     ),
     'resolve_fieldops_stop_detail_v1 exposes committed COD proof for same-context readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     v_stop_detail #>> '{paymentCollection,outcome}' = 'collected'
     AND (v_stop_detail #>> '{paymentCollection,expectedAmount}')::numeric = 42.50
     AND (v_stop_detail #>> '{paymentCollection,collectedAmount}')::numeric = 42.50
@@ -987,7 +1008,7 @@ BEGIN
     'resolve_fieldops_stop_detail_v1 exposes COD collection amounts for same-screen native readback'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_partial,
            'partial',
@@ -1007,7 +1028,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects partial POD scan codes outside the shipment box set'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_partial,
            'partial',
@@ -1028,7 +1049,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects partial POD when every parcel barcode is scanned'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_partial,
            'partial',
@@ -1045,7 +1066,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects partial POD when scan codes and delivered box numbers diverge'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, gen_random_uuid())',
            v_stop_partial,
            'partial',
@@ -1083,13 +1104,13 @@ BEGIN
     ),
     v_idem_proof_partial
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'partial'
       AND (v_resp->>'workflow_status') = 'completed'
       AND (v_resp ? 'shipment_action_id'),
     'submit_fieldops_proof_v1 partial path returns canonical closeout readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.route_stops rs
@@ -1102,7 +1123,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 partial path persists partial stop status and proof flags'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipments s
@@ -1112,12 +1133,12 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 partial path leaves shipment open for remaining boxes'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::int FROM public.shipment_boxes WHERE shipment_id = v_ship_partial AND status = 'delivered') = 2
       AND (SELECT COUNT(*)::int FROM public.shipment_boxes WHERE shipment_id = v_ship_partial AND status = 'pending') = 1,
     'submit_fieldops_proof_v1 partial path marks only delivered box subset'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipment_actions sa
@@ -1128,7 +1149,7 @@ BEGIN
     ),
     'submit_fieldops_proof_v1 partial path forwards delivered_box_numbers into route-stop closeout'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
@@ -1154,7 +1175,7 @@ BEGIN
     ),
     v_idem_proof_single
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.route_stops rs
@@ -1172,7 +1193,7 @@ BEGIN
      SET status = 'completed',
          updated_at = now()
    WHERE id = v_run_single;
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.route_runs rr
@@ -1194,15 +1215,15 @@ BEGIN
     '{"reason_code":"recipient_unavailable","reason_label":"Recipient unavailable","captured_at":"2026-05-25T00:00:00Z"}'::jsonb,
     gen_random_uuid()
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'decision_log_id') AND (v_resp->>'state') = 'failed' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_proof_v1 failed path accepts live open stop state and returns state=failed'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'shipment_action_id') AND (v_resp->>'workflow_status') = 'completed',
     'submit_fieldops_proof_v1 failed path still runs canonical route-stop closeout'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipments s
@@ -1212,7 +1233,7 @@ BEGIN
     'submit_fieldops_proof_v1 failed path projects shipment exception status'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
@@ -1225,7 +1246,7 @@ BEGIN
   );
 
   -- invalid: submitting against a terminal-state stop must raise P0001
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
            v_stop_done, 'delivered', '{}', v_idem_proof_terminal),
     'P0001'
@@ -1235,13 +1256,13 @@ BEGIN
   -- 2) advance_fieldops_trip_stage_v1 — happy path + invalid transition.
   ------------------------------------------------------------------------
   v_resp := public.advance_fieldops_trip_stage_v1(v_run, 'gate-in', NULL, v_idem_advance);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'gate-in' AND (v_resp->>'ok')::boolean,
     'advance_fieldops_trip_stage_v1 happy path assigned -> gate-in'
   );
 
   -- invalid: skipping stages (gate-in -> in-transit) must raise P0001
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.advance_fieldops_trip_stage_v1(%L::uuid, %L, NULL, %L::uuid)',
            v_run, 'in-transit', v_idem_advance_skip),
     'P0001'
@@ -1251,7 +1272,7 @@ BEGIN
   -- 3) induct_fieldops_parcel_v1 — happy path + invalid tracking number.
   ------------------------------------------------------------------------
   v_resp := public.induct_fieldops_parcel_v1('BAY-A1', 'WB' || upper(replace(substr(v_ship::text, 1, 8), '-', '')), v_idem_induct);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'inducted'
     AND (v_resp ? 'induction_id')
     AND (v_resp->>'ok')::boolean,
@@ -1261,7 +1282,7 @@ BEGIN
     'loader',
     jsonb_build_object('organization_id', v_org)
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_sortation_readback->'recent') item
@@ -1270,7 +1291,7 @@ BEGIN
     ),
     'api.resolve_fieldops_sortation_v1 exposes inducted tracking number in recent readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_sortation_readback->'bays') item
@@ -1279,14 +1300,14 @@ BEGIN
     ),
     'api.resolve_fieldops_sortation_v1 exposes active bay counts from inductions'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (v_sortation_readback->>'inducted')::int,
     1,
     'api.resolve_fieldops_sortation_v1 counts same-window induction throughput'
   );
 
   -- invalid: unknown tracking_number must raise P0001
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.induct_fieldops_parcel_v1(%L, %L, gen_random_uuid())',
            'BAY-A1', 'UNKNOWN-TRACK-XYZ'),
     'P0001'
@@ -1299,14 +1320,14 @@ BEGIN
     'driver',
     jsonb_build_object('route_run_id', v_run)
   );
-  PERFORM is(
+  RETURN NEXT is(
     (v_cash_drop_readback->>'expected_sar')::int,
     43,
     'resolve_fieldops_cash_drop_v1 derives expected_sar from canonical COD payment collection'
   );
 
   v_resp := public.sign_fieldops_cash_drop_v1(100, 100, NULL, NULL, v_idem_cash);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'balanced' AND (v_resp->>'ok')::boolean,
     'sign_fieldops_cash_drop_v1 happy path balanced state'
   );
@@ -1314,14 +1335,14 @@ BEGIN
     'driver',
     jsonb_build_object('route_run_id', v_run)
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_cash_drop_readback #>> '{latest_drop,decision_log_id}',
     v_resp->>'decision_log_id',
     'resolve_fieldops_cash_drop_v1 exposes latest same-driver cash-drop readback'
   );
 
   -- invalid: variance without supervisor/photo must raise 22023
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.sign_fieldops_cash_drop_v1(100, 80, NULL, NULL, %L::uuid)', v_idem_cash_bad),
     '22023'
   );
@@ -1345,14 +1366,14 @@ BEGIN
     ));
 
   v_resp := public.request_fieldops_wallet_withdraw_v1(75, v_idem_wallet);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'requested'
     AND (v_resp ? 'request_id')
     AND (v_resp->>'ok')::boolean,
     'request_fieldops_wallet_withdraw_v1 happy path requested state'
   );
   v_wallet_readback := public.resolve_fieldops_wallet_v1('driver', '{}'::jsonb);
-  PERFORM ok(
+  RETURN NEXT ok(
     v_wallet_readback #>> '{latest_withdrawal,decision_log_id}' = v_resp->>'decision_log_id'
     AND v_wallet_readback #>> '{latest_withdrawal,request_id}' = v_resp->>'request_id'
     AND v_wallet_readback #>> '{latest_withdrawal,state}' = 'requested'
@@ -1363,19 +1384,19 @@ BEGIN
 
   -- idempotency: same key returns same decision_log_id
   v_resp2 := public.request_fieldops_wallet_withdraw_v1(75, v_idem_wallet);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'request_fieldops_wallet_withdraw_v1 idempotent replay returns same decision_log_id'
   );
 
   -- invalid: zero amount must raise 22023
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.request_fieldops_wallet_withdraw_v1(0, %L::uuid)', v_idem_wallet_bad),
     '22023'
   );
 
   -- invalid: above the finance_events-backed available balance must raise 22023
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.request_fieldops_wallet_withdraw_v1(26, %L::uuid)', v_idem_wallet_overdraw),
     '22023'
   );
@@ -1385,7 +1406,7 @@ BEGIN
   ------------------------------------------------------------------------
   v_resp := public.submit_fieldops_hold_decision_v1(v_hold_id, 'reinduct', NULL, v_idem_hold);
   v_hold_readback := public.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'reinduct'
     AND (v_resp->>'hold_status') = 'resolved'
     AND (v_resp->>'ok')::boolean
@@ -1407,7 +1428,7 @@ BEGIN
   );
 
   -- invalid: discard requires a non-empty note (22023)
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_hold_decision_v1(gen_random_uuid(), %L, NULL, %L::uuid)',
            'discard', v_idem_hold_bad),
     '22023'
@@ -1417,13 +1438,13 @@ BEGIN
   -- 7) release_fieldops_hub_pickup_v1 — happy + invalid OTP format.
   ------------------------------------------------------------------------
   v_resp := public.release_fieldops_hub_pickup_v1(v_queue_id, '123456', v_idem_pickup);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'released' AND (v_resp->>'ok')::boolean,
     'release_fieldops_hub_pickup_v1 happy path released'
   );
 
   -- invalid: non-numeric OTP must raise 22023
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.release_fieldops_hub_pickup_v1(gen_random_uuid(), %L, %L::uuid)',
            'abc123', v_idem_pickup_bad),
     '22023'
@@ -1433,12 +1454,12 @@ BEGIN
   -- 8) mark_fieldops_return_received_v1 — happy + invalid (already rto).
   ------------------------------------------------------------------------
   v_resp := public.mark_fieldops_return_received_v1(v_stop_rto, v_idem_rto);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'rto' AND (v_resp->>'ok')::boolean,
     'mark_fieldops_return_received_v1 happy path returns state=rto'
   );
   v_returns_readback := public.resolve_fieldops_returns_v1('driver', '{}'::jsonb);
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_returns_readback->'returned') item
@@ -1449,7 +1470,7 @@ BEGIN
     ),
     'resolve_fieldops_returns_v1 exposes marked RTO stop lineage for same-context readback'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_returns_readback->'failed') item
@@ -1459,7 +1480,7 @@ BEGIN
   );
 
   -- invalid: re-marking the same stop must raise P0001 (uses a fresh key)
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.mark_fieldops_return_received_v1(%L::uuid, gen_random_uuid())', v_stop_rto),
     'P0001'
   );
@@ -1476,7 +1497,10 @@ BEGIN
   -- organization here is brittle because write RPCs can create additional
   -- audit/reference rows through triggers that rightly protect FK lineage.
   ------------------------------------------------------------------------
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_4();
 
 SELECT * FROM finish();
 ROLLBACK;

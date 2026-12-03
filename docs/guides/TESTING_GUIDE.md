@@ -123,6 +123,12 @@ coverage.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
+Procedural fixtures return TAP rows from a transaction-scoped test function
+using PL/pgSQL's [RETURN NEXT or RETURN QUERY](https://www.postgresql.org/docs/current/plpgsql-control-structures.html#PLPGSQL-STATEMENTS-RETURNING).
+The database lint job rejects discarded pgTAP results. The shard that runs
+the Mobile V2 write fixture verifies that an isolated copy with one forced
+failure reports the assertion by name and is rejected by the shard runner.
+
 After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash

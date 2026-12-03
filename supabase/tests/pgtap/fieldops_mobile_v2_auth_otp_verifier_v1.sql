@@ -224,7 +224,10 @@ SELECT ok(
 -- organization_id context. A tenant-scope row that pins a different
 -- test_otp must surface ahead of the global row.
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_tenant UUID;
   v_resolved JSONB;
@@ -271,7 +274,7 @@ BEGIN
          ) AS r
    LIMIT 1;
 
-  PERFORM is(
+  RETURN NEXT is(
     v_resolved->>'test_otp', '999000',
     'tenant override surfaces ahead of global default'
   );
@@ -284,11 +287,14 @@ BEGIN
          ) AS r
    LIMIT 1;
 
-  PERFORM is(
+  RETURN NEXT is(
     v_resolved->>'test_otp', '654321',
     'no-org context falls back to global default'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

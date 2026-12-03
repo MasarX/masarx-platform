@@ -56,7 +56,10 @@ SELECT ok(
   'anon cannot execute api.revoke_user_role_v1'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-000001535000';
   v_user UUID := '00000000-0000-0000-0000-000001535001';
@@ -139,7 +142,7 @@ BEGIN
   v_api_result := api.ui_list_user_security_actions_v1(v_user, 5);
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_result->'rows') AS row_data(row_value)
@@ -150,7 +153,7 @@ BEGIN
     'ui_list_user_security_actions_v1 returns password reset decision and reason evidence'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_result->'rows') AS row_data(row_value)
@@ -161,7 +164,7 @@ BEGIN
     'ui_list_user_security_actions_v1 returns session revoke decision and reason evidence'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_result->'rows') AS row_data(row_value)
@@ -173,13 +176,13 @@ BEGIN
     'ui_list_user_security_actions_v1 returns role assignment evidence by target_user_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_result->>'total')::int = 3
       AND (v_result->>'page_size')::int = 5,
     'ui_list_user_security_actions_v1 returns list metadata for drawer hydration'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_api_result->'rows') AS row_data(row_value)
@@ -191,6 +194,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

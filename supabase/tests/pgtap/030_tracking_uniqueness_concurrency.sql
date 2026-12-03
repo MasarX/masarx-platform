@@ -32,7 +32,10 @@ WITH any_client AS (
 SELECT ok(EXISTS(SELECT 1 FROM any_client), 'At least one client exists for uniqueness test');
 
 -- 3) Insert duplicate tracking with different case and expect unique violation on the second insert
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_client UUID;
   v_org UUID;
@@ -43,7 +46,7 @@ BEGIN
   LIMIT 1;
 
   IF v_client IS NULL OR v_org IS NULL THEN
-    PERFORM ok(FALSE, 'No client/org available to test uniqueness');
+    RETURN NEXT ok(FALSE, 'No client/org available to test uniqueness');
     RETURN;
   END IF;
 
@@ -53,11 +56,14 @@ BEGIN
   BEGIN
     INSERT INTO shipments (id, organization_id, client_id, service_type, tracking_number, status, box_count)
     VALUES (gen_random_uuid(), v_org, v_client, 'delivery', lower('TeStXx123'), 'pending', 1);
-    PERFORM ok(FALSE, 'Expected unique violation for duplicate tracking (case-insensitive)');
+    RETURN NEXT ok(FALSE, 'Expected unique violation for duplicate tracking (case-insensitive)');
   EXCEPTION WHEN unique_violation THEN
-    PERFORM ok(TRUE, 'Duplicate tracking triggers unique violation (case-insensitive)');
+    RETURN NEXT ok(TRUE, 'Duplicate tracking triggers unique violation (case-insensitive)');
   END;
-END$$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT is(
   (
