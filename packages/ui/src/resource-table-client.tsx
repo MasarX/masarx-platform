@@ -193,7 +193,7 @@ function ClientPaginationBar({
           </Button>
           {totalPages > 1 ? (
             <form onSubmit={handleGoTo} className="flex items-center gap-2">
-              <label className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-ui-muted">
+              <label className="flex items-center gap-2 text-xs uppercase tracking-wide text-ui-muted">
                 <span>{t("pagination.goto")}</span>
                 <Input
                   type="number"

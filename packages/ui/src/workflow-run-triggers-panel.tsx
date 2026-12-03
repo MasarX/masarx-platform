@@ -564,7 +564,7 @@ export function WorkflowRunTriggersPanel(props: WorkflowRunTriggersPanelProps) {
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-medium text-ui-ink">{title}</h3>
-              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-[10px] text-ui-muted">
+              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-xs text-ui-muted">
                 {count}
               </span>
             </div>
@@ -658,7 +658,7 @@ export function WorkflowRunTriggersPanel(props: WorkflowRunTriggersPanelProps) {
                 target: targetTemplate?.name ?? targetTemplateId ?? "?",
               })}
             </div>
-            <span className="rounded-full border border-ui-border bg-ui-paper/60 px-2 py-0.5 text-[10px] text-ui-muted">
+            <span className="rounded-full border border-ui-border bg-ui-paper/60 px-2 py-0.5 text-xs text-ui-muted">
               {enabled
                 ? t("triggers.workflowRuns.row.enabled")
                 : t("triggers.workflowRuns.row.disabled")}

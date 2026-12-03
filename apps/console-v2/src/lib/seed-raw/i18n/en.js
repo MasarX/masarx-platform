@@ -171,6 +171,7 @@ export const en = {
     loading: { title: 'Loading…', hint: 'Reaching the registry.' },
     denied: { title: 'You cannot view this here', hint: 'This resource is gated by a capability you do not currently hold. Request access to continue.' },
     error: { title: 'Something went wrong', hint: 'The request did not complete. Try again or share the request details below.' },
+    deferredLoadErrorHint: 'This section could not load. Try again or reload the page.',
   },
   route: {
     redirectTitle: 'Opening Console V2 workbench',

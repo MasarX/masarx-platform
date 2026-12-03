@@ -269,10 +269,7 @@ export async function ShipmentAmendCancelPage({
       if (payload?.ok === false || responseError) {
         return {
           status: "error",
-          message:
-            stringValue(responseError?.message) ||
-            stringValue(responseError?.code) ||
-            t("amendCancelFailedMessage"),
+          message: formatUiError(responseError, t("amendCancelFailedMessage")),
         };
       }
 

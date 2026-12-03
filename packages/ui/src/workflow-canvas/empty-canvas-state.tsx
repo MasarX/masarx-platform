@@ -30,7 +30,7 @@ export function EmptyCanvasState({
         viewBox="0 0 200 64"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="text-gray-300 dark:text-gray-600"
+        className="text-ui-border"
         aria-hidden="true"
       >
         {/* Box 1 */}
@@ -89,10 +89,10 @@ export function EmptyCanvasState({
       </svg>
 
       <div className="text-center">
-        <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400">
+        <h3 className="text-sm font-semibold text-ui-muted">
           {t("emptyState.title")}
         </h3>
-        <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+        <p className="mt-1 text-xs text-ui-muted">
           {t("emptyState.description")}
         </p>
       </div>
@@ -103,10 +103,8 @@ export function EmptyCanvasState({
           onClick={onAddFirstStep}
           className={[
             "inline-flex items-center gap-1.5 rounded-lg px-4 py-2",
-            "border border-gray-200 bg-white text-sm font-medium text-gray-700 shadow-sm",
-            "hover:border-blue-300 hover:text-blue-600 hover:shadow",
-            "dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300",
-            "dark:hover:border-blue-600 dark:hover:text-blue-400",
+            "border border-ui-border bg-ui-surface text-sm font-medium text-ui-ink shadow-sm",
+            "hover:border-ui-accent hover:text-ui-accent hover:shadow",
             "transition-all duration-150",
           ].join(" ")}
         >

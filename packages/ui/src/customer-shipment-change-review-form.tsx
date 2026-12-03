@@ -168,12 +168,7 @@ export function CustomerShipmentChangeReviewForm({
         ) {
           setState({
             status: "error",
-            message:
-              (typeof responseError?.message === "string" &&
-                responseError.message.trim()) ||
-              (typeof responseError?.code === "string" &&
-                responseError.code.trim()) ||
-              t("readbackMismatch"),
+            message: formatUiError(responseError, t("readbackMismatch")),
           });
           return;
         }

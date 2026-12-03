@@ -46,6 +46,7 @@ import { parseTabularFileWithWorker } from "./resource-import/tabular-file-parse
 import { sanitizeTargetFieldForTestId } from "./resource-import/target-field-test-id";
 import { buildHref } from "./url";
 import { createUiTranslator, formatUiList } from "./i18n";
+import { formatUiError, UiMessageError } from "./utils";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
 import { isAccessRefusalUiError } from "./utils";
@@ -700,7 +701,7 @@ export function ResourceImportPage({
         if (cancelled) return;
         toast({
           title: tr("toasts.workspaceUnavailableTitle"),
-          description: error instanceof Error ? error.message : tr("toasts.workspaceUnavailableDescription"),
+          description: formatUiError(error, tr("toasts.workspaceUnavailableDescription")),
           tone: "error",
         });
       })
@@ -1273,7 +1274,7 @@ export function ResourceImportPage({
         failedPrepareRevisionRef.current = draftRevision;
         toast({
           title: tr("toasts.dryRunFailedTitle"),
-          description: error instanceof Error ? error.message : tr("toasts.dryRunFailedDescription"),
+          description: formatUiError(error, tr("toasts.dryRunFailedDescription")),
           tone: "error",
         });
         return false;
@@ -1652,7 +1653,7 @@ export function ResourceImportPage({
       const response = await ui.resourceImports.start(payload);
       if (requestId !== runRequestRef.current) return;
       if (!response.run || response.run.id !== dryRun.run_id) {
-        throw new Error(tr("errors.runNotConfirmed"));
+        throw new UiMessageError(tr("errors.runNotConfirmed"));
       }
       setRun(response.run ?? null);
       setReport(response.report ?? response.run?.report ?? null);
@@ -1668,7 +1669,7 @@ export function ResourceImportPage({
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.startFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.startFailedDescription"),
+        description: formatUiError(error, tr("toasts.startFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1696,7 +1697,7 @@ export function ResourceImportPage({
       const response = await ui.resourceImports.cancel({ runId: run.id, reason });
       if (requestId !== runRequestRef.current) return;
       if (!response.run || response.run.id !== run.id || !response.run.status?.trim()) {
-        throw new Error(tr("errors.runNotConfirmed"));
+        throw new UiMessageError(tr("errors.runNotConfirmed"));
       }
       setRun(response.run);
       setReport(response.run.report ?? null);
@@ -1712,7 +1713,7 @@ export function ResourceImportPage({
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.cancelFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.cancelFailedDescription"),
+        description: formatUiError(error, tr("toasts.cancelFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1727,14 +1728,14 @@ export function ResourceImportPage({
     try {
       const nextRun = await ui.resourceImports.getRun({ runId: run.id });
       if (requestId !== runRequestRef.current) return;
-      if (nextRun.id !== run.id) throw new Error(tr("errors.differentRun"));
+      if (nextRun.id !== run.id) throw new UiMessageError(tr("errors.differentRun"));
       setRun(nextRun);
       setReport(nextRun.report ?? null);
     } catch (error) {
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.refreshFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.refreshFailedDescription"),
+        description: formatUiError(error, tr("toasts.refreshFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1753,7 +1754,7 @@ export function ResourceImportPage({
       void ui.resourceImports.getRun({ runId: run.id! })
         .then((nextRun) => {
           if (cancelled || requestId !== runRequestRef.current) return;
-          if (nextRun.id !== run.id) throw new Error(tr("errors.differentRun"));
+          if (nextRun.id !== run.id) throw new UiMessageError(tr("errors.differentRun"));
           setRun(nextRun);
           setReport(nextRun.report ?? null);
           const nextStatus = nextRun.status?.trim().toLowerCase();
@@ -2787,7 +2788,7 @@ export function ResourceImportPage({
                         ) : null}
                         {originalRow ? (
                           <div className="mt-3 rounded-xl border border-ui-border/30 bg-ui-surface/70 p-3">
-                            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ui-muted">
+                            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-ui-muted">
                               {tr("review.originalRow")}
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs">
@@ -2801,7 +2802,7 @@ export function ResourceImportPage({
                         ) : null}
                         {(row.related_nodes?.length ?? 0) > 0 ? (
                           <div className="mt-3 rounded-xl border border-ui-border/30 bg-ui-surface/70 p-3">
-                            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ui-muted">
+                            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-ui-muted">
                               {tr("review.relatedActions")}
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs">

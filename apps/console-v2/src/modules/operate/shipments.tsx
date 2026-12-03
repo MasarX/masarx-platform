@@ -45,6 +45,7 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { RelatedRail, type RelatedTab } from '@/components/RelatedRail';
 import { StateView } from '@/components/StateView';
+import { DeferredView } from '@/components/DeferredView';
 import { useDrawer, useModal, type UseDrawerHandle } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import {
@@ -90,6 +91,8 @@ export { compactReferenceToken } from './shipment-display';
 const AddressTabLazy = lazy(() =>
   import('./shipments-address-tab').then((module) => ({ default: module.AddressTab })),
 );
+
+const loadShipmentHistory = () => import('./shipment-history');
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 1):
 // - `risk_flag` REMOVED — fictional column on `public.shipments`. Risk is
@@ -3773,19 +3776,30 @@ export function ShipmentContextPanel({
       id: 'scans',
       label: t('shipments.drawer.scans'),
       count: directory?.scan_event_count,
-      render: async () => {
-        const { ScansTab } = await import('./shipment-history');
-        return <ScansTab shipment={shipment} />;
-      },
+      render: () => (
+        <DeferredView load={loadShipmentHistory}>
+          {({ ScansTab }) => <ScansTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
-    { id: 'decisions', label: t('shipments.drawer.decisions'), render: async () => {
-        const { DecisionsTab } = await import('./shipment-history');
-        return <DecisionsTab shipment={shipment} />;
-      } },
-    { id: 'audit', label: t('shipments.drawer.audit'), render: async () => {
-        const { AuditTab } = await import('./shipment-history');
-        return <AuditTab shipment={shipment} />;
-      } },
+    {
+      id: 'decisions',
+      label: t('shipments.drawer.decisions'),
+      render: () => (
+        <DeferredView load={loadShipmentHistory}>
+          {({ DecisionsTab }) => <DecisionsTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'audit',
+      label: t('shipments.drawer.audit'),
+      render: () => (
+        <DeferredView load={loadShipmentHistory}>
+          {({ AuditTab }) => <AuditTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
   ];
 
   const summary: ReactNode = (

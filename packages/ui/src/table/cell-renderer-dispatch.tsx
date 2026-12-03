@@ -60,7 +60,7 @@ function CellIdDisplay({ value }: { value: string }) {
   const display = isUuid ? `${value.slice(0, 8)}…` : value;
   return (
     <span
-      className="inline-flex items-center gap-1 font-mono text-[11px] text-ui-muted"
+      className="inline-flex items-center gap-1 font-mono text-xs text-ui-muted"
       title={value}
     >
       <span className="truncate max-w-[100px]">{display}</span>
@@ -212,7 +212,7 @@ export function renderTypedCell(
       </span>
       {cellDisplay.secondary ? (
         <span
-          className="block truncate text-[10px] text-ui-muted"
+          className="block truncate text-xs text-ui-muted"
           style={textColor ? { color: textColor } : undefined}
           title={cellDisplay.secondaryTitle}
         >
