@@ -41,3 +41,14 @@ test('Settings change request dialog meets the accessibility baseline', async ({
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations).toEqual([]);
 });
+
+test('Dashboard meets the accessibility baseline with its widgets rendered', async ({ page }) => {
+  await gotoSurface(page, '/');
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { level: 1, name: 'Operations command center' })).toBeVisible();
+  await expect(main.locator('.dash-grid .dash-widget').first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+});
