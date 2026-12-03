@@ -304,6 +304,7 @@ for (const [expected, files] of [
   [['signed_in_browser'], [
     '.github/actions/ci-workspace-dependencies/synthetic.js',
     '.github/workflows/signed-in-browser.yml',
+    'scripts/edge/functions-registry.js',
     'playwright.fieldops.config.ts',
     'tsconfig.json',
     'tests/e2e/utils/synthetic.js',

@@ -292,6 +292,12 @@ replays and verifies the checkout's migrations, and starts PostgREST
 against the migrated database. It writes
 `$RUNNER_TEMP/disposable-backend/connection.env` with mode `0600`.
 
+The hosted browser job adds `--download-signer` to start the pinned Edge Runtime
+with the checkout's `ui-resource-download` function. The function calls Storage
+through the stack's internal gateway and returns signed URLs through the same
+loopback gateway the browser uses for Supabase. Startup verifies that the signer
+answers through that gateway before publishing the connection file.
+
 Source that file with `set -a; source "$RUNNER_TEMP/disposable-backend/connection.env"; set +a`
 inside fixture steps. It exports `DATABASE_URL`, `DATABASE_URL_DIRECT`,
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.

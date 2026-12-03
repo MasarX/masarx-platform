@@ -76,6 +76,7 @@ const signedInBrowserInputs = [
   ...disposableBackendInputs,
   '.github/actions/ci-workspace-dependencies/',
   '.github/workflows/signed-in-browser.yml',
+  'scripts/edge/functions-registry.js',
   'playwright.fieldops.config.ts',
   'tsconfig.json',
   'tests/e2e/utils/',

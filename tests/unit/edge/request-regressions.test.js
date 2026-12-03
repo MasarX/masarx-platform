@@ -536,6 +536,39 @@ describe('UI resource download storage paths', () => {
   });
 
   test.each([
+    ['workflow output', 'workflow_run_id=fixture'],
+    ['proof', 'resource=shipment_pod_asset&id=fixture&shipment_id=shipment'],
+    ['registered resource', 'resource=exports&id=fixture'],
+  ])('returns the browser Storage origin for %s', async (_case, query) => {
+    const filePath = `${organizationId}/proof image.png`;
+    const storage = `/storage/v1/object/sign/reports/${filePath.replace(' ', '%20')}?token=${randomUUID()}`;
+    const internal = 'http://gateway.example.test:8000';
+    const browser = 'http://127.0.0.1:15421';
+    const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: internal + storage }] }));
+    const rows = {
+      ui_get_workflow_run_output_status_v1: {
+        organization_id: organizationId, output_file_path: filePath, output_bucket: 'reports',
+      },
+      ui_get_shipment_pod_asset_download_v1: [{ storage_key: filePath, storage_bucket: 'reports' }],
+      ui_read_registry_v1: { resources: [{ key: 'exports', download: { bucket: 'reports', path_column: 'file_path' } }] },
+      ui_get_resource_v1: { organization_id: organizationId, file_path: filePath },
+    };
+    const handler = loadHandler('ui-resource-download', {
+      env: {
+        EDGE_SUPABASE_URL: internal, EDGE_PUBLIC_SUPABASE_URL: browser,
+        EDGE_SUPABASE_ANON_KEY: randomUUID(), EDGE_SUPABASE_SERVICE_ROLE_KEY: randomUUID(),
+      },
+      createClient: () => ({ rpc: async (name) => ({ data: rows[name] }), storage: { from: () => ({ createSignedUrls }) } }),
+    });
+    const response = await handler(new Request(`${browser}/functions/v1/ui-resource-download?${query}`, {
+      headers: { authorization: `Bearer ${randomUUID()}` },
+    }));
+    expect(response.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenCalledWith([filePath], 900);
+    expect((await response.json()).url).toBe(browser + storage);
+  });
+
+  test.each([
     'https://api.example.test/unrelated/storage/v1/object/public/reports/report.pdf',
     'https://api.example.test/storage/v1/object/public/reports/%invalid.pdf',
     'https://api.example.test/unrelated/report.pdf',
