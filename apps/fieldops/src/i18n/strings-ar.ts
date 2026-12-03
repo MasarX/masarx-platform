@@ -1516,7 +1516,9 @@ export const AR_STRINGS: FieldOpsStrings = {
       clearA11y: "مسح كل عوامل التصفية",
       apply: "تطبيق",
       applyA11y: "تطبيق عوامل التصفية",
+      reattempt: "إعادة المحاولة",
     },
+    savedViewSummary: "مجمّعة حسب {group} · الترتيب {sort}",
     break: {
       activeTitle: "الاستراحة جارية",
       startedAt: "بدأت عند {time}",

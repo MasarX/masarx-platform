@@ -360,8 +360,12 @@ import {
   countMobileV2TaskFilters,
   getMobileV2RouteGroupLabel,
   getMobileV2RouteSortLabel,
+  getMobileV2RouteViewName,
+  getMobileV2TaskFilterFieldLabel,
+  getMobileV2TaskFilterOptionLabel,
   getMobileV2TaskGroupLabel,
   getMobileV2TaskSortLabel,
+  getMobileV2TaskViewName,
   projectMobileV2RouteMap,
   type MobileV2TaskFilterState,
   type MobileV2TaskBoardSavedView,
@@ -7318,10 +7322,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         onClose={() => setTasksSheet(null)}
         views={MOBILE_V2_TASK_DEFAULT_VIEWS.map((v) => ({
           id: v.id,
-          name: v.name,
+          name: getMobileV2TaskViewName(v.id, v.name, strings),
           emoji: v.emoji,
           builtin: v.builtin,
-          summary: `Grouped by ${getMobileV2TaskGroupLabel(v.group).toLowerCase()} · Sort ${getMobileV2TaskSortLabel(v.sort).toLowerCase()}`,
+          summary: strings.sheets.savedViewSummary
+            .replace("{group}", () => getMobileV2TaskGroupLabel(v.group, strings).toLowerCase())
+            .replace("{sort}", () => getMobileV2TaskSortLabel(v.sort, strings).toLowerCase()),
         }))}
         activeId={tasksActiveViewId}
         onPick={(id) => {
@@ -7341,12 +7347,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         onClose={() => setTasksSheet(null)}
         fields={MOBILE_V2_TASK_FILTER_FIELDS.map((f) => ({
           key: f.key,
-          label: f.label,
+          label: getMobileV2TaskFilterFieldLabel(f.key, strings),
           kind: f.kind,
           options:
             f.dynamic === true
               ? tasksAreaOptions.map((a) => ({ value: a, label: a }))
-              : f.options?.map((o) => ({ value: o.value, label: o.label })),
+              : f.options?.map((o) => ({ value: o.value, label: getMobileV2TaskFilterOptionLabel(o.value, strings) })),
         }))}
         filters={tasksFilters}
         activeCount={tasksFilterCount}
@@ -7358,7 +7364,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         visible={tasksSheet === "group"}
         onClose={() => setTasksSheet(null)}
         title={strings.route.groupBy}
-        options={MOBILE_V2_TASK_GROUP_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
+        options={MOBILE_V2_TASK_GROUP_OPTIONS.map((o) => ({ key: o.key, label: getMobileV2TaskGroupLabel(o.key, strings) }))}
         value={tasksGroupKey}
         onPick={(key) => {
           setTasksGroupKey(key as MobileV2TaskGroupKey);
@@ -7370,7 +7376,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         visible={tasksSheet === "sort"}
         onClose={() => setTasksSheet(null)}
         title={strings.route.sortBy}
-        options={MOBILE_V2_TASK_SORT_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
+        options={MOBILE_V2_TASK_SORT_OPTIONS.map((o) => ({ key: o.key, label: getMobileV2TaskSortLabel(o.key, strings) }))}
         value={tasksSortKey}
         onPick={(key) => {
           setTasksSortKey(key as MobileV2TaskSortKey);
@@ -7385,10 +7391,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         onClose={() => setRouteSheet(null)}
         views={MOBILE_V2_ROUTE_DEFAULT_VIEWS.map((v) => ({
           id: v.id,
-          name: v.name,
+          name: getMobileV2RouteViewName(v.id, v.name, strings),
           emoji: v.emoji,
           builtin: v.builtin,
-          summary: `Grouped by ${getMobileV2RouteGroupLabel(v.group).toLowerCase()} · Sort ${getMobileV2RouteSortLabel(v.sort).toLowerCase()}`,
+          summary: strings.sheets.savedViewSummary
+            .replace("{group}", () => getMobileV2RouteGroupLabel(v.group, strings).toLowerCase())
+            .replace("{sort}", () => getMobileV2RouteSortLabel(v.sort, strings).toLowerCase()),
         }))}
         activeId={routeActiveViewId}
         onPick={(id) => {
@@ -7412,21 +7420,21 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         fields={[
           {
             key: "status",
-            label: "Status",
+            label: strings.taskViews.routeGroupStatus,
             kind: "enum",
             options: [
-              { value: "pending", label: "Pending" },
-              { value: "current", label: "In progress" },
-              { value: "done", label: "Delivered" },
-              { value: "sla", label: "SLA risk" },
-              { value: "failed", label: "Failed" },
+              { value: "pending", label: strings.taskViews.statusPending },
+              { value: "current", label: strings.taskViews.statusCurrent },
+              { value: "done", label: strings.taskViews.statusDone },
+              { value: "sla", label: strings.taskViews.statusSla },
+              { value: "failed", label: strings.taskViews.statusFailed },
             ],
           },
-          { key: "cod", label: "Has COD", kind: "bool" },
+          { key: "cod", label: strings.taskViews.hasCod, kind: "bool" },
           // U4: Fragile + Re-attempt — the route stop row type carries
           // `fragile` / `attempts`, so these filters are portable.
-          { key: "fragile", label: "Fragile", kind: "bool" },
-          { key: "reattempt", label: "Re-attempt", kind: "bool" },
+          { key: "fragile", label: strings.route.fragile, kind: "bool" },
+          { key: "reattempt", label: strings.sheets.filters.reattempt, kind: "bool" },
         ]}
         filters={{
           status: routeStatusFilter,
@@ -7449,7 +7457,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         visible={routeSheet === "group"}
         onClose={() => setRouteSheet(null)}
         title={strings.route.groupBy}
-        options={MOBILE_V2_ROUTE_GROUP_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
+        options={MOBILE_V2_ROUTE_GROUP_OPTIONS.map((o) => ({ key: o.key, label: getMobileV2RouteGroupLabel(o.key, strings) }))}
         value={routeGroupKey}
         onPick={(key) => {
           setRouteGroupKey(key as MobileV2RouteGroupKey);
@@ -7461,7 +7469,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         visible={routeSheet === "sort"}
         onClose={() => setRouteSheet(null)}
         title={strings.route.sortBy}
-        options={MOBILE_V2_ROUTE_SORT_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
+        options={MOBILE_V2_ROUTE_SORT_OPTIONS.map((o) => ({ key: o.key, label: getMobileV2RouteSortLabel(o.key, strings) }))}
         value={routeSortKey}
         onPick={(key) => {
           setRouteSortKey(key as MobileV2RouteSortKey);

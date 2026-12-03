@@ -1515,7 +1515,9 @@ export const EN_STRINGS = {
       clearA11y: "Clear all filters",
       apply: "Apply",
       applyA11y: "Apply filters",
+      reattempt: "Re-attempt",
     },
+    savedViewSummary: "Grouped by {group} · Sort {sort}",
     break: {
       activeTitle: "Break in progress",
       startedAt: "Started at {time}",

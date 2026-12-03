@@ -169,8 +169,15 @@ describe("FieldOps V2 sheet copy (#1530)", () => {
 
   test("the preview sheets hold none of the listed English copy as literals", () => {
     const lines = readFileSync(resolve(SRC, "mobile-v2-preview-screen.tsx"), "utf8").split(/\r?\n/);
-    const english = [...LISTED.map(([, read]) => read(EN_STRINGS)), "Add handover notes", "Receipt number, counter, or handover context"];
+    // The issue's wording, plus the route filter labels and saved-view summary in the same sheets.
+    const english = [
+      ...LISTED.map(([, read]) => read(EN_STRINGS)),
+      "Add handover notes",
+      "Receipt number, counter, or handover context",
+      "Status", "Pending", "In progress", "Delivered", "SLA risk", "Failed", "Has COD", "Fragile", "Re-attempt",
+    ];
     const literal = (text: string) => lines.some((line) => line.includes(`"${text}"`) || line.trim() === text);
     expect(english.filter(literal)).toEqual([]);
+    expect(lines.filter((line) => line.includes("Grouped by"))).toEqual([]);
   });
 });
