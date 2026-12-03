@@ -79,7 +79,7 @@ function savedReadback(storedLabel: string | null): MobileV2MapLocationReadback 
     },
     "loc-key-1153",
   );
-  return buildMobileV2RouteMapReadback(parsed, storedLabel, ACTIVE);
+  return buildMobileV2RouteMapReadback(parsed, storedLabel, ACTIVE, catalog("en-SA"));
 }
 
 function renderMap(locale: Locale, locationReadback: MobileV2MapLocationReadback): void {

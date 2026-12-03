@@ -27,7 +27,9 @@ test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree be
   expect(build['continue-on-error']).toBeUndefined();
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(before).toContain(install);
-  expect(install.run).toBe(`bash ${installer}`);
+  expect(install.uses).toBe('./.github/actions/pinned-deno');
+  expect(install.with).toBeUndefined();
+  expect(install.if).toBe(build.if);
   const installScript = fs.readFileSync(path.join(root, installer), 'utf8');
   expect(installScript).toMatch(/\/v2\.9\.6\/deno-.*\.zip/);
   expect(installScript).toContain('sha256sum --check');
