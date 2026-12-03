@@ -126,6 +126,16 @@ test("FieldOps has no inline singular/plural copy switches", () => {
   expect(paths.filter(path => inlinePlural.test(readFileSync(join(app, path), "utf8")))).toEqual([]);
 });
 
+test("FieldOps plural branches hold no named argument or bare word, so English and Arabic name the same placeholders", () => {
+  const block = /\{\w+, plural, ((?:(?:zero|one|two|few|many|other) \{(?:[^{}]|\{\w+\})*\} ?)+)\}/gu;
+  for (const file of ["strings-en.ts", "strings-ar.ts"]) {
+    const source = readFileSync(join(__dirname, "../../../apps/fieldops/src/i18n", file), "utf8");
+    const branches = Array.from(source.matchAll(block), ([, forms]) => forms);
+    expect(branches.length).toBeGreaterThan(0);
+    expect(branches.filter(forms => /\{\w+\}/u.test(forms))).toEqual([]);
+  }
+});
+
 type CatalogCase = readonly [(copy: FieldOpsStrings, locale: LocaleCode, count: number) => string, Expected];
 
 const catalog: Record<string, CatalogCase> = {

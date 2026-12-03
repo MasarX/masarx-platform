@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
-import { formatFieldOpsCount } from "../i18n";
-import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
+import { formatFieldOpsCount, type LocaleCode } from "../i18n";
 import { createFieldOpsText } from "../mobile-v2-text";
 
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
@@ -19,6 +18,8 @@ export type A11yDiagnosticsPanelProps = {
   onRefresh: () => void;
   /** Optional override for the root testID (defaults to `a11y-diagnostics-panel`). */
   testID?: string;
+  /** Active FieldOps locale for count copy; the parent passes it so this panel loads no theme context. */
+  locale?: LocaleCode;
 };
 
 export type A11ySeverityCounts = {
@@ -99,8 +100,7 @@ function severityToneStyle(
 export function A11yDiagnosticsPanel(
   props: A11yDiagnosticsPanelProps,
 ): React.JSX.Element {
-  const { findings, onRefresh, testID } = props;
-  const locale = useOptionalMobileV2Theme()?.locale;
+  const { findings, onRefresh, testID, locale } = props;
   const styles = useThemedStyles(buildPanelStyles);
 
   const counts = React.useMemo(() => summarizeSeverityCounts(findings), [findings]);

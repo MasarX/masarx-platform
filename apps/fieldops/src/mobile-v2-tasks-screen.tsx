@@ -820,7 +820,7 @@ function TaskMap({ theme, locale, strings, tasks, onTaskPress }: TaskMapProps): 
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            {formatFieldOpsMessage(resolveLocaleCode(locale), strings.tasksScreen.mapSummary, { areas: byArea.length, tasks: tasks.length })
+            {formatFieldOpsMessage(resolveLocaleCode(locale), strings.tasksScreen.mapSummary, { areas: byArea.length, tasks: tasks.length })}
           </Text>
         </View>
       </View>
