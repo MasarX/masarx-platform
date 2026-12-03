@@ -105,7 +105,6 @@
       track_location_map_zoom_out: { en: 'Zoom out', ar: 'تصغير' },
       track_location_map_center: { en: 'Place pin at center', ar: 'ضع الدبوس في المنتصف' },
       track_location_map_confirm: { en: 'Confirm location', ar: 'تأكيد الموقع' },
-      track_location_map_confirmed_cta: { en: 'Location confirmed', ar: 'تم تأكيد الموقع' },
       track_location_map_locate: { en: 'Use my location', ar: 'استخدم موقعي الحالي' },
       track_location_map_clear: { en: 'Clear pin', ar: 'امسح الدبوس' },
       track_location_map_expand: { en: 'Maximize map', ar: 'كبّر الخريطة' },

@@ -3210,13 +3210,8 @@
     trackMapConfirmEls.forEach((btn) => {
       btn.hidden = !pin;
       btn.disabled = !pin;
+      // Command button: keeps its data-i18n name and no aria-pressed; the map status announces success (#1621).
       btn.classList.toggle('is-confirmed', Boolean(pin && state.mapPinConfirmed));
-      btn.setAttribute('aria-pressed', pin && state.mapPinConfirmed ? 'true' : 'false');
-      const lang = root.lang || 'en';
-      btn.textContent = getText(
-        pin && state.mapPinConfirmed ? 'track_location_map_confirmed_cta' : 'track_location_map_confirm',
-        lang
-      ) || '';
     });
     trackMapLocateEls.forEach((btn) => {
       btn.disabled = state.mapLocateInFlight;
