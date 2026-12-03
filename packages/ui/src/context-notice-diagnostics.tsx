@@ -73,7 +73,7 @@ export function ContextNoticeDiagnostics({
       )}
       data-testid={testId}
     >
-      <summary className="cursor-pointer select-none text-[11px] font-medium text-ui-ink">
+      <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
         {t("title")}
       </summary>
       <dl className="mt-3 space-y-2">
@@ -85,7 +85,7 @@ export function ContextNoticeDiagnostics({
               key={`${entry.label}:${entry.value}`}
               className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] items-start gap-3"
             >
-              <dt className="text-[10px] tracking-wide text-ui-muted">
+              <dt className="text-xs tracking-wide text-ui-muted">
                 {entry.label}
               </dt>
               <dd
@@ -100,7 +100,7 @@ export function ContextNoticeDiagnostics({
               {copyValue ? (
                 <button
                   type="button"
-                  className="text-[11px] font-medium text-ui-ink underline underline-offset-4"
+                  className="text-xs font-medium text-ui-ink underline underline-offset-4"
                   onClick={() => onCopy(copyValue, entry.label)}
                   aria-label={t("copyAria", { label: entry.label })}
                 >

@@ -74,7 +74,7 @@ export function CommentThread({
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
             <p className="text-sm font-medium text-ui-muted">{emptyMessage ?? t("noComments")}</p>
-            {emptyHint ? (<p className="max-w-xs text-xs text-ui-muted/70">{emptyHint}</p>) : null}
+            {emptyHint ? (<p className="max-w-xs text-xs text-ui-muted">{emptyHint}</p>) : null}
           </div>
         ) : (
           comments.map((comment) => {
@@ -87,7 +87,7 @@ export function CommentThread({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-ui-ink">{comment.userName ?? t("unknownUser")}</span>
-                    <time className="text-[10px] text-ui-muted">{formatCommentTime(comment.createdAt)}</time>
+                    <time className="text-xs text-ui-muted">{formatCommentTime(comment.createdAt)}</time>
                   </div>
                   <p className="mt-0.5 text-sm text-ui-ink whitespace-pre-wrap">{comment.body}</p>
                 </div>

@@ -76,7 +76,7 @@ export function KanbanBoard({
                 <button type="button" onClick={() => onCardClick?.(card, column.id)} className="block w-full cursor-pointer text-start active:scale-[0.98]">
                   <span className="block text-sm font-medium text-ui-ink">{card.title}</span>
                   {card.subtitle ? (<span className="mt-0.5 block truncate text-xs text-ui-muted">{card.subtitle}</span>) : null}
-                  {card.meta ? (<span className="mt-1 block text-[10px] text-ui-muted/60">{card.meta}</span>) : null}
+                  {card.meta ? (<span className="mt-1 block text-xs text-ui-muted">{card.meta}</span>) : null}
                 </button>
                 {onCardMove && columns.length > 1 ? (
                   <Select
@@ -96,7 +96,7 @@ export function KanbanBoard({
               </div>
             ))}
             {column.cards.length === 0 ? (
-              <div className="py-6 text-center text-xs text-ui-muted/40">{t("noItems")}</div>
+              <div className="py-6 text-center text-xs text-ui-muted">{t("noItems")}</div>
             ) : null}
           </div>
         </div>
