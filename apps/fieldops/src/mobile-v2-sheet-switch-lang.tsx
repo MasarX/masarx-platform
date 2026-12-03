@@ -9,6 +9,7 @@ import { Pressable, Text, View } from "react-native";
 import { FxChip, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -43,13 +44,14 @@ export function MobileV2SwitchLangSheet(
   props: MobileV2SwitchLangSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.switchLang;
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Language"
-      subtitle="Applies app-wide · matches your phone if changed"
+      title={copy.title}
+      subtitle={copy.subtitle}
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
         {props.languages.map((l) => {

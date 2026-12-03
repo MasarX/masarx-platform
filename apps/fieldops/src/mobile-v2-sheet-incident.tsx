@@ -20,6 +20,7 @@ import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import { isMobileV2IncidentReady } from "./mobile-v2-sheet-readiness";
 // Incident-type contract lives in the RN-free `mobile-v2-incident-types`
@@ -117,6 +118,7 @@ export function MobileV2IncidentSheet(
   props: MobileV2IncidentSheetProps,
 ): React.ReactElement {
   const { theme, types } = props;
+  const copy = useMobileV2Strings().sheets.incident;
   const picked = types.find((x) => x.id === props.selectedTypeId);
   const latestIncidentType = types.find((x) => x.id === props.latestIncident?.typeId);
   const reqPhoto = picked?.needs.includes("photo") ?? false;
@@ -133,8 +135,8 @@ export function MobileV2IncidentSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Report incident"
-      subtitle="Dispatch + insurance get notified instantly"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
       primary={
         picked !== undefined ? (
@@ -146,15 +148,15 @@ export function MobileV2IncidentSheet(
             icon="alert"
             disabled={!ready || props.submitting === true}
             onPress={props.onSubmit}
-            accessibilityLabel="Submit incident report"
+            accessibilityLabel={copy.submit}
           >
             {props.submitting === true
-              ? "Saving incident..."
+              ? copy.saving
               : ready
               ? picked.severity === "high"
-                ? "Submit · call dispatcher now"
-                : "Submit incident report"
-              : "Complete required fields"}
+                ? copy.submitUrgent
+                : copy.submit
+              : copy.incomplete}
           </FxButton>
         ) : undefined
       }
@@ -443,12 +445,12 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                What happened? · required
+                {copy.statementPrompt}
               </Text>
               <TextInput
                 value={props.statement}
                 onChangeText={props.onStatementChange}
-                placeholder="Brief, factual account · time, place, who's involved."
+                placeholder={copy.statementPlaceholder}
                 placeholderTextColor={theme.muted}
                 multiline
                 numberOfLines={4}
@@ -469,13 +471,13 @@ export function MobileV2IncidentSheet(
           ) : null}
           <FxRow gap={MOBILE_V2_SPACING.md} wrap>
             <FxChip theme={theme} icon="phone" tone="danger">
-              Call dispatch
+              {copy.callDispatch}
             </FxChip>
             <FxChip theme={theme} icon="message" tone="info">
-              Open chat
+              {copy.openChat}
             </FxChip>
             <FxChip theme={theme} icon="pin" tone="info">
-              Share location
+              {copy.shareLocation}
             </FxChip>
           </FxRow>
         </FxCol>

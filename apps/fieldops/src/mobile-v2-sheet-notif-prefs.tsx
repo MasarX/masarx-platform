@@ -12,6 +12,7 @@ import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-nat
 import { FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_SANS,
@@ -42,14 +43,15 @@ export function MobileV2NotifPrefsSheet(
   props: MobileV2NotifPrefsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.notifPrefs;
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Notification preferences"
-      subtitle="Critical alerts can't be muted"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       <View
@@ -153,7 +155,7 @@ export function MobileV2NotifPrefsSheet(
         <Pressable
           onPress={props.onClose}
           accessibilityRole="button"
-          accessibilityLabel="Done editing preferences"
+          accessibilityLabel={copy.doneA11y}
           style={{
             paddingVertical: MOBILE_V2_SPACING.xl,
             paddingHorizontal: MOBILE_V2_SPACING["4xl"],
@@ -169,7 +171,7 @@ export function MobileV2NotifPrefsSheet(
               color: theme.accent,
             }}
           >
-            Done
+            {copy.done}
           </Text>
         </Pressable>
       </View>

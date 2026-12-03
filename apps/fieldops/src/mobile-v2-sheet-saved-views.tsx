@@ -13,6 +13,7 @@ import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-nat
 import { FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -43,13 +44,14 @@ export function MobileV2SavedViewsSheet(
   props: MobileV2SavedViewsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.savedViews;
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Saved views"
-      subtitle="Switch or pick a view to edit"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       {/* Edge-to-edge stacked rows over a 1px border divider — design

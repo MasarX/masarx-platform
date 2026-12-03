@@ -16,6 +16,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   resolveMobileV2ReceiveSubtitle,
 } from "./mobile-v2-sheet-readiness";
@@ -65,6 +66,7 @@ export function MobileV2ReceiveSheet(
   props: MobileV2ReceiveSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.receive;
   const pct =
     props.expectedCount > 0
       ? Math.min(1, Math.max(0, props.scannedCount / props.expectedCount))
@@ -75,7 +77,7 @@ export function MobileV2ReceiveSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Receive inbound truck"
+      title={copy.title}
       subtitle={resolveMobileV2ReceiveSubtitle({
         subtitle: props.subtitle,
         manifestId: props.supplier,
@@ -89,9 +91,9 @@ export function MobileV2ReceiveSheet(
           size="lg"
           icon="check"
           onPress={props.onConfirm}
-          accessibilityLabel="Close manifest and seal pallets"
+          accessibilityLabel={copy.closeA11y}
         >
-          Close manifest · seal pallets
+          {copy.close}
         </FxButton>
       }
     >
@@ -111,12 +113,12 @@ export function MobileV2ReceiveSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Supplier / line-haul ID
+            {copy.supplier}
           </Text>
           <TextInput
             value={props.supplier}
             onChangeText={props.onSupplierChange}
-            accessibilityLabel="Supplier or line-haul ID"
+            accessibilityLabel={copy.supplierA11y}
             placeholderTextColor={theme.muted}
             style={{
               width: "100%",
@@ -191,10 +193,10 @@ export function MobileV2ReceiveSheet(
             full
             icon="scan"
             onPress={props.onScanParcel}
-            accessibilityLabel="Scan next parcel"
+            accessibilityLabel={copy.scanNext}
             style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}
           >
-            Scan next parcel
+            {copy.scanNext}
           </FxButton>
         </FxCard>
 

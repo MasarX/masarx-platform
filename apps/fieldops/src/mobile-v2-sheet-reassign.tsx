@@ -18,6 +18,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { FxAvatar, FxButton, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -76,20 +77,21 @@ export function MobileV2ReassignSheet(
   props: MobileV2ReassignSheetProps,
 ): React.ReactElement {
   const { theme, candidates } = props;
+  const copy = useMobileV2Strings().sheets.reassign;
   const showReason = props.showReason !== false;
   // When the reason field is hidden (design-parity flow), the CTA is gated
   // on driver selection alone — dispatch captures the reason post-handoff.
   const ready =
     props.selectedDriverId !== null &&
     (!showReason || props.reasonText.trim().length > 2);
-  const subtitle = props.subtitle ?? `${props.stopRef} · pick a nearby driver`;
+  const subtitle = props.subtitle ?? copy.subtitle.replace("{stop}", () => props.stopRef);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Reassign stop"
+      title={copy.title}
       subtitle={subtitle}
       style={props.style}
       primary={
@@ -105,9 +107,9 @@ export function MobileV2ReassignSheet(
           icon="user"
           disabled={!ready}
           onPress={props.onConfirm}
-          accessibilityLabel="Send reassignment to dispatch"
+          accessibilityLabel={copy.sendA11y}
         >
-          Send request to dispatch
+          {copy.send}
         </FxButton>
       }
     >
@@ -174,12 +176,12 @@ export function MobileV2ReassignSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Reason for reassignment
+              {copy.reasonPrompt}
             </Text>
             <TextInput
               value={props.reasonText}
               onChangeText={props.onReasonChange}
-              placeholder="Why are you handing this off?"
+              placeholder={copy.reasonPlaceholder}
               placeholderTextColor={theme.muted}
               multiline
               numberOfLines={3}

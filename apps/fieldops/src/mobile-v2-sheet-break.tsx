@@ -11,6 +11,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -46,19 +47,21 @@ export function MobileV2BreakSheet(
   props: MobileV2BreakSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.break;
   const isOngoing = props.ongoingStartedAt !== undefined;
 
   if (isOngoing && props.ongoingStartedAt !== undefined) {
     const elapsedMin = Math.floor((props.nowMs - props.ongoingStartedAt) / 60000);
     const leftMin = Math.max(0, props.durationMin - elapsedMin);
     const lowTime = leftMin <= 5;
+    const startedAt = new Date(props.ongoingStartedAt).toLocaleTimeString();
     return (
       <MobileV2BottomSheet
         theme={theme}
         visible={props.visible}
         onClose={props.onClose}
-        title="Break in progress"
-        subtitle={`Started at ${new Date(props.ongoingStartedAt).toLocaleTimeString()}`}
+        title={copy.activeTitle}
+        subtitle={copy.startedAt.replace("{time}", () => startedAt)}
         primary={
           <FxButton
             theme={theme}
@@ -67,9 +70,9 @@ export function MobileV2BreakSheet(
             size="lg"
             icon="play"
             onPress={props.onEnd}
-            accessibilityLabel="Resume route"
+            accessibilityLabel={copy.resume}
           >
-            Resume route
+            {copy.resume}
           </FxButton>
         }
       >
@@ -129,8 +132,8 @@ export function MobileV2BreakSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Take a break"
-      subtitle={`KSA labour policy · ${props.durationMin} min after ${hoursMandatory}h driving`}
+      title={copy.title}
+      subtitle={copy.policy.replace("{minutes}", () => String(props.durationMin)).replace("{hours}", () => String(hoursMandatory))}
       primary={
         <FxButton
           theme={theme}
@@ -139,9 +142,9 @@ export function MobileV2BreakSheet(
           size="lg"
           icon="pause"
           onPress={props.onStart}
-          accessibilityLabel={`Start ${props.durationMin} minute break`}
+          accessibilityLabel={copy.startA11y.replace("{minutes}", () => String(props.durationMin))}
         >
-          Start {props.durationMin}-min break
+          {copy.start.replace("{minutes}", () => String(props.durationMin))}
         </FxButton>
       }
     >

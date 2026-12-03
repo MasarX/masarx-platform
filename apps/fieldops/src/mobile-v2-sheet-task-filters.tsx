@@ -15,6 +15,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -60,6 +61,8 @@ export function MobileV2TaskFiltersSheet(
   props: MobileV2TaskFiltersSheetProps,
 ): React.ReactElement {
   const { theme, filters } = props;
+  const strings = useMobileV2Strings();
+  const copy = strings.sheets.filters;
 
   const toggleEnum = (key: string, value: string): void => {
     const cur = filters[key];
@@ -85,8 +88,8 @@ export function MobileV2TaskFiltersSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title={props.title ?? "Filters"}
-      subtitle={`${props.activeCount} active`}
+      title={props.title ?? strings.tasksScreen.filters}
+      subtitle={copy.activeCount.replace("{count}", () => String(props.activeCount))}
       style={props.style}
       secondary={
         <FxButton
@@ -94,9 +97,9 @@ export function MobileV2TaskFiltersSheet(
           variant="ghost"
           full
           onPress={() => props.onChange({})}
-          accessibilityLabel="Clear all filters"
+          accessibilityLabel={copy.clearA11y}
         >
-          Clear
+          {copy.clear}
         </FxButton>
       }
       primary={
@@ -106,9 +109,9 @@ export function MobileV2TaskFiltersSheet(
           full
           icon="check"
           onPress={props.onApply}
-          accessibilityLabel="Apply filters"
+          accessibilityLabel={copy.applyA11y}
         >
-          Apply
+          {copy.apply}
         </FxButton>
       }
     >
@@ -169,7 +172,7 @@ export function MobileV2TaskFiltersSheet(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    No options
+                    {strings.composer.noOptions}
                   </Text>
                 ) : null}
               </FxRow>

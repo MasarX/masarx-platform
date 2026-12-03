@@ -11,6 +11,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -82,6 +83,7 @@ export function MobileV2TransferSheet(
   props: MobileV2TransferSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.transfer;
   const mode: MobileV2TransferMode = props.mode ?? "inter-bay";
   const isInterHub = mode === "inter-hub";
   const hubs = props.hubDestinations ?? [];
@@ -90,12 +92,12 @@ export function MobileV2TransferSheet(
     ? selectedHubId !== null
     : props.selectedIds.length > 0 && props.targetBayId !== null;
   const title =
-    props.title ?? (isInterHub ? "Inter-hub transfer" : "Inter-bay transfer");
+    props.title ?? (isInterHub ? copy.interHubTitle : copy.interBayTitle);
   const subtitle =
     props.subtitle
     ?? (isInterHub
-      ? "Outbound to another hub"
-      : `From ${props.bayLabel} · select parcels + destination`);
+      ? copy.interHubSubtitle
+      : copy.interBaySubtitle.replace("{bay}", () => props.bayLabel));
 
   return (
     <MobileV2BottomSheet
@@ -115,14 +117,16 @@ export function MobileV2TransferSheet(
           disabled={!ready}
           onPress={props.onConfirm}
           accessibilityLabel={
-            isInterHub ? "Open transfer manifest" : "Confirm transfer"
+            isInterHub ? copy.openManifest : copy.confirmA11y
           }
         >
           {isInterHub
-            ? "Open transfer manifest"
+            ? copy.openManifest
             : ready
-              ? `Transfer ${props.selectedIds.length} parcel${props.selectedIds.length === 1 ? "" : "s"}`
-              : "Pick parcels + destination bay"}
+              ? props.selectedIds.length === 1
+                ? copy.transferOne
+                : copy.transferMany.replace("{count}", () => String(props.selectedIds.length))
+              : copy.incomplete}
         </FxButton>
       }
     >
@@ -276,7 +280,7 @@ export function MobileV2TransferSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Target bay
+            {copy.targetBay}
           </Text>
           <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
             {props.targetBays.map((b) => {

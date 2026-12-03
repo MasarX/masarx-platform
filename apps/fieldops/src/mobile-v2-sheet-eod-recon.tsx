@@ -16,6 +16,7 @@ import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -74,6 +75,7 @@ export function MobileV2EODReconSheet(
   props: MobileV2EODReconSheetProps,
 ): React.ReactElement {
   const { theme, rows } = props;
+  const copy = useMobileV2Strings().sheets.eodRecon;
   const varianceCount = rows.filter((r) => r.count !== r.expected).length;
 
   return (
@@ -81,8 +83,8 @@ export function MobileV2EODReconSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="End of day · reconciliation"
-      subtitle="Review counts → close shift"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
       primary={
         <FxButton
@@ -92,9 +94,9 @@ export function MobileV2EODReconSheet(
           size="lg"
           icon="check-double"
           onPress={props.onConfirm}
-          accessibilityLabel="Submit and sign off shift"
+          accessibilityLabel={copy.submitA11y}
         >
-          Submit &amp; sign off shift
+          {copy.submit}
         </FxButton>
       }
     >

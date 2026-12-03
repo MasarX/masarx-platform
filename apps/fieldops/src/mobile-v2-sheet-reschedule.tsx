@@ -21,6 +21,7 @@ import { FxButton, FxChip, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -105,20 +106,21 @@ export function MobileV2RescheduleSheet(
   props: MobileV2RescheduleSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.reschedule;
   const computedReady = props.selectedWindowId !== null;
   const ready = props.forceReady === true ? true : computedReady;
   const showNote = props.showNote !== false;
   const compact = props.compact === true;
   const submitting = props.submitting === true;
   const subtitle =
-    props.subtitle ?? `${props.stopRef} · currently ${props.currentWindow}`;
+    props.subtitle ?? copy.subtitle.replace("{stop}", () => props.stopRef).replace("{window}", () => props.currentWindow);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Reschedule"
+      title={copy.title}
       subtitle={subtitle}
       style={props.style}
       primary={
@@ -130,13 +132,13 @@ export function MobileV2RescheduleSheet(
           icon="clock"
           disabled={!ready || submitting}
           onPress={props.onConfirm}
-          accessibilityLabel="Confirm new window"
+          accessibilityLabel={copy.confirmA11y}
         >
           {submitting
-            ? "Confirming"
+            ? copy.confirming
             : ready
-              ? "Confirm new window - notify customer"
-              : "Pick a window"}
+              ? copy.confirm
+              : copy.pick}
         </FxButton>
       }
     >
@@ -291,12 +293,12 @@ export function MobileV2RescheduleSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Note for customer · optional
+              {copy.notePrompt}
             </Text>
             <TextInput
               value={props.noteText}
               onChangeText={props.onNoteChange}
-              placeholder="What should the customer know?"
+              placeholder={copy.notePlaceholder}
               placeholderTextColor={theme.muted}
               multiline
               numberOfLines={3}

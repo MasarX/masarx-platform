@@ -7339,7 +7339,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={tasksSheet === "filters"}
         onClose={() => setTasksSheet(null)}
-        title="Filters"
         fields={MOBILE_V2_TASK_FILTER_FIELDS.map((f) => ({
           key: f.key,
           label: f.label,
@@ -7358,7 +7357,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={tasksSheet === "group"}
         onClose={() => setTasksSheet(null)}
-        title="Group by"
+        title={strings.route.groupBy}
         options={MOBILE_V2_TASK_GROUP_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
         value={tasksGroupKey}
         onPick={(key) => {
@@ -7370,7 +7369,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={tasksSheet === "sort"}
         onClose={() => setTasksSheet(null)}
-        title="Sort by"
+        title={strings.route.sortBy}
         options={MOBILE_V2_TASK_SORT_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
         value={tasksSortKey}
         onPick={(key) => {
@@ -7410,7 +7409,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={routeSheet === "filters"}
         onClose={() => setRouteSheet(null)}
-        title="Filters"
         fields={[
           {
             key: "status",
@@ -7450,7 +7448,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={routeSheet === "group"}
         onClose={() => setRouteSheet(null)}
-        title="Group by"
+        title={strings.route.groupBy}
         options={MOBILE_V2_ROUTE_GROUP_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
         value={routeGroupKey}
         onPick={(key) => {
@@ -7462,7 +7460,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={routeSheet === "sort"}
         onClose={() => setRouteSheet(null)}
-        title="Sort by"
+        title={strings.route.sortBy}
         options={MOBILE_V2_ROUTE_SORT_OPTIONS.map((o) => ({ key: o.key, label: o.label }))}
         value={routeSortKey}
         onPick={(key) => {
@@ -7475,7 +7473,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={pickupFailureReasonSheet !== null}
         onClose={() => setPickupFailureReasonSheet(null)}
-        title="Pickup failure reason"
+        title={strings.composer.pickupFailureReason}
         options={pickupFailureReasons}
         value={pickupFailureReason}
         onPick={(key) => {
@@ -7507,13 +7505,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             }}
           >
             <Text style={{ color: ctx.theme.muted, fontSize: 12 }}>
-              Outbox: {queueCount}
+              {strings.sheets.outboxCount.replace("{count}", () => String(queueCount))}
             </Text>
             <Text style={{ color: ctx.theme.ink, fontSize: 18, fontWeight: "700" }}>
-              Pickup handoff
+              {strings.composer.pickupHandoff}
             </Text>
             <TextInput
-              placeholder="Enter the confirmed pickup quantity"
+              placeholder={strings.composer.confirmedQuantityPlaceholder}
               value={pickupHandoffQuantity}
               onChangeText={setPickupHandoffQuantity}
               keyboardType="number-pad"
@@ -7526,7 +7524,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               }}
             />
             <TextInput
-              placeholder="Who received the pickup?"
+              placeholder={strings.composer.handoverContactPlaceholder}
               value={pickupHandoffContactName}
               onChangeText={setPickupHandoffContactName}
               style={{
@@ -7538,7 +7536,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               }}
             />
             <TextInput
-              placeholder="Add handover notes"
+              placeholder={strings.composer.handoverNotesPlaceholder}
               value={pickupHandoffNotes}
               onChangeText={setPickupHandoffNotes}
               multiline
@@ -7552,7 +7550,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               }}
             />
             <TextInput
-              placeholder="Receipt number, counter, or handover context"
+              placeholder={strings.composer.pickupReceiptPlaceholder}
               value={pickupHandoffReceiptContext}
               onChangeText={setPickupHandoffReceiptContext}
               multiline
@@ -7572,7 +7570,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 onPress={() => setPickupHandoffSheet(null)}
                 testID="mobile-action-composer-close"
               >
-                Cancel
+                {strings.confirm.cancelButton}
               </FxButton>
               <View style={{ flex: 1 }} />
               <FxButton
@@ -7592,7 +7590,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 }}
                 testID="mobile-action-composer-queue"
               >
-                Queue
+                {strings.composer.queueAction}
               </FxButton>
             </FxRow>
           </View>
@@ -7621,10 +7619,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             }}
           >
             <Text style={{ color: ctx.theme.muted, fontSize: 12 }}>
-              Outbox: {queueCount}
+              {strings.sheets.outboxCount.replace("{count}", () => String(queueCount))}
             </Text>
             <Text style={{ color: ctx.theme.ink, fontSize: 18, fontWeight: "700" }}>
-              Pickup failure
+              {strings.composer.pickupFailure}
             </Text>
             <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
               {pickupFailureReasons.map((reason) => (
@@ -7652,11 +7650,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             </FxRow>
             {pickupFailureReason ? (
               <Text style={{ color: ctx.theme.muted }}>
-                Selected: {getMobileV2PickupFailureReasonLabel(pickupFailureReason, pickupFailureReasons)}
+                {strings.composer.selected.replace("{value}", () => getMobileV2PickupFailureReasonLabel(pickupFailureReason, pickupFailureReasons))}
               </Text>
             ) : null}
             <TextInput
-              placeholder="Describe the failed pickup and recovery context."
+              placeholder={strings.composer.pickupFailureNotesPlaceholder}
               value={pickupFailureNotes}
               onChangeText={setPickupFailureNotes}
               multiline
@@ -7676,7 +7674,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 onPress={() => setPickupFailureComposerSheet(null)}
                 testID="mobile-action-composer-close"
               >
-                Cancel
+                {strings.confirm.cancelButton}
               </FxButton>
               <View style={{ flex: 1 }} />
               <FxButton
@@ -7691,7 +7689,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 }}
                 testID="mobile-action-composer-queue"
               >
-                Queue
+                {strings.composer.queueAction}
               </FxButton>
             </FxRow>
           </View>
@@ -7701,17 +7699,17 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={pickupFailureNoteSheet !== null}
         onClose={() => setPickupFailureNoteSheet(null)}
-        title="Pickup failure"
+        title={strings.composer.pickupFailure}
         subtitle={
           pickupFailureNoteSheet !== null
             ? `${pickupFailureNoteSheet.merchant} - ${getMobileV2PickupFailureReasonLabel(pickupFailureReason, pickupFailureReasons)}`
             : undefined
         }
-        prompt="What happened at pickup?"
-        placeholder="Add the pickup failure details"
+        prompt={strings.sheets.pickupFailureNote.prompt}
+        placeholder={strings.sheets.pickupFailureNote.placeholder}
         value={pickupFailureNotes}
         onChangeValue={setPickupFailureNotes}
-        confirmLabel="Record failure"
+        confirmLabel={strings.sheets.pickupFailureNote.confirm}
         destructive
         onConfirm={() => {
           if (pickupFailureNoteSheet === null) return;
@@ -7728,17 +7726,17 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         theme={ctx.theme}
         visible={holdNoteSheet !== null}
         onClose={() => setHoldNoteSheet(null)}
-        title="Destroy parcel?"
+        title={strings.sheets.holdDestroy.title}
         subtitle={
           holdNoteSheet !== null
-            ? `${holdNoteSheet.holdId} cannot be recovered`
+            ? strings.sheets.holdDestroy.subtitle.replace("{hold}", () => holdNoteSheet.holdId)
             : undefined
         }
-        prompt="Why is this parcel being destroyed?"
-        placeholder="Describe the reason for this hold decision"
+        prompt={strings.sheets.holdDestroy.prompt}
+        placeholder={strings.sheets.holdDestroy.placeholder}
         value={holdNoteText}
         onChangeValue={setHoldNoteText}
-        confirmLabel="Destroy parcel"
+        confirmLabel={strings.sheets.holdDestroy.confirm}
         destructive
         onConfirm={() => {
           if (holdNoteSheet === null) return;

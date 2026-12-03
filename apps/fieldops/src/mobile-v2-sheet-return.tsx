@@ -20,6 +20,7 @@ import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import { isMobileV2ReturnReady } from "./mobile-v2-sheet-readiness";
 import {
   MOBILE_V2_FONT_SANS,
@@ -84,6 +85,7 @@ export function MobileV2ReturnSheet(
   props: MobileV2ReturnSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.customerReturn;
   const computedReady = isMobileV2ReturnReady({
     selectedTypeId: props.selectedTypeId,
     photoCaptured: props.photoCaptured,
@@ -97,15 +99,15 @@ export function MobileV2ReturnSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Customer return"
+      title={copy.title}
       // Aligned to design canvas s-sheet-return artboard: subtitle reads
       // "Pick up reverse parcel · back to shelf"; orderRef is appended
       // only when provided (preview gallery passes empty string for the
       // design-parity flow).
       subtitle={
         props.orderRef
-          ? `${props.orderRef} · Pick up reverse parcel · back to shelf`
-          : "Pick up reverse parcel · back to shelf"
+          ? copy.subtitleWithOrder.replace("{order}", () => props.orderRef)
+          : copy.subtitle
       }
       style={props.style}
       primary={
@@ -117,9 +119,9 @@ export function MobileV2ReturnSheet(
           icon="refresh"
           disabled={!ready}
           onPress={props.onConfirm}
-          accessibilityLabel="Accept return"
+          accessibilityLabel={copy.acceptA11y}
         >
-          Accept return · seal & scan
+          {copy.accept}
         </FxButton>
       }
     >
@@ -136,7 +138,7 @@ export function MobileV2ReturnSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Return reason
+            {copy.reasonPrompt}
           </Text>
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {props.returnTypes.map((r) => {
@@ -203,7 +205,7 @@ export function MobileV2ReturnSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Parcel condition photo
+            {copy.photoPrompt}
           </Text>
           {/* Design canvas SheetReturn renders the photo tile via
               FxPhotoCapture (flow-extras.jsx:76) — a fixed-height
@@ -267,12 +269,12 @@ export function MobileV2ReturnSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Note · optional
+              {copy.notePrompt}
             </Text>
             <TextInput
               value={props.note}
               onChangeText={props.onNoteChange}
-              placeholder="Anything dispatch should know?"
+              placeholder={copy.notePlaceholder}
               placeholderTextColor={theme.muted}
               multiline
               numberOfLines={3}

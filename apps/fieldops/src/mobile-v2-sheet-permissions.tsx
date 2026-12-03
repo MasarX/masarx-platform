@@ -13,6 +13,7 @@ import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -80,6 +81,7 @@ export function MobileV2PermissionsSheet(
   props: MobileV2PermissionsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets.permissions;
   const helperEnabled = props.helperEnabled !== false;
 
   return (
@@ -87,8 +89,8 @@ export function MobileV2PermissionsSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Permissions"
-      subtitle="Required for field work · review or remediate"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
