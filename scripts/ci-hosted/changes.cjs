@@ -160,6 +160,7 @@ function select(files, event = 'pull_request') {
   for (const file of files) {
     if (sharedInputs.some(pattern => pattern.test(file))) return { ...state(true, journeys), database: !cdOnly };
     if (file.startsWith('supabase/')) affected.database = affected.unit = true;
+    else if (file === 'tests/fixtures/builders/webhook.js') affected.database = true;
     else if (file.startsWith('apps/')) {
       const [, app] = file.split('/');
       affected.typecheck = affected.unit = affected.ui = true;

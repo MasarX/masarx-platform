@@ -376,6 +376,8 @@ for (const file of ['.github/workflows/public-ci.yml', '.github/workflows/fieldo
 }
 assert.deepEqual(affected([]), []);
 assert.deepEqual(select([], 'merge_group'), select());
+assert.deepEqual(affected(['tests/fixtures/builders/webhook.js']), ['database']);
+assert.deepEqual(select(['tests/fixtures/builders/webhook.js'], 'merge_group'), select());
 
 const edgeVerifierPaths = [
   'scripts/qa/verify-dev-edge-startup.cjs',
