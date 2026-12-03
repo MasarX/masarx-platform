@@ -80,6 +80,7 @@ import {
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+  toMobileShellThemeMode,
 } from "./mobile-v2-display-prefs";
 import {
   MOBILE_V2_SPACING,
@@ -7904,13 +7905,13 @@ export interface MobileV2NativeShellProps {
   readonly displayPolicy?: MobileDisplayPolicy;
 }
 
-/** Status bar contrast: the V2 theme once loaded, the app theme before that. */
+/** Status bar contrast: the V2 theme once loaded (Hi-Vis is dark-based, #1440), the app theme before that. */
 function MobileV2NativeStatusBar(props: {
   readonly selectedThemeMode?: MobileThemeMode;
   readonly appliedTheme?: AppliedTheme;
 }): React.ReactElement {
   const { isHydrated, themeKey } = useMobileV2Theme();
-  if (isHydrated) return <StatusBar style={themeKey === "dark" ? "light" : "dark"} />;
+  if (isHydrated) return <StatusBar style={toMobileShellThemeMode(themeKey) === "dark" ? "light" : "dark"} />;
   if (props.selectedThemeMode === "system" || props.appliedTheme === undefined) return <StatusBar style="auto" />;
   return <StatusBar style={props.appliedTheme === "dark" ? "light" : "dark"} />;
 }
