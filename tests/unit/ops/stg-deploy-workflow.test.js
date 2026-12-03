@@ -364,21 +364,24 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
 
     expect(prepare.env.NEXT_PUBLIC_SUPABASE_URL).toBe('${{ vars.NEXT_PUBLIC_SUPABASE_URL }}');
     const origin = `https://${stg.name}.account.workers.dev`;
+    const schedules = stg.triggers.crons.map(cron => `schedule: ${cron}`);
     const record = { type: 'deploy', worker_name: stg.name };
     const receipt = join(directory, 'ingress-deploy.ndjson');
     const output = join(directory, 'publish');
     const publishEnv = { GITHUB_OUTPUT: output };
     for (const targets of [
-      [`https://abc-${stg.name}.account.workers.dev`],
-      [origin, 'https://ingress.example.test'],
+      [`https://abc-${stg.name}.account.workers.dev`, ...schedules],
+      [origin, ...schedules, 'https://ingress.example.test'],
+      [origin],
+      [origin, 'schedule: 0 * * * *'],
     ]) {
       writeFileSync(receipt, JSON.stringify({ ...record, targets }));
       const refused = runPython(publish, publishEnv, directory);
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain('Wrangler staging targets must contain only the Worker workers.dev URL.');
+      expect(refused.stderr).toContain('Wrangler staging targets must match the Worker workers.dev URL and configured schedules.');
     }
 
-    writeFileSync(receipt, JSON.stringify({ ...record, targets: [origin] }));
+    writeFileSync(receipt, JSON.stringify({ ...record, targets: [origin, ...schedules] }));
     const published = runPython(publish, publishEnv, directory);
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);
