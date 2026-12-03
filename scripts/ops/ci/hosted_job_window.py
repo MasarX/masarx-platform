@@ -59,6 +59,11 @@ def timing_sample(run, jobs):
     gate_end = next((job["completed_at"] for job in started if job["name"] == "ci-gate"), None)
     return {
         "event": run["event"],
+        "unfinished_runs": run["status"] != "completed",
+        "unstarted_jobs": sum(
+            job["status"] != "completed" and not job.get("runner_group_id")
+            and not (job["runner_id"] and job["started_at"]) for job in jobs
+        ),
         "run_wait_seconds": elapsed_seconds(run["created_at"], first_start),
         "job_wait_seconds": [elapsed_seconds(job.get("created_at"), job["started_at"]) for job in started],
         "ci_gate_wall_seconds": elapsed_seconds(run["created_at"], gate_end),
@@ -66,10 +71,10 @@ def timing_sample(run, jobs):
     }
 
 
-def percentiles(values):
+def percentiles(values, coverage):
     ordered = sorted(value for value in values if value is not None)
     count = len(ordered)
-    return {"samples": count,
+    return {**coverage, "samples": count,
             "p50": ordered[ceil(count * 0.5) - 1] if count else None,
             "p90": ordered[ceil(count * 0.9) - 1] if count else None}
 
@@ -79,13 +84,17 @@ def summarize_timings(samples):
     for event in TIMING_EVENTS:
         runs = [sample for sample in samples if sample["event"] == event]
         jobs = [wait for run in runs for wait in run["job_wait_seconds"]]
+        coverage = {
+            "unfinished_runs": sum(run["unfinished_runs"] for run in runs),
+            "unstarted_jobs": sum(run["unstarted_jobs"] for run in runs),
+        }
         result[event] = {
             "runs": len(runs),
             "jobs_started": len(jobs),
-            "run_wait_seconds": percentiles(run["run_wait_seconds"] for run in runs),
-            "job_wait_seconds": percentiles(jobs),
-            "ci_gate_wall_seconds": percentiles(run["ci_gate_wall_seconds"] for run in runs),
-            "ci_gate_run_seconds": percentiles(run["ci_gate_run_seconds"] for run in runs),
+            "run_wait_seconds": percentiles((run["run_wait_seconds"] for run in runs), coverage),
+            "job_wait_seconds": percentiles(jobs, coverage),
+            "ci_gate_wall_seconds": percentiles((run["ci_gate_wall_seconds"] for run in runs), coverage),
+            "ci_gate_run_seconds": percentiles((run["ci_gate_run_seconds"] for run in runs), coverage),
         }
     return result
 
@@ -112,6 +121,9 @@ def overlapping_attempts(api, path, start, end):
 def collect(api, repository, start, end):
     starts = Counter()
     ends = Counter()
+    pr_starts = Counter()
+    pr_ends = Counter()
+    seen_jobs = set()
     outcomes = []
     timings = []
     attempts = 0
@@ -137,10 +149,21 @@ def collect(api, repository, start, end):
             if completed and completed < began:
                 raise ReadUnavailable("a job has reversed timestamps")
             if began < end and (completed is None or completed >= start):
-                starts[max(start, began).isoformat()] += 1
-                ends[min(end, completed or end).isoformat()] += 1
-    return {"starts": starts, "ends": ends, "cancelled_or_skipped": outcomes,
-            "attempts_examined": attempts, "rest_requests": api.requests, "timings": timings}
+                # Partial reruns copy earlier jobs under new job IDs.
+                execution = (run_id, job["name"], job["runner_id"], began)
+                if execution in seen_jobs:
+                    continue
+                seen_jobs.add(execution)
+                window_start = max(start, began).isoformat()
+                window_end = min(end, completed or end).isoformat()
+                starts[window_start] += 1
+                ends[window_end] += 1
+                if run["event"] == "pull_request":
+                    pr_starts[window_start] += 1
+                    pr_ends[window_end] += 1
+    return {"starts": starts, "ends": ends, "pr_starts": pr_starts, "pr_ends": pr_ends,
+            "cancelled_or_skipped": outcomes, "attempts_examined": attempts,
+            "rest_requests": api.requests, "timings": timings}
 
 
 def peak_overlap(starts, ends):
@@ -156,18 +179,24 @@ def peak_overlap(starts, ends):
 def combine(reports):
     starts = Counter()
     ends = Counter()
+    pr_starts = Counter()
+    pr_ends = Counter()
     outcomes = []
     timings = []
     attempts = requests = 0
     for report in reports:
         starts.update(report["starts"])
         ends.update(report["ends"])
+        pr_starts.update(report["pr_starts"])
+        pr_ends.update(report["pr_ends"])
         outcomes.extend(report["cancelled_or_skipped"])
         timings.extend(report["timings"])
         attempts += report["attempts_examined"]
         requests += report["rest_requests"]
     peak, upper = peak_overlap(starts, ends)
+    pr_peak, pr_upper = peak_overlap(pr_starts, pr_ends)
     return {"recorded_peak": peak, "same_second_upper_bound": upper, "attempts_examined": attempts,
+            "pull_request_peak": {"recorded_peak": pr_peak, "same_second_upper_bound": pr_upper},
             "rest_requests": requests, "cancelled_or_skipped": outcomes,
             "runner_timing": summarize_timings(timings),
             "cap_attribution": "unknown" if outcomes else "no cancelled or skipped outcomes observed"}
