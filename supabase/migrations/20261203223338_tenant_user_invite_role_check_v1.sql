@@ -9,6 +9,8 @@ SET search_path = public, extensions, pg_temp AS $$
 DECLARE
   v_scope_type TEXT := CASE WHEN p_scope_type = 'platform' THEN 'global' ELSE p_scope_type END;
   v_scope_id UUID := CASE WHEN p_scope_type = 'tenant' THEN p_organization_id ELSE p_scope_id END;
+  v_target_org_id UUID := p_organization_id;
+  v_target_client_id UUID;
   v_policy JSONB;
   v_role_keys TEXT[];
   v_actor_caps TEXT[];
@@ -16,6 +18,41 @@ DECLARE
   v_expanded TEXT[];
   v_cap TEXT;
 BEGIN
+  IF p_actor.access_scope_type IS DISTINCT FROM 'platform' AND (
+    p_scope_type = 'platform'
+    OR EXISTS (SELECT 1 FROM public.rbac_roles r WHERE r.id = p_role_id
+      AND r.metadata->>'scope_type' IN ('platform', 'global'))
+    OR EXISTS (SELECT 1 FROM public.rbac_role_templates t WHERE t.id = p_template_id
+      AND t.metadata->>'scope_type' IN ('platform', 'global'))
+    OR EXISTS (SELECT 1 FROM public.lookup_values lv
+      JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
+      WHERE ld.category = 'user_type' AND lv.value = p_user_type AND lv.status = 'active'
+        AND lv.metadata->>'default_scope_type' = 'platform')
+  ) THEN
+    RAISE EXCEPTION 'tenant_user_invite:role_outside_tenant' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_scope_type = 'client' THEN
+    SELECT c.organization_id, c.id INTO v_target_org_id, v_target_client_id
+    FROM public.clients c WHERE c.id = p_scope_id;
+  ELSIF p_scope_type = 'sender' THEN
+    SELECT c.organization_id, c.id INTO v_target_org_id, v_target_client_id
+    FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE s.id = p_scope_id;
+  ELSIF p_scope_type IS NULL OR p_scope_type NOT IN ('tenant', 'platform') OR p_scope_id IS NOT NULL THEN
+    RAISE EXCEPTION 'tenant_user_invite:scope_outside_tenant' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_target_org_id IS NULL OR v_target_org_id IS DISTINCT FROM p_organization_id
+    OR NOT COALESCE(CASE p_actor.access_scope_type
+      WHEN 'platform' THEN TRUE
+      WHEN 'tenant' THEN v_target_org_id = p_actor.organization_id
+      WHEN 'client' THEN v_target_org_id = p_actor.organization_id AND v_target_client_id = p_actor.access_scope_id
+      WHEN 'sender' THEN v_target_org_id = p_actor.organization_id
+        AND p_scope_type = 'sender' AND p_scope_id = p_actor.access_scope_id
+      ELSE FALSE END, FALSE) THEN
+    RAISE EXCEPTION 'tenant_user_invite:scope_outside_tenant' USING ERRCODE = '42501';
+  END IF;
+
   SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1(v_scope_type, v_scope_id, FALSE) LIMIT 1;
   v_role_keys := public.resolve_role_keys_v1(v_policy,
     COALESCE(p_target_user_id, '00000000-0000-0000-0000-000000000000'::uuid), p_user_type);
@@ -120,17 +157,9 @@ BEGIN
      OR p_scope_type IS DISTINCT FROM v_default_scope THEN
     RAISE EXCEPTION 'tenant_user_invite:incompatible_user_scope' USING ERRCODE = '42501';
   END IF;
-  IF (p_scope_type = 'tenant' AND p_scope_id IS NOT NULL)
-     OR (p_scope_type = 'client' AND NOT EXISTS (
-       SELECT 1 FROM public.clients WHERE id = p_scope_id AND organization_id = v_actor.organization_id))
-     OR (p_scope_type = 'sender' AND NOT EXISTS (
-       SELECT 1 FROM public.senders s JOIN public.clients c ON c.id = s.client_id
-       WHERE s.id = p_scope_id AND c.organization_id = v_actor.organization_id)) THEN
-    RAISE EXCEPTION 'tenant_user_invite:scope_outside_tenant' USING ERRCODE = '42501';
-  END IF;
   SELECT * INTO v_role FROM public.rbac_roles
     WHERE id = p_role_id AND organization_id = v_actor.organization_id AND is_active;
-  IF v_role.id IS NULL OR COALESCE(v_role.metadata->>'scope_type', '') IN ('platform', 'global') THEN
+  IF v_role.id IS NULL THEN
     RAISE EXCEPTION 'tenant_user_invite:role_outside_tenant' USING ERRCODE = '42501';
   END IF;
   SELECT * INTO v_target FROM public.users WHERE id = p_target_user_id;
@@ -314,14 +343,6 @@ BEGIN
   IF (v_role.id IS NULL AND v_template.id IS NULL) OR v_role.is_active IS FALSE THEN
     RAISE EXCEPTION 'tenant_user_invite_apply_v1 role_key % not found or provisionable for org %', v_role_key, v_target_org_id
       USING ERRCODE = '23503';
-  END IF;
-
-  IF v_actor.access_scope_type IS DISTINCT FROM 'platform' AND (
-    COALESCE(v_existing.access_scope_type, v_access_scope_type) = 'platform'
-    OR (COALESCE(v_role.metadata, '{}'::jsonb) || COALESCE(v_template.metadata, '{}'::jsonb))
-      ->>'scope_type' IN ('platform', 'global')
-  ) THEN
-    RAISE EXCEPTION 'tenant_user_invite:role_outside_tenant' USING ERRCODE = '42501';
   END IF;
 
   -- Preflight and apply check the rights the invitation would confer.

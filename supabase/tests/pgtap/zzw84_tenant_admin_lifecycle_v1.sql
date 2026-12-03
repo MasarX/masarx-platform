@@ -15,6 +15,7 @@ DECLARE
   v_same_org_existing UUID := '0f840000-0000-4000-8000-000000000104'::uuid;
   v_same_org_invited UUID := '0f840000-0000-4000-8000-000000000105'::uuid;
   v_role UUID := '0f840000-0000-4000-8000-000000000201'::uuid;
+  v_policy JSONB;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -31,6 +32,14 @@ BEGIN
     (v_same_org_existing, v_org_a, 'w84-same-org@example.com', 'W84 Same Org', 'ops_admin', 'active', 'tenant', NULL),
     (v_same_org_invited, v_org_a, 'w84-same-org-invited@example.com', 'W84 Same Org Invited', 'ops_admin', 'invited', 'tenant', NULL)
   ON CONFLICT (id) DO NOTHING;
+
+  SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1('global', NULL, FALSE) LIMIT 1;
+  v_policy := jsonb_set(v_policy, '{roles}', (SELECT jsonb_agg(CASE
+    WHEN r->>'key' = 'ops_admin' THEN jsonb_set(r, '{capability_keys}',
+      '["users.manage","users.read","organizations.write"]')
+    ELSE r END) FROM jsonb_array_elements(v_policy->'roles') r));
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org_a,
+    v_policy, 1, 'Synthetic lifecycle permissions');
 
   INSERT INTO public.rbac_roles (id, organization_id, key, name, is_active)
   VALUES (v_role, v_org_a, 'w84_custom_finance', 'W84 Custom Finance', TRUE)
