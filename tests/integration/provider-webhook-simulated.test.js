@@ -126,19 +126,24 @@ describe('Simulated provider webhook over Edge', () => {
 
   test('accepts a signed delivery and replays the duplicate without starting another workflow', async () => {
     const { eventId, body } = delivery();
-    const correlationId = randomUUID();
-    const accepted = await post(body, correlationId);
+    const requestCorrelationId = randomUUID();
+    const accepted = await post(body, requestCorrelationId);
     expect(accepted.status).toBe(202);
     const receipt = await accepted.json();
+    const { correlation_id: correlationId } = receipt;
     expect(receipt).toMatchObject({
       status: 'accepted_async',
-      correlation_id: correlationId,
+      correlation_id: expect.any(String),
       workflow_run_id: expect.any(String),
       followup_workflow_run_id: expect.any(String),
     });
 
+    expect(correlationId).not.toBe(requestCorrelationId);
+    expect(accepted.headers.get('x-correlation-id')).toBe(correlationId);
+
     const replay = await post(body, randomUUID());
     expect(replay.status).toBe(202);
+    expect(replay.headers.get('x-correlation-id')).toBe(correlationId);
     await expect(replay.json()).resolves.toEqual(receipt);
     const inbox = await readInbox(eventId);
     expect(inbox).toHaveLength(1);
@@ -154,7 +159,7 @@ describe('Simulated provider webhook over Edge', () => {
       { id: receipt.followup_workflow_run_id, name: templateName },
     ]));
     const { rows: audit } = await db.query(`
-      SELECT decision_outcome AS outcome,
+      SELECT decision_outcome AS outcome, correlation_id,
              decision_inputs #>> '{validation_results,hmac,status}' AS hmac_status,
              (decision_inputs->>'status')::int AS http_status
       FROM public.decision_log
@@ -162,17 +167,21 @@ describe('Simulated provider webhook over Edge', () => {
       ORDER BY decision_outcome
     `, [inbox[0].id]);
     expect(audit).toEqual([
-      { outcome: 'response_replayed', hmac_status: null, http_status: 202 },
-      { outcome: 'response_sent', hmac_status: 'passed', http_status: 202 },
+      { outcome: 'response_replayed', correlation_id: correlationId, hmac_status: null, http_status: 202 },
+      { outcome: 'response_sent', correlation_id: correlationId, hmac_status: 'passed', http_status: 202 },
     ]);
   });
 
   test('records an invalid signature and starts no workflow', async () => {
     const { eventId, body } = delivery();
-    const correlationId = randomUUID();
-    const rejected = await post(body, correlationId, { 'x-signature': signHmac(body, randomUUID()) });
+    const requestCorrelationId = randomUUID();
+    const rejected = await post(body, requestCorrelationId, { 'x-signature': signHmac(body, randomUUID()) });
     expect(rejected.status).toBe(400);
-    await expect(rejected.json()).resolves.toMatchObject({ message: 'HMAC signature mismatch', correlation_id: correlationId });
+    const rejection = await rejected.json();
+    const { correlation_id: correlationId } = rejection;
+    expect(rejection).toMatchObject({ message: 'HMAC signature mismatch', correlation_id: expect.any(String) });
+    expect(correlationId).not.toBe(requestCorrelationId);
+    expect(rejected.headers.get('x-correlation-id')).toBe(correlationId);
     const inbox = await readInbox(eventId);
     expect(inbox).toHaveLength(1);
     expect(inbox[0]).toMatchObject({
