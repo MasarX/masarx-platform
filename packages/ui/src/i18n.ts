@@ -43,9 +43,9 @@ function resolveUiLocale(locale?: string | null): string {
   }
 }
 
-/** A visible list in the UI locale (see formatList); pass useLocale() in client components. */
-export function formatUiList(items: readonly string[], locale?: string | null): string {
-  return formatList(items, resolveUiLocale(locale));
+/** A visible list in the UI locale (see formatList). */
+export function formatUiList(items: readonly string[]): string {
+  return formatList(items, resolveUiLocale());
 }
 
 export function createUiTranslator(
