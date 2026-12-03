@@ -3,6 +3,7 @@ import { parseCorsOriginAllowlist } from '../../supabase/functions/_shared/cors.
 
 const allowedOriginKeys = {
   API_GATEWAY_CORS_ALLOW_ORIGINS: ['API_GATEWAY_CORS_ALLOW_ORIGINS'],
+  CONSOLE_WEBHOOK_TESTER_ORIGIN: ['CONSOLE_WEBHOOK_TESTER_ORIGIN'],
   LABEL_RENDERER_CORS_ALLOW_ORIGINS: ['LABEL_RENDERER_CORS_ALLOW_ORIGINS'],
   // Set each landing facade's primary key so legacy fallbacks cannot override this value.
   LANDING_CORS_ALLOW_ORIGINS: [
@@ -17,6 +18,11 @@ const lines = [];
 const counts = [];
 for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
   const value = process.env[variable];
+  if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN') {
+    // Clear a previous origin when this environment has no Console V2 origin.
+    lines.push('CONSOLE_WEBHOOK_TESTER_ORIGIN=\n');
+    continue;
+  }
   if (!value) {
     console.error(`::error::Set the ${variable} environment variable for hosted function CORS.`);
     process.exit(1);
@@ -24,6 +30,10 @@ for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
   const { origins, invalid } = parseCorsOriginAllowlist(value);
   if (invalid.length || value.split(',').some(entry => !entry || /[\s*]/u.test(entry))) {
     console.error(`::error::${variable} must be a comma-separated list of exact non-loopback HTTPS origins without whitespace or wildcards.`);
+    process.exit(1);
+  }
+  if (variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN' && value.includes(',')) {
+    console.error('::error::CONSOLE_WEBHOOK_TESTER_ORIGIN must be a single HTTPS origin.');
     process.exit(1);
   }
   for (const key of keys) lines.push(`${key}=${[...origins].join(',')}\n`);

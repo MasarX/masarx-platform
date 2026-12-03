@@ -33,6 +33,7 @@ const WEBHOOK_CORS_HEADERS = [
   "x-signature",
   "x-webhook-token",
 ];
+const CONSOLE_WEBHOOK_TESTER_ORIGIN = readEnv("CONSOLE_WEBHOOK_TESTER_ORIGIN");
 const PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS = readEnv(
   "PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS",
 );
@@ -193,7 +194,7 @@ const invokeApiCaller = async (
 Deno.serve(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const corsPolicy = resolveCorsPolicy(req, {
-    hostedAllowedOrigins: "",
+    hostedAllowedOrigins: CONSOLE_WEBHOOK_TESTER_ORIGIN,
     localAllowedOrigins: PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS,
     allowedMethods: WEBHOOK_CORS_METHODS,
     allowedHeaders: WEBHOOK_CORS_HEADERS,

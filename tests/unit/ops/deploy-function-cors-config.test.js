@@ -8,6 +8,7 @@ const root = path.resolve(__dirname, '../../..');
 const script = 'scripts/deploy/append-function-cors.mjs';
 const variables = {
   API_GATEWAY_CORS_ALLOW_ORIGINS: 'https://console.example.test',
+  CONSOLE_WEBHOOK_TESTER_ORIGIN: 'https://console-v2.example.test',
   LABEL_RENDERER_CORS_ALLOW_ORIGINS: 'https://console.example.test,https://portal.example.test',
   LANDING_CORS_ALLOW_ORIGINS: 'https://landing.example.test',
   PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: 'https://landing.example.test,https://portal.example.test',
@@ -34,9 +35,12 @@ function runWriter(overrides = {}) {
 test('binds each hosted function CORS input from GitHub variables and validates before deploying', () => {
   const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
   const deploy = workflow.jobs.database.steps.find(step => step.id === 'deploy');
-  for (const key of Object.keys(variables)) {
+  for (const key of Object.keys(variables).filter(key => key !== 'CONSOLE_WEBHOOK_TESTER_ORIGIN')) {
     expect(deploy.env[key]).toBe('${{ vars.' + key + ' }}');
   }
+  expect(deploy.env.CONSOLE_WEBHOOK_TESTER_ORIGIN).toBe(
+    "${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || '' }}",
+  );
   expect(deploy.run).toContain('export EDGE_SECRET_FILE="$secret_file"');
   expect(deploy.run).toContain('set -euo pipefail');
   const lines = deploy.run.split('\n');
@@ -54,6 +58,7 @@ test('appends the primary allowlists to the existing env file and logs counts on
   expect(result.stderr).toBe('');
   expect(result.contents).toBe(existing + [
     `API_GATEWAY_CORS_ALLOW_ORIGINS=${variables.API_GATEWAY_CORS_ALLOW_ORIGINS}`,
+    `CONSOLE_WEBHOOK_TESTER_ORIGIN=${variables.CONSOLE_WEBHOOK_TESTER_ORIGIN}`,
     `LABEL_RENDERER_CORS_ALLOW_ORIGINS=${variables.LABEL_RENDERER_CORS_ALLOW_ORIGINS}`,
     `MARKETING_CORS_ALLOW_ORIGINS=${variables.LANDING_CORS_ALLOW_ORIGINS}`,
     `TENANT_SIGNUP_CORS_ALLOW_ORIGINS=${variables.LANDING_CORS_ALLOW_ORIGINS}`,
@@ -65,6 +70,22 @@ test('appends the primary allowlists to the existing env file and logs counts on
     ([key, value]) => `${key}: ${value.split(',').length} origin(s)`,
   ));
 });
+
+test('writes an empty webhook origin for environments without Console V2', () => {
+  const result = runWriter({ CONSOLE_WEBHOOK_TESTER_ORIGIN: '' });
+  expect(result.status).toBe(0);
+  expect(result.contents).toContain('\nCONSOLE_WEBHOOK_TESTER_ORIGIN=\n');
+});
+
+test.each(['*', 'https://one.example.test,https://two.example.test'])(
+  'rejects invalid Console V2 origin configuration %s without appending',
+  value => {
+    const result = runWriter({ CONSOLE_WEBHOOK_TESTER_ORIGIN: value });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN must be');
+    expect(result.contents).toBe(existing);
+  },
+);
 
 test.each([
   ['', 'Set the PUBLIC_TRACKING_CORS_ALLOW_ORIGINS environment variable'],

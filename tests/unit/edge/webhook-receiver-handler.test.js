@@ -531,6 +531,49 @@ describe('webhook full entrypoint canonical identity', () => {
     },
   );
 
+  describe('hosted webhook preflight', () => {
+    const origin = 'https://console.example.test';
+    const preflight = requestOrigin => new Request(
+      'https://edge.example.test/functions/v1/webhook-receiver',
+      {
+        method: 'OPTIONS',
+        headers: {
+          origin: requestOrigin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type, x-signature',
+        },
+      },
+    );
+
+    test('echoes the configured Console V2 origin and allows the signed request headers', async () => {
+      const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: origin } });
+      const response = await app.handler(preflight(origin));
+
+      expect(response.status).toBe(204);
+      expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+      expect(response.headers.get('access-control-allow-methods')?.split(/,\s*/)).toContain('POST');
+      expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+      expect(app.calls).toEqual([]);
+    });
+
+    test.each([
+      [origin, 'https://unlisted.example.invalid'],
+      [undefined, origin],
+      ['', origin],
+      ['*', origin],
+    ])('refuses hosted preflight with config %j and origin %s', async (configured, requestOrigin) => {
+      const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: configured } });
+      const response = await app.handler(preflight(requestOrigin));
+
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(response.headers.has('access-control-allow-headers')).toBe(false);
+      expect(response.headers.has('access-control-allow-methods')).toBe(false);
+      await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
+      expect(app.calls).toEqual([]);
+    });
+  });
+
   test('POST forwards the signature to intake and preserves a signature rejection', async () => {
     const signature = 'invalid-signature';
     const app = loadHandler({ result: { status: 400, body: { error: 'HMAC signature mismatch' } } });
