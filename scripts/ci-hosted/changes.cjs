@@ -171,7 +171,8 @@ function select(files, event = 'pull_request') {
     } else if (file === 'scripts/frontend/design-speed-budgets.cjs') {
       affected.unit = affected.build_console = affected.build_portal = affected.e2e = true;
     } else if (file.startsWith('tests/speed-e2e/')) {
-      affected.build_console = affected.build_portal = true;
+      affected.build_console ||= file !== 'tests/speed-e2e/portal-speed-p75.spec.ts';
+      affected.build_portal ||= file !== 'tests/speed-e2e/console-v2-speed-p75.spec.ts';
     } else if (/^docs\/marketing\/(?:landing-v2|brand)\/|^scripts\/frontend\/(?:build|serve)-landing\.js$/.test(file)) {
       affected.unit = affected.build_landing = affected.e2e = true;
     } else if (/^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)) affected.unit = true;
