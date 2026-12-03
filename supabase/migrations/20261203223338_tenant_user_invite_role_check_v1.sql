@@ -82,9 +82,7 @@ BEGIN
         RAISE EXCEPTION 'tenant_user_invite:unknown_capability_domain' USING ERRCODE = '42501';
       END IF;
     ELSE
-      IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_policy->'capabilities') c WHERE c->>'key' = v_pattern) THEN
-        RAISE EXCEPTION 'tenant_user_invite:unknown_capability_domain' USING ERRCODE = '42501';
-      END IF;
+      -- The runtime evaluator resolves individual grants without a registry entry.
       v_expanded := ARRAY[v_pattern];
     END IF;
     FOREACH v_cap IN ARRAY v_expanded LOOP

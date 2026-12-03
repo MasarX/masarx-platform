@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(21);
+SELECT plan(25);
 
 DO $$
 DECLARE
@@ -15,7 +15,6 @@ DECLARE
   v_same_org_existing UUID := '0f840000-0000-4000-8000-000000000104'::uuid;
   v_same_org_invited UUID := '0f840000-0000-4000-8000-000000000105'::uuid;
   v_role UUID := '0f840000-0000-4000-8000-000000000201'::uuid;
-  v_policy JSONB;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -33,14 +32,6 @@ BEGIN
     (v_same_org_invited, v_org_a, 'w84-same-org-invited@example.com', 'W84 Same Org Invited', 'ops_admin', 'invited', 'tenant', NULL)
   ON CONFLICT (id) DO NOTHING;
 
-  SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1('global', NULL, FALSE) LIMIT 1;
-  v_policy := jsonb_set(v_policy, '{roles}', (SELECT jsonb_agg(CASE
-    WHEN r->>'key' = 'ops_admin' THEN jsonb_set(r, '{capability_keys}',
-      '["users.manage","users.read","organizations.write"]')
-    ELSE r END) FROM jsonb_array_elements(v_policy->'roles') r));
-  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org_a,
-    v_policy, 1, 'Synthetic lifecycle permissions');
-
   INSERT INTO public.rbac_roles (id, organization_id, key, name, is_active)
   VALUES (v_role, v_org_a, 'w84_custom_finance', 'W84 Custom Finance', TRUE)
   ON CONFLICT (id) DO NOTHING;
@@ -54,6 +45,7 @@ BEGIN
 
   PERFORM set_config('test.w84_org_a', v_org_a::text, true);
   PERFORM set_config('test.w84_actor', v_actor::text, true);
+  PERFORM set_config('test.w84_role', v_role::text, true);
   PERFORM set_config('test.w84_new', v_new::text, true);
   PERFORM set_config('test.w84_same_org_existing', v_same_org_existing::text, true);
   PERFORM set_config('test.w84_same_org_invited', v_same_org_invited::text, true);
@@ -81,6 +73,17 @@ SELECT lives_ok(
        'actor_user_id', current_setting('test.w84_actor'),
        'organization_id', current_setting('test.w84_org_a'),
        'email', 'w84-new@example.com',
+       'role_key', 'w84_custom_finance',
+       'preflight_only', true
+     )) $$,
+  'invite preflight accepts a new member with the default user type under the default policy'
+);
+
+SELECT lives_ok(
+  $$ SELECT public.tenant_user_invite_apply_v1(jsonb_build_object(
+       'actor_user_id', current_setting('test.w84_actor'),
+       'organization_id', current_setting('test.w84_org_a'),
+       'email', 'w84-new@example.com',
        'full_name', 'W84 New',
        'role_key', 'w84_custom_finance',
        'auth_user_id', current_setting('test.w84_new'),
@@ -93,6 +96,17 @@ SELECT isnt(
   (SELECT user_type FROM public.users WHERE id = current_setting('test.w84_new')::uuid),
   'w84_custom_finance',
   'tenant_user_invite_apply_v1 stores a valid user_type separately from role_key'
+);
+
+SELECT lives_ok(
+  $$ SELECT public.tenant_user_invite_apply_v1(jsonb_build_object(
+       'actor_user_id', current_setting('test.w84_actor'),
+       'organization_id', current_setting('test.w84_org_a'),
+       'email', 'w84-same-org@example.com',
+       'role_key', 'w84_custom_finance',
+       'preflight_only', true
+     )) $$,
+  'invite preflight accepts an existing member with the inviter''s user type under the default policy'
 );
 
 SELECT lives_ok(
@@ -172,6 +186,17 @@ SELECT lives_ok(
 
 RESET ROLE;
 
+SELECT is(
+  (SELECT count(*)::int
+     FROM public.rbac_user_role_assignments
+    WHERE organization_id = current_setting('test.w84_org_a')::uuid
+      AND role_id = current_setting('test.w84_role')::uuid
+      AND user_id IN (current_setting('test.w84_new')::uuid, current_setting('test.w84_same_org_existing')::uuid)
+      AND revoked_at IS NULL),
+  2,
+  'invite apply assigns the role to both members under the default policy'
+);
+
 SELECT ok(
   pg_get_functiondef('public.ui_list_user_security_actions_v1(uuid,integer)'::regprocedure)
     LIKE '%tenant_user_invite_apply_v1%',
@@ -208,6 +233,18 @@ SELECT set_config(
   true
 );
 SET LOCAL ROLE authenticated;
+
+SELECT lives_ok(
+  $$ SELECT api.tenant_user_invite_prepare_v1(gen_random_uuid(), jsonb_build_object(
+       'email', 'w84-prepare@example.com',
+       'full_name', 'W84 Prepare',
+       'user_type', 'ops_admin',
+       'role_id', current_setting('test.w84_role'),
+       'access_scope_type', 'tenant'
+     )) $$,
+  'invite prepare accepts the inviter''s user type under the default policy'
+);
+
 SELECT ok(
   EXISTS (
     SELECT 1
