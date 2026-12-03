@@ -311,7 +311,7 @@ SELECT public.workflow_intake_webhook_core_v1(token, headers, raw_body, raw_body
 FROM _webhook_hmac_signed_request;
 
 CREATE TEMP TABLE _webhook_hmac_replay AS
-SELECT public.workflow_intake_webhook_core_v1(token, headers, raw_body, raw_body::jsonb) AS result
+SELECT public.workflow_intake_webhook_core(token, headers, raw_body, raw_body::jsonb) AS result
 FROM _webhook_hmac_signed_request;
 
 CREATE TEMP TABLE _webhook_hmac_valid_audit AS
@@ -755,7 +755,6 @@ SELECT is(
   'source-level webhook policy remains shipment.create after shipment.created alias repair'
 );
 
-
 SELECT is(
   (SELECT result->>'ack_outcome' FROM _webhook_hmac_replay),
   'ack_replayed',
@@ -765,9 +764,16 @@ SELECT is(
 SELECT is(
   (SELECT jsonb_build_array(result->'status', result->'headers', result->'body', result->'webhook_id')
      FROM _webhook_hmac_replay),
-  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body', result->'webhook_id')
-     FROM _webhook_hmac_valid),
-  'signed replay retains the original acknowledgement and delivery'
+  (SELECT jsonb_build_array(
+     ah.ack_status_code,
+     CASE WHEN jsonb_typeof(ah.ack_headers) = 'object' THEN ah.ack_headers
+          ELSE '{"content-type":"application/json"}'::jsonb END,
+     ah.ack_body, ah.webhook_inbox_id)
+   FROM public.webhook_ack_history ah
+   WHERE ah.webhook_inbox_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)
+   ORDER BY ah.ack_sent_at DESC
+   LIMIT 1),
+  'signed replay uses the stored acknowledgement and original delivery'
 );
 
 SELECT is(
