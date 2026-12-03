@@ -166,6 +166,16 @@ export function AuthSignIn({
     status !== "loading" &&
     hasEmail &&
     (method !== "password" || hasPassword);
+  // A disabled Sign in says which field it waits for (#427); while loading, the button label says why.
+  const submitReason =
+    status === "loading"
+      ? null
+      : !hasEmail
+        ? t("submitReason.email")
+        : method === "password" && !hasPassword
+          ? t("submitReason.password")
+          : null;
+  const submitReasonId = `${testIdPrefix}-sign-in-submit-reason`;
   const isMountedRef = React.useRef(false);
   const signInRootRef = React.useRef<HTMLDivElement>(null);
 
@@ -391,7 +401,11 @@ export function AuthSignIn({
             />
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={!canSubmit}>
+            <Button
+              type="submit"
+              disabled={!canSubmit}
+              aria-describedby={submitReason ? submitReasonId : undefined}
+            >
               {status === "loading" ? t("submitting") : t("submit")}
             </Button>
             <span className="text-xs text-ui-muted">
@@ -400,6 +414,11 @@ export function AuthSignIn({
                 : t("magicLinkHint")}
             </span>
           </div>
+          {submitReason ? (
+            <p id={submitReasonId} className="text-xs text-ui-muted">
+              {submitReason}
+            </p>
+          ) : null}
           {message ? (
             <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm">
               {message}

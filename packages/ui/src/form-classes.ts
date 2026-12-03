@@ -10,7 +10,8 @@ export const formFieldClasses = `w-full min-h-[44px] rounded-lg border border-ui
 
 export const checkboxClasses = `h-11 w-11 rounded border border-ui-border text-ui-accent accent-[rgb(var(--ui-accent))] ${focusRingClasses} disabled:cursor-not-allowed disabled:opacity-60`;
 
-export const radioClasses = `h-11 w-11 rounded-full border border-ui-border text-ui-accent accent-[rgb(var(--ui-accent))] ${focusRingClasses} disabled:cursor-not-allowed disabled:opacity-60`;
+// Drawn, not native (#440): the native disc fills grey in the dark scheme and reads as disabled. The muted ring clears 3:1 on paper and surface in both themes; checked shows an accent dot inside an accent ring. The wrapping label carries the target size.
+export const radioClasses = `h-5 w-5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-ui-muted bg-ui-surface checked:border-ui-accent checked:bg-ui-accent checked:shadow-[inset_0_0_0_3px_rgb(var(--ui-surface))] ${focusRingClasses} disabled:cursor-not-allowed disabled:opacity-60`;
 
 export const switchTrackClasses = `inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-ui-border bg-ui-muted/30 transition-colors ${peerFocusRingClasses} peer-checked:bg-ui-accent/80 peer-disabled:cursor-not-allowed peer-disabled:opacity-60`;
 

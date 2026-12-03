@@ -498,6 +498,10 @@
         "messages": {
           "linkSent": "Check your inbox for the sign-in link."
         },
+        "submitReason": {
+          "email": "Enter your email address to sign in.",
+          "password": "Enter your password to sign in."
+        },
         "errors": {
           "email": "Enter a valid email.",
           "passwordRequired": "Password is required.",
