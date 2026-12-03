@@ -19,6 +19,7 @@ type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 interface CallRequest {
   url?: string;
   renderer_credential_ref?: string;
+  sensitive_recipient_message?: boolean;
   http_allowed_host?: string;
   method?: HttpMethod;
   headers?: Record<string, string>;
@@ -112,7 +113,7 @@ const createWorkerClient = (headers: Record<string, string>) =>
     global: { headers: { ...headers, Authorization: `Bearer ${EDGE_DB_JWT}` } },
   });
 const supabase = SUPABASE_URL && SUPABASE_ANON_KEY && EDGE_DB_JWT
-  ? createWorkerClient({ [RENDERER_TRANSPORT_HEADER]: "1" })
+  ? createWorkerClient({ [RENDERER_TRANSPORT_HEADER]: "1", "x-masarx-hub-pickup-transport": "1" })
   : null;
 if (!supabase) {
   logStructured("error", "api_caller.database_jwt_missing", {
@@ -416,6 +417,7 @@ const executeClaimedJob = async (
   let callResult: CallResponse;
   let dispatchError: string | undefined;
   const isRenderer = typeof dispatch.renderer_credential_ref === "string";
+  const isSensitiveMessage = dispatch.sensitive_recipient_message === true;
 
   try {
     const egressEnvelope = isRenderer
@@ -442,9 +444,19 @@ const executeClaimedJob = async (
         LOCAL_RENDERER_ENDPOINT !== undefined,
       )
       : mergedDispatch;
-    callResult = await runFetch(sendDispatch, egressEnvelope, isRenderer ? LOCAL_RENDERER_ENDPOINT : undefined);
+    callResult = await runFetch(sendDispatch, isSensitiveMessage && egressEnvelope
+      ? { ...egressEnvelope, policy: { ...egressEnvelope.policy, follow_redirects: false } }
+      : egressEnvelope, isRenderer ? LOCAL_RENDERER_ENDPOINT : undefined);
+    // A provider can echo the message in any response field.
+    if (isSensitiveMessage) {
+      callResult = {
+        ...callResult, headers: {}, body: null,
+        error: callResult.error ? "recipient_message_dispatch_failed" : undefined,
+      };
+    }
   } catch (err) {
-    dispatchError = err instanceof Error ? err.message : "Unknown error";
+    dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
+      : err instanceof Error ? err.message : "Unknown error";
     callResult = {
       status: 0,
       completed: false,

@@ -125,6 +125,13 @@ export const EN_STRINGS = {
     disabledUnknown: "This action is unavailable.",
     refresh: "Refresh return readback",
   },
+  hubPickup: {
+    connectToRelease: "Connect to the internet to release this pickup.",
+    codeRequired: "Enter the six-digit recipient code.",
+    releaseDenied: "Pickup verification failed. Check the code with the recipient.",
+    releaseFailed: "Unable to release the pickup. Check the queue and try again.",
+    released: "Parcels released",
+  },
   composerReadiness: {
     title: "Before you submit",
     ready: "Local checks are ready.", needed: "Some checks still need attention.", pending: "Capture or registration is pending.",

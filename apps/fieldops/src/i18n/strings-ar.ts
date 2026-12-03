@@ -126,6 +126,13 @@ export const AR_STRINGS: FieldOpsStrings = {
     disabledUnknown: "هذا الإجراء غير متاح.",
     refresh: "تحديث قراءة المرتجع",
   },
+  hubPickup: {
+    connectToRelease: "اتصل بالإنترنت لتسليم هذه الشحنة.",
+    codeRequired: "أدخل رمز المستلم المكوّن من ستة أرقام.",
+    releaseDenied: "تعذّر التحقق من الاستلام. تحقق من الرمز مع المستلم.",
+    releaseFailed: "تعذّر تسليم الشحنة. تحقق من قائمة الانتظار وحاول مجددًا.",
+    released: "تم تسليم الطرود",
+  },
   composerReadiness: {
     title: "قبل الإرسال",
     ready: "الفحوص المحلية جاهزة.", needed: "بعض الفحوص تحتاج إلى مراجعة.", pending: "التقاط الإثبات أو تسجيله قيد الانتظار.",

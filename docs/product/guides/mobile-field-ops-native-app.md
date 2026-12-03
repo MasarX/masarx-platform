@@ -134,6 +134,12 @@ Outbox diagnostics preserve the complete fixed messages `AssertionError`, `Asser
 | URLs with a `code` query parameter | A query parameter can carry a one-time credential. |
 | Text combining colons and `@` in a credential-shaped segment | The redactor treats ambiguous user information as sensitive. |
 
+## Hub pickup handoff
+
+Record a branch intake for an eligible pickup shipment to enter it in the FieldOps hub desk queue. A recipient-selected pickup uses the selected, pickup-enabled branch. Returned shipments use the resolved branch next action. Staff need an active branch membership tied to the role that grants `hub_pickup.read` or `hub_pickup.release`. The warehouse operator template supplies both grants. Tenants manage them through role permissions and branch memberships.
+
+The tenant's configured SMS operation template supplies the provider. Its HTTPS POST body maps `recipient_phone` and `message_text` to the provider request. `hub_pickup_verification_policy` supplies the localized message, expiry and attempt limit. The outbound worker renders the code for the claimed send, and the desk enables release after the provider accepts the message. Staff can record a new eligible intake to issue a fresh code after expiration, lockout or a terminal send failure. Release requires an online connection, consumes the verification and records the decision with the actor and policy version.
+
 ## Implementation (write-once)
 - Shared engine: `@masarx/mobile-core` provides a generic Outbox + sync loop (no business rules).
 - Durable store: `@masarx/mobile-core/sqlite` implements a SQLite-backed store using `expo-sqlite` (Expo-managed; production-safe).

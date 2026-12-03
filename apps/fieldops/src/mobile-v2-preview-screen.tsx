@@ -5356,7 +5356,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 queue={remainingQueue}
                 activeId={activeId}
                 otp={hubPickupOtp}
-                onSelect={setHubPickupActiveId}
+                onSelect={(id) => {
+                  setHubPickupActiveId(id);
+                  setHubPickupOtp("");
+                }}
                 onOtpChange={setHubPickupOtp}
                 onScanId={() => {
                   // B1 fix: open the REAL scan surface for the customer
@@ -5365,16 +5368,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   // path to "OTP not required").
                   setActiveTabId("mobile-scan");
                 }}
-                onResendOtp={() =>
-                  // B1: OTP resend at the hub-pickup desk needs an
-                  // OTP-issue RPC; the V2 RPC pack only exposes the
-                  // release verifier. No fabricated "OTP resent" success
-                  // is shown. STAGED: a hub-pickup OTP-resend RPC.
+                onResendOtp={isShowcase ? () =>
                   setToast({
                     id: `hp-otp-${Date.now()}`,
                     message: "Ask the customer to use the OTP already sent",
                     kind: "info",
-                  })
+                  }) : undefined
                 }
                 onCollectCod={() =>
                   // B1: COD collection at the desk is settled by the
@@ -5389,15 +5388,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   })
                 }
                 onRelease={() => {
-                  if (activeId === null) return;
-                  // The release RPC requires a 6-digit OTP and will reject
-                  // non-conforming input with 22023. Surface a friendlier
-                  // toast locally before the round-trip when the OTP is
-                  // obviously malformed so the preview is helpful.
+                  if (activeId === null || releaseHubPickupMutation.isPending) return;
+                  if (!online) {
+                    setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRelease, kind: "danger" });
+                    return;
+                  }
                   if (!/^[0-9]{6}$/.test(hubPickupOtp)) {
                     setToast({
                       id: `hp-err-${Date.now()}`,
-                      message: "Enter the 6-digit OTP before releasing",
+                      message: strings.hubPickup.codeRequired,
                       kind: "danger",
                     });
                     return;
@@ -5415,16 +5414,22 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                         setHubPickupOtp("");
                         setToast({
                           id: `hp-rel-${Date.now()}`,
-                          message: "Parcels released",
+                          message: strings.hubPickup.released,
                           kind: "success",
                         });
+                        void hubPickupRpc.refetch();
                       },
                       onError: (err) => {
+                        setHubPickupOtp("");
+                        const code = (err as Error & { code?: string }).code;
                         setToast({
                           id: `hp-err-${Date.now()}`,
-                          message: formatMobileV2UserError(err, "Hub pickup release failed"),
+                          message: code === "pickup_verification_denied" || code === "28000"
+                            ? strings.hubPickup.releaseDenied
+                            : strings.hubPickup.releaseFailed,
                           kind: "danger",
                         });
+                        void hubPickupRpc.refetch();
                       },
                     },
                   );

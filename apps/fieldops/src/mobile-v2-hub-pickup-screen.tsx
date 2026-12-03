@@ -43,6 +43,8 @@ export interface MobileV2HubPickupQueueItem {
   readonly phone: string;
   readonly parcels: number;
   readonly codSar: number;
+  readonly codCurrency?: string;
+  readonly canRelease?: boolean;
   readonly heldDays: number;
   readonly priority: MobileV2HubPickupPriority;
 }
@@ -76,9 +78,9 @@ export function MobileV2HubPickupScreen(
   props: MobileV2HubPickupScreenProps,
 ): React.ReactElement {
   const { theme, queue, otp } = props;
-  const currency = props.currency ?? "SAR";
   const active =
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
+  const currency = active?.codCurrency ?? props.currency ?? "SAR";
 
   return (
     <KeyboardAvoidingView
@@ -178,7 +180,7 @@ export function MobileV2HubPickupScreen(
                         {q.codSar > 0 ? (
                           <Text style={{ color: theme.warning, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
                             {" · "}
-                            {formatMobileV2CurrencyCompact(q.codSar, currency)} COD
+                            {formatMobileV2CurrencyCompact(q.codSar, q.codCurrency ?? props.currency ?? "SAR")} COD
                           </Text>
                         ) : null}
                       </Text>
@@ -319,7 +321,7 @@ export function MobileV2HubPickupScreen(
                     backgroundColor: theme.surface,
                   }}
                 />
-                <FxButton
+                {props.onResendOtp ? <FxButton
                   theme={theme}
                   variant="ghost"
                   size="sm"
@@ -330,7 +332,7 @@ export function MobileV2HubPickupScreen(
                   style={{ marginTop: 6 }}
                 >
                   Resend OTP to {active.phone.slice(-4)}
-                </FxButton>
+                </FxButton> : null}
               </FxCard>
 
               {/* Stacked actions */}
@@ -355,6 +357,7 @@ export function MobileV2HubPickupScreen(
                   size="lg"
                   icon="check"
                   onPress={props.onRelease}
+                  disabled={active.canRelease === false}
                   accessibilityLabel={`Release ${active.parcels} parcels`}
                 >
                   Release {active.parcels} parcel{active.parcels === 1 ? "" : "s"}

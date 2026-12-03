@@ -4,7 +4,7 @@
 // covers `isRetryableRpcError` + `drainMobileV2Outbox` in isolation, but
 // nothing exercises the wrapper that actually performs the enqueue.
 //
-// All 20 `useFieldopsSubmit<X>Mutation` hooks funnel their write through
+// Replayable write hooks funnel their writes through
 //   callRpcOrEnqueue(ctx, "<rpc>", { ...input, p_idempotency_key })
 // so this suite drives `callRpcOrEnqueue` — the shared offline-outbox
 // wrapper every sheet-submit hook composes — directly, plus the
@@ -30,6 +30,7 @@ import {
   drainMobileV2Outbox,
   isMissingRpcError,
   newIdempotencyKey,
+  parseHubPickupRelease,
   type MobileV2OutboxDrainBundle,
   type MobileV2OutboxHandle,
   type MobileV2RpcContext,
@@ -145,7 +146,7 @@ function ctxWith(
   return { supabase, activeRole: "driver", outbox };
 }
 
-// Representative param payloads for the 20 write RPCs every sheet submits.
+// Representative param payloads for replayable write RPCs.
 // callRpcOrEnqueue forwards `params` verbatim to the outbox, so this also
 // asserts no parameter is dropped/renamed in the offline path.
 const WRITE_RPCS: ReadonlyArray<{ rpc: string; args: Record<string, unknown> }> =
@@ -156,7 +157,6 @@ const WRITE_RPCS: ReadonlyArray<{ rpc: string; args: Record<string, unknown> }> 
     { rpc: "sign_fieldops_cash_drop_v1", args: { p_expected_sar: 500, p_actual_sar: 500, p_supervisor_name: "Reem", p_photo_id: null } },
     { rpc: "request_fieldops_wallet_withdraw_v1", args: { p_amount_sar: 200 } },
     { rpc: "submit_fieldops_hold_decision_v1", args: { p_hold_id: "HLD-1", p_action: "reinduct", p_note: null } },
-    { rpc: "release_fieldops_hub_pickup_v1", args: { p_queue_id: "Q-1", p_otp: "123456" } },
     { rpc: "mark_fieldops_return_received_v1", args: { p_stop_id: "stop:2" } },
     { rpc: "submit_fieldops_auth_otp_v1", args: { p_employee_id: "DRV-2041", p_otp: "654321" } },
     { rpc: "submit_fieldops_role_set_v1", args: { p_role_id: "driver" } },
@@ -175,6 +175,20 @@ const WRITE_RPCS: ReadonlyArray<{ rpc: string; args: Record<string, unknown> }> 
 // ---------------------------------------------------------------------------
 // 1) Offline submit -> outbox enqueue, across every write RPC.
 // ---------------------------------------------------------------------------
+
+test("a hub pickup transport failure never stores the recipient code", async () => {
+  const outbox = createOutboxSpy();
+  const supabase = makeRpcSupabase(() => ({ data: null, error: { message: "Failed to fetch" } }));
+  await expect(callRpcOrEnqueue(ctxWith(supabase, outbox), "release_fieldops_hub_pickup_v1", {
+    p_queue_id: newIdempotencyKey(), p_otp: [1, 2, 3, 4, 5, 6].join(""),
+  })).rejects.toThrow("Failed to fetch");
+  expect(outbox.calls).toHaveLength(0);
+});
+
+test("a typed hub pickup denial reaches the mutation error path", () => {
+  expect(() => parseHubPickupRelease({ ok: false, code: "pickup_verification_denied" }))
+    .toThrow("Pickup verification denied");
+});
 
 describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
   test.each(WRITE_RPCS)(
