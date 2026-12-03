@@ -8,7 +8,8 @@
 // Bay state + recent-induction list are pure props. The screen does not
 // embed any business literals beyond display chrome.
 
-import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
@@ -62,6 +63,7 @@ export function MobileV2BayDetailScreen(
   props: MobileV2BayDetailScreenProps,
 ): React.ReactElement {
   const { theme } = props;
+  const locale = useOptionalMobileV2Theme()?.locale;
   const pct =
     props.capacity > 0
       ? Math.max(0, Math.min(100, Math.round((props.count / props.capacity) * 100)))
@@ -155,7 +157,7 @@ export function MobileV2BayDetailScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {remaining} slots remaining
+                {formatFieldOpsCount(locale, "remainingSlots", remaining)}
               </Text>
             </FxCol>
 

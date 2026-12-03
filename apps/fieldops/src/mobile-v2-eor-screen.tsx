@@ -19,7 +19,7 @@ import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
-import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -297,7 +297,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                     theme={theme}
                     label={copy.parcels}
                     value={number(lastRecon.parcelsCount)}
-                    unit={lastRecon.mismatchCount > 0 ? copy.mismatchUnit.replace("{count}", () => number(lastRecon.mismatchCount)) : ""}
+                    unit={lastRecon.mismatchCount > 0 ? formatFieldOpsMessage(locale, copy.mismatchUnit, { count: lastRecon.mismatchCount }) : ""}
                     tone={lastRecon.mismatchCount > 0 ? "warning" : "success"}
                   />
                 </FxCard>

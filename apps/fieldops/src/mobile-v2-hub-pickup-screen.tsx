@@ -10,6 +10,8 @@
 // thumb reach works without losing the contract.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -75,6 +77,7 @@ const SECTION_HEAD_STYLE = {
 export function MobileV2HubPickupScreen(
   props: MobileV2HubPickupScreenProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme, queue, otp } = props;
   const currency = props.currency ?? "SAR";
   const active =
@@ -174,7 +177,7 @@ export function MobileV2HubPickupScreen(
                         }}
                         numberOfLines={1}
                       >
-                        {q.parcels} parcel{q.parcels === 1 ? "" : "s"}
+                        {formatFieldOpsCount(locale, "parcels", q.parcels)}
                         {q.codSar > 0 ? (
                           <Text style={{ color: theme.warning, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
                             {" · "}
@@ -355,9 +358,9 @@ export function MobileV2HubPickupScreen(
                   size="lg"
                   icon="check"
                   onPress={props.onRelease}
-                  accessibilityLabel={`Release ${active.parcels} parcels`}
+                  accessibilityLabel={formatFieldOpsCount(locale, "releaseParcels", active.parcels)}
                 >
-                  Release {active.parcels} parcel{active.parcels === 1 ? "" : "s"}
+                  {formatFieldOpsCount(locale, "releaseParcels", active.parcels)}
                 </FxButton>
                 <FxButton
                   theme={theme}

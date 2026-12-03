@@ -5,6 +5,8 @@
 // resolved upstream (`mobile_loader_transfer_v1`).
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -81,6 +83,7 @@ export interface MobileV2TransferSheetProps {
 export function MobileV2TransferSheet(
   props: MobileV2TransferSheetProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme } = props;
   const mode: MobileV2TransferMode = props.mode ?? "inter-bay";
   const isInterHub = mode === "inter-hub";
@@ -121,7 +124,7 @@ export function MobileV2TransferSheet(
           {isInterHub
             ? "Open transfer manifest"
             : ready
-              ? `Transfer ${props.selectedIds.length} parcel${props.selectedIds.length === 1 ? "" : "s"}`
+              ? formatFieldOpsCount(locale, "transferParcels", props.selectedIds.length)
               : "Pick parcels + destination bay"}
         </FxButton>
       }

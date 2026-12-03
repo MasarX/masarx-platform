@@ -16,7 +16,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsCount, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 // Side-effect import — registers the Geist / Geist Mono web fonts so the
 // gallery renders typography identically to the design SSOT canvas.
@@ -182,7 +182,7 @@ interface GalleryEntry {
   /** Title rendered in the FxAppBar header. */
   readonly title: string;
   /** Optional subtitle rendered under the title (sectionHead size). */
-  readonly sub?: string;
+  readonly sub?: string | ((locale: string) => string);
   /** When true, show the lead back chevron (non-root screens). */
   readonly back?: boolean;
   /** When true, show the lead hamburger menu (tab-root screens). */
@@ -1565,7 +1565,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   { id: "kyc-vehicle-photos", section: "Onboarding", label: "KYC · vehicle photos", title: "Vehicle photos", sub: "Step 3 of 4 · 4 angles", back: true, render: (t) => <KycVehiclePhotosDemo theme={t} /> },
   { id: "cleaning", section: "Onboarding", label: "Cleaning attestation", title: "Vehicle cleaning", sub: "Step 4 of 4 · Daily attestation", back: true, render: (t) => <CleaningDemo theme={t} /> },
   // Sub matches design canvas s-pre-shift-gate artboard: "Shift <id> · <n> stops".
-  { id: "pre-shift-gate", section: "Onboarding", label: "Pre-shift gate", title: "Before you start", sub: `Shift ${MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId} · ${MOBILE_V2_PREVIEW_PRE_SHIFT.stopCount} stops`, back: true, render: (t) => <PreShiftGateDemo theme={t} /> },
+  { id: "pre-shift-gate", section: "Onboarding", label: "Pre-shift gate", title: "Before you start", sub: (locale) => formatFieldOpsCount(locale, "shiftStops", MOBILE_V2_PREVIEW_PRE_SHIFT.stopCount, { shift: MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId }), back: true, render: (t) => <PreShiftGateDemo theme={t} /> },
   // Driver tab-roots — hamburger menu + bottom tabs.
   // Design ScrTasks (flow-tasks.jsx:484-497): the app-bar title renders
   // the ACTIVE task-view (default `tv-smart` → "Smart inbox", emoji ⚡
@@ -1764,7 +1764,7 @@ function GalleryBody(): React.ReactElement {
               FieldOps V2 · Gallery
             </Text>
             <Text style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, fontSize: 11 }}>
-              Audit canvas · {GALLERY_ENTRIES.length} screens · {SHEET_IDS.length} sheets
+              {formatFieldOpsCount(ctx.locale, "galleryCounts", GALLERY_ENTRIES.length, { sheets: SHEET_IDS.length })}
             </Text>
           </FxCol>
 
@@ -1954,7 +1954,7 @@ function GalleryBody(): React.ReactElement {
             ) : (
               <ScreenShell
                 title={entry.title}
-                sub={entry.sub}
+                sub={typeof entry.sub === "function" ? entry.sub(ctx.locale) : entry.sub}
                 onBack={entry.back === true ? () => { /* gallery no-op */ } : undefined}
                 onMenu={entry.menu === true ? () => { /* gallery no-op */ } : undefined}
                 titleIcon={entry.titleIcon}

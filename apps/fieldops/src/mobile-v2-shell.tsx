@@ -21,7 +21,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -340,7 +340,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {shellStrings.queuedRequests.replace("{count}", String(state.count))}
+        {formatFieldOpsMessage(resolveLocaleCode(ctx.locale), shellStrings.queuedRequests, { count: state.count })}
       </Text>
     </Pressable>
   );

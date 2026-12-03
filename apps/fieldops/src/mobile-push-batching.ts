@@ -1,3 +1,5 @@
+import { formatFieldOpsCount, type LocaleCode } from "./i18n";
+
 export type PushPayload = {
   id: string;
   title: string;
@@ -107,13 +109,14 @@ export function isInQuietHours(policy: PushBatchingPolicy, now: Date): boolean {
 
 function buildDigestPayload(
   pending: PushPayload[],
-  now: number
+  now: number,
+  locale: LocaleCode,
 ): PushPayload {
   const count = pending.length;
   const previewTitles = pending.slice(0, 3).map((p) => p.title);
   return {
     id: `digest-${now}`,
-    title: `${count} new alerts`,
+    title: formatFieldOpsCount(locale, "newAlerts", count),
     body: previewTitles.join("; "),
     receivedAt: now,
     priority: "normal",
@@ -144,7 +147,8 @@ export function enqueuePush(
   state: PushBatchState,
   payload: PushPayload,
   policy: PushBatchingPolicy,
-  now: number
+  now: number,
+  locale: LocaleCode = "en",
 ): { nextState: PushBatchState; emit: PushPayload[] | null } {
   if (!policy.enabled) {
     return { nextState: state, emit: [payload] };
@@ -158,7 +162,7 @@ export function enqueuePush(
   // including the new payload as part of the digest.
   if (state.pending.length + 1 >= policy.max_batch_size) {
     const combined = [...state.pending, payload];
-    const digest = buildDigestPayload(combined, now);
+    const digest = buildDigestPayload(combined, now, locale);
     return {
       nextState: { pending: [], lastFlushAt: now },
       emit: [digest],
@@ -175,7 +179,8 @@ export function enqueuePush(
 export function flushPushBatch(
   state: PushBatchState,
   policy: PushBatchingPolicy,
-  now: number
+  now: number,
+  locale: LocaleCode = "en",
 ): { nextState: PushBatchState; digest: PushPayload | null } {
   void policy;
   if (state.pending.length === 0) {
@@ -191,7 +196,7 @@ export function flushPushBatch(
       digest: only,
     };
   }
-  const digest = buildDigestPayload(state.pending, now);
+  const digest = buildDigestPayload(state.pending, now, locale);
   return {
     nextState: { pending: [], lastFlushAt: now },
     digest,

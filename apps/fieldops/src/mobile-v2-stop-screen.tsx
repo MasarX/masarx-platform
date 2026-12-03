@@ -13,7 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "rea
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
-import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, formatFieldOpsMessage, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -370,7 +370,8 @@ function StopStat({
 
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
   const { theme, stop } = props;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   const locationReadback = props.locationReadback ?? null;
   const terminalState = props.terminalState ?? null;
   const isTerminal = terminalState !== null;
@@ -402,9 +403,10 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const actionLoggedText =
     intentReadback === null
       ? ""
-      : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
-          .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
-          .replace("{count}", () => String(intentReadback.eventCount));
+      : formatFieldOpsMessage(locale, strings.stop.actionLogged, {
+          status: intentReadback.status.replace(/_/g, " "),
+          count: intentReadback.eventCount,
+        });
   const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
     resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);
 

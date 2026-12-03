@@ -67,7 +67,7 @@ describe("sign-in error messages", () => {
   test("keeps English for existing callers and fills the Arabic templates", () => {
     expect(formatAuthErrorMessage(new Error("Invalid email"))).toBe(EN_STRINGS.signIn.checkEmailFormat);
     expect(formatAuthErrorMessage(new Error("Password should be at least 8 characters"), AR_STRINGS))
-      .toBe("يجب أن تتكون كلمة المرور من 8 أحرف على الأقل. اختر كلمة مرور أطول وحاول مرة أخرى.");
+      .toBe("يجب أن تتكون كلمة المرور من ٨ أحرف على الأقل. اختر كلمة مرور أطول وحاول مرة أخرى.");
     expect(formatAuthErrorMessage(new Error("Failed to fetch"), AR_STRINGS)).toBe(AR_STRINGS.auth.networkUnreachable);
   });
 });

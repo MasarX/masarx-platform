@@ -50,12 +50,11 @@ test.each(["en", "ar"] as const)("both %s readbacks display the app zone across 
 test.each(["en", "ar"] as const)("reconciliation parcel, mismatch and summary counts use %s digits", (locale) => {
   renderRecords(locale, "Asia/Tokyo", null);
   const digits = new Intl.NumberFormat(locale, { numberingSystem: locale === "ar" ? "arab" : "latn" });
-  const copy = getStrings(locale).eor;
   for (const value of [1234, summary.delivered, summary.failed, 85]) {
     expect(screen.getByText(digits.format(value))).toBeTruthy();
   }
   expect(screen.getByText("/" + digits.format(summary.total))).toBeTruthy();
-  expect(screen.getByText(copy.mismatchUnit.replace("{count}", digits.format(12)))).toBeTruthy();
+  expect(screen.getByText(locale === "ar" ? "/١٢ غير مطابق" : "/12 mismatches")).toBeTruthy();
 });
 
 test.each([null, "invalid"])("an absent or malformed submission time uses the Arabic fallback (%s)", (value) => {

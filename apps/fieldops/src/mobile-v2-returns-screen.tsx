@@ -6,6 +6,8 @@
 // resolve_fieldops_returns_v1.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -74,6 +76,7 @@ const SECTION_HEAD_STYLE = {
 export function MobileV2ReturnsScreen(
   props: MobileV2ReturnsScreenProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme, failed, returned } = props;
   const failParcels = failed.reduce((n, s) => n + s.parcels, 0);
   const rtoParcels = returned.reduce((n, s) => n + s.parcels, 0);
@@ -145,7 +148,7 @@ export function MobileV2ReturnsScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {totalParcels} parcels · scan each one at the return desk
+                {formatFieldOpsCount(locale, "returnParcels", totalParcels)}
               </Text>
             </FxCol>
             <FxButton
@@ -226,7 +229,7 @@ export function MobileV2ReturnsScreen(
                         }}
                         numberOfLines={1}
                       >
-                        {s.parcels} parcel{s.parcels === 1 ? "" : "s"} · {s.failReason}
+                        {formatFieldOpsCount(locale, "parcels", s.parcels)} · {s.failReason}
                       </Text>
                     </FxCol>
                     <FxButton
@@ -298,7 +301,7 @@ export function MobileV2ReturnsScreen(
                       }}
                       numberOfLines={1}
                     >
-                      {s.id} · {s.parcels} parcel{s.parcels === 1 ? "" : "s"}
+                      {s.id} · {formatFieldOpsCount(locale, "parcels", s.parcels)}
                     </Text>
                   </FxCol>
                   <Text
@@ -356,7 +359,7 @@ export function MobileV2ReturnsScreen(
                   }}
                   numberOfLines={2}
                 >
-                  {props.latestReturn.customer} · {props.latestReturn.returnedId} · {props.latestReturn.parcels} parcel{props.latestReturn.parcels === 1 ? "" : "s"}
+                  {props.latestReturn.customer} · {props.latestReturn.returnedId} · {formatFieldOpsCount(locale, "parcels", props.latestReturn.parcels)}
                 </Text>
                 <Text
                   style={{

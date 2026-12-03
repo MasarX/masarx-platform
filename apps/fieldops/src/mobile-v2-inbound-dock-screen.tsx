@@ -11,6 +11,8 @@
 // pure props.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -76,6 +78,7 @@ function formatEta(etaMin: number): string {
 export function MobileV2InboundDockScreen(
   props: MobileV2InboundDockScreenProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme, trucks } = props;
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -116,7 +119,7 @@ export function MobileV2InboundDockScreen(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Today · {trucks.length} arrival{trucks.length === 1 ? "" : "s"}
+              {formatFieldOpsCount(locale, "todayArrivals", trucks.length)}
             </Text>
             <Text
               style={{
@@ -205,7 +208,7 @@ export function MobileV2InboundDockScreen(
                           // so impl mirrors design wrap behavior.
                           numberOfLines={2}
                         >
-                          {tr.vehicle} · {tr.totalParcels} parcels · seal {tr.sealNo ?? "pending"}
+                          {tr.vehicle} · {formatFieldOpsCount(locale, "parcels", tr.totalParcels)} · seal {tr.sealNo ?? "pending"}
                         </Text>
                       </FxCol>
                       <FxCol gap={2} style={{ alignItems: "flex-end" }}>

@@ -13,7 +13,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsCount, getStrings, resolveLocaleCode } from "./i18n";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -99,7 +99,8 @@ export function MobileV2LoaderTodayScreen(
   props: MobileV2LoaderTodayScreenProps,
 ): React.ReactElement {
   const { theme } = props;
-  const copy = getStrings(resolveLocaleCode(props.locale)).loaderToday;
+  const locale = resolveLocaleCode(props.locale);
+  const copy = getStrings(locale).loaderToday;
   const quickActions = props.quickActions;
   const pct = props.totalParcels > 0
     ? Math.round((props.scannedParcels / props.totalParcels) * 100)
@@ -173,7 +174,7 @@ export function MobileV2LoaderTodayScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {remaining} parcels left · {props.driversWaiting} drivers waiting
+                {formatFieldOpsCount(locale, "loaderStatus", remaining, { drivers: props.driversWaiting })}
               </Text>
             </FxCol>
 
@@ -282,7 +283,7 @@ export function MobileV2LoaderTodayScreen(
                   color: theme.onChrome,
                 }}
               >
-                {props.coldChainCount} parcels
+                {formatFieldOpsCount(locale, "parcels", props.coldChainCount)}
               </Text>
             </FxCol>
             <FxCol gap={2}>

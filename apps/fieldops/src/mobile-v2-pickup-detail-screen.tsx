@@ -21,7 +21,7 @@ import {
   getMobileV2PickupFailureReasonLabel,
 } from "./mobile-v2-pickup-policy";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import {
   MOBILE_V2_DIMENSIONS,
@@ -100,7 +100,8 @@ export function MobileV2PickupDetailScreen(
   props: MobileV2PickupDetailScreenProps,
 ): React.ReactElement {
   const { theme, pickup } = props;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   const failureReasons: Readonly<Record<string, unknown>> = strings.pickupDetail.failureReasons;
   const pct = pickup.expectedQty > 0 ? Math.round((pickup.picked / pickup.expectedQty) * 100) : 0;
   const remaining = Math.max(0, pickup.expectedQty - pickup.picked);
@@ -183,10 +184,7 @@ export function MobileV2PickupDetailScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {(remaining === 1 ? strings.pickupDetail.parcelsRemainingOne : strings.pickupDetail.parcelsRemainingOther).replace(
-                  "{n}",
-                  () => String(remaining),
-                )}
+                {formatFieldOpsMessage(locale, strings.pickupDetail.parcelsRemaining, { count: remaining })}
               </Text>
             </FxCol>
 

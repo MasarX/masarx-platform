@@ -2,6 +2,8 @@
 // settlement batches they are allowed to read through settlement access policy.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -123,6 +125,7 @@ function formatVariance(value: number, currency: string): string {
 export function MobileV2SettlementsScreen(
   props: MobileV2SettlementsScreenProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme, data } = props;
   const currency = data.summary.currency;
 
@@ -245,8 +248,7 @@ export function MobileV2SettlementsScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Latest status includes {data.readback.count} batch
-                  {data.readback.count === 1 ? "" : "es"}
+                  {formatFieldOpsCount(locale, "settlementBatches", data.readback.count)}
                 </Text>
               </FxCol>
               <FxButton

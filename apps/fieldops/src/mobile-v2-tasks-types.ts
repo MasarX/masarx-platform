@@ -1,3 +1,4 @@
+import { formatFieldOpsCount } from "./i18n";
 // Mobile V2 Tasks — typed envelope mirroring the public.resolve_fieldops_tasks_v1
 // RETURNS TABLE shape. Pure types + filters / sorters / groupers; the React
 // screen consumes these. Pure module so unit tests can cover ordering and
@@ -215,7 +216,7 @@ export function deriveMobileV2TaskCompletionState(
  * the screen suppresses the chip (design renders it only when `meta` is
  * truthy).
  */
-export function deriveMobileV2TaskMetaLabel(task: MobileV2Task): string | null {
+export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale?: string): string | null {
   const meta = task.meta;
   const completionState = deriveMobileV2TaskCompletionState(task);
   if (completionState === "done") return "Done";
@@ -227,7 +228,7 @@ export function deriveMobileV2TaskMetaLabel(task: MobileV2Task): string | null {
   }
   const boxes = metaNumber(meta, "box_count");
   if (boxes !== null && boxes > 0) {
-    return `${boxes} ${boxes === 1 ? "box" : "boxes"}`;
+    return formatFieldOpsCount(locale, "boxes", boxes);
   }
   const queued = metaNumber(meta, "queued");
   if (queued !== null && queued > 0) {

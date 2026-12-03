@@ -154,7 +154,7 @@ describe("FieldOps status messages render through it", () => {
         intentReadback={{ status: "synced", eventType: null, eventCount: 1 }}
       />,
     );
-    const text = EN_STRINGS.stop.actionLoggedOne.replace("{status}", "synced").replace("{count}", "1");
+    const text = "Action logged: synced - 1 update";
     expect(screen.getByText(text)).toHaveAttribute("role", "status");
   });
 

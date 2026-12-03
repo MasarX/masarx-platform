@@ -28,7 +28,7 @@ import {
 import { isMobileV2LoaderReadbackScanEntry } from "./mobile-v2-loader-readback";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -85,7 +85,8 @@ function statusKindFromStatus(s: MobileV2LoaderScanEntry["status"]): "done" | "c
 
 export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): React.ReactElement {
   const { theme, policy } = props;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   const copy = strings.loaderScan;
   const enabledActions = React.useMemo(() => getEnabledLoaderActions(policy), [policy]);
   const effectiveAction = resolveEffectiveLoaderAction(policy, props.activeActionKey);
@@ -101,16 +102,13 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
     mode: props.mode,
     scanCount,
     confirmedScanCount,
+    locale,
   });
   const pendingScanCount = submitControl.pendingScanCount;
   const allVisibleScansConfirmed = submitControl.allVisibleScansConfirmed;
   const willConfirmBulk = submitControl.willConfirmBulk;
   const submitDisabled = submitControl.disabled;
-  // Same wording as submitControl.label, from the catalog.
-  const submitLabel = allVisibleScansConfirmed
-    ? copy.scansConfirmed
-    : (willConfirmBulk ? copy.confirmScans : pendingScanCount === 1 ? copy.submitScanOne : copy.submitScanOther)
-        .replace("{count}", () => String(pendingScanCount));
+  const submitLabel = submitControl.label;
   const barcodeReady =
     onBarcodeEntry !== undefined && normalizeMobileV2LoaderBarcodeInput(barcodeValue).length > 0;
   const submitTouchHandledRef = React.useRef(false);
@@ -466,10 +464,11 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
 
       <FxStickyAction
         theme={theme}
-        sub={`${copy.stickySub
-          .replace("{mode}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
-          .replace("{pending}", () => String(pendingScanCount))
-          .replace("{actions}", () => String(enabledActions.length))}${
+        sub={`${formatFieldOpsMessage(locale, copy.stickySub, {
+          mode: props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower,
+          pending: pendingScanCount,
+          actions: enabledActions.length,
+        })}${
           willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => String(policy.confirmThreshold)) : ""
         }${allVisibleScansConfirmed ? copy.stickySaved : ""}`}
       >

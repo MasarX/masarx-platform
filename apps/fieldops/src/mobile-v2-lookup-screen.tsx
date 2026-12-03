@@ -3,6 +3,8 @@
 // affordance + recent lookups + cross-domain match rendering.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -59,6 +61,7 @@ function minutesAgo(iso: string): string {
 }
 
 export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme } = props;
   const trimmed = props.query.trim().toLowerCase();
 
@@ -196,7 +199,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
         ) : (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
-              {matches.length} match{matches.length === 1 ? "" : "es"}
+              {formatFieldOpsCount(locale, "matches", matches.length)}
             </Text>
             <FxCard theme={theme} padding={0}>
               {matches.length === 0 ? (

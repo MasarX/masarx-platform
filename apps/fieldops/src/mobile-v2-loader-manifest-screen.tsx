@@ -7,7 +7,8 @@
 // Parcels and totals are computed from input props — caller resolves the
 // manifest source upstream (no inline business literals here).
 
-import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -80,6 +81,7 @@ export function MobileV2LoaderManifestScreen(
   props: MobileV2LoaderManifestScreenProps,
 ): React.ReactElement {
   const { theme, parcels } = props;
+  const locale = useOptionalMobileV2Theme()?.locale;
   const groups = React.useMemo(() => groupByDest(parcels), [parcels]);
   const coldCount = parcels.filter((p) => p.cold).length;
   const totalWeight = parcels.reduce((n, p) => n + p.weightKg, 0);
@@ -156,7 +158,7 @@ export function MobileV2LoaderManifestScreen(
                       }}
                       numberOfLines={1}
                     >
-                      {g.items.length} parcels · {g.weightKg.toFixed(1)} kg
+                      {formatFieldOpsCount(locale, "parcels", g.items.length)} · {g.weightKg.toFixed(1)} kg
                     </Text>
                   </FxCol>
                   <FxChip

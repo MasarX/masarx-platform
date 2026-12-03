@@ -247,7 +247,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsCount, formatFieldOpsMessage, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -1257,6 +1257,7 @@ function formatConnectivitySummary(input: {
   reasons: string[];
   outboxCount: number;
   lastSyncSuccessAt: string | null;
+  locale: MobileLocaleMode;
 }): string {
   if (input.status === "online") {
     if (!input.lastSyncSuccessAt) return "Healthy connection";
@@ -1267,7 +1268,7 @@ function formatConnectivitySummary(input: {
   }
   if (input.status === "offline") {
     return input.outboxCount > 0
-      ? `${input.outboxCount} action${input.outboxCount === 1 ? "" : "s"} queued for retry`
+      ? formatFieldOpsCount(input.locale, "queuedRetry", input.outboxCount)
       : "Actions will queue until connectivity returns";
   }
   const text = input.reasons.map(formatConnectivityReason).filter(Boolean).join(", ");
@@ -2809,6 +2810,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   );
   const effectiveOnline = connectivitySnapshot.effectiveOnline;
   const connectivityStatus = connectivitySnapshot.status;
+  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
+    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
+    [displayPolicy, localeModeQuery.data]
+  );
   const connectivitySummary = React.useMemo(
     () =>
       formatConnectivitySummary({
@@ -2816,16 +2821,13 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         reasons: connectivitySnapshot.reasons,
         outboxCount,
         lastSyncSuccessAt,
+        locale: selectedLocaleMode,
       }),
-    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount]
+    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
   const shouldShowConnectivityBanner =
     connectivityStatus === "offline" ||
     (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
-  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
-    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
-    [displayPolicy, localeModeQuery.data]
-  );
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -4697,7 +4699,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
     if (composerArtifacts.length < composerMinArtifactCount) {
       return finish(
-        (composerMinArtifactCount === 1 ? strings.composer.minProofItemsOne : strings.composer.minProofItemsOther).replace("{count}", () => String(composerMinArtifactCount))
+        formatFieldOpsMessage(selectedLocaleMode, strings.composer.minProofItems, { count: composerMinArtifactCount })
       );
     }
 
@@ -6503,6 +6505,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     <RouteSurfaceDetailExtensions
                       key={selectedRouteRunId ?? selectedResourceId}
                       strings={strings}
+                      locale={selectedLocaleMode}
                       detail={detailQuery.data.detail}
                       resourceId={selectedResourceId}
                       surfaceLabel={isRouteSurface ? strings.detail.routeStop : strings.detail.taskStop}
@@ -6717,7 +6720,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   baseFilters={listFilters} baseSort={listSort} theme={themeTokens} strings={strings}
                   interactionLocked={drivingModeLocked} cache={cacheInitSuccess ? cacheStore : null}
                   renderPage={({ list, source, refreshing, onRefresh }) => (
-                    <ResourceListView strings={strings} list={list} source={source} displayMode="list"
+                    <ResourceListView strings={strings} locale={selectedLocaleMode} list={list} source={source} displayMode="list"
                       surfaceKind="tasks" refreshing={refreshing} onRefresh={onRefresh}
                       interactionLocked={drivingModeLocked}
                       onSelectItem={(item) => {
@@ -6747,6 +6750,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   ) : null}
                   <ResourceListView
                       strings={strings}
+                      locale={selectedLocaleMode}
                     list={isRouteSurface && displayedRouteList ? displayedRouteList : listQuery.data.list}
                     source={listQuery.data.source}
                     displayMode={resourceDisplayMode}
@@ -9596,6 +9600,7 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
 
 function RouteSurfaceDetailExtensions({
   strings,
+  locale,
   detail,
   resourceId,
   surfaceLabel,
@@ -9619,6 +9624,7 @@ function RouteSurfaceDetailExtensions({
   onConfirmRouteDeparture,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   detail: Record<string, unknown>;
   resourceId: string | null;
   surfaceLabel: string;
@@ -9769,7 +9775,7 @@ function RouteSurfaceDetailExtensions({
     stop.kind ? formatKeyLabel(stop.kind) : null,
     stop.etaMin != null ? `${Math.round(stop.etaMin)}m ETA` : null,
     stop.packageCount != null
-      ? `${stop.packageCount} package${stop.packageCount === 1 ? "" : "s"}`
+      ? formatFieldOpsCount(locale, "packages", stop.packageCount)
       : null,
     formatMoneyLabel(stop.codAmount, stop.currency)
       ? `${formatMoneyLabel(stop.codAmount, stop.currency)} COD`
@@ -10564,6 +10570,7 @@ function SettlementSurfaceDetailExtensions({
 
 function ResourceListView({
   strings,
+  locale,
   list,
   source,
   displayMode,
@@ -10575,6 +10582,7 @@ function ResourceListView({
   onSelectItem,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   list: UiResourceList;
   source: "network" | "cache";
   displayMode?: "list" | "orders_map";
@@ -10672,7 +10680,7 @@ function ResourceListView({
                 <Text style={styles.noticeText}>Route overview</Text>
                 <Text style={styles.noticeSubtext}>
                   {routeMapModel?.mappableCount
-                    ? `${routeMapModel.mappableCount} items with coordinates - ${routeMapModel.clusters.length} clusters`
+                    ? formatFieldOpsCount(locale, "mapClusters", routeMapModel.clusters.length, { items: routeMapModel.mappableCount })
                     : "No coordinate fields available yet."}
                 </Text>
                 {mapPolicy ? (
@@ -10792,7 +10800,7 @@ function ResourceListView({
                 <Text style={styles.noticeText}>Overview</Text>
                 <Text style={styles.noticeSubtext}>
                   {mapItems.length > 0
-                    ? `${mapItems.filter((entry) => entry.coords !== null).length} items with coordinates`
+                    ? formatFieldOpsCount(locale, "mapItems", mapItems.filter((entry) => entry.coords !== null).length)
                     : "No coordinate fields available. Falling back to list-style cards."}
                 </Text>
               </View>

@@ -4,7 +4,8 @@
 // sheet shows ETA delta, free capacity, and great-circle distance. A free-
 // text reason field is required so dispatch can audit.
 
-import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   Pressable,
   Text as NativeText,
@@ -76,6 +77,7 @@ export function MobileV2ReassignSheet(
   props: MobileV2ReassignSheetProps,
 ): React.ReactElement {
   const { theme, candidates } = props;
+  const locale = useOptionalMobileV2Theme()?.locale;
   const showReason = props.showReason !== false;
   // When the reason field is hidden (design-parity flow), the CTA is gated
   // on driver selection alone — dispatch captures the reason post-handoff.
@@ -152,7 +154,7 @@ export function MobileV2ReassignSheet(
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {d.id} · {d.distanceKm.toFixed(1)} km away · {d.capacityLeft} stops
+                  {d.id} · {d.distanceKm.toFixed(1)} km away · {formatFieldOpsCount(locale, "remainingStops", d.capacityLeft)}
                 </Text>
               </FxCol>
               <FxChip theme={theme} dense tone="info">

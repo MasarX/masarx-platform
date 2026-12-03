@@ -25,13 +25,13 @@ describe("FieldOps typed locale catalogs", () => {
     for (const result of [
       strings.actionFeedback.selectedCount(17), strings.actionFeedback.attempts(17),
       strings.actionAccessibility.pending(17),
-    ]) expect(result).toContain("17");
+    ]) expect(result).toContain(locale === "ar" ? "١٧" : "17");
     const routeLoad = strings.actionAccessibility.routeLoad(17, 23, 41);
-    for (const count of ["17", "23", "41"]) expect(routeLoad).toContain(count);
+    for (const count of locale === "ar" ? ["١٧", "٢٣", "٤١"] : ["17", "23", "41"]) expect(routeLoad).toContain(count);
     const statement = strings.actionFeedback.incidentStatement("type-A", "summary-B");
     for (const value of ["type-A", "summary-B"]) expect(statement).toContain(value);
     const details = strings.actionFeedback.incidentDetails("task-A", "pending", "event-B", 17, "stop-C", "active");
-    for (const value of ["task-A", "pending", "event-B", "17", "stop-C", "active"]) expect(details).toContain(value);
+    for (const value of ["task-A", "pending", "event-B", locale === "ar" ? "١٧" : "17", "stop-C", "active"]) expect(details).toContain(value);
   });
   test.each([
     ["cameraUnavailable","Camera unavailable","الكاميرا غير متاحة"],
@@ -106,7 +106,14 @@ describe("FieldOps typed locale catalogs", () => {
     expect(getFieldOpsStrings("ar").more.title).toBe("المزيد");
   });
 
-  test.each([0, 1, 2, 3, 11, 100])("preserves count %i in both locale formatters", (count) => {
+  test.each([
+    [0, "٠", "قيد الانتظار: ٠"],
+    [1, "١", "قيد الانتظار: ١"],
+    [2, "٢", "قيد الانتظار: ٢"],
+    [3, "٣", "قيد الانتظار: ٣"],
+    [11, "١١", "قيد الانتظار: ١١"],
+    [100, "١٠٠", "قيد الانتظار: ١٠٠"],
+  ] as const)("preserves count %i in both locale formatters", (count, arabicCount, pendingText) => {
     expect(EN_STRINGS.tasks.itemsCount(count)).toBe(`${count} item${count === 1 ? "" : "s"}`);
     expect(EN_STRINGS.route.subtitle(count)).toBe(`${count} stop${count === 1 ? "" : "s"}`);
     for (const locale of ["en", "ar"] as const) {
@@ -116,16 +123,20 @@ describe("FieldOps typed locale catalogs", () => {
         strings.realMap.excluded(count), strings.realMap.group(count),
       ]) {
         expect(formatted.trim().length).toBeGreaterThan(String(count).length);
-        expect(formatted).toContain(String(count));
+        expect(formatted).toContain(locale === "ar" ? arabicCount : String(count));
+        if (locale === "ar") expect(formatted).not.toMatch(/[0-9]/);
       }
     }
-    expect(AR_STRINGS.outbox.pending(count)).toBe(`قيد الانتظار: ${count}`);
+    expect(AR_STRINGS.outbox.pending(count)).toBe(pendingText);
   });
 
   test.each([
-    [1, "1 عنصر", "1 محطة"],
-    [2, "2 عنصران", "2 محطتان"],
-    [3, "3 عناصر", "3 محطات"],
+    [0, "٠ عناصر", "٠ محطات"],
+    [1, "١ عنصر", "١ محطة"],
+    [2, "٢ عنصران", "٢ محطتان"],
+    [3, "٣ عناصر", "٣ محطات"],
+    [11, "١١ عنصرًا", "١١ محطة"],
+    [100, "١٠٠ عنصر", "١٠٠ محطة"],
   ])("keeps selected Arabic count copy for %i", (count, items, stops) => {
     expect(AR_STRINGS.tasks.itemsCount(count as number)).toBe(items);
     expect(AR_STRINGS.route.subtitle(count as number)).toBe(stops);

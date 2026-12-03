@@ -1,5 +1,7 @@
 import * as React from "react";
 import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
+import { formatFieldOpsCount } from "../i18n";
+import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 import { createFieldOpsText } from "../mobile-v2-text";
 
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
@@ -98,6 +100,7 @@ export function A11yDiagnosticsPanel(
   props: A11yDiagnosticsPanelProps,
 ): React.JSX.Element {
   const { findings, onRefresh, testID } = props;
+  const locale = useOptionalMobileV2Theme()?.locale;
   const styles = useThemedStyles(buildPanelStyles);
 
   const counts = React.useMemo(() => summarizeSeverityCounts(findings), [findings]);
@@ -119,7 +122,7 @@ export function A11yDiagnosticsPanel(
           style={styles.findingCount}
           testID="a11y-diagnostics-finding-count"
         >
-          {`${counts.total} finding${counts.total === 1 ? "" : "s"}`}
+          {formatFieldOpsCount(locale, "auditFindings", counts.total)}
         </Text>
       </View>
 

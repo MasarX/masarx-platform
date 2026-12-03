@@ -511,7 +511,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsCount, formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import {
@@ -3617,7 +3617,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             );
             setToast({
               id: `cleaning-${Date.now()}`,
-              message: `Cleaning confirmed - ${checkedIds.length} items`,
+              message: formatFieldOpsCount(localeCode, "cleaningConfirmed", checkedIds.length),
               kind: "success",
             });
           } catch (error) {
@@ -4366,7 +4366,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   .filter((seg) => seg.length > 0)
                   .join(" · "))
               : activeTabId === "mobile-pickups"
-            ? (pickupsRpc.data === undefined ? "" : `${livePickups.filter((p) => p.status === "pending").length} pending · ${livePickups.reduce((n, p) => n + p.picked, 0)}/${livePickups.reduce((n, p) => n + p.expectedQty, 0)} parcels`)
+                ? (pickupsRpc.data === undefined ? "" : formatFieldOpsCount(
+                    localeCode,
+                    "pickupsProgress",
+                    livePickups.reduce((n, p) => n + p.expectedQty, 0),
+                    {
+                      pending: livePickups.filter((p) => p.status === "pending").length,
+                      picked: livePickups.reduce((n, p) => n + p.picked, 0),
+                    },
+                  ))
             : activeTabId === "mobile-pickup-detail"
               ? (() => {
                   const p = livePickups.find((x) => x.id === activePickupId);
@@ -4380,22 +4388,20 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
                         const remaining = liveHubPickup.filter((q) => !hubPickupResolved.has(q.id)).length;
-                        return `${remaining} customer${remaining === 1 ? "" : "s"} waiting`;
+                        return formatFieldOpsCount(localeCode, "waitingCustomers", remaining);
                       })()
                     : activeTabId === "mobile-hold"
                       ? (() => {
                           if (holdRpc.data === undefined) return "";
                           const remaining = liveHold.filter((h) => !holdResolved.has(h.id)).length;
-                          return `${remaining} parcel${remaining === 1 ? "" : "s"} need a decision`;
+                          return formatFieldOpsCount(localeCode, "parcelsNeedDecision", remaining);
                         })()
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
-                          ? strings.cashDrop.ledgerSubtitle
-                              .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
-                              .replace("{amount}", () => liveCodLedgerExpectedLabel)
+                          ? formatFieldOpsMessage(localeCode, strings.cashDrop.ledgerSubtitle, { count: liveCodLedgerStops.length, amount: liveCodLedgerExpectedLabel })
                         : activeTabId === "mobile-settlements"
-                          ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
+                          ? formatFieldOpsCount(localeCode, "settlementVariance", liveSettlements.summary.count, { amount: String(liveSettlements.summary.varianceAmount), currency: liveSettlements.summary.currency })
                         : activeTabId === "mobile-eor"
                           // EOR route labels are resolver-driven. Empty
                           // labels render the live summary alone instead of
@@ -4418,7 +4424,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                 : activeTabId === "mobile-tasks"
                                   ? tasksSubtitle
                                   : activeTabId === "mobile-pre-shift"
-                                    ? `Shift ${preShiftShiftId ?? "not started"} - ${routeTotalStops} stop${routeTotalStops === 1 ? "" : "s"}`
+                                    ? formatFieldOpsCount(localeCode, "shiftStops", routeTotalStops, { shift: preShiftShiftId ?? "not started" })
                                     : activeTabId === "mobile-cleaning"
                                       ? "Step 4 of 4 - Daily attestation"
                                       : activeTabId === "mobile-kyc-id"
@@ -4428,7 +4434,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                             ? `${latestVehicleReadback.plate} - ${latestVehicleReadback.state}`
                                             : "Step 2 of 4 - Istimara"
                                           : activeTabId === "mobile-kyc-vehicle-photos"
-                                            ? `Step 3 of 4 - ${liveCapturedVehicleAngleIds.length}/${liveVehicleAngles.length} angles`
+                                            ? formatFieldOpsCount(localeCode, "vehicleAnglesProgress", liveVehicleAngles.length, { captured: liveCapturedVehicleAngleIds.length, step: 3, steps: 4 })
                                   : activeTabId === "mobile-trips"
                                     ? "Line-haul · inter-hub"
                                     : activeTabId === "mobile-outbox"
@@ -4445,7 +4451,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                         // subtitle — degrade to a live-routes count descriptor.
                                         ? (liveLoaderToday.waveLabel.length > 0
                                             ? liveLoaderToday.waveLabel
-                                            : `Warehouse · ${liveLoaderToday.liveRoutes} routes staging`)
+                                            : formatFieldOpsCount(localeCode, "stagingRoutes", liveLoaderToday.liveRoutes))
                                         : activeTabId === "mobile-rider-today"
                                           // Join non-empty segments only: the rider resolver honestly
                                           // returns an empty `employeeId` until a rider-gig source
@@ -4568,7 +4574,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               const p = livePickups.find((x) => x.id === activePickupId);
               return p !== undefined ? (
                 <FxChip theme={ctx.theme} tone={p.priority === "high" ? "warning" : "info"} icon="package" dense>
-                  {p.expectedQty} parcels
+                  {formatFieldOpsCount(localeCode, "parcels", p.expectedQty)}
                 </FxChip>
               ) : null;
             })()
@@ -4581,7 +4587,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           ) : activeTabId === "mobile-returns" ? (
             returnsRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="package" dense>
-              {`${liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0)} parcels`}
+              {formatFieldOpsCount(
+                localeCode,
+                "parcels",
+                liveReturns.failed.reduce((n, stop) => n + stop.parcels, 0) +
+                  liveReturns.returned.reduce((n, stop) => n + stop.parcels, 0),
+              )}
             </FxChip>
             )
           ) : activeTabId === "mobile-hub-pickup" ? (
@@ -4606,7 +4617,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
-              {`${liveSettlements.summary.count} batches`}
+              {formatFieldOpsCount(localeCode, "batches", liveSettlements.summary.count)}
             </FxChip>
           ) : activeTabId === "mobile-trip-nav" ? (
             <FxChip theme={ctx.theme} tone="accent" icon="truck" dense>
@@ -6437,7 +6448,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     );
                     setToast({
                       id: `route-load-submit-${Date.now()}`,
-                      message: `${actionLabel} confirmed - ${submittedCodes.length} scan${submittedCodes.length === 1 ? "" : "s"}`,
+                      message: formatFieldOpsCount(localeCode, "scanConfirmed", submittedCodes.length, { action: actionLabel }),
                       kind: "success",
                     });
                   } catch (err) {
@@ -6518,7 +6529,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   if (readback.missingCodes.length > 0) {
                     setToast({
                       id: `loader-readback-missing-${Date.now()}`,
-                      message: `Confirmation missing ${readback.missingCodes.length} submitted scans`,
+                      message: formatFieldOpsCount(localeCode, "missingSubmittedScans", readback.missingCodes.length),
                       kind: "danger",
                     });
                     return;
@@ -6526,7 +6537,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   setLoaderScans([...readback.scans]);
                   setToast({
                     id: `loader-submit-${Date.now()}`,
-                    message: `${actionLabel} confirmed - ${count} scans`,
+                    message: formatFieldOpsCount(localeCode, "scanConfirmed", count, { action: actionLabel }),
                     kind: "success",
                   });
                 })

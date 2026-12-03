@@ -69,6 +69,13 @@ describe("fieldops mobile action receipt", () => {
     ).toBe("Sync failed and needs review. Capability denied: tasks.complete");
   });
 
+  test.each([
+    [2, 2, "Outbox sync left 2 retryable and 2 terminal failures."],
+    [1, 2, "Outbox sync left 1 retryable and 2 terminal failures."],
+  ] as const)("formats %i retryable and %i terminal failures independently", (failed, dead, expected) => {
+    expect(getOutboxSyncFailureMessage({ attempted: failed + dead, succeeded: 0, failed, dead })).toBe(expected);
+  });
+
   test("reports aggregate sync failures even when the queue entry is missing", () => {
     expect(
       getOutboxSyncFailureMessage({
@@ -77,7 +84,7 @@ describe("fieldops mobile action receipt", () => {
         failed: 1,
         dead: 1,
       }),
-    ).toBe("Outbox sync left 1 retryable and 1 terminal failures.");
+    ).toBe("Outbox sync left 1 retryable and 1 terminal failure.");
     expect(
       resolveActionSubmissionStatus({
         effectiveOnline: true,

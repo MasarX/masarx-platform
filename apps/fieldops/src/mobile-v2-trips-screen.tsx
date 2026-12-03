@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsCount, formatFieldOpsMessage, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -793,7 +793,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
             <FxRow justify="space-between" style={{ paddingHorizontal: MOBILE_V2_SPACING["3xl"], paddingVertical: MOBILE_V2_SPACING["2xl"] }}>
               <FxCol gap={2}>
                 <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {t.manifestSummary.replace("{parcels}", () => String(trip.totalParcels)).replace("{manifests}", () => String(trip.manifest.length))}
+                  {formatFieldOpsMessage(resolveLocaleCode(props.locale), t.manifestSummary, { parcels: trip.totalParcels, manifests: trip.manifest.length })}
                 </Text>
                 <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
                   {t.scannedSummary.replace("{scanned}", () => String(trip.scanned)).replace("{total}", () => String(trip.totalParcels)).replace("{pct}", () => String(pct))}
@@ -824,7 +824,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                     {m.wb}
                   </Text>
                   <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    {t.manifestParcels.replace("{count}", () => String(m.count))}
+                    {formatFieldOpsCount(props.locale, "parcels", m.count)}
                   </Text>
                 </FxCol>
                 <FxIcon name="chevron-right" size={16} color={theme.muted} />
