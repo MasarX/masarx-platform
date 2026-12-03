@@ -301,18 +301,20 @@ anon key and the role's generated sign-in inputs to the test app or test
 process as needed. Keep the connection file and credentials out of logs
 and artifacts.
 
-Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
-once after startup. It creates a synthetic tenant, drivers A and B with
-separate assigned stops, and their parcels. Its standard output contains
-only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
-from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
-The seed also verifies the effective stop scan policy as both drivers in
-the generated shipment's sender, client and branch context.
+After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
+to create a synthetic tenant and drivers A and B with separate assigned stops
+and parcels. The signed-in browser job runs
+`node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
+dedicated failed-delivery driver with an in-progress route, assigned stop and
+parcels. Both modes verify the effective stop scan policy for every driver
+they create in the generated shipment's sender, client and branch context.
+The seed prints only opaque IDs. Test harnesses read sign-in inputs and parcel
+barcodes from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
 
 Set the generated tenant's attestation mode with
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation off`. The command
-uses the fixture's tenant and verifies the resolved value as both drivers,
+uses the fixture's tenant and verifies the resolved value as drivers A and B,
 with and without the generated branch, for device registration, location
 pings, scan recording and session opening. The browser lane selects
 `off` for its web fixture. Native test jobs can select the mode required by
@@ -340,18 +342,19 @@ synthetic camera, and a signature through the wizard. One case verifies the
 server's stale handover mode refusal and unchanged closeout. The other verifies
 the completion receipt and persisted proof after reloading the stop.
 
-The failed-delivery case uses a separate generated driver and route. It
-verifies the saved failure reason, driver note, and audit references after
-reloading, then captures the failed stop in English and Arabic on desktop and
-phone in light and dark.
+The failed-delivery case verifies the saved failure reason, driver note and
+audit references after reload. Its case record retains the RPC driver label,
+persisted status, outcome, reason code and reattempt flag. The record omits
+the note text. The case captures the failed stop in English and Arabic on
+desktop and phone in light and dark.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 on affected pull requests and every merge group. `ci-gate` requires the journey
 to pass whenever CI schedules it. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
 
-The policy cases observe the V2 shell's real RPC requests in each driver's
-signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+The policy cases observe the V2 shell's real RPC requests in the signed-in
+browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
 requires HTTP 200 and the seeded tenant's policy and version IDs. The
 artifact keeps the RPC outcome and opaque IDs without the policy values.

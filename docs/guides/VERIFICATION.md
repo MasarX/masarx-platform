@@ -29,7 +29,12 @@ SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
 
 ### FieldOps
 
-Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable backend, seed the generated driver accounts and export the web app. Run this in its journey step after that setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
+Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml)
+to start the disposable backend, seed the generated driver accounts and
+export the web app. Run the command below in the journey step after setup.
+The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the
+export. The spec signs in as drivers A and B and uses a separate generated
+driver for failed delivery. Keep the job's backend cleanup step.
 
 ```bash
 FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \

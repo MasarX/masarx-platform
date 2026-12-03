@@ -168,7 +168,7 @@ async function seed(db, values, stage, browser) {
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
   }
-  stage('verify effective stop parcel scan policy for both drivers');
+  stage('verify effective stop parcel scan policy for each generated driver');
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
     const { rows: [resolved] } = await db.query(

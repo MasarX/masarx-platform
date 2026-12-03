@@ -32,7 +32,7 @@ type HandoverMode = { id: string; label: string; value: string };
 type DriverTask = { task_id: string };
 type PolicyIds = { settings_id: string; settings_version_id: string };
 type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
-type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
+type RpcResult = { name: string; driver: DriverSession; status: number | null; code?: string; policy?: string;
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
 type CaseEvidence = {
@@ -40,6 +40,7 @@ type CaseEvidence = {
   rpcs: RpcResult[];
   taskRows?: Partial<Record<LocaleCode, unknown[]>>;
   proof?: Record<string, unknown>;
+  proofReadback?: Record<string, unknown>;
 };
 
 const proofRpc = 'submit_fieldops_proof_v1';
@@ -101,7 +102,7 @@ function requestPolicy(request: Request, name: string) {
   return observedPolicies.has(scoped) ? scoped : undefined;
 }
 
-function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a') {
+function observeRpcs(page: Page, evidence: CaseEvidence, driver: DriverSession) {
   const origin = apiOrigin();
   const requests = new WeakMap<Request, { result: RpcResult; navigation: number }>();
   let navigation = 0;
@@ -246,7 +247,9 @@ async function visibleParcels(page: Page, parcels: ParcelStatus[]) {
 }
 
 function recordCase(project: string, name: string, result: 'PASS' | 'FAIL' | 'BLOCKED', blockedBy?: string,
-  diagnostics?: Pick<CaseEvidence, 'rpcs' | 'taskRows'> & { proof?: unknown; failure?: ReturnType<typeof failureEvidence> }) {
+  diagnostics?: Pick<CaseEvidence, 'rpcs' | 'taskRows'> & {
+    proof?: unknown; proofReadback?: unknown; failure?: ReturnType<typeof failureEvidence>;
+  }) {
   writeCase(artifactDir(), project, name, result, blockedBy, diagnostics);
 }
 
@@ -255,6 +258,7 @@ async function phase(info: TestInfo, name: string, action: () => Promise<void>, 
     rpcs: evidence.rpcs,
     taskRows: evidence.taskRows,
     proof: evidence.proof && assertionValue(evidence.proof, evidence.drivers),
+    proofReadback: evidence.proofReadback && assertionValue(evidence.proofReadback, evidence.drivers),
     failure: error !== undefined ? failureEvidence(error, evidence.drivers) : undefined,
   };
   try {
@@ -365,7 +369,7 @@ async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { t
 test('each signed-in driver sees only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
   const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;
-  observeRpcs(page, evidence);
+  observeRpcs(page, evidence, 'a');
   try {
     await phase(info, 'route-isolation', async () => {
       await assertRoute(page, driver, other, await readTasks(page));
@@ -396,7 +400,7 @@ test('each signed-in driver sees only their assigned stop', { tag: hosted }, asy
 test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page }, info) => {
   const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;
-  observeRpcs(page, evidence);
+  observeRpcs(page, evidence, 'a');
   try {
     await phase(info, 'today-navigation', async () => {
       await readTasks(page);
@@ -597,7 +601,7 @@ for (const [name, mode, index] of [
   test(`${name} persists after reload`, { tag: [hosted, '@scan'] }, async ({ page }, info) => {
     const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
     const [driver, other] = evidence.drivers;
-    observeRpcs(page, evidence);
+    observeRpcs(page, evidence, 'a');
     const barcode = driver.parcels[index].barcode;
     await phase(info, name, async () => {
       await readTasks(page);
@@ -623,7 +627,7 @@ for (const [name, mode, index] of [
 test('a denied parcel leaves the UI and persisted state unchanged', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
   const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;
-  observeRpcs(page, evidence);
+  observeRpcs(page, evidence, 'a');
   await phase(info, 'denied-scan', async () => {
     await readTasks(page);
     await routeTab(page).click();
@@ -840,7 +844,7 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
       const page = await context.newPage();
       await phase(info, 'failed-delivery', async () => {
         await signIn(page, baseURL!, driver, 'failed-delivery');
-        observeRpcs(page, evidence);
+        observeRpcs(page, evidence, 'failed-delivery');
         await openProofStop(page, driver);
         expect(await proofState(driver)).toEqual(expect.objectContaining({ outcome: null, task_event_id: null }));
 
@@ -862,7 +866,10 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
 
         await page.reload();
         await openProofStop(page, driver);
-        expect(await proofState(driver)).toEqual(expect.objectContaining({
+        const persisted = await proofState(driver);
+        const { status, outcome, failed_delivery } = persisted;
+        evidence.proofReadback = { status, outcome, failed_delivery };
+        expect(persisted).toEqual(expect.objectContaining({
           status: 'failed', outcome: 'failed', actor_user_id: driver.id, task_status: 'completed',
           decision_log_id: result.decision_log_id, task_event_id: result.task_event_id,
           failed_delivery: expect.objectContaining({ reason_code: 'recipient_unavailable', note, reattempt: true }),
