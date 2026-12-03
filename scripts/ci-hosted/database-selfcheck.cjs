@@ -186,7 +186,7 @@ BEGIN
   PERFORM set_config('test.setting', 'PERFORM ok(false)', true);
   -- PERFORM ok(false, 'comment');
 END;
-$fixture$;`, tapNames), [{ line: 4, name: 'extensions.ok' }, { line: 5, name: 'is' }]);
+$fixture$;`, tapNames), [{ line: 3, name: 'extensions.ok' }, { line: 5, name: 'is' }]);
 assert.deepEqual(discardedTapResults(`
 CREATE FUNCTION pg_temp.check_one() RETURNS SETOF text AS $fixture$
 BEGIN
