@@ -26,6 +26,8 @@ type ScanPolicyQuery = {
 export interface MobileV2ScanPolicyNotice {
   readonly status: "pending" | "offline" | "failed" | "retrying" | "retry_failed" | "offline_retry_failed";
   readonly retrying: boolean;
+  /** Counts Retry taps, so an attempt that ends with the same message is announced again */
+  readonly attempt?: number;
   readonly onRetry: () => void;
 }
 
@@ -39,22 +41,24 @@ export function useMobileV2ScanPolicyControls(
   const loaded = data !== undefined;
   const modes = React.useMemo(() => resolveMobileV2StopScanModes(data, platform), [data, platform]);
   const target = mobileV2StopScanTapTarget(modes, loaded ? "loaded" : "unknown");
-  // A load or scope change retires the previous Retry, including any late result
-  const scope = React.useMemo(() => ({ queryScope, loaded }), [queryScope, loaded]);
-  const [retry, setRetry] = React.useState<{ scope: typeof scope; status: "fetching" | "failed" }>();
-  const retryInFlight = React.useRef<typeof scope | undefined>(undefined);
   const offline = !online || query.isPaused;
+  // A load, scope or connectivity change retires the previous Retry, including any late result
+  const scope = React.useMemo(() => ({ queryScope, loaded, offline }), [queryScope, loaded, offline]);
+  const [retry, setRetry] = React.useState<{ scope: typeof scope; status: "fetching" | "failed"; attempt: number }>();
+  const retryInFlight = React.useRef<typeof scope | undefined>(undefined);
+  const attempts = React.useRef(0);
 
   async function retryPolicy(): Promise<void> {
     if (retryInFlight.current === scope && !offline) return;
     retryInFlight.current = scope;
-    setRetry({ scope, status: "fetching" });
+    const attempt = ++attempts.current;
+    setRetry({ scope, status: "fetching", attempt });
     let failed: boolean;
     try {
       // Join an initial load that is already in flight
       const request = query.refetch({ cancelRefetch: false });
       if (offline) {
-        // A paused fetch waits for the network, so this tap fails now and the fetch resumes on reconnect
+        // Offline, a native fetch fails fast and a paused web fetch waits for the network, so this tap fails now
         request.catch(() => undefined);
         failed = true;
       } else {
@@ -65,11 +69,12 @@ export function useMobileV2ScanPolicyControls(
     }
     if (retryInFlight.current === scope) {
       retryInFlight.current = undefined;
-      setRetry(failed ? { scope, status: "failed" } : undefined);
+      setRetry(failed ? { scope, status: "failed", attempt } : undefined);
     }
   }
 
-  const retryState = retry?.scope === scope ? retry.status : "idle";
+  const current = retry?.scope === scope ? retry : undefined;
+  const retryState = current?.status ?? "idle";
   // Retry stays available offline, so each tap there reports its result
   const retrying = retryState === "fetching" && !offline;
   const notice: MobileV2ScanPolicyNotice | undefined = target === "unavailable" ? {
@@ -79,6 +84,7 @@ export function useMobileV2ScanPolicyControls(
       : query.isError ? "failed"
       : "pending",
     retrying,
+    attempt: current?.attempt,
     onRetry: () => { void retryPolicy(); },
   } : undefined;
   return { modes, target, notice };
@@ -106,6 +112,7 @@ export function MobileV2ScanPolicyFeedback({ notice, theme, locale }: {
       <StatusText
         style={style}
         politeness={notice.status === "failed" || notice.status === "retry_failed" ? "assertive" : "polite"}
+        attempt={notice.attempt}
       >
         {details ?? copy.scanPolicyUnavailable}
       </StatusText>

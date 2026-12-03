@@ -35,11 +35,19 @@ type Surface = "stop" | "pickup";
 let locale: "en-SA" | "ar-SA";
 let query: QueryState;
 let previewTree: Element;
+let os: "android" | "ios" | "web" = "android";
 
 const native = () => {
   const web = jest.requireActual("react-native-web");
-  return { ...web, Platform: { ...web.Platform, OS: "android" } };
+  return { ...web, Platform: { ...web.Platform, get OS() { return os; } } };
 };
+const announce = jest.spyOn(jest.requireActual("react-native-web").AccessibilityInfo, "announceForAccessibility")
+  .mockImplementation(() => undefined);
+
+afterEach(() => {
+  os = "android";
+  announce.mockClear();
+});
 
 function find(name: string, node: React.ReactNode): Element | undefined {
   if (Array.isArray(node)) {
@@ -301,9 +309,11 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
   });
 
   test.each([
-    ["stop", "native"], ["pickup", "native"],
-    ["stop", "web"], ["pickup", "web"],
-  ] as const)("%s keeps Retry available offline (%s), announces the failed attempt and clears it once the settings load", async (surface, offlineMode) => {
+    ["stop", "native", "android"], ["pickup", "native", "android"],
+    ["stop", "native", "ios"], ["pickup", "native", "ios"],
+    ["stop", "web", "web"], ["pickup", "web", "web"],
+  ] as const)("%s keeps Retry available offline (%s on %s), announces every failed attempt and clears it once the settings load", async (surface, offlineMode, platform) => {
+    os = platform;
     // Native: the query is not paused and the fetch fails fast. Web: the query is paused and the fetch waits for the network.
     const refetch = offlineMode === "native"
       ? jest.fn().mockResolvedValue({ isError: true })
@@ -311,25 +321,61 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     const update = mount(surface, offlineMode === "native" ? { online: false, refetch } : { isPaused: true, refetch });
     expectUnavailable(surface);
     expect(screen.getByText(labels.offline).getAttribute("aria-live")).toBe("polite");
+    // iOS speaks every attempt. Android's live region reads the first change of text and is told each repeat.
+    // The web live region receives a new text node for each attempt.
+    const spoken = () => announce.mock.calls.filter(([message]) => message === labels.offlineRetryFailed).length;
+    const expectSpoken = (taps: number) =>
+      expect(spoken()).toBe(platform === "ios" ? taps : platform === "android" ? taps - 1 : 0);
 
     const retry = screen.getByRole("button", { name: labels.retry });
     await act(async () => { fireEvent.click(retry); });
     expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false });
     expect(screen.queryByText(labels.offline)).toBeNull();
-    expect(screen.getByText(labels.offlineRetryFailed).getAttribute("aria-live")).toBe("polite");
+    const region = screen.getByText(labels.offlineRetryFailed);
+    expect(region.getAttribute("aria-live")).toBe("polite");
     expect(retry.getAttribute("aria-disabled")).not.toBe("true");
     expectUnavailable(surface);
+    expectSpoken(1);
 
-    await act(async () => { fireEvent.click(retry); });
-    expect(refetch).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(labels.offlineRetryFailed).getAttribute("aria-live")).toBe("polite");
-    expectUnavailable(surface);
+    for (const taps of [2, 3]) {
+      const before = region.firstChild;
+      await act(async () => { fireEvent.click(retry); });
+      expect(refetch).toHaveBeenCalledTimes(taps);
+      expect(screen.getByText(labels.offlineRetryFailed)).toBe(region);
+      expect(region.getAttribute("aria-live")).toBe("polite");
+      expectSpoken(taps);
+      if (platform === "web") {
+        expect(region.firstChild).not.toBe(before);
+        expect(region.textContent).toBe(labels.offlineRetryFailed);
+      }
+      expectUnavailable(surface);
+    }
 
     update({ data: allowed, isPending: false });
     expect(screen.queryByText(labels.offlineRetryFailed)).toBeNull();
     expect(screen.queryByRole("button", { name: labels.retry })).toBeNull();
     fireEvent.click(scanButton(surface));
     expectRoute(surface, "scan");
+  });
+
+  test.each([
+    ["stop", "native"], ["pickup", "native"],
+    ["stop", "web"], ["pickup", "web"],
+  ] as const)("%s clears an offline Retry failure when the connection returns (%s)", async (surface, offlineMode) => {
+    const refetch = offlineMode === "native"
+      ? jest.fn().mockResolvedValue({ isError: true })
+      : jest.fn(() => new Promise<{ isError: boolean }>(() => undefined));
+    const update = mount(surface, offlineMode === "native" ? { online: false, refetch } : { isPaused: true, refetch });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.retry })); });
+    expect(screen.getByText(labels.offlineRetryFailed)).toBeTruthy();
+
+    // Back online with the load still pending: the driver did nothing, so no failure is shown
+    update(offlineMode === "native" ? { online: true } : { isPaused: false });
+    expect(screen.queryByText(labels.offlineRetryFailed)).toBeNull();
+    expect(screen.queryByText(labels.retryFailed)).toBeNull();
+    expect(screen.queryByText(labels.offline)).toBeNull();
+    expect(screen.getByText(labels.unavailable).getAttribute("aria-live")).toBe("polite");
+    expectUnavailable(surface);
   });
 
   test.each([
