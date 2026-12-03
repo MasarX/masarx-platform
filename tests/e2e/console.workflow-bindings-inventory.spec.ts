@@ -136,19 +136,15 @@ test.describe("workflow bindings inventory", () => {
 
       for (const action of uniqueActions) {
         const cellWithAction = tableBody.getByText(action, { exact: false });
-        expect(
-          await cellWithAction.count(),
+        await expect(
+          cellWithAction.first(),
           `Binding business action "${action}" should appear in the bindings table`,
-        ).toBeGreaterThan(0);
+        ).toBeAttached();
       }
 
       // --- Assert binding count matches DB count ---
       const uiRows = tableBody.locator("tr");
-      const uiRowCount = await uiRows.count();
-      expect(
-        uiRowCount,
-        `UI binding row count (${uiRowCount}) should match DB binding count (${dbBindings.length})`,
-      ).toBe(dbBindings.length);
+      await expect(uiRows, "UI binding row count should match DB binding count").toHaveCount(dbBindings.length);
 
       // --- Activate and assert inventory tab ---
       if (!(await inventoryTable.isVisible().catch(() => false))) {
@@ -162,29 +158,25 @@ test.describe("workflow bindings inventory", () => {
       await expect(inventoryTable).toBeVisible();
       {
         const inventoryCards = inventoryTable.locator(":scope > div");
-        const inventoryCardCount = await inventoryCards.count();
-        expect(
-          inventoryCardCount,
-          `Inventory card count (${inventoryCardCount}) should match DB inventory count (${inventoryRows.length})`,
-        ).toBe(inventoryRows.length);
+        await expect(inventoryCards, "Inventory card count should match DB inventory count").toHaveCount(inventoryRows.length);
 
         for (const item of inventoryRows) {
-          expect(
-            await inventoryTable.getByText(item.bindingKey, { exact: false }).count(),
+          await expect(
+            inventoryTable.getByText(item.bindingKey, { exact: false }).first(),
             `Inventory should surface business action key "${item.bindingKey}"`,
-          ).toBeGreaterThan(0);
+          ).toBeAttached();
           if (item.label) {
-            expect(
-              await inventoryTable.getByText(item.label, { exact: false }).count(),
+            await expect(
+              inventoryTable.getByText(item.label, { exact: false }).first(),
               `Inventory should surface business action label "${item.label}"`,
-            ).toBeGreaterThan(0);
+            ).toBeAttached();
           }
         }
 
-        expect(
-          inventoryCardCount,
+        await expect(
+          inventoryCards.first(),
           "Inventory should surface at least one business action card",
-        ).toBeGreaterThan(0);
+        ).toBeAttached();
       }
 
       await assertNoAppErrorReload(page);

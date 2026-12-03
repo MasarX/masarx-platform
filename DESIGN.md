@@ -240,7 +240,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - When a check named in this file has no CI job yet, add the job to the workflow in the PR that relies on it.
 - The [full CI suite](DELIVERY.md#checks) runs signed-in Next.js Console and Portal specs from `tests/e2e`.
 - These checks named in this file have no CI job yet:
-  - The ESLint configs in section 8 (Lint). No CI task runs ESLint. [#431](https://github.com/MasarX/masarx-platform/issues/431)
+  - The application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of Console, Console V2 and portal screens: rendered contrast, tab order and 24 by 24 pixel targets. Landing E2E covers only landing and public tracking. [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
   - Daily signed-in captures, coverage of other screens, and captures against a preview using the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)

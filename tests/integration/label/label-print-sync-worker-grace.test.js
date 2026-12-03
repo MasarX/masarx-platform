@@ -8,7 +8,6 @@ loadEnv();
 const { DATABASE_URL } = process.env;
 
 if (!DATABASE_URL) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('label print_sync worker grace', () => {
     test.skip('skipped: missing DATABASE_URL', () => {});
   });
