@@ -1,5 +1,6 @@
 import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type {
   MobileV2MapLocationReadback,
   MobileV2MapStop,
@@ -421,9 +422,10 @@ export function formatMobileV2MapLocationChipLabel(
 function formatMobileV2SavedStopLabel(
   stop: Pick<MobileV2MapStop, "seq" | "customer">,
   strings: FieldOpsStrings,
+  locale?: string,
 ): string {
   return strings.routeMap.savedStop
-    .replace("{seq}", () => String(stop.seq))
+    .replace("{seq}", () => formatMobileV2Number(stop.seq, locale))
     .replace("{name}", () => stop.customer);
 }
 
@@ -431,10 +433,11 @@ export function formatMobileV2MapLocationIdentityLine(
   location: MobileV2MapLocationReadback,
   fallbackStopSeq: number,
   strings: FieldOpsStrings = EN_STRINGS,
+  locale?: string,
 ): string {
   const stop = location.routeStop;
-  if (stop) return formatMobileV2SavedStopLabel(stop, strings);
-  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
+  if (stop) return formatMobileV2SavedStopLabel(stop, strings, locale);
+  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => formatMobileV2Number(fallbackStopSeq, locale));
 }
 
 export function formatMobileV2MapLocationCoordinateLine(

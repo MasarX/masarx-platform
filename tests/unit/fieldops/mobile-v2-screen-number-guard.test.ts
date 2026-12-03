@@ -20,10 +20,8 @@ const REACT_KEY = /\bkey=\{/;
 
 // Sites whose text is still English or a clock; each moves to the policy with its strings.
 const PENDING: Readonly<Record<string, { readonly max: number; readonly item: string }>> = {
-  // Header chain (#1760), English toasts (#1191) and the arrival clock (#1653).
-  "mobile-v2-preview-screen.tsx": { max: 14, item: "#1760" },
-  // The action readback count; a trunk test pins it in Latin (#1758).
-  "mobile-v2-stop-screen.tsx": { max: 1, item: "#1758" },
+  // English toasts and the arrival clock.
+  "mobile-v2-preview-screen.tsx": { max: 5, item: "#1191, #1653" },
 };
 
 // Comments keep their line breaks so reported line numbers stay right.

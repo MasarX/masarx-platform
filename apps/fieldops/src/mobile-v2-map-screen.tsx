@@ -528,7 +528,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings)}
+                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings, props.locale)}
                   </Text>
                   <Text
                     style={{
