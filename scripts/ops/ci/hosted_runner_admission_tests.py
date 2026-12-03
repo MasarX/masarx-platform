@@ -2,13 +2,14 @@
 
 import ast
 from collections import Counter
+from datetime import timedelta
 import json
 import multiprocessing
 from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import hosted_job_window as report
 import hosted_runner_admission as gate
@@ -126,6 +127,42 @@ class AdmissionTest(unittest.TestCase):
 
 
 class JobWindowTest(unittest.TestCase):
+    def test_runner_timing_uses_first_attempt_and_keeps_wait_separate(self):
+        start = report.utc("2026-01-01T10:00:00Z")
+        end = start + timedelta(hours=1)
+        created = "2026-01-01T10:59:50Z"
+        first_start = "2026-01-01T11:00:05Z"
+        gate_end = "2026-01-01T11:01:15Z"
+        first = {"id": 1, "event": "pull_request", "created_at": created,
+                 "run_started_at": "2026-01-01T11:00:01Z",
+                 "updated_at": gate_end, "status": "completed", "conclusion": "success"}
+        latest = {**first, "run_attempt": 2, "run_started_at": "2026-01-01T12:00:00Z"}
+        jobs = [
+            {"id": 11, "name": "Lint", "runner_id": 1, "created_at": "2026-01-01T11:00:02Z",
+             "started_at": first_start, "completed_at": "2026-01-01T11:01:00Z", "conclusion": "success"},
+            {"id": 12, "name": "ci-gate", "runner_id": 1, "created_at": "2026-01-01T11:01:00Z",
+             "started_at": "2026-01-01T11:01:06Z", "completed_at": gate_end, "conclusion": "success"},
+            {"id": 13, "name": "Skipped", "runner_id": None, "created_at": created,
+             "started_at": created, "completed_at": created, "conclusion": "skipped"},
+        ]
+        api = Mock(requests=0)
+        api.get.return_value = first
+        with patch.object(report, "LOOKBACK", timedelta(0)), \
+             patch.object(report, "runs_created_between", return_value=[latest]), \
+             patch.object(report, "rows", return_value=jobs) as read_jobs:
+            result = report.combine([report.collect(api, REPO, start, end)])
+        self.assertTrue(read_jobs.call_args.args[1].endswith("/attempts/1/jobs"))
+        self.assertEqual(result["recorded_peak"], 0)
+        self.assertEqual(result["runner_timing"]["pull_request"], {
+            "runs": 1, "jobs_started": 2,
+            "run_wait_seconds": {"samples": 1, "p50": 15, "p90": 15},
+            "job_wait_seconds": {"samples": 2, "p50": 3, "p90": 6},
+            "ci_gate_wall_seconds": {"samples": 1, "p50": 85, "p90": 85},
+            "ci_gate_run_seconds": {"samples": 1, "p50": 70, "p90": 70},
+        })
+        self.assertEqual(result["runner_timing"]["merge_group"]["run_wait_seconds"],
+                         {"samples": 0, "p50": None, "p90": None})
+
     def test_peak_and_same_second_upper_bound(self):
         starts = Counter({0: 2, 5: 3, 10: 1})
         ends = Counter({5: 2, 10: 1, 15: 3})
@@ -134,7 +171,7 @@ class JobWindowTest(unittest.TestCase):
     def test_combined_peak_uses_overlapping_repositories(self):
         def result(starts, ends):
             return {"starts": starts, "ends": ends, "cancelled_or_skipped": [],
-                    "attempts_examined": 1, "rest_requests": 5}
+                    "attempts_examined": 1, "rest_requests": 5, "timings": []}
 
         left = result({"00:00": 1}, {"00:10": 1})
         right = result({"00:05": 2}, {"00:10": 2})

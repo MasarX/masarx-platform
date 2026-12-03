@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
+from math import ceil
 import sys
 
 from hosted_runner_api import (
@@ -16,6 +17,7 @@ from hosted_runner_api import (
 LOOKBACK = timedelta(days=65)
 SECOND = timedelta(seconds=1)
 ACTIONS_READER = "HOSTED_RUNNER_ACTIONS_READ_COMMAND"
+TIMING_EVENTS = ("pull_request", "merge_group")
 
 
 def utc(value):
@@ -35,6 +37,59 @@ def runs_created_between(api, path, start, end):
     yield from runs_created_between(api, path, midpoint + SECOND, end)
 
 
+def timing_cohort(run, attempt, start, end):
+    return (
+        attempt == 1 and run["event"] in TIMING_EVENTS
+        and start <= utc(run["created_at"]) < end
+    )
+
+
+def elapsed_seconds(start, end):
+    if start and end:
+        seconds = int((utc(end) - utc(start)).total_seconds())
+        if seconds >= 0:
+            return seconds
+    return None
+
+
+def timing_sample(run, jobs):
+    started = [job for job in jobs if job["runner_id"] and job["started_at"]
+               and not job.get("runner_group_id")]
+    first_start = min((job["started_at"] for job in started), default=None)
+    gate_end = next((job["completed_at"] for job in started if job["name"] == "ci-gate"), None)
+    return {
+        "event": run["event"],
+        "run_wait_seconds": elapsed_seconds(run["created_at"], first_start),
+        "job_wait_seconds": [elapsed_seconds(job.get("created_at"), job["started_at"]) for job in started],
+        "ci_gate_wall_seconds": elapsed_seconds(run["created_at"], gate_end),
+        "ci_gate_run_seconds": elapsed_seconds(first_start, gate_end),
+    }
+
+
+def percentiles(values):
+    ordered = sorted(value for value in values if value is not None)
+    count = len(ordered)
+    return {"samples": count,
+            "p50": ordered[ceil(count * 0.5) - 1] if count else None,
+            "p90": ordered[ceil(count * 0.9) - 1] if count else None}
+
+
+def summarize_timings(samples):
+    result = {}
+    for event in TIMING_EVENTS:
+        runs = [sample for sample in samples if sample["event"] == event]
+        jobs = [wait for run in runs for wait in run["job_wait_seconds"]]
+        result[event] = {
+            "runs": len(runs),
+            "jobs_started": len(jobs),
+            "run_wait_seconds": percentiles(run["run_wait_seconds"] for run in runs),
+            "job_wait_seconds": percentiles(jobs),
+            "ci_gate_wall_seconds": percentiles(run["ci_gate_wall_seconds"] for run in runs),
+            "ci_gate_run_seconds": percentiles(run["ci_gate_run_seconds"] for run in runs),
+        }
+    return result
+
+
 def overlapping_attempts(api, path, start, end):
     cursor = start - LOOKBACK
     while cursor < end:
@@ -46,7 +101,7 @@ def overlapping_attempts(api, path, start, end):
                 attempt_path = f"{path}/{run['id']}/attempts/{attempt}"
                 record = run if attempt == run["run_attempt"] else api.get(attempt_path)
                 began = record.get("run_started_at")
-                if began and utc(began) >= end:
+                if began and utc(began) >= end and not timing_cohort(record, attempt, start, end):
                     continue
                 if record["status"] == "completed" and utc(record["updated_at"]) < start:
                     continue
@@ -58,6 +113,7 @@ def collect(api, repository, start, end):
     starts = Counter()
     ends = Counter()
     outcomes = []
+    timings = []
     attempts = 0
     path = f"/repos/{repository}/actions/runs"
     for attempt_path, run_id, attempt, run in overlapping_attempts(api, path, start, end):
@@ -65,7 +121,10 @@ def collect(api, repository, start, end):
         identity = {"repository": repository, "run_id": run_id, "attempt": attempt}
         if run["conclusion"] == "cancelled" and start <= utc(run["updated_at"]) < end:
             outcomes.append({**identity, "conclusion": "cancelled"})
-        for job in rows(api, attempt_path + "/jobs", "jobs"):
+        jobs = rows(api, attempt_path + "/jobs", "jobs")
+        if timing_cohort(run, attempt, start, end):
+            timings.append(timing_sample(run, jobs))
+        for job in jobs:
             # GitHub-hosted jobs report runner group 0; skip jobs placed in any other group.
             if (job.get("runner_group_id") or 0) > 0:
                 continue
@@ -81,7 +140,7 @@ def collect(api, repository, start, end):
                 starts[max(start, began).isoformat()] += 1
                 ends[min(end, completed or end).isoformat()] += 1
     return {"starts": starts, "ends": ends, "cancelled_or_skipped": outcomes,
-            "attempts_examined": attempts, "rest_requests": api.requests}
+            "attempts_examined": attempts, "rest_requests": api.requests, "timings": timings}
 
 
 def peak_overlap(starts, ends):
@@ -98,16 +157,19 @@ def combine(reports):
     starts = Counter()
     ends = Counter()
     outcomes = []
+    timings = []
     attempts = requests = 0
     for report in reports:
         starts.update(report["starts"])
         ends.update(report["ends"])
         outcomes.extend(report["cancelled_or_skipped"])
+        timings.extend(report["timings"])
         attempts += report["attempts_examined"]
         requests += report["rest_requests"]
     peak, upper = peak_overlap(starts, ends)
     return {"recorded_peak": peak, "same_second_upper_bound": upper, "attempts_examined": attempts,
             "rest_requests": requests, "cancelled_or_skipped": outcomes,
+            "runner_timing": summarize_timings(timings),
             "cap_attribution": "unknown" if outcomes else "no cancelled or skipped outcomes observed"}
 
 
