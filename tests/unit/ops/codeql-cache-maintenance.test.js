@@ -7,6 +7,13 @@ const { imageCacheKey } = require('../../../scripts/ci-hosted/images.cjs');
 const database = require('../../../config/ci/hosted-supabase-images.json').find(pin => pin.role === 'database');
 const edge = require('../../../config/ci/hosted-integration-images.json').find(pin => pin.role === 'edge-runtime');
 
+test('CodeQL analysis uses the measured limit for its slowest language', () => {
+  const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
+  const { jobs } = parse(readFileSync(workflow, 'utf8'));
+  const { codeql } = require('../../../.github/ci-timings.json');
+  expect(jobs.analyze['timeout-minutes']).toBe(Math.ceil(codeql.jobs.analyze.p95_minutes * 1.25));
+});
+
 test('cache prune runs after analysis on every main push and on the schedule', () => {
   const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
   const { on, jobs } = parse(readFileSync(workflow, 'utf8'));

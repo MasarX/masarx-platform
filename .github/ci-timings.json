@@ -263,6 +263,21 @@
       }
     }
   },
+  "codeql": {
+    "measured_at": "2026-12-03",
+    "workflow": ".github/workflows/codeql.yml",
+    "runs": 50,
+    "first_run": 47039872265,
+    "last_run": 47133522078,
+    "basis": "First-attempt successful main pushes and pull requests, 25 per event. Take the slowest language per run and the larger event's nearest-rank p95 of job completion minus start. Scheduled scans use the same full analysis as main pushes.",
+    "jobs": {
+      "analyze": {
+        "p95_minutes": 9.15,
+        "max_minutes": 9.216667,
+        "p95_job": 144068251266
+      }
+    }
+  },
   "exceptions": [
     {
       "jobs": [
