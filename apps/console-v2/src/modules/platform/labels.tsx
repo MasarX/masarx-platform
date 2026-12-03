@@ -2,7 +2,7 @@
 // reprint composer (reason capture → useReprintLabel). Adds a status filter on
 // the print queue and presents reprint targets as a chip list.
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LabelCanvas } from '@masarx/ui/label-designer/canvas';
 import type { PageConfig, TemplateBlock } from '@masarx/ui/label-designer/canvas-types';
 import { Button } from '@/components/Button';
@@ -10,6 +10,7 @@ import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
+import { DeferredView } from '@/components/DeferredView';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import {
   useArchiveLabelDesignDraft,
@@ -42,9 +43,7 @@ import {
   describeDraftError,
 } from './label-design-template';
 
-const LabelDesignComposer = lazy(() =>
-  import('./label-design-composer').then((module) => ({ default: module.LabelDesignComposer })),
-);
+const loadLabelDesignComposer = () => import('./label-design-composer');
 
 const LABEL_JOB_LIVE_REFRESH_MS = 2000;
 const ACTIVE_LABEL_JOB_STATUSES = new Set(['pending', 'queued', 'in_progress', 'rendering']);
@@ -2157,19 +2156,21 @@ export function LabelsModule() {
                 onClick={() => setDesignerComposer(null)}
               />
             </div>
-            <Suspense fallback={<StateView kind="loading" />}>
-              <LabelDesignComposer
-                key={`${designScopeType}:${designScopeId}:${designerComposer.draft?.id ?? designerComposer.spec?.id ?? 'active'}`}
-                baseSpec={designerComposer.spec}
-                initialDraft={designerComposer.draft}
-                scopeType={designScopeType}
-                scopeId={designScopeId}
-                scopeLabel={designScopeLabel}
-                labelTypes={labelTypes}
-                canWrite={canWriteDesign}
-                onClose={() => setDesignerComposer(null)}
-              />
-            </Suspense>
+            <DeferredView load={loadLabelDesignComposer}>
+              {({ LabelDesignComposer }) => (
+                <LabelDesignComposer
+                  key={`${designScopeType}:${designScopeId}:${designerComposer.draft?.id ?? designerComposer.spec?.id ?? 'active'}`}
+                  baseSpec={designerComposer.spec}
+                  initialDraft={designerComposer.draft}
+                  scopeType={designScopeType}
+                  scopeId={designScopeId}
+                  scopeLabel={designScopeLabel}
+                  labelTypes={labelTypes}
+                  canWrite={canWriteDesign}
+                  onClose={() => setDesignerComposer(null)}
+                />
+              )}
+            </DeferredView>
           </div>
         ) : null}
       </div>

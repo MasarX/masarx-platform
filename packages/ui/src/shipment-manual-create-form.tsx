@@ -327,13 +327,13 @@ export function ShipmentManualCreateForm({
     <div className="space-y-6" data-testid={`${resolvedTestIdPrefix}-form`}>
       <div className="grid gap-3 rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted md:grid-cols-2">
         <div>
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("organization")}</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted">{t("organization")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-organization`}>
             {resolveOrganizationDisplayLabel({ organizationId, organizationName }) || t("unavailable")}
           </div>
         </div>
         <div>
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("sessionScope")}</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted">{t("sessionScope")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-scope`}>
             {scopeLabel(accessScope, t)}
             {displayScope ? ` - ${displayScope}` : ""}
