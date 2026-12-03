@@ -67,9 +67,7 @@ test.each([0, 2])("reports an invalid password grant count (%i)", async (request
     url: () => getConsoleBaseUrl(),
     getByTestId: () => locator,
     locator: () => locator,
-    waitForResponse: requestCount === 0
-      ? jest.fn().mockRejectedValue(new Error("Response timed out"))
-      : jest.fn().mockResolvedValue({ ok: () => true }),
+    waitForResponse: jest.fn().mockResolvedValue({ ok: () => true }),
   };
   const context = {
     newPage: jest.fn().mockResolvedValue(page),
@@ -93,6 +91,7 @@ test.each([0, 2])("reports an invalid password grant count (%i)", async (request
 function mockSubmittedSignIn({
   responseStatus = 200,
   responseMissing = false,
+  requestSent = true,
   shellReady = true,
   sessionEmail = syntheticAddress,
   landedUrl = getConsoleBaseUrl(),
@@ -109,7 +108,9 @@ function mockSubmittedSignIn({
     waitFor: jest.fn().mockResolvedValue(undefined),
     count: jest.fn().mockResolvedValue(0),
     evaluate: jest.fn().mockResolvedValue(true),
-    click: jest.fn(async () => { onRequest?.(request); }),
+    click: jest.fn(async () => {
+      if (requestSent) onRequest?.(request);
+    }),
   };
   const shell = {
     waitFor: shellReady
@@ -170,13 +171,14 @@ test("returns the signed-in page after one password grant", async () => {
 
 test.each([
   { options: { responseStatus: 401 }, message: "SIGN_IN_FAILED/REJECTED_401" },
-  { options: { responseMissing: true }, message: "SIGN_IN_FAILED/NO_RESPONSE" },
+  { options: { responseMissing: true, requestSent: false }, message: "SIGN_IN_FAILED/NO_GRANT_REQUEST" },
+  { options: { responseMissing: true }, message: "SIGN_IN_FAILED/GRANT_NO_RESPONSE" },
   { options: { shellReady: false }, message: "SIGN_IN_FAILED/SHELL_NOT_READY" },
   {
     options: { sessionEmail: ["other-user", "example.test"].join("@") },
     message: "SIGN_IN_FAILED/IDENTITY_MISMATCH",
   },
-])("reports $message after one password grant", async ({ options, message }) => {
+])("reports $message for a submitted sign-in", async ({ options, message }) => {
   const env = useSyntheticCredentials();
   const { context } = mockSubmittedSignIn(options);
 
