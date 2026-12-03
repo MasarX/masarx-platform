@@ -15,12 +15,14 @@
 | Webhook intake to workflow linkage | `npm run test:pgtap` | `supabase/tests/pgtap/004_webhook_intake.sql` |
 | Worker progression respects throttle + run stewardship | `npm run test:integration` | `tests/integration/workflow-intake.test.js` |
 
+The cron and queue health checks start at separate phases of the same five-minute cadence. The worker registry supplies the schedules to the cron reconciler. [Worker cron pgTAP coverage](../../../supabase/tests/pgtap/028_worker_cron_ticks.sql) verifies the phases and cadence.
+
 ## Manual SQL Snippets
 
 ```sql
-SELECT worker_key, cron_expression, enabled
-FROM worker_registry
-ORDER BY worker_key;
+SELECT worker_name, schedule, is_active
+FROM public.worker_registry
+ORDER BY worker_name;
 
 SELECT id, workflow_status, context
 FROM workflow_runs

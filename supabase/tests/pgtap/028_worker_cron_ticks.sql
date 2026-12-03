@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(7);
+SELECT plan(9);
 
 SELECT ok(
   EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron'),
@@ -41,6 +41,24 @@ SELECT ok(
   EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'ops_sweeper_tick'),
   'ops_sweeper_tick scheduled'
 );
+
+SELECT ok(
+  EXISTS (
+    SELECT 1
+    FROM public.worker_registry AS worker
+    JOIN public.cron_config AS config USING (worker_name)
+    JOIN cron.job AS job ON job.jobname = phase.jobname AND job.schedule = worker.schedule
+    WHERE worker.worker_name = phase.worker_name
+      AND worker.schedule = phase.schedule
+      AND worker.is_active AND job.active AND config.enabled
+      AND config.interval_seconds = 300
+  ),
+  phase.jobname || ' keeps its five-minute cadence at its own phase'
+)
+FROM (VALUES
+  ('ops_cron_health_tick', 'ops_cron_health_worker', '1-59/5 * * * *'),
+  ('ops_queue_health_tick', 'ops_queue_health_worker', '3-59/5 * * * *')
+) AS phase(jobname, worker_name, schedule);
 
 SELECT finish();
 
