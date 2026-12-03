@@ -117,9 +117,8 @@ export async function TenantSignupRequestsPage({
 }: TenantSignupRequestsPageProps) {
   const t = pageTranslator();
   const ui = createUiServerClient();
-  const decisionRows = await Promise.resolve()
-    .then(() => ui.listLookupValues?.("tenant_signup_review_decision"))
-    .catch(() => []);
+  // A failed lookup read throws to the route error boundary, never an empty decision list (#1526).
+  const decisionRows = await ui.listLookupValues?.("tenant_signup_review_decision");
   const decisionOptions = decisionRows?.length ? normalizeReviewDecisionOptions(
     decisionRows,
   ) : [];

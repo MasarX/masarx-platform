@@ -3,21 +3,28 @@
 import * as React from "react";
 import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
+import { ErrorState } from "./error-state";
 import { createUiTranslator } from "./i18n";
 import { Select } from "./select";
 import { focusRingClasses } from "./form-classes";
+import { isAccessRefusalUiError } from "./utils";
 
 export type WorkflowTriggerContextLookupOption = {
   value: string;
   label: string;
 };
 
+type WorkflowTriggerContextLookupList = "clients" | "senders" | "serviceTypes";
+
 export type WorkflowTriggerContextLookupOptions = {
   clients: WorkflowTriggerContextLookupOption[];
   senders: WorkflowTriggerContextLookupOption[];
   serviceTypes: WorkflowTriggerContextLookupOption[];
+  // Lists the server refused to read: their pickers are disabled and explained, not shown as empty (#1526).
+  refused: WorkflowTriggerContextLookupList[];
   loading: boolean;
   error: string | null;
+  retry?: () => void;
 };
 
 export type WorkflowTriggerContextPatchState = {
@@ -103,6 +110,7 @@ export function createEmptyWorkflowTriggerContextLookupOptions(): WorkflowTrigge
     clients: [],
     senders: [],
     serviceTypes: [],
+    refused: [],
     loading: false,
     error: null,
   };
@@ -153,20 +161,27 @@ export async function loadWorkflowTriggerContextLookupOptions(
   ui: UiLookupClient,
 ): Promise<WorkflowTriggerContextLookupOptions> {
   const list = typeof ui.listResource === "function" ? ui.listResource.bind(ui) : null;
+  const refused: WorkflowTriggerContextLookupList[] = [];
+  // A refused read leaves its list empty and marked; any other failure rejects to the shared error state.
+  const onRefusal = <T,>(key: WorkflowTriggerContextLookupList, fallback: T) => (error: unknown): T => {
+    if (!isAccessRefusalUiError(error)) throw error;
+    refused.push(key);
+    return fallback;
+  };
 
   const clientsPromise = list
     ? Promise.resolve(list("clients", {}, 100, 0, { key: "name", direction: "asc" })).catch(
-        () => ({ items: [] }),
+        onRefusal("clients", { items: [] }),
       )
     : Promise.resolve({ items: [] });
   const sendersPromise = list
     ? Promise.resolve(list("senders", {}, 100, 0, { key: "name", direction: "asc" })).catch(
-        () => ({ items: [] }),
+        onRefusal("senders", { items: [] }),
       )
     : Promise.resolve({ items: [] });
   const serviceTypesPromise = Promise.resolve()
     .then(() => ui.listLookupValues?.("service_type"))
-    .catch(() => []);
+    .catch(onRefusal("serviceTypes", []));
 
   const [clientsResult, sendersResult, serviceTypeRows] = await Promise.all([
     clientsPromise,
@@ -194,11 +209,13 @@ export async function loadWorkflowTriggerContextLookupOptions(
       .filter((option): option is WorkflowTriggerContextLookupOption => Boolean(option)),
   );
 
-  return { clients, senders, serviceTypes, loading: false, error: null };
+  return { clients, senders, serviceTypes, refused, loading: false, error: null };
 }
 
 export function useWorkflowTriggerContextLookups(enabled: boolean) {
   const [options, setOptions] = React.useState(createEmptyWorkflowTriggerContextLookupOptions);
+  const [attempt, setAttempt] = React.useState(0);
+  const retry = React.useCallback(() => setAttempt((current) => current + 1), []);
   React.useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -212,10 +229,11 @@ export function useWorkflowTriggerContextLookups(enabled: boolean) {
         if (!cancelled) setOptions({
           ...createEmptyWorkflowTriggerContextLookupOptions(),
           error: createUiTranslator("ui.workflowStudio.triggers.contextPatch")("loadFailed"),
+          retry,
         });
       });
     return () => { cancelled = true; };
-  }, [enabled]);
+  }, [attempt, enabled, retry]);
   return options;
 }
 
@@ -241,6 +259,8 @@ export function WorkflowTriggerContextPatchControls({
     [invalidContextPatchMessage, value],
   );
   const textareaId = React.useId();
+  const refusedHintId = textareaId + "-refused";
+  const isRefused = (key: WorkflowTriggerContextLookupList) => lookupOptions.refused.includes(key);
   const resolvedTextareaClassName =
     textareaClassName ??
     `min-h-[120px] w-full rounded-xl border border-ui-border bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink shadow-soft ${focusRingClasses}`;
@@ -256,7 +276,8 @@ export function WorkflowTriggerContextPatchControls({
             onChange={(event) =>
               onChange(updateWorkflowTriggerContextPatchText(value, "client_id", event.target.value))
             }
-            disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error)}
+            disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error) || isRefused("clients")}
+            aria-describedby={isRefused("clients") ? refusedHintId : undefined}
           >
             <option value="">{t("noClient")}</option>
             {lookupOptions.clients.map((option) => (
@@ -273,7 +294,8 @@ export function WorkflowTriggerContextPatchControls({
             onChange={(event) =>
               onChange(updateWorkflowTriggerContextPatchText(value, "sender_id", event.target.value))
             }
-            disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error)}
+            disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error) || isRefused("senders")}
+            aria-describedby={isRefused("senders") ? refusedHintId : undefined}
           >
             <option value="">{t("noSender")}</option>
             {lookupOptions.senders.map((option) => (
@@ -292,7 +314,8 @@ export function WorkflowTriggerContextPatchControls({
                 updateWorkflowTriggerContextPatchText(value, "service_type", event.target.value),
               )
             }
-            disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error)}
+            disabled={disabled || lookupOptions.loading || Boolean(contextPatchState.error) || isRefused("serviceTypes")}
+            aria-describedby={isRefused("serviceTypes") ? refusedHintId : undefined}
           >
             <option value="">{t("noServiceType")}</option>
             {lookupOptions.serviceTypes.map((option) => (
@@ -306,8 +329,16 @@ export function WorkflowTriggerContextPatchControls({
       {lookupOptions.loading ? (
         <p className="text-xs text-ui-muted/70">{t("loading")}</p>
       ) : null}
+      {lookupOptions.refused.length > 0 ? (
+        <p id={refusedHintId} className="text-xs text-ui-muted">{t("refused")}</p>
+      ) : null}
       {lookupOptions.error ? (
-        <p className="text-xs text-ui-danger">{lookupOptions.error}</p>
+        <ErrorState
+          variant="inline"
+          title={lookupOptions.error}
+          onAction={lookupOptions.retry}
+          testId={lookupTestId ? `${lookupTestId}-error` : undefined}
+        />
       ) : null}
       <textarea
         id={textareaId}
