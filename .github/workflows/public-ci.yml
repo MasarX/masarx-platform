@@ -278,7 +278,6 @@ jobs:
         timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
-          python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js

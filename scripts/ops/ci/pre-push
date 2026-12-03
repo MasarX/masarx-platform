@@ -12,7 +12,7 @@ default_base=
 while read -r local_ref local_oid remote_ref remote_oid
 do
     [ "$local_oid" != "$zero" ] || continue
-    checker=$(git config --get masarx.privacyChecker) || fail 'configure masarx.privacyChecker.'
+    checker=$(git config --local --path --get masarx.privacyChecker) || fail 'configure masarx.privacyChecker.'
     [ -f "$checker" ] || fail 'the configured deny checker is unavailable.'
 
     head=$(git rev-parse --verify "$local_oid^{commit}" 2>/dev/null) ||

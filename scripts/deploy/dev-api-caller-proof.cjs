@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { readFileSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { readEgressMode } = require('./guarded-egress.cjs');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
@@ -141,7 +141,6 @@ async function run(env, request = fetch, runTests = spawnSync) {
   const invokeToken = createEdgeDbJwt({ secret: env.SUPABASE_JWT_SECRET, role: 'edge_api_caller_role', ttlSec: 300 });
   const receiptPath = join(env.RUNNER_TEMP, 'api-caller-egress-receipt.json');
   const rawResultsPath = join(env.RUNNER_TEMP, 'api-caller-jest-raw.json');
-  const resultsPath = join(env.RUNNER_TEMP, 'api-caller-proof-results.json');
   const result = runTests('npm', ['run', 'test:integration', '--', '--runTestsByPath',
     'tests/integration/edge/api-caller-e2e.test.js', '--reporters=default', '--json', '--outputFile=' + rawResultsPath], {
     // Assertion diffs may contain outbound response data. Publish only projected evidence.
@@ -159,13 +158,12 @@ async function run(env, request = fetch, runTests = spawnSync) {
       API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH: receiptPath,
     },
   });
-  const summary = summarizeProof(readEvidence(receiptPath), readEvidence(rawResultsPath));
-  if (result.status !== 0) printProofFailure(summary);
+  if (result.status !== 0) printProofFailure(summarizeProof(readEvidence(receiptPath), readEvidence(rawResultsPath)));
   try {
     rmSync(rawResultsPath, { force: true });
-    writeFileSync(resultsPath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
+    rmSync(receiptPath, { force: true });
   } catch {
-    throw new Error('DEV API proof results could not be saved');
+    throw new Error('DEV API proof temporary files could not be removed');
   }
   if (result.status !== 0) throw new Error('Deployed DEV API caller proof failed');
 }

@@ -2,14 +2,10 @@ name: Privacy on push
 
 'on':
   push:
-    branches: ['**']
+    branches-ignore: ['gh-readonly-queue/**']
 
 permissions:
   contents: read
-
-concurrency:
-  group: privacy-on-push-${{ github.run_id }}
-  cancel-in-progress: false
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'

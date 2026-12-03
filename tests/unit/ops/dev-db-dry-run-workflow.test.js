@@ -61,23 +61,11 @@ test('runs the API proof only after successful DEV health and Edge publication f
     "needs.dev-health.result == 'success' && needs.database.result == 'success'",
     "needs.database.outputs.edge_deployed == 'true'",
   ].join(' && '));
-  const [check, upload, results] = proof.steps.slice(-3);
+  const check = proof.steps.at(-1);
   expect(check.run).toBe('node scripts/deploy/dev-api-caller-proof.cjs');
   expect(check.env.API_CALLER_PUBLICATION).toBe('${{ needs.database.outputs.api_caller_publication }}');
   expect(check.env.SUPABASE_PROJECT_REF).toBe('${{ vars.SUPABASE_PROJECT_REF }}');
-  expect(upload.with).toEqual({
-    name: 'dev-api-caller-egress-receipt-${{ github.run_id }}-${{ github.run_attempt }}',
-    path: '${{ runner.temp }}/api-caller-egress-receipt.json',
-    'if-no-files-found': 'error',
-  });
-  expect(upload.if).toBe('${{ !cancelled() }}');
-  expect(results.if).toBe('${{ !cancelled() }}');
-  expect(results.uses).toBe(upload.uses);
-  expect(results.with).toEqual({
-    name: 'dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}',
-    path: '${{ runner.temp }}/api-caller-proof-results.json',
-    'if-no-files-found': 'error',
-  });
+  expect(proof.steps.some(step => step.uses?.startsWith('actions/upload-artifact@'))).toBe(false);
   expect(workflow.jobs.summary.needs).toContain('api-caller-proof');
 
   const sha = 'a'.repeat(40);
@@ -263,12 +251,15 @@ test('starts the proof with the measured live SHA when the publication matches',
       { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
     ]))
     .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: 'fixture.pooler.supabase.com' }]));
-  const runTests = jest.fn().mockReturnValue({ status: 0 });
+  const runTests = jest.fn((_command, args, { env }) => {
+    fs.writeFileSync(env.API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH, '{}');
+    fs.writeFileSync(args.at(-1).slice('--outputFile='.length), '{}');
+    return { status: 0 };
+  });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
   try {
     await run({ ...rerun, RUNNER_TEMP: temp }, request, runTests);
-    const results = JSON.parse(fs.readFileSync(path.join(temp, 'api-caller-proof-results.json'), 'utf8'));
-    expect(results).toEqual({ checks: [], failedTests: [] });
+    expect(fs.readdirSync(temp)).toEqual([]);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

@@ -38,53 +38,14 @@ function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
   return Object.values(weights).reduce((total, weight) => total + weight, 0);
 }
 
-function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
-  const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs);
-  const ancestors = new Map();
-  function dependsOn(id) {
-    if (!ancestors.has(id)) {
-      const needs = [].concat(jobs[id].needs ?? []);
-      ancestors.set(id, new Set(needs.flatMap(need => [need, ...dependsOn(need)])));
-    }
-    return ancestors.get(id);
-  }
-
-  // Jobs can share a runner wave only when neither depends on the other.
-  function peak(ids) {
-    if (!ids.length) return 0;
-    const [first, ...rest] = ids;
-    const independent = rest.filter(id => !dependsOn(id).has(first) && !dependsOn(first).has(id));
-    return Math.max(peak(rest), weights[first] + peak(independent));
-  }
-
-  return peak(Object.keys(weights).filter(id => !excluded.includes(id)));
-}
-
-// Keep the same YAML parser for CI checks and workstation admission.
-function loadHostedWorkflows(root, sha) {
-  const input = sha ? execFileSync('git', ['archive', '--format=tar', sha, '.github/workflows'], {
-    cwd: root, timeout: 5000,
-  }) : undefined;
-  const workflows = JSON.parse(execFileSync('ruby', [
-    '-rjson', '-ryaml', '-rstringio', '-rrubygems/package', '-e', `
-      def workflow(file, text)
-        parsed = YAML.safe_load(text, aliases: true)
-        ["./#{file}", { name: parsed["name"], on: parsed.fetch("on"), jobs: parsed.fetch("jobs") }]
-      end
-
-      if ARGV.empty?
-        entries = Dir.glob(".github/workflows/*.{yml,yaml}").map { |file| workflow(file, File.read(file)) }
-      else
-        entries = []
-        Gem::Package::TarReader.new(StringIO.new(STDIN.binmode.read)).each do |entry|
-          if entry.file? && entry.full_name.match?(/\\A\\.github\\/workflows\\/[^\\/]+\\.ya?ml\\z/)
-            entries << workflow(entry.full_name, entry.read)
-          end
-        end
-      end
-      print JSON.generate(entries.to_h)
-    `, ...(sha ? [sha] : []),
-  ], { cwd: root, input, encoding: 'utf8', timeout: 5000 }));
+function loadHostedWorkflows(root) {
+  const workflows = JSON.parse(execFileSync('ruby', ['-rjson', '-ryaml', '-e', `
+    workflows = Dir.glob(".github/workflows/*.{yml,yaml}").to_h do |file|
+      parsed = YAML.safe_load(File.read(file), aliases: true)
+      ["./#{file}", { on: parsed.fetch("on"), jobs: parsed.fetch("jobs") }]
+    end
+    print JSON.generate(workflows)
+  `], { cwd: root, encoding: 'utf8', timeout: 5000 }));
   if (!Object.keys(workflows).length) throw new Error('No workflow definitions found');
   return workflows;
 }
@@ -99,58 +60,6 @@ function workflowEvents(on) {
   return typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
 }
 
-const workflowPath = name => `./.github/workflows/${name}.yml`;
-const mainPushWorkflows = {
-  [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
-  [workflowPath('codeql')]: [],
-  [workflowPath('privacy-on-push')]: [],
-  [workflowPath('warm-ci-npm-cache')]: [],
-};
-const deployFailureWorkflow = workflowPath('dev-deploy-bug');
-const mainCiWorkflow = workflowPath('public-ci');
-
-function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
-  function width(source, path, sourceEvent, excluded) {
-    return peakHostedJobs(workflowAt(source, path).jobs, sourceEvent,
-      called => workflowAt(source, called), null, excluded);
-  }
-
-  const reserve = Object.fromEntries(Object.entries(mainPushWorkflows).map(([path, excluded]) => [
-    path, width(reserveWorkflows, path, 'push', excluded),
-  ]));
-  reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
-  const mergeGroup = { workflow: mainCiWorkflow, perBuild: width(reserveWorkflows, mainCiWorkflow, 'merge_group') };
-
-  const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
-  const selected = paths.map(path => [path, workflowAt(workflows, path)])
-    .filter(([, workflow]) => workflowEvents(workflow.on).includes(event));
-  if (!selected.length) throw new Error('No workflow matches the requested event');
-
-  const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
-  const downstream = Object.entries(workflows).filter(([, workflow]) =>
-    workflow.on.workflow_run?.workflows?.some(name => downstreamNames.has(name))
-      && Object.values(workflow.jobs).some(job => {
-        const sourceEvent = /^github\.event\.workflow_run\.event == '([a-z_]+)' &&/.exec(String(job.if ?? '').trim());
-        return !sourceEvent || sourceEvent[1] === event;
-      }));
-  const planned = selected.reduce((total, [path]) => total + width(workflows, path, event), 0)
-    + downstream.reduce((total, [path]) => total + width(workflows, path, 'workflow_run'), 0);
-  return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };
-}
-
-if (require.main === module) {
-  const [sha, reserveSha, event, file] = process.argv.slice(2);
-  if (![sha, reserveSha].every(value => /^[a-f0-9]{40}$/.test(value ?? '')) ||
-      (file && !/^[\w.-]+\.ya?ml$/.test(file))) {
-    throw new Error('Expected candidate SHA, default-branch SHA, event and optional workflow filename');
-  }
-  const workflows = loadHostedWorkflows(process.cwd(), sha);
-  const reserveRoot = process.env.HOSTED_RUNNER_RESERVE_SOURCE_DIR || process.cwd();
-  const reserve = sha === reserveSha && reserveRoot === process.cwd()
-    ? workflows : loadHostedWorkflows(reserveRoot, reserveSha);
-  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event, file)));
-}
-
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, loadHostedWorkflows, workflowAt, workflowEvents,
 };

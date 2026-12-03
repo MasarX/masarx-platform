@@ -8,7 +8,7 @@ Where this file and the code or configuration disagree, the code wins; fix this 
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Project brief: the board README
 - Environments: `ci` and `dev` are active. The owner gave the go for staging on 30 Nov. See [delivery environments](DELIVERY.md#environments) for `stg` and `prod`.
 - Release plan: [repository milestones](https://github.com/MasarX/masarx-platform/milestones).
-- Cut releases from `main`. Use a release branch only for an urgent fix to a released version. After a cut, accept only safety, privacy or data-loss fixes into that release.
+- See [release cuts and urgent fixes](DELIVERY.md#releases) for the branch and tag rules.
 - Leads (thread titles): "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - UI project: yes
 - Other repos: none

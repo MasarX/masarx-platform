@@ -399,7 +399,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 20;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, loadHostedWorkflows, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -417,19 +417,8 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const { on: privacyEvents, jobs: privacyJobs } = workflowAt(hostedWorkflows, './.github/workflows/privacy-on-push.yml');
-assert.deepEqual(privacyEvents, { push: { branches: ['**'] } });
+assert.deepEqual(privacyEvents, { push: { 'branches-ignore': ['gh-readonly-queue/**'] } });
 assert.equal(countHostedJobs(privacyJobs, 'push', readHostedWorkflow), 1);
-
-const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-assert.equal(prAdmission.planned, 24);
-assert.deepEqual(prAdmission.reserve, {
-  './.github/workflows/deploy.yml': 6,
-  './.github/workflows/codeql.yml': 2,
-  './.github/workflows/privacy-on-push.yml': 1,
-  './.github/workflows/warm-ci-npm-cache.yml': 2,
-  './.github/workflows/dev-deploy-bug.yml': 1,
-});
-assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };

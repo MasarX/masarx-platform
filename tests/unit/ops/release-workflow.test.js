@@ -150,6 +150,49 @@ describe('release admission behavior', () => {
     }
   });
 
+  test('tags the qualified main cut after an urgent fix and rejects the release branch tip', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-urgent-release-'));
+    try {
+      git(repo, 'init', '--initial-branch=main');
+      git(repo, 'config', 'user.name', 'Release gate test');
+      git(repo, 'config', 'user.email', 'release-fixture@example.invalid');
+      git(repo, 'config', 'commit.gpgsign', 'false');
+      git(repo, 'config', 'tag.gpgSign', 'false');
+      git(repo, 'commit', '--allow-empty', '-m', 'Published version');
+      git(repo, 'switch', '-c', 'release/urgent-fix');
+      fs.writeFileSync(path.join(repo, 'fix.txt'), 'Urgent fix\n');
+      git(repo, 'add', 'fix.txt');
+      git(repo, 'commit', '-m', 'Fix on release branch');
+      git(repo, 'tag', '-am', 'Candidate on branch', 'v0.2.1-rc.1');
+      git(repo, 'switch', 'main');
+      git(repo, 'merge', '--squash', 'release/urgent-fix');
+      git(repo, 'commit', '-m', 'Land urgent fix through the queue');
+      const cut = git(repo, 'rev-parse', 'HEAD');
+      git(repo, 'tag', '-am', 'Candidate on main', 'v0.2.1-rc.2');
+      git(repo, 'commit', '--allow-empty', '-m', 'Trunk advances after the cut');
+      git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+      const bash = process.platform === 'win32'
+        ? path.resolve(git(repo, '--exec-path'), '../../../bin/bash.exe')
+        : 'bash';
+      const output = path.join(repo, 'output');
+      const ci = 'bash() { [[ "$1" == "$CI_HELPER" && "$2" == "$GITHUB_REPOSITORY" && "$3" == "$QUALIFIED_SHA" ]]; }';
+      const run = tag => {
+        git(repo, 'switch', '--detach', tag);
+        return spawnSync(bash, ['--noprofile', '--norc', '-euo', 'pipefail', '-c', ci + '\n' + gate], {
+          cwd: repo, encoding: 'utf8', timeout: 10000, windowsHide: true,
+          env: { ...process.env, GITHUB_REF: 'refs/tags/' + tag, GITHUB_REF_NAME: tag, CANDIDATE_ONLY: 'true',
+            GITHUB_REPOSITORY: 'open-source/fixture', GITHUB_OUTPUT: output, CI_HELPER: sharedPath, QUALIFIED_SHA: cut },
+        });
+      };
+      expect(run('v0.2.1-rc.1')).toMatchObject({ status: 1, stdout: expect.stringContaining('first-parent history') });
+      expect(run('v0.2.1-rc.2')).toMatchObject({ status: 0, stderr: '' });
+      expect(fs.readFileSync(output, 'utf8')).toBe('sha=' + cut + '\nkind=rc\n');
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   const jqMissing = jq(['--version']).error?.code === 'ENOENT';
   if (jqMissing && process.env.CI !== undefined) {
     throw new Error('jq is required on PATH for release admission tests in CI.');
