@@ -171,6 +171,7 @@
       "scripts/edge/check-frozen-bundle-imports.cjs",
       "scripts/edge/functions-registry.js",
       "scripts/edge/install-pinned-deno.sh",
+      "scripts/edge/prepare-frozen-lock-fixture.sh",
       "scripts/edge/prepare-resource-import-exceljs.js",
       "scripts/edge/runtime-image-contract.cjs",
       "scripts/edge/sync-shared.js",

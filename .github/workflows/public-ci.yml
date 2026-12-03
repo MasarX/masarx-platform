@@ -393,6 +393,9 @@ jobs:
       - name: Install pinned Deno
         if: &prepare-edge steps.edge_prep_inputs.outputs.changed == 'true'
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: *prepare-edge
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - name: Check deploy edge preparation
         id: edge_prep
         if: *prepare-edge
@@ -455,6 +458,9 @@ jobs:
       - name: Install pinned Deno
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: steps.subject.outputs.present == 'true'
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
         timeout-minutes: 5

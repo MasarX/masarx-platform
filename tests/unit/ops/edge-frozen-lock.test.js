@@ -34,27 +34,40 @@ beforeAll(async () => {
     const archive = path.join(fixture, 'fixture.tgz');
     await exec('tar', ['-czf', archive, '-C', fixture, 'package']);
     tarball = fs.readFileSync(archive);
-    integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
   } finally {
     fs.rmSync(fixture, { recursive: true });
   }
 
-  // Deno verifies npm integrity only when it extracts the tarball.
-  registryServer = createServer((request, response) => {
-    if (request.url === '/fixture.tgz') {
-      response.end(tarball);
-    } else if (request.url === '/' + packageName) {
+  const esbuildArchive = process.env.EDGE_LOCK_ESBUILD_ARCHIVE;
+  if (!esbuildArchive) throw new Error('Prepare the pinned esbuild archive before running the frozen Edge lock suite');
+  const { stdout } = await exec('tar', ['-xOf', esbuildArchive, 'package/package.json']);
+  const esbuild = JSON.parse(stdout);
+
+  const routes = new Map();
+  const servePackage = (name, version, tarball) => {
+    // Frozen lock entries can load the canonical tarball path without fetching metadata.
+    const archivePath = `/${name}/-/${path.posix.basename(name)}-${version}.tgz`;
+    const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
+    routes.set(archivePath, response => response.end(tarball));
+    routes.set('/' + name, response => {
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({
-        name: packageName,
+        name,
         'dist-tags': { latest: version },
         versions: {
-          [version]: { name: packageName, version, dist: { integrity, tarball: registryUrl + 'fixture.tgz' } },
+          [version]: { name, version, dist: { integrity, tarball: new URL(archivePath, registryUrl).href } },
         },
       }));
-    } else {
-      response.writeHead(404).end();
-    }
+    });
+    return integrity;
+  };
+  integrity = servePackage(packageName, version, tarball);
+  servePackage(esbuild.name, esbuild.version, fs.readFileSync(esbuildArchive));
+
+  registryServer = createServer((request, response) => {
+    const serve = routes.get(request.url.replace(/%2f/gi, '/'));
+    if (serve) serve(response);
+    else response.writeHead(404).end();
   });
   registryServer.listen(0, '127.0.0.1');
   await once(registryServer, 'listening');

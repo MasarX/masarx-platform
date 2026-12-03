@@ -973,6 +973,8 @@ jobs:
           npm run edge:prepare-resource-import-exceljs
       - name: Verify Edge frozen lock
         run: *verify-edge-lock
+      - name: Prepare frozen Edge lock fixture
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - name: Self-check Edge frozen lock drift
         run: env -u EDGE_FROZEN_WORKDIR node node_modules/jest/bin/jest.js --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default
       - name: Install pinned Supabase CLI
