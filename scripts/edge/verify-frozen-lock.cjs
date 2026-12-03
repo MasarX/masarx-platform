@@ -24,7 +24,6 @@ function runDeno(name, args, cwd, cache) {
 function verify(
   workdir = process.env.EDGE_FROZEN_WORKDIR,
   summaryPath = require.main === module ? process.env.GITHUB_STEP_SUMMARY : undefined,
-  cachedOnly = false,
 ) {
   if (!enabled.length || new Set(enabled).size !== enabled.length
       || enabled.some(name => typeof name !== 'string' || !/^[a-z0-9-]+$/.test(name))) {
@@ -33,15 +32,13 @@ function verify(
   if (!fs.statSync(path.join(root, 'deno.lock'), { throwIfNoEntry: false })?.isFile()) {
     throw new Error('Missing root deno.lock');
   }
-  if (workdir && cachedOnly) throw new Error('--cached-only requires lock verification without a bundle output directory');
   if (workdir) workdir = path.resolve(root, workdir);
   const stampApiCaller = workdir && process.env.DEPLOY_ENV === 'dev' && enabled.includes('api-caller');
   const sha = process.env.GITHUB_SHA;
   if (stampApiCaller && !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Invalid DEV API caller commit SHA');
 
-  // Deno checks npm integrity on download, so release checks need a fresh cache.
+  // Deno checks npm integrity on download, so each gate needs a fresh cache.
   const cache = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'edge-frozen-lock-'));
-  const buildCache = cachedOnly && process.env.DENO_DIR ? path.resolve(process.env.DENO_DIR) : cache;
   const checksums = [];
   const sizes = [];
   const oversized = [];
@@ -54,15 +51,13 @@ function verify(
     for (const name of enabled) {
       const dir = `supabase/functions/${name}`;
       const entry = `${dir}/index.ts`;
-      // The pinned Deno exposes cached-only graph loading through test --no-run.
-      const command = cachedOnly ? ['test', '--no-run', '--no-check', '--cached-only'] : [workdir ? 'bundle' : 'cache'];
-      const args = [...command, '--frozen', '--lock=deno.lock', '--no-config', '--node-modules-dir=none'];
+      const args = [workdir ? 'bundle' : 'cache', '--frozen', '--lock=deno.lock', '--no-config', '--node-modules-dir=none'];
       if (fs.existsSync(path.join(root, dir, 'deno.json'))) args.push('--import-map', `${dir}/deno.json`);
       if (workdir) {
         fs.mkdirSync(path.join(workdir, dir), { recursive: true });
         args.push('--platform=deno', '--packages=bundle', '--minify', '--keep-names', '--output', path.join(workdir, entry));
       }
-      const status = runDeno(name, [...args, entry], root, buildCache);
+      const status = runDeno(name, [...args, entry], root, cache);
       if (status !== 0) return status;
       if (workdir) {
         const output = path.join(workdir, entry);
@@ -119,7 +114,7 @@ function verify(
 
 if (require.main === module) {
   try {
-    process.exitCode = verify(undefined, undefined, process.argv[2] === '--cached-only');
+    process.exitCode = verify();
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

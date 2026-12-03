@@ -161,6 +161,13 @@ if [[ $hosted == 1 ]]; then
     --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js || :
   if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
 else
+edge_lock_env="$NIGHTLY_JOB/edge-lock.env"
+if ! run_suite 'Frozen Edge lock fixture' error '' env \
+  RUNNER_TEMP="$NIGHTLY_JOB/tmp" GITHUB_ENV="$edge_lock_env" \
+  bash scripts/edge/prepare-frozen-lock-fixture.sh; then exit 1; fi
+IFS= read -r edge_lock_setting < "$edge_lock_env"
+export "$edge_lock_setting"
+
 # nightly-covers: test:unit test:ui test:ui:fieldops
 run_suite 'Jest unit' red ci-reports/jest-results.unit.json node scripts/ci-hosted/jest.cjs unit || :
 run_suite 'Jest UI' red ci-reports/jest-results.ui.json node scripts/ci-hosted/jest.cjs ui || :
