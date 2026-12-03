@@ -553,6 +553,7 @@ import {
   MOBILE_V2_PREVIEW_RETURNS,
   MOBILE_V2_PREVIEW_RIDER_TODAY,
   MOBILE_V2_PREVIEW_ROLES,
+  buildMobileV2PreviewRoute,
   MOBILE_V2_PREVIEW_ROUTE,
   MOBILE_V2_PREVIEW_RESCHEDULE_WINDOWS,
   MOBILE_V2_PREVIEW_SETTLEMENTS,
@@ -565,7 +566,7 @@ import {
   MOBILE_V2_PREVIEW_STOP_PROOF,
   MOBILE_V2_PREVIEW_SYNC_QUEUE,
   MOBILE_V2_PREVIEW_TASKS,
-  MOBILE_V2_PREVIEW_TODAY,
+  buildMobileV2PreviewToday,
   MOBILE_V2_PREVIEW_TRIPS,
   MOBILE_V2_PREVIEW_USER as MOBILE_V2_PREVIEW_PROFILE,
   MOBILE_V2_PREVIEW_WALLET,
@@ -957,20 +958,24 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const activeStopTaskId = isMobileV2PersistedUuid(activeStopId)
     ? `stop:${activeStopId}`
     : activeStopId;
-  // Route screen — stop list derived from resolve_fieldops_tasks_v1
-  // (driver role) via useFieldopsRouteRpc. The fixture supplies the
-  // saved-views / sort / density chrome (no resolver for those yet) and
-  // is the rows fallback in preview / offline.
-  const routeRpc = useFieldopsRouteRpc({
-    fallback: {
-      rows: MOBILE_V2_PREVIEW_ROUTE.rows,
-      totalStops: MOBILE_V2_PREVIEW_ROUTE.totalStops,
-      routeId: MOBILE_V2_PREVIEW_ROUTE.mapRouteId,
+  // Live rows come from the resolver. The showcase projects synthetic instants through the same clock.
+  const routeLocale = resolveLocaleCode(ctx.locale);
+  const routeFallback = React.useMemo(() => {
+    const route = buildMobileV2PreviewRoute(routeLocale, props.timeZone);
+    return {
+      rows: route.rows,
+      totalStops: route.totalStops,
+      routeId: route.mapRouteId,
       routeRunId: null,
       manifestSummary: null,
-      currency: MOBILE_V2_PREVIEW_ROUTE.currency,
-      today: MOBILE_V2_PREVIEW_TODAY,
-    },
+      currency: route.currency,
+      today: buildMobileV2PreviewToday(routeLocale, props.timeZone),
+    };
+  }, [routeLocale, props.timeZone]);
+  const routeRpc = useFieldopsRouteRpc({
+    locale: routeLocale,
+    timeZone: props.timeZone,
+    fallback: routeFallback,
     preferredTaskId: isMobileV2PersistedUuid(activeStopId) ? activeStopTaskId : null,
     query: { staleTime: MOBILE_V2_TAB_FLOW_REFETCH_STALE_MS },
   });
