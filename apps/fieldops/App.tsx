@@ -224,7 +224,7 @@ import {
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
-import { MobileWebThemeColor } from "./src/mobile-web-theme-color";
+import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
 import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
@@ -2247,9 +2247,10 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
   return (
     <FieldOpsStylesContext.Provider value={styles}>
       <ThemeProvider value={themeContextValue}>
-        {/* #1440: the web theme-color follows the app theme until the V2 provider reports; then the V2 status bar sets it. */}
-        <MobileWebThemeColor color={cacheReady && reportedThemeMode !== null ? null : themeContextValue.tokens.color.pageBg} />
-        {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        {/* #1440: the one web theme-color writer: the app theme, or the V2 theme while the V2 status bar reports it. */}
+        <MobileWebThemeColorHost appThemeColor={themeContextValue.tokens.color.pageBg}>
+          {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        </MobileWebThemeColorHost>
       </ThemeProvider>
     </FieldOpsStylesContext.Provider>
   );

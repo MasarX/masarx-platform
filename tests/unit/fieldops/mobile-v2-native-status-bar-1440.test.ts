@@ -3,7 +3,7 @@
 // call uses. Light gets dark icons; Dark and Hi-Vis (black background) get
 // light icons. On web the browser theme-color follows the V2 theme once it
 // loads. The component is run from the preview screen source with its theme
-// hook, theme-color hook and expo-status-bar stubbed.
+// hook, theme-color report hook and expo-status-bar stubbed.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ function renderNativeStatusBar(themeKey: MobileV2ThemeKey, isHydrated = true) {
     StatusBar: "StatusBar",
     useMobileV2Theme: () => ({ isHydrated, themeKey }),
     toMobileV2SystemChrome,
-    useMobileWebThemeColor: (color: string | null) => webThemeColors.push(color),
+    useReportMobileWebThemeColor: (color: string | null) => webThemeColors.push(color),
   });
   const props: StatusBarProps = render({ selectedThemeMode: "light", appliedTheme: "light" });
   return { style: props.style, webThemeColors };

@@ -82,7 +82,7 @@ import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
   toMobileV2SystemChrome,
 } from "./mobile-v2-display-prefs";
-import { useMobileWebThemeColor } from "./mobile-web-theme-color";
+import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 import {
   MOBILE_V2_SPACING,
   MOBILE_V2_THEME_KEYS,
@@ -7924,7 +7924,9 @@ export interface MobileV2NativeShellProps {
 /**
  * System chrome (#1440): the status bar, and on web the browser theme-color,
  * follow the V2 theme once loaded. Before that the status bar follows the app
- * theme and App.tsx MobileThemeBoot keeps the theme-color.
+ * theme. On web this reports the V2 colour to App.tsx MobileThemeBoot, the one
+ * theme-color writer (null while the V2 theme loads, so nothing is written);
+ * unmounting hands the theme-color back to the app theme.
  */
 function MobileV2NativeStatusBar(props: {
   readonly selectedThemeMode?: MobileThemeMode;
@@ -7932,7 +7934,7 @@ function MobileV2NativeStatusBar(props: {
 }): React.ReactElement {
   const { isHydrated, themeKey } = useMobileV2Theme();
   const chrome = toMobileV2SystemChrome(themeKey);
-  useMobileWebThemeColor(isHydrated ? chrome.webThemeColor : null);
+  useReportMobileWebThemeColor(isHydrated ? chrome.webThemeColor : null);
   if (isHydrated) return <StatusBar style={chrome.statusBarStyle} />;
   if (props.selectedThemeMode === "system" || props.appliedTheme === undefined) return <StatusBar style="auto" />;
   return <StatusBar style={props.appliedTheme === "dark" ? "light" : "dark"} />;
