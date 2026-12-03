@@ -2598,13 +2598,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         },
         onError: (err) => {
           setPodReadbackPending(false);
-          // #984: a handover or signature refusal gets its translated recovery
-          // text; a refused mode also reloads the list to choose again.
+          // #984, #1757: a known refusal gets its translated recovery text, any
+          // other error the translated generic one; a refused mode also
+          // reloads the list to choose again.
           const refusal = resolveMobileV2PodProofRefusal(err, strings.pod);
           if (refusal?.kind === "handover_mode") void handoverModeRows.refetch();
           setToast({
             id: `pod-err-${Date.now()}`,
-            message: refusal?.message ?? formatMobileV2UserError(err, "Delivery proof failed"),
+            message: refusal?.message ?? strings.pod.proofFailed,
             kind: "danger",
           });
         },

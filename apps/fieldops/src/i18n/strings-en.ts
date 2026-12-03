@@ -1095,6 +1095,8 @@ export const EN_STRINGS = {
     handoverGate: "Choose a handover mode to continue.",
     handoverModeRefused: "That handover mode is no longer available. The modes were refreshed; choose one again and commit.",
     signatureRefused: "The signature was not accepted. Capture the recipient's signature again, then commit.",
+    recipientCodeRefused: "The recipient OTP is wrong. Check the code with the recipient, enter it again, then commit.",
+    proofFailed: "Delivery proof was not saved. Try again.",
     otpPrompt: "Enter the 4-digit OTP",
     resendSms: "Resend SMS",
     idMatch: "National ID match",
