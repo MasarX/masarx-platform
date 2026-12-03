@@ -29,9 +29,9 @@ function databaseResult(build, shards, inventory, env = process.env, entries = [
   for (const finding of build?.lint?.findings || []) lines.push(`| ${cell(finding.function)} | ${cell(finding.message)} |`);
   if (build?.lint?.failure) lines.push('', `Lint failure: ${cell(build.lint.failure)}`);
   for (const command of build?.lint?.commands || []) if (!command.ok) lines.push('', `${cell(command.script)}: ${cell(command.failure?.message)}`);
-  lines.push('', '| Shard | Migrations applied / failed | Files run | Passed | Failed | Result |', '|---|---:|---:|---:|---:|---|');
   lines.push('', 'Rollback checks: ' + (rollbackPassed ? 'PASS' : 'FAIL / MISSING')
     + ' (' + rollbackStages.filter(stage => stage.status === 'passed').length + '/' + rollbackChecks.length + ' passed)');
+  lines.push('', '| Shard | Migrations applied / failed | Files run | Passed | Failed | Result |', '|---|---:|---:|---:|---:|---|');
   if (shards.length !== PGTAP_SHARD_COUNT) ok = false;
   for (let index = 1; index <= PGTAP_SHARD_COUNT; index++) {
     const key = `${index}/${PGTAP_SHARD_COUNT}`;

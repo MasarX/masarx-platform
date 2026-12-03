@@ -732,7 +732,7 @@ async function qualify(diagnostic) {
       // Disable background ANALYZE before exposing the application migrations to this stack.
       summary.autovacuum = await timed('autovacuum-off', () => disableHostedAutovacuum(status.DB_URL, dbPort, stackAdmin, db));
       // The disposable fixture uses the registered schedules without launching background jobs.
-      if (disposableShard || testRollbacks) await disableHostedWalInitZero(stackAdmin);
+      if (disposableShard) await disableHostedWalInitZero(stackAdmin);
       await timed('cron-pause', () => configureHostedDatabase(stackAdmin, db, disposableShard));
     });
     const source = path.join(root, 'supabase/migrations');
