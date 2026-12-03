@@ -479,7 +479,7 @@ export function createRootLayout({
                       accountMenu={
                         viewContext.hasSession
                           ? {
-                              label: viewContext.me?.user?.email ?? null,
+                              label: userLabel,
                               content: (
                                 <ContextStrip
                                   organizationId={viewContext.me?.org?.id ?? null}

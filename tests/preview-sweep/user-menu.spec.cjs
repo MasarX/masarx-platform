@@ -47,8 +47,10 @@ for (const app of ['console', 'portal']) {
           const main = page.getByRole('main');
           const trigger = main.getByTestId(app + '-app-shell-account-open');
           await expect(trigger).toBeVisible();
-          await expect(trigger).toHaveAccessibleName(copy.title);
-          await assertMasksUncovered(trigger);
+          await expect(trigger).toHaveAccessibleName(copy.open.replace('{user}', account.session.user.id));
+          const identity = trigger.locator('[data-evidence-mask="context-identity"]');
+          await expect(identity).toHaveText(account.session.user.id);
+          await assertMasksUncovered(identity);
           await expect(page.locator('[data-testid^="ui-context-strip-"]')).toHaveCount(0);
           const firstBlock = main.locator(':scope > div').last().locator(':scope > *').first();
           await expect(firstBlock).toBeVisible();

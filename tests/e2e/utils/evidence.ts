@@ -3,6 +3,11 @@ import * as path from "path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { isTruthy } from "./env";
 
+type MaskFault = "MASK_NOT_VISIBLE" | "MASK_NOT_IN_VIEW" | "MASK_COVERED";
+const { findUncoveredMaskFault } = require("./mask-coverage.cjs") as {
+  findUncoveredMaskFault: (elements: Element[]) => MaskFault | null;
+};
+
 const deterministicCss = `
   *,
   *::before,
@@ -151,6 +156,7 @@ type EvidenceFailure =
   | "BAD_ARGUMENT"
   | "NOT_IN_VIEW"
   | "MASK_MISSING"
+  | MaskFault
   | "THEME_MISMATCH"
   | "NAVIGATION_NOT_READY"
   | "CAPTURE_FAILED";
@@ -285,6 +291,10 @@ export async function captureRouteEvidence(
     const imagePath = info.outputPath(entry.image);
     const mask = [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
+    for (const target of mask) {
+      const fault = await target.evaluateAll(findUncoveredMaskFault);
+      if (fault) throw new EvidenceError(fault);
+    }
     await page.screenshot({
       path: imagePath,
       type: "png",

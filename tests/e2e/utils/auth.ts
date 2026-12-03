@@ -181,7 +181,7 @@ export async function signInWithPassword(
     await page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
 
     const signedInShell = page.locator(
-      '[data-testid="ui-context-strip-signed-in"], .app-shell, [data-testid$="-app-shell-sidebar"], [data-testid="navigation-list"], nav[aria-label="Primary"], [data-testid$="-dashboard-ready"]',
+      '[data-testid$="-app-shell-account-open"], .app-shell, [data-testid$="-app-shell-sidebar"], [data-testid="navigation-list"], nav[aria-label="Primary"], [data-testid$="-dashboard-ready"]',
     );
     const shellVisible = await signedInShell
       .first()
@@ -354,8 +354,9 @@ export async function expectSignedIn(
   }
 
   const assertContextStrip = async (timeout: number) => {
-    const signedInBadge = page.locator('[data-testid="ui-context-strip-signed-in"]').first();
-    const visible = await signedInBadge
+    // The access details live in the shell's user menu: open it, read the same badges, close it.
+    const accountTrigger = page.locator('[data-testid$="-app-shell-account-open"]').first();
+    const visible = await accountTrigger
       .waitFor({ state: "visible", timeout })
       .then(() => true)
       .catch(() => false);
@@ -364,11 +365,14 @@ export async function expectSignedIn(
       return false;
     }
 
+    await accountTrigger.click({ timeout });
+    const accountMenu = page.locator('[data-testid$="-app-shell-account-menu"]');
+    const signedInBadge = accountMenu.locator('[data-testid="ui-context-strip-signed-in"]').first();
     await expect(signedInBadge).toContainText(email, { timeout });
 
     if (scopeType) {
       const normalizedScopeType = normalizeUiScopeType(scopeType) ?? scopeType;
-      const scopeBadge = page.locator('[data-testid="ui-context-strip-scope"]').first();
+      const scopeBadge = accountMenu.locator('[data-testid="ui-context-strip-scope"]').first();
       const scopeVisible = await scopeBadge
         .waitFor({ state: "visible", timeout })
         .then(() => true)
@@ -378,6 +382,8 @@ export async function expectSignedIn(
       }
     }
 
+    await page.keyboard.press("Escape");
+    await expect(accountMenu).toHaveCount(0, { timeout });
     return true;
   };
 

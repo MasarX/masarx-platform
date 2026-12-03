@@ -73,9 +73,9 @@ describe.each(["en", "ar"])("shared shell user menu (%s)", (locale) => {
   });
 });
 
-test("no user menu renders without access details", () => {
+test("a signed-out shell renders no user menu trigger", () => {
   render(
-    <AppShell appName="Portal" appKey="portal">
+    <AppShell appName="Portal" appKey="portal" userId={null} accountMenu={null}>
       <section>Page</section>
     </AppShell>
   );
