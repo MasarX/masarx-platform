@@ -1183,7 +1183,7 @@ export async function ResourcePage({
                 {entry.error ? (
                   <div className="space-y-2 text-sm text-ui-muted">
                     <p>{t("detail.related.unavailable")}</p>
-                    <p className="text-xs text-ui-muted/70">{entry.error}</p>
+                    <p className="text-xs text-ui-muted">{entry.error}</p>
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -1410,7 +1410,7 @@ export async function ResourcePage({
                         : undefined
                     }
                   >
-                    <span className="text-[11px] font-medium text-ui-muted">
+                    <span className="text-xs font-medium text-ui-muted">
                       {t("actions.label")}
                     </span>
                     <span className="text-ui-ink">
@@ -1447,7 +1447,7 @@ export async function ResourcePage({
                     actionsTestIdBase ? `${actionsTestIdBase}-empty` : undefined
                   }
                 >
-                  <span className="text-[11px] font-medium text-ui-muted">
+                  <span className="text-xs font-medium text-ui-muted">
                     {t("actions.label")}
                   </span>
                   <span className="text-ui-ink">{t("actions.empty")}</span>
@@ -1455,7 +1455,7 @@ export async function ResourcePage({
               )}
               {commandCatalogHref ? (
                 <a
-                  className="text-[11px] font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+                  className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
                   href={commandCatalogHref}
                 >
                   {t("actions.manage")}

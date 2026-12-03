@@ -102,7 +102,7 @@ export function ResourceFilterChips({
       data-testid={testId}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-[11px] font-medium text-ui-muted">
+        <span className="text-xs font-medium text-ui-muted">
           {t("chips.active", { count: ordered.length })}
         </span>
         {hasQueryFilters ? (
@@ -137,7 +137,7 @@ export function ResourceFilterChips({
               <span className="max-w-[12rem] truncate font-semibold text-ui-ink" title={label}>
                 {label}
               </span>
-              <span className="rounded border border-ui-border/40 bg-ui-highlight/60 px-1.5 py-0.5 text-[10px] text-ui-muted">
+              <span className="rounded border border-ui-border/40 bg-ui-highlight/60 px-1.5 py-0.5 text-xs text-ui-muted">
                 {opLabel}
               </span>
               <span

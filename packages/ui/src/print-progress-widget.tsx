@@ -462,7 +462,7 @@ export function PrintProgressWidget({
           </div>
           <Badge
             tone={tone}
-            className={cn("shrink-0 px-2.5 py-1 text-[11px] font-semibold", pillToneClass)}
+            className={cn("shrink-0 px-2.5 py-1 text-xs font-semibold", pillToneClass)}
           >
             {stateLabel}
           </Badge>
@@ -475,7 +475,7 @@ export function PrintProgressWidget({
             percent={progress.percent}
             tone={tone}
           />
-          <div className="flex items-center justify-between text-[11px] text-ui-muted">
+          <div className="flex items-center justify-between text-xs text-ui-muted">
             <span>{t("printProgress.elapsed", { elapsed: elapsedMs })}</span>
             {progress.determinate && typeof progress.percent === "number" ? (
               <span>{t("printProgress.percent", { percent: progress.percent })}</span>
