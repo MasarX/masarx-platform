@@ -89,7 +89,7 @@ export function StepMetadataSection({
           <button
             type="button"
             className={[
-              "rounded-md px-2 py-0.5 text-[10px] font-medium transition",
+              "rounded-md px-2 py-0.5 text-xs font-medium transition",
               mode === "form"
                 ? "bg-ui-accent/10 text-ui-accent"
                 : "text-ui-muted hover:text-ui-ink",
@@ -102,7 +102,7 @@ export function StepMetadataSection({
           <button
             type="button"
             className={[
-              "rounded-md px-2 py-0.5 text-[10px] font-medium transition",
+              "rounded-md px-2 py-0.5 text-xs font-medium transition",
               mode === "json"
                 ? "bg-ui-accent/10 text-ui-accent"
                 : "text-ui-muted hover:text-ui-ink",
@@ -139,7 +139,7 @@ export function StepMetadataSection({
             placeholder={labels.placeholder}
             disabled={disabled}
             rows={6}
-            className="font-mono text-[11px]"
+            className="font-mono text-xs"
             data-testid={testIdPrefix ? `${testIdPrefix}-text` : undefined}
           />
         )
@@ -150,7 +150,7 @@ export function StepMetadataSection({
           placeholder={labels.placeholder}
           disabled={disabled}
           rows={6}
-          className="font-mono text-[11px]"
+          className="font-mono text-xs"
           data-testid={testIdPrefix ? `${testIdPrefix}-text` : undefined}
         />
       )}

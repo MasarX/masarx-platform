@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createUiClient } from "@masarx/api";
 import { createBrowserClient } from "@masarx/auth/browser";
-import { formatUiError, UiMessageError } from "../utils";
+import { formatUiError, isAccessRefusalUiError, UiMessageError } from "../utils";
 import {
   openTrustedInNewTab,
   resolveTrustedExternalDataUrl,
@@ -27,6 +27,16 @@ type RpcResponse<T = unknown> = {
   error?: { message?: unknown };
   [key: string]: unknown;
 };
+
+// A refused read resolves to its fallback (an explained picker); any other failure rethrows (#1526).
+function onRefusal<T>(fallback: T) {
+  return (error: unknown): T => {
+    if (isAccessRefusalUiError(error)) return fallback;
+    throw error;
+  };
+}
+
+const refusedList = () => ({ items: [] as unknown[], refused: true as const });
 
 function useClients() {
   const ui = React.useMemo(() => createUiClient(), []);
@@ -67,6 +77,7 @@ export function useBootstrap(
   const load = React.useCallback(async () => {
     dispatch({ type: "SET_BOOT_LOADING", payload: true });
     dispatch({ type: "SET_PAGE_ERROR", payload: null });
+    dispatch({ type: "SET_BOOT_ERROR", payload: null });
 
     try {
       const [who, meData, clients, senders, shipmentsResponse] = await Promise.all([
@@ -76,16 +87,16 @@ export function useBootstrap(
           can_read?: unknown;
           can_write?: unknown;
         }>("label_designer_whoami"),
-        ui.me().catch(() => ({ capabilities: [] })),
+        ui.me().catch(onRefusal({ capabilities: [] as string[] })),
         ui
           .listResource("clients", {}, 200, 0, { key: "created_at", direction: "desc" })
-          .catch(() => ({ items: [] })),
+          .catch(onRefusal(refusedList())),
         ui
           .listResource("senders", {}, 200, 0, { key: "created_at", direction: "desc" })
-          .catch(() => ({ items: [] })),
+          .catch(onRefusal(refusedList())),
         ui
           .listResource("shipments", {}, 100, 0, { key: "created_at", direction: "desc" })
-          .catch(() => ({ items: [] })),
+          .catch(onRefusal(refusedList())),
       ]);
 
       if (who?.ok !== true) {
@@ -151,9 +162,13 @@ export function useBootstrap(
           selectedScopeKey: requestedScope || options[0]?.key || "",
           shipments: shipmentOptions,
           selectedShipmentId: resolvedShipmentId,
+          scopesRefused: "refused" in clients || "refused" in senders,
+          shipmentsRefused: "refused" in shipmentsResponse,
         },
       });
     } catch (error) {
+      // A refusal keeps the denied page; any other failure shows the shared error state with Try again.
+      if (!isAccessRefusalUiError(error)) dispatch({ type: "SET_BOOT_ERROR", payload: error });
       dispatch({
         type: "SET_PAGE_ERROR",
         payload: formatUiError(error, "Could not initialize label designer."),
