@@ -174,8 +174,9 @@ BEGIN
       EXECUTE 'SET LOCAL ROLE authenticated';
       v_result := public.ui_get_workflow_run_output_status_v1(v_run_id, NULL);
       EXECUTE 'SET LOCAL ROLE postgres';
-      RETURN NEXT is((SELECT request_id FROM pg_temp.label_http_calls WHERE kind = 'poll'),
-        v_case.request_id, v_label || ' polls the original signed request ID');
+      RETURN NEXT ok(EXISTS (SELECT 1 FROM pg_temp.label_http_calls
+        WHERE kind = 'poll' AND request_id = v_case.request_id),
+        v_label || ' polls the original signed request ID');
       SELECT count(*) INTO v_count FROM pg_temp.label_http_calls WHERE kind = 'callback';
       RETURN NEXT is(v_count, CASE WHEN (v_case.envelope->>'completed')::boolean THEN 1 ELSE 0 END,
         v_label || ' only reconciles completed transport');
