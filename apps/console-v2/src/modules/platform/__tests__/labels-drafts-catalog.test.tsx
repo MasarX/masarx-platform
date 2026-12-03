@@ -8,8 +8,11 @@ import * as api from '@/lib/api';
 import type { IdentityProviderMockValue } from '@/lib/identity';
 import { englishT, fill } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/platform-labels';
+import { draftStatusName } from '@masarx/ui/label-designer/utils';
 
 const AR = ar.platformLabels;
+// Draft status names live in the shared ui.labelDesigner catalog; written out here.
+const AR_DRAFT_STATUS = { draft: 'مسودة', published: 'منشور', archived: 'مؤرشف' } as const;
 const REAL_GET_LOOKUPS = api.getLookups;
 const REAL_UI_LIST_RESOURCE = api.ui_list_resource_v1;
 const SCOPES = ['tenant', 'client', 'sender'] as const;
@@ -83,12 +86,12 @@ describe('Labels drafts, scopes and statuses in Arabic', () => {
     ].join(' - ')}$`);
     for (const status of ['draft', 'published', 'archived'] as const) {
       const card = await screen.findByTestId(`label-design-draft-draft_catalog_${status}`);
-      expect(within(card).getByText(AR.labelDesign.draftStatuses[status])).toBeInTheDocument();
+      expect(within(card).getByText(AR_DRAFT_STATUS[status])).toBeInTheDocument();
       expect(within(card).queryByText(status)).toBeNull();
       expect(within(card).getByText(summary)).toBeInTheDocument();
     }
     // English keeps today's wording, so the existing English assertions in labels.test.tsx still hold.
-    expect(englishT('platformLabels.labelDesign.draftStatuses.published')).toBe('published');
+    expect(draftStatusName('published', 'en')).toBe('published');
     expect(englishT('platformLabels.labelDesign.sampleField')).toBe('Sample field {value}');
   });
 
@@ -130,7 +133,7 @@ describe('Labels drafts, scopes and statuses in Arabic', () => {
     expect(composer.getByDisplayValue(AR.labelDesign.changeReason[scope])).toBeInTheDocument();
 
     await user.click(composer.getByTestId('label-design-shared-create-draft'));
-    await waitFor(() => expect(screen.getByTestId('label-design-save-readback')).toHaveTextContent(AR.labelDesign.draftStatuses.draft));
+    await waitFor(() => expect(screen.getByTestId('label-design-save-readback')).toHaveTextContent(AR_DRAFT_STATUS.draft));
     const publish = composer.getByTestId('label-design-shared-publish-draft');
     await waitFor(() => expect(publish).toBeEnabled());
     await user.click(publish);
@@ -140,11 +143,11 @@ describe('Labels drafts, scopes and statuses in Arabic', () => {
     });
     await waitFor(() => {
       const readback = screen.getByTestId('label-design-save-readback');
-      expect(readback).toHaveTextContent(AR.labelDesign.draftStatuses.published);
+      expect(readback).toHaveTextContent(AR_DRAFT_STATUS.published);
       expect(readback).toHaveTextContent(AR.labelDesign.scopes[scope]);
       expect(readback).not.toHaveTextContent(/published|Tenant|Client|Sender/);
     });
-    expect(composer.getByTestId('label-design-shared-draft-select')).toHaveTextContent(`• ${AR.labelDesign.draftStatuses.published}`);
+    expect(composer.getByTestId('label-design-shared-draft-select')).toHaveTextContent(`• ${AR_DRAFT_STATUS.published}`);
     expect(englishT(`platformLabels.labelDesign.changeReason.${scope}`)).toBe(`Activate ${scope} label design from Console V2`);
   });
 
@@ -165,5 +168,17 @@ describe('Labels drafts, scopes and statuses in Arabic', () => {
     expect(card).toHaveTextContent(fill(AR.labelRendererReadinessCard.provider, { value: AR.labelRendererReadinessCard.statuses.ready }));
     expect(card).toHaveTextContent(fill(AR.labelRendererReadinessCard.printerCertification, { value: AR.labelRendererReadinessCard.statuses.missing }));
     expect(englishT('platformLabels.labelRendererReadinessCard.statuses.ready')).toBe('Ready');
+  });
+
+  it.each([
+    ['en', 'shipping'],
+    ['ar', 'شحن'],
+  ] as const)('names the draft card label type in %s', async (locale, typeName) => {
+    mockLabelDesignBackend([draftRow('draft')]);
+    renderWithProviders(<LabelsModule />, { locale, identity });
+
+    const card = await screen.findByTestId('label-design-draft-draft_catalog_draft');
+    expect(within(card).getByText(typeName)).toBeInTheDocument();
+    if (locale === 'ar') expect(within(card).queryByText('shipping')).toBeNull();
   });
 });

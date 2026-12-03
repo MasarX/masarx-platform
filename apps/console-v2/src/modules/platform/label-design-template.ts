@@ -48,15 +48,21 @@ export function operatorTokenLabel(value: string | null | undefined): string {
     .replace(/\b(Dpi|Url|Id|Api|Rpc|Sql|Rls)\b/g, (match) => match.toUpperCase());
 }
 
-// The catalog maps hold only the known scope types and draft statuses, so an unknown value falls back to its own token.
+// The catalog maps hold only the known values, so an unknown value falls back to its own token.
 export function labelDesignScopeName(t: Translate, scopeType: string | null | undefined): string {
   const value = nonEmptyString(scopeType);
   return value ? t(`platformLabels.labelDesign.scopes.${value}`, operatorTokenLabel(value)) : '-';
 }
 
-export function labelDesignDraftStatusName(t: Translate, status: string | null | undefined): string {
-  const value = nonEmptyString(status);
-  return value ? t(`platformLabels.labelDesign.draftStatuses.${value}`, value) : '-';
+export function labelTargetTypeName(t: Translate, targetType: string | null | undefined): string {
+  const value = nonEmptyString(targetType);
+  return value ? t(`platformLabels.labelDesign.targetTypes.${value}`, operatorTokenLabel(value)) : '-';
+}
+
+/** Name of a print request, target or scope status (`statuses`) or a label or unit type (`types`); English shows the token with spaces. */
+export function labelTokenName(t: Translate, group: 'statuses' | 'types', token: string | null | undefined): string {
+  const value = nonEmptyString(token);
+  return value ? t(`platformLabels.labelDesign.${group}.${value}`, value.replace(/_/g, ' ')) : '-';
 }
 
 /** Default draft name for a label type or template key; also used to tell an untouched default from an operator's name. */
@@ -161,7 +167,7 @@ export function labelDesignTemplateSummary(
   };
 }
 
-export function describeDraftError(error?: Record<string, unknown> | null): string {
-  if (!error) return 'Unknown label designer error';
-  return String(error.message ?? error.code ?? 'Unknown label designer error');
+/** The result's message, which the data source already translates; a bare error code is a machine value, so it shows the catalog text instead. */
+export function describeDraftError(t: Translate, error?: Record<string, unknown> | null): string {
+  return nonEmptyString(error?.message) ?? t('platformLabels.labelDesign.errors.unknown');
 }

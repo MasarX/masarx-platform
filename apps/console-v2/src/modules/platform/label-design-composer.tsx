@@ -3,6 +3,7 @@ import { createUiTranslator } from '@masarx/ui/i18n';
 import { DraftWorkflow } from '@masarx/ui/label-designer/draft-workflow';
 import { PreviewPanel } from '@masarx/ui/label-designer/preview-panel';
 import type { DraftRow, ShipmentBoxOption, ShipmentOption } from '@masarx/ui/label-designer/types';
+import { draftStatusName } from '@masarx/ui/label-designer/utils';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
@@ -29,7 +30,6 @@ import {
   nonEmptyString,
   objectRecord,
   labelDesignDefaultDraftName,
-  labelDesignDraftStatusName,
   labelDesignScopeName,
   specDisplayName,
   pageFromSpec,
@@ -519,7 +519,7 @@ export function LabelDesignComposer({
       });
 
     if (!result.ok || !result.draft?.id) {
-      setError(describeDraftError(result.error));
+      setError(describeDraftError(appT, result.error));
       return null;
     }
 
@@ -539,7 +539,7 @@ export function LabelDesignComposer({
     if (!validation.ok) {
       const detail = validation.errors.length
         ? validation.errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(validation.error);
+        : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
     }
@@ -553,7 +553,7 @@ export function LabelDesignComposer({
     if (!published.ok) {
       const detail = published.validation_errors?.length
         ? published.validation_errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(published.error);
+        : describeDraftError(appT, published.error);
       setError(t('publishFailed', { detail }));
       return;
     }
@@ -588,7 +588,7 @@ export function LabelDesignComposer({
         shipment_box_id: selectedPreviewShipmentBoxId || null,
       });
       if (!result.ok || !result.payload) {
-        setError(t('sampleFailed', { detail: describeDraftError(result.error) }));
+        setError(t('sampleFailed', { detail: describeDraftError(appT, result.error) }));
         return;
       }
       setSamplePayloadText(formatJson(result.payload));
@@ -615,7 +615,7 @@ export function LabelDesignComposer({
       });
       setPreviewResponseText(formatJson(result));
       if (!result.ok) {
-        setError(t('previewFailed', { detail: describeDraftError(result.error) }));
+        setError(t('previewFailed', { detail: describeDraftError(appT, result.error) }));
         return;
       }
       pushToast(t('previewRendered', { id: savedDraft.id }), 'good');
@@ -703,7 +703,7 @@ export function LabelDesignComposer({
     if (!validation.ok) {
       const detail = validation.errors.length
         ? validation.errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(validation.error);
+        : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
     }
@@ -719,7 +719,7 @@ export function LabelDesignComposer({
         <div className="dt-toolbar" data-testid="label-design-save-readback" style={{ marginBottom: '8px' }}>
           <span className="eyebrow">{t('draftConfirmation')}</span>
           <Chip label={t('draftId', { id: lastSavedDraftId })} size="xs" kind="good" />
-          <Chip label={t('draftStatus', { status: labelDesignDraftStatusName(appT, currentDraft?.status ?? 'draft') })} size="xs" />
+          <Chip label={t('draftStatus', { status: draftStatusName(currentDraft?.status ?? 'draft', locale) })} size="xs" />
           {publishedReadback ? (
             <>
               <Chip label={t('settingsVersion', { version: publishedReadback.settingsVersionId ?? '-' })} size="xs" kind="good" />
@@ -782,7 +782,6 @@ export function LabelDesignComposer({
           busyAction={designerBusyAction}
           selectedScope={sharedSelectedScope}
           drafts={sharedDesignerDrafts}
-          formatStatus={(status) => labelDesignDraftStatusName(appT, status)}
           selectedDraftId={currentDraft?.id ?? ''}
           draftName={draftName}
           labelType={labelType}

@@ -3444,7 +3444,12 @@
         "tabVisual": "مرئي",
         "tabCode": "كود",
         "loadingVisualEditor": "جارٍ تحميل المحرر المرئي…",
-        "visualEditorFailed": "تعذّر تحميل المحرر المرئي. انتقل إلى تبويب «كود» لمتابعة التحرير."
+        "visualEditorFailed": "تعذّر تحميل المحرر المرئي. انتقل إلى تبويب «كود» لمتابعة التحرير.",
+        "statuses": {
+          "draft": "مسودة",
+          "published": "منشور",
+          "archived": "مؤرشف"
+        }
       },
       "preview": {
         "title": "المعاينة",
