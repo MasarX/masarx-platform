@@ -11,7 +11,7 @@ const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, RUNNER_ENVIRONMENT, RUNNER_TEMP, SWEE
 const consoleJourneys = process.env.SWEEP_CONSOLE_JOURNEYS === '1';
 const portalJourneys = process.env.SWEEP_PORTAL_JOURNEYS === '1';
 const supportedEvent = GITHUB_EVENT_NAME === 'pull_request' ||
-  (portalJourneys && GITHUB_EVENT_NAME === 'merge_group');
+  (portalJourneys && ['merge_group', 'schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME));
 if (GITHUB_ACTIONS !== 'true' || !supportedEvent ||
     RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP || !['en', 'ar'].includes(SWEEP_LOCALE)) {
   throw new Error('Preview sweep requires a supported GitHub-hosted job');
