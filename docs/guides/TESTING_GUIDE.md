@@ -163,6 +163,10 @@ and applies only the [file-specific runner exceptions](../../config/ci/hosted-in
 The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
 uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
 connected glyphs and right-to-left positioning in the stored label PDF.
+For an HTTP failure, open the shard's pgtap summary artifact and find the
+request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
+`labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
+access row to read the upstream status and response time.
 
 The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
 sign in through the disposable stack's loopback gateway. They check that Integration

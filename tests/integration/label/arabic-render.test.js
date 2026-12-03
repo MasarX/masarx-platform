@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync } = require('node:fs');
 const fontkit = require('@pdf-lib/fontkit');
 const { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } = require('pdf-lib');
 const { Client } = require('pg');
+const { sanitize } = require('../../../scripts/ci-hosted/diagnostics.cjs');
 const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
 const { createServiceClient, removeStoragePaths } = require('../../../scripts/utils/supabase-storage');
 const { assertEnv } = require('../../utils/test-env');
@@ -116,17 +117,37 @@ test('renders connected Arabic glyphs in right-to-left order in a shipment label
   }]);
 
   const url = new URL('/functions/v1/label-renderer', SUPABASE_URL).href;
+  const requestId = randomUUID();
+  const headers = { ...await signedRendererHeaders(url), 'content-type': 'application/json',
+    'x-masarx-test-request-id': requestId };
+  const startedAt = new Date().toISOString();
   const response = await fetch(url, {
     method: 'POST',
-    headers: { ...await signedRendererHeaders(url), 'content-type': 'application/json' },
+    headers,
     body: JSON.stringify({ organization_id: orgId, job_id: jobId }),
   });
   let httpFailure;
   if (response.status !== 200) {
-    // Keep the failure source visible without printing arbitrary response content.
     const handled = response.headers.get('x-masarx-edge-function') === 'label-renderer'
       && response.headers.get('x-masarx-renderer-transport') === '1';
-    const failure = await response.json().catch(() => null);
+    const text = await response.text().catch(() => null);
+    let failure;
+    try { failure = JSON.parse(text); } catch { /* The gateway can also send a plain-text error. */ }
+    if (process.env.LABEL_RENDER_FAILURE_FILE) {
+      const safeHeaders = new Set([
+        'content-length', 'content-type', 'date', 'sb-error-code', 'server', 'via',
+        'x-kong-proxy-latency', 'x-kong-response-latency', 'x-kong-upstream-latency',
+        'x-masarx-edge-function', 'x-masarx-renderer-transport',
+      ]);
+      const result = {
+        requestId, startedAt, endedAt: new Date().toISOString(), status: response.status,
+        headers: Object.fromEntries([...response.headers].map(([name, value]) =>
+          [name, safeHeaders.has(name) ? sanitize(value) : '[REDACTED]'])),
+        body: text === null ? null : Buffer.from(sanitize(text)).subarray(0, 2048).toString('utf8'),
+      };
+      try { writeFileSync(process.env.LABEL_RENDER_FAILURE_FILE, JSON.stringify(result), { mode: 0o600 }); }
+      catch { console.warn('Could not save label renderer HTTP diagnostics for request ' + requestId); }
+    }
     const signatures = new Map([
       ['Renderer signing key is unavailable', 'renderer signing key unavailable'],
       ['name resolution failed', 'gateway DNS failure'],
@@ -139,7 +160,7 @@ test('renders connected Arabic glyphs in right-to-left order in a shipment label
       ?? signatures.get(failure?.code ?? response.headers.get('sb-error-code'))
       ?? 'unclassified response';
     httpFailure = 'Expected HTTP 200 from label renderer, received HTTP ' + response.status
-      + ' (renderer handler marker ' + (handled ? 'present' : 'absent') + ', ' + signature + ')';
+      + ' (request ' + requestId + ', renderer handler marker ' + (handled ? 'present' : 'absent') + ', ' + signature + ')';
   }
   assert.equal(response.status, 200, httpFailure);
   const { status, job_id: resultId, file_url: fileUrl, reason } = await response.json();
