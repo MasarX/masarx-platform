@@ -8,7 +8,7 @@ import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
-import { fillNodes, useI18n } from '@/lib/i18n';
+import { fillNodes, resolveIntlLocale, useI18n } from '@/lib/i18n';
 import {
   useCreateLabelDesignDraft,
   useDeleteLabelDesignerAsset,
@@ -242,7 +242,7 @@ export function LabelDesignComposer({
   onClose: () => void;
 }) {
   const { locale, fmtNumber } = useI18n();
-  const t = createUiTranslator('ui.labelDesigner.studio', { locale });
+  const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
   const validateDraft = useValidateLabelDesignDraft();
@@ -852,7 +852,7 @@ export function LabelDesignComposer({
               <div className="state__hint mono" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
                 {assetsQuery.isLoading
                   ? t('loadingAssets')
-                  : t('assetsAvailable', { count: availableAssets.length, formattedCount: fmtNumber(availableAssets.length) })}
+                  : t('assetsAvailable', { count: availableAssets.length })}
               </div>
             </div>
           </div>

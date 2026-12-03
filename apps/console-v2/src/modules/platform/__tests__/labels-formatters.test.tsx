@@ -125,6 +125,9 @@ describe.each(LOCALES)('label formatters in $intlLocale', ({ locale, intlLocale 
 
   it('groups the published numeric version in the designer', async () => {
     vi.spyOn(navigator, 'languages', 'get').mockReturnValue([intlLocale]);
+    vi.spyOn(api, 'label_designer_list_assets').mockResolvedValue({
+      ok: true, assets: [{ name: 'Sample asset', path: 'assets/sample.png' }],
+    });
     vi.spyOn(api, 'label_designer_update_draft').mockResolvedValue({ ok: true, draft });
     vi.spyOn(api, 'label_designer_validate_label_design_draft').mockResolvedValue({ ok: true, errors: [] });
     vi.spyOn(api, 'label_designer_publish_label_design_draft').mockResolvedValue({
@@ -143,6 +146,12 @@ describe.each(LOCALES)('label formatters in $intlLocale', ({ locale, intlLocale 
       />,
       { locale },
     );
+
+    if (locale === 'ar') {
+      const assets = within(screen.getByTestId('label-designer-asset-workbench'));
+      const count = new Intl.NumberFormat(intlLocale).format(1);
+      expect(await assets.findByText(`عدد الأصول المتاحة في المصمم: ${count}`)).toBeInTheDocument();
+    }
 
     await userEvent.setup().click(screen.getByTestId('label-design-shared-publish-draft'));
     const readback = screen.getByTestId('label-design-save-readback');
