@@ -25,6 +25,8 @@ type QueryState = {
   isPending: boolean;
   isError: boolean;
   isPaused: boolean;
+  // The device connection; defaults to the web rule, offline exactly when the query is paused
+  online?: boolean;
   refetch: jest.Mock;
 };
 type Element = React.ReactElement<Record<string, unknown>>;
@@ -77,7 +79,7 @@ beforeAll(() => {
     return {
       ...actual,
       get MOBILE_V2_PREVIEW_CONNECTIVITY() {
-        return { ...actual.MOBILE_V2_PREVIEW_CONNECTIVITY, online: !query.isPaused };
+        return { ...actual.MOBILE_V2_PREVIEW_CONNECTIVITY, online: query.online ?? !query.isPaused };
       },
     };
   });
@@ -181,7 +183,8 @@ const copy = [
     retrying: "Retrying scan settings...",
     failed: "Scan settings did not load. Select Retry to scan parcels.",
     retryFailed: "Retry failed. Select Retry to load scan settings.",
-    offline: "Reconnect to the internet, then select Retry",
+    offline: "Reconnect to the internet, then select Retry.",
+    offlineRetryFailed: "Still offline. Retry failed.",
     scan: { stop: "Scan parcel", pickup: "Scan parcel barcode" },
     manual: "Add manually",
     pickupNotAllowed: "Scanning is not allowed for this pickup.",
@@ -194,7 +197,8 @@ const copy = [
     retrying: "جارٍ إعادة محاولة تحميل إعدادات المسح...",
     failed: "تعذّر تحميل إعدادات المسح. اختر «إعادة المحاولة» لمسح الطرود.",
     retryFailed: "تعذّرت إعادة المحاولة. اختر «إعادة المحاولة» لتحميل إعدادات المسح.",
-    offline: "أعد الاتصال بالإنترنت ثم اختر «إعادة المحاولة»",
+    offline: "أعد الاتصال بالإنترنت ثم اختر «إعادة المحاولة».",
+    offlineRetryFailed: "لا يزال الاتصال مقطوعًا. تعذّرت إعادة المحاولة.",
     scan: { stop: "مسح الطرد", pickup: "مسح باركود الطرد" },
     manual: "إضافة يدويًا",
     pickupNotAllowed: "المسح غير مسموح به لهذا الاستلام.",
@@ -293,6 +297,38 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     } else {
       fireEvent.click(scanButton(surface));
     }
+    expectRoute(surface, "scan");
+  });
+
+  test.each([
+    ["stop", "native"], ["pickup", "native"],
+    ["stop", "web"], ["pickup", "web"],
+  ] as const)("%s keeps Retry available offline (%s), announces the failed attempt and clears it once the settings load", async (surface, offlineMode) => {
+    // Native: the query is not paused and the fetch fails fast. Web: the query is paused and the fetch waits for the network.
+    const refetch = offlineMode === "native"
+      ? jest.fn().mockResolvedValue({ isError: true })
+      : jest.fn(() => new Promise<{ isError: boolean }>(() => undefined));
+    const update = mount(surface, offlineMode === "native" ? { online: false, refetch } : { isPaused: true, refetch });
+    expectUnavailable(surface);
+    expect(screen.getByText(labels.offline).getAttribute("aria-live")).toBe("polite");
+
+    const retry = screen.getByRole("button", { name: labels.retry });
+    await act(async () => { fireEvent.click(retry); });
+    expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false });
+    expect(screen.queryByText(labels.offline)).toBeNull();
+    expect(screen.getByText(labels.offlineRetryFailed).getAttribute("aria-live")).toBe("polite");
+    expect(retry.getAttribute("aria-disabled")).not.toBe("true");
+    expectUnavailable(surface);
+
+    await act(async () => { fireEvent.click(retry); });
+    expect(refetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(labels.offlineRetryFailed).getAttribute("aria-live")).toBe("polite");
+    expectUnavailable(surface);
+
+    update({ data: allowed, isPending: false });
+    expect(screen.queryByText(labels.offlineRetryFailed)).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.retry })).toBeNull();
+    fireEvent.click(scanButton(surface));
     expectRoute(surface, "scan");
   });
 

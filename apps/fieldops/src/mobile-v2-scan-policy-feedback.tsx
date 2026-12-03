@@ -24,7 +24,7 @@ type ScanPolicyQuery = {
 };
 
 export interface MobileV2ScanPolicyNotice {
-  readonly status: "pending" | "offline" | "failed" | "retrying" | "retry_failed";
+  readonly status: "pending" | "offline" | "failed" | "retrying" | "retry_failed" | "offline_retry_failed";
   readonly retrying: boolean;
   readonly onRetry: () => void;
 }
@@ -43,16 +43,23 @@ export function useMobileV2ScanPolicyControls(
   const scope = React.useMemo(() => ({ queryScope, loaded }), [queryScope, loaded]);
   const [retry, setRetry] = React.useState<{ scope: typeof scope; status: "fetching" | "failed" }>();
   const retryInFlight = React.useRef<typeof scope | undefined>(undefined);
+  const offline = !online || query.isPaused;
 
   async function retryPolicy(): Promise<void> {
-    if (retryInFlight.current === scope) return;
+    if (retryInFlight.current === scope && !offline) return;
     retryInFlight.current = scope;
     setRetry({ scope, status: "fetching" });
     let failed: boolean;
     try {
       // Join an initial load that is already in flight
-      const result = await query.refetch({ cancelRefetch: false });
-      failed = result.isError;
+      const request = query.refetch({ cancelRefetch: false });
+      if (offline) {
+        // A paused fetch waits for the network, so this tap fails now and the fetch resumes on reconnect
+        request.catch(() => undefined);
+        failed = true;
+      } else {
+        failed = (await request).isError;
+      }
     } catch {
       failed = true;
     }
@@ -63,11 +70,12 @@ export function useMobileV2ScanPolicyControls(
   }
 
   const retryState = retry?.scope === scope ? retry.status : "idle";
-  const retrying = retryState === "fetching";
+  // Retry stays available offline, so each tap there reports its result
+  const retrying = retryState === "fetching" && !offline;
   const notice: MobileV2ScanPolicyNotice | undefined = target === "unavailable" ? {
-    status: !online || query.isPaused ? "offline"
-      : retrying ? "retrying"
-      : retryState === "failed" ? "retry_failed"
+    status: retrying ? "retrying"
+      : retryState === "failed" ? (offline ? "offline_retry_failed" : "retry_failed")
+      : offline ? "offline"
       : query.isError ? "failed"
       : "pending",
     retrying,
@@ -88,6 +96,7 @@ export function MobileV2ScanPolicyFeedback({ notice, theme, locale }: {
     failed: copy.scanPolicyFailed,
     retrying: copy.scanPolicyRetrying,
     retry_failed: copy.scanPolicyRetryFailed,
+    offline_retry_failed: copy.scanPolicyOfflineRetryFailed,
   }[notice.status];
   const style = { fontFamily: MOBILE_V2_FONT_SANS, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body };
 
