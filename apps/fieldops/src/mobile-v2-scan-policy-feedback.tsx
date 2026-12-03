@@ -29,28 +29,40 @@ export interface MobileV2ScanPolicyNotice {
   readonly onRetry: () => void;
 }
 
-export function useMobileV2ScanPolicyControls(query: ScanPolicyQuery, platform: MobilePlatform, online: boolean) {
+export function useMobileV2ScanPolicyControls(
+  query: ScanPolicyQuery,
+  platform: MobilePlatform,
+  online: boolean,
+  queryScope: string,
+) {
   const { data } = query;
+  const loaded = data !== undefined;
   const modes = React.useMemo(() => resolveMobileV2StopScanModes(data, platform), [data, platform]);
-  const target = mobileV2StopScanTapTarget(modes, data === undefined ? "unknown" : "loaded");
-  const [retryState, setRetryState] = React.useState<"idle" | "fetching" | "failed">("idle");
-  const retryInFlight = React.useRef(false);
+  const target = mobileV2StopScanTapTarget(modes, loaded ? "loaded" : "unknown");
+  // A load or scope change retires the previous Retry, including any late result
+  const scope = React.useMemo(() => ({ queryScope, loaded }), [queryScope, loaded]);
+  const [retry, setRetry] = React.useState<{ scope: typeof scope; status: "fetching" | "failed" }>();
+  const retryInFlight = React.useRef<typeof scope | undefined>(undefined);
 
   async function retryPolicy(): Promise<void> {
-    if (retryInFlight.current) return;
-    retryInFlight.current = true;
-    setRetryState("fetching");
+    if (retryInFlight.current === scope) return;
+    retryInFlight.current = scope;
+    setRetry({ scope, status: "fetching" });
+    let failed: boolean;
     try {
       // Join an initial load that is already in flight
       const result = await query.refetch({ cancelRefetch: false });
-      setRetryState(result.isError ? "failed" : "idle");
+      failed = result.isError;
     } catch {
-      setRetryState("failed");
-    } finally {
-      retryInFlight.current = false;
+      failed = true;
+    }
+    if (retryInFlight.current === scope) {
+      retryInFlight.current = undefined;
+      setRetry(failed ? { scope, status: "failed" } : undefined);
     }
   }
 
+  const retryState = retry?.scope === scope ? retry.status : "idle";
   const retrying = retryState === "fetching";
   const notice: MobileV2ScanPolicyNotice | undefined = target === "unavailable" ? {
     status: !online || query.isPaused ? "offline"
@@ -74,7 +86,7 @@ export function MobileV2ScanPolicyFeedback({ notice, theme, locale }: {
     pending: null,
     offline: copy.scanPolicyOffline,
     failed: copy.scanPolicyFailed,
-    retrying: copy.scanPolicyLoading,
+    retrying: copy.scanPolicyRetrying,
     retry_failed: copy.scanPolicyRetryFailed,
   }[notice.status];
   const style = { fontFamily: MOBILE_V2_FONT_SANS, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body };

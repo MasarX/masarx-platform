@@ -1,11 +1,14 @@
 /** @jest-environment jsdom */
 import { dirname } from "node:path";
 import * as React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { hashKey } from "@tanstack/react-query";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_PICKUPS } from "../../../apps/fieldops/src/fixtures/mobile-v2-pickups-fixtures";
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
+import type { MobileV2RpcContext } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import type { MobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
+import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const rpcModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
@@ -64,7 +67,10 @@ beforeAll(() => {
   } catch {
     // The module-name mock covers hoisted installs
   }
-  jest.doMock("../../../apps/fieldops/src/mobile-v2-icon", () => ({ FxIcon: () => null }));
+  jest.doMock("../../../apps/fieldops/src/mobile-v2-icon", () => ({
+    FxIcon: ({ name, color }: { name: string; color: string }) =>
+      name === "scan" ? <span data-scan-color={color} /> : null,
+  }));
   const connectivityModule = "../../../apps/fieldops/src/mobile-v2-connectivity";
   jest.doMock(connectivityModule, () => {
     const actual = jest.requireActual(connectivityModule) as typeof import("../../../apps/fieldops/src/mobile-v2-connectivity");
@@ -120,7 +126,6 @@ beforeAll(() => {
   });
   jest.doMock(themeModule, () => {
     const actual = jest.requireActual(themeModule) as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
-    const { MOBILE_V2_THEMES } = jest.requireActual("../../../apps/fieldops/src/mobile-v2-themes");
     const { MOBILE_V2_DEFAULT_DISPLAY_PREFS } = jest.requireActual("../../../apps/fieldops/src/mobile-v2-display-prefs");
 
     // Run the real preview body and mount its selected detail, without unrelated shell chrome
@@ -174,9 +179,9 @@ const copy = [
     unavailable: "Scan settings unavailable",
     retry: "Retry",
     retrying: "Retrying scan settings...",
-    failed: "Scan settings did not load. Reload them to scan parcels.",
-    retryFailed: "Retry failed. Try again to load scan settings.",
-    offline: "Reconnect to the internet, then retry",
+    failed: "Scan settings did not load. Select Retry to scan parcels.",
+    retryFailed: "Retry failed. Select Retry to load scan settings.",
+    offline: "Reconnect to the internet, then select Retry",
     scan: { stop: "Scan parcel", pickup: "Scan parcel barcode" },
     manual: "Add manually",
     pickupNotAllowed: "Scanning is not allowed for this pickup.",
@@ -187,9 +192,9 @@ const copy = [
     unavailable: "إعدادات المسح غير متاحة",
     retry: "إعادة المحاولة",
     retrying: "جارٍ إعادة محاولة تحميل إعدادات المسح...",
-    failed: "تعذّر تحميل إعدادات المسح. أعد تحميلها لمسح الطرود.",
-    retryFailed: "تعذّرت إعادة المحاولة. حاول مجددًا لتحميل إعدادات المسح.",
-    offline: "أعد الاتصال بالإنترنت ثم حاول مرة أخرى",
+    failed: "تعذّر تحميل إعدادات المسح. اختر «إعادة المحاولة» لمسح الطرود.",
+    retryFailed: "تعذّرت إعادة المحاولة. اختر «إعادة المحاولة» لتحميل إعدادات المسح.",
+    offline: "أعد الاتصال بالإنترنت ثم اختر «إعادة المحاولة»",
     scan: { stop: "مسح الطرد", pickup: "مسح باركود الطرد" },
     manual: "إضافة يدويًا",
     pickupNotAllowed: "المسح غير مسموح به لهذا الاستلام.",
@@ -214,22 +219,41 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     expect(screen.queryByText(labels.manual)).toBeNull();
   }
 
-  test.each(["stop", "pickup"] as const)("%s blocks a pending policy, then uses the loaded modes", (surface) => {
-    const update = mount(surface, {});
+  test.each(["stop", "pickup"] as const)("%s retries a pending policy once, then uses the loaded modes", async (surface) => {
+    let finish: (result: { isError: boolean }) => void = () => { throw new Error("No retry request"); };
+    const refetch = jest.fn(() => new Promise<{ isError: boolean }>((resolve) => { finish = resolve; }));
+    const update = mount(surface, { refetch });
     expectUnavailable(surface);
     expect(screen.getByText(labels.unavailable).getAttribute("aria-live")).toBe("polite");
+    if (surface === "stop") {
+      expect(scanButton(surface).querySelector("[data-scan-color]")?.getAttribute("data-scan-color"))
+        .toBe(MOBILE_V2_THEMES.hivis.muted);
+    }
+
+    const retry = screen.getByRole("button", { name: labels.retry });
+    fireEvent.click(retry);
+    expect(screen.getByText(labels.retrying).getAttribute("aria-live")).toBe("polite");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false });
+    await act(async () => finish({ isError: false }));
 
     update({ data: allowed, isPending: false });
     expect(screen.queryByText(labels.unavailable)).toBeNull();
     expect(screen.queryByText(labels.manual)).toBeNull();
+    if (surface === "stop") {
+      expect(scanButton(surface).querySelector("[data-scan-color]")?.getAttribute("data-scan-color"))
+        .toBe(MOBILE_V2_THEMES.hivis.accent);
+    }
     fireEvent.click(scanButton(surface));
     expectRoute(surface, "scan");
   });
 
-  test.each(["stop", "pickup"] as const)("%s shows a second failure and keeps Retry available", async (surface) => {
+  test.each(["stop", "pickup"] as const)("%s shows a second failure until the settings load", async (surface) => {
     let finish: (result: { isError: boolean }) => void = () => { throw new Error("No retry request"); };
     const refetch = jest.fn(() => new Promise<{ isError: boolean }>((resolve) => { finish = resolve; }));
-    mount(surface, { isPending: false, isError: true, refetch });
+    const update = mount(surface, { isPending: false, isError: true, refetch });
     expectUnavailable(surface);
     expect(screen.getByText(labels.failed).getAttribute("aria-live")).toBe("assertive");
 
@@ -245,6 +269,15 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     expect(screen.getByText(labels.retryFailed).getAttribute("aria-live")).toBe("assertive");
     expectUnavailable(surface);
     expect(retry.getAttribute("aria-disabled")).not.toBe("true");
+
+    update({ data: allowed, isError: false });
+    expect(screen.queryByText(labels.retryFailed)).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.retry })).toBeNull();
+
+    update({ data: undefined, isPending: true, isError: false });
+    expectUnavailable(surface);
+    expect(screen.getByText(labels.unavailable).getAttribute("aria-live")).toBe("polite");
+    expect(screen.queryByText(labels.retryFailed)).toBeNull();
   });
 
   test.each(["stop", "pickup"] as const)("%s explains offline with no cache and uses the cached policy when available", (surface) => {
@@ -283,4 +316,46 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
       expectRoute(surface, "proof");
     }
   });
+});
+
+test.each([
+  ["role", { activeRole: "rider" }],
+  ["context", { policyContext: { organization_id: "fixture-tenant-b" } }],
+] as const)("Retry resets on a %s change and ignores a late result", async (_scope, nextScope) => {
+  const { fieldopsPolicyScope } = require(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+  const { useMobileV2ScanPolicyControls } = require("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback") as
+    typeof import("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback");
+  const initialScope: MobileV2RpcContext = {
+    supabase: null,
+    activeRole: "driver",
+    policyContext: { organization_id: "fixture-tenant-a" },
+  };
+  let finish: (result: { isError: boolean }) => void = () => { throw new Error("No retry request"); };
+  const oldRefetch = jest.fn()
+    .mockResolvedValueOnce({ isError: true })
+    .mockImplementationOnce(() => new Promise<{ isError: boolean }>((resolve) => { finish = resolve; }));
+  const newRefetch = jest.fn().mockResolvedValue({ isError: true });
+  const { result, rerender } = renderHook(
+    ({ scope, query }) => useMobileV2ScanPolicyControls(query, "android", true, hashKey(fieldopsPolicyScope(scope))),
+    { initialProps: { scope: initialScope, query: { data: undefined, isError: true, isPaused: false, refetch: oldRefetch } } },
+  );
+
+  await act(async () => { result.current.notice?.onRetry(); });
+  expect(result.current.notice?.status).toBe("retry_failed");
+  act(() => { result.current.notice?.onRetry(); });
+  expect(result.current.notice?.status).toBe("retrying");
+
+  rerender({
+    scope: { ...initialScope, ...nextScope },
+    query: { data: undefined, isError: false, isPaused: false, refetch: newRefetch },
+  });
+  expect(result.current.notice?.status).toBe("pending");
+  expect(result.current.notice?.retrying).toBe(false);
+
+  await act(async () => { result.current.notice?.onRetry(); });
+  expect(newRefetch).toHaveBeenCalledTimes(1);
+  expect(result.current.notice?.status).toBe("retry_failed");
+
+  await act(async () => finish({ isError: false }));
+  expect(result.current.notice?.status).toBe("retry_failed");
 });

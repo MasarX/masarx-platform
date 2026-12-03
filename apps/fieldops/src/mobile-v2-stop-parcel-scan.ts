@@ -90,17 +90,12 @@ export function resolveMobileV2StopScanReasons(input: {
     }));
 }
 
-/**
- * Proof capture requires an explicitly loaded policy with no scan mode
- * Callers that supply only resolved modes can open the scan sheet
- */
 export function mobileV2StopScanTapTarget(
   modes: ReadonlyArray<MobileScanEntryMode>,
-  policyState?: "unknown" | "loaded",
+  policyState: "unknown" | "loaded",
 ): "scan_sheet" | "proof_capture" | "unavailable" {
-  if (policyState === "unknown") return "unavailable";
-  if (modes.length > 0) return "scan_sheet";
-  return policyState === "loaded" ? "proof_capture" : "unavailable";
+  if (policyState !== "loaded") return "unavailable";
+  return modes.length > 0 ? "scan_sheet" : "proof_capture";
 }
 
 function metaText(task: Pick<MobileV2Task, "meta">, key: string): string | null {

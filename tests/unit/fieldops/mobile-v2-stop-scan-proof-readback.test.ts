@@ -196,7 +196,7 @@ describe("FieldOps preview screen scan and proof routing (#602)", () => {
 
   test("routes the stop scan tap only when the policy is known", () => {
     expect(source).toMatch(
-      /const \{ modes: stopScanModes, target: stopScanTarget, notice: scanPolicyNotice \} =\s*useMobileV2ScanPolicyControls\(scanPolicyQuery, stopScanPlatform, online\);/,
+      /const \{ modes: stopScanModes, target: stopScanTarget, notice: scanPolicyNotice \} =\s*useMobileV2ScanPolicyControls\(scanPolicyQuery, stopScanPlatform, online, scanPolicyScope\);/,
     );
     expect(source).toMatch(
       /scanPolicyNotice=\{scanPolicyNotice\}\s*onScanParcel=\{stopScanTarget === "unavailable" \? undefined : \(\) => \{\s*if \(stopScanTarget === "scan_sheet"\) \{\s*setPodFailSheetOpen\(false\);\s*setStopScanStatus\(null\);\s*setStopScanSheetOpen\(true\);\s*return;\s*\}\s*setPodFailSheetOpen\(false\);\s*setActiveTabId\("mobile-pod"\);\s*\}\}/,

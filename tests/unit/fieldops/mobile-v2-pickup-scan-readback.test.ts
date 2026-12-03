@@ -256,7 +256,7 @@ describe("pickup detail actions", () => {
   });
 
   // 7da15c7 has none of these catalog keys and renders no reason, so each test below fails there.
-  const reasonTexts = () => [en.scanPolicyLoading, en.scanPolicyFailed, en.scanNotAllowed, en.scanPolicyRetry];
+  const reasonTexts = () => [en.scanPolicyRetrying, en.scanPolicyFailed, en.scanNotAllowed, en.scanPolicyRetry];
   const textNode = (nodes: NodeProps[], text: string) => nodes.find((n) => n.children === text);
 
   test("blocks scans during a pending policy load and offers a polite status and Retry", () => {
@@ -322,7 +322,7 @@ describe("pickup scan wiring", () => {
   test("the pickup screen gets the scan policy state and its refetch", () => {
     // 7da15c7 passes neither, so a failed policy load has no Retry.
     const feedback = fs.readFileSync(path.join(__dirname, "../../../apps/fieldops/src/mobile-v2-scan-policy-feedback.tsx"), "utf8");
-    expect(screen).toMatch(/useMobileV2ScanPolicyControls\(scanPolicyQuery, stopScanPlatform, online\);/);
+    expect(screen).toMatch(/useMobileV2ScanPolicyControls\(scanPolicyQuery, stopScanPlatform, online, scanPolicyScope\);/);
     expect(screen).toMatch(/scanPolicyNotice=\{scanPolicyNotice\}\s*onAddManually=/);
     expect(feedback).toMatch(/query\.refetch\(\{ cancelRefetch: false \}\)/);
     expect(feedback).toMatch(/onPress=\{notice\.onRetry\} disabled=\{notice\.retrying\}/);
@@ -338,7 +338,7 @@ describe("pickup scan copy", () => {
   test("has Arabic for the new pickup scan text", () => {
     const en = getStrings("en").pickupDetail;
     const ar = getStrings("ar").pickupDetail;
-    for (const key of ["scanPicked", "scanNotCounted", "scanPolicyLoading", "scanPolicyFailed", "scanPolicyRetry", "scanNotAllowed"] as const) {
+    for (const key of ["scanPicked", "scanNotCounted", "scanPolicyRetrying", "scanPolicyFailed", "scanPolicyRetry", "scanNotAllowed"] as const) {
       expect(ar[key]).toMatch(/[؀-ۿ]/);
       expect(ar[key]).not.toBe(en[key]);
     }

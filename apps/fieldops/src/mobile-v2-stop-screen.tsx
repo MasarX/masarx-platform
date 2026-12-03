@@ -816,7 +816,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   testID="mobile-v2-stop-scan-parcel"
                   disabled={scanDisabled}
                 >
-                  <FxIcon name="scan" size={18} color={theme.accent} />
+                  <FxIcon name="scan" size={18} color={scanDisabled ? theme.muted : theme.accent} />
                 </Pressable>
               </FxRow>
             }

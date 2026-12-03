@@ -80,8 +80,8 @@ describe("V2 stop parcel scan policy gate", () => {
   });
 
   test("the stop scan tap opens the scan sheet when the policy allows a stop_parcel mode", () => {
-    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(allowed, "android"))).toBe("scan_sheet");
-    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(allowed, "scanner"))).toBe("scan_sheet");
+    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(allowed, "android"), "loaded")).toBe("scan_sheet");
+    expect(mobileV2StopScanTapTarget(resolveMobileV2StopScanModes(allowed, "scanner"), "loaded")).toBe("scan_sheet");
   });
 
   test.each([

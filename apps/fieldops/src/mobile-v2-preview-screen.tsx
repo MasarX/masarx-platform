@@ -376,6 +376,7 @@ import {
 import {
   QueryClient,
   QueryClientProvider,
+  hashKey,
   useMutationState,
   useQuery,
   useQueryClient,
@@ -457,6 +458,7 @@ import {
   useFieldopsWalletRpc,
   useFieldopsOnboardingReadbackRpc,
   useFieldopsPassPreShiftGateMutation,
+  fieldopsPolicyScope,
   useFieldopsPolicy,
   useMobileV2OutboxDrainer,
   useMobileV2Rpc,
@@ -1719,8 +1721,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     requireResolved: true,
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
+  const scanPolicyScope = hashKey(fieldopsPolicyScope(mobileRpc));
   const { modes: stopScanModes, target: stopScanTarget, notice: scanPolicyNotice } =
-    useMobileV2ScanPolicyControls(scanPolicyQuery, stopScanPlatform, online);
+    useMobileV2ScanPolicyControls(scanPolicyQuery, stopScanPlatform, online, scanPolicyScope);
   // #602: manual-entry reasons come from the lookup the stop scan command
   // declares, limited to the policy's codes, with catalog text by code.
   const stopScanReasonRows = useFieldopsLookupValues(MOBILE_V2_STOP_SCAN_REASON_CATEGORY, {

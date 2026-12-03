@@ -5280,19 +5280,17 @@ export async function resolveFieldopsPolicyValue<T>(params: {
   }
 }
 
+export function fieldopsPolicyScope(ctx: Pick<MobileV2RpcContext, "activeRole" | "policyContext">) {
+  return [ctx.activeRole, ctx.policyContext ?? null] as const;
+}
+
 export function useFieldopsPolicy<T>(
   options: UseFieldopsPolicyOptions<T>,
 ): UseQueryResult<T, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<T, Error>({
     ...(options.query ?? {}),
-    queryKey: [
-      "mobile-v2",
-      "policy",
-      options.category,
-      ctx.activeRole,
-      ctx.policyContext ?? null,
-    ],
+    queryKey: ["mobile-v2", "policy", options.category, ...fieldopsPolicyScope(ctx)],
     queryFn: async () =>
       resolveFieldopsPolicyValue({
         ctx,
