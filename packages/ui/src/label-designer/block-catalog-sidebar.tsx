@@ -9,6 +9,7 @@ type BlockCatalogSidebarProps = {
   fieldCatalog: FieldCatalogItem[];
   assets: { name: string; path: string }[];
   testIdPrefix?: string;
+  formatNumber?: (value: number) => string;
   readOnly?: boolean;
   onAddBlock: (block: TemplateBlock) => void;
 };
@@ -78,6 +79,7 @@ export function BlockCatalogSidebar({
   fieldCatalog,
   assets,
   testIdPrefix,
+  formatNumber = String,
   readOnly = false,
   onAddBlock,
 }: BlockCatalogSidebarProps) {
@@ -169,7 +171,7 @@ export function BlockCatalogSidebar({
       {/* Field catalog */}
       <div className="space-y-1">
         <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
-          {t("fields", { count: fieldCatalog.length })}
+          {t("fields", { count: formatNumber(fieldCatalog.length) })}
         </p>
         <input
           type="text"
@@ -221,7 +223,7 @@ export function BlockCatalogSidebar({
       {assets.length > 0 ? (
         <div className="space-y-1">
           <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
-            {t("blockCatalog.assets", { count: assets.length })}
+            {t("blockCatalog.assets", { count: formatNumber(assets.length) })}
           </p>
           <div className="max-h-32 space-y-0.5 overflow-y-auto">
             {assets.map((asset) => {

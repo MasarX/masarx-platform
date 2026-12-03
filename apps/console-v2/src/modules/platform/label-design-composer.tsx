@@ -241,7 +241,7 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, fmtNumber } = useI18n();
   const t = createUiTranslator('ui.labelDesigner.studio', { locale });
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
@@ -729,7 +729,7 @@ export function LabelDesignComposer({
                 size="xs"
               />
               {publishedReadback.version ? (
-                <Chip label={t('version', { version: publishedReadback.version })} size="xs" />
+                <Chip label={t('version', { version: fmtNumber(publishedReadback.version) })} size="xs" />
               ) : null}
             </>
           ) : null}
@@ -761,8 +761,8 @@ export function LabelDesignComposer({
           {visualSummary ? (
             <>
               <Chip label={t('template', { key: visualSummary.templateKey })} size="xs" />
-              <Chip label={t('blocks', { count: visualSummary.blocks.length })} size="xs" />
-              <Chip label={t('assets', { count: visualSummary.assetsCount })} size="xs" />
+              <Chip label={t('blocks', { count: fmtNumber(visualSummary.blocks.length) })} size="xs" />
+              <Chip label={t('assets', { count: fmtNumber(visualSummary.assetsCount) })} size="xs" />
             </>
           ) : null}
         </div>
@@ -791,6 +791,7 @@ export function LabelDesignComposer({
           draftEditorError={error}
           fieldCatalogJson={fieldCatalogJson}
           assets={availableAssets}
+          formatNumber={fmtNumber}
           onDraftSelection={selectSharedDraft}
           onDraftNameChange={setDraftName}
           onLabelTypeChange={changeLabelType}
@@ -851,7 +852,7 @@ export function LabelDesignComposer({
               <div className="state__hint mono" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
                 {assetsQuery.isLoading
                   ? t('loadingAssets')
-                  : t('assetsAvailable', { count: availableAssets.length })}
+                  : t('assetsAvailable', { count: availableAssets.length, formattedCount: fmtNumber(availableAssets.length) })}
               </div>
             </div>
           </div>

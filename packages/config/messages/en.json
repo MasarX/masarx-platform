@@ -3387,7 +3387,7 @@
         "template": "Template {key}",
         "blocks": "Blocks {count}",
         "assets": "Assets {count}",
-        "assetsAvailable": "{count, plural, one {# designer asset available} other {# designer assets available}}",
+        "assetsAvailable": "{count, plural, one {{formattedCount} designer asset available} other {{formattedCount} designer assets available}}",
         "deleteAsset": "Delete {name}",
         "assetCatalogStatus": "{confirmed, select, yes {Catalog confirmed} other {Catalog refreshing}}",
         "assetCatalogIncludes": "The storage catalog includes this designer asset from {source}.",
