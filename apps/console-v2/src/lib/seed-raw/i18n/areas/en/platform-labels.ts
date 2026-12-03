@@ -88,8 +88,8 @@ const messages = {
       targetPending: '{value} target pending',
       itemCount: {
         zero: '{count} items',
-        one: '{count} item',
-        two: '{count} items',
+        one: '1 item',
+        two: '2 items',
         few: '{count} items',
         many: '{count} items',
         other: '{count} items',
