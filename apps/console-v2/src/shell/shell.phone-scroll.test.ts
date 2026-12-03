@@ -15,8 +15,14 @@ describe('Console V2 shell at phone width', () => {
     expect(phone).toMatch(/\.app-shell \.main,/);
   });
 
-  it('keeps the top bar and status bar in view', () => {
+  it('keeps the top bar in view and clears it on focus scrolls', () => {
     expect(phone).toMatch(/\.app-shell \.topbar \{ position: sticky; top: 0; \}/);
-    expect(phone).toMatch(/\.app-shell \.statusbar \{ position: sticky; bottom: 0; \}/);
+    expect(phone).toMatch(/html:has\(\.app-shell\) \{ scroll-padding-top: var\(--topbar-h\); \}/);
+  });
+
+  it('ends the page with the status bar instead of pinning it over page content', () => {
+    expect(phone).not.toMatch(/\.statusbar[^{]*\{[^}]*position: (sticky|fixed)/);
+    // Overlays that reserved the status bar's height at the viewport bottom drop it on phones.
+    expect(phone).toMatch(/\.drawer-root, \.toast-root, \.notifs-panel, \.app-shell \.sidenav \{ --evidence-h: 0px; \}/);
   });
 });

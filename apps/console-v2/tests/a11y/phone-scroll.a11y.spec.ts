@@ -51,20 +51,23 @@ for (const width of PHONES) {
         const facts = await scrollFacts(page, 'main .main__inner');
         expect(facts.boxes, 'no inner scroll box around the page').toEqual([]);
         expect(facts.scrollY, 'the window scrolls').toBe(400);
-        // The top bar and status bar stay in view, which the phone nav drawer's offsets rely on.
+        // The top bar stays in view. The status bar ends the page, so it never covers page
+        // content (a pinned bar hides targets at the viewport bottom, WCAG 2.5.8).
         const chrome = await page.evaluate(() => ({
           top: document.querySelector('.topbar')!.getBoundingClientRect().top,
-          bottom: document.querySelector('.statusbar')!.getBoundingClientRect().bottom,
-          viewport: innerHeight,
+          statusTop: document.querySelector('.statusbar')!.getBoundingClientRect().top,
+          pageBottom: document.querySelector('main')!.getBoundingClientRect().bottom,
         }));
         expect(Math.round(chrome.top)).toBe(0);
-        expect(Math.round(chrome.bottom)).toBe(chrome.viewport);
+        expect(chrome.statusTop, 'the status bar sits below the page area').toBeGreaterThanOrEqual(chrome.pageBottom - 1);
       });
 
       test(`phone scroll ${id}: signed-out sign-in scrolls the document`, async ({ page }) => {
         await openAt(page, '/login', width, locale, theme);
-        await expect(page.getByTestId('login-form')).toBeVisible();
-        const facts = await scrollFacts(page, '[data-testid="login-form"]');
+        // `login-module` wraps every sign-in state; this seed-mode server has no auth client, so it
+        // shows the not-ready state rather than the form.
+        await expect(page.getByTestId('login-module')).toBeVisible();
+        const facts = await scrollFacts(page, '[data-testid="login-module"]');
         expect(facts.boxes, 'no inner scroll box around the form').toEqual([]);
         expect(facts.scrollY, 'the window scrolls').toBe(400);
       });
