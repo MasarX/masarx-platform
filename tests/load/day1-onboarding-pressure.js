@@ -13,6 +13,7 @@ import exec from 'k6/execution';
 import encoding from 'k6/encoding';
 import sql from 'k6/x/sql';
 import postgres from 'k6/x/sql/driver/postgres';
+import { deleteFixtureOrganization } from './helpers/delete-fixture-organization.js';
 
 const DAY1_PROFILE = String(__ENV.DAY1_PROFILE || 'profile_a').trim().toLowerCase();
 const profileDefaults = DAY1_PROFILE === 'profile_b'
@@ -675,7 +676,7 @@ export function teardown(data) {
           orgId,
         )) cleanupSkippedStatements += 1;
         if (!runTeardownQueryWithRetry(`DELETE FROM public.clients WHERE organization_id = $1::uuid`, orgId)) cleanupSkippedStatements += 1;
-        if (!runTeardownQueryWithRetry(`DELETE FROM public.organizations WHERE id = $1::uuid`, orgId)) cleanupSkippedStatements += 1;
+        if (!runTeardownQueryWithRetry(deleteFixtureOrganization, orgId)) cleanupSkippedStatements += 1;
       }
     }
   }

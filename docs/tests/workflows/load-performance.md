@@ -23,6 +23,8 @@ enforce their own thresholds, including their p99 limits where declared. The
 hosted comparison requires every iteration to complete and every assertion to
 pass. Download the commit-bound `load-performance-*` artifact for the observed
 p95 values, the configured ceilings and the failure list for each scenario.
+Webhook ingest teardown removes the test tenant and the provider and plugin
+resources created by its onboarding.
 Record the first successful run and its measurements in
 [#135](https://github.com/MasarX/masarx-platform/issues/135) before the first
 production release.

@@ -6,6 +6,7 @@ import { check, sleep } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
 import sql from 'k6/x/sql';
 import postgres from 'k6/x/sql/driver/postgres';
+import { deleteFixtureOrganization } from './helpers/delete-fixture-organization.js';
 
 const DB_URL =
   __ENV.DATABASE_URL ||
@@ -191,11 +192,15 @@ export default function ingestLoop(fixture) {
 export function teardown(fixture) {
   if (__ENV.PRESERVE_LOAD_TEST_DATA !== '1') {
     const db = sql.open(postgres, DB_URL);
-    db.query('DELETE FROM webhook_inbox WHERE webhook_source_id = $1::uuid', fixture.webhookSourceId);
-    db.query('DELETE FROM webhook_sources WHERE id = $1::uuid', fixture.webhookSourceId);
-    db.query('DELETE FROM mapping_configs WHERE id = $1::uuid', fixture.mappingConfigId);
-    db.query('DELETE FROM organizations WHERE id = $1::uuid', fixture.organizationId);
-    db.close();
+    try {
+      db.query('DELETE FROM webhook_inbox WHERE webhook_source_id = $1::uuid', fixture.webhookSourceId);
+      db.query('DELETE FROM webhook_sources WHERE id = $1::uuid', fixture.webhookSourceId);
+      db.query('DELETE FROM mapping_configs WHERE id = $1::uuid', fixture.mappingConfigId);
+      const deleted = db.query(deleteFixtureOrganization, fixture.organizationId);
+      if (deleted.length !== 1) throw new Error('Webhook fixture organization was not deleted');
+    } finally {
+      db.close();
+    }
   } else {
     console.log(
       '[load-test] Preserving webhook ingest fixtures. Cleanup manually when finished.'

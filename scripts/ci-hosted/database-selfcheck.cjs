@@ -53,8 +53,8 @@ async function checkDatabaseLog(temp) {
   const qualify = backend.split('async function qualify(')[1].split('function saveFailure(')[0];
   const parallel = backend.split('async function runHostedShard(')[1].split('async function recordMigrationDeadlock(')[0];
   assert.match(qualify,
-    /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*needsHostedDatabaseInit\(process\.env\);/,
-    'hosted qualification evaluates the database init classifier');
+    /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*\(performance\s*\|\|\s*needsHostedDatabaseInit\(process\.env\)\);/,
+    'pinned performance and classified hosted database jobs enable database init');
   assert.match(qualify,
     /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined\);/,
     'the classifier controls the init container passed to the image guard');

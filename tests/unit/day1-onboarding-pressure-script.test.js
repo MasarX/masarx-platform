@@ -3,6 +3,12 @@ const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
 
+function transpile(source) {
+  return ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
+  } }).outputText;
+}
+
 function loadProfile({ env = {}, policy = {}, responses = [], random = () => 0.5 } = {}) {
   const tenant = { org_id: 'synthetic-org', client_id: 'synthetic-client', sender_id: 'synthetic-sender' };
   const db = { close: jest.fn(), query: jest.fn((text) => {
@@ -18,7 +24,12 @@ function loadProfile({ env = {}, policy = {}, responses = [], random = () => 0.5
   const sleep = jest.fn();
   const log = jest.fn();
   const post = jest.fn(() => responses.shift() || { status: 503, body: '{}' });
+  const loadDir = path.join(__dirname, '..', 'load');
+  const cleanup = {};
+  const cleanupFile = path.join(loadDir, 'helpers', 'delete-fixture-organization.js');
+  vm.runInNewContext(transpile(fs.readFileSync(cleanupFile, 'utf8')), { exports: cleanup });
   const modules = {
+    './helpers/delete-fixture-organization.js': cleanup,
     k6: { sleep, check: (data, checks) => Object.values(checks).every(check => check(data)) },
     'k6/metrics': { Rate: class { add() {} }, Trend: class { add() {} } },
     'k6/http': { post },
@@ -27,12 +38,10 @@ function loadProfile({ env = {}, policy = {}, responses = [], random = () => 0.5
     'k6/x/sql': { open: () => db },
     'k6/x/sql/driver/postgres': {},
   };
-  const file = path.join(__dirname, '..', '..', 'tests', 'load', 'day1-onboarding-pressure.js');
+  const file = path.join(loadDir, 'day1-onboarding-pressure.js');
   const source = fs.readFileSync(file, 'utf8') +
     '\nexport { readDay1LabelPressurePolicy, resolveLabelRetryPolicy, computeLabelRetrySleepMs };';
-  const code = ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
-  } }).outputText;
+  const code = transpile(source);
   const exports = {};
   vm.runInNewContext(code, {
     exports, module: { exports }, require: name => {
@@ -89,6 +98,18 @@ describe('day1 onboarding pressure script', () => {
     expect(body).toMatch('closeCachedConnections();');
     expect(body).toMatch('teardown completed with ${cleanupSkippedStatements} skipped cleanup statement(s)');
     expect(body).toMatch('runTeardownQueryWithRetry(`DELETE FROM public.labels WHERE barcode LIKE $1`');
+  });
+
+  test('teardown removes onboarding artifacts only for organizations created by this run', () => {
+    const { run, db } = loadProfile({ env: { DAY1_CLEANUP_TENANTS: '1' } });
+    run.teardown({ tracking_prefix: 'SYNTHETIC', auto_created_org_ids: ['created-org'],
+      tenants: [{ org_id: 'existing-org' }] });
+
+    const organizationDeletes = db.query.mock.calls.filter(([sql]) => sql.includes('DELETE FROM public.organizations'));
+    expect(organizationDeletes).toEqual([[expect.stringContaining('DELETE FROM public.providers'), 'created-org']]);
+    const [[cleanup]] = organizationDeletes;
+    expect(cleanup).toContain('DELETE FROM public.webhook_sources');
+    expect(cleanup).toContain('DELETE FROM public.mapping_configs');
   });
 
   test('setup resolves the global row policy once and retains it for iterations', () => {
