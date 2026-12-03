@@ -44,7 +44,7 @@ async function upsertPolicy(db, category, scope, id, value, version) {
   return rows[0];
 }
 
-async function seed(db, values, stage) {
+async function seed(db, values, stage, browser) {
   const { createClient } = require('@supabase/supabase-js');
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
@@ -58,7 +58,7 @@ async function seed(db, values, stage) {
   });
   stage('create generated Auth accounts');
   const drivers = [];
-  for (const label of ['A', 'B']) {
+  for (const label of browser ? ['A', 'B', 'Failed Delivery'] : ['A', 'B']) {
     const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
     const password = randomBytes(24).toString('base64url') + 'A1!';
     const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
@@ -69,9 +69,11 @@ async function seed(db, values, stage) {
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
   const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
   assert.equal(actors.driverUserId, drivers[0].id);
-  await createUser(db, organizationId, drivers[1].email, {
-    id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
-  });
+  for (const driver of drivers.slice(1)) {
+    await createUser(db, organizationId, driver.email, {
+      id: driver.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: driver.fullName,
+    });
+  }
   await setServiceContext(db, operatorUserId, organizationId);
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
@@ -157,7 +159,7 @@ async function seed(db, values, stage) {
     const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
-    if (index === 1) {
+    if (index > 0) {
       stage('prepare assigned proof delivery');
       await markRouteRunInProgress(db, { ...input, ...route, status: 'in_progress' });
     }
@@ -178,7 +180,8 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode };
+  const [driverA, driverB, failedDeliveryDriver] = drivers;
+  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode, failedDeliveryDriver };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
@@ -279,7 +282,8 @@ async function main() {
     await db.query('BEGIN');
     if (command === 'seed') {
       assert(!fs.existsSync(file), 'FieldOps fixture already exists');
-      const fixture = await seed(db, values, value => { stage = value; });
+      assert(mode === undefined || mode === 'browser');
+      const fixture = await seed(db, values, value => { stage = value; }, mode === 'browser');
       stage = 'commit generated fixtures';
       await db.query('COMMIT');
       fs.writeFileSync(file, JSON.stringify(fixture), { mode: 0o600, flag: 'wx' });

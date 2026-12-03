@@ -25,6 +25,7 @@ type Driver = {
   trackingNumber: string;
   parcels: { id: string; barcode: string }[];
 };
+type DriverSession = 'a' | 'b' | 'failed-delivery';
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
 type HandoverMode = { id: string; label: string; value: string };
@@ -70,11 +71,12 @@ const routeStop = (page: Page, driver: Driver) =>
   page.getByRole('button', { name: `Stop 1, ${driver.trackingNumber}`, exact: true });
 const scanSheet = (page: Page) => page.getByTestId('mobile-v2-stop-scan-done');
 const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evidence');
-const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
+const sessionFile = (driver: DriverSession) => join(fixtureDirectory(), `driver-${driver}.json`);
 const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
+  failedDeliveryDriver: Driver;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
@@ -139,7 +141,7 @@ async function allowFixtureOrigins(page: Page, baseURL: string) {
   });
 }
 
-async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 'b') {
+async function signIn(page: Page, baseURL: string, driver: Driver, label: DriverSession) {
   await allowFixtureOrigins(page, baseURL);
   const api = apiOrigin();
   const endpoints = new Map([
@@ -280,7 +282,8 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
     for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
       const cases = ['route-isolation', 'stop-readback', 'design-capture'];
       if (project.name === 'desktop-light') {
-        cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan', ...proofCases);
+        cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan',
+          ...proofCases, 'failed-delivery');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
@@ -666,6 +669,7 @@ async function proofState(driver: Driver) {
               rs.metadata->'proof' AS proof,
               rs.metadata #>> '{last_proof,outcome}' AS outcome,
               rs.metadata #>> '{last_proof,submitted_by}' AS actor_user_id,
+              rs.metadata #> '{last_proof,evidence,failed_delivery}' AS failed_delivery,
               rs.metadata #> '{last_proof,evidence,artifact_ids}' AS artifact_ids,
               t.status AS task_status, s.status AS shipment_status,
               te.id AS task_event_id, te.payload->>'fieldops_proof_decision_id' AS decision_log_id,
@@ -821,3 +825,73 @@ test.describe('driver B delivery proof', () => {
     });
   }
 });
+
+test('failed delivery keeps the driver reason and audit record after reload', { tag: [hosted, '@proof'] },
+  async ({ browser, baseURL }, info) => {
+    const { drivers: [other], failedDeliveryDriver: driver } = fixture();
+    const evidence: CaseEvidence = { drivers: [driver, other], rpcs: [] };
+    const context = await browser.newContext({ baseURL, viewport: info.project.use.viewport });
+    const note = 'Generated delivery attempt. Recipient was unavailable.';
+    try {
+      const page = await context.newPage();
+      await phase(info, 'failed-delivery', async () => {
+        await signIn(page, baseURL!, driver, 'failed-delivery');
+        observeRpcs(page, evidence);
+        await openProofStop(page, driver);
+        expect(await proofState(driver)).toEqual(expect.objectContaining({ outcome: null, task_event_id: null }));
+
+        await page.getByRole('button', { name: EN_STRINGS.stop.cantDeliver, exact: true }).click();
+        await page.getByRole('radio', { name: EN_STRINGS.pod.reasonRecipientUnavailable, exact: true }).click();
+        await page.getByRole('textbox', { name: EN_STRINGS.pod.failedNoteLabel }).fill(note);
+        const [response] = await Promise.all([
+          page.waitForResponse(rpc(proofRpc)),
+          page.getByRole('button', { name: EN_STRINGS.pod.submitFail, exact: true }).click(),
+        ]);
+        const result = await responseRow(response);
+        evidence.proof = result;
+        expect(response.status()).toBe(200);
+        expect(result).toEqual(expect.objectContaining({
+          ok: true, state: 'failed', stop_id: driver.routeStopId, task_id: driver.routeStopTaskId,
+          decision_log_id: expect.stringMatching(opaqueId), task_event_id: expect.stringMatching(opaqueId),
+        }));
+        await expect(page.getByRole('button', { name: EN_STRINGS.stop.deliveryFailed, exact: true })).toBeVisible();
+
+        await page.reload();
+        await openProofStop(page, driver);
+        expect(await proofState(driver)).toEqual(expect.objectContaining({
+          status: 'failed', outcome: 'failed', actor_user_id: driver.id, task_status: 'completed',
+          decision_log_id: result.decision_log_id, task_event_id: result.task_event_id,
+          failed_delivery: expect.objectContaining({ reason_code: 'recipient_unavailable', note, reattempt: true }),
+        }));
+
+        for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
+          const { viewport, colorScheme } = project.use;
+          if (!viewport || (colorScheme !== 'light' && colorScheme !== 'dark')) {
+            throw new Error(`Missing capture viewport or theme for ${project.name}`);
+          }
+          await page.setViewportSize(viewport);
+          for (const locale of ['en', 'ar'] as const) {
+            await page.evaluate(({ keys, theme, language }) => {
+              window.localStorage.setItem(keys.theme, theme);
+              window.localStorage.setItem(keys.locale, language);
+            }, { keys: MOBILE_V2_KV_KEYS, theme: colorScheme, language: locale === 'ar' ? 'ar-SA' : 'en-US' });
+            await page.reload();
+            const strings = locale === 'ar' ? AR_STRINGS : EN_STRINGS;
+            await page.getByRole('tab', { name: locale === 'ar' ? 'المسار' : 'Route', exact: true }).click();
+            await expect(page.getByRole('tablist')).toHaveCSS(
+              'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
+            );
+            const stopName = strings.route.stopA11y.replace('{seq}', '1').replace('{customer}', driver.trackingNumber);
+            await readStop(page, driver, page.getByRole('button', { name: stopName, exact: true }));
+            await expect(page.getByRole('button', { name: strings.stop.deliveryFailed, exact: true })).toBeVisible();
+            mkdirSync(artifactDir(), { recursive: true });
+            await page.screenshot({
+              path: join(artifactDir(), `${project.name}-failed-delivery-${locale}.png`), animations: 'disabled',
+            });
+          }
+        }
+      }, evidence);
+    } finally {
+      await context.close();
+    }
+  });

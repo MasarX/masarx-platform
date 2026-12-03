@@ -340,6 +340,11 @@ synthetic camera, and a signature through the wizard. One case verifies the
 server's stale handover mode refusal and unchanged closeout. The other verifies
 the completion receipt and persisted proof after reloading the stop.
 
+The failed-delivery case uses a separate generated driver and route. It
+verifies the saved failure reason, driver note, and audit references after
+reloading, then captures the failed stop in English and Arabic on desktop and
+phone in light and dark.
+
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 on affected pull requests and every merge group. `ci-gate` requires the journey
 to pass whenever CI schedules it. The strict mobile verifier and the default
