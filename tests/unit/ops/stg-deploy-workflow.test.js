@@ -58,7 +58,7 @@ test('reuses deploy jobs with a target environment and the release evidence perm
   expect(database.permissions.checks).toBe('read');
   for (const name of deployJobs) {
     const job = workflow.jobs[name];
-    expect(job.environment).toBe(workflow.env.DEPLOY_ENV);
+    expect(job.environment).toBe(name === 'landing' ? 'dev' : workflow.env.DEPLOY_ENV);
     expect(job.concurrency).toEqual({
       group: `deploy-${workflow.env.DEPLOY_ENV}-${name}`,
       'cancel-in-progress': false,
@@ -144,7 +144,7 @@ test('DEV and staging build Landing with the configured site key and publish the
   for (const name of ['landing', 'landing-stg']) {
     const job = workflow.jobs[name];
     const build = job.steps.find(step => step.name === 'Build landing and install locked CLIs');
-    expect(job.environment).toBe(database.environment);
+    expect(job.environment).toBe(name === 'landing' ? 'dev' : database.environment);
     expect(job.needs).toContain('database');
     expect(job.if).toContain("needs.database.result == 'success'");
     expect(build.env.LANDING_TURNSTILE_SITE_KEY).toBe(guard.env.LANDING_TURNSTILE_SITE_KEY);
@@ -386,7 +386,8 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     expect(stagingLanding.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true'");
     expect(ingress.outputs.configured).toBe('${{ steps.guard.outputs.configured }}');
     expect(stagingLanding.env.DEPLOY_TARGET_ENV).toBe(landing.env.DEPLOY_TARGET_ENV);
-    expect(stagingLanding.environment).toBe(landing.environment);
+    expect(landing.environment).toBe('dev');
+    expect(stagingLanding.environment).toBe(workflow.env.DEPLOY_ENV);
     expect(stagingLanding.concurrency).toEqual(landing.concurrency);
     expect(stagingLanding.steps).toEqual(landing.steps);
     expect(summary.needs).toContain('landing-stg');
