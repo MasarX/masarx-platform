@@ -945,9 +945,6 @@
         }
       }
     },
-    "resourceDelete": {
-      "failed": "Delete failed"
-    },
     "resourceDownload": {
       "label": "Download labels",
       "labelWithCount": "Download labels ({count})",
@@ -1994,7 +1991,8 @@
           "serviceType": "Service type",
           "noServiceType": "No service type",
           "loading": "Loading context lookup values...",
-          "loadFailed": "Unable to load context lookup values."
+          "loadFailed": "Unable to load context lookup values.",
+          "refused": "Your role cannot read some of these lists. Enter the ID in the JSON below if you have it."
         }
       },
       "overlaps": {
@@ -3418,7 +3416,8 @@
         "loading": "Loading…",
         "tenantOption": "Tenant • {id}",
         "clientOption": "Client • {name}",
-        "senderOption": "Sender • {name}"
+        "senderOption": "Sender • {name}",
+        "refused": "Client and sender scopes are hidden because your role cannot read clients or senders."
       },
       "draft": {
         "title": "Draft Workflow",
@@ -3468,7 +3467,8 @@
         "showDebug": "Show raw response (debug)",
         "hideDebug": "Hide raw response",
         "pdfLoadFailed": "Failed to load PDF.",
-        "boxOption": "Box {number}"
+        "boxOption": "Box {number}",
+        "shipmentsRefused": "Shipment preview is unavailable because your role cannot read shipments."
       },
       "assets": {
         "title": "Assets",
@@ -4603,7 +4603,9 @@
       },
       "editor": {
         "currentValue": "Current value: {value}",
-        "noReferenceResults": "No {resource} found"
+        "noReferenceResults": "No {resource} found",
+        "referenceRefused": "Your role cannot read {resource}, so this picker is unavailable.",
+        "referenceFailed": "Could not load {resource}."
       },
       "coverage": {
         "fixedValue": "One value will be applied to every row.",

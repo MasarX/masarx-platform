@@ -154,6 +154,12 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
+The six **Database pgTAP** jobs run the Jest integration inventory after pgTAP
+against a pristine, isolated Supabase snapshot. Hosted CI uses
+`test:integration:cloud`'s runner and shares its [Jest configuration](../../config/tooling/jest.config.js)
+with `test:integration`. The CI gate checks that every suite reports exactly once
+and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
+
 The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
 uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
 connected glyphs and right-to-left positioning in the stored label PDF.

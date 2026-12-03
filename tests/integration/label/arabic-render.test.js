@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const fontkit = require('@pdf-lib/fontkit');
@@ -120,7 +121,27 @@ test('renders connected Arabic glyphs in right-to-left order in a shipment label
     headers: { ...await signedRendererHeaders(url), 'content-type': 'application/json' },
     body: JSON.stringify({ organization_id: orgId, job_id: jobId }),
   });
-  expect(response.status).toBe(200);
+  let httpFailure;
+  if (response.status !== 200) {
+    // Keep the failure source visible without printing arbitrary response content.
+    const handled = response.headers.get('x-masarx-edge-function') === 'label-renderer'
+      && response.headers.get('x-masarx-renderer-transport') === '1';
+    const failure = await response.json().catch(() => null);
+    const signatures = new Map([
+      ['Renderer signing key is unavailable', 'renderer signing key unavailable'],
+      ['name resolution failed', 'gateway DNS failure'],
+      ['An invalid response was received from the upstream server', 'invalid gateway upstream response'],
+      ['BOOT_ERROR', 'Edge worker boot error'],
+      ['WORKER_RESOURCE_LIMIT', 'Edge worker resource limit'],
+      ['WORKER_LIMIT', 'Edge worker limit'],
+    ]);
+    const signature = signatures.get(failure?.error ?? failure?.message)
+      ?? signatures.get(failure?.code ?? response.headers.get('sb-error-code'))
+      ?? 'unclassified response';
+    httpFailure = 'Expected HTTP 200 from label renderer, received HTTP ' + response.status
+      + ' (renderer handler marker ' + (handled ? 'present' : 'absent') + ', ' + signature + ')';
+  }
+  assert.equal(response.status, 200, httpFailure);
   const { status, job_id: resultId, file_url: fileUrl, reason } = await response.json();
   expect({ status, resultId, fileUrl, reason }).toMatchObject({ status: 'ok', resultId: jobId, fileUrl: pdfPath });
 
