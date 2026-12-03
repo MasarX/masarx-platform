@@ -6,7 +6,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-SELECT plan(30);
+SELECT plan(40);
 
 SELECT has_function(
   'public',
@@ -286,7 +286,7 @@ SELECT hmac_enabled, hmac_auth_config_id::text AS hmac_auth_config_id, hmac_head
  WHERE source_identifier = 'console-v2-webhook-hmac-source'
  LIMIT 1;
 
-CREATE TEMP TABLE _webhook_hmac_valid AS
+CREATE TEMP TABLE _webhook_hmac_signed_request AS
 WITH source AS (
   SELECT (r.result->>'auth_token') AS token
   FROM _webhook_hmac_source_result r
@@ -297,19 +297,29 @@ payload AS (
 signed AS (
   SELECT source.token,
          payload.raw_body,
-         encode(hmac(payload.raw_body::bytea, 'console-v2-hmac-secret'::bytea, 'sha256'), 'hex') AS signature
+         jsonb_build_object(
+           'x-signature', encode(hmac(convert_to(payload.raw_body, 'UTF8'),
+                                       convert_to('console-v2-hmac-secret', 'UTF8'), 'sha256'), 'hex'),
+           'idempotency-key', 'console-v2-hmac-valid-1'
+         ) AS headers
     FROM source, payload
 )
-SELECT public.workflow_intake_webhook_core_v1(
-  signed.token,
-  jsonb_build_object(
-    'x-signature', signed.signature,
-    'idempotency-key', 'console-v2-hmac-valid-1'
-  ),
-  signed.raw_body,
-  signed.raw_body::jsonb
-) AS result
-FROM signed;
+SELECT * FROM signed;
+
+CREATE TEMP TABLE _webhook_hmac_valid AS
+SELECT public.workflow_intake_webhook_core_v1(token, headers, raw_body, raw_body::jsonb) AS result
+FROM _webhook_hmac_signed_request;
+
+CREATE TEMP TABLE _webhook_hmac_replay AS
+SELECT public.workflow_intake_webhook_core_v1(token, headers, raw_body, raw_body::jsonb) AS result
+FROM _webhook_hmac_signed_request;
+
+CREATE TEMP TABLE _webhook_hmac_valid_audit AS
+SELECT dl.resource_id, count(*) AS count
+FROM public.decision_log dl
+WHERE dl.resource_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)
+  AND dl.resource_type = 'webhook_inbox'
+GROUP BY dl.resource_id;
 
 CREATE TEMP TABLE _webhook_hmac_invalid AS
 WITH source AS (
@@ -586,7 +596,7 @@ SELECT ok(
   EXISTS (
     SELECT 1
       FROM public.v_intake_auth_rejection_directory r
-     WHERE r.request_id = 'console-v2-hmac-invalid-1'
+     WHERE r.correlation_id = (SELECT (result->>'correlation_id')::uuid FROM _webhook_hmac_invalid)
        AND r.service = 'webhook_receiver'
        AND r.credential_kind = 'hmac_signature'
        AND r.failure_code = 'hmac_signature_mismatch'
@@ -600,7 +610,7 @@ SELECT ok(
 );
 
 SELECT is(
-  (SELECT count(*)::text FROM public.intake_auth_rejections WHERE request_id = 'console-v2-hmac-invalid-1'),
+  (SELECT count(*)::text FROM public.intake_auth_rejections WHERE correlation_id = (SELECT (result->>'correlation_id')::uuid FROM _webhook_hmac_invalid)),
   '1',
   'HMAC signature mismatch records one auth-rejection row for the receiver attempt'
 );
@@ -615,7 +625,7 @@ SELECT ok(
   EXISTS (
     SELECT 1
       FROM public.v_intake_auth_rejection_directory r
-     WHERE r.request_id = 'console-v2-hmac-missing-signature-1'
+     WHERE r.correlation_id = (SELECT (result->>'correlation_id')::uuid FROM _webhook_hmac_missing_signature)
        AND r.service = 'webhook_receiver'
        AND r.credential_kind = 'hmac_signature'
        AND r.failure_code = 'hmac_signature_missing'
@@ -638,7 +648,7 @@ SELECT ok(
   EXISTS (
     SELECT 1
       FROM public.v_intake_auth_rejection_directory r
-     WHERE r.request_id = 'console-v2-hmac-missing-auth-config-1'
+     WHERE r.correlation_id = (SELECT (result->>'correlation_id')::uuid FROM _webhook_hmac_missing_auth_config)
        AND r.service = 'webhook_receiver'
        AND r.credential_kind = 'hmac_signature'
        AND r.failure_code = 'hmac_auth_config_missing'
@@ -662,7 +672,7 @@ SELECT ok(
   EXISTS (
     SELECT 1
       FROM public.v_intake_auth_rejection_directory r
-     WHERE r.request_id = 'console-v2-hmac-expired-1'
+     WHERE r.correlation_id = (SELECT (result->>'correlation_id')::uuid FROM _webhook_hmac_expired)
        AND r.service = 'webhook_receiver'
        AND r.credential_kind = 'hmac_signature'
        AND r.failure_code = 'hmac_credential_expired'
@@ -744,6 +754,68 @@ SELECT is(
   'shipment.create',
   'source-level webhook policy remains shipment.create after shipment.created alias repair'
 );
+
+
+SELECT is(
+  (SELECT result->>'ack_outcome' FROM _webhook_hmac_replay),
+  'ack_replayed',
+  'a valid signed duplicate replays its acknowledgement'
+);
+
+SELECT is(
+  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body', result->'webhook_id')
+     FROM _webhook_hmac_replay),
+  (SELECT jsonb_build_array(result->'status', result->'headers', result->'body', result->'webhook_id')
+     FROM _webhook_hmac_valid),
+  'signed replay retains the original acknowledgement and delivery'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.decision_log dl
+   WHERE dl.resource_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)
+     AND dl.resource_type = 'webhook_inbox'),
+  (SELECT count FROM _webhook_hmac_valid_audit),
+  'rejections leave the accepted delivery audit unchanged'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.webhook_inbox wi
+   WHERE wi.id IN (
+     (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_invalid),
+     (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_missing_signature)
+   )
+     AND wi.idempotency_key IS NULL AND wi.external_id IS NULL
+     AND wi.raw_payload = '{}'::jsonb AND wi.workflow_run_id IS NULL),
+  2::bigint,
+  'missing and invalid signatures have independent rejection records'
+);
+
+SELECT ok(
+  signature_check > 0 AND source_check > signature_check
+    AND admission_gate > source_check AND replay_read > admission_gate,
+  'the intake definition validates signatures and source binding before delivery admission'
+)
+FROM (
+  SELECT strpos(prosrc, 'public.get_provider_auth_credentials') AS signature_check,
+         strpos(prosrc, '''webhook_source_missing_sender_client''') AS source_check,
+         strpos(prosrc, 'IF v_ack_outcome <> ''ack_failed'' AND v_idempotency_key IS NOT NULL THEN') AS admission_gate,
+         strpos(prosrc, 'FROM public.webhook_ack_history') AS replay_read
+  FROM pg_proc
+  WHERE oid = 'public.workflow_intake_webhook_core_v1(text,jsonb,text,jsonb)'::regprocedure
+) AS admission_order;
+
+-- Preserve the preceding intake repairs when replacing the catalog definition.
+SELECT ok(position(marker IN definition.prosrc) > 0, description)
+  FROM pg_proc AS definition
+ CROSS JOIN (VALUES
+   ('jsonb_build_object(''followup_workflow_run_id'', v_followup_run_id)', 'the intake publishes the follow-up run to the entry workflow'),
+   ('hmac(convert_to(coalesce(p_raw_body', 'the verifier signs raw UTF-8 bytes'),
+   ('replace(encode(v_computed, ''base64'')', 'the verifier normalizes wrapped base64'),
+   ('{hmac,provided_signature_present}', 'the verifier keeps redacted signature presence evidence'),
+   ('IF v_policy_scope_type = ''source'' THEN', 'follow-up selection stays source-scoped')
+ ) AS preserved(marker, description)
+ WHERE definition.oid = 'public.workflow_intake_webhook_core_v1(text,jsonb,text,jsonb)'::regprocedure
+ ORDER BY marker;
 
 SELECT * FROM finish();
 
