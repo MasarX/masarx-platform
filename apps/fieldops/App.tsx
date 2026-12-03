@@ -248,6 +248,7 @@ import {
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
 import { EN_STRINGS, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { formatMobileV2Amount, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -6553,6 +6554,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   {isSettlementsSurface ? (
                     <SettlementSurfaceDetailExtensions
                       strings={strings}
+                      locale={selectedLocaleMode}
                       detail={detailQuery.data.detail}
                       fallbackId={selectedResourceId}
                       diagnosticsEnabled={diagnosticsEnabled}
@@ -10390,6 +10392,7 @@ function RouteSurfaceDetailExtensions({
 
 function SettlementSurfaceDetailExtensions({
   strings,
+  locale,
   detail,
   fallbackId,
   diagnosticsEnabled,
@@ -10398,6 +10401,7 @@ function SettlementSurfaceDetailExtensions({
   onSubmitCount,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   detail: Record<string, unknown>;
   fallbackId: string;
   diagnosticsEnabled: boolean;
@@ -10409,6 +10413,7 @@ function SettlementSurfaceDetailExtensions({
   }) => Promise<void>;
 }) {
   const styles = useFieldOpsStyles();
+  const copy = strings.settlements;
   const settlement = React.useMemo(
     () => extractSettlementSnapshot(detail, fallbackId),
     [detail, fallbackId]
@@ -10431,20 +10436,25 @@ function SettlementSurfaceDetailExtensions({
   const previewVariance =
     parsedIsValid && settlement.expected != null ? parsedCounted - settlement.expected : null;
 
+  const isolate = (value: string) => locale === "ar" ? isolateFieldOpsValue(value) : value;
+  const amountLabel = (value: number) => isolate(
+    `${settlement.currency} ${formatMobileV2Amount(value, locale, { exact: true, useGrouping: false })}`,
+  );
+
   const submitCount = React.useCallback(() => {
     if (isSubmittingCountRef.current) return;
     if (interactionLocked) {
-      Alert.alert(strings.alerts.drivingLockedTitle, "Stop moving before submitting counts.");
+      Alert.alert(strings.alerts.drivingLockedTitle, copy.drivingLockedSubmit);
       return;
     }
     if (!parsedIsValid) {
-      Alert.alert("Invalid amount", "Enter a valid counted amount.");
+      Alert.alert(copy.invalidAmountTitle, copy.invalidAmountMessage);
       return;
     }
 
     if (requiresDoubleTap && !confirmArmed) {
       setConfirmArmed(true);
-      Alert.alert("Confirm count", "Tap Submit count again to confirm.");
+      Alert.alert(copy.confirmCountTitle, copy.confirmCountMessage);
       return;
     }
 
@@ -10457,13 +10467,14 @@ function SettlementSurfaceDetailExtensions({
       })
       .catch((error) => {
         logDebugFailure("failed to queue settlement count", error);
-        Alert.alert("Queue failed", "Unable to queue settlement count.");
+        Alert.alert(copy.countQueueFailedTitle, copy.countQueueFailedMessage);
       })
       .finally(() => {
         isSubmittingCountRef.current = false;
         setIsSubmittingCount(false);
       });
   }, [strings,
+    copy,
     confirmArmed,
     interactionLocked,
     onSubmitCount,
@@ -10476,31 +10487,31 @@ function SettlementSurfaceDetailExtensions({
   return (
     <>
       <View style={[styles.noticeCard, { marginTop: 12 }]}>
-        <Text style={styles.noticeText}>Settlement summary</Text>
+        <Text style={styles.noticeText}>{copy.summaryTitle}</Text>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Settlement</Text>
+          <Text style={styles.detailKey}>{copy.settlement}</Text>
           <Text style={styles.detailValue}>{settlement.title}</Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Status</Text>
+          <Text style={styles.detailKey}>{copy.status}</Text>
           <Text style={styles.detailValue}>{settlement.status}</Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Expected</Text>
+          <Text style={styles.detailKey}>{strings.codLedger.expected}</Text>
           <Text style={styles.detailValue}>
-            {settlement.expected == null ? "-" : `${settlement.currency} ${settlement.expected}`}
+            {settlement.expected == null ? "-" : amountLabel(settlement.expected)}
           </Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Counted</Text>
+          <Text style={styles.detailKey}>{strings.cashDrop.counted}</Text>
           <Text style={styles.detailValue}>
-            {settlement.counted == null ? "-" : `${settlement.currency} ${settlement.counted}`}
+            {settlement.counted == null ? "-" : amountLabel(settlement.counted)}
           </Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Variance</Text>
+          <Text style={styles.detailKey}>{strings.codLedger.variance}</Text>
           <Text style={styles.detailValue}>
-            {settlement.variance == null ? "-" : `${settlement.currency} ${settlement.variance}`}
+            {settlement.variance == null ? "-" : amountLabel(settlement.variance)}
           </Text>
         </View>
         <View style={styles.detailRow}>
@@ -10514,38 +10525,36 @@ function SettlementSurfaceDetailExtensions({
       </View>
 
       <View style={[styles.noticeCard, { marginTop: 12 }]}>
-        <Text style={styles.noticeText}>Cashier action</Text>
+        <Text style={styles.noticeText}>{copy.cashierAction}</Text>
         {interactionLocked ? (
-          <Text style={styles.noticeSubtext}>Driving lock is active. Stop moving to submit.</Text>
+          <Text style={styles.noticeSubtext}>{copy.drivingLockedNotice}</Text>
         ) : null}
         <TextInput
           value={countedText}
           onChangeText={setCountedText}
           keyboardType="decimal-pad"
-          placeholder="Enter counted amount"
+          placeholder={copy.countedPlaceholder}
           editable={!interactionLocked}
           style={[styles.input, { marginTop: 10 }]}
         />
         <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>
           {previewVariance == null
-            ? strings.settlements.previewVarianceUnavailable
-            : strings.settlements.previewVariance.replace(
-                "{amount}", () => `${settlement.currency} ${previewVariance}`,
-              )}
+            ? copy.previewVarianceUnavailable
+            : copy.previewVariance.replace("{amount}", () => amountLabel(previewVariance))}
         </Text>
         {requiresDoubleTap ? (
           <Text style={[styles.noticeSubtext, { marginTop: 6 }]}>
-            Confirmation rule: double tap required.
-            {confirmArmed ? " Tap submit again now." : ""}
+            {confirmArmed ? copy.doubleTapArmed : copy.doubleTapRequired}
           </Text>
         ) : null}
         {diagnosticsEnabled ? (
           <Text style={[styles.mono, { textAlign: "left", marginTop: 8 }]}>
-            settlement_id:{settlement.id}
+            {copy.diagnosticId.replace("{id}", () => isolate(settlement.id))}
           </Text>
         ) : null}
         <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
           <Pressable
+            accessibilityRole="button"
             onPress={submitCount}
             disabled={interactionLocked || isSubmittingCount}
             style={({ pressed }) => [
@@ -10555,7 +10564,7 @@ function SettlementSurfaceDetailExtensions({
             ]}
           >
             <Text style={styles.actionButtonText}>
-              {isSubmittingCount ? "Submitting..." : "Submit count"}
+              {isSubmittingCount ? copy.submittingCount : copy.submitCount}
             </Text>
           </Pressable>
         </View>

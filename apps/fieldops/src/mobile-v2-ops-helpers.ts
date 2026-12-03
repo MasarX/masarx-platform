@@ -46,6 +46,11 @@ export function formatMobileV2Currency(
   return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
 }
 
+/** Isolate a mixed-direction display value from the surrounding text. */
+export function isolateFieldOpsValue(value: string): string {
+  return "\u2068" + value + "\u2069";
+}
+
 /**
  * Four places cover ISO currency minor units without displaying floating-point
  * noise in totals. `exact` keeps every digit of a saved amount instead.

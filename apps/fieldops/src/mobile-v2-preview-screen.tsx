@@ -283,6 +283,7 @@ import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
+  isolateFieldOpsValue,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
@@ -3368,6 +3369,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     if (countedSar === null) return;
     setCashPhotoCaptureBusy(true);
     setCashPhotoCaptureError(null);
+    const copy = strings.cashDrop;
+    const reportEvidenceFailure = (message: string) => {
+      setCashPhotoCaptured(false);
+      setCashPhotoArtifactId(null);
+      setCashPhotoCaptureError(message);
+      setToast({ id: `cd-photo-err-${Date.now()}`, message, kind: "danger" });
+    };
     try {
       const capturedAt = capture?.capturedAt ?? new Date().toISOString();
       if (isShowcase || mobileRpc.supabase === null) {
@@ -3375,17 +3383,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         setCashPhotoCaptured(true);
         setToast({
           id: `cd-photo-${Date.now()}`,
-          message: "Envelope photo registered",
+          message: copy.envelopePhotoRegistered,
           kind: "success",
         });
         return;
       }
       if (capture === undefined || capture.base64.trim() === "") {
-        throw new Error("Capture an envelope photo before submitting a cash-drop variance.");
+        reportEvidenceFailure(copy.envelopePhotoRequired);
+        return;
       }
       const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
       if (organizationId === null) {
-        throw new Error("Organization context is missing for cash-drop evidence capture.");
+        reportEvidenceFailure(copy.evidenceContextMissing);
+        return;
       }
       const bytes = decodeBase64ToArrayBuffer(capture.base64);
       const storageKey = buildMobileV2CashDropEvidenceStorageKey({
@@ -3426,25 +3436,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       if (registerResult.error !== null) throw registerResult.error;
       const artifactId = resolveMobileV2ArtifactId(registerResult.data);
       if (artifactId === null) {
-        throw new Error("Cash-drop artifact registration did not return an artifact id.");
+        reportEvidenceFailure(copy.evidenceRegistrationIncomplete);
+        return;
       }
       setCashPhotoArtifactId(artifactId);
       setCashPhotoCaptured(true);
       setToast({
         id: `cd-photo-${Date.now()}`,
-        message: "Envelope photo registered",
+        message: copy.envelopePhotoRegistered,
         kind: "success",
       });
-    } catch (error) {
-      const message = formatMobileV2UserError(error, "Unable to register cash-drop evidence.");
-      setCashPhotoCaptured(false);
-      setCashPhotoArtifactId(null);
-      setCashPhotoCaptureError(message);
-      setToast({
-        id: `cd-photo-err-${Date.now()}`,
-        message,
-        kind: "danger",
-      });
+    } catch {
+      reportEvidenceFailure(copy.evidenceRegistrationFailed);
     } finally {
       setCashPhotoCaptureBusy(false);
     }
@@ -3456,6 +3459,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     liveCashDropCurrency,
     mobileRpc.policyContext,
     mobileRpc.supabase,
+    strings.cashDrop,
   ]);
 
   const registerVehiclePhotoArtifact = React.useCallback(async (
@@ -4596,7 +4600,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
               {strings.cashDrop.expectedAmount.replace("{amount}", () =>
-                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })
+                isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode }))
               )}
             </FxChip>
             )
@@ -5198,7 +5202,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(cashDropRpc) || isMobileV2ListLoading(routeRpc)}
             isError={cashDropRpc.isError || routeRpc.isError}
-            errorMessage={formatMobileV2UserError(cashDropRpc.error ?? routeRpc.error, "Unable to load cash drop")}
+            errorMessage={strings.cashDrop.loadFailed}
             onRetry={() => {
               void cashDropRpc.refetch();
               void routeRpc.refetch();
@@ -5207,6 +5211,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2CashDropScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             expectedSar={liveCashDrop.expectedSar}
             countedSar={cashCountedEffective}
             supervisorName={cashSupervisor}
@@ -5275,7 +5280,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     ) {
                       setToast({
                         id: `cd-readback-err-${Date.now()}`,
-                        message: "Cash drop saved, but confirmation did not match yet",
+                        message: strings.cashDrop.confirmationMismatch,
                         kind: "danger",
                       });
                       return;
@@ -5283,7 +5288,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode })
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode }))
                       ),
                       kind: "success",
                     });
@@ -5292,10 +5297,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setCashPhotoArtifactId(null);
                     setCashPhotoCaptureError(null);
                   },
-                  onError: (err) => {
+                  onError: () => {
                     setToast({
                       id: `cd-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, "Cash drop failed"),
+                      message: strings.cashDrop.submitFailed,
                       kind: "danger",
                     });
                   },
