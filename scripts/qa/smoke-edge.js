@@ -140,6 +140,52 @@ const toJson = async (res) => {
   }
 };
 
+async function checkWebhookPreflight(url, testerOrigin, localGateway) {
+  const requiredHeaders = ['authorization', 'content-type', 'x-webhook-token', 'idempotency-key', 'x-signature'];
+  const requestedHeaders = [...requiredHeaders, 'apikey', 'x-client-info', 'x-correlation-id'];
+  const sendPreflight = origin => fetchWithRetries(url, {
+    method: 'OPTIONS',
+    redirect: 'error',
+    headers: {
+      origin,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': requestedHeaders.join(', '),
+    },
+  });
+  const preflight = await sendPreflight(testerOrigin);
+  assertStatus(preflight.status, [200, 204], 'webhook-receiver cors preflight');
+
+  const allowOrigin = preflight.headers.get('access-control-allow-origin')?.trim();
+  if (!allowOrigin || (!localGateway && allowOrigin !== testerOrigin)) {
+    throw new Error('webhook-receiver cors preflight must return the configured Console V2 origin');
+  }
+  const allowHeaders = (preflight.headers.get('access-control-allow-headers') || '').toLowerCase().split(/\s*,\s*/);
+  const allowMethods = (preflight.headers.get('access-control-allow-methods') || '').split(/\s*,\s*/);
+  for (const header of localGateway ? requiredHeaders : requestedHeaders) {
+    if (!allowHeaders.includes(header)) {
+      throw new Error(`webhook-receiver cors preflight missing allow-header ${header}`);
+    }
+  }
+  if (!allowMethods.includes('POST')) {
+    throw new Error('webhook-receiver cors preflight missing allow-method POST');
+  }
+
+  // The local Kong fixture answers OPTIONS itself. Verify origin enforcement at the hosted gateway.
+  if (localGateway) return { allowed: preflight.status };
+  if (allowHeaders.includes('*') || allowMethods.includes('*')) {
+    throw new Error('webhook-receiver cors preflight returned a wildcard permission');
+  }
+  const denied = await sendPreflight('https://unlisted.example.invalid');
+  assertStatus(denied.status, 403, 'webhook-receiver unlisted origin preflight');
+  if (denied.headers.has('access-control-allow-origin')
+    || denied.headers.has('access-control-allow-methods')
+    || denied.headers.has('access-control-allow-headers')
+    || (await toJson(denied))?.code !== 'cors_request_denied') {
+    throw new Error('webhook-receiver unlisted origin preflight must return the receiver denial without CORS permissions');
+  }
+  return { allowed: preflight.status, denied: denied.status };
+}
+
 const buildWebhookSmokePayload = () => ({
   event: {
     id: `smoke-${Date.now()}`,
@@ -191,44 +237,25 @@ const run = async () => {
     results.push({ name: 'api-gateway', status: res.status, body: await toJson(res) });
   }
 
-  // label-renderer: empty queue should require auth (401/403) or return 204 when smoke bypass is enabled
   {
-    // Console V2 Webhook tester invokes the receiver from the browser, so the
-    // receiver must answer preflight for token, idempotency, and signature
-    // headers before any production-readiness proof can count.
-    const testerOrigin = process.env.CONSOLE_WEBHOOK_TESTER_ORIGIN || 'https://unjijvxjrwurjgsnokovrvom.example.invalid';
-    const preflight = await fetchWithRetries(`${functionsBase}/webhook-receiver`, {
-      method: 'OPTIONS',
-      headers: {
-        origin: testerOrigin,
-        'access-control-request-method': 'POST',
-        'access-control-request-headers': 'authorization, apikey, content-type, x-client-info, x-webhook-token, idempotency-key, x-signature, x-correlation-id',
-      },
-    });
-    assertStatus(preflight.status, [200, 204], 'webhook-receiver cors preflight');
-
-    const allowOrigin = String(preflight.headers.get('access-control-allow-origin') || '').trim();
-    const allowHeaders = String(preflight.headers.get('access-control-allow-headers') || '').trim().toLowerCase();
-    const allowMethods = String(preflight.headers.get('access-control-allow-methods') || '').trim().toLowerCase();
-
-    if (!allowOrigin) {
-      throw new Error('webhook-receiver cors preflight missing access-control-allow-origin');
-    }
-    for (const required of ['authorization', 'content-type', 'x-webhook-token', 'idempotency-key', 'x-signature']) {
-      if (!allowHeaders.includes(required)) {
-        throw new Error(`webhook-receiver cors preflight missing required allow-header ${required}: ${allowHeaders || '<empty>'}`);
-      }
-    }
-    if (!allowMethods.includes('post')) {
-      throw new Error(`webhook-receiver cors preflight missing allow-methods POST: ${allowMethods || '<empty>'}`);
+    const { isLoopbackHostname, parseCorsOriginAllowlist } = await import('../../supabase/functions/_shared/cors.mjs');
+    const localGateway = isLoopbackHostname(new URL(supabaseUrl).hostname);
+    const testerOrigin = process.env.CONSOLE_WEBHOOK_TESTER_ORIGIN?.trim()
+      || (localGateway ? 'https://webhook-tester.example.invalid' : '');
+    if (!localGateway && !parseCorsOriginAllowlist(testerOrigin).origins.has(testerOrigin)) {
+      throw new Error('Set CONSOLE_WEBHOOK_TESTER_ORIGIN to the exact deployed Console V2 HTTPS origin.');
     }
 
-    results.push({
-      name: 'webhook-receiver-cors',
-      status: preflight.status,
-    });
+    const statuses = await checkWebhookPreflight(
+      `${functionsBase}/webhook-receiver`, testerOrigin, localGateway,
+    );
+    results.push({ name: 'webhook-receiver-cors', status: statuses.allowed });
+    if (statuses.denied !== undefined) {
+      results.push({ name: 'webhook-receiver-cors-denied', status: statuses.denied });
+    }
   }
 
+  // label-renderer: empty queue should require auth (401/403) or return 204 when smoke bypass is enabled
   {
     // Browser designer preflight must succeed (CORS + OPTIONS handling).
     const designerOrigin = process.env.LABEL_DESIGNER_ORIGIN || 'https://label-designer.test';
