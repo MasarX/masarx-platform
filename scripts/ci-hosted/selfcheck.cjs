@@ -399,6 +399,15 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
+for (const file of [
+  'tests/integration/edge/api-caller-native-jwt.test.js',
+  'tests/integration/fieldops/fieldops-driver-go-live.test.js',
+  'tests/integration/helpers/integration-fixtures.js',
+]) {
+  assert.equal(select([file], 'pull_request').database, true, file);
+  assert.equal(select([file], 'merge_group').database, true, file);
+  assert.ok(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites.includes('integration'), file);
+}
 for (const file of edgeVerifierPaths) {
   const enabledGates = Object.entries(select([file]))
     .filter(([, enabled]) => enabled).map(([gate]) => gate);
@@ -432,7 +441,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 assert.equal(prAdmission.planned, 24);
 assert.deepEqual(prAdmission.reserve, {
-  './.github/workflows/deploy.yml': 6,
+  './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/dev-deploy-bug.yml': 1,

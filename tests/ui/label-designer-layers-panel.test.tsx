@@ -62,7 +62,7 @@ describe("CanvasLayersPanel", () => {
       />,
     );
     const layer0 = container.querySelector("[data-testid='layer-0']");
-    expect(layer0?.className).toContain("bg-blue-50");
+    expect(layer0?.className).toContain("bg-ui-accent-soft");
   });
 
   it("reduces opacity for hidden layers", () => {
@@ -206,8 +206,8 @@ describe("CanvasLayersPanel", () => {
     );
     const layer0 = container.querySelector("[data-testid='layer-0']");
     const layer1 = container.querySelector("[data-testid='layer-1']");
-    expect(layer0?.className).toContain("bg-blue-50");
-    expect(layer1?.className).toContain("bg-blue-50");
+    expect(layer0?.className).toContain("bg-ui-accent-soft");
+    expect(layer1?.className).toContain("bg-ui-accent-soft");
   });
 
   it("block type in layer label", () => {

@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { createUiTranslator } from "../i18n";
+import { formatUiError } from "../utils";
 
 type DetailInlineEditState = {
   fieldKey: string;
@@ -40,8 +42,7 @@ export function useDetailInlineEdit({
         await onUpdate({ [fieldKey]: value });
         setEditState(null);
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Update failed";
+        const message = formatUiError(error, createUiTranslator("ui.resourceDetail.editor")("saveFailed"));
         setEditState((current) =>
           current ? { ...current, status: "error", error: message } : current
         );

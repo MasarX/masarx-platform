@@ -2,6 +2,7 @@
 
 import type { ToastOptions } from "./use-toast";
 import { createUiTranslator } from "./i18n";
+import { formatUiError } from "./utils";
 
 type MutationToastOptions = {
   successMessage?: string;
@@ -15,8 +16,8 @@ type ToastFn = (options: ToastOptions) => string;
  * Wraps an async mutation promise with success/error toasts.
  *
  * On success: shows a green toast with the successMessage.
- * On error: shows a red toast with the errorMessage, the error detail,
- *           and a "Copy details" hint in the description.
+ * On error: shows a red toast with the errorMessage and translated copy plus any
+ *           opaque reference; the thrown text itself is never shown.
  *
  * Usage with useToast():
  *   const { toast } = useToast();
@@ -42,11 +43,9 @@ export async function withMutationToast<T>(
     });
     return result;
   } catch (err: unknown) {
-    const detail =
-      err instanceof Error ? err.message : String(err);
     toast({
       title: errorMessage,
-      description: detail,
+      description: formatUiError(err, t("failedDescription")),
       tone: "error",
       durationMs: 10000,
       action: onRetry ? { label: t("retry"), onClick: onRetry } : undefined,
