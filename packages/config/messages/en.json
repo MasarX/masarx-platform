@@ -449,6 +449,8 @@
     },
     "common": {
       "errorReference": "Reference: {id}",
+      "capabilityDenied": "Capability denied",
+      "capabilityDeniedWithKey": "Capability denied: {capability}",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again.",

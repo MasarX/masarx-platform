@@ -59,37 +59,61 @@ export function getUiErrorReference(error: unknown): string | null {
   return null;
 }
 
+function uiLocale() {
+  try {
+    return getPublicConfig().locale || "en";
+  } catch {
+    return "en";
+  }
+}
+
+// A ui.common catalog string in the app locale; null when the catalog has none.
+function commonUiCopy(locale: string, key: string) {
+  try {
+    const ui = resolveUiMessages(locale).ui as { common?: Record<string, unknown> } | undefined;
+    const template = ui?.common?.[key];
+    return typeof template === "string" ? template : null;
+  } catch {
+    return null;
+  }
+}
+
+// This formatter returns plain text, so isolate a Latin value at insertion into Arabic copy.
+function isolateForLocale(locale: string, value: string) {
+  return locale.toLowerCase().split("-")[0] === "ar" ? `\u2066${value}\u2069` : value;
+}
+
 // Appends the translated "Reference: {id}" line; without a catalog entry the fallback stands alone.
 function withUiErrorReference(fallback: string, error: unknown) {
   const id = getUiErrorReference(error);
   if (!id) return fallback;
-  try {
-    let locale = "en";
-    try {
-      locale = getPublicConfig().locale || "en";
-    } catch {
-      locale = "en";
-    }
-    const ui = resolveUiMessages(locale).ui as { common?: { errorReference?: unknown } } | undefined;
-    const template = ui?.common?.errorReference;
-    // This formatter returns plain text, so isolate the Arabic reference at insertion.
-    const reference = locale.toLowerCase().split("-")[0] === "ar" ? `\u2066${id}\u2069` : id;
-    return typeof template === "string" ? `${fallback} ${template.replace("{id}", reference)}` : fallback;
-  } catch {
-    return fallback;
-  }
+  const locale = uiLocale();
+  const template = commonUiCopy(locale, "errorReference");
+  return template === null ? fallback : `${fallback} ${template.replace("{id}", isolateForLocale(locale, id))}`;
+}
+
+// Classifies a capability denial from the original error; formatUiError's text is in the app language, so never classify that.
+export function getCapabilityDenial(error: unknown): { capability: string | null } | null {
+  if (error instanceof UiMessageError) return null;
+  const message = sanitizeUiError(getUiErrorMessage(error));
+  if (!message || isAuthorizationUiError(error) || !isCapabilityDeniedMessage(message)) return null;
+  return { capability: extractCapabilityDeniedKey(message) };
+}
+
+// The capability-denial notice in the app language; the caller's fallback stands without a catalog entry.
+export function formatCapabilityDenied(capability: string | null, fallback: string) {
+  const locale = uiLocale();
+  const template = commonUiCopy(locale, capability ? "capabilityDeniedWithKey" : "capabilityDenied");
+  if (template === null) return fallback;
+  return capability ? template.replace("{capability}", isolateForLocale(locale, capability)) : template;
 }
 
 // Visible error text is the caller's translated fallback plus an opaque reference ID; backend text never passes through (#723).
 export function formatUiError(error: unknown, fallback: string) {
   if (error instanceof UiMessageError) return formatUiMessage(error.message, fallback);
-  const message = sanitizeUiError(getUiErrorMessage(error));
-  if (!message || isAuthorizationUiError(error) || !isCapabilityDeniedMessage(message)) {
-    return withUiErrorReference(fallback, error);
-  }
   // Retain blocked-state classification without exposing the rest of the message.
-  const key = extractCapabilityDeniedKey(message);
-  return key ? `Capability denied: ${key}` : "Capability denied";
+  const denial = getCapabilityDenial(error);
+  return denial ? formatCapabilityDenied(denial.capability, fallback) : withUiErrorReference(fallback, error);
 }
 
 // The explicit path for app-authored text meant to be shown; never pass backend text here.

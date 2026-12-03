@@ -449,6 +449,8 @@
     },
     "common": {
       "errorReference": "المرجع: {id}",
+      "capabilityDenied": "الصلاحية مرفوضة",
+      "capabilityDeniedWithKey": "الصلاحية مرفوضة: {capability}",
       "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
       "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى.",

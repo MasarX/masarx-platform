@@ -33,7 +33,7 @@ import {
   pickupRelationshipLabel,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
-import { extractCapabilityDeniedKey, formatUiError } from "./utils";
+import { formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 
@@ -52,14 +52,6 @@ type PickupUserContext = {
 
 // Server actions cannot close over a translator function, so each one creates its own.
 const wavesTranslator = () => createUiTranslator("ui.pickupWaves");
-
-function resolveDeniedMessage(message: string, t: ReturnType<typeof wavesTranslator>) {
-  const capability = extractCapabilityDeniedKey(message);
-  if (capability) {
-    return t("blocked.capabilityDenied", { capability });
-  }
-  return message;
-}
 
 export async function PickupWavesPage({
   appKey,
@@ -276,10 +268,7 @@ export async function PickupWavesPage({
           <ContextNotice
             title={t("blocked.title")}
             action={t("blocked.action")}
-            detail={resolveDeniedMessage(
-              me ? "Capability denied: fleet.write" : t("blocked.sessionUnavailable"),
-              t,
-            )}
+            detail={me ? t("blocked.capabilityDenied", { capability: "fleet.write" }) : t("blocked.sessionUnavailable")}
             testId={`${testIdPrefix}-blocked`}
           />
         ) : (
