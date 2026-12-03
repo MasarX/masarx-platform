@@ -20,6 +20,13 @@ DECLARE
   v_role UUID := gen_random_uuid(); v_escalating_role UUID := gen_random_uuid(); v_platform_role UUID := gen_random_uuid();
   v_other_role UUID := gen_random_uuid(); v_client UUID := gen_random_uuid(); v_foreign_client UUID := gen_random_uuid();
   v_permission UUID; v_write_permission UUID; v_request UUID := gen_random_uuid();
+  v_review_role UUID := gen_random_uuid();
+  v_template UUID := gen_random_uuid();
+  v_template_key TEXT := 'invite-template-' || v_org::text;
+  v_apply_target UUID := gen_random_uuid();
+  v_apply_args JSONB;
+  v_invitee RECORD;
+  v_role_case RECORD;
   v_partial UUID := gen_random_uuid(); v_resend UUID := gen_random_uuid();
   v_identity RECORD; v_identity_request UUID; v_provider_state TEXT;
   v_token_hash TEXT := encode(extensions.digest('synthetic-mailbox-proof', 'sha256'), 'hex');
@@ -58,6 +65,48 @@ BEGIN
     ELSE r END) FROM jsonb_array_elements(v_policy->'roles') r));
   v_policy := jsonb_set(v_policy, '{denies}', '[]');
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_policy, 1, 'Synthetic invite subset fixture');
+
+  INSERT INTO public.rbac_roles(id, organization_id, key, name)
+    VALUES(v_review_role, v_org, 'invite-review', 'Invite Review');
+  INSERT INTO public.rbac_role_templates(id, key, name) VALUES(v_template, v_template_key, 'Invite Template');
+  INSERT INTO public.rbac_role_template_permissions(role_template_id, permission_id)
+    VALUES(v_template, v_write_permission);
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org,
+    jsonb_set(v_policy, '{roles}', (v_policy->'roles')
+      || '[{"key":"invite-review","label":"Invite Review","capability_keys":["shipments.write"]}]'::jsonb),
+    1, 'Synthetic invitation roles');
+
+  PERFORM pg_temp.invite_actor(NULL, 'service_role');
+  EXECUTE 'SET LOCAL ROLE service_role';
+  v_apply_args := jsonb_build_object('actor_user_id', v_actor, 'organization_id', v_org,
+    'user_type', 'account_manager', 'role_key', 'invite-reader', 'access_scope_type', 'tenant',
+    'auth_user_id', v_apply_target, 'email', v_apply_target || '@example.test');
+  RETURN NEXT is(public.tenant_user_invite_apply_v1(v_apply_args || '{"preflight_only":true}')->>'ok',
+    'true', 'invite preflight accepts an eligible role');
+  RETURN NEXT ok(public.tenant_user_invite_apply_v1(v_apply_args) ? 'rbac_user_role_assignment_id',
+    'invite apply assigns an eligible role');
+
+  FOR v_role_case IN SELECT * FROM (VALUES
+    ('invite-review', 'tenant_user_invite:capability_escalation', 'role capability'),
+    ('invite-writer', 'tenant_user_invite:permission_escalation', 'role permission'),
+    (v_template_key, 'tenant_user_invite:permission_escalation', 'template permission')
+  ) cases(role_key, error_message, label) LOOP
+    FOR v_invitee IN SELECT * FROM (VALUES
+      (gen_random_uuid(), 'new user'), (v_without_cap, 'existing user')
+    ) invitees(id, label) LOOP
+      v_apply_args := v_apply_args || jsonb_build_object('role_key', v_role_case.role_key,
+        'auth_user_id', v_invitee.id, 'email', v_invitee.id || '@example.test');
+      RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)',
+        v_apply_args || '{"preflight_only":true}'), '42501', v_role_case.error_message,
+        format('preflight validates %s for %s', v_role_case.label, v_invitee.label));
+      RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)',
+        v_apply_args), '42501', v_role_case.error_message,
+        format('apply validates %s for %s', v_role_case.label, v_invitee.label));
+    END LOOP;
+  END LOOP;
+  EXECUTE 'SET LOCAL ROLE postgres';
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_policy,
+    1, 'Restore synthetic invite subset fixture');
 
   RETURN NEXT is((SELECT count(*)::INT FROM pg_constraint c
     WHERE c.conrelid = 'public.tenant_user_invite_requests'::regclass AND c.contype = 'c'
