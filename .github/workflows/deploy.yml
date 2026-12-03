@@ -1406,34 +1406,48 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Check anonymous preview access
+      - name: Require scoped DEV preview access
+        env:
+          CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' && secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
+        run: |
+          if [[ "$CONFIGURED" != true ]]; then
+            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Install locked dependencies
+        run: node scripts/ci-hosted/tasks.cjs install
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Verify and open the two DEV preview sessions
         id: previews
         env:
           CONSOLE_BASE_URL: ${{ needs.console.outputs.preview_origin }}
           PORTAL_BASE_URL: ${{ needs.portal.outputs.preview_origin }}
-        run: node scripts/ci-hosted/dev-e2e-previews.cjs probe
-      - name: Install locked dependencies
-        if: steps.previews.outputs.ready == 'true'
-        run: node scripts/ci-hosted/tasks.cjs install
-      - name: Install lockfile-selected Chromium
-        if: steps.previews.outputs.ready == 'true'
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+          DEV_CONSOLE_HEALTH_BYPASS: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS }}
+          DEV_PORTAL_HEALTH_BYPASS: ${{ secrets.DEV_PORTAL_HEALTH_BYPASS }}
+        run: node scripts/ci-hosted/dev-e2e-previews.cjs prepare
       - name: Run anonymous Console and Portal specs
-        if: steps.previews.outputs.ready == 'true'
         env:
           CONSOLE_BASE_URL: ${{ needs.console.outputs.preview_origin }}
           PORTAL_BASE_URL: ${{ needs.portal.outputs.preview_origin }}
+          E2E_PREVIEW_COOKIE_FILE: ${{ runner.temp }}/dev-e2e-preview-state.json
           E2E_REQUIRE_BASE_URLS: 'true'
         # Only the custom reporter may publish Playwright output.
         run: node node_modules/@playwright/test/cli.js test --config playwright.dev-report.config.ts > /dev/null 2>&1
-      - name: Verify a redacted report was produced
+      - name: Verify both previews and the ten redacted results
         id: report
-        if: ${{ !cancelled() && (steps.previews.outputs.ready == 'true' || steps.previews.outcome == 'skipped') }}
-        run: |
-          if [[ ! -s "$RUNNER_TEMP/dev-e2e-report.json" ]]; then
-            printf '%s\n' '## DEV browser report' '' 'No spec results were produced. Check the report setup steps.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+        if: ${{ !cancelled() && steps.previews.outcome == 'success' }}
+        env:
+          CONSOLE_BASE_URL: ${{ needs.console.outputs.preview_origin }}
+          PORTAL_BASE_URL: ${{ needs.portal.outputs.preview_origin }}
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+        run: node scripts/ci-hosted/dev-e2e-previews.cjs verify
+      - name: Remove temporary preview session
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/dev-e2e-preview-state.json"
       - name: Upload redacted Playwright report
         if: ${{ !cancelled() && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
