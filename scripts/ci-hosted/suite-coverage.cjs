@@ -133,6 +133,7 @@ function ciCoverage(files) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
+  let uiFiles;
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
@@ -144,11 +145,12 @@ function ciCoverage(files) {
     step(job, command);
     const listJest = (...args) => listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand', ...args]);
     const inventory = listJest();
+    const coveredFiles = addFiles(covered, inventory);
     if (kind === 'ui') {
       const shards = ci.jobs[job].strategy.matrix.shard;
       checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)));
+      uiFiles = coveredFiles.sort();
     }
-    addFiles(covered, inventory);
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
   }
@@ -233,16 +235,22 @@ function ciCoverage(files) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files };
+  return { covered, consoleV2Files, uiFiles };
 }
 
 try {
   selfCheck();
   const files = tracked();
   const discovered = inventory(files);
-  const { covered, consoleV2Files } = ciCoverage(files);
+  const { covered, consoleV2Files, uiFiles } = ciCoverage(files);
   const errors = coverageErrors(discovered, covered, readJson(policyPath), new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
+  if (process.env.UI_REQUESTED === 'true') {
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (sha !== process.env.GITHUB_SHA) throw new Error('Invalid Ui Jest inventory checkout');
+    fs.mkdirSync('ci-reports', { recursive: true });
+    fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
+  }
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));
   console.log('::endgroup::');

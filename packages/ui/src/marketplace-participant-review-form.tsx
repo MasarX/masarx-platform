@@ -6,6 +6,7 @@ import { Button } from "./button";
 import { Input } from "./input";
 import { Select } from "./select";
 import { Textarea } from "./textarea";
+import { createUiTranslator } from "./i18n";
 
 export type MarketplaceParticipantReviewState = {
   status: "idle" | "error" | "success";
@@ -38,17 +39,18 @@ export function MarketplaceParticipantReviewForm({
   testIdPrefix,
   decisionOptions,
 }: MarketplaceParticipantReviewFormProps) {
+  const t = createUiTranslator("ui.marketplace.participantReview");
   const [state, formAction, isPending] = React.useActionState(action, initialState);
   const [decision, setDecision] = React.useState("");
   const decisionLabel = (value: string, fallback: string) =>
     decisionOptions?.find((option) => option.value === value)?.label ?? fallback;
   const blockedMessage = disabled
-    ? disabledMessage ?? "Review is blocked for this request."
+    ? disabledMessage ?? t("blocked")
     : null;
   const inviteHint =
     participantTypeKey === "freelancer_driver"
-      ? "Hosted invite redirect is required for approved freelancer drivers."
-      : "Optional for provider-tenant approvals.";
+      ? t("inviteRequired")
+      : t("inviteOptional");
 
   return (
     <form
@@ -65,7 +67,7 @@ export function MarketplaceParticipantReviewForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span id={`${testIdPrefix}-decision-label`} className="text-xs uppercase tracking-wide text-ui-muted">
-          Decision
+          {t("decision")}
         </span>
         <Select
           name="decision"
@@ -77,18 +79,18 @@ export function MarketplaceParticipantReviewForm({
           data-testid={`${testIdPrefix}-decision`}
         >
           <option value="" disabled>
-            Select decision
+            {t("selectDecision")}
           </option>
-          <option value="approved">{decisionLabel("approved", "Approve")}</option>
-          <option value="rejected">{decisionLabel("rejected", "Reject")}</option>
-          <option value="request_additional_docs">{decisionLabel("request_additional_docs", "Request additional documents")}</option>
+          <option value="approved">{decisionLabel("approved", t("approve"))}</option>
+          <option value="rejected">{decisionLabel("rejected", t("reject"))}</option>
+          <option value="request_additional_docs">{decisionLabel("request_additional_docs", t("requestDocuments"))}</option>
         </Select>
       </label>
 
       {decision === "request_additional_docs" ? (
         <label className="space-y-2 text-sm text-ui-ink">
           <span id={`${testIdPrefix}-documents-label`} className="text-xs uppercase tracking-wide text-ui-muted">
-            Requested document types
+            {t("documents")}
           </span>
           <Textarea
             name="requested_documents"
@@ -99,19 +101,19 @@ export function MarketplaceParticipantReviewForm({
             data-testid={`${testIdPrefix}-requested-documents`}
           />
           <span id={`${testIdPrefix}-documents-hint`} className="text-xs text-ui-muted">
-            One document type per line, up to 100 characters each. Use the applicant document types, such as license.
+            {t("documentsHint")}
           </span>
         </label>
       ) : null}
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs uppercase tracking-wide text-ui-muted">
-          Reason
+          {t("reason")}
         </span>
         <Textarea
           name="reason"
           rows={4}
-          placeholder="Review notes, risk signals, and approval context"
+          placeholder={t("reasonPlaceholder")}
           disabled={disabled || isPending}
           data-testid={`${testIdPrefix}-reason`}
         />
@@ -119,13 +121,13 @@ export function MarketplaceParticipantReviewForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs uppercase tracking-wide text-ui-muted">
-          Invite redirect
+          {t("inviteRedirect")}
         </span>
         <Input
           name="invite_redirect_to"
           type="url"
           defaultValue={defaultInviteRedirectTo ?? ""}
-          placeholder="https://portal.example.com/auth/callback"
+          placeholder={t("inviteRedirectPlaceholder")}
           disabled={disabled || isPending}
           data-testid={`${testIdPrefix}-invite-redirect`}
         />
@@ -138,7 +140,7 @@ export function MarketplaceParticipantReviewForm({
           disabled={disabled || isPending}
           data-testid={`${testIdPrefix}-submit`}
         >
-          {isPending ? "Applying..." : "Apply decision"}
+          {isPending ? t("applying") : t("apply")}
         </Button>
       </div>
 
@@ -157,7 +159,7 @@ export function MarketplaceParticipantReviewForm({
           data-testid={`${testIdPrefix}-error`}
           role="alert"
         >
-          {state.message ?? "Review failed."}
+          {state.message ?? t("failed")}
         </div>
       ) : null}
 
@@ -167,7 +169,7 @@ export function MarketplaceParticipantReviewForm({
           data-testid={`${testIdPrefix}-success`}
           role="status"
         >
-          {state.message ?? "Request updated."}
+          {state.message ?? t("updated")}
         </div>
       ) : null}
     </form>

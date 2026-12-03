@@ -26,12 +26,13 @@ const pool = new Pool({ connectionString: DATABASE_URL });
 
 describe('UC076 route run assignment lifecycle foundation', () => {
   let client;
+  let routeScope;
 
   async function setServiceContext(userId, organizationId) {
     await setCanonicalServiceContext(client, userId, organizationId);
   }
 
-  async function seedRouteRun() {
+  async function seedRouteScope() {
     const { id: organizationId } = await createOrganization(client, 'UC076 Route Assignment Org');
     const { id: clientId } = await createClient(client, organizationId, 'UC076 Route Assignment Client');
     const operatorId = await createUser(
@@ -76,6 +77,13 @@ describe('UC076 route run assignment lifecycle foundation', () => {
     );
     const secondaryVehicleId = secondaryVehicleRows[0].id;
 
+    return {
+      organizationId, clientId, operatorId, driverId, secondaryDriverId, branchId, vehicleId, secondaryVehicleId,
+    };
+  }
+
+  async function seedRouteRun(scope = routeScope) {
+    const { organizationId, clientId, operatorId, branchId } = scope;
     const shipmentRows = [
       await createShipment(client, {
         organizationId,
@@ -118,14 +126,7 @@ describe('UC076 route run assignment lifecycle foundation', () => {
     );
 
     return {
-      organizationId,
-      clientId,
-      operatorId,
-      driverId,
-      secondaryDriverId,
-      branchId,
-      vehicleId,
-      secondaryVehicleId,
+      ...scope,
       routeRunId: routeRows[0]?.route_run_id,
       shipments: shipmentRows,
     };
@@ -713,25 +714,28 @@ describe('UC076 route run assignment lifecycle foundation', () => {
   });
 
   beforeAll(async () => {
-    const connection = await pool.connect();
-    await connection.query('SELECT 1');
-    connection.release();
+    client = await pool.connect();
+    await client.query('BEGIN');
+    // Keep the provisioned tenant and actors while rolling back each case's routes and role changes.
+    routeScope = await seedRouteScope();
   });
 
   afterAll(async () => {
-    await pool.end();
+    try {
+      if (client) await client.query('ROLLBACK');
+    } finally {
+      client?.release();
+      await pool.end();
+    }
   });
 
   beforeEach(async () => {
-    client = await pool.connect();
-    await client.query('BEGIN');
+    await client.query('SAVEPOINT test_case');
   });
 
   afterEach(async () => {
-    if (!client) return;
-    await client.query('ROLLBACK');
-    client.release();
-    client = null;
+    if (!routeScope) return;
+    await client.query('ROLLBACK TO SAVEPOINT test_case; RELEASE SAVEPOINT test_case');
   });
 
   it.each(['missing', 'unassigned_driver'])('E47 rejects SQL-identity authority for all route entrypoints with %s JWT', async (mode) => {
@@ -800,7 +804,7 @@ describe('UC076 route run assignment lifecycle foundation', () => {
 
   it('E47 service-only scan telemetry denies raw reads while scoped manifest projection remains readable', async () => {
     const seed=await seedRouteRun();
-    const foreign=await seedRouteRun();
+    const foreign=await seedRouteRun(await seedRouteScope());
     await setServiceContext(seed.operatorId,seed.organizationId);
     const {rows:stops}=await client.query('SELECT id,shipment_id FROM public.route_stops WHERE route_run_id=$1 ORDER BY sequence_order',[seed.routeRunId]);
     expect(stops).toHaveLength(2);

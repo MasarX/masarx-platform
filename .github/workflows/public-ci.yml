@@ -83,8 +83,14 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Fail closed until image qualification is authorized
+        id: image_preflight
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs preflight
+      - name: Restore pinned database service image archives
+        if: steps.image_preflight.outputs.pinned == 'true'
+        uses: ./.github/actions/ci-pgtap-images
+        with:
+          integration: 'false'
       - &timing_work
         name: Mark workload timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
@@ -162,6 +168,9 @@ jobs:
         uses: ./.github/actions/ci-workspace-dependencies
         with:
           restore-only: 'true'
+      - name: Restore pinned pgTAP service image archives
+        if: steps.subject.outputs.present == 'true'
+        uses: ./.github/actions/ci-pgtap-images
       - *timing_work
       - name: 'Run tests: pgTAP and integration shards on a database built from zero'
         id: qualification
@@ -331,6 +340,7 @@ jobs:
         run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - &setup_npm
+        id: setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
@@ -427,6 +437,15 @@ jobs:
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
         run: node scripts/ci-hosted/suite-coverage.cjs
+      - name: Upload Ui Jest suite inventory
+        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-reports/ui-inventory.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
       - name: Reject new raw runtime logs
         id: log_boundary
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && github.event_name != 'schedule' }}
@@ -511,6 +530,7 @@ jobs:
     env:
       HOSTED_JEST_LANE: unit
       UNIT_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}
+      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
@@ -757,7 +777,10 @@ jobs:
       - *timing_node
       - *setup_npm
       - *timing_install
-      - *install_locked
+      - name: Locked dependency installation
+        id: install
+        if: steps.subject.outputs.portal == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
       - *timing_work
       - name: Install lockfile-selected Chromium
         id: chromium
@@ -770,9 +793,15 @@ jobs:
         env:
           CI_PORTAL_SPEED: '1'
         run: node scripts/ci-hosted/tasks.cjs build apps/portal
+      - name: Install locked Landing dependencies
+        id: landing_install
+        if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.setup_node.outcome == 'success' }}
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+        run: npm run ci:install:landing
       - name: Build present landing
         timeout-minutes: 1
-        if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.landing_install.outcome == 'success' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
         run: node scripts/ci-hosted/tasks.cjs build landing
@@ -1007,7 +1036,7 @@ jobs:
                   print('CI timing summary unavailable')
           sys.exit(0 if good else 1)
           PY
-      - name: Download Ui Jest shard summaries
+      - name: Download Ui Jest inventory and shard summaries
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
@@ -1026,15 +1055,20 @@ jobs:
               raise SystemExit('Invalid Ui Jest shard count')
           run = os.environ['GITHUB_RUN_ID']
           root = pathlib.Path('ci-reports/ui-result')
+          sha = os.environ['GITHUB_SHA']
+
+          def latest_report(pattern, missing):
+              dirs = list(root.glob(pattern))
+              if not dirs:
+                  raise SystemExit(missing)
+              return max(dirs, key=lambda directory: int(directory.name.rsplit('-', 1)[1]))
+
           seen = set()
           for index in range(1, total + 1):
-              dirs = list(root.glob(f'ui-summary-{index}-{run}-*'))
-              if not dirs:
-                  raise SystemExit(f'Missing Ui Jest report for shard {index}/{total}')
-              latest = max(dirs, key=lambda directory: int(directory.name.rsplit('-', 1)[1]))
+              latest = latest_report(f'ui-summary-{index}-{run}-*', f'Missing Ui Jest report for shard {index}/{total}')
               report = json.loads((latest / f'jest-results.ui.{index}-of-{total}.json').read_text())
               if (report['lane'] != 'ui' or report['shard'] != f'{index}/{total}'
-                      or report['sha'] != os.environ['GITHUB_SHA'] or report['ok'] is not True):
+                      or report['sha'] != sha or report['ok'] is not True):
                   raise SystemExit(f'Invalid Ui Jest report for shard {index}/{total}')
               files = collections.Counter(suite['file'] for suite in report['suites'])
               if not files or any(count != 1 for count in files.values()) or seen.intersection(files):
@@ -1044,7 +1078,19 @@ jobs:
               for status in ('started', 'finished'):
                   if collections.Counter(event['file'] for event in events if event['status'] == status) != files:
                       raise SystemExit(f'Incomplete Ui Jest progress for shard {index}/{total}: {status}')
-          print(f'Ui Jest completed {total} shards with {len(seen)} distinct test files')
+          inventory_dir = latest_report(f'ui-summary-inventory-{run}-*', 'Missing Ui Jest suite inventory')
+          inventory = json.loads((inventory_dir / 'ui-inventory.json').read_text())
+          files = inventory['files']
+          if (inventory['sha'] != sha or not isinstance(files, list) or not files
+                  or any(not isinstance(file, str) or not file for file in files)):
+              raise SystemExit('Invalid Ui Jest suite inventory')
+          expected = set(files)
+          if len(expected) != len(files):
+              raise SystemExit('Duplicate files in Ui Jest suite inventory')
+          missing, unexpected = len(expected - seen), len(seen - expected)
+          if missing or unexpected:
+              raise SystemExit(f'Ui Jest suite inventory mismatch: {missing} missing, {unexpected} unexpected')
+          print(f'Ui Jest completed {total} shards with all {len(expected)} expected test files')
           PY
       - name: Validate the review verdict base
         id: verdict-base

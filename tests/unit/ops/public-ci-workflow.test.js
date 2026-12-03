@@ -171,10 +171,17 @@ unzip() { printf 'unpacked\n'; }
     expect(consoleSteps[budgetIndex]?.run).toBe('npm run check:bundle-size --workspace @masarx/console-v2');
     expect(liveBuildIndex).toBeGreaterThan(legacyBuildIndex);
     expect(budgetIndex).toBeGreaterThan(liveBuildIndex);
-    expect(jobs['build-portal-landing'].steps.slice(-2).map(step => step.run)).toEqual([
-      'node scripts/ci-hosted/tasks.cjs build apps/portal',
-      'node scripts/ci-hosted/tasks.cjs build landing',
-    ]);
+    const [portalBuild, landingInstall, landingBuild] = jobs['build-portal-landing'].steps.slice(-3);
+    expect(portalBuild.run).toBe('node scripts/ci-hosted/tasks.cjs build apps/portal');
+    expect(landingInstall).toMatchObject({
+      id: 'landing_install',
+      if: "${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.setup_node.outcome == 'success' }}",
+      run: 'npm run ci:install:landing',
+    });
+    expect(landingBuild).toMatchObject({
+      if: "${{ !cancelled() && steps.landing_install.outcome == 'success' }}",
+      run: 'node scripts/ci-hosted/tasks.cjs build landing',
+    });
     for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
@@ -318,7 +325,8 @@ unzip() { printf 'unpacked\n'; }
       expect(setup.with['package-manager-cache']).toBe(false);
       expect(setup.with['node-version-file']).toBe('.nvmrc');
       expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-      expect(install.if).toBe("steps.subject.outputs.present == 'true'");
+      const subject = name === 'build-portal-landing' ? 'portal' : 'present';
+      expect(install.if).toBe(`steps.subject.outputs.${subject} == 'true'`);
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
@@ -427,6 +435,15 @@ unzip() { printf 'unpacked\n'; }
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
     expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
+    expect(jobs.unit.env.UI_REQUESTED).toBe(jobs['ci-gate'].env.UI_REQUESTED);
+    const upload = jobs.unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory');
+    expect(upload.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}");
+    expect(upload.with).toMatchObject({
+      name: 'ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}',
+      path: 'ci-reports/ui-inventory.json',
+      'if-no-files-found': 'error',
+    });
+    expect(jobs.unit.steps.indexOf(upload)).toBeGreaterThan(jobs.unit.steps.indexOf(inventory));
     expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
@@ -521,7 +538,7 @@ unzip() { printf 'unpacked\n'; }
     expect(body).toContain('node scripts/ci-hosted/backend.cjs');
   });
 
-  test('rejects a missing, failed or overlapping Ui Jest shard even when the matrix reports success', () => {
+  test('rejects incomplete or invalid Ui Jest shard reports even when the matrix reports success', () => {
     const gate = workflow.jobs['ci-gate'];
     const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
     expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
@@ -532,8 +549,17 @@ unzip() { printf 'unpacked\n'; }
     const execute = () => spawnSync('python3', ['-I', '-c', code], {
       cwd, encoding: 'utf8', env: { ...process.env, UI_SHARD_COUNT: '2', GITHUB_RUN_ID: '1', GITHUB_SHA: sha },
     });
+    const reports = path.join(cwd, 'ci-reports', 'ui-result');
+    const first = 'tests/ui/first.test.tsx';
+    const second = 'tests/ui/second.test.tsx';
+    const omitted = 'tests/ui/omitted.test.tsx';
+    function writeInventory(files, inventorySha = sha) {
+      const directory = path.join(reports, 'ui-summary-inventory-1-1');
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'ui-inventory.json'), JSON.stringify({ sha: inventorySha, files }));
+    }
     function writeShard(index, file, ok = true, attempt = 1) {
-      const directory = path.join(cwd, 'ci-reports', 'ui-result', 'ui-summary-' + index + '-1-' + attempt);
+      const directory = path.join(reports, 'ui-summary-' + index + '-1-' + attempt);
       fs.mkdirSync(directory, { recursive: true });
       fs.writeFileSync(path.join(directory, 'jest-results.ui.' + index + '-of-2.json'),
         JSON.stringify({ lane: 'ui', shard: index + '/2', sha, ok, suites: [{ file }] }));
@@ -541,15 +567,23 @@ unzip() { printf 'unpacked\n'; }
         ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
     }
     try {
-      writeShard(1, 'tests/ui/first.test.tsx');
+      writeShard(1, first);
       expect(execute().stderr).toContain('Missing Ui Jest report for shard 2/2');
-      writeShard(2, 'tests/ui/first.test.tsx');
+      writeShard(2, first);
       expect(execute().stderr).toContain('Empty or overlapping Ui Jest results for shard 2/2');
-      writeShard(2, 'tests/ui/second.test.tsx');
+      writeShard(2, second);
+      expect(execute().stderr).toContain('Missing Ui Jest suite inventory');
+      writeInventory([first, second], 'b'.repeat(40));
+      expect(execute().stderr).toContain('Invalid Ui Jest suite inventory');
+      writeInventory([first, second, omitted]);
+      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 0 unexpected');
+      writeInventory([first, omitted]);
+      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 1 unexpected');
+      writeInventory([first, second]);
       expect(execute().status).toBe(0);
-      fs.writeFileSync(path.join(cwd, 'ci-reports/ui-result/ui-summary-2-1-1/ui-progress.jsonl'), '');
+      fs.writeFileSync(path.join(reports, 'ui-summary-2-1-1', 'ui-progress.jsonl'), '');
       expect(execute().stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
-      writeShard(2, 'tests/ui/second.test.tsx', false, 2);
+      writeShard(2, second, false, 2);
       expect(execute().stderr).toContain('Invalid Ui Jest report for shard 2/2');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
