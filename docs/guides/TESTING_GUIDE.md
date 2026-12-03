@@ -112,12 +112,12 @@ npm run test:unit
 
 Use this when editing scripts, plan tooling, or small helpers.
 
-The frozen Edge lock tests use pinned Deno and a generated npm tarball served on
-loopback. They check cache and bundle mode, including rejection of missing
-entries and bad integrity. The offline case runs the verifier with
-`--cached-only` and an empty `DENO_DIR` and requires a cache-miss error. In this
-mode the verifier checks the lock without building a bundle and uses the
-caller-supplied cache if present.
+The frozen Edge lock tests use pinned Deno and the runner's `tar` command to
+create a synthetic npm package served on loopback. They check cache and bundle
+mode, including rejection of missing entries and bad integrity. The offline
+case runs the verifier with `--cached-only` and an empty `DENO_DIR` and requires
+a cache-miss error. In this mode the verifier checks the lock without building
+a bundle and uses the caller-supplied cache if present.
 
 ---
 

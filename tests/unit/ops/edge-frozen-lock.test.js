@@ -6,7 +6,6 @@ const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
 const { promisify } = require('node:util');
-const tar = require('tar');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
@@ -33,7 +32,7 @@ beforeAll(async () => {
     fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: packageName, version, main: 'index.js' }));
     fs.writeFileSync(path.join(pkg, 'index.js'), 'module.exports = "fixture";\n');
     const archive = path.join(fixture, 'fixture.tgz');
-    await tar.c({ cwd: fixture, file: archive, gzip: true, portable: true, mtime: new Date(0) }, ['package']);
+    await exec('tar', ['-czf', archive, '-C', fixture, 'package']);
     tarball = fs.readFileSync(archive);
     integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
   } finally {
@@ -198,6 +197,7 @@ test.each([
         expect(status).toBeGreaterThan(0);
         expect(stderr).toMatch(new RegExp(`^${name}: error:`, 'm'));
         expect(stderr).toMatch(errorPattern);
+        expect(stderr).toContain(cachedOnly ? packageName : npmEntry);
       };
       expectRejectedLock(result);
       expect(fs.existsSync(manifest)).toBe(false);
