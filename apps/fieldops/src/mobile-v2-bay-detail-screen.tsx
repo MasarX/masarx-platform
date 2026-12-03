@@ -8,6 +8,7 @@
 // Bay state + recent-induction list are pure props. The screen does not
 // embed any business literals beyond display chrome.
 
+import * as React from "react";
 import { formatFieldOpsCount } from "./i18n";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";

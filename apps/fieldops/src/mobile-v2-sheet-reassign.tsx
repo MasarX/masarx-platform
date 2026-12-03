@@ -4,6 +4,7 @@
 // sheet shows ETA delta, free capacity, and great-circle distance. A free-
 // text reason field is required so dispatch can audit.
 
+import * as React from "react";
 import { formatFieldOpsCount } from "./i18n";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {

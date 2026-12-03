@@ -2,6 +2,7 @@
 // flow-network.jsx ScrPickups + PickupRow. Match against reference
 // docs/ops/evidence/2026-05-10/mobile-v2/reference/06-pickups.png.
 
+import * as React from "react";
 import { formatFieldOpsCount } from "./i18n";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {

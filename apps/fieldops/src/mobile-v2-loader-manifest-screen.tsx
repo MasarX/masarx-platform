@@ -7,6 +7,7 @@
 // Parcels and totals are computed from input props — caller resolves the
 // manifest source upstream (no inline business literals here).
 
+import * as React from "react";
 import { formatFieldOpsCount } from "./i18n";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";

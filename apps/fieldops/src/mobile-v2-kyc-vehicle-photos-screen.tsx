@@ -7,6 +7,7 @@
 // Stateless: parent owns the set of captured angle keys and the snap
 // callback; submit is gated until all 4 are present.
 
+import * as React from "react";
 import { formatFieldOpsCount } from "./i18n";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { redactDisplayErrorText } from "./mobile-display-error";
