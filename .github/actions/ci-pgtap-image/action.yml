@@ -1,0 +1,40 @@
+name: Hosted database service image archive
+description: Restore or warm one exact digest from the reviewed service set
+inputs:
+  role:
+    description: Service image role in the hosted pin inventory
+    required: true
+  warm:
+    description: Populate a missing archive on a trusted main push
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Resolve image digest cache key
+      id: pin
+      shell: bash
+      env:
+        PGTAP_IMAGE_ROLE: ${{ inputs.role }}
+      run: |
+        key=$(node scripts/ci-hosted/backend.cjs image-cache-key "$PGTAP_IMAGE_ROLE")
+        printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+    - name: Restore exact service image archive
+      id: archive
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/${{ steps.pin.outputs.key }}
+        key: ${{ steps.pin.outputs.key }}
+        lookup-only: ${{ inputs.warm }}
+    - name: Fetch and verify missing image archive
+      if: inputs.warm == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'
+      id: fill
+      shell: bash
+      env:
+        PGTAP_IMAGE_ROLE: ${{ inputs.role }}
+      run: node scripts/ci-hosted/backend.cjs image-cache-warm "$PGTAP_IMAGE_ROLE"
+    - name: Save verified image archive
+      if: inputs.warm == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.fill.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/${{ steps.pin.outputs.key }}
+        key: ${{ steps.pin.outputs.key }}
