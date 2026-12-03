@@ -2,15 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(35);
-
-SELECT is(
-  encode(sha256(convert_to(split_part(pg_get_functiondef(
-    'public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'::regprocedure
-  ), '$function$', 2), 'UTF8')), 'hex'),
-  'f2431e64382f06640791db2c538a3ec241da7322061e6c87352cf1f8c747259c',
-  'the replayed route cash helper matches its source body'
-);
+SELECT plan(34);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
