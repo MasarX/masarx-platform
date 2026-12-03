@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createUiTranslator } from "../i18n";
 
 type EmptyCanvasStateProps = {
   onAddFirstStep?: () => void;
@@ -11,6 +12,7 @@ export function EmptyCanvasState({
   onAddFirstStep,
   className,
 }: EmptyCanvasStateProps) {
+  const t = createUiTranslator("ui.workflowStudio.steps.flow");
   return (
     <div
       className={[
@@ -88,10 +90,10 @@ export function EmptyCanvasState({
 
       <div className="text-center">
         <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400">
-          No steps yet
+          {t("emptyState.title")}
         </h3>
         <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-          Add your first step to build the workflow
+          {t("emptyState.description")}
         </p>
       </div>
 
@@ -116,7 +118,7 @@ export function EmptyCanvasState({
           >
             <path d="M8.75 3.75a.75.75 0 0 0-1.5 0v3.5h-3.5a.75.75 0 0 0 0 1.5h3.5v3.5a.75.75 0 0 0 1.5 0v-3.5h3.5a.75.75 0 0 0 0-1.5h-3.5v-3.5Z" />
           </svg>
-          Add Step
+          {t("emptyState.action")}
         </button>
       ) : null}
     </div>

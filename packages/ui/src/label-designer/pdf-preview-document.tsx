@@ -9,8 +9,6 @@ import { createUiTranslator } from "../i18n";
 import workerUrl from "./pdf-worker-url.mjs";
 import type { PdfPreviewProps } from "./pdf-preview";
 
-const t = createUiTranslator("ui.labelDesigner.preview");
-
 // Assign beside Document/Page so module evaluation cannot restore the default worker.
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -29,6 +27,7 @@ function PdfDocumentPreview({
   scale: number;
   setScale: React.Dispatch<React.SetStateAction<number>>;
 }) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.preview"), []);
   const prefix = testIdPrefix || "pdf-preview";
   const [numPages, setNumPages] = React.useState<number>(0);
   const [pageNumber, setPageNumber] = React.useState<number>(1);
@@ -50,9 +49,9 @@ function PdfDocumentPreview({
   );
 
   const handleLoadError = React.useCallback((error: Error) => {
-    setLoadError(error.message || "Failed to load PDF.");
+    setLoadError(error.message || t("pdfLoadFailed"));
     setNumPages(0);
-  }, []);
+  }, [t]);
 
   const handleZoomIn = React.useCallback(() => {
     setScale((prev) => Math.min(prev + ZOOM_STEP, ZOOM_MAX));

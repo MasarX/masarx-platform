@@ -9,6 +9,7 @@ import {
 import { getPublicConfig } from "@masarx/config";
 import { revalidatePath } from "next/cache";
 import { Badge } from "./badge";
+import { createUiTranslator } from "./i18n";
 import { ResourcePage } from "./resource-page";
 import { Section } from "./section";
 import {
@@ -43,6 +44,18 @@ function firstValue(value: string | string[] | undefined) {
 
 function stringValue(value: unknown) {
   return typeof value === "string" ? value : null;
+}
+
+// Server actions cannot close over a translator function, so each one creates its own.
+const pageTranslator = () => createUiTranslator("ui.tenantSignup.page");
+
+// Values from the tenant signup status and review decision lookups; others keep their humanized key.
+const KNOWN_STATUSES = new Set(["pending", "approved", "rejected", "unknown"]);
+
+function statusLabel(value: string, t: ReturnType<typeof pageTranslator>) {
+  return KNOWN_STATUSES.has(value)
+    ? t(`statuses.${value}`)
+    : value.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 
 function normalizeDecision(raw: string): "approved" | "rejected" | "" {
@@ -102,6 +115,7 @@ export async function TenantSignupRequestsPage({
   testIdPrefix,
   description,
 }: TenantSignupRequestsPageProps) {
+  const t = pageTranslator();
   const ui = createUiServerClient();
   const decisionRows = await Promise.resolve()
     .then(() => ui.listLookupValues?.("tenant_signup_review_decision"))
@@ -115,7 +129,7 @@ export async function TenantSignupRequestsPage({
   try {
     me = await ui.me();
   } catch (error) {
-    meError = formatUiError(error, "Unable to load current reviewer profile.");
+    meError = formatUiError(error, t("errors.profile"));
   }
 
   const statusFilter = firstValue(searchParams.status);
@@ -143,30 +157,31 @@ export async function TenantSignupRequestsPage({
     formData: FormData,
   ): Promise<TenantSignupReviewState> {
     "use server";
+    const t = pageTranslator();
     const requestId = String(formData.get("request_id") ?? "").trim();
     const decision = normalizeDecision(String(formData.get("decision") ?? ""));
     const reason = String(formData.get("reason") ?? "").trim();
     const inviteRedirectRaw = String(formData.get("invite_redirect_to") ?? "").trim();
 
     if (!uuidRegex.test(requestId)) {
-      return { status: "error", message: "Invalid request id." };
+      return { status: "error", message: t("errors.invalidRequestId") };
     }
 
     if (!decision) {
-      return { status: "error", message: "Select a valid decision." };
+      return { status: "error", message: t("errors.invalidDecision") };
     }
 
     const inviteRedirectTo = normalizeHostedUrl(inviteRedirectRaw);
     if (inviteRedirectRaw && !inviteRedirectTo) {
       return {
         status: "error",
-        message: "Invite redirect must be a hosted non-localhost http/https URL.",
+        message: t("errors.inviteRedirectInvalid"),
       };
     }
     if (decision === "approved" && !inviteRedirectTo) {
       return {
         status: "error",
-        message: "Invite redirect is required for approvals and must use a hosted callback URL.",
+        message: t("errors.inviteRedirectRequired"),
       };
     }
 
@@ -174,11 +189,11 @@ export async function TenantSignupRequestsPage({
     try {
       supabaseUrl = getPublicConfig().supabaseUrl;
     } catch {
-      return { status: "error", message: "Review service is unavailable. Try again later." };
+      return { status: "error", message: t("errors.serviceUnavailable") };
     }
 
     if (!supabaseUrl) {
-      return { status: "error", message: "Review service is unavailable. Try again later." };
+      return { status: "error", message: t("errors.serviceUnavailable") };
     }
 
     const { accessToken, error: sessionError } =
@@ -187,7 +202,7 @@ export async function TenantSignupRequestsPage({
     if (sessionError || !accessToken) {
       return {
         status: "error",
-        message: "Sign in again before reviewing this request.",
+        message: t("errors.signInAgain"),
       };
     }
 
@@ -216,7 +231,7 @@ export async function TenantSignupRequestsPage({
     } catch (error) {
       return {
         status: "error",
-        message: formatUiError(error, "Unable to send the review. Check your connection and try again."),
+        message: formatUiError(error, t("errors.sendFailed")),
       };
     }
 
@@ -230,10 +245,10 @@ export async function TenantSignupRequestsPage({
         ? (payloadRecord.error as Record<string, unknown>)
         : null;
       const fallback = response.status === 401
-        ? "Sign in again before reviewing this request."
+        ? t("errors.signInAgain")
         : response.status === 403
-          ? "You do not have permission to review this request. Contact your administrator."
-          : "Unable to complete the review. Try again or contact your administrator.";
+          ? t("errors.reviewForbidden")
+          : t("errors.reviewFailed");
       const message = response.status >= 500 || response.status === 401 || response.status === 403
         ? fallback
         : formatUiError(err?.message, fallback);
@@ -244,8 +259,8 @@ export async function TenantSignupRequestsPage({
     return {
       status: "success",
       message: decision === "approved"
-        ? "Organization request approved and activated."
-        : "Organization request rejected.",
+        ? t("messages.approved")
+        : t("messages.rejected"),
     };
   }
 
@@ -254,15 +269,16 @@ export async function TenantSignupRequestsPage({
     formData: FormData,
   ): Promise<TenantSignupRequestCreateState> {
     "use server";
+    const t = pageTranslator();
     const email = String(formData.get("email") ?? "").trim().toLowerCase();
     const fullName = String(formData.get("full_name") ?? "").trim();
     const organizationName = String(formData.get("organization_name") ?? "").trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !fullName || !organizationName) {
-      return { status: "error", message: "Enter a valid email, full name, and organization name." };
+      return { status: "error", message: t("errors.createInvalid") };
     }
     const { accessToken, error } = await getVerifiedAccessToken({ allowCookieSet: false });
     if (error || !accessToken) {
-      return { status: "error", message: "Authenticated reviewer session is required." };
+      return { status: "error", message: t("errors.createSession") };
     }
     try {
       // The RPC reasserts the current platform reviewer; no actor or tenant scope comes from the form.
@@ -288,26 +304,26 @@ export async function TenantSignupRequestsPage({
         const failure = result?.error && typeof result.error === "object"
           ? (result.error as Record<string, unknown>)
           : null;
-        return { status: "error", message: typeof failure?.code === "string" ? failure.code : "Unable to queue organization request." };
+        return { status: "error", message: typeof failure?.code === "string" ? failure.code : t("errors.createFailed") };
       }
       revalidatePath(baseHref);
       const params = new URLSearchParams({ id: requestId, status });
       return {
         status: "success",
         message: result.deduped === true
-          ? `Existing organization request reused (${status}).`
-          : "Organization request queued for review.",
+          ? t("messages.reused", { status })
+          : t("messages.queued"),
         requestHref: `${baseHref}?${params.toString()}`,
       };
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Organization request creation failed.") };
+      return { status: "error", message: formatUiError(error, t("errors.creationFailed")) };
     }
   }
 
   return (
     <div className="space-y-6">
       {canCreate ? (
-        <Section title="Queue organization request" description="Create a pending request for the platform review queue; no account is activated.">
+        <Section title={t("create.title")} description={t("create.description")}>
           <TenantSignupRequestCreateForm action={submitCreate} testIdPrefix={`${testIdPrefix}-create`} />
         </Section>
       ) : null}
@@ -319,7 +335,7 @@ export async function TenantSignupRequestsPage({
       baseHref={baseHref}
       description={
         description ??
-        "Review and decide incoming organization signup requests."
+        t("description")
       }
       testIdPrefix={testIdPrefix}
       renderDetailFooter={({ detail, detailError, detailId }) => {
@@ -342,38 +358,38 @@ export async function TenantSignupRequestsPage({
         let blockedMessage: string | undefined;
         if (!canReview) {
           blockedMessage = meError
-            ? `Reviewer context unavailable: ${meError}`
-            : "You do not have permission to review organization requests. Contact your administrator.";
+            ? t("blocked.reviewerContext", { error: meError })
+            : t("blocked.noPermission");
         } else if (!isPending) {
-          blockedMessage = "Only pending requests can be reviewed.";
+          blockedMessage = t("blocked.notPending");
         }
 
         return (
           <Section
-            title="Review request"
-            description="Approve to activate tenant onboarding and send invite access, or reject with a reason."
+            title={t("review.title")}
+            description={t("review.description")}
             collapsible
             collapseKey="tenant-signup-requests.review"
           >
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2 text-sm text-ui-muted">
-                <span>Status</span>
-                <Badge tone={isPending ? "neutral" : "accent"}>{status.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")}</Badge>
-                {decision ? <Badge tone="accent">{decision.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")}</Badge> : null}
-                {reviewedBy ? <span className="text-xs">Reviewer: {reviewedBy}</span> : null}
-                {reviewedAt ? <span className="text-xs">Reviewed at: {reviewedAt}</span> : null}
-                {inviteEmailSentAt ? <span className="text-xs">Invite sent: {inviteEmailSentAt}</span> : null}
+                <span>{t("review.status")}</span>
+                <Badge tone={isPending ? "neutral" : "accent"}>{statusLabel(status, t)}</Badge>
+                {decision ? <Badge tone="accent">{statusLabel(decision, t)}</Badge> : null}
+                {reviewedBy ? <span className="text-xs">{t("review.reviewer", { value: reviewedBy })}</span> : null}
+                {reviewedAt ? <span className="text-xs">{t("review.reviewedAt", { value: reviewedAt })}</span> : null}
+                {inviteEmailSentAt ? <span className="text-xs">{t("review.inviteSent", { value: inviteEmailSentAt })}</span> : null}
               </div>
 
               {reviewReason ? (
                 <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-xs text-ui-muted">
-                  Review reason: {reviewReason}
+                  {t("review.reason", { value: reviewReason })}
                 </div>
               ) : null}
 
               {lastErrorCode || lastErrorMessage ? (
                 <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-xs text-ui-muted">
-                  Last review attempt: {formatUiError(lastErrorMessage, "Unable to complete the review. Contact your administrator.")}
+                  {t("review.lastAttempt", { message: formatUiError(lastErrorMessage, t("review.lastAttemptFallback")) })}
                 </div>
               ) : null}
 

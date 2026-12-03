@@ -10,6 +10,7 @@ const { integrationCoverage, integrationFunctionConfig, integrationInventory, in
 const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
+const { writeReport } = require('./process.cjs');
 
 test('the required database workflow checks integration coverage by default', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
@@ -127,6 +128,43 @@ test('accepts only current, numbered known failures and rejects stale entries', 
   result.skipped = 0;
   result.failed = 0;
   assert.match(verdict([entry]).errors[0], /Stale integration exception/);
+});
+
+test('names the running suite when the integration stage is stopped at its deadline', async () => {
+  const completed = 'tests/integration/completed.test.js';
+  const active = 'tests/integration/active.test.js';
+  const run = async (lines, expectedSuite, expectedMessage, timeout = true) => {
+    const failure = Object.assign(new Error('Synthetic child stopped'), { failure: { timeout, signal: 'SIGTERM' } });
+    const checked = async (_command, _args, env, milliseconds, { onLine }) => {
+      assert.equal(env.INTEGRATION_JEST_SUITE_PROGRESS, '1');
+      assert.equal(milliseconds, 1234);
+      lines.forEach(onLine);
+      throw failure;
+    };
+    await assert.rejects(runIntegration([completed, active], {}, checked, () => 1234, 'unused.json'), expectedMessage);
+    assert.equal(failure.failure.integrationSuite, expectedSuite);
+  };
+  const finished = [`START integration suite ${completed}`, `END integration suite ${completed}`];
+  await run([...finished, `START integration suite ${active}`, 'START integration suite unexpected.test.js'],
+    active, /Integration stage stopped at its deadline.*Running suite: tests\/integration\/active\.test\.js/);
+  await run(finished, null, /Integration stage stopped at its deadline.*No running suite was recorded/);
+  await run([`START integration suite ${active}`], active, /Integration stage stopped on SIGTERM.*Running suite/, false);
+});
+
+test('prints the stopped suite in the job summary', t => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-summary-'));
+  const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+  const summary = path.join(folder, 'summary.md');
+  process.env.GITHUB_STEP_SUMMARY = summary;
+  t.after(() => {
+    if (previousSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = previousSummary;
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  const integrationSuite = 'tests/integration/active.test.js';
+  const message = 'Integration stage stopped at its deadline. Running suite: ' + integrationSuite;
+  writeReport(path.join(folder, 'pgtap.json'), { shard: '6/6', stages: [], failure: { integrationSuite, message } });
+  assert.ok(fs.readFileSync(summary, 'utf8').includes('Failure: ' + message));
 });
 
 test('counts suite-level teardown failures from the single cloud wrapper attempt', async t => {

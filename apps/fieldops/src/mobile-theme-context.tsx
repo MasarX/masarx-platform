@@ -1,11 +1,15 @@
 import * as React from "react";
+import type { KeyValueStore } from "@masarx/mobile-core";
 import type { AppliedTheme, ThemeMode, ThemeTokens } from "./mobile-theme";
 
 export type ThemeContextValue = {
   tokens: ThemeTokens;
   appliedTheme: AppliedTheme;
   mode: ThemeMode;
+  /** Sets the shell mode; the V2 theme provider reports the theme it applies (#992). */
   setMode: (mode: ThemeMode) => void | Promise<void>;
+  /** #992: the signed-in store holding the shell's old theme key, carried over once by the V2 provider. */
+  legacyThemeStore?: Pick<KeyValueStore, "get" | "remove">;
 };
 
 export const ThemeContext = React.createContext<ThemeContextValue | null>(null);

@@ -1,0 +1,47 @@
+name: Hosted database service images
+description: Restore or warm the reviewed service image archives
+inputs:
+  warm:
+    description: Populate missing archives on a trusted main push
+    default: 'false'
+  integration:
+    description: Include services used by the pgTAP integration shards
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/ci-pgtap-image
+      with:
+        role: database
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      with:
+        role: auth
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      with:
+        role: storage
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      with:
+        role: gateway
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      with:
+        role: realtime
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      if: inputs.integration == 'true'
+      with:
+        role: postgrest
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      if: inputs.integration == 'true'
+      with:
+        role: edge-runtime
+        warm: ${{ inputs.warm }}
+    - uses: ./.github/actions/ci-pgtap-image
+      if: inputs.integration == 'true'
+      with:
+        role: mailpit
+        warm: ${{ inputs.warm }}

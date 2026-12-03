@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { Input } from "./input";
 import { Select } from "./select";
@@ -65,6 +66,7 @@ export function ServiceCatalogForm({
 }: ServiceCatalogFormProps) {
   const router = useRouter();
   const { toast } = useToast();
+  const t = React.useMemo(() => createUiTranslator("ui.serviceCatalog"), []);
   const capabilitySet = React.useMemo(
     () => resolveCapabilitySet(capabilities ?? []),
     [capabilities]
@@ -91,11 +93,11 @@ export function ServiceCatalogForm({
     setErrorMessage(null);
     const resolvedKey = levelKey.trim() || keyFromName(levelName);
     if (!organizationId || !levelName.trim() || !resolvedKey) {
-      setErrorMessage("Organization, level name, and level key are required.");
+      setErrorMessage(t("errors.levelRequired"));
       return;
     }
     if (!canWrite) {
-      setErrorMessage("You do not have permission to manage the service catalog.");
+      setErrorMessage(t("errors.permissionDenied"));
       return;
     }
 
@@ -110,12 +112,12 @@ export function ServiceCatalogForm({
       setLevelName("");
       setLevelKey("");
       setLevelDescription("");
-      toast({ tone: "success", title: "Service level created" });
+      toast({ tone: "success", title: t("toast.levelCreated") });
       router.refresh();
     } catch (error) {
-      const message = formatUiError(error, "Service level create failed.");
+      const message = formatUiError(error, t("errors.levelCreateFailed"));
       setErrorMessage(message);
-      toast({ tone: "error", title: "Service level create failed", description: message });
+      toast({ tone: "error", title: t("toast.levelCreateFailed"), description: message });
     } finally {
       setPending(null);
     }
@@ -126,15 +128,15 @@ export function ServiceCatalogForm({
     setErrorMessage(null);
     const resolvedPriority = Number(priority);
     if (!organizationId || !offeringLevelId || !branchId || !displayName.trim()) {
-      setErrorMessage("Organization, service level, branch, and display name are required.");
+      setErrorMessage(t("errors.offeringRequired"));
       return;
     }
     if (!Number.isInteger(resolvedPriority) || resolvedPriority < 0) {
-      setErrorMessage("Priority must be a non-negative whole number.");
+      setErrorMessage(t("errors.priorityInvalid"));
       return;
     }
     if (!canWrite) {
-      setErrorMessage("You do not have permission to manage the service catalog.");
+      setErrorMessage(t("errors.permissionDenied"));
       return;
     }
 
@@ -153,12 +155,12 @@ export function ServiceCatalogForm({
       setZoneId("");
       setDisplayName("");
       setPriority("0");
-      toast({ tone: "success", title: "Service offering created" });
+      toast({ tone: "success", title: t("toast.offeringCreated") });
       router.refresh();
     } catch (error) {
-      const message = formatUiError(error, "Service offering create failed.");
+      const message = formatUiError(error, t("errors.offeringCreateFailed"));
       setErrorMessage(message);
-      toast({ tone: "error", title: "Service offering create failed", description: message });
+      toast({ tone: "error", title: t("toast.offeringCreateFailed"), description: message });
     } finally {
       setPending(null);
     }
@@ -168,48 +170,48 @@ export function ServiceCatalogForm({
     <div className="space-y-6" data-testid="service-catalog-form">
       {!canWrite ? (
         <div className="rounded-2xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
-          You can review this catalog, but your current role cannot change it.
+          {t("form.readOnly")}
         </div>
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2">
         <form className="space-y-4 rounded-2xl border border-ui-border p-4" onSubmit={createLevel}>
-          <h3 className="text-base font-semibold text-ui-ink">Add service level</h3>
+          <h3 className="text-base font-semibold text-ui-ink">{t("form.addLevel")}</h3>
           <Input
             value={levelName}
             onChange={(event) => setLevelName(event.target.value)}
-            placeholder="Level name"
+            placeholder={t("form.levelName")}
             disabled={pending !== null}
             data-testid="service-catalog-level-name"
           />
           <Input
             value={levelKey}
             onChange={(event) => setLevelKey(event.target.value)}
-            placeholder="Stable key (derived from name when blank)"
+            placeholder={t("form.levelKey")}
             disabled={pending !== null}
             data-testid="service-catalog-level-key"
           />
           <Input
             value={levelDescription}
             onChange={(event) => setLevelDescription(event.target.value)}
-            placeholder="Optional description"
+            placeholder={t("form.levelDescription")}
             disabled={pending !== null}
             data-testid="service-catalog-level-description"
           />
           <Button type="submit" disabled={pending !== null || !canWrite} data-testid="service-catalog-level-submit">
-            {pending === "level" ? "Creating..." : "Create level"}
+            {pending === "level" ? t("form.creating") : t("form.createLevel")}
           </Button>
         </form>
 
         <form className="space-y-4 rounded-2xl border border-ui-border p-4" onSubmit={createOffering}>
-          <h3 className="text-base font-semibold text-ui-ink">Add service offering</h3>
+          <h3 className="text-base font-semibold text-ui-ink">{t("form.addOffering")}</h3>
           <Select
             value={offeringLevelId}
             onChange={(event) => setOfferingLevelId(event.target.value)}
             disabled={pending !== null}
             data-testid="service-catalog-offering-level"
           >
-            <option value="">Select service level</option>
+            <option value="">{t("form.selectLevel")}</option>
             {levels.filter((level) => level.isActive).map((level) => (
               <option key={level.id} value={level.id}>{level.name} ({level.key})</option>
             ))}
@@ -226,7 +228,7 @@ export function ServiceCatalogForm({
             disabled={pending !== null}
             data-testid="service-catalog-offering-branch"
           >
-            <option value="">Select branch</option>
+            <option value="">{t("form.selectBranch")}</option>
             {branches.map((branch) => (
               <option key={branch.id} value={branch.id}>{branch.name}</option>
             ))}
@@ -237,7 +239,7 @@ export function ServiceCatalogForm({
             disabled={pending !== null || !branchId}
             data-testid="service-catalog-offering-zone"
           >
-            <option value="">All branch zones</option>
+            <option value="">{t("form.allZones")}</option>
             {branchZones.map((zone) => (
               <option key={zone.id} value={zone.id}>{zone.name}</option>
             ))}
@@ -245,7 +247,7 @@ export function ServiceCatalogForm({
           <Input
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
-            placeholder="Display name"
+            placeholder={t("form.displayName")}
             disabled={pending !== null}
             data-testid="service-catalog-offering-name"
           />
@@ -255,12 +257,12 @@ export function ServiceCatalogForm({
             step="1"
             value={priority}
             onChange={(event) => setPriority(event.target.value)}
-            placeholder="Priority"
+            placeholder={t("form.priority")}
             disabled={pending !== null}
             data-testid="service-catalog-offering-priority"
           />
           <Button type="submit" disabled={pending !== null || !canWrite} data-testid="service-catalog-offering-submit">
-            {pending === "offering" ? "Creating..." : "Create offering"}
+            {pending === "offering" ? t("form.creating") : t("form.createOffering")}
           </Button>
         </form>
       </div>
@@ -273,28 +275,28 @@ export function ServiceCatalogForm({
 
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="space-y-2">
-          <h3 className="text-base font-semibold text-ui-ink">Service levels</h3>
+          <h3 className="text-base font-semibold text-ui-ink">{t("list.levelsTitle")}</h3>
           {levels.map((level) => (
             <div key={level.id} className="rounded-xl border border-ui-border p-3 text-sm">
               <div className="font-medium text-ui-ink">{level.name}</div>
               <div className="text-ui-muted">{level.key}{level.description ? ` - ${level.description}` : ""}</div>
             </div>
           ))}
-          {!levels.length ? <div className="text-sm text-ui-muted">No service levels configured.</div> : null}
+          {!levels.length ? <div className="text-sm text-ui-muted">{t("list.levelsEmpty")}</div> : null}
         </div>
         <div className="space-y-2">
-          <h3 className="text-base font-semibold text-ui-ink">Service offerings</h3>
+          <h3 className="text-base font-semibold text-ui-ink">{t("list.offeringsTitle")}</h3>
           {offerings.map((offering) => (
             <div key={offering.id} className="rounded-xl border border-ui-border p-3 text-sm">
               <div className="font-medium text-ui-ink">{offering.displayName}</div>
               <div className="text-ui-muted">
                 {offering.serviceLevelName} - {offering.branchName}
                 {offering.zoneName ? ` - ${offering.zoneName}` : ""}
-                {offering.isAvailable ? "" : " - unavailable"}
+                {offering.isAvailable ? "" : ` - ${t("list.unavailable")}`}
               </div>
             </div>
           ))}
-          {!offerings.length ? <div className="text-sm text-ui-muted">No service offerings configured.</div> : null}
+          {!offerings.length ? <div className="text-sm text-ui-muted">{t("list.offeringsEmpty")}</div> : null}
         </div>
       </div>
     </div>

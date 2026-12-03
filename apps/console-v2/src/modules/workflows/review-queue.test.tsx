@@ -1621,8 +1621,6 @@ describe('ReviewQueueModule', () => {
       // Press 'c' to claim the active task. Since tasks.write is missing, the
       // shortcut handler must short-circuit and NOT dispatch mutation RPCs.
       await user.keyboard('c');
-      // Allow microtask drain.
-      await new Promise((r) => setTimeout(r, 50));
       expect(transitionSpy).not.toHaveBeenCalled();
       expect(assignSpy).not.toHaveBeenCalled();
       transitionSpy.mockRestore();

@@ -1,10 +1,13 @@
 import { render, screen, fireEvent } from "@testing-library/react";
+import { createTranslator } from "next-intl";
+import { unwrapMessagesImport } from "@masarx/config";
+import * as enRaw from "../../packages/config/messages/en.json";
 import { ConditionalFormattingPanel } from "../../packages/ui/src/table/conditional-formatting-panel";
 import type { TranslateFn } from "../../packages/ui/src/table/types";
 import type { ResourceColumn } from "../../packages/ui/src/table/columns";
 import type { ConditionalFormattingRule } from "../../packages/ui/src/table/view-types";
 
-const t: TranslateFn = (key) => key;
+const t = createTranslator({ messages: unwrapMessagesImport(enRaw as never), namespace: "ui.resourceTable" } as never) as unknown as TranslateFn;
 
 const columns: ResourceColumn[] = [
   { key: "name", label: "Name" },

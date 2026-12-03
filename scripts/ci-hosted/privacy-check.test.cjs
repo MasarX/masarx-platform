@@ -2,10 +2,41 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { test } = require('node:test');
+
+test('screens Playwright context and stages only the selected clean text', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'privacy-artifact-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const landing = 'test-results/landing/landing-case/error-context.md';
+  const consoleSeed = 'test-results/console-seed/seed-case/error-context.md';
+  for (const file of [landing, consoleSeed]) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), 'Synthetic failure context\n');
+  }
+  const trace = join(dirname(landing), 'trace.zip');
+  writeFileSync(join(cwd, trace), Buffer.from([0, 255]));
+  const stage = output => spawnSync(process.execPath, [
+    join(__dirname, 'privacy-check.cjs'), '--stage-artifacts', output,
+    'test-results/landing/**/error-context.md', 'test-results/console-seed/**/error-context.md',
+  ], { cwd, encoding: 'utf8' });
+
+  const clean = stage('clean');
+  assert.equal(clean.status, 0, clean.stderr);
+  for (const file of [landing, consoleSeed]) {
+    assert.deepEqual(readFileSync(join(cwd, 'clean', file)), readFileSync(join(cwd, file)));
+  }
+  assert.equal(existsSync(join(cwd, 'clean', trace)), false);
+
+  const token = ['gh', 'p_', randomBytes(18).toString('hex')].join('');
+  writeFileSync(join(cwd, landing), `Synthetic context\n${token}\n`);
+  const blocked = stage('blocked');
+  assert.equal(blocked.status, 1);
+  assert.equal(blocked.stderr, 'credential-shape artifact/2:2\n');
+  assert.equal(existsSync(join(cwd, 'blocked')), false);
+});
 
 const webFlowCommitter = {
   GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: ['noreply', 'github.com'].join('@'),

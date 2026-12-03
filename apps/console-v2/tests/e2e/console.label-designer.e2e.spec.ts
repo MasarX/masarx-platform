@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { Buffer } from 'node:buffer';
-import { gotoSurfaceBySidebar, settle } from './fixtures';
+import { gotoSurfaceBySidebar } from './fixtures';
 
 test('Label Designer workbench @live-readiness opens from visible shell navigation and accepts native asset upload', async ({
   page,
@@ -18,7 +18,6 @@ test('Label Designer workbench @live-readiness opens from visible shell navigati
     const openDesigner = page.getByRole('button', { name: /Open Label Designer/i });
     await expect(openDesigner).toBeEnabled();
     await openDesigner.click();
-    await settle(page, 500);
   }
   await expect(composer).toBeVisible();
   await expect(composer.getByLabel('Label design visual preview')).toBeVisible();

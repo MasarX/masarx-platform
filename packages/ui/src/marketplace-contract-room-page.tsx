@@ -3,6 +3,7 @@ import "server-only";
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
 import { Badge } from "./badge";
+import { createUiTranslator } from "./i18n";
 import { resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
@@ -17,6 +18,9 @@ type MarketplaceContractRoomPageProps = {
   contractsHref: string;
   testIdPrefix: string;
 };
+
+const NAMESPACE = "ui.marketplace.contractRoom";
+const DISPUTE_CATEGORIES = ["general", "proof", "capacity", "pricing"] as const;
 
 function renderJson(value: unknown) {
   return (
@@ -44,12 +48,17 @@ export async function MarketplaceContractRoomPage({
   const disputes = normalizeArray(roomRecord?.disputes);
   const settlements = normalizeArray(roomRecord?.settlements);
   const financeEvents = normalizeArray(roomRecord?.finance_events);
+  const t = createUiTranslator(NAMESPACE);
+  // Strings shared with other marketplace pages are kept once under ui.marketplace.
+  const tMarketplace = createUiTranslator("ui.marketplace");
 
+  // Server actions cannot capture the render translator, so each action creates its own.
   async function openDispute(
     _prevState: MarketplaceActionFormState,
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = createUiTranslator(NAMESPACE);
     try {
       const result = await createUiServerClient().marketplaceOpenDispute({
         contractId,
@@ -63,13 +72,13 @@ export async function MarketplaceContractRoomPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Dispute creation failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("disputes.failed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Dispute creation failed.") };
+      return { status: "error", message: formatUiError(error, t("disputes.failed")) };
     }
-    return { status: "success", message: "Dispute opened." };
+    return { status: "success", message: t("disputes.opened") };
   }
 
   async function finalizeSettlement(
@@ -77,6 +86,7 @@ export async function MarketplaceContractRoomPage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = createUiTranslator(NAMESPACE);
     try {
       const result = await createUiServerClient().marketplaceSettlementFinalize({
         contractId,
@@ -87,14 +97,14 @@ export async function MarketplaceContractRoomPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Settlement finalization failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("finalize.failed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Settlement finalization failed.") };
+      return { status: "error", message: formatUiError(error, t("finalize.failed")) };
     }
     revalidatePath(contractsHref);
-    return { status: "success", message: "Settlement finalized." };
+    return { status: "success", message: t("finalize.done") };
   }
 
   async function reverseSettlement(
@@ -102,6 +112,7 @@ export async function MarketplaceContractRoomPage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = createUiTranslator(NAMESPACE);
     try {
       const result = await createUiServerClient().marketplaceSettlementReverse({
         workPackageId: String(formData.get("work_package_id") ?? "").trim(),
@@ -112,25 +123,25 @@ export async function MarketplaceContractRoomPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Settlement reversal failed.",
+          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("reverse.failed"),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Settlement reversal failed.") };
+      return { status: "error", message: formatUiError(error, t("reverse.failed")) };
     }
-    return { status: "success", message: "Settlement reversal recorded." };
+    return { status: "success", message: t("reverse.done") };
   }
 
   if (!roomRecord || roomRecord.ok === false || !contract) {
     return (
       <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
         <PageHeader
-          title="Marketplace contract room"
-          description="The contract room could not be loaded for this contract."
+          title={t("unavailable.title")}
+          description={t("unavailable.description")}
         />
-        <Section title="Unavailable" collapsible={false}>
+        <Section title={t("unavailable.section")} collapsible={false}>
           <div className="rounded-2xl border border-ui-border bg-ui-surface/80 p-4 text-sm text-ui-muted">
-            {stringValue(roomError?.message) ?? stringValue(roomError?.code) ?? "Contract room unavailable."}
+            {stringValue(roomError?.message) ?? stringValue(roomError?.code) ?? t("unavailable.fallback")}
           </div>
         </Section>
       </div>
@@ -141,27 +152,27 @@ export async function MarketplaceContractRoomPage({
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
         title={stringValue(request?.title) ?? contractId}
-        description="Commercial terms, disputes, settlement, and work-package evidence stay attached to the canonical marketplace contract."
+        description={t("description")}
       />
 
-      <Section title="Contract summary" collapsible={false}>
+      <Section title={t("sections.summary")} collapsible={false}>
         <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-          <Badge>{stringValue(contract.status) ?? "active"}</Badge>
+          <Badge>{stringValue(contract.status) ?? t("statusFallback")}</Badge>
           {stringValue(contract.ownership_mode_key) ? <Badge>{stringValue(contract.ownership_mode_key)}</Badge> : null}
           {stringValue(contract.settlement_mode_key) ? <Badge>{stringValue(contract.settlement_mode_key)}</Badge> : null}
         </div>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
-            <div className="text-sm text-ui-muted">{stringValue(award?.award_reason) ?? "No award reason provided."}</div>
+            <div className="text-sm text-ui-muted">{stringValue(award?.award_reason) ?? tMarketplace("providerWorkboard.awards.noReason")}</div>
             {renderJson(offer?.pricing)}
           </div>
           <div className="space-y-3">{renderJson(contract.terms)}</div>
         </div>
       </Section>
 
-      <Section title="Work packages and settlement actions" collapsible={false}>
+      <Section title={t("sections.workPackages")} collapsible={false}>
         {workPackages.length === 0 ? (
-          <div className="text-sm text-ui-muted">No work packages exist for this contract.</div>
+          <div className="text-sm text-ui-muted">{t("workPackages.empty")}</div>
         ) : (
           <div className="grid gap-4">
             {workPackages.map((workPackage) => {
@@ -170,24 +181,24 @@ export async function MarketplaceContractRoomPage({
                 <div key={workPackageId} className="grid gap-4 rounded-2xl border border-ui-border bg-ui-surface/60 p-4 lg:grid-cols-[1fr,0.8fr,0.8fr]">
                   <div className="space-y-3">
                     <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                      <Badge>{resolveLookupOptionLabel(workPackage.status, workPackage.status_label) || "Ready"}</Badge>
+                      <Badge>{resolveLookupOptionLabel(workPackage.status, workPackage.status_label) || t("workPackages.statusFallback")}</Badge>
                       {stringValue(workPackage.materializer_key) ? <Badge>{resolveLookupOptionLabel(workPackage.materializer_key, workPackage.materializer_label)}</Badge> : null}
                     </div>
                     {renderJson(workPackage.summary)}
                   </div>
                   <MarketplaceActionForm
                     action={finalizeSettlement}
-                    submitLabel="Finalize settlement"
+                    submitLabel={t("finalize.submit")}
                     testIdPrefix={`${testIdPrefix}-finalize-${workPackageId}`}
                     fields={[{ name: "work_package_id", kind: "hidden", defaultValue: workPackageId }]}
                   />
                   <MarketplaceActionForm
                     action={reverseSettlement}
-                    submitLabel="Reverse settlement"
+                    submitLabel={t("reverse.submit")}
                     testIdPrefix={`${testIdPrefix}-reverse-${workPackageId}`}
                     fields={[
                       { name: "work_package_id", kind: "hidden", defaultValue: workPackageId },
-                      { name: "reason", label: "Reason", kind: "textarea", rows: 3, placeholder: "Reason for reversing the settlement state" },
+                      { name: "reason", label: t("reverse.reasonLabel"), kind: "textarea", rows: 3, placeholder: t("reverse.reasonPlaceholder") },
                     ]}
                   />
                 </div>
@@ -197,62 +208,57 @@ export async function MarketplaceContractRoomPage({
         )}
       </Section>
 
-      <Section title="Disputes" collapsible={false}>
+      <Section title={t("sections.disputes")} collapsible={false}>
         <div className="grid gap-4 lg:grid-cols-[1fr,0.9fr]">
           <div className="grid gap-3">
             {disputes.length === 0 ? (
               <div className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
-                No disputes are attached to this contract.
+                {t("disputes.empty")}
               </div>
             ) : (
               disputes.map((dispute) => (
                 <div key={stringValue(dispute.id) ?? "dispute"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
                   <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                    <Badge>{stringValue(dispute.status) ?? "open"}</Badge>
+                    <Badge>{stringValue(dispute.status) ?? tMarketplace("requestWorkspace.disputes.statusFallback")}</Badge>
                     {stringValue(dispute.category) ? <Badge>{stringValue(dispute.category)}</Badge> : null}
                   </div>
-                  <div className="mt-3 font-medium text-ui-ink">{stringValue(dispute.title) ?? "Untitled dispute"}</div>
-                  <div className="mt-2">{stringValue(dispute.description) ?? "No dispute description recorded."}</div>
+                  <div className="mt-3 font-medium text-ui-ink">{stringValue(dispute.title) ?? tMarketplace("requestWorkspace.disputes.untitled")}</div>
+                  <div className="mt-2">{stringValue(dispute.description) ?? tMarketplace("requestWorkspace.disputes.noDescription")}</div>
                 </div>
               ))
             )}
           </div>
           <MarketplaceActionForm
             action={openDispute}
-            submitLabel="Open dispute"
+            submitLabel={t("disputes.submit")}
             testIdPrefix={`${testIdPrefix}-dispute`}
             fields={[
               { name: "work_package_id", kind: "hidden", defaultValue: stringValue(workPackages[0]?.id) ?? "" },
-              { name: "title", label: "Title", placeholder: "Proof, pricing, or SLA issue" },
+              { name: "title", label: t("disputes.titleLabel"), placeholder: t("disputes.titlePlaceholder") },
               {
                 name: "category",
-                label: "Category",
+                label: t("disputes.categoryLabel"),
                 kind: "select",
                 defaultValue: "general",
-                options: [
-                  { label: "General", value: "general" },
-                  { label: "Proof", value: "proof" },
-                  { label: "Capacity", value: "capacity" },
-                  { label: "Pricing", value: "pricing" },
-                ],
+                options: DISPUTE_CATEGORIES.map((value) => ({ label: t(`disputes.categories.${value}`), value })),
               },
-              { name: "description", label: "Description", kind: "textarea", rows: 5, placeholder: "What happened, what evidence exists, and what outcome is requested?" },
+              { name: "description", label: t("disputes.descriptionLabel"), kind: "textarea", rows: 5, placeholder: t("disputes.descriptionPlaceholder") },
             ]}
           />
         </div>
       </Section>
 
-      <Section title="Settlement ledger" collapsible={false}>
+      <Section title={t("sections.ledger")} collapsible={false}>
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
-            <div className="text-xs uppercase tracking-wide text-ui-muted">Settlement batches</div>
+            <div className="text-xs uppercase tracking-wide text-ui-muted">{t("ledger.batches")}</div>
             {settlements.length === 0 ? (
-              <div className="text-sm text-ui-muted">No settlement batches exist yet.</div>
+              <div className="text-sm text-ui-muted">{t("ledger.noBatches")}</div>
             ) : (
               settlements.map((settlement) => (
                 <div key={stringValue(settlement.id) ?? "settlement"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
                   <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                    <Badge>{stringValue(settlement.status) ?? "posted"}</Badge>
+                    <Badge>{stringValue(settlement.status) ?? t("ledger.batchStatusFallback")}</Badge>
                     {stringValue(settlement.kind) ? <Badge>{stringValue(settlement.kind)}</Badge> : null}
                   </div>
                   <div className="mt-3">
@@ -266,9 +272,9 @@ export async function MarketplaceContractRoomPage({
             )}
           </div>
           <div className="space-y-3">
-            <div className="text-xs uppercase tracking-wide text-ui-muted">Finance events</div>
+            <div className="text-xs uppercase tracking-wide text-ui-muted">{t("ledger.financeEvents")}</div>
             {financeEvents.length === 0 ? (
-              <div className="text-sm text-ui-muted">No finance events exist yet.</div>
+              <div className="text-sm text-ui-muted">{t("ledger.noFinanceEvents")}</div>
             ) : (
               financeEvents.map((event) => (
                 <div key={stringValue(event.id) ?? "finance"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4">

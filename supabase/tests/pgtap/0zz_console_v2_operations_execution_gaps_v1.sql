@@ -8,7 +8,14 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(35);
+
+SELECT ok(
+  NOT has_function_privilege(
+    'authenticated', 'api.integration_plugin_rotate_credentials_v1(uuid,text,jsonb,timestamptz,text)', 'EXECUTE'
+  ),
+  'authenticated cannot execute the typed API credential rotation overload'
+);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_console_v2_operations_execution_gaps_v1()
 RETURNS SETOF TEXT
@@ -722,13 +729,13 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE authenticated';
 
   BEGIN
-    v_result := api.integration_plugin_rotate_credentials_v1(
-      v_plugin_version,
-      'api_key',
-      jsonb_build_object('key', 'pgtap-secret-rotated'),
-      now() + INTERVAL '365 days',
-      'pgtap rotate'
-    );
+    v_result := api.integration_plugin_rotate_credentials_v1(jsonb_build_object(
+      'plugin_version_id', v_plugin_version,
+      'auth_type', 'api_key',
+      'credentials', jsonb_build_object('key', 'pgtap-secret-rotated'),
+      'expires_at', now() + INTERVAL '365 days',
+      'reason', 'pgtap rotate'
+    ));
     v_rotated_config_id := NULLIF(v_result->>'auth_config_id', '')::uuid;
     EXECUTE 'SET LOCAL ROLE postgres';
     RETURN NEXT ok(

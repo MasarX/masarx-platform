@@ -27,20 +27,19 @@ const HANDLER_NAME = "handleSettlementCountSubmit";
 async function tryReachSettlementsSurface(page: Page): Promise<boolean> {
   // Prefer the side drawer — Settlements lives under the drawer navigation
   // per `ui_navigation.apps.mobile` when the access scope enables it.
-  const drawerToggle = page.getByTestId("mobile-shell-drawer-toggle").first();
+  const drawerToggle = page.getByTestId("mobile-menu-toggle").first();
   const drawerVisible = await drawerToggle.isVisible().catch(() => false);
   if (drawerVisible) {
-    await drawerToggle.click().catch(() => undefined);
-    const settlementsNav = page
-      .getByRole("button", { name: /Settlements/i })
-      .first();
+    await drawerToggle.click();
+    await expect(page.getByTestId("mobile-menu-close")).toBeVisible();
+    const settlementsNav = page.getByTestId("mobile-module-settlements").first();
     const settlementsVisible = await settlementsNav
       .isVisible()
       .catch(() => false);
     if (settlementsVisible) {
-      await settlementsNav.click().catch(() => undefined);
-      // Give the shell a short window to switch resource surfaces.
-      await page.waitForTimeout(1500);
+      await settlementsNav.click();
+      await expect(page.getByText("settlements (ledger surface)", { exact: true })).toBeVisible();
+      await expect(settlementsNav).toBeHidden();
       return true;
     }
   }
