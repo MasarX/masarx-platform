@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { AR_STRINGS, EN_STRINGS } from '../../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../../apps/fieldops/src/mobile-v2-display-prefs';
 
+// Resizes the signed-in desktop session to each project's viewport and theme; no device or touch emulation.
 export async function capturePersistedStopVariants(
   page: Page, info: TestInfo, directory: string, name: string, trackingNumber: string,
   statusLabel: 'deliveryCompleted' | 'deliveryFailed',
@@ -29,7 +30,7 @@ export async function capturePersistedStopVariants(
       const stopName = strings.route.stopA11y.replace('{seq}', '1').replace('{customer}', trackingNumber);
       await page.getByRole('button', { name: stopName, exact: true }).click();
       await expect(page.getByRole('button', { name: strings.stop[statusLabel], exact: true })).toBeVisible();
-      await page.screenshot({ path: join(directory, `${project.name}-${name}-${locale}.png`), animations: 'disabled' });
+      await page.screenshot({ path: join(directory, `viewport-${project.name}-${name}-${locale}.png`), animations: 'disabled' });
     }
   }
 }

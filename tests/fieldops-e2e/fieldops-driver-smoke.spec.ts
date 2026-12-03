@@ -800,8 +800,12 @@ test.describe('driver B delivery proof', () => {
             await page.getByRole('button', { name: EN_STRINGS.shell.back, exact: true }).click();
           } else if (wrongOtp) {
             expect(response.status()).toBe(400);
-            expect(result?.code).toBe('23514');
-            expect(result?.message?.includes('did not match backend OTP')).toBe(true);
+            expect(result).toEqual(expect.objectContaining({
+              code: '23514', message: expect.stringContaining('did not match backend OTP'),
+            }));
+            // shortcut: the app shows its untranslated generic proof error here (#1757); assert the translated text once it lands.
+            await expect(page.getByText('Delivery proof failed', { exact: true })).toBeVisible();
+            await expect(page.getByText(/did not match backend OTP/)).toHaveCount(0);
             await page.getByRole('button', { name: EN_STRINGS.shell.back, exact: true }).click();
           } else {
             expect(response.status()).toBe(200);

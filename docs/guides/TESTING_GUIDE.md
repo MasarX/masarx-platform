@@ -339,7 +339,9 @@ assigned stop. They capture parcel confirmation, a photo from Chromium's
 synthetic camera, a signature, and a generated recipient code through the wizard.
 The refusal cases verify that a stale handover mode or incorrect recipient code
 leaves the closeout unchanged. The successful case captures the delivered stop
-in English and Arabic on desktop and phone in light and dark. It verifies
+in English and Arabic at the desktop and phone viewport sizes in light and dark.
+These captures resize the desktop-light session; they do not emulate a phone
+device or touch input. It verifies
 the completion receipt and persisted proof after reloading the stop.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
