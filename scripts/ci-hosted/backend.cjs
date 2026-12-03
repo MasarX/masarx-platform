@@ -500,12 +500,16 @@ function imagePreflight(text, event, now = new Date(), ref = process.env.GITHUB_
   console.log('::warning title=Unpinned qualification only::Protected main permits temporary tag pulls; this is not digest-pinned acceptance.');
   return { qualificationOnly: true };
 }
-async function imageGuard(pins, file, env, initContainer = '', gatewayContainer = '') {
+async function imageGuard(pins, file, env, initContainer) {
   const policyFile = `${file}.policy.json`;
   const host = env.DOCKER_HOST || 'unix:///var/run/docker.sock';
   if (!host.startsWith('unix://')) throw new Error('Digest guard requires the hosted Unix Docker socket');
   fs.writeFileSync(file, JSON.stringify(pins), { mode: 0o600 });
-  const args = [file, host.slice(7), policyFile, initContainer, gatewayContainer];
+  const args = [file, host.slice(7), policyFile];
+  if (initContainer) {
+    args.push(initContainer);
+    if (isHostedPgtap(env)) args.push(integrationServices(initContainer.slice('supabase_db_'.length)).gateway);
+  }
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   try {
     const port = await new Promise((resolve, reject) => {
@@ -641,8 +645,7 @@ async function qualify(diagnostic) {
     if (!pinState.qualificationOnly) {
       diskFloor(dockerRoot);
       diagnostic.stage = 'image-guard';
-      guard = await imageGuard(pins, path.join(temp, 'runtime-image-pins.json'), env, useDatabaseInit ? databaseContainer : undefined,
-        disposableShard ? integrationServices(project).gateway : undefined);
+      guard = await imageGuard(pins, path.join(temp, 'runtime-image-pins.json'), env, useDatabaseInit ? databaseContainer : undefined);
       cliEnv = guard.env;
     }
     diagnostic.stage = 'cli-download';
