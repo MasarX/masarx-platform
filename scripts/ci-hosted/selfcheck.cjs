@@ -233,6 +233,7 @@ for (const [expected, files] of [
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
+    'scripts/ci-hosted/portal-shipment-detail-fixture.cjs', 'tests/e2e/sender-shipment-detail.spec.ts',
     'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
   ]],
