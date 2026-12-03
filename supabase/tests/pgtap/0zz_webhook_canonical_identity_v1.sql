@@ -93,6 +93,9 @@ INSERT INTO identity_responses
 SELECT 'custom-replay', api.workflow_intake_webhook(token, '{"x-correlation-id":"22222222-2222-4222-8222-222222222222"}',
   '{"event":{"id":"custom-event","type":"comms_reply"}}', '{"event":{"id":"custom-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
+SELECT is(current_setting('request.correlation_id'),
+  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'custom'),
+  'replay reseeds request audit context with canonical correlation');
 SELECT is((SELECT response->>'status' FROM identity_responses WHERE label = 'sync'), '200', 'sync status retained');
 SELECT is((SELECT response->>'status' FROM identity_responses WHERE label = 'custom'), '201', 'mapped status retained');
 SELECT is((SELECT response#>>'{body,provider_receipt}' FROM identity_responses WHERE label = 'custom'),
@@ -137,8 +140,12 @@ SELECT 'hmac-replay', api.workflow_intake_webhook(token, '{"x-correlation-id":"2
   '{"event":{"id":"hmac-event","type":"comms_reply"}}', '{"event":{"id":"hmac-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
 SELECT is((SELECT response->>'status' FROM identity_responses WHERE label = 'hmac'), '400', 'HMAC rejection retained');
-SELECT is((SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac-replay'),
-  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac'), 'failed replay shares canonical correlation');
+SELECT isnt((SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac-replay'),
+  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac'), 'a repeated rejected request gets its own correlation');
+SELECT ok((SELECT response->>'ack_outcome' = 'ack_failed' AND response->>'webhook_id' IS DISTINCT FROM
+    (SELECT response->>'webhook_id' FROM identity_responses WHERE label = 'hmac')
+  FROM identity_responses WHERE label = 'hmac-replay'),
+  'a repeated rejected request keeps its own attempt record and is not replayed');
 SELECT is((SELECT COUNT(*) FROM public.intake_auth_rejections
   WHERE metadata->>'webhook_inbox_id' = (SELECT response->>'webhook_id' FROM identity_responses WHERE label = 'hmac')),
   1::BIGINT, 'failed replay does not mirror a second HMAC rejection');
@@ -212,9 +219,6 @@ SELECT ok(NOT EXISTS (
   SELECT 1 FROM public.webhook_inbox wi WHERE wi.webhook_source_id IN (SELECT source_id FROM identity_sources)
     AND wi.headers::TEXT LIKE '%fixture-secret%'
 ), 'persisted headers still exclude bearer secret');
-SELECT is(current_setting('request.correlation_id'),
-  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac'),
-  'replay reseeds request audit context with canonical correlation');
 
 -- External identity priority, independently of transport idempotency.
 CREATE TEMP TABLE identity_external_cases AS
@@ -337,7 +341,7 @@ SELECT 'valid', public.workflow_intake_webhook_core_v1(token,
   '{"event":{"id":"binding-valid","type":"shipment.create"}}')
 FROM binding_cases WHERE label = 'valid';
 SELECT public.upsert_webhook_ingest_policy('source', source_id,
-  '{"workflow":{"intent":"shipment.create"}}'::JSONB)
+  '{"workflow":{"intent":"shipment.create"},"validation":{"hmac":{"enabled":false}}}'::JSONB)
 FROM identity_sources WHERE key = 'primary';
 INSERT INTO binding_responses
 SELECT 'historical-replay', api.workflow_intake_webhook(token,
@@ -345,14 +349,18 @@ SELECT 'historical-replay', api.workflow_intake_webhook(token,
   '{"event":{"id":"shared-event","type":"comms_reply"}}',
   '{"event":{"id":"shared-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
+-- Restore primary's non-create intent so later cases reach the claim and tied-token replay paths.
+SELECT public.upsert_webhook_ingest_policy('source', source_id,
+  '{"workflow":{"intent":"comms_reply"}}'::JSONB)
+FROM identity_sources WHERE key = 'primary';
 SELECT ok((SELECT (response->>'status')::INT < 400
   AND response->>'ack_outcome' = 'ack_sent'
   AND NULLIF(response->>'workflow_run_id', '') IS NOT NULL
   FROM binding_responses WHERE label = 'valid'),
   'valid canonical source binding is admitted by the actual intake core');
-SELECT is((SELECT response->'body' FROM binding_responses WHERE label = 'historical-replay'),
-  (SELECT response->'body' FROM identity_responses WHERE label = 'primary-async'),
-  'historical noncreate ACK replay survives a later create policy on an unbound source');
+SELECT is((SELECT response->>'response_reason' FROM binding_responses WHERE label = 'historical-replay'),
+  'webhook_source_missing_sender_client',
+  'current source binding is required when a policy now classifies the intake as create');
 SELECT is((SELECT response->>'ack_outcome' FROM identity_responses WHERE label = 'primary-async'),
   'ack_sent', 'noncreate intake remains valid without sender/client binding');
 SELECT is((SELECT COUNT(*) FROM binding_responses), 10::BIGINT, 'all ten binding admission/rejection/replay fixtures executed');
@@ -366,15 +374,16 @@ SELECT ok((response->>'status')::INT >= 400
 FROM binding_responses WHERE label IN ('create-missing', 'alias-missing', 'payload-spoof', 'inactive-sender', 'inactive-client', 'foreign-org');
 SELECT is((SELECT response->>'response_reason' FROM binding_responses WHERE label = 'auth-priority'),
   'Missing signature header x-binding-signature', 'HMAC failure keeps priority over invalid source binding');
-SELECT is((SELECT response->>'correlation_id' FROM binding_responses WHERE label = 'create-replay'),
+SELECT isnt((SELECT response->>'correlation_id' FROM binding_responses WHERE label = 'create-replay'),
   (SELECT response->>'correlation_id' FROM binding_responses WHERE label = 'create-missing'),
-  'binding rejection replay retains original correlation');
-SELECT is((SELECT response->'body' FROM binding_responses WHERE label = 'create-replay'),
-  (SELECT response->'body' FROM binding_responses WHERE label = 'create-missing'),
-  'binding rejection replay retains original response');
+  'a repeated source binding rejection has a fresh correlation');
+SELECT is((SELECT (response->'body') - 'correlation_id' FROM binding_responses WHERE label = 'create-replay'),
+  (SELECT (response->'body') - 'correlation_id' FROM binding_responses WHERE label = 'create-missing'),
+  'a repeated source binding rejection returns the same error');
 SELECT is((SELECT COUNT(*) FROM public.webhook_inbox WHERE webhook_source_id IN (SELECT source_id FROM binding_cases)),
-  8::BIGINT, 'binding replay does not duplicate inbox');
+  9::BIGINT, 'each source binding rejection keeps its own attempt record');
 SELECT ok(wi.id IS NOT NULL AND wi.processing_status = 'failed' AND wi.workflow_run_id IS NULL
+  AND wi.idempotency_key IS NULL AND wi.external_id IS NULL
   AND wi.correlation_id::TEXT = r.response->>'correlation_id'
   AND wi.headers::TEXT NOT LIKE '%binding-secret%',
   r.label || ' persists failed sanitized source-bound inbox evidence')
