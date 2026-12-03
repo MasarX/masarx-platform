@@ -4,6 +4,7 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
 import { Badge } from "./badge";
+import { Button } from "./button";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import { createUiTranslator } from "./i18n";
@@ -142,7 +143,7 @@ export async function MarketplaceRequestWorkspacePage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("release.failed"),
+          message: formatUiError(error, t("release.failed")),
         };
       }
     } catch (error) {
@@ -175,7 +176,7 @@ export async function MarketplaceRequestWorkspacePage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("counter.failed"),
+          message: formatUiError(error, t("counter.failed")),
         };
       }
     } catch (error) {
@@ -204,7 +205,7 @@ export async function MarketplaceRequestWorkspacePage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("award.failed"),
+          message: formatUiError(error, t("award.failed")),
         };
       }
     } catch (error) {
@@ -223,8 +224,11 @@ export async function MarketplaceRequestWorkspacePage({
         />
         <Section title={t("unavailable.section")} collapsible={false}>
           <div className="rounded-2xl border border-ui-border bg-ui-surface/80 p-4 text-sm text-ui-muted">
-            {stringValue(workspaceError?.message) ?? stringValue(workspaceError?.code) ?? t("unavailable.fallback")}
+            {formatUiError(workspaceError, t("unavailable.fallback"))}
           </div>
+          <Button asChild variant="soft" size="sm" className="mt-4">
+            <a href={requestsHref} data-testid={`${testIdPrefix}-unavailable-back`}>{t("unavailable.back")}</a>
+          </Button>
         </Section>
       </div>
     );

@@ -451,7 +451,8 @@
       "errorReference": "Reference: {id}",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
-      "invalidJson": "Enter valid JSON in this field, then submit again."
+      "invalidJson": "Enter valid JSON in this field, then submit again.",
+      "optionsUnavailable": "Options could not be loaded. Try again later."
     },
     "operationReport": {
       "title": "Operation report",
@@ -992,7 +993,8 @@
       "editor": {
         "save": "Save",
         "saving": "Saving…",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "saveFailed": "Could not save this field. Try again."
       }
     },
     "recordNavigation": {
@@ -3732,7 +3734,8 @@
           "title": "Marketplace request",
           "description": "The request workspace could not be loaded for this user and request.",
           "section": "Unavailable",
-          "fallback": "Request workspace unavailable."
+          "fallback": "Request workspace unavailable.",
+          "back": "Back to requests"
         },
         "sections": {
           "overview": "Request overview",
@@ -3922,7 +3925,8 @@
           "title": "Marketplace contract room",
           "description": "The contract room could not be loaded for this contract.",
           "section": "Unavailable",
-          "fallback": "Contract room unavailable."
+          "fallback": "Contract room unavailable.",
+          "back": "Back to contracts"
         },
         "sections": {
           "summary": "Contract summary",

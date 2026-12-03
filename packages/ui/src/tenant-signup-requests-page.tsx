@@ -304,7 +304,7 @@ export async function TenantSignupRequestsPage({
         const failure = result?.error && typeof result.error === "object"
           ? (result.error as Record<string, unknown>)
           : null;
-        return { status: "error", message: typeof failure?.code === "string" ? failure.code : t("errors.createFailed") };
+        return { status: "error", message: formatUiError(failure, t("errors.createFailed")) };
       }
       revalidatePath(baseHref);
       const params = new URLSearchParams({ id: requestId, status });

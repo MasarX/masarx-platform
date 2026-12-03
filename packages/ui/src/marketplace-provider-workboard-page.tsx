@@ -85,7 +85,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.availabilityFailed"),
+          message: formatUiError(error, t("errors.availabilityFailed")),
         };
       }
     } catch (error) {
@@ -142,7 +142,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.offerFailed"),
+          message: formatUiError(error, t("errors.offerFailed")),
         };
       }
     } catch (error) {
@@ -167,7 +167,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.awardResponseFailed"),
+          message: formatUiError(error, t("errors.awardResponseFailed")),
         };
       }
     } catch (error) {
@@ -214,7 +214,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.completionFailed"),
+          message: formatUiError(error, t("errors.completionFailed")),
         };
       }
     } catch (error) {

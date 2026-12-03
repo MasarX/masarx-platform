@@ -45,6 +45,7 @@ import { parseTabularFileWithWorker } from "./resource-import/tabular-file-parse
 import { sanitizeTargetFieldForTestId } from "./resource-import/target-field-test-id";
 import { buildHref } from "./url";
 import { createUiTranslator } from "./i18n";
+import { formatUiError } from "./utils";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
 import type { ComboboxOption } from "./use-combobox";
@@ -676,7 +677,7 @@ export function ResourceImportPage({
         if (cancelled) return;
         toast({
           title: tr("toasts.workspaceUnavailableTitle"),
-          description: error instanceof Error ? error.message : tr("toasts.workspaceUnavailableDescription"),
+          description: formatUiError(error, tr("toasts.workspaceUnavailableDescription")),
           tone: "error",
         });
       })
@@ -1247,7 +1248,7 @@ export function ResourceImportPage({
         failedPrepareRevisionRef.current = draftRevision;
         toast({
           title: tr("toasts.dryRunFailedTitle"),
-          description: error instanceof Error ? error.message : tr("toasts.dryRunFailedDescription"),
+          description: formatUiError(error, tr("toasts.dryRunFailedDescription")),
           tone: "error",
         });
         return false;
@@ -1642,7 +1643,7 @@ export function ResourceImportPage({
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.startFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.startFailedDescription"),
+        description: formatUiError(error, tr("toasts.startFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1708,7 +1709,7 @@ export function ResourceImportPage({
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.refreshFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.refreshFailedDescription"),
+        description: formatUiError(error, tr("toasts.refreshFailedDescription")),
         tone: "error",
       });
     } finally {

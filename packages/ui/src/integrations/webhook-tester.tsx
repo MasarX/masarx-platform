@@ -5,7 +5,7 @@ import { Button } from "../button";
 import { Input } from "../input";
 import { Textarea } from "../textarea";
 import { Badge } from "../badge";
-import { cn } from "../utils";
+import { cn, formatUiError } from "../utils";
 import { createUiTranslator } from "../i18n";
 
 // A URL format sample, the same in every language.
@@ -52,7 +52,7 @@ export function WebhookTester({
       const res = await onSendTest(url.trim(), payload);
       setResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("requestFailed"));
+      setError(formatUiError(err, t("requestFailed")));
     } finally {
       setSending(false);
     }
