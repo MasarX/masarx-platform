@@ -2,11 +2,11 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard v1.29.43.
+Follows engineering standard v1.29.45.
 
 ## Branching and merging
 
-- GitHub orders merges through the protected merge queue. GitHub Actions queues jobs and applies workflow concurrency limits.
+- GitHub orders merges through the protected merge queue. Queue a green PR at its checked head when the ruleset allows it. Update the branch from `main` only to resolve a merge conflict or meet a ruleset that requires it. The queue checks the combined tree. GitHub Actions queues jobs and applies workflow concurrency limits.
 - The DEV apply guard (G1–G3) protects DEV database applies.
 - Open one issue per root cause before fixing a finding. The thread that made the change pushes its topic branch and opens its own PR ready under the project's agent identity. Write the PR title like an issue title. Start the body with `Closes #n`, `Refs #n` or `No issue: <reason>`, followed by `What:`, `Why:`, `Test:` and `Changelog:`. Write one line for users under `Changelog:`, or enter `none`.
 - Bulk-close issues by their content, never by title prefix. Have an independent reviewer spot-check a sample.
@@ -57,7 +57,7 @@ Follows engineering standard v1.29.43.
 - CI runs only on free GitHub-hosted runners. Get the owner's approval before spending money or using a paid service. Use at most [20 jobs per CI run](scripts/ci-hosted/selfcheck.cjs), including matrix legs and reusable workflow jobs. CI runs Landing E2E. Full Console, Portal and FieldOps journeys need separate qualification.
 - On PRs selected for signed-in previews, the UI job uses the same runner-local fixture to run the Next.js Console Dashboard, Dispatch and read-only pickup journeys and the Portal sender shipment list with populated and loaded empty states. These journeys run in the `en` locale. The job retains masked viewport screenshots and route records in `console-journeys` for each desktop and phone, light and dark project. The Portal journey checks the authenticated sender scope on the fixture request. Database row-level security, deployed sign-in and full browser suites require separate qualification. Console V2 seed-mode journey results are in the browser job.
 - PR wall time uses the workflow start and the `ci-gate` result timestamps. Track p50 and p90 on the project board's CI-FAST item. Timing-weighted pgTAP shards were the first change ([#173](https://github.com/MasarX/masarx-platform/pull/173)).
-- Keep queue-entry-to-completion wall time under 25 minutes. Track PR-open-to-merge time alongside PR wall time and queue wall time. Use a ±10% tolerance for timing comparisons unless the repository defines another tolerance.
+- Keep queue-entry-to-completion wall time under 25 minutes. Track PR-open-to-merge time alongside PR wall time and queue wall time. From the project's first merged PR, report change lead time daily from the first commit to its merge on `main`, broken down by where the change waited. Use a ±10% tolerance for timing comparisons unless the repository defines another tolerance.
 - Use GitHub Actions job durations and counts for runner-minutes and job count. [hosted-usage-report.js](scripts/ops/ci/hosted-usage-report.js) summarizes runner usage exports. Gap: Standalone budgets for runner-minutes and time to merge are undefined.
 - CI job summaries show phase durations and whether the npm cache restored when the job uses it. Parallel pgTAP reports each template clone and the cleanup batch. Clone windows also time each auxiliary service stop and start and name the service on failure. Disposable database shards skip pre-zeroing new WAL segments to reduce clone I/O. Use the GitHub Actions job duration for dependency review and total wall time.
 - Measure product speed in a browser on production-class hardware against a written usable state. Before tuning a slow action, capture its request waterfall and client and server timings.
@@ -321,6 +321,7 @@ Supabase Free includes 500 MB of database size and 5 GB of uncached egress, paus
 - To refresh a Dependabot PR, use the authorized owner login to post `@dependabot rebase` or `@dependabot recreate`. Leave the PR open.
 - The hosted privacy check accepts a final GitHub squash footer when the GitHub web-flow committer recorded it and it repeats the commit author name and GitHub no-reply address.
 - Treat a privacy hit on pushed material as an exposure. Revoke and rotate exposed credentials immediately through the authorized owner. Escalate exposed personal data, customer data, hosts or internal names to the owner as a private blocker and propose a remedy. Leave any history rewrite or cache purge to the authorized incident response.
+- For an exposure in an issue, PR or comment, remove every revision that contains it. Verify the current text and all revisions through GitHub's `userContentEdits` history with the deny check. Delivery's daily sweep and weekly history scan include prior revisions of public text.
 
 ### Public contribution screening
 
