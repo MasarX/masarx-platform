@@ -421,7 +421,7 @@ function AppShellLayout({
           id="main-content"
           tabIndex={-1}
           className={cn(
-            "flex-1 min-w-0 min-h-0 flex flex-col rounded-xl bg-ui-surface p-6 shadow-soft motion-safe:animate-fade-up lg:rounded-none lg:shadow-none lg:p-10"
+            "flex-1 min-w-0 min-h-0 flex flex-col rounded-xl bg-ui-surface p-6 shadow-soft motion-safe:animate-fade-up lg:rounded-none lg:shadow-none lg:px-10 lg:pb-0 lg:pt-10"
           )}
         >
           <div className="mb-4 shrink-0 flex items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2">
@@ -456,7 +456,8 @@ function AppShellLayout({
               ) : null}
             </div>
           </div>
-          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden">
+          {/* At lg the scroll area runs to the window edge, so content is never clipped above it. */}
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden lg:pb-10">
             {children}
           </div>
         </main>

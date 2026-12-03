@@ -55,6 +55,11 @@ for (const app of ['console', 'portal']) {
           const firstBlock = main.locator(':scope > div').last().locator(':scope > *').first();
           await expect(firstBlock).toBeVisible();
           await expect(firstBlock.locator('[data-evidence-mask]')).toHaveCount(0);
+          // At desktop the page scroll area reaches the window bottom, so no content is clipped above it.
+          if (size === 'desktop') {
+            const scrollArea = await main.locator(':scope > div').last().boundingBox();
+            expect(scrollArea.y + scrollArea.height).toBeGreaterThanOrEqual(viewport.height - 1);
+          }
 
           // Keyboard only: reach the menu, open it, find the access details, close it.
           for (let step = 0; step < 40 && !(await trigger.evaluate(element => element === document.activeElement)); step += 1) {
