@@ -49,6 +49,7 @@ const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'register_mobile_artifact_v1', proofRpc,
+  'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
 const scanRejections = new Map([
@@ -278,7 +279,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
     });
   } catch (error) {
     for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
-      const cases = ['route-isolation', 'stop-readback', 'design-capture'];
+      const cases = ['route-isolation', 'stop-readback', 'design-capture', 'driver-readiness'];
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan', ...proofCases);
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
@@ -529,6 +530,102 @@ async function recordStopDetailCatalog() {
     await db.end();
   }
 }
+
+test('driver readiness persists after a fresh fit-to-drive attestation', { tag: hosted }, async ({ page }, info) => {
+  const { drivers, organizationId } = fixture();
+  const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
+  const readbackRpc = rpc('resolve_fieldops_onboarding_readback_v1');
+  const readbackForRoute = (response: Response) => readbackRpc(response)
+    && response.request().postDataJSON().p_context?.shift_id === driver.routeRunId;
+  const openReadiness = async (locale: LocaleCode) => {
+    const menuLabel = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).shell.openMenu;
+    await page.getByRole('button', { name: menuLabel, exact: true }).click();
+    await page.getByRole('link', { name: locale === 'ar' ? 'ما قبل الوردية' : 'Pre-Shift', exact: true }).click();
+  };
+
+  observeRpcs(page, evidence);
+  await phase(info, 'driver-readiness', async () => {
+    const { setAuthContext } = require('../integration/helpers/tenant-utils');
+    const db = disposableDatabase();
+    await db.connect();
+    let blockedPassId: string | undefined;
+    try {
+      // The shared seed clears readiness for other cases. Add a new blocked attempt for this route.
+      await db.query('BEGIN');
+      await setAuthContext(db, driver.id, { organization_id: organizationId });
+      const { rows: [{ attempt }] } = await db.query(
+        'SELECT api.pass_fieldops_pre_shift_gate_v1($1, false, gen_random_uuid()) AS attempt',
+        [driver.routeRunId],
+      );
+      expect(attempt).toMatchObject({ ok: true, state: 'blocked', pass_id: expect.stringMatching(opaqueId) });
+      await db.query('COMMIT');
+      blockedPassId = attempt.pass_id;
+
+      const [before] = await Promise.all([page.waitForResponse(readbackForRoute), readTasks(page)]);
+      expect(before.ok()).toBe(true);
+      const prerequisites = {
+        docs_complete: true, vehicle_submitted: true, vehicle_photos_submitted: true, cleaning_attested: true,
+      };
+      expect(await before.json()).toMatchObject({
+        user_id: driver.id, organization_id: organizationId,
+        requirements: { ...prerequisites, pre_shift_cleared: false },
+        latest_pre_shift: { pass_id: blockedPassId, health_ok: false, state: 'blocked_health' },
+      });
+
+      const dark = info.project.name.endsWith('-dark');
+      await page.getByRole('tab', { name: 'More', exact: true }).click();
+      await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
+      await openReadiness('en');
+      await page.getByRole('checkbox').click();
+      const [saved] = await Promise.all([
+        page.waitForResponse(rpc('pass_fieldops_pre_shift_gate_v1')),
+        page.getByRole('button', { name: 'Start route', exact: true }).click(),
+      ]);
+      expect(saved.ok()).toBe(true);
+      const result = await responseRow(saved);
+      expect(result).toMatchObject({
+        ok: true, shift_id: driver.routeRunId, health_ok: true, state: 'cleared',
+        pass_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
+      });
+      expect(result.pass_id).not.toBe(blockedPassId);
+      evidence.proof = result;
+
+      mkdirSync(artifactDir(), { recursive: true });
+      for (const locale of ['en', 'ar'] as const) {
+        if (locale === 'ar') {
+          await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+        }
+        const [after] = await Promise.all([page.waitForResponse(readbackForRoute), page.reload()]);
+        expect(after.ok()).toBe(true);
+        expect(await after.json()).toMatchObject({
+          user_id: driver.id, organization_id: organizationId,
+          requirements: { ...prerequisites, pre_shift_cleared: true },
+          latest_pre_shift: {
+            shift_id: driver.routeRunId, health_ok: true, state: 'cleared',
+            pass_id: result.pass_id, decision_log_id: result.decision_log_id,
+          },
+        });
+        await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+        await openReadiness(locale);
+        await expect(page.getByText(driver.routeRunId, { exact: false }).first()).toBeVisible();
+        await expect(page.getByRole('checkbox')).toHaveCount(0);
+        await page.screenshot({
+          path: join(artifactDir(), info.project.name + '-driver-readiness-' + locale + '.png'),
+          animations: 'disabled',
+        });
+      }
+    } finally {
+      try {
+        if (blockedPassId) {
+          await db.query('DELETE FROM public.fieldops_v2_pre_shift_passes WHERE id = $1', [blockedPassId]);
+        }
+      } finally {
+        await db.end();
+      }
+    }
+  }, evidence);
+});
 
 async function ledger(driver: Driver, other: Driver) {
   const db = disposableDatabase();
