@@ -349,6 +349,10 @@ SELECT 'historical-replay', api.workflow_intake_webhook(token,
   '{"event":{"id":"shared-event","type":"comms_reply"}}',
   '{"event":{"id":"shared-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
+-- Restore primary's non-create intent so later cases reach the claim and tied-token replay paths.
+SELECT public.upsert_webhook_ingest_policy('source', source_id,
+  '{"workflow":{"intent":"comms_reply"}}'::JSONB)
+FROM identity_sources WHERE key = 'primary';
 SELECT ok((SELECT (response->>'status')::INT < 400
   AND response->>'ack_outcome' = 'ack_sent'
   AND NULLIF(response->>'workflow_run_id', '') IS NOT NULL
