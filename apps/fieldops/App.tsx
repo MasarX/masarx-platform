@@ -2181,6 +2181,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
+          timeZone={ctxQuery.data.me.timezone}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}

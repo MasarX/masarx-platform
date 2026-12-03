@@ -27,19 +27,24 @@ function initials(name: string): string {
   return (clean.slice(0, 2) || "ST").toUpperCase();
 }
 
-/** Pick an accent color from a stable hash of the operation name. */
-const NODE_COLORS = [
-  { bg: "bg-violet-100 dark:bg-violet-950/40", text: "text-violet-600 dark:text-violet-400", border: "border-violet-200 dark:border-violet-800/60", accent: "#8b5cf6", ring: "ring-violet-500/20" },
-  { bg: "bg-sky-100 dark:bg-sky-950/40", text: "text-sky-600 dark:text-sky-400", border: "border-sky-200 dark:border-sky-800/60", accent: "#0ea5e9", ring: "ring-sky-500/20" },
-  { bg: "bg-emerald-100 dark:bg-emerald-950/40", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-200 dark:border-emerald-800/60", accent: "#10b981", ring: "ring-emerald-500/20" },
-  { bg: "bg-amber-100 dark:bg-amber-950/40", text: "text-amber-600 dark:text-amber-400", border: "border-amber-200 dark:border-amber-800/60", accent: "#f59e0b", ring: "ring-amber-500/20" },
-  { bg: "bg-rose-100 dark:bg-rose-950/40", text: "text-rose-600 dark:text-rose-400", border: "border-rose-200 dark:border-rose-800/60", accent: "#f43f5e", ring: "ring-rose-500/20" },
-  { bg: "bg-indigo-100 dark:bg-indigo-950/40", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-200 dark:border-indigo-800/60", accent: "#6366f1", ring: "ring-indigo-500/20" },
-  { bg: "bg-teal-100 dark:bg-teal-950/40", text: "text-teal-600 dark:text-teal-400", border: "border-teal-200 dark:border-teal-800/60", accent: "#14b8a6", ring: "ring-teal-500/20" },
-  { bg: "bg-orange-100 dark:bg-orange-950/40", text: "text-orange-600 dark:text-orange-400", border: "border-orange-200 dark:border-orange-800/60", accent: "#f97316", ring: "ring-orange-500/20" },
-] as const;
+type NodeColor = { bg: string; text: string; border: string; accent: string };
 
-function colorForKey(key: string | null, index?: number): (typeof NODE_COLORS)[number] {
+/** Pick an accent color from a stable hash of the operation name. The `--tag-*` pairs are contrast-tested in both themes. */
+const NODE_COLORS: readonly NodeColor[] = [
+  { bg: "bg-[var(--tag-purple-bg)]", text: "text-[var(--tag-purple-text)]", border: "border-[var(--tag-purple-bg)]", accent: "var(--tag-purple-text)" },
+  { bg: "bg-[var(--tag-blue-bg)]", text: "text-[var(--tag-blue-text)]", border: "border-[var(--tag-blue-bg)]", accent: "var(--tag-blue-text)" },
+  { bg: "bg-[var(--tag-green-bg)]", text: "text-[var(--tag-green-text)]", border: "border-[var(--tag-green-bg)]", accent: "var(--tag-green-text)" },
+  { bg: "bg-[var(--tag-yellow-bg)]", text: "text-[var(--tag-yellow-text)]", border: "border-[var(--tag-yellow-bg)]", accent: "var(--tag-yellow-text)" },
+  { bg: "bg-[var(--tag-red-bg)]", text: "text-[var(--tag-red-text)]", border: "border-[var(--tag-red-bg)]", accent: "var(--tag-red-text)" },
+  { bg: "bg-[var(--tag-pink-bg)]", text: "text-[var(--tag-pink-text)]", border: "border-[var(--tag-pink-bg)]", accent: "var(--tag-pink-text)" },
+  { bg: "bg-[var(--tag-brown-bg)]", text: "text-[var(--tag-brown-text)]", border: "border-[var(--tag-brown-bg)]", accent: "var(--tag-brown-text)" },
+  { bg: "bg-[var(--tag-orange-bg)]", text: "text-[var(--tag-orange-text)]", border: "border-[var(--tag-orange-bg)]", accent: "var(--tag-orange-text)" },
+];
+
+// A disabled step stays at full opacity so its "Off" badge keeps 4.5:1; the dashed neutral border marks it instead.
+const DISABLED_COLOR: NodeColor = { bg: "bg-ui-highlight", text: "text-ui-muted", border: "border-dashed border-ui-border", accent: "rgb(var(--ui-border))" };
+
+function colorForKey(key: string | null, index?: number): NodeColor {
   if (!key) return NODE_COLORS[(index ?? 0) % NODE_COLORS.length]!;
   // Use operation name (without version suffix) for better distribution
   const clean = key.replace(/_v\d+$/i, "");
@@ -75,7 +80,7 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
 
   const title = operationName ? humanizeKey(operationName) : handlerKey ? humanizeKey(handlerKey) : t("canvas.nodes.stepFallback");
   const subtitle = handlerKey ? humanizeKey(handlerKey) : null;
-  const color = colorForKey(operationName || handlerKey);
+  const color = enabled ? colorForKey(operationName || handlerKey) : DISABLED_COLOR;
 
   return (
     <div
@@ -83,11 +88,10 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
       data-flow-node
       data-flow-node-id={stepId}
       className={[
-        "group relative w-[240px] rounded-2xl border bg-white transition-all duration-200 dark:bg-gray-900",
+        "group relative w-[240px] rounded-2xl border bg-ui-surface transition-all duration-200",
         selected
-          ? `border-transparent ring-2 ${color.ring}`
+          ? "border-transparent ring-2 ring-ui-accent"
           : `${color.border} hover:-translate-y-0.5`,
-        !enabled ? "opacity-45 grayscale-[40%]" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -100,7 +104,7 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
 
       {/* Step number badge */}
       {stepIndex > 0 ? (
-        <div className="absolute -right-2 -top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-100 text-[10px] font-bold text-gray-500 ring-2 ring-white dark:bg-gray-800 dark:text-gray-400 dark:ring-gray-900">
+        <div className="absolute -right-2 -top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-ui-highlight text-xs font-bold text-ui-muted ring-2 ring-ui-surface">
           {stepIndex}
         </div>
       ) : null}
@@ -122,17 +126,20 @@ export const WorkflowStepNode = React.memo(function WorkflowStepNode({
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold leading-snug text-gray-800 dark:text-gray-100">
+              <span className="truncate text-sm font-semibold leading-snug text-ui-ink">
                 {title}
               </span>
               {!enabled ? (
-                <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-gray-400 dark:bg-gray-800 dark:text-gray-500">
+                <span
+                  data-testid="workflow-step-node-off"
+                  className="shrink-0 rounded bg-ui-highlight px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-ui-muted"
+                >
                   {t("canvas.nodes.stepOff")}
                 </span>
               ) : null}
             </div>
             {subtitle ? (
-              <div className="mt-0.5 truncate text-[11px] leading-snug text-gray-400 dark:text-gray-500">
+              <div className="mt-0.5 truncate text-xs leading-snug text-ui-muted">
                 {subtitle}
               </div>
             ) : null}
