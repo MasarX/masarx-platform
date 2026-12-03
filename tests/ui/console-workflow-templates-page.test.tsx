@@ -10,21 +10,9 @@ jest.mock("@masarx/api/server", () => ({
   createUiServerClient: jest.fn(),
 }));
 
-jest.mock("next-intl", () => ({
-  NextIntlClientProvider: ({ children }: { children: unknown }) => children,
-  useTranslations:
-    (namespace?: string) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-  createTranslator:
-    ({ namespace }: { namespace?: string } = {}) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-}));
-
 jest.mock("@masarx/ui", () => ({
   Button: ({ children }: { children: unknown }) => children,
-  createUiTranslator: () => (key: string) => key,
+  createUiTranslator: jest.requireActual("@masarx/ui").createUiTranslator,
 }));
 
 jest.mock("../../apps/console/app/app-context", () => ({
@@ -96,7 +84,7 @@ describe("ConsoleWorkflowTemplatesPage", () => {
       "href",
       "/console/workflows/bindings",
     );
-    expect(screen.getByRole("link", { name: "actions.newTemplate" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "New workflow" })).toHaveAttribute(
       "href",
       "/console/workflows/templates/new",
     );
