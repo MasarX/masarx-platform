@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { randomBytes, randomUUID } = require('node:crypto');
+const { randomBytes, randomInt, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
@@ -165,6 +165,16 @@ async function seed(db, values, stage) {
       shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
+    if (index === 1 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
+      stage('configure generated recipient identity challenge');
+      const recipientOtp = String(randomInt(1000, 10_000));
+      const { rowCount } = await db.query(
+        "UPDATE public.route_stops SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb WHERE id = $1",
+        [route.routeStopId, { otp_required: true, otp_code: recipientOtp }],
+      );
+      assert.equal(rowCount, 1);
+      driver.recipientOtp = recipientOtp;
+    }
   }
   stage('verify effective stop parcel scan policy for both drivers');
   for (const driver of drivers) {

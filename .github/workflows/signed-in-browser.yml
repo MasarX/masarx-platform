@@ -37,6 +37,8 @@ jobs:
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
           node scripts/ci-hosted/disposable-backend.cjs start
       - name: Seed generated drivers and read back the tenant attestation policy
+        env:
+          FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
           node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce
