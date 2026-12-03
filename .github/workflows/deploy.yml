@@ -36,9 +36,9 @@ name: Deploy dev
 permissions:
   contents: read
 
-# Keep each dev publication, health check and restore under the same lock.
+# DEV diagnostics and deploys use the same database.
 concurrency:
-  group: ${{ (inputs.environment || 'dev') == 'dev' && (github.event_name == 'push' || inputs.mode == 'deploy') && 'dev-release' || format('deploy-run-{0}', github.run_id) }}
+  group: ${{ (inputs.environment || 'dev') == 'dev' && 'dev-release' || format('deploy-run-{0}', github.run_id) }}
   cancel-in-progress: false
   queue: max
 
@@ -1160,7 +1160,8 @@ jobs:
           fi
 
   console-v2:
-    needs: database
+    # Let the label probe finish using the DEV database before the live dispatcher read.
+    needs: [database, label-render-probe]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20

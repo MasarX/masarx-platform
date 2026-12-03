@@ -448,20 +448,6 @@ function resolveOperationDescription(match: OperationMatch) {
   return match.uiDescription ?? match.notes;
 }
 
-function formatOperationMatchError(error: unknown) {
-  if (!error) return "Unknown error";
-  if (typeof error === "string") return error.trim() || "Unknown error";
-  if (typeof error === "object" && "message" in error) {
-    const message = String((error as { message?: unknown }).message ?? "").trim();
-    if (message) return message;
-  }
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
-
 function sanitizeDocUrl(value: unknown) {
   if (typeof value !== "string") return null;
   return resolveTrustedOperationDocUrl(value);
@@ -543,7 +529,7 @@ function useOperationMatches(enabled: boolean, query: string) {
           }
         } catch (error) {
           if (!cancelled) {
-            setState({ matches: [], loading: false, error: formatOperationMatchError(error) });
+            setState({ matches: [], loading: false, error: formatUiError(error, createUiTranslator("ui.workflowStudio")("steps.builder.palette.unavailableDetail")) });
           }
         }
       })();
