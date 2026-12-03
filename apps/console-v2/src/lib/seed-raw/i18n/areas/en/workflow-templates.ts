@@ -144,6 +144,9 @@ const messages = {
       recorded: 'Test run recorded',
       reference: 'Reference recorded',
       stepStatusMissing: 'Step status setup missing',
+      durationUnknown: 'Duration unknown',
+      runToastDurationUnknown: 'Test run {ref} · {status}',
+      stepsUnavailable: 'The test run was recorded, but its steps could not load.',
     },
     history: {
       empty: 'No runs yet for this template.',

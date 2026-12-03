@@ -147,6 +147,9 @@ const messages: CatalogShape<typeof English> = {
       recorded: 'سُجّل التشغيل التجريبي',
       reference: 'سُجّل المرجع',
       stepStatusMissing: 'إعداد حالة الخطوة غير مكتمل',
+      durationUnknown: 'المدة غير معروفة',
+      runToastDurationUnknown: 'تشغيل تجريبي {ref} · {status}',
+      stepsUnavailable: 'سُجّل التشغيل التجريبي، لكن تعذّر تحميل خطواته.',
     },
     history: {
       empty: 'لا توجد عمليات تشغيل لهذا القالب بعد.',
