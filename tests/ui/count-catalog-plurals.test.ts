@@ -312,7 +312,7 @@ test.each(Object.entries(cases))("renders the cardinal categories for web %s", (
     return counts.map(count => {
       const message = t(key, {
         count: ratios.has(key) ? 0 : count, total: count, processed: 0, failed: count,
-        displayCount: String(count), action: "Archive", fields: "code",
+        action: "Archive", fields: "code",
         min: count, max: count, grantCount: count,
         shown: 0, current: 0, ready: 0, expected: count, completed: 0,
         success: 0, failure: 0, already: 0, queued: 0,

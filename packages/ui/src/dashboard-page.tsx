@@ -620,7 +620,7 @@ export async function DashboardPage({
                 {t("capabilitiesActive", { count: String(capabilities.size) })}
               </Badge>
               <Badge>
-                {t("capabilitiesResources", { count: String(registryCount) })}
+                {t("capabilitiesResources", { count: registryCount })}
               </Badge>
             </div>
             <div className="mt-3 text-xs text-ui-muted">
@@ -821,9 +821,6 @@ export async function DashboardPage({
                   : !lane.readAllowed
                     ? t("commandCenter.lanes.permissionRequired")
                     : t("moduleUnavailable"));
-              const recordsLabel =
-                formatCount(lane.metricTotal) ??
-                t("commandCenter.lanes.metricUnavailable");
               return (
                 <div
                   key={lane.resourceKey}
@@ -835,10 +832,11 @@ export async function DashboardPage({
                         {lane.resourceLabel}
                       </div>
                       <div className="mt-1 text-xs text-ui-muted">
-                        {t("commandCenter.lanes.records", {
-                          count: lane.metricTotal ?? 0,
-                          displayCount: recordsLabel,
-                        })}
+                        {lane.metricTotal === null
+                          ? t("commandCenter.lanes.recordsPending")
+                          : t("commandCenter.lanes.records", {
+                              count: lane.metricTotal,
+                            })}
                       </div>
                     </div>
                     <Badge
@@ -1027,7 +1025,7 @@ export async function DashboardPage({
                       const meta = disabled
                         ? (item.disabledReason ?? readDisabledReason)
                         : countLabel
-                          ? t("moduleRecords", { count: count ?? 0, displayCount: countLabel })
+                          ? t("moduleRecords", { count: count ?? 0 })
                           : t("moduleOpen");
                       const content = (
                         <div className="flex items-center justify-between gap-3">

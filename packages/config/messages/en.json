@@ -153,8 +153,8 @@
       }
     },
     "tabularFile": {
-      "previewColumnCount": "Showing {shown} of {total} {total, plural, one {column} other {columns}}",
-      "previewShowFirstColumns": "Show first {count} {count, plural, one {column} other {columns}}",
+      "previewColumnCount": "Showing {shown} of {total, plural, one {# column} other {# columns}}",
+      "previewShowFirstColumns": "Show first {count, plural, one {# column} other {# columns}}",
       "previewShowAllColumns": "Show all columns",
       "fileSize": "Choose a file no larger than 10 MiB.",
       "rows": "The file exceeds 10,000 data rows. Split it into smaller files.",
@@ -231,7 +231,7 @@
     "onboardingReadiness": {
       "labelDesign": {
         "title": "Label design",
-        "readyCount": "{current}/{total} {total, plural, one {setting} other {settings}} present",
+        "readyCount": "{current}/{total} {total, plural, one {setting present} other {settings present}}",
         "blockingCount": "Blocking: {count}",
         "warningCount": "Warnings: {count}",
         "status": {
@@ -287,7 +287,7 @@
         "descriptionClientSafe": "Portal exposes only a safe readiness summary. Detailed findings remain operator-facing.",
         "descriptionFull": "Every finding below is fail-closed evidence for why this scope is not fully ready.",
         "empty": "No blocking findings were reported for the current scope.",
-        "clientSafeSummary": "{count, plural, one {{count} onboarding readiness blocker remains for this scope.} other {{count} onboarding readiness blockers remain for this scope.}} Contact your operator if baseline credentials, workflow defaults, or approval follow-up is still pending.",
+        "clientSafeSummary": "{count, plural, one {# onboarding readiness blocker remains for this scope.} other {# onboarding readiness blockers remain for this scope.}} Contact your operator if baseline credentials, workflow defaults, or approval follow-up is still pending.",
         "fallbackCode": "blocking",
         "fallbackComponent": "onboarding",
         "fallbackMessage": "A blocking onboarding readiness issue was reported."
@@ -549,7 +549,7 @@
       "searchAria": "Open search",
       "searchClearAria": "Clear search",
       "searchClearLabel": "Clear",
-      "searchResultsLabel": "{count, plural, one {{count} result} other {{count} results}}",
+      "searchResultsLabel": "{count, plural, one {# result} other {# results}}",
       "searchEmptyTitle": "No matches",
       "searchEmptyDescription": "Try a different keyword or check your access scope.",
       "favoritesLabel": "Favorites",
@@ -759,17 +759,17 @@
         "noRpc": "Action execution is not configured.",
         "requiresCapability": "Requires {capability} capability.",
         "requiresSingle": "Select exactly one row.",
-        "minSelection": "Select at least {min} {min, plural, one {row} other {rows}}.",
-        "maxSelection": "{max, plural, one {Select at most {max} row.} other {Select {max} or fewer rows.}}"
+        "minSelection": "Select at least {min, plural, one {# row} other {# rows}}.",
+        "maxSelection": "{max, plural, one {Select at most # row.} other {Select # or fewer rows.}}"
       },
       "confirm": {
         "title": "Confirm {action}",
-        "description": "Submit {action} for {count} {count, plural, one {record} other {records}}.",
+        "description": "Submit {action} for {count, plural, one {# record} other {# records}}.",
         "selectOption": "Select an option",
         "lookupLoading": "Loading lookup options..."
       },
       "feedback": {
-        "pending": "{action} is running for {count} selected {count, plural, one {record} other {records}}.",
+        "pending": "{action} is running for {count, plural, one {# selected record} other {# selected records}}.",
         "selectedIds": "Selected records: {ids}",
         "resultStatus": "Result status: {status}",
         "workflowRunId": "Workflow run: {id}",
@@ -777,7 +777,7 @@
       },
       "toast": {
         "successTitle": "{action} submitted",
-        "successDescription": "Queued for {count} {count, plural, one {record} other {records}}.",
+        "successDescription": "Queued for {count, plural, one {# record} other {# records}}.",
         "printDownloadStartedDescription": "Download started automatically.",
         "printFallbackTitle": "{action} pending",
         "printFallbackDescription": "Output is still processing. Opened workflow outputs.",
@@ -814,15 +814,15 @@
         "toast": {
           "queuedTitle": "{action}: Queued",
           "queuedDescription": "{queued} queued, {success} completed and {already} already processed out of {total}. Queued changes are not yet confirmed completed.",
-          "failureWithQueuedDescription": "Verified {success} completed, {failure} failed, {already} already processed and {queued} queued out of {total} {total, plural, one {record} other {records}}.",
-          "successDescription": "Verified {success} successful and {already} already processed out of {total} {total, plural, one {record} other {records}}.",
-          "failureDescription": "Verified {success} successful, {failure} failed, and {already} already processed out of {total} {total, plural, one {record} other {records}}."
+          "failureWithQueuedDescription": "Verified {success} completed, {failure} failed, {already} already processed and {queued} queued out of {total, plural, one {# record} other {# records}}.",
+          "successDescription": "Verified {success} successful and {already} already processed out of {total, plural, one {# record} other {# records}}.",
+          "failureDescription": "Verified {success} successful, {failure} failed, and {already} already processed out of {total, plural, one {# record} other {# records}}."
         }
       },
       "printProgress": {
         "ariaLabel": "Print progress",
         "title": "{action} in progress",
-        "selectionTitle": "{count, plural, one {Printing label} other {Printing {count} labels}}",
+        "selectionTitle": "{count, plural, one {Printing label} other {Printing # labels}}",
         "dismiss": "Dismiss",
         "openRun": "Open run",
         "elapsed": "Elapsed: {elapsed}ms",
@@ -906,8 +906,8 @@
           "generating": "Generating labels.",
           "completed": "Download started.",
           "stillWaiting": "Still processing. We will keep checking without redirecting.",
-          "pendingCount": "{count, plural, one {{count} label is still pending generation.} other {{count} labels are still pending generation.}}",
-          "readyCount": "{count, plural, one {{count} label is ready for bundling.} other {{count} labels are ready for bundling.}}",
+          "pendingCount": "{count, plural, one {# label is still pending generation.} other {# labels are still pending generation.}}",
+          "readyCount": "{count, plural, one {# label is ready for bundling.} other {# labels are ready for bundling.}}",
           "popupBlocked": "Popup blocked by browser. Allow popups, then retry.",
           "downloadFailed": "Could not download the file. Please retry.",
           "terminalFailure": "Workflow finished without a downloadable output.",
@@ -927,7 +927,7 @@
             "label": "Update status",
             "description": "Batch status change for selected shipments",
             "confirmTitle": "Confirm status update",
-            "confirmDescription": "Update status for {count} {count, plural, one {shipment} other {shipments}}.",
+            "confirmDescription": "Update status for {count, plural, one {# shipment} other {# shipments}}.",
             "inputTitle": "New status",
             "statusLabel": "Status"
           },
@@ -935,7 +935,7 @@
             "label": "Assign to route",
             "description": "Assign selected shipments to a route",
             "confirmTitle": "Confirm route assignment",
-            "confirmDescription": "Assign {count} {count, plural, one {shipment} other {shipments}} to the selected route.",
+            "confirmDescription": "Assign {count, plural, one {# shipment} other {# shipments}} to the selected route.",
             "inputTitle": "Route",
             "routeLabel": "Route"
           },
@@ -952,7 +952,7 @@
       "ariaLabel": "Download selected labels",
       "disabled": {
         "noSelection": "Select at least one record to download labels.",
-        "tooMany": "{max, plural, one {Select at most {max} record} other {Select {max} or fewer records}} to download labels."
+        "tooMany": "{max, plural, one {Select at most # record} other {Select # or fewer records}} to download labels."
       },
       "toast": {
         "singleTitle": "Label download",
@@ -960,7 +960,7 @@
         "successTitle": "Downloads ready",
         "successDescription": "Opened {count} {count, plural, one {label file} other {label files}}.",
         "partialTitle": "Some labels failed",
-        "partialDescription": "Opened {count} {count, plural, one {file} other {files}}. {failed} failed.",
+        "partialDescription": "Opened {count, plural, one {# file} other {# files}}. {failed} failed.",
         "errorTitle": "Download failed"
       },
       "errors": {
@@ -970,8 +970,8 @@
       "status": {
         "pending": "Preparing label download.",
         "single": "Label download opened.",
-        "success": "Opened {count, plural, one {{count} label download} other {{count} label downloads}}.",
-        "partial": "Opened {count} {count, plural, one {label download} other {label downloads}}. {failed} failed."
+        "success": "Opened {count, plural, one {# label download} other {# label downloads}}.",
+        "partial": "Opened {count, plural, one {# label download} other {# label downloads}}. {failed} failed."
       }
     },
     "resourceDetail": {
@@ -1037,7 +1037,7 @@
       },
       "summary": {
         "available": "Commands available: {count}",
-        "filtered": "Showing {count} of {total} {total, plural, one {command} other {commands}}",
+        "filtered": "Showing {count} of {total, plural, one {# command} other {# commands}}",
         "filteredEmpty": "No commands match the current filters.",
         "capabilityBlocked": "All commands require capabilities that are not available in this scope.",
         "empty": "No commands configured for this scope.",
@@ -1110,7 +1110,7 @@
       "scopeOrg": "Org: {org}",
       "capabilitiesTitle": "Capabilities",
       "capabilitiesActive": "{count} active",
-      "capabilitiesResources": "{count} {count, plural, one {resource} other {resources}}",
+      "capabilitiesResources": "{count, plural, one {# resource} other {# resources}}",
       "settingsResolutionLabel": "Settings resolution:",
       "contextHealthTitle": "Context health",
       "health": {
@@ -1136,7 +1136,7 @@
         },
         "navigation": {
           "label": "Navigation",
-          "detail": "{count} {count, plural, one {section} other {sections}} in navigation registry.",
+          "detail": "{count, plural, one {# section} other {# sections}} in navigation registry.",
           "missing": "Navigation registry returned no sections."
         },
         "commands": {
@@ -1146,7 +1146,7 @@
         },
         "resources": {
           "label": "Resources",
-          "detail": "{count} {count, plural, one {resource} other {resources}} in UI registry.",
+          "detail": "{count, plural, one {# resource} other {# resources}} in UI registry.",
           "missing": "UI read registry returned no resources."
         },
         "settings": {
@@ -1181,7 +1181,7 @@
           "registryReadbackReady": "Ready",
           "registryReadbackReview": "Review",
           "registryReadbackDetail": "Command and read registries responded.",
-          "registryReadbackIssues": "{count, plural, one {{count} registry issue needs review.} other {{count} registry issues need review.}}"
+          "registryReadbackIssues": "{count, plural, one {# registry issue needs review.} other {# registry issues need review.}}"
         },
         "degraded": {
           "authority": "Registry authority conflicts:",
@@ -1193,9 +1193,10 @@
         },
         "lanes": {
           "empty": "No operator lanes are visible for this scope.",
-          "records": "{count, plural, one {{displayCount} record} other {{displayCount} records}}",
+          "records": "{count, plural, one {# record} other {# records}}",
+          "recordsPending": "Metric pending records",
           "metricUnavailable": "Metric pending",
-          "commands": "{total, plural, one {{count}/{total} command} other {{count}/{total} commands}}",
+          "commands": "{count}/{total, plural, one {# command} other {# commands}}",
           "capability": "Read capability:",
           "openLane": "Open lane",
           "openCommands": "Open commands",
@@ -1247,7 +1248,7 @@
       "modulesTitle": "Modules",
       "modulesEmpty": "Navigation modules load once capabilities are assigned.",
       "moduleUnavailable": "Unavailable",
-      "moduleRecords": "{count, plural, one {{displayCount} record} other {{displayCount} records}}",
+      "moduleRecords": "{count, plural, one {# record} other {# records}}",
       "moduleOpen": "Open module",
       "metricsTitle": "Key metrics",
       "metricsSubtitle": "Operational metrics summary.",
@@ -1292,7 +1293,7 @@
         "scope": "Scope",
         "lanes": "Resource lanes",
         "lanesValue": "{count} configured",
-        "countValue": "{count} {count, plural, one {lane} other {lanes}}",
+        "countValue": "{count, plural, one {# lane} other {# lanes}}",
         "timelineLanes": "Timeline-ready lanes",
         "mapLanes": "Map-ready lanes",
         "dispatchLanes": "Dispatch-ready lanes",
@@ -1310,7 +1311,7 @@
         "title": "Route monitor presets",
         "description": "Open timeline/map/dispatch lanes quickly and launch recovery workflows.",
         "emptyTitle": "No monitor presets available yet.",
-        "workflowCoverage": "{lanes}/{totalLanes} {totalLanes, plural, one {lane} other {lanes}} mapped to workflow commands ({commands} {commands, plural, one {command} other {commands}}).",
+        "workflowCoverage": "{lanes}/{totalLanes, plural, one {# lane} other {# lanes}} mapped to workflow commands ({commands, plural, one {# command} other {# commands}}).",
         "commandRegistryWarning": "Command registry unavailable for route monitor presets ({detail}).",
         "timelineLane": "Open timeline lane",
         "mapLane": "Open map lane",
@@ -1330,7 +1331,7 @@
         "title": "Constraint controls",
         "description": "Review route planning constraints and launch settings/workflow requests.",
         "emptyTitle": "No constraint controls available yet.",
-        "coverage": "{timeWindows} {timeWindows, plural, one {time-window lane} other {time-window lanes}} • {capacity} {capacity, plural, one {capacity lane} other {capacity lanes}} • {skills} {skills, plural, one {skill-aware lane} other {skill-aware lanes}} across {totalLanes} {totalLanes, plural, one {lane} other {lanes}}.",
+        "coverage": "{timeWindows, plural, one {# time-window lane} other {# time-window lanes}} • {capacity, plural, one {# capacity lane} other {# capacity lanes}} • {skills, plural, one {# skill-aware lane} other {# skill-aware lanes}} across {totalLanes, plural, one {# lane} other {# lanes}}.",
         "timeWindows": "Open time-window lane",
         "capacity": "Open capacity lane",
         "skills": "Open skill lane",
@@ -1352,7 +1353,7 @@
         "title": "PoD and customer controls",
         "description": "Review proof-of-delivery evidence and customer self-service coverage from registry lanes.",
         "emptyTitle": "No PoD or customer-control lanes available yet.",
-        "coverage": "{pod} {pod, plural, one {PoD lane} other {PoD lanes}} • {customer} {customer, plural, one {customer-action lane} other {customer-action lanes}} across {totalLanes} {totalLanes, plural, one {lane} other {lanes}}.",
+        "coverage": "{pod, plural, one {# PoD lane} other {# PoD lanes}} • {customer, plural, one {# customer-action lane} other {# customer-action lanes}} across {totalLanes, plural, one {# lane} other {# lanes}}.",
         "openPodLane": "Open PoD lane",
         "openCustomerLane": "Open customer-action lane",
         "runPodWorkflows": "Run PoD workflows",
@@ -1387,7 +1388,7 @@
       "lanes": {
         "title": "Operations lanes",
         "description": "Open a lane to manage dispatch, route monitoring, and fulfillment workflows.",
-        "records": "{count} {count, plural, one {record} other {records}}",
+        "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
         "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
@@ -1436,7 +1437,7 @@
         "scope": "Scope",
         "lanes": "Exception lanes",
         "lanesValue": "{count} configured",
-        "countValue": "{count} {count, plural, one {lane} other {lanes}}",
+        "countValue": "{count, plural, one {# lane} other {# lanes}}",
         "criticalLanes": "Critical lanes",
         "highLanes": "High-priority lanes",
         "slaRiskLanes": "SLA-risk lanes",
@@ -1452,7 +1453,7 @@
         "title": "Triage presets",
         "description": "Open the most urgent lanes quickly and run batch triage workflows.",
         "emptyTitle": "No triage presets available yet.",
-        "workflowCoverage": "{lanes}/{totalLanes} {totalLanes, plural, one {lane} other {lanes}} mapped to workflow commands ({commands} {commands, plural, one {command} other {commands}}).",
+        "workflowCoverage": "{lanes}/{totalLanes, plural, one {# lane} other {# lanes}} mapped to workflow commands ({commands, plural, one {# command} other {# commands}}).",
         "commandRegistryWarning": "Command registry unavailable for triage presets ({detail}).",
         "highestRisk": "Open highest-risk lane",
         "slaRisk": "Open SLA-risk lane",
@@ -1492,7 +1493,7 @@
       "lanes": {
         "title": "Exception lanes",
         "description": "Open a lane to triage failures, alerts, and manual review backlogs.",
-        "records": "{count} {count, plural, one {record} other {records}}",
+        "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
         "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
@@ -1575,7 +1576,7 @@
         "go": "Go"
       },
       "summary": {
-        "rows": "Showing {count} {count, plural, one {row} other {rows}}",
+        "rows": "Showing {count, plural, one {# row} other {# rows}}",
         "range": "Showing {start}-{end} of {total}",
         "rangeEstimated": "Showing {start}-{end} of ~{total}",
         "zero": "Showing 0 of 0"
@@ -1775,7 +1776,7 @@
           "title": "Overlaps",
           "empty": "No overlaps detected.",
           "count": "Overlap groups: {count}",
-          "templates": "{count} {count, plural, one {workflow} other {workflows}}",
+          "templates": "{count, plural, one {# workflow} other {# workflows}}",
           "source": "Checksum: {value}",
           "openRules": "Open templates",
           "openWorkflow": "Open workflow",
@@ -2001,7 +2002,7 @@
         "title": "Definition overlaps",
         "unavailable": "Overlap checks unavailable.",
         "empty": "No duplicate templates detected for this workflow definition.",
-        "badge": "{count} {count, plural, one {duplicate} other {duplicates}}",
+        "badge": "{count, plural, one {# duplicate} other {# duplicates}}",
         "source": "Steps checksum: {value}",
         "openRules": "Open matching rules",
         "openWorkflow": "Open workflow",
@@ -2032,7 +2033,7 @@
             "nodes": {
               "insertStep": "Insert step",
               "trigger": "Trigger",
-              "triggerCount": "{count} {count, plural, one {trigger} other {triggers}}",
+              "triggerCount": "{count, plural, one {# trigger} other {# triggers}}",
               "stepOff": "off",
               "stepFallback": "Step",
               "quickAdd": "Quick add"
@@ -2851,7 +2852,7 @@
       "pagination": "Tracking pages",
       "previous": "Previous",
       "next": "Next",
-      "pageCount": "{count, plural, one {{count} location} other {{count} locations}} on this page"
+      "pageCount": "{count, plural, one {# location} other {# locations}} on this page"
     },
     "shipmentPresentation": {
       "changedBy": "Changed by",
@@ -3514,7 +3515,7 @@
         "paste": "Paste",
         "duplicate": "Duplicate",
         "delete": "Delete",
-        "nBlocksSelected": "{count} {count, plural, one {block} other {blocks}} selected",
+        "nBlocksSelected": "{count, plural, one {# block} other {# blocks}} selected",
         "snapToGrid": "Snap",
         "alignLeft": "Align left",
         "alignCenter": "Align center",
@@ -3615,7 +3616,7 @@
         "noDrafts": "No drafts yet."
       },
       "diff": {
-        "changes": "{count, plural, one {{count} change} other {{count} changes}}",
+        "changes": "{count, plural, one {# change} other {# changes}}",
         "showUnchanged": "Show unchanged",
         "key": "Key",
         "noDifferences": "No differences found."
@@ -4325,7 +4326,7 @@
     "onboardingChecklist": {
       "defaultTitle": "Getting started",
       "allCompleted": "All steps completed!",
-      "progress": "{completed} of {total} {total, plural, one {step} other {steps}} completed",
+      "progress": "{completed} of {total, plural, one {# step} other {# steps}} completed",
       "dismissAriaLabel": "Dismiss onboarding checklist"
     },
     "kanbanBoard": {
@@ -4419,7 +4420,7 @@
       },
       "ledger": {
         "title": "Pickup wave ledger",
-        "description": "Loaded from pickup_waves. {count, plural, one {{count} row on this page.} other {{count} rows on this page.}}",
+        "description": "Loaded from pickup_waves. {count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup waves yet",
         "emptyDescription": "Create the first pickup wave to start sequencing requests into a route run.",
         "shipmentCount": "{count, plural, one {# shipment} other {# shipments}}",
@@ -4494,7 +4495,7 @@
       },
       "ledger": {
         "title": "Pickup request ledger",
-        "description": "Loaded from pickup_requests. {count, plural, one {{count} row on this page.} other {{count} rows on this page.}}",
+        "description": "Loaded from pickup_requests. {count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup requests yet",
         "emptyDescription": "Create the first pickup request to seed the ledger.",
         "noOrigin": "No origin address captured.",
@@ -4517,7 +4518,7 @@
       },
       "ledger": {
         "title": "Pickup failure ledger",
-        "description": "Loaded from pickup_failures. {count, plural, one {{count} row on this page.} other {{count} rows on this page.}}",
+        "description": "Loaded from pickup_failures. {count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup failures yet",
         "emptyDescription": "Failures will appear here once a pickup stops with pickup_failed status or follow-up tasks are generated.",
         "followupTasks": "{count, plural, one {# follow-up task} other {# follow-up tasks}}",
@@ -4745,8 +4746,8 @@
         "uploadFile": "Upload file",
         "worksheet": "Worksheet",
         "noFile": "No file selected",
-        "headerCount": "{count} {count, plural, one {header} other {headers}}",
-        "rowCount": "{count} {count, plural, one {row} other {rows}}",
+        "headerCount": "{count, plural, one {# header} other {# headers}}",
+        "rowCount": "{count, plural, one {# row} other {# rows}}",
         "requiredColumns": "Required target columns",
         "schemaChecksTitle": "Schema checks stay automatic",
         "schemaChecksDescription": "The dry-run still validates required fields, formatting, and row-level blockers even when the table contract does not pre-label them here."
@@ -4802,12 +4803,12 @@
         "title": "Schema mapping",
         "description": "Required fields are highlighted first. Optional fields can stay empty, or you can set one value for all rows when the file does not include that column.",
         "mandatoryFields": "Mandatory fields",
-        "requiredRemaining": "{count, plural, one {{count} required field still needs a source column or one shared value.} other {{count} required fields still need a source column or one shared value.}}",
+        "requiredRemaining": "{count, plural, one {# required field still needs a source column or one shared value.} other {# required fields still need a source column or one shared value.}}",
         "requiredCovered": "Every required destination field is currently covered.",
         "optionalEmptyTitle": "Optional fields left empty",
         "optionalEmptyDescription": "Optional fields can remain empty. Map them only when the file carries useful data.",
         "oneValueDescription": "Use this when the same schema value should be applied to every imported row.",
-        "runtimeRequired": "The dry-run found {count, plural, one {{count} additional mandatory field} other {{count} additional mandatory fields}} from the live destination schema: {fields}.",
+        "runtimeRequired": "The dry-run found {count, plural, one {# additional mandatory field} other {# additional mandatory fields}} from the live destination schema: {fields}.",
         "relatedNodesTitle": "Related nodes",
         "relatedNodesDescription": "Attach optional child nodes when the same row should also create, match, or link related records before the primary record is written.",
         "chooseRelatedNode": "Choose a related node",
@@ -4820,8 +4821,8 @@
         "removeNode": "Remove node",
         "buildingReview": "Building review...",
         "rebuildReview": "Rebuild review",
-        "requiredAttention": "{count, plural, one {{count} required field still needs attention} other {{count} required fields still need attention}}",
-        "skippedSourceColumns": "{count, plural, one {{count} source column is currently skipped} other {{count} source columns are currently skipped}}",
+        "requiredAttention": "{count, plural, one {# required field still needs attention} other {# required fields still need attention}}",
+        "skippedSourceColumns": "{count, plural, one {# source column is currently skipped} other {# source columns are currently skipped}}",
         "refreshPending": "Review refresh pending...",
         "unusedSourceColumns": "Source columns not currently used"
       },
@@ -4872,10 +4873,10 @@
       "approval": {
         "title": "Approval",
         "description": "Auto-detection and formatting checks are complete. The import will not write any rows until you approve it.",
-        "blockedRows": "{count, plural, one {{count} row is blocked and will be skipped into the annotated error export.} other {{count} rows are blocked and will be skipped into the annotated error export.}} Valid rows can still be imported after approval.",
+        "blockedRows": "{count, plural, one {# row is blocked and will be skipped into the annotated error export.} other {# rows are blocked and will be skipped into the annotated error export.}} Valid rows can still be imported after approval.",
         "onlyBlocked": "Every staged row is currently blocked or skipped. Fix the file or mapping first so there is at least one valid row to import.",
-        "fixedValues": "{count, plural, one {{count} field will use one shared value for every row} other {{count} fields will use one shared value for every row}}. Review the automatic corrections below before approval.",
-        "optionalEmpty": "{count, plural, one {{count} optional field is intentionally left empty for this import} other {{count} optional fields are intentionally left empty for this import}}.",
+        "fixedValues": "{count, plural, one {# field will use one shared value for every row} other {# fields will use one shared value for every row}}. Review the automatic corrections below before approval.",
+        "optionalEmpty": "{count, plural, one {# optional field is intentionally left empty for this import} other {# optional fields are intentionally left empty for this import}}.",
         "starting": "Starting import...",
         "approve": "Approve and import",
         "rerun": "Re-run checks"
@@ -4894,9 +4895,9 @@
         "cancelReasonHint": "The reason is saved with the server-confirmed cancellation for audit.",
         "cancelReason": "Cancellation reason: {reason}",
         "canceledAt": "Canceled at:",
-        "processed": "Processed {processed} of {total, plural, one {{total} staged row} other {{total} staged rows}}",
+        "processed": "Processed {processed} of {total, plural, one {# staged row} other {# staged rows}}",
         "waiting": "Waiting for worker pickup",
-        "remaining": "{count, plural, one {{count} row remaining} other {{count} rows remaining}}",
+        "remaining": "{count, plural, one {# row remaining} other {# rows remaining}}",
         "autoRefreshDone": "Auto-refresh completed",
         "counts": {
           "created": "Created",
