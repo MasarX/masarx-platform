@@ -21,6 +21,9 @@ import {
 } from "../../packages/ui/src/workflow-trigger-context-patch-controls";
 import ProviderRouteError from "../../apps/portal/app/marketplace/provider/error";
 import OrganizationRequestsRouteError from "../../apps/console/app/organizations/requests/error";
+import { CodReconciliationPage } from "../../packages/ui/src/cod-reconciliation-page";
+import { getVerifiedAccessToken } from "@masarx/auth";
+import { MarketplacePage } from "../../apps/console/app/automation/marketplace/_components/marketplace-page";
 import { renderWithIntl } from "./test-utils";
 
 // #1526: a failed page read must reach the route error boundary (shared ErrorState with a retry),
@@ -55,6 +58,17 @@ jest.mock(
   { virtual: true },
 );
 jest.mock("../../packages/ui/src/marketplace-action-form", () => ({ MarketplaceActionForm: () => null }));
+jest.mock("@masarx/auth", () => ({ getVerifiedAccessToken: jest.fn() }));
+// The automation marketplace shell imports the package barrel; serve only the modules it uses.
+jest.mock("@masarx/ui", () => ({
+  ...jest.requireActual("../../packages/ui/src/url-guard"),
+  ...jest.requireActual("../../packages/ui/src/button"),
+  ...jest.requireActual("../../packages/ui/src/empty-state"),
+  ...jest.requireActual("../../packages/ui/src/i18n"),
+  ...jest.requireActual("../../packages/ui/src/capabilities"),
+  isAccessRefusalUiError: jest.requireActual("../../packages/ui/src/utils").isAccessRefusalUiError,
+}));
+jest.mock("../../apps/console/app/_components/resource-page", () => ({ ResourcePage: () => null }));
 
 type Tree = { [key: string]: string | Tree };
 const en = unwrapMessagesImport(enRaw as unknown as Tree) as Tree;
@@ -398,4 +412,80 @@ describe("resource import reference picker (#1526)", () => {
     expect(within(picker).queryByTestId("resource-import-fixed-client_id-error")).toBeNull();
     expect(within(picker).queryByText(uiText("resourceImport.editor.referenceRefused", { resource: "Clients" }))).toBeNull();
   });
+});
+
+describe("COD reconciliation list (#1526)", () => {
+  const codRegistry = {
+    key: "cod_reconciliation", relation: "api.cod_reconciliation", id_column: "id", capability_read: "shipments.read",
+    select: ["id", "order_reference", "tracking_number", "original_cod_amount", "original_cod_currency", "payment_collection_present", "payment_collection"],
+    filters: ["id", "client_id", "sender_id", "tracking_number"].map((key) => ({ key, column: key, op: key === "tracking_number" ? "ilike" : "eq" })),
+  };
+  const codClient = (listResource: () => Promise<unknown>) => mockClient({
+    readRegistry: jest.fn().mockResolvedValue({ resources: [codRegistry] }),
+    me: jest.fn().mockResolvedValue({ capabilities: ["shipments.read"] }),
+    settingsPreview: jest.fn().mockResolvedValue({ value: { allowed_sizes: [2, 10], default_page_size: 2, max_page_size: 10 } }),
+    listResource: jest.fn(listResource),
+  });
+  const renderCod = async (searchParams: Record<string, string> = {}) =>
+    renderWithIntl((await CodReconciliationPage({ appBasePath: "/console", searchParams })) as ReactElement);
+  const retry = () => screen.queryByRole("link", { name: uiText("feedback.error.action") });
+
+  it("a failed list read keeps the safe error and offers Try again for the same page and filters", async () => {
+    codClient(async () => { throw readFailure(); });
+    await renderCod({ tracking_number: "A&B", limit: "2", page: "1", irrelevant: "drop-me" });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(uiText("codReconciliation.unavailable"));
+    expect(screen.queryByText(/Synthetic read failure/)).toBeNull();
+    const url = new URL(retry()!.getAttribute("href")!, "https://example.invalid");
+    expect(url.pathname).toBe("/console/marketplace/cod-reconciliation");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ tracking_number: "A&B", limit: "2", page: "1" });
+  });
+
+  it.each([["table permission", tableRefusal], ["capability", capabilityRefusal]])(
+    "a %s refusal keeps the unavailable state without Try again",
+    async (_name, refusal) => {
+      codClient(async () => { throw refusal(); });
+      await renderCod();
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(retry()).toBeNull();
+    },
+  );
+
+  it("an empty successful read stays an empty list with no error", async () => {
+    codClient(async () => ({ resource: "cod_reconciliation", items: [], total: 0, limit: 2, offset: 0, total_strategy: "exact", total_is_estimate: false }));
+    await renderCod();
+    expect(screen.getByText(uiText("codReconciliation.empty"))).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(retry()).toBeNull();
+  });
+});
+
+describe("automation marketplace pages (#1526)", () => {
+  const children = jest.fn(() => null);
+  const renderMarketplace = () => MarketplacePage({ capability: "automation_marketplace.read", children });
+  beforeEach(() => {
+    children.mockClear();
+    jest.mocked(getVerifiedAccessToken).mockResolvedValue({ user: { id: "user-1" }, accessToken: "synthetic-session" } as never);
+  });
+
+  it("a failed profile read rejects to the app error page instead of showing access denied", async () => {
+    mockClient({ me: jest.fn().mockRejectedValue(readFailure()) });
+    await expect(renderMarketplace()).rejects.toThrow("Synthetic read failure");
+    expect(children).not.toHaveBeenCalled();
+  });
+
+  it("a failed read inside the page rejects to the app error page", async () => {
+    mockClient({ me: jest.fn().mockResolvedValue({ user: { id: "user-1" }, capabilities: ["automation_marketplace.read"] }) });
+    children.mockImplementationOnce(() => { throw readFailure(); });
+    await expect(renderMarketplace()).rejects.toThrow("Synthetic read failure");
+  });
+
+  it.each([["table permission", tableRefusal], ["capability", capabilityRefusal]])(
+    "a %s refusal keeps the access-denied state",
+    async (_name, refusal) => {
+      mockClient({ me: jest.fn().mockRejectedValue(refusal()) });
+      render((await renderMarketplace()) as ReactElement);
+      expect(screen.getByTestId("console-automation-marketplace-blocked")).toBeInTheDocument();
+    },
+  );
 });
