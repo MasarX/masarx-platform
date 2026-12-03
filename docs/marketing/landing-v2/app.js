@@ -4225,6 +4225,11 @@
     const top = target.getBoundingClientRect().top + window.scrollY - offset;
     window.scrollTo({ top, behavior: isMotionOn() ? 'smooth' : 'auto' });
     history.pushState(null, '', `#${id}`);
+    // preventDefault drops the native move of the Tab starting point to the target, so focus the target and Tab continues from it (#1618).
+    // A target script already focused (a tracking stage heading or a form field) keeps that focus.
+    if (target.contains(document.activeElement)) return;
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   });
 
   // --- Active section indicator in nav ---
