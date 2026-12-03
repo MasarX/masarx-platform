@@ -158,6 +158,8 @@ DECLARE
   missing_actor UUID := gen_random_uuid();
   provider_category TEXT := 'qa_console_provider_' || replace(gen_random_uuid()::text, '-', '');
   provider_version UUID;
+  client_map_version UUID;
+  sender_map_version UUID;
   access_policy JSONB;
   access_schema INTEGER;
   access_roles JSONB;
@@ -242,6 +244,12 @@ BEGIN
   FROM public.upsert_settings_value_v1(provider_category, 'source', own_source, '{"enabled":true}', 1, 'Console source fixture');
   SET CONSTRAINTS ALL IMMEDIATE;
 
+  -- Onboarding materializes map policy at each client and sender scope.
+  SELECT settings_version_id INTO STRICT client_map_version
+  FROM public.settings WHERE category = 'map_policy' AND scope_type = 'client' AND scope_id = client_id;
+  SELECT settings_version_id INTO STRICT sender_map_version
+  FROM public.settings WHERE category = 'map_policy' AND scope_type = 'sender' AND scope_id = sender_id;
+
   RETURN NEXT throws_ok(format(
     'INSERT INTO public.users (organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
      VALUES (%L, %L, ''Unsupported source user'', ''sender_user'', ''active'', ''source'', %L)',
@@ -250,9 +258,9 @@ BEGIN
 
   FOR subject IN
     SELECT * FROM (VALUES
-      (client_actor, 'client', 'client_id', client_id, peer_client),
-      (sender_actor, 'sender', 'sender_id', sender_id, peer_sender)
-    ) AS actor(id, scope_type, context_key, own_id, peer_id)
+      (client_actor, 'client', 'client_id', client_id, peer_client, client_map_version),
+      (sender_actor, 'sender', 'sender_id', sender_id, peer_sender, sender_map_version)
+    ) AS actor(id, scope_type, context_key, own_id, peer_id, own_map_version)
   LOOP
     PERFORM set_config('request.jwt.claim.sub', subject.id::text, TRUE);
     PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', subject.id)::text, TRUE);
@@ -262,7 +270,7 @@ BEGIN
       tenant_version, subject.scope_type || ' uses its own capability to read inherited tenant settings');
     RETURN NEXT is((SELECT settings_version_id FROM api.resolve_console_settings_v1(
       'map_policy', jsonb_build_object(subject.context_key, subject.own_id))),
-      tenant_version, subject.scope_type || ' can read through its own scope');
+      subject.own_map_version, subject.scope_type || ' can read through its own scope');
     RETURN NEXT throws_ok(format('SELECT * FROM api.resolve_console_settings_v1(''map_policy'', %L::jsonb)',
       jsonb_build_object(subject.context_key, subject.peer_id)), '42501', 'Console settings read denied',
       subject.scope_type || ' cannot read through a sibling scope');
@@ -272,7 +280,7 @@ BEGIN
     IF subject.scope_type = 'sender' THEN
       RETURN NEXT is((SELECT settings_version_id FROM api.resolve_console_settings_v1(
         'map_policy', jsonb_build_object('client_id', client_id))),
-        tenant_version, 'sender uses its sender capability to read through its parent client');
+        client_map_version, 'sender uses its sender capability to read through its parent client');
       RETURN NEXT throws_ok(format('SELECT * FROM api.resolve_console_settings_v1(''map_policy'', %L::jsonb)',
         jsonb_build_object('client_id', peer_client)), '42501', 'Console settings read denied',
         'sender cannot read through another client in the same tenant');
