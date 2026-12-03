@@ -34,17 +34,33 @@ const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
   OMR: "ر.ع.",
 });
 
+/**
+ * @deprecated No app code calls this; a trunk test still pins it. It is the
+ * compact formatter's exact path in English: use formatMobileV2CurrencyCompact.
+ */
 export function formatMobileV2Currency(
   amount: number,
   currency: string,
-  options?: { readonly localized?: boolean; readonly locale?: string },
+  _options?: { readonly localized?: boolean },
 ): string {
-  return formatMobileV2CurrencyCompact(amount, currency, { locale: options?.localized === false ? "en" : options?.locale, exact: true });
+  return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
 }
 
-/** Four places cover ISO currency minor units without displaying floating-point noise in totals. */
-export function formatMobileV2Amount(amount: number, locale: string, options?: Intl.NumberFormatOptions): string {
-  return formatNumber(STATIC_NUMERAL_SYSTEM, amount, locale, { maximumFractionDigits: 4, ...options });
+/**
+ * Four places cover ISO currency minor units without displaying floating-point
+ * noise in totals. `exact` keeps every digit of a saved amount instead.
+ */
+export function formatMobileV2Amount(
+  amount: number,
+  locale: string,
+  options?: Intl.NumberFormatOptions & { readonly exact?: boolean },
+): string {
+  const { exact, ...format } = options ?? {};
+  return formatNumber(STATIC_NUMERAL_SYSTEM, amount, locale, {
+    maximumFractionDigits: 4,
+    ...(exact ? { maximumSignificantDigits: 21 } : {}),
+    ...format,
+  });
 }
 
 /**
@@ -73,7 +89,7 @@ export function formatMobileV2CurrencyCompact(
   const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
   const value = formatMobileV2Amount(safe, options?.locale ?? "en", {
     useGrouping: options?.grouped !== false,
-    ...(options?.exact ? { maximumSignificantDigits: 21 } : {}),
+    exact: options?.exact,
   });
   return `${value} ${sym}`;
 }

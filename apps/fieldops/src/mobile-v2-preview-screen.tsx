@@ -750,7 +750,9 @@ interface PreviewBodyProps {
 
 function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const ctx = useMobileV2Theme();
-  const strings = getStrings(resolveLocaleCode(ctx.locale));
+  // Digits follow the same resolved app language as the strings.
+  const localeCode = resolveLocaleCode(ctx.locale);
+  const strings = getStrings(localeCode);
   const mobileRpc = useMobileV2Rpc();
   // `?v2=preview` showcase runs with a null supabase client; the native
   // shell runs with a live one. Used to keep optimistic showcase paths
@@ -1655,7 +1657,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ? SAMPLE_COD_LEDGER.currency
     : liveCashDropCurrency;
   const ledgerAmount = (amount: number, currency: string) =>
-    formatMobileV2Amount(amount, ctx.locale) + " " + currency;
+    formatMobileV2Amount(amount, localeCode) + " " + currency;
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -4390,7 +4392,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
                           ? strings.cashDrop.ledgerSubtitle
-                              .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, ctx.locale))
+                              .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
                               .replace("{amount}", () => liveCodLedgerExpectedLabel)
                         : activeTabId === "mobile-settlements"
                           ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
@@ -4401,8 +4403,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                           ? (eorRpc.data === undefined ? "" : [
                               liveEor.routeLabel,
                               strings.eor.deliveryProgress
-                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, ctx.locale))
-                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, ctx.locale)),
+                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, localeCode))
+                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, localeCode)),
                             ].filter(Boolean).join(" · "))
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
@@ -4594,7 +4596,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
               {strings.cashDrop.expectedAmount.replace("{amount}", () =>
-                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })
+                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })
               )}
             </FxChip>
             )
@@ -5173,7 +5175,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: localeCode })
                       ),
                       kind: "success",
                     });
@@ -5281,7 +5283,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale })
+                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode })
                       ),
                       kind: "success",
                     });

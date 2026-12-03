@@ -78,19 +78,14 @@ export interface MobileV2EorScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function humanizeEorReconState(value: string): string {
-  return value
-    .split(/[_-]+/u)
-    .filter(Boolean)
-    .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
 export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactElement {
   const { theme, summary, checklist, checked, cashByCurrency } = props;
   const locale = resolveLocaleCode(props.locale);
-  const copy = getStrings(locale).eor;
-  const number = (value: number) => resolveFormattedNumber(value, props.locale ?? locale);
+  const strings = getStrings(locale);
+  const copy = strings.eor;
+  const number = (value: number) => resolveFormattedNumber(value, locale);
+  const reconState = (state: string) =>
+    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : strings.codLedgerCard.savedState;
   const direction = resolveDirectionForLocale(locale);
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
@@ -112,7 +107,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const formatCash = (amount: number, code: string) =>
     `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency: code, currencyDisplay: "code" }).format(amount)}\u2069`;
   const formatLegacyCount = (amount: number) =>
-    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + formatMobileV2Amount(amount, props.locale ?? locale, { maximumSignificantDigits: 21 }) + "\u2069");
+    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + formatMobileV2Amount(amount, locale, { exact: true }) + "\u2069");
   const cashSubtitle = cashByCurrency === null
     ? copy.cashCurrencyUnavailable
     : cashByCurrency?.length === 0
@@ -291,7 +286,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {`${humanizeEorReconState(lastRecon.state)} · ${formatFieldOpsSubmittedTime(lastRecon.submittedAt, locale, props.timeZone)}`}
+                    {`${reconState(lastRecon.state)} · ${formatFieldOpsSubmittedTime(lastRecon.submittedAt, locale, props.timeZone)}`}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -310,7 +305,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                   <FxMetric
                     theme={theme}
                     label={copy.cashVariance}
-                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency, { locale: props.locale, exact: true })}
+                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency, { locale, exact: true })}
                     tone={lastRecon.cashVariance === 0 ? "success" : "warning"}
                   />
                 </FxCard> : null}
@@ -324,9 +319,9 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 }}
               >
                 {copy.cashLine
-                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale: props.locale, exact: true }))
-                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale: props.locale, exact: true }))
-                  .replace("{wallet}", () => lastRecon.walletStatus)}
+                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale, exact: true }))
+                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale, exact: true }))
+                  .replace("{wallet}", () => walletLabel)}
               </Text> : (
                 <FxCol gap={MOBILE_V2_SPACING.xs}>
                   {lastCash?.map(({ currency, declared, counted }) => (

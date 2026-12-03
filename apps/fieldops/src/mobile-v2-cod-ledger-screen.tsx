@@ -102,14 +102,6 @@ export interface MobileV2CodLedgerScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function formatHandoffState(state: string): string {
-  return state
-    .split(/[_\s-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
 function shortHandoffDecisionId(value: string): string {
   return value.length <= 8 ? value : value.slice(0, 8);
 }
@@ -127,6 +119,9 @@ export function MobileV2CodLedgerScreen(
   const money = (value: number, code: string, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale, exact });
   const signed = (value: number, code?: string) =>
     (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
+  const copy = strings.codLedgerCard;
+  const handoffState = (state: string) =>
+    Object.hasOwn(copy.handoffStates, state) ? copy.handoffStates[state as keyof typeof copy.handoffStates] : copy.savedState;
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
@@ -252,7 +247,7 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    Latest COD handoff saved
+                    {copy.handoffSaved}
                   </Text>
                   <Text
                     style={{
@@ -262,7 +257,7 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {formatHandoffState(lastHandoff.state)}
+                    {handoffState(lastHandoff.state)}
                   </Text>
                 </FxCol>
                 <Text
@@ -304,7 +299,7 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, locale, { maximumSignificantDigits: 21, signDisplay: "exceptZero" })}
+                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, locale, { exact: true, signDisplay: "exceptZero" })}
                 </Text>
               </FxRow>
               <Text
@@ -314,8 +309,9 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Decision {shortHandoffDecisionId(lastHandoff.decisionLogId)} saved{" "}
-                {formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone)}
+                {copy.decisionSaved
+                  .replace("{id}", () => shortHandoffDecisionId(lastHandoff.decisionLogId))
+                  .replace("{time}", () => formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone))}
               </Text>
             </FxCol>
           </FxCard>
@@ -326,7 +322,7 @@ export function MobileV2CodLedgerScreen(
             paddingVertical), so apply the design padding locally. */}
         <FxSectionHead
           theme={theme}
-          label="Per-stop ledger"
+          label={copy.perStop}
           style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 }}
         />
         <View
@@ -370,7 +366,10 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {s.id} · stop {amount(s.seq)}
+                    {/* A sequence number is an identifier: app digits, no grouping. */}
+                    {copy.stopRef
+                      .replace("{id}", () => s.id)
+                      .replace("{seq}", () => formatMobileV2Amount(s.seq, locale, { useGrouping: false }))}
                   </Text>
                 </FxCol>
                 <Text
@@ -448,9 +447,9 @@ export function MobileV2CodLedgerScreen(
           size="lg"
           icon="check-double"
           onPress={props.onHandOver}
-          accessibilityLabel="Hand over collected cash to cashier"
+          accessibilityLabel={copy.handOverLabel}
         >
-          Hand over to cashier
+          {copy.handOver}
         </FxButton>
       </View>
     </View>

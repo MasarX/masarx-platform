@@ -197,9 +197,11 @@ describe("FieldOps end-of-route cash by currency", () => {
     });
     expect(JSON.stringify(historicalScreen)).toContain('"disabled":false');
     const legacyAmount = locale === "ar" ? "١٢٠٫٧٥" : "120.75";
-    const legacyIsolate = "\u2068" + legacyAmount + "\u2069";
-    const childrenWithAmount = JSON.stringify(historicalScreen).match(/"children":"[^"]*"/g) ?? [];
-    expect(childrenWithAmount.filter((child) => child.includes(legacyIsolate))).toHaveLength(2);
+    const amountForms = [...new Set(["120.75", "١٢٠٫٧٥", new Intl.NumberFormat(locale).format(120.75)])];
+    const childStrings = JSON.stringify(historicalScreen).match(/"children":"[^"]*"/g) ?? [];
+    expect(childStrings.filter((child) => amountForms.some((form) => child.includes(form)))).toHaveLength(2);
+    expect(childStrings.filter((child) => child.includes(legacyAmount))).toHaveLength(2);
+    expect(childStrings.filter((child) => child.includes("\u2068" + legacyAmount + "\u2069"))).toHaveLength(2);
   });
 });
 

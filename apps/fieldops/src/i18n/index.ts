@@ -32,6 +32,8 @@ export function formatFieldOpsSubmittedTime(value: string | null | undefined, lo
   if (!date || Number.isNaN(date.getTime())) return getStrings(locale).eor.justNow;
   try {
     return new Intl.DateTimeFormat(locale, {
+      // Mirrors the server default COALESCE(v_org.timezone, 'UTC') in
+      // supabase/migrations/202608161610_b3_command_scope_identity_guard_v1.sql.
       hour: "2-digit", minute: "2-digit", timeZone: timeZone ?? "UTC",
       numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
     }).format(date);

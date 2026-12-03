@@ -395,7 +395,8 @@ export function MobileV2RouteScreen(
   const { theme, rows, groups, density, filterCount, dirty } = props;
   const currency = props.currency ?? "SAR";
   const compact = density === "compact";
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   const s = strings.route;
 
   return (
@@ -638,7 +639,7 @@ export function MobileV2RouteScreen(
                   stops={group.rows}
                   compact={compact}
                   currency={currency}
-                  locale={props.locale}
+                  locale={locale}
                   strings={strings}
                   onSelectStop={props.onSelectStop}
                 />
@@ -651,7 +652,7 @@ export function MobileV2RouteScreen(
             stops={rows}
             compact={compact}
             currency={currency}
-            locale={props.locale}
+            locale={locale}
             strings={strings}
             onSelectStop={props.onSelectStop}
           />
