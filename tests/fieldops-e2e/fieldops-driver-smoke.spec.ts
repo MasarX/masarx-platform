@@ -70,7 +70,7 @@ const routeStop = (page: Page, driver: Driver) =>
   page.getByRole('button', { name: `Stop 1, ${driver.trackingNumber}`, exact: true });
 const scanSheet = (page: Page) => page.getByTestId('mobile-v2-stop-scan-done');
 const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evidence');
-const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
+const sessionFile = (driver: 'a' | 'b' | 'c') => join(fixtureDirectory(), `driver-${driver}.json`);
 const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
@@ -851,7 +851,10 @@ test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] },
   const evidence: CaseEvidence = { drivers, rpcs: [] };
   const { stop, damageHold: copy } = EN_STRINGS;
   const { viewport, hasTouch, colorScheme } = info.project.use;
-  const context = await browser.newContext({ baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block' });
+  // The project's storageState is driver A's session and newContext inherits it; driver C starts signed out.
+  const context = await browser.newContext({
+    baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: { cookies: [], origins: [] },
+  });
   try {
     const page = await context.newPage();
     await phase(info, 'damage-hold', async () => {
