@@ -37,6 +37,29 @@ describe("the 7-day date uses the organization time zone it is given", () => {
     expect(formatRelativeAge(7 * DAY, "en", null, NOW)).toBe("Apr 14, 2026");
     expect(formatRelativeAge(7 * DAY, "en", undefined, NOW)).toBe("Apr 14, 2026");
   });
+
+  // An organization zone this device's Intl does not know, or an empty one, reads UTC instead of throwing.
+  test.each([
+    ["en", "Not/A_Zone", "Apr 14, 2026"],
+    ["en", "", "Apr 14, 2026"],
+    ["en", "  ", "Apr 14, 2026"],
+    ["ar", "Not/A_Zone", "١٤ أبريل ٢٠٢٦"],
+    ["ar", "", "١٤ أبريل ٢٠٢٦"],
+    ["ar_AE", "Not/A_Zone", "14 أبريل 2026"],
+    ["ar_AE", "", "14 أبريل 2026"],
+  ])("%s with the zone %p reads the UTC date", (locale, zone, date) => {
+    expect(formatRelativeAge(7 * DAY, locale, zone, NOW)).toBe(date);
+  });
+});
+
+describe("a language tag Intl rejects reads its FieldOps language instead of throwing", () => {
+  test.each([
+    ["ar-u-nu-latn", "قبل ٥ دقائق", "١٥ أبريل ٢٠٢٦"],
+    ["not a locale", "5m ago", "Apr 15, 2026"],
+  ])("%p", (locale, minutes, date) => {
+    expect(formatRelativeAge(5 * MINUTE, locale, ORG_ZONE, NOW)).toBe(minutes);
+    expect(formatRelativeAge(7 * DAY, locale, ORG_ZONE, NOW)).toBe(date);
+  });
 });
 
 describe("FieldOps and the web rule give the same words at every step", () => {
