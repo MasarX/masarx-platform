@@ -5211,7 +5211,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2CashDropScreen
             theme={ctx.theme}
             locale={ctx.locale}
-            timeZone={props.timeZone}
             expectedSar={liveCashDrop.expectedSar}
             countedSar={cashCountedEffective}
             supervisorName={cashSupervisor}

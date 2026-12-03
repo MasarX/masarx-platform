@@ -6,8 +6,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import * as ts from "typescript";
 
 import { getFieldOpsStrings, type LocaleCode } from "../../apps/fieldops/src/i18n";
-import { extractSettlementSnapshot } from "../../apps/fieldops/src/mobile-shell-surface-helpers";
-import { formatMobileV2Amount, isolateFieldOpsValue } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
+import {
+  extractSettlementSnapshot,
+  formatSettlementAmount,
+  formatSettlementLabels,
+} from "../../apps/fieldops/src/mobile-shell-surface-helpers";
+import { isolateFieldOpsValue } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
 
 function loadSettlementDetail() {
   const app = resolve(__dirname, "../../apps/fieldops/App.tsx");
@@ -25,7 +29,8 @@ function loadSettlementDetail() {
     React,
     ...jest.requireActual("react-native-web"),
     extractSettlementSnapshot,
-    formatMobileV2Amount,
+    formatSettlementAmount,
+    formatSettlementLabels,
     isolateFieldOpsValue,
     useFieldOpsStyles: () => ({}),
   }) as React.ComponentType<{
@@ -67,4 +72,44 @@ test.each([
   expect(screen.getByText(preview)).toBeTruthy();
   expect(screen.queryByText(unavailable)).toBeNull();
   expect(screen.getByRole("button", { name: submit })).toBeTruthy();
+});
+
+function renderSettlement(locale: LocaleCode, detail: Record<string, unknown>) {
+  render(
+    <SettlementDetail
+      detail={detail}
+      fallbackId="synthetic"
+      locale={locale}
+      strings={getFieldOpsStrings(locale)}
+      diagnosticsEnabled={false}
+      interactionLocked={false}
+      uxSafetyPolicy={{ requireDoubleTapFor: [] }}
+      onSubmitCount={jest.fn().mockResolvedValue(undefined)}
+    />,
+  );
+}
+
+test.each([
+  ["en", "posted", "Settlement synthetic", "Posted"],
+  ["en", "counting", "Settlement synthetic", "Other status"],
+  ["ar", "posted", "التسوية \u2068synthetic\u2069", "مرحّلة"],
+  ["ar", "counting", "التسوية \u2068synthetic\u2069", "حالة أخرى"],
+] as const)("legacy settlement in %s shows a catalog title and the label for state %s", (locale, status, title, label) => {
+  renderSettlement(locale, { id: "synthetic", status, expected_amount: 100, currency: "SAR" });
+
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(screen.queryByText(status)).toBeNull();
+});
+
+test("a settlement's own title wins over the catalog template and a missing state reads as open", () => {
+  expect(formatSettlementLabels({ name: "Synthetic batch" }, extractSettlementSnapshot({ name: "Synthetic batch" }, "synthetic"),
+    getFieldOpsStrings("ar").settlements, "ar")).toEqual({ title: "Synthetic batch", status: "مفتوحة" });
+});
+
+test.each([
+  ["en", "SAR 1234"],
+  ["ar", "\u2068SAR ١٢٣٤\u2069"],
+] as const)("the settlement card and summary share the %s amount format", (locale, text) => {
+  expect(formatSettlementAmount("SAR", 1234, locale)).toBe(text);
 });

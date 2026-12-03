@@ -190,6 +190,8 @@ import {
   extractSettlementSnapshot,
   extractTaskCardSnapshot,
   formatMoneyLabel,
+  formatSettlementAmount,
+  formatSettlementLabels,
 } from "./src/mobile-shell-surface-helpers";
 import { buildRouteMapModel } from "./src/mobile-shell-route-map";
 import {
@@ -248,7 +250,7 @@ import {
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
 import { EN_STRINGS, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
-import { formatMobileV2Amount, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
+import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -6719,7 +6721,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   baseFilters={listFilters} baseSort={listSort} theme={themeTokens} strings={strings}
                   interactionLocked={drivingModeLocked} cache={cacheInitSuccess ? cacheStore : null}
                   renderPage={({ list, source, refreshing, onRefresh }) => (
-                    <ResourceListView strings={strings} list={list} source={source} displayMode="list"
+                    <ResourceListView strings={strings} locale={selectedLocaleMode} list={list} source={source} displayMode="list"
                       surfaceKind="tasks" refreshing={refreshing} onRefresh={onRefresh}
                       interactionLocked={drivingModeLocked}
                       onSelectItem={(item) => {
@@ -6749,6 +6751,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   ) : null}
                   <ResourceListView
                       strings={strings}
+                      locale={selectedLocaleMode}
                     list={isRouteSurface && displayedRouteList ? displayedRouteList : listQuery.data.list}
                     source={listQuery.data.source}
                     displayMode={resourceDisplayMode}
@@ -10437,9 +10440,8 @@ function SettlementSurfaceDetailExtensions({
     parsedIsValid && settlement.expected != null ? parsedCounted - settlement.expected : null;
 
   const isolate = (value: string) => locale === "ar" ? isolateFieldOpsValue(value) : value;
-  const amountLabel = (value: number) => isolate(
-    `${settlement.currency} ${formatMobileV2Amount(value, locale, { exact: true, useGrouping: false })}`,
-  );
+  const amountLabel = (value: number) => formatSettlementAmount(settlement.currency, value, locale);
+  const labels = formatSettlementLabels(detail, settlement, copy, locale);
 
   const submitCount = React.useCallback(() => {
     if (isSubmittingCountRef.current) return;
@@ -10490,11 +10492,11 @@ function SettlementSurfaceDetailExtensions({
         <Text style={styles.noticeText}>{copy.summaryTitle}</Text>
         <View style={styles.detailRow}>
           <Text style={styles.detailKey}>{copy.settlement}</Text>
-          <Text style={styles.detailValue}>{settlement.title}</Text>
+          <Text style={styles.detailValue}>{labels.title}</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailKey}>{copy.status}</Text>
-          <Text style={styles.detailValue}>{settlement.status}</Text>
+          <Text style={styles.detailValue}>{labels.status}</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailKey}>{strings.codLedger.expected}</Text>
@@ -10575,6 +10577,7 @@ function SettlementSurfaceDetailExtensions({
 
 function ResourceListView({
   strings,
+  locale,
   list,
   source,
   displayMode,
@@ -10586,6 +10589,7 @@ function ResourceListView({
   onSelectItem,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   list: UiResourceList;
   source: "network" | "cache";
   displayMode?: "list" | "orders_map";
@@ -10874,28 +10878,26 @@ function ResourceListView({
             if (surfaceKind === "settlements") {
               const fallbackId = pickResourceId(item, list.keys) ?? `settlement-${index + 1}`;
               const settlement = extractSettlementSnapshot(item, fallbackId);
-              const statusBadge = settlement.status || "open";
-              const expectedBadge =
-                settlement.expected == null
-                  ? "Expected -"
-                  : `Expected ${settlement.currency} ${settlement.expected}`;
-              const countedBadge =
-                settlement.counted == null
-                  ? "Needs count"
-                  : `Counted ${settlement.currency} ${settlement.counted}`;
+              const labels = formatSettlementLabels(item, settlement, strings.settlements, locale);
+              const { currency, expected, counted } = settlement;
+              const expectedBadge = strings.settlements.expectedBadge.replace("{amount}", () =>
+                expected == null ? "-" : formatSettlementAmount(currency, expected, locale));
+              const countedBadge = counted == null
+                ? strings.settlements.needsCount
+                : strings.settlements.countedBadge.replace("{amount}", () => formatSettlementAmount(currency, counted, locale));
 
               return (
                 <Pressable
                   onPress={() => openItem(item)}
                   style={({ pressed }) => [styles.card, pressed && styles.navItemPressed]}
                 >
-                  <Text style={styles.cardTitle}>{settlement.title}</Text>
+                  <Text style={styles.cardTitle}>{labels.title}</Text>
                   <Text style={styles.cardSubtitle}>{settlement.id}</Text>
                   <Text style={styles.cardSubtitle}>{strings.settlements.windowStart}: {settlement.windowStartAt ?? "-"}</Text>
                   <Text style={styles.cardSubtitle}>{strings.settlements.windowEnd}: {settlement.windowEndAt ?? "-"}</Text>
                   <View style={styles.cardChips}>
                     <View style={styles.chip}>
-                      <Text style={styles.chipText}>{statusBadge}</Text>
+                      <Text style={styles.chipText}>{labels.status}</Text>
                     </View>
                     <View style={styles.chip}>
                       <Text style={styles.chipText}>{expectedBadge}</Text>

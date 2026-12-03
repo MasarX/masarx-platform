@@ -3,6 +3,8 @@ import type {
   MobileCommunicationPolicy,
   MobilePlatform,
 } from "./mobile-shell-policy";
+import type { MobileLocaleMode } from "./mobile-shell-display";
+import { formatMobileV2Amount, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -664,22 +666,28 @@ export function extractAddressFields(
   });
 }
 
+function settlementRecords(detail: JsonRecord) {
+  const paymentSummaryRecords = [
+    asRecord(asRecord(detail.settlement).payment_collection_summary),
+    asRecord(asRecord(detail.metadata).payment_collection_summary),
+    asRecord(asRecord(detail.payload).payment_collection_summary),
+  ];
+  const genericRecords = candidateRecords(detail);
+  return {
+    hasPaymentSummary: paymentSummaryRecords.some((record) => Object.keys(record).length > 0),
+    genericRecords,
+    records: [...paymentSummaryRecords, ...genericRecords],
+  };
+}
+
+const SETTLEMENT_TITLE_KEYS = ["title", "name", "label"];
+
 export function extractSettlementSnapshot(
   detailValue: unknown,
   fallbackId: string
 ): SettlementSnapshot {
   const detail = asRecord(detailValue);
-  const metadata = asRecord(detail.metadata);
-  const payload = asRecord(detail.payload);
-  const settlement = asRecord(detail.settlement);
-  const paymentSummaryRecords = [
-    asRecord(settlement.payment_collection_summary),
-    asRecord(metadata.payment_collection_summary),
-    asRecord(payload.payment_collection_summary),
-  ];
-  const hasPaymentSummary = paymentSummaryRecords.some((record) => Object.keys(record).length > 0);
-  const genericRecords = candidateRecords(detail);
-  const records = [...paymentSummaryRecords, ...genericRecords];
+  const { hasPaymentSummary, genericRecords, records } = settlementRecords(detail);
   const expected = pickAnyNumberFromRecords(records, [
     "expected",
     "expected_amount",
@@ -714,7 +722,7 @@ export function extractSettlementSnapshot(
   const id =
     pickAnyTextFromRecords(records, ["id", "settlement_id", "batch_id"]) ?? fallbackId;
   const title =
-    pickAnyTextFromRecords(records, ["title", "name", "label"]) ?? `Settlement ${id}`;
+    pickAnyTextFromRecords(records, SETTLEMENT_TITLE_KEYS) ?? `Settlement ${id}`;
   const status = pickAnyTextFromRecords(records, ["status", "state"]) ?? "open";
   const currency = pickAnyTextFromRecords(records, ["currency", "currency_code"]) ?? "SAR";
 
@@ -728,6 +736,27 @@ export function extractSettlementSnapshot(
     variance,
     windowStartAt: typeof detail.window_start_at === "string" ? detail.window_start_at.trim() || null : null,
     windowEndAt: typeof detail.window_end_at === "string" ? detail.window_end_at.trim() || null : null,
+  };
+}
+
+/** A settlement amount as the legacy screens show it: code, then the locale's digits. */
+export function formatSettlementAmount(currency: string, value: number, locale: MobileLocaleMode): string {
+  const text = `${currency} ${formatMobileV2Amount(value, locale, { exact: true, useGrouping: false })}`;
+  return locale === "ar" ? isolateFieldOpsValue(text) : text;
+}
+
+/** Catalog title and state label for a settlement; the record's own title wins over the template. */
+export function formatSettlementLabels(
+  detailValue: unknown,
+  settlement: Pick<SettlementSnapshot, "id" | "status">,
+  copy: { readonly titleWithId: string; readonly states: Readonly<Record<string, string>>; readonly otherState: string },
+  locale: MobileLocaleMode,
+): { title: string; status: string } {
+  const id = locale === "ar" ? isolateFieldOpsValue(settlement.id) : settlement.id;
+  return {
+    title: pickAnyTextFromRecords(settlementRecords(asRecord(detailValue)).records, SETTLEMENT_TITLE_KEYS)
+      ?? copy.titleWithId.replace("{id}", () => id),
+    status: Object.hasOwn(copy.states, settlement.status) ? copy.states[settlement.status]! : copy.otherState,
   };
 }
 

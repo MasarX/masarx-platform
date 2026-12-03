@@ -25,7 +25,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatFieldOpsSubmittedTime, getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -40,6 +40,8 @@ import {
   formatMobileV2CurrencyCompact,
   isolateFieldOpsValue,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  resolveSavedCashDropLines,
+  shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
@@ -71,7 +73,6 @@ export interface MobileV2CashDropScreenProps {
   /** `null`: nothing counted yet. Live mode starts here, never at the expected amount (#600). */
   readonly countedSar: number | null;
   readonly locale?: string;
-  readonly timeZone?: string | null;
   readonly supervisorName: string;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
@@ -105,8 +106,12 @@ const SECTION_HEAD_STYLE = {
   fontFamily: MOBILE_V2_FONT_SANS,
 };
 
-function shortDecisionId(value: string): string {
-  return value.length <= 8 ? value : value.slice(0, 8);
+// Device time as on main; #1653 owns this site's time format.
+function formatCashDropSubmittedAt(value: string | null | undefined, justNow: string): string {
+  if (!value) return justNow;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return justNow;
+  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 export function MobileV2CashDropScreen(
@@ -132,11 +137,9 @@ export function MobileV2CashDropScreen(
   const submitLabel = countedSar === null ? copy.submit
     : copy.submitWithAmount.replace("{amount}", () => currencyAmount(countedSar, currency));
   const lastDropCurrency = lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
-  const handoffStates = strings.codLedgerCard.handoffStates;
-  const lastDropState = lastDrop?.state;
-  const lastDropStateLabel = lastDropState !== undefined && Object.hasOwn(handoffStates, lastDropState)
-    ? handoffStates[lastDropState as keyof typeof handoffStates]
-    : copy.submittedState;
+  const savedLines = lastDrop
+    ? resolveSavedCashDropLines(lastDrop, formatCashDropSubmittedAt(lastDrop.submittedAt, strings.eor.justNow), locale)
+    : null;
   const savedPhotoId = lastDrop?.photoArtifactRegistered === true ? lastDrop.photoId : null;
   const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const [cameraOpen, setCameraOpen] = React.useState(false);
@@ -311,7 +314,7 @@ export function MobileV2CashDropScreen(
           </FxButton>
         </FxCard>
 
-        {lastDrop ? (
+        {lastDrop && savedLines ? (
           <FxCard theme={theme} padding={14}>
             <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
               <View
@@ -346,7 +349,7 @@ export function MobileV2CashDropScreen(
                 >
                   {copy.savedAmountAndState
                     .replace("{amount}", () => currencyAmount(lastDrop.actualSar, lastDropCurrency))
-                    .replace("{state}", () => lastDropStateLabel)}
+                    .replace("{state}", () => savedLines.state)}
                 </Text>
                 <Text
                   style={{
@@ -364,11 +367,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {copy.savedDecision
-                    .replace("{id}", () => isolateFieldOpsValue(shortDecisionId(lastDrop.decisionLogId)))
-                    .replace("{time}", () => isolateFieldOpsValue(formatFieldOpsSubmittedTime(
-                      lastDrop.submittedAt, locale, props.timeZone,
-                    )))}
+                  {savedLines.decision}
                 </Text>
                 {savedPhotoId ? (
                   <Text
@@ -379,7 +378,7 @@ export function MobileV2CashDropScreen(
                     }}
                   >
                     {copy.envelopePhotoId.replace("{id}", () =>
-                      isolateFieldOpsValue(shortDecisionId(savedPhotoId)))}
+                      isolateFieldOpsValue(shortFieldOpsId(savedPhotoId)))}
                   </Text>
                 ) : null}
               </FxCol>
@@ -469,7 +468,7 @@ export function MobileV2CashDropScreen(
               >
                 {photoStatusId === null ? copy.envelopePhotoRegistered
                   : copy.envelopePhotoRegisteredWithId.replace("{id}", () =>
-                      isolateFieldOpsValue(shortDecisionId(photoStatusId)))}
+                      isolateFieldOpsValue(shortFieldOpsId(photoStatusId)))}
               </Text>
             ) : null}
             {cameraOpen ? (

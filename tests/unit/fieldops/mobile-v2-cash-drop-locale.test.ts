@@ -80,7 +80,7 @@ test("Arabic cash drop localizes the counted hero and reuses its summary on the 
   expect(screen.getByText("تم حفظ آخر إيداع نقدي")).toBeTruthy();
   expect(screen.getByText("\u2068٨٩ ﷼\u2069 · يوجد فرق")).toBeTruthy();
   expect(screen.getByText("المتوقع: \u2068٩٥ ﷼\u2069 · الفرق: \u2068\u061c-٦\u2069")).toBeTruthy();
-  expect(screen.getByText("القرار \u2068syntheti\u2069 · \u2068الآن\u2069")).toBeTruthy();
+  expect(screen.getByText("تم حفظ القرار syntheti · الآن")).toBeTruthy();
   expect(screen.queryByText(/^(?:Expected |Counted|Latest cash drop saved|Submit drop)/)).toBeNull();
 });
 
