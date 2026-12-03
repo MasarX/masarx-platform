@@ -2155,7 +2155,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (mobileShellPolicyQuery.isLoading) {
+      // #1471: the V2 shell mounts once the tenant display policy is known, so a saved theme never shows before a forced one.
+      if (mobileShellPolicyQuery.isLoading || (authorizedThemeScope && devicePolicyQuery.isPending)) {
         return (
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
