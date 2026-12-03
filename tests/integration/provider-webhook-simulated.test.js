@@ -12,6 +12,7 @@ describe('Simulated provider webhook over Edge', () => {
   const authConfigId = randomUUID();
   const templateName = 'labels_print_workflow_v2';
   let db;
+  let organizationId;
   let url;
 
   beforeAll(async () => {
@@ -28,6 +29,7 @@ describe('Simulated provider webhook over Edge', () => {
     try {
       const { rows: [organization] } = await db.query('SELECT id FROM public.organizations WHERE slug = $1', [slug]);
       if (!organization) throw new Error('Expected the hosted synthetic organization');
+      organizationId = organization.id;
       const providerId = randomUUID();
       const mappingId = randomUUID();
       await db.query(`
@@ -200,16 +202,21 @@ describe('Simulated provider webhook over Edge', () => {
 
   test('rejects a signed delivery from a disallowed origin before intake', async () => {
     const { eventId, body } = delivery();
+    const readAuditCounts = async () => {
+      // Count decisions even if an unexpected write has no inbox row.
+      const { rows: [counts] } = await db.query(`
+        SELECT (SELECT count(*)::int FROM public.decision_log WHERE organization_id = $1) AS intake_decisions,
+               (SELECT count(*)::int FROM public.intake_auth_rejections WHERE source_id = $2) AS auth_rejections
+      `, [organizationId, sourceId]);
+      return counts;
+    };
+    const auditBefore = await readAuditCounts();
     const correlationId = randomUUID();
     const rejected = await post(body, correlationId, { origin: 'https://denied.example.test' });
     expect(rejected.status).toBe(403);
     await expect(rejected.json()).resolves.toMatchObject({ code: 'cors_request_denied', correlation_id: correlationId });
     await expect(readInbox(eventId)).resolves.toEqual([]);
     await expect(readRuns(eventId)).resolves.toEqual([]);
-    const { rows: [audit] } = await db.query(`
-      SELECT EXISTS (SELECT FROM public.decision_log WHERE correlation_id = $1) AS intake_decision,
-             EXISTS (SELECT FROM public.intake_auth_rejections WHERE correlation_id = $1) AS auth_rejection
-    `, [correlationId]);
-    expect(audit).toEqual({ intake_decision: false, auth_rejection: false });
+    await expect(readAuditCounts()).resolves.toEqual(auditBefore);
   });
 });
