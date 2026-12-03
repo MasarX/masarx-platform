@@ -17,7 +17,7 @@
 --   - decision_log row written    (11)
 --   - required-field validation   (11)
 --   - cross-tenant / extra guard  (2: auth-OTP missing employee, reschedule cross-tenant stop)
---   plan(104) — includes the FieldOps sign-in refusal checks.
+--   plan(107) — includes the FieldOps sign-in refusal checks.
 --
 -- All in one transaction; ROLLBACK at end keeps the test DB clean.
 
@@ -25,7 +25,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(104);
+SELECT plan(107);
 
 -- ===========================================================================
 -- A) Existence — public.*
@@ -614,6 +614,31 @@ BEGIN
        AND decision_category = 'fieldops_auth_otp'),
     0::bigint,
     'refused sign-in requests leave no decision'
+  );
+
+  -- A key that already succeeded must not stand in for the code.
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
+           'EMP-1234', reverse('123456'), v_k_otp),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a reused idempotency key with a wrong sign-in code gets the generic refusal'
+  );
+
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, NULL, %L::uuid)',
+           'EMP-1234', v_k_otp),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a reused idempotency key without a sign-in code gets the generic refusal'
+  );
+
+  PERFORM is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND correlation_id = v_k_otp
+       AND decision_category = 'fieldops_auth_otp'),
+    1::bigint,
+    'refusals on a reused key leave its one decision unchanged'
   );
 
   -- "cross-tenant" for auth-OTP = no org context (already covered by E
