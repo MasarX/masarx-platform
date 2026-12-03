@@ -146,6 +146,12 @@ shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
+The from-zero build runs the [rollback SQL suite](../../supabase/rollback/tests)
+on disposable copies taken immediately after the corresponding forward
+migrations. The build checks the inverse with pgTAP and verifies each expected
+refusal before applying the remaining forward migrations to the original
+database. `ci-gate` requires every rollback result.
+
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
 After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
