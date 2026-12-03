@@ -363,6 +363,11 @@ in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the jour
 to pass. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
 
+The return case marks a generated failed stop as returned, then checks the
+route stop, the driver-scoped returns list and the linked audit decision after
+reload. It captures the returned list in English and Arabic on desktop and
+phone in light and dark.
+
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
