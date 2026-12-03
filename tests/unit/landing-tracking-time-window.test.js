@@ -10,6 +10,11 @@ const start = '2026-12-01T14:00:00Z';
 const end = '2026-12-01T15:00:00Z';
 const fallback = '2026-12-02T12:00:00Z';
 
+beforeEach(() => {
+  // jsdom has no scrollIntoView; the reset in afterEach scrolls to the lookup stage.
+  Element.prototype.scrollIntoView = jest.fn();
+});
+
 afterEach(() => {
   document.querySelector('[data-track-stage="results"] [data-track-reset]')?.click();
   window.sessionStorage.clear();
