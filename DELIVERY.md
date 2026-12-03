@@ -278,6 +278,16 @@ The deploy workflow uses the shared builder to assemble the Edge bundles it uplo
 
 Renderer jobs queued during the database-to-Edge rollout keep their request IDs. The database releases an older HTTP worker's lease before dispatch. If an upgraded worker reaches the v0.1.0 renderer during an interrupted upload or rollback, the worker recognizes the pre-dispatch role rejection and asks the database to defer the job until its lease deadline. Once both Edge functions are compatible, the worker resumes each queued render or print with a fresh lease.
 
+Before retiring pg_net, fence each legacy request writer, including the SQL sweep and inline wake producers. Then run the [drain readout](scripts/deploy/pg-net-drain-status.sql) with the normal maintenance role and the verified target connection.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -c 'BEGIN READ ONLY' \
+  -f scripts/deploy/pg-net-drain-status.sql \
+  -c '\echo :pg_net_drain_clear :pg_net_drain_report' -c 'ROLLBACK'
+```
+
+Record only the boolean and aggregate counts. The pg_net worker removes queue rows and inserts responses in one transaction, so a committed snapshot still sees the queue rows while they are on the wire. Wait for ordinary polling to settle any dependent outbound jobs and retain their legacy responses until the existing expiry runs. Investigate a nonzero count with its owner before retiring the extension. [pg_net 0.20.4 worker transaction](https://github.com/supabase/pg_net/blob/698fb055f666366a78c112b0578b0a5652ddbcfa/src/worker.c)
+
 For an upgrade from v0.1.0, use the [renderer pre-apply in the release runbook](docs/ops/production-release.md#check-the-backup-and-apply). It holds new leased renders and prints before the historical transport migration can expose them to the tagged worker. The release migration makes those same jobs claimable after the database transport gate is installed. A stopped migration apply retains the hold. Rehearse the tagged upgrade and the Edge rollback before production admission.
 
 The v0.2.0 production deploy plan uses the same renderer signing key derivation as DEV, HMAC-SHA256 of the production project JWT secret with the versioned `masarx-renderer-sign-v1` label. The operator runs the derivation on the operator machine and installs the key in the production Edge secret store. Production signing material stays on the server and never enters GitHub.
