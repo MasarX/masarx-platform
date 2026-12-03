@@ -347,7 +347,8 @@ describe("Customer shipment changes page text", () => {
     expect(screen.getByText(page.columns.currentApplied)).toBeInTheDocument();
     expect(screen.getAllByText(page.fields.mapPin)).toHaveLength(4);
     expect(screen.getByText(fill(text.reviewReasonValue, { reason: "Synthetic reason" }))).toBeInTheDocument();
-    expect(screen.getByText(`${text.lastApplyError} (E1): synthetic`)).toBeInTheDocument();
+    expect(screen.getByText({ en: "The last attempt to apply this change failed.", ar: "تعذّر تطبيق هذا التغيير في المحاولة الأخيرة." }[locale])).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toMatch(/synthetic|\bE1\b/);
     expect(screen.getByTestId("changes-review-blocked")).toHaveTextContent(text.alreadyResolved);
   });
 

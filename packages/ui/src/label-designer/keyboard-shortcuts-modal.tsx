@@ -74,7 +74,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
           {SHORTCUTS.map((shortcut) => (
             <div key={shortcut.descriptionKey} className="flex items-center justify-between py-1">
               <span className="text-xs text-ui-muted">{t(shortcut.descriptionKey)}</span>
-              <kbd className="rounded bg-ui-highlight px-2 py-0.5 text-[11px] font-mono text-ui-ink">
+              <kbd className="rounded bg-ui-highlight px-2 py-0.5 text-xs font-mono text-ui-ink">
                 {"key" in shortcut ? shortcut.key : t(shortcut.keyLabelKey)}
               </kbd>
             </div>

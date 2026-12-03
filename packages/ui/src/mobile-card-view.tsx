@@ -101,7 +101,7 @@ export function MobileCardView({
                 ) : (
                   <span
                     key={field.key}
-                    className="inline-flex items-center gap-1 rounded-md bg-ui-highlight/50 px-2 py-0.5 text-[10px] text-ui-muted"
+                    className="inline-flex items-center gap-1 rounded-md bg-ui-highlight/50 px-2 py-0.5 text-xs text-ui-muted"
                     title={field.label}
                   >
                     <span className="font-medium">{field.label}:</span>

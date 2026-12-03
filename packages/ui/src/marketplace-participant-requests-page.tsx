@@ -235,10 +235,7 @@ export async function MarketplaceParticipantRequestsPage({
       const err = payloadRecord?.error && typeof payloadRecord.error === "object"
         ? (payloadRecord.error as Record<string, unknown>)
         : null;
-      const message =
-        (typeof err?.message === "string" && err.message.trim()) ||
-        (typeof err?.code === "string" && err.code.trim()) ||
-        t("errors.failedStatus", { status: response.status });
+      const message = formatUiError(err, t("errors.failedStatus", { status: response.status }));
       return { status: "error", message };
     }
 

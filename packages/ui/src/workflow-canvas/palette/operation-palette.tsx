@@ -86,7 +86,7 @@ export function OperationPalette({
       <div className="rounded-2xl border border-ui-border bg-ui-paper/60 p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="text-xs font-semibold text-ui-ink">{labels.title}</div>
-          <div className="text-[10px] text-ui-muted">{labels.hint}</div>
+          <div className="text-xs text-ui-muted">{labels.hint}</div>
         </div>
         <div className="mt-3 space-y-2">
           <Input
@@ -103,7 +103,7 @@ export function OperationPalette({
             {paletteMatches.error ? (
               <div className="px-3 py-4 text-xs text-ui-muted">
                 <div className="font-medium text-ui-ink">{labels.unavailable}</div>
-                <div className="mt-1 text-[11px] text-ui-muted/80">
+                <div className="mt-1 text-xs text-ui-muted">
                   {paletteMatches.error}
                 </div>
               </div>
@@ -113,7 +113,7 @@ export function OperationPalette({
               </div>
             ) : paletteMatches.matches.length > 0 ? (
               <>
-                <div className="px-2 py-1 text-[10px] font-medium tracking-wide text-ui-muted">
+                <div className="px-2 py-1 text-xs font-medium tracking-wide text-ui-muted">
                   {query.trim() ? labels.matches : labels.suggestions}
                 </div>
                 {renderGrouped(
@@ -189,7 +189,7 @@ function renderGrouped(
     <div className="space-y-2">
       {grouped.groups.map((group) => (
         <div key={group.id} className="space-y-1">
-          <div className="px-2 py-1 text-[10px] font-semibold tracking-wide text-ui-muted">
+          <div className="px-2 py-1 text-xs font-semibold tracking-wide text-ui-muted">
             {group.label}
           </div>
           <div className="space-y-1">

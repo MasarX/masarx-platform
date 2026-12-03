@@ -27,7 +27,8 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { createFieldOpsTimeFormatter, type LocaleCode } from "./i18n";
+import type { LocaleCode } from "./i18n";
+import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 
 import {
   emitMobileV2TraceEvent,
@@ -1123,7 +1124,7 @@ export function useFieldopsTasksRpc(
 export function mapMobileV2TaskToRouteStop(
   task: MobileV2Task,
   index: number,
-  formatTime = createFieldOpsTimeFormatter("en"),
+  projectEta = createMobileV2RouteEta(),
 ): MobileV2RouteStop {
   const meta = task.meta;
   const seqRaw = meta.sequence_order;
@@ -1169,7 +1170,7 @@ export function mapMobileV2TaskToRouteStop(
     seq,
     customer: task.title,
     address: task.sub ?? task.area ?? "",
-    sla: formatTime(task.eta_iso) ?? "—",
+    ...projectEta(task.eta_iso),
     status,
     cod,
     codCurrency: deriveMobileV2TaskCodCurrency(task),
@@ -1910,9 +1911,9 @@ export function fieldopsRouteQuery(
           today: projectMobileV2TodaySummary([], currency),
         });
       }
-      const formatTime = createFieldOpsTimeFormatter(locale, timeZone);
+      const projectEta = createMobileV2RouteEta(locale, timeZone);
       const rows = stopTasks
-        .map((t, i) => mapMobileV2TaskToRouteStop(t, i, formatTime))
+        .map((t, i) => mapMobileV2TaskToRouteStop(t, i, projectEta))
         .slice()
         .sort((a, b) => a.seq - b.seq);
       const manifestSummary = routeRunId
