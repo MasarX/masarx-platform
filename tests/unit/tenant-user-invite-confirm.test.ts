@@ -320,6 +320,46 @@ test.each(["", "http://console.example.test", "http://127.0.0.1:5175", "http://l
   expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
 });
 
+describe("disposable CI confirmation", () => {
+  const savedEnv = process.env;
+  const origin = "http://127.0.0.1:5175";
+
+  beforeEach(() => {
+    process.env = { ...savedEnv, DEPLOY_ENV: "ci", GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted",
+      CI_INVITE_CALLBACK_ORIGIN: origin, CONSOLE_BASE_URL: origin, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" };
+    delete process.env.SUPABASE_INTERNAL_URL;
+  });
+
+  afterEach(() => { process.env = savedEnv; });
+
+  test("renders the configured form and accepts a same-origin submission", async () => {
+    const page = await GET(request());
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(`action="${origin}/auth/invite-confirm"`);
+    expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+    const result = await POST(confirmRequest(body, origin));
+    expect(result.status).toBe(303);
+    expect(result.headers.get("location")).toBe(origin + "/?invite=accepted_pending_manager");
+  });
+
+  test.each([
+    ["CI_INVITE_CALLBACK_ORIGIN", undefined],
+    ["CI_INVITE_CALLBACK_ORIGIN", "http://127.0.0.1:5176"],
+    ["DEPLOY_ENV", "dev"],
+    ["DEPLOY_ENV", "stg"],
+    ["DEPLOY_ENV", "prod"],
+    ["DEPLOY_ENV", undefined],
+    ["GITHUB_ACTIONS", undefined],
+  ] as const)("refuses %s=%s for GET and POST before changing Auth", async (key, value) => {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+    expect((await GET(request())).status).toBe(503);
+    expect((await POST(confirmRequest(body, origin))).status).toBe(503);
+    expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+    expect(createServerClient).not.toHaveBeenCalled();
+  });
+});
+
 test.each([null, "null", "https://attacker.example.test", "https://console.example.test.attacker.test"])("untrusted Origin is rejected before body/Auth: %s (case %#)", async (origin) => {
   const req = confirmRequest(body, origin);
   const read = jest.spyOn(req.body!, "getReader");

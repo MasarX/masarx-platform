@@ -276,6 +276,16 @@ anon key and the role's generated sign-in inputs to the test app or test
 process as needed. Keep the connection file and credentials out of logs
 and artifacts.
 
+For a tenant invite journey, set the job's deployment identity to
+`DEPLOY_ENV=ci` and set `CI_INVITE_CALLBACK_ORIGIN` to the canonical
+loopback origin of the root-served Console before starting the disposable
+backend. The backend supplies that origin to Supabase Auth and writes
+a copy of the recovery template scoped to that callback.
+Start the Console with the same settings and use that origin as
+`CONSOLE_BASE_URL`. Use the disposable connection file's `SUPABASE_URL`
+for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
+Auth endpoint are required for the Console to use the CI origin.
+
 Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 once after startup. It creates a synthetic tenant, drivers A and B with
 separate assigned stops, and their parcels. Its standard output contains
