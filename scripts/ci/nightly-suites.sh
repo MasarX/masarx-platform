@@ -218,6 +218,8 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   # nightly-covers: test:e2e playwright.config.ts test:e2e:fieldops playwright.fieldops.config.ts
   # nightly-covers: test:e2e:fieldops-mobile tests/e2e/fieldops-mobile/playwright.config.ts
   # nightly-covers: test:e2e:console test:e2e:console:seed test:e2e:console:live test:e2e:console:live:local apps/console-v2/playwright.e2e.config.ts
+  # The hosted config and the workspace live command select the same @live-readiness specs.
+  # nightly-covers: scripts/ci-hosted/playwright.console-live.config.cjs
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then

@@ -37,7 +37,7 @@ module.exports = class DevE2EReporter {
         }
         if (this.describeCase) {
           cases.push(this.describeCase({
-            spec, title: test.title, line: test.location.line, variant, outcome, error: lastResult?.errors?.[0],
+            spec, title: test.title, line: test.location?.line, variant, outcome, error: lastResult?.errors?.[0],
           }));
         }
       }

@@ -72,6 +72,21 @@ async function main() {
       [organizationId],
     );
     assert.equal(policy.rowCount, 1);
+    phase = 'API shipment route policy';
+    const route = await db.query(
+      `WITH pack AS (
+         INSERT INTO public.api_route_packs (name, enabled, scope_type, scope_id)
+         VALUES ('Console readiness', TRUE, 'tenant', $1) RETURNING id
+       )
+       INSERT INTO public.api_routes (pack_id, route_name, enabled, method, path_template, scope_type, scope_id, policy)
+       SELECT id, 'Console readiness shipment', TRUE, 'POST', '/readiness/shipment', 'tenant', $1, $2::jsonb FROM pack
+       RETURNING id`,
+      [organizationId, {
+        canonical_intent: 'shipment.create',
+        postprocess: { extract: { recipient_name_path: 'recipient.name', destination_city_path: 'destination.city' } },
+      }],
+    );
+    assert.equal(route.rowCount, 1);
     phase = 'initial shipment';
     await setServiceContext(db, userId, organizationId);
     const shipment = await db.query(
@@ -97,6 +112,11 @@ async function main() {
   assert.equal(identity.data.user.user_type, 'super_admin');
   assert.equal(identity.data.access_scope?.scope_type, 'platform');
   assert(identity.data.capabilities.includes('*'));
+  phase = 'label asset Edge and storage readback';
+  const assets = await anon.functions.invoke('label-designer-assets', {
+    body: { mode: 'list', user_jwt: signed.data.session.access_token },
+  });
+  assert(!assets.error && assets.data?.ok === true && Array.isArray(assets.data.assets));
   const logout = await anon.auth.signOut();
   assert(!logout.error);
 

@@ -116,6 +116,8 @@ test('pins every signed-in driver journey selection path', () => {
     'scripts/ci-hosted/dev-e2e-reporter.cjs',
     'scripts/ci-hosted/playwright.console-hosted.cjs',
     'scripts/ci-hosted/playwright.console-live.config.cjs',
+    'scripts/edge/functions-registry.js',
+    'scripts/edge/sync-shared.js',
     'apps/fieldops/',
     'config/ci/fieldops-android.json',
     'config/ci/mobile-fieldops-release-env-contract.json',

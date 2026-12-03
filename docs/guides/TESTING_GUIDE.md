@@ -325,7 +325,9 @@ artifact keeps the RPC outcome and opaque IDs without the policy values.
 The [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 runs the `@live-readiness` cases on affected pull requests and on every merge
 group. Console V2 uses a live-mode production build with the shared disposable
-Supabase stack and a generated platform operator. The cases cover onboarding
+Supabase stack and a generated platform operator. The fixture adds a shipment
+route policy and checks the Label Designer asset function against the job-owned
+storage before the browser runs. The cases cover onboarding
 readiness, shipment dry-run and creation, the release-proof read, API Gateway
 payload generation, and the Label Designer workbench and asset upload. The
 `console-v2-readiness` artifact records individual case results without session

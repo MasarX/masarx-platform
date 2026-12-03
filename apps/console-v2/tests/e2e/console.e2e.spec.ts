@@ -119,11 +119,7 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   const createBtn = await expectButtonEnabled(page, /^Create shipment$/);
   await createBtn.click();
 
-  // Modal opens with a "Loading seed catalogs…" StateView; once the
-  // useEffect-driven seed.clients/senders/recipients fetches resolve (a
-  // microtask hop in mock mode) the form replaces the loading view. Wait
-  // for the client_reference input to be attached + visible — that proves
-  // the form is rendered.
+  // The client reference becomes visible once the form's catalogs load.
   const refInput = page.locator('input[placeholder*="EXAMPLEMARKET"]').first();
   await expect(
     refInput,
@@ -146,7 +142,7 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
 
   // Dry-run first: prove the backend intake hook validates recipient,
   // destination address, and label preview without committing seed state.
-  await modal.locator('button', { hasText: /^Create \(dry-run\)$/ }).click();
+  await modal.getByRole('button', { name: 'Preview creation', exact: true }).click();
   await expect(
     page.locator('.toast', { hasText: 'Shipment, recipient, address and label preview ready.' }).first(),
   ).toBeAttached({ timeout: 6_000 });

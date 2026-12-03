@@ -104,6 +104,8 @@ const fieldopsDriverInputs = [
   'scripts/ci-hosted/dev-e2e-reporter.cjs',
   'scripts/ci-hosted/playwright.console-hosted.cjs',
   'scripts/ci-hosted/playwright.console-live.config.cjs',
+  'scripts/edge/functions-registry.js',
+  'scripts/edge/sync-shared.js',
   ...fieldopsInputs,
   'config/ci/deploy-surfaces.json',
   'config/dev/sweep-roles.json',

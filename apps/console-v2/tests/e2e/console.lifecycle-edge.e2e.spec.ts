@@ -77,6 +77,10 @@ test('Lifecycle edge - Provider credential editor rejects invalid JSON before li
 test('Lifecycle edge @live-readiness - Release proof and onboarding readiness expose zero-gap governance paths', async ({
   page,
 }) => {
+  // Keep the production build's optional font request inside the offline browser fixture.
+  await page.route(/^https:\/\/fonts\.googleapis\.com\/css2\?/, (route) =>
+    route.fulfill({ contentType: 'text/css', body: '' }),
+  );
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
@@ -106,7 +110,7 @@ test('Lifecycle edge @live-readiness - API Gateway shipment tester seeds payload
   page,
 }) => {
   const routeRead = waitForLiveResourceList(page, 'api_routes');
-  await gotoSurfaceBySidebar(page, /API gateway/i, '/insights/api-gateway');
+  await gotoSurfaceBySidebar(page, /^API request intake$/, '/insights/api-gateway');
   await routeRead;
 
   await page.locator('button', { hasText: /^Test shipment API$/ }).click();

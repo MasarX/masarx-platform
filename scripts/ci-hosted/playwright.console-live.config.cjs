@@ -13,7 +13,7 @@ module.exports = defineConfig({
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 12_000 },
-  use: { ...hosted.use, navigationTimeout: 0, actionTimeout: 0 },
+  use: hosted.use,
   webServer: [
     hosted.webServer[0],
     {
