@@ -2,9 +2,11 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Client } = require('pg');
+const { DOMParser } = require('@xmldom/xmldom');
 const { by, device, element, waitFor } = require('detox');
 const { connection, fixtureDirectory, reason } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
 const { nativeCase } = require('./native-case-evidence.cjs');
+const { readAndroidWindowHierarchy } = require('./android-window-hierarchy.cjs');
 
 const visible = matcher => waitFor(element(matcher)).toBeVisible().withTimeout(15_000);
 async function scrollTo(matcher, stage, name, testId) {
@@ -14,7 +16,17 @@ async function scrollTo(matcher, stage, name, testId) {
   await waitFor(element(matcher)).toBeVisible()
     .whileElement(by.type('android.widget.ScrollView').withDescendant(matcher)).scroll(200, 'down');
 }
-const startShift = by.id('mobile-v2-start-driver-shift');
+const startShiftId = 'mobile-v2-start-driver-shift';
+const startShift = by.id(startShiftId);
+const isStartShiftNode = node => node.getAttribute('resource-id') === startShiftId;
+
+function expectAndroidControlEnabled(matches, expected) {
+  // React Native Pressable exposes disabled on the accessibility node. Detox reads View.isEnabled.
+  const hierarchy = new DOMParser().parseFromString(readAndroidWindowHierarchy(), 'application/xml');
+  const controls = Array.from(hierarchy.getElementsByTagName('node')).filter(matches);
+  expect(controls.length).toBe(1);
+  expect(controls[0].getAttribute('enabled')).toBe(String(expected));
+}
 // Android's label matcher also finds the TextView inside each navigation tab.
 const tab = label => by.label(label).and(by.type('com.facebook.react.views.view.ReactViewGroup'));
 const more = tab('More');
@@ -46,10 +58,13 @@ function locationProviders() {
   }));
 }
 
-function tapScreenCenter({ x, y, width, height }) {
+function screenCenter({ x, y, width, height }) {
   expect([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0).toBe(true);
-  execFileSync('adb', ['-s', device.id, 'shell', 'input', 'tap',
-    String(Math.round(x + width / 2)), String(Math.round(y + height / 2))]);
+  return [Math.round(x + width / 2), Math.round(y + height / 2)];
+}
+
+function tapScreenCenter(frame) {
+  execFileSync('adb', ['-s', device.id, 'shell', 'input', 'tap', ...screenCenter(frame).map(String)]);
 }
 
 function foregroundPermissionGrants() {
@@ -173,7 +188,7 @@ describe('FieldOps Android disposable fixture', () => {
     await element(more).tap();
     await scrollTo(startShift, stage, 'registered-device-control', 'mobile-v2-start-driver-shift');
     stage('registered-device-enabled', 'toBe', 'mobile-v2-start-driver-shift');
-    expect((await element(startShift).getAttributes()).enabled).toBe(true);
+    expectAndroidControlEnabled(isStartShiftNode, true);
     stage('registration-readback', 'toBe');
     expect((await writes(organizationId, allowed)).devices).toBe(1);
   });
@@ -207,7 +222,8 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(by.label('Open route map'));
     stage('open-route-map', 'tap');
     await element(by.label('Open route map')).tap();
-    const saveLocation = element(by.label('Save current location')).atIndex(0);
+    const saveLocationLabel = 'Save current location';
+    const saveLocation = element(by.label(saveLocationLabel)).atIndex(0);
     stage('save-location-control', 'toBeVisible');
     await waitFor(saveLocation).toBeVisible().withTimeout(15_000);
     const packages = spawnSync('adb', ['-s', device.id, 'shell', 'pm', 'list', 'packages', 'com.google.android.gms'],
@@ -220,11 +236,17 @@ describe('FieldOps Android disposable fixture', () => {
     stage('location-permissions-before-save', 'toEqual');
     diagnostics.location.permissionsBeforeSave = foregroundPermissionGrants();
     expect(diagnostics.location.permissionsBeforeSave).toEqual({ coarse: false, fine: false });
-    stage('save-location', 'tap');
-    // Espresso waits for app idleness after tapping, but the permission dialog needs a response first.
-    const { enabled, frame } = await saveLocation.getAttributes();
-    expect(enabled).toBe(true);
+    stage('save-location-enabled', 'toBe');
+    const { frame } = await saveLocation.getAttributes();
     expect(frame).toBeDefined();
+    const [x, y] = screenCenter(frame);
+    expectAndroidControlEnabled(node => {
+      if (node.getAttribute('content-desc') !== saveLocationLabel) return false;
+      const [left, top, right, bottom] = node.getAttribute('bounds')?.match(/-?\d+/g)?.map(Number) ?? [];
+      return left <= x && x < right && top <= y && y < bottom;
+    }, true);
+    // Espresso waits for app idleness after tapping, but the permission dialog needs a response first.
+    stage('save-location', 'tap');
     tapScreenCenter(frame);
     const instrument = ['-s', device.id, 'shell', 'am', 'instrument', '-w'];
     const helper = `${process.env.FIELDOPS_LOCATION_FIXTURE_PACKAGE}/.LocationFixture`;
@@ -307,7 +329,7 @@ describe('FieldOps Android disposable fixture', () => {
     if (withReadinessBlockers) {
       await scrollTo(startShift, stage, 'blocked-start-shift-control', 'mobile-v2-start-driver-shift');
       stage('start-shift-disabled', 'toBe', 'mobile-v2-start-driver-shift');
-      expect((await element(startShift).getAttributes()).enabled).toBe(false);
+      expectAndroidControlEnabled(isStartShiftNode, false);
     }
     stage('refusal-readback', 'toEqual');
     expect(await writes(organizationId, denied)).toEqual(before);
