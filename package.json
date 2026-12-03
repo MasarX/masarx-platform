@@ -130,6 +130,7 @@
     "test:e2e:landing": "playwright test -c playwright.landing.config.ts",
     "storybook": "storybook dev -p 6006",
     "storybook:build": "storybook build",
+    "ci:install:landing": "npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund",
     "build:landing": "node scripts/frontend/build-landing.js",
     "dev:landing": "node scripts/frontend/serve-landing.js",
     "local:target-backend": "node scripts/ops/workspace/local-target-backend.js",

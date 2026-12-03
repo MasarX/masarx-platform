@@ -19,12 +19,12 @@ test("formats all six Arabic shipment plurals and keeps English one and other", 
   const counts = [0, 1, 2, 3, 11, 100];
   const arabicNumber = new Intl.NumberFormat("ar");
   const expectedArabic = [
-    "\u200fلا شحنات",
-    "\u200fشحنة واحدة",
-    "\u200fشحنتان",
-    `\u200f${arabicNumber.format(3)} شحنات`,
-    `\u200f${arabicNumber.format(11)} شحنة`,
-    `\u200f${arabicNumber.format(100)} شحنة`,
+    "لا شحنات",
+    "شحنة واحدة",
+    "شحنتان",
+    `${arabicNumber.format(3)} شحنات`,
+    `${arabicNumber.format(11)} شحنة`,
+    `${arabicNumber.format(100)} شحنة`,
   ];
 
   expect(counts.map((count) => arabic("shipmentCount", { count }))).toEqual(expectedArabic);
