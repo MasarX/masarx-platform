@@ -126,6 +126,18 @@ function loadRetentionPolicy(policyPath = DEFAULT_POLICY_PATH) {
   return JSON.parse(fs.readFileSync(policyPath, 'utf8'));
 }
 
+function gateReportRule(policy = loadRetentionPolicy()) {
+  const rule = policy?.rules?.find((entry) => entry.name === 'gate_reports');
+  if (!rule?.pattern || !Number.isInteger(rule.max_age_hours) || rule.max_age_hours <= 0 || rule.max_age_hours % 24 !== 0) {
+    throw new Error('gate_reports must specify an artifact pattern and a positive whole-day retention.');
+  }
+  return rule;
+}
+
+function gateReportRetentionDays() {
+  return gateReportRule().max_age_hours / 24;
+}
+
 function maxRetentionDaysFromPolicy(policy) {
   const hours = [
     parsePositiveInt(policy?.default_retention_hours),
@@ -174,12 +186,12 @@ function parseWithProperties(text) {
   return properties;
 }
 
-function extractUploadBlocks(filePath) {
+function extractArtifactBlocks(filePath, action) {
   const body = fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
   const lines = body.split('\n');
   const blocks = [];
   for (let index = 0; index < lines.length; index += 1) {
-    if (!String(lines[index] || '').includes('uses: actions/upload-artifact@')) continue;
+    if (!String(lines[index] || '').includes('uses: actions/' + action + '-artifact@')) continue;
     blocks.push({
       filePath,
       line: index + 1,
@@ -189,6 +201,10 @@ function extractUploadBlocks(filePath) {
     });
   }
   return blocks;
+}
+
+function extractUploadBlocks(filePath) {
+  return extractArtifactBlocks(filePath, 'upload');
 }
 
 function stripQuotes(value) {
@@ -359,8 +375,11 @@ if (require.main === module) {
 }
 
 module.exports = {
+  extractArtifactBlocks,
   extractReusableArtifactInputBlocks,
   extractUploadBlocks,
+  gateReportRetentionDays,
+  gateReportRule,
   lintWorkflowArtifacts,
   maxRetentionDaysFromPolicy,
   parseWithProperties,

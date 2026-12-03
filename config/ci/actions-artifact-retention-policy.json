@@ -4,6 +4,12 @@
   "default_delete_batch_size": 2000,
   "rules": [
     {
+      "name": "gate_reports",
+      "pattern": "^(backend-summary-|pgtap-summary-)",
+      "max_age_hours": 72,
+      "protect_from_storage_pressure": true
+    },
+    {
       "name": "heavy_preview_and_ui_logs",
       "pattern": "^(pr-gate-|reviewer-gate-preview-|preview-test-logs-|dev-ui-gate-logs|stg-ui-gate-logs|vercel-ui-verify-)",
       "max_age_hours": 72

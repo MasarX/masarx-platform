@@ -11,6 +11,8 @@ const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
 const { writeReport } = require('./process.cjs');
+const { extractArtifactBlocks, gateReportRetentionDays, gateReportRule, parseWithProperties } =
+  require('../ops/ci/actions-artifact-governance-lint.js');
 
 test('the required database workflow checks integration coverage by default', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
@@ -18,6 +20,45 @@ test('the required database workflow checks integration coverage by default', ()
   assert.ok(gate, 'Missing the required database result step');
   assert.match(gate, /^          HOSTED_INTEGRATION_REQUIRED: 'true'\r?$/m);
   assert.match(gate, /^        run: node scripts\/ci-hosted\/database-result\.cjs\r?$/m);
+});
+
+test('every artifact downloaded by ci-gate uses the gate report retention policy', () => {
+  const workflow = path.join(__dirname, '../../.github/workflows/public-ci.yml');
+  const lines = fs.readFileSync(workflow, 'utf8').split(/\r?\n/);
+  const start = lines.indexOf('  ci-gate:');
+  assert.notEqual(start, -1, 'Missing ci-gate job');
+  const end = lines.findIndex((line, index) => index > start && /^  [\w-]+:/.test(line));
+  const downloads = extractArtifactBlocks(workflow, 'download').filter(({ line }) =>
+    line > start + 1 && (end === -1 || line < end + 1));
+  assert.ok(downloads.length, 'Missing ci-gate artifact downloads');
+
+  const field = (properties, key) => properties.get(key)?.value.replace(/^['"]|['"]$/g, '');
+  const template = (value) => value.replace(/\$\{\{\s*([^}]+?)\s*\}\}/g, '<$1>');
+  const uploads = extractArtifactBlocks(workflow, 'upload').map(({ withBlock }) => parseWithProperties(withBlock?.text));
+  const { pattern } = gateReportRule();
+  const reportName = new RegExp(pattern);
+  const days = gateReportRetentionDays();
+  const errors = [];
+  for (const { stepName, withBlock } of downloads) {
+    const properties = parseWithProperties(withBlock?.text);
+    const name = field(properties, 'name');
+    const glob = field(properties, 'pattern');
+    const producers = uploads.filter((upload) => {
+      const artifact = field(upload, 'name');
+      return artifact && (name ? template(artifact) === template(name)
+        : glob && path.posix.matchesGlob(template(artifact), template(glob)));
+    });
+    if (!producers.length) errors.push(stepName + ': no matching upload for ' + (name || glob || 'unnamed download'));
+    for (const upload of producers) {
+      const artifact = field(upload, 'name');
+      const retention = field(upload, 'retention-days');
+      if (!reportName.test(artifact)) errors.push(artifact + ': missing from the gate_reports policy');
+      if (retention !== '${{ needs.append-only.outputs.gate_report_retention_days }}') {
+        errors.push(artifact + ': expected the ' + days + '-day gate report policy output, found ' + (retention || 'no retention-days'));
+      }
+    }
+  }
+  assert.deepEqual(errors, []);
 });
 
 test('accounts for exactly one result per integration file and requires a numbered skip exception', () => {
