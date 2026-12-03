@@ -656,7 +656,8 @@
     "mutationToast": {
       "success": "Operation completed successfully",
       "failed": "Operation failed",
-      "retry": "Retry"
+      "retry": "Retry",
+      "failedDescription": "Something went wrong. Try again."
     },
     "datePicker": {
       "placeholder": "Select date",
@@ -2245,7 +2246,8 @@
             "hint": "Drag into the flow",
             "loading": "Loading operations…",
             "unavailable": "Operation library unavailable.",
-            "managePlugins": "Manage plugins"
+            "managePlugins": "Manage plugins",
+            "unavailableDetail": "Change the search or try again in a moment."
           },
           "add": {
             "label": "Add step",
@@ -3648,7 +3650,7 @@
       "noReviewPermission": "You don't have permission to review shipment changes.",
       "shipmentStatus": "Shipment status: {status}",
       "notAvailable": "Not available",
-      "lastApplyError": "Last apply error",
+      "lastApplyError": "The last attempt to apply this change failed.",
       "reviewReasonValue": "Review reason: {reason}",
       "tabs": {
         "needsReview": "Needs review",

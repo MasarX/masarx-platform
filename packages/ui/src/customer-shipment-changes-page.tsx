@@ -398,11 +398,7 @@ export async function CustomerShipmentChangesPage({
 
                 {lastApplyError ? (
                   <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-xs text-ui-muted">
-                    {t("lastApplyError")}
-                    {stringValue(lastApplyError.code) ? ` (${stringValue(lastApplyError.code)})` : ""}
-                    {stringValue(lastApplyError.message)
-                      ? `: ${stringValue(lastApplyError.message)}`
-                      : "."}
+                    {formatUiError(lastApplyError, t("lastApplyError"))}
                   </div>
                 ) : null}
 

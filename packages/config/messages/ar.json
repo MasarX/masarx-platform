@@ -624,7 +624,8 @@
     "mutationToast": {
       "success": "اكتملت العملية بنجاح",
       "failed": "فشلت العملية",
-      "retry": "أعد المحاولة"
+      "retry": "أعد المحاولة",
+      "failedDescription": "حدث خطأ ما. حاول مرة أخرى."
     },
     "datePicker": {
       "placeholder": "اختر التاريخ",
@@ -2245,7 +2246,8 @@
             "hint": "اسحب إلى التدفق",
             "loading": "جارٍ تحميل العمليات…",
             "unavailable": "مكتبة العمليات غير متاحة.",
-            "managePlugins": "إدارة الإضافات"
+            "managePlugins": "إدارة الإضافات",
+            "unavailableDetail": "غيّر البحث أو حاول مرة أخرى بعد قليل."
           },
           "add": {
             "label": "إضافة خطوة",
@@ -3648,7 +3650,7 @@
       "noReviewPermission": "ليست لديك صلاحية مراجعة تغييرات الشحنات.",
       "shipmentStatus": "حالة الشحنة: {status}",
       "notAvailable": "غير متاح",
-      "lastApplyError": "آخر خطأ في التطبيق",
+      "lastApplyError": "تعذّر تطبيق هذا التغيير في المحاولة الأخيرة.",
       "reviewReasonValue": "سبب المراجعة: {reason}",
       "tabs": {
         "needsReview": "بحاجة إلى مراجعة",
