@@ -54,7 +54,12 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: write
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
       - name: Prune oldest caches
         timeout-minutes: 5
         continue-on-error: true
@@ -68,7 +73,18 @@ jobs:
           import subprocess
           from datetime import datetime
 
-          endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/caches"
+          repo = f"repos/{os.environ['GITHUB_REPOSITORY']}"
+          endpoint = f"{repo}/actions/caches"
+          main_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          image_inventory = json.loads(subprocess.check_output([
+              "node", "-p",
+              "JSON.stringify(require('./scripts/ci-hosted/backend.cjs').hostedImageCacheInventory())",
+          ]))
+          active_image_keys = set(image_inventory["keys"])
+
+          def is_main_image_cache(cache):
+              return cache["ref"] == "refs/heads/main" and cache["key"].startswith(image_inventory["prefix"])
+
           pages = json.loads(subprocess.check_output([
               "gh", "api", "--paginate", "--slurp",
               f"{endpoint}?per_page=100&sort=last_accessed_at&direction=asc",
@@ -95,6 +111,10 @@ jobs:
                   prefix = key.rsplit("-", 1)[0] + "-"
               elif ref == "refs/heads/main" and key.startswith("label-renderer-runtime-"):
                   prefix = "label-renderer-runtime-"
+              elif is_main_image_cache(cache):
+                  if key in active_image_keys:
+                      protected.add(cache["id"])
+                  continue
               elif ref == "refs/heads/main":
                   trap = re.fullmatch(
                       r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
@@ -121,6 +141,13 @@ jobs:
               cache_id = cache["id"]
               if cache_id in protected:
                   continue
+              if is_main_image_cache(cache):
+                  live_sha = subprocess.check_output([
+                      "gh", "api", f"{repo}/git/ref/heads/main", "--jq", ".object.sha",
+                  ], text=True).strip()
+                  if live_sha != main_sha:
+                      print("::warning::Image pins may have changed on main; skipping remaining cleanup.", flush=True)
+                      raise SystemExit(1)
               size = cache["size_in_bytes"]
               print(f"Deleting cache {cache_id} ({size} bytes)", flush=True)
               subprocess.run(
