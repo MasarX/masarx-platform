@@ -71,10 +71,14 @@ test('appends the primary allowlists to the existing env file and logs counts on
   ));
 });
 
-test('writes an empty webhook origin for environments without Console V2', () => {
+test('leaves the webhook origin unset for environments without Console V2', () => {
   const result = runWriter({ CONSOLE_WEBHOOK_TESTER_ORIGIN: '' });
   expect(result.status).toBe(0);
-  expect(result.contents).toContain('\nCONSOLE_WEBHOOK_TESTER_ORIGIN=\n');
+  expect(result.stderr).toBe('');
+  expect(result.contents.startsWith(existing)).toBe(true);
+  expect(result.contents).not.toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN');
+  expect(result.contents.split('\n').filter(line => line.includes('=') && !line.split('=')[1])).toEqual([]);
+  expect(result.stdout).toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN: 0 origin(s)');
 });
 
 test.each(['*', 'https://one.example.test,https://two.example.test'])(

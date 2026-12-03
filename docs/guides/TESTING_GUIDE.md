@@ -178,6 +178,8 @@ Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 ENV_FILE=path/to/cloud-config npm run test:edge-smoke
 ```
 
+Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact deployed Console V2 HTTPS origin. The webhook preflight check fails without it. Loopback runs use a placeholder origin.
+
 ---
 
 ### 5) Load Tests (k6)
