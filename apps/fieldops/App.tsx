@@ -192,6 +192,7 @@ import {
   formatMoneyLabel,
   formatSettlementAmount,
   formatSettlementLabels,
+  formatSettlementState,
 } from "./src/mobile-shell-surface-helpers";
 import { buildRouteMapModel } from "./src/mobile-shell-route-map";
 import {
@@ -6570,7 +6571,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                       <Text style={styles.noticeSubtext}>{completionReadbackVerified
                         ? (completionReadbackQuery.data?.kind === "financial_amount_v1" ? strings.financialTasks.accepted : strings.actionFeedback.verifiedReadback) : strings.actionFeedback.pendingReadback}</Text>
                       {completionReadbackVerified && completionReadbackQuery.data?.settlementStatus ?
-                        <Text style={styles.noticeSubtext}>{strings.financialTasks.settlementStatus}: {completionReadbackQuery.data.settlementStatus}</Text> : null}
+                        <Text style={styles.noticeSubtext}>{strings.financialTasks.settlementStatus}: {formatSettlementState(completionReadbackQuery.data.settlementStatus, strings.settlements)}</Text> : null}
                       <Pressable accessibilityRole="button"
                         onPress={() => { void completionReadbackQuery.refetch(); }}>
                         <Text>{strings.actionFeedback.refreshReadback}</Text>
@@ -10441,7 +10442,7 @@ function SettlementSurfaceDetailExtensions({
 
   const isolate = (value: string) => locale === "ar" ? isolateFieldOpsValue(value) : value;
   const amountLabel = (value: number) => formatSettlementAmount(settlement.currency, value, locale);
-  const labels = formatSettlementLabels(detail, settlement, copy, locale);
+  const labels = formatSettlementLabels(settlement, copy, locale);
 
   const submitCount = React.useCallback(() => {
     if (isSubmittingCountRef.current) return;
@@ -10878,7 +10879,7 @@ function ResourceListView({
             if (surfaceKind === "settlements") {
               const fallbackId = pickResourceId(item, list.keys) ?? `settlement-${index + 1}`;
               const settlement = extractSettlementSnapshot(item, fallbackId);
-              const labels = formatSettlementLabels(item, settlement, strings.settlements, locale);
+              const labels = formatSettlementLabels(settlement, strings.settlements, locale);
               const { currency, expected, counted } = settlement;
               const expectedBadge = strings.settlements.expectedBadge.replace("{amount}", () =>
                 expected == null ? "-" : formatSettlementAmount(currency, expected, locale));

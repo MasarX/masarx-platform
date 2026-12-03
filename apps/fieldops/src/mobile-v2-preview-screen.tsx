@@ -5102,6 +5102,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2SettlementsScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               data={liveSettlements}
               refreshing={settlementsRpc.isFetching}
               onRefresh={() => { void settlementsRpc.refetch(); }}

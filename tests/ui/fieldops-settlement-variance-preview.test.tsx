@@ -10,6 +10,7 @@ import {
   extractSettlementSnapshot,
   formatSettlementAmount,
   formatSettlementLabels,
+  formatSettlementState,
 } from "../../apps/fieldops/src/mobile-shell-surface-helpers";
 import { isolateFieldOpsValue } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
 
@@ -102,9 +103,62 @@ test.each([
   expect(screen.queryByText(status)).toBeNull();
 });
 
-test("a settlement's own title wins over the catalog template and a missing state reads as open", () => {
-  expect(formatSettlementLabels({ name: "Synthetic batch" }, extractSettlementSnapshot({ name: "Synthetic batch" }, "synthetic"),
-    getFieldOpsStrings("ar").settlements, "ar")).toEqual({ title: "Synthetic batch", status: "مفتوحة" });
+test("the snapshot keeps a settlement's own title or null, and only the labels add the catalog template", () => {
+  const own = extractSettlementSnapshot({ name: "Synthetic batch" }, "synthetic");
+  expect(own.title).toBe("Synthetic batch");
+  expect(formatSettlementLabels(own, getFieldOpsStrings("ar").settlements, "ar")).toEqual({ title: "Synthetic batch", status: "مفتوحة" });
+  const untitled = extractSettlementSnapshot({ id: "stl-cod-1" }, "synthetic");
+  expect(untitled.title).toBeNull();
+  expect(formatSettlementLabels(untitled, getFieldOpsStrings("en").settlements, "en").title).toBe("Settlement stl-cod-1");
+});
+
+// The ID stays Latin (DESIGN.md "Keep identifiers in Latin characters"); amounts use the locale's digits.
+test.each([
+  ["en", "Settlement stl-cod-1", "SAR 1234"],
+  ["ar", "التسوية \u2068stl-cod-1\u2069", "\u2068SAR ١٢٣٤\u2069"],
+] as const)("legacy settlement in %s renders the catalog title beside the locale's amount digits", (locale, title, amount) => {
+  renderSettlement(locale, { id: "stl-cod-1", expected_amount: 1234, currency: "SAR" });
+
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByText(amount)).toBeTruthy();
+});
+
+function loadReadbackStatusLine() {
+  const app = resolve(__dirname, "../../apps/fieldops/App.tsx");
+  const source = ts.createSourceFile(app, readFileSync(app, "utf8"), ts.ScriptTarget.Latest, true);
+  let line: ts.ConditionalExpression | undefined;
+  // The innermost conditional that renders the settlement status is App's readback line.
+  const visit = (node: ts.Node): void => {
+    if (ts.isConditionalExpression(node) && node.whenTrue.getText(source).includes("strings.financialTasks.settlementStatus")) line = node;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!line) throw new Error("Missing completion readback settlement status line");
+  const compiled = ts.transpileModule(`(${line.getText(source)})`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  }).outputText;
+  return (locale: LocaleCode, settlementStatus: string) => runInNewContext(compiled, {
+    React,
+    Text: jest.requireActual("react-native-web").Text,
+    styles: {},
+    strings: getFieldOpsStrings(locale),
+    formatSettlementState,
+    completionReadbackVerified: true,
+    completionReadbackQuery: { data: { settlementStatus } },
+  }) as React.ReactElement;
+}
+
+const readbackStatusLine = loadReadbackStatusLine();
+
+test.each([
+  ["en", "posted", "Settlement status: Posted"],
+  ["en", "in_review", "Settlement status: Other status"],
+  ["ar", "posted", "حالة التسوية: مرحّلة"],
+  ["ar", "in_review", "حالة التسوية: حالة أخرى"],
+] as const)("the completion readback in %s labels settlement state %s from the catalog", (locale, status, text) => {
+  const { container } = render(readbackStatusLine(locale, status));
+
+  expect(container.textContent).toBe(text);
 });
 
 test.each([

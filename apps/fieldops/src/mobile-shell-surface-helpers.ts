@@ -34,7 +34,7 @@ export type AddressFieldSnapshot = {
 
 export type SettlementSnapshot = {
   id: string;
-  title: string;
+  title: string | null;
   status: string;
   currency: string;
   expected: number | null;
@@ -666,28 +666,22 @@ export function extractAddressFields(
   });
 }
 
-function settlementRecords(detail: JsonRecord) {
-  const paymentSummaryRecords = [
-    asRecord(asRecord(detail.settlement).payment_collection_summary),
-    asRecord(asRecord(detail.metadata).payment_collection_summary),
-    asRecord(asRecord(detail.payload).payment_collection_summary),
-  ];
-  const genericRecords = candidateRecords(detail);
-  return {
-    hasPaymentSummary: paymentSummaryRecords.some((record) => Object.keys(record).length > 0),
-    genericRecords,
-    records: [...paymentSummaryRecords, ...genericRecords],
-  };
-}
-
-const SETTLEMENT_TITLE_KEYS = ["title", "name", "label"];
-
 export function extractSettlementSnapshot(
   detailValue: unknown,
   fallbackId: string
 ): SettlementSnapshot {
   const detail = asRecord(detailValue);
-  const { hasPaymentSummary, genericRecords, records } = settlementRecords(detail);
+  const metadata = asRecord(detail.metadata);
+  const payload = asRecord(detail.payload);
+  const settlement = asRecord(detail.settlement);
+  const paymentSummaryRecords = [
+    asRecord(settlement.payment_collection_summary),
+    asRecord(metadata.payment_collection_summary),
+    asRecord(payload.payment_collection_summary),
+  ];
+  const hasPaymentSummary = paymentSummaryRecords.some((record) => Object.keys(record).length > 0);
+  const genericRecords = candidateRecords(detail);
+  const records = [...paymentSummaryRecords, ...genericRecords];
   const expected = pickAnyNumberFromRecords(records, [
     "expected",
     "expected_amount",
@@ -721,8 +715,8 @@ export function extractSettlementSnapshot(
 
   const id =
     pickAnyTextFromRecords(records, ["id", "settlement_id", "batch_id"]) ?? fallbackId;
-  const title =
-    pickAnyTextFromRecords(records, SETTLEMENT_TITLE_KEYS) ?? `Settlement ${id}`;
+  // The record's own title, or null; formatSettlementLabels owns the catalog fallback.
+  const title = pickAnyTextFromRecords(records, ["title", "name", "label"]) ?? null;
   const status = pickAnyTextFromRecords(records, ["status", "state"]) ?? "open";
   const currency = pickAnyTextFromRecords(records, ["currency", "currency_code"]) ?? "SAR";
 
@@ -745,18 +739,23 @@ export function formatSettlementAmount(currency: string, value: number, locale: 
   return locale === "ar" ? isolateFieldOpsValue(text) : text;
 }
 
-/** Catalog title and state label for a settlement; the record's own title wins over the template. */
+type SettlementStateCopy = { readonly states: Readonly<Record<string, string>>; readonly otherState: string };
+
+/** Catalog label for a `settlement_status` code; a code outside the catalog reads as the other-status label. */
+export function formatSettlementState(status: string, copy: SettlementStateCopy): string {
+  return Object.hasOwn(copy.states, status) ? copy.states[status]! : copy.otherState;
+}
+
+/** Title and state label for a settlement: the record's own title, else the catalog template. */
 export function formatSettlementLabels(
-  detailValue: unknown,
-  settlement: Pick<SettlementSnapshot, "id" | "status">,
-  copy: { readonly titleWithId: string; readonly states: Readonly<Record<string, string>>; readonly otherState: string },
+  settlement: Pick<SettlementSnapshot, "id" | "title" | "status">,
+  copy: SettlementStateCopy & { readonly titleWithId: string },
   locale: MobileLocaleMode,
 ): { title: string; status: string } {
   const id = locale === "ar" ? isolateFieldOpsValue(settlement.id) : settlement.id;
   return {
-    title: pickAnyTextFromRecords(settlementRecords(asRecord(detailValue)).records, SETTLEMENT_TITLE_KEYS)
-      ?? copy.titleWithId.replace("{id}", () => id),
-    status: Object.hasOwn(copy.states, settlement.status) ? copy.states[settlement.status]! : copy.otherState,
+    title: settlement.title ?? copy.titleWithId.replace("{id}", () => id),
+    status: formatSettlementState(settlement.status, copy),
   };
 }
 
