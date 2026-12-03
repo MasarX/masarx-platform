@@ -350,6 +350,8 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     const dev = render('dev');
     const stg = render('stg');
     expect(stg).toMatchObject({ name: `${dev.name.slice(0, -4)}-stg`, workers_dev: true, preview_urls: false });
+    expect(stg.triggers).toEqual({ crons: ['* * * * *'] });
+    expect(dev.triggers).toEqual(stg.triggers);
     expect(stg).not.toHaveProperty('routes');
     expect(stg).not.toHaveProperty('route');
     expect(stg.vars).toEqual({
