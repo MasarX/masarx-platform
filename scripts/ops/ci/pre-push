@@ -6,6 +6,11 @@ fail() {
     exit 1
 }
 
+remote_git() {
+    timeout --kill-after=5s 120s git "$@" </dev/null 2>/dev/null
+}
+
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
 remote=$2
 zero=0000000000000000000000000000000000000000
 default_base=
@@ -15,24 +20,22 @@ do
     checker=$(git config --local --path --get masarx.privacyChecker) || fail 'configure masarx.privacyChecker.'
     [ -f "$checker" ] || fail 'the configured deny checker is unavailable.'
 
-    head=$(git rev-parse --verify "$local_oid^{commit}" 2>/dev/null) ||
-        fail 'the outgoing ref does not resolve to a commit.'
     base=$remote_oid
     if [ "$base" = "$zero" ]; then
         if [ -z "$default_base" ]; then
-            advertised=$(git ls-remote --exit-code "$remote" HEAD </dev/null 2>/dev/null) ||
+            advertised=$(remote_git ls-remote --exit-code -- "$remote" HEAD) ||
                 fail 'cannot resolve the remote default branch.'
             default_base=${advertised%%[[:space:]]*}
         fi
         base=$default_base
     fi
     if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-        git fetch --quiet --no-tags --no-write-fetch-head "$remote" "$base" </dev/null 2>/dev/null ||
+        remote_git fetch --quiet --no-tags --no-write-fetch-head -- "$remote" "$base" ||
             fail 'cannot fetch the remote comparison commit.'
     fi
     base=$(git rev-parse --verify "$base^{commit}" 2>/dev/null) ||
         fail 'the remote comparison ref does not resolve to a commit.'
 
-    python -I -B "$checker" --repo . --base "$base" --head "$head" "--text=$remote_ref" </dev/null ||
+    python -I -B "$checker" --repo . --base "$base" --head "$local_oid" "--text=$remote_ref" </dev/null ||
         fail 'the deny checker reported a finding or could not finish.'
 done
