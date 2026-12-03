@@ -386,6 +386,15 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
+for (const file of [
+  'tests/integration/edge/api-caller-native-jwt.test.js',
+  'tests/integration/fieldops/fieldops-driver-go-live.test.js',
+  'tests/integration/helpers/integration-fixtures.js',
+]) {
+  assert.equal(select([file], 'pull_request').database, true, file);
+  assert.equal(select([file], 'merge_group').database, true, file);
+  assert.ok(resolveImpactSelectionForPaths(impactRegistry, [file]).selectedSuites.includes('integration'), file);
+}
 for (const file of edgeVerifierPaths) {
   const enabledGates = Object.entries(select([file]))
     .filter(([, enabled]) => enabled).map(([gate]) => gate);
