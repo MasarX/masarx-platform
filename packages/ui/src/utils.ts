@@ -135,6 +135,11 @@ export function isAuthorizationUiError(error: unknown): boolean {
   return code != null && AUTHORIZATION_UI_ERROR_CODES.has(String(code).trim().toUpperCase());
 }
 
+// A read the server refused (database permission, session or capability), as opposed to a failure worth retrying.
+export function isAccessRefusalUiError(error: unknown): boolean {
+  return isAuthorizationUiError(error) || isCapabilityDeniedMessage(getUiErrorMessage(error));
+}
+
 function normalizeCapabilityKeyCandidate(value: string | null): string | null {
   if (!value) return null;
   const trimmed = value.trim().toLowerCase();

@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { createUiClient } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
 import { unwrapMessagesImport } from "@masarx/config";
 import * as enRaw from "../../packages/config/messages/en.json";
@@ -11,6 +12,13 @@ import { MarketplaceRequestCreatePage } from "../../packages/ui/src/marketplace-
 import { ManualReviewQueuePage } from "../../packages/ui/src/manual-review-queue-page";
 import { MarketplaceParticipantRequestsPage } from "../../packages/ui/src/marketplace-participant-requests-page";
 import { TenantSignupRequestsPage } from "../../packages/ui/src/tenant-signup-requests-page";
+import { LabelDesignerPage } from "../../packages/ui/src/label-designer-page";
+import { ResourceImportPage } from "../../packages/ui/src/resource-import-page";
+import {
+  loadWorkflowTriggerContextLookupOptions,
+  useWorkflowTriggerContextLookups,
+  WorkflowTriggerContextPatchControls,
+} from "../../packages/ui/src/workflow-trigger-context-patch-controls";
 import ProviderRouteError from "../../apps/portal/app/marketplace/provider/error";
 import { renderWithIntl } from "./test-utils";
 
@@ -18,8 +26,23 @@ import { renderWithIntl } from "./test-utils";
 // not render as empty lists. On origin/main each page caught the rejection and resolved instead.
 
 const mockRefresh = jest.fn();
-jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mockRefresh }) }));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: mockRefresh }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@masarx/api", () => ({ ...jest.requireActual("@masarx/api"), createUiClient: jest.fn() }));
 jest.mock("@masarx/api/server", () => ({ createUiServerClient: jest.fn() }));
+jest.mock("@masarx/auth/browser", () => ({ createBrowserClient: () => ({
+  auth: { getSession: async () => ({ data: { session: { access_token: "synthetic-session" } } }) },
+  functions: { invoke: async () => ({ data: { ok: true, assets: [] } }) },
+}) }));
+jest.mock("../../packages/ui/src/label-designer/asset-manager", () => ({ AssetManager: () => null }));
+jest.mock("../../packages/ui/src/label-designer/effective-config-panel", () => ({ EffectiveConfigPanel: () => null }));
+jest.mock("../../packages/ui/src/tabular-file", () => ({ TABULAR_FILE_ACCEPT: ".csv,.xlsx" }));
+const mockParseTabularFile = jest.fn();
+jest.mock("../../packages/ui/src/resource-import/tabular-file-parser-worker-client", () => ({
+  parseTabularFileWithWorker: (...args: unknown[]) => mockParseTabularFile(...args),
+}));
 jest.mock("@masarx/auth/server", () => ({
   createServerReachableFetch: jest.fn(),
   getVerifiedAccessToken: jest.fn(),
@@ -38,7 +61,18 @@ const workboardText = ((en.ui as Tree).marketplace as Tree).providerWorkboard as
 const text = (path: string) =>
   path.split(".").reduce<string | Tree>((node, key) => (node as Tree)[key], workboardText) as string;
 
+const uiText = (path: string, values: Record<string, string> = {}) =>
+  Object.entries(values).reduce(
+    (message, [key, value]) => message.replace(`{${key}}`, value),
+    path.split(".").reduce<string | Tree>((node, key) => (node as Tree)[key], en.ui as Tree) as string,
+  );
+
 const readFailure = () => new Error("Synthetic read failure");
+// The two refusal shapes the shared classifier (isAccessRefusalUiError) recognises.
+const tableRefusal = () => Object.assign(new Error("permission denied for table synthetic_rows"), { code: "42501" });
+const capabilityRefusal = () => new Error("Capability denied: synthetic.read");
+const mockBrowserClient = (client: Record<string, unknown>) =>
+  jest.mocked(createUiClient).mockReturnValue(client as unknown as ReturnType<typeof createUiClient>);
 const mockClient = (client: Record<string, unknown>) =>
   jest.mocked(createUiServerClient).mockReturnValue(client as unknown as ReturnType<typeof createUiServerClient>);
 const lookups = (failing?: string) =>
@@ -49,6 +83,7 @@ const lookups = (failing?: string) =>
 
 beforeEach(() => {
   jest.mocked(createUiServerClient).mockReset();
+  jest.mocked(createUiClient).mockReset();
   mockRefresh.mockClear();
 });
 
@@ -131,5 +166,215 @@ describe("other pages that turned a failed read into empty data (#1526)", () => 
     }],
   ])("%s: a failed read rejects to the route error boundary", async (_name, renderPage) => {
     await expect(renderPage()).rejects.toThrow("Synthetic read failure");
+  });
+});
+
+// The three option lists that turned any failed read into an empty list (#1526 ruling): a refusal is
+// explained (disabled picker or denied state), a real failure shows the shared error state with Try again,
+// and a genuine empty result stays empty. On origin/main each `.catch` returned the empty list for both.
+describe("label designer bootstrap lists (#1526)", () => {
+  const lists = (overrides: Record<string, () => unknown> = {}) =>
+    jest.fn(async (resource: string) => {
+      const override = overrides[resource];
+      if (override) return override();
+      return { items: [] };
+    });
+  const designerClient = (listResource: jest.Mock, me: () => unknown = async () => ({ capabilities: [] })) => ({
+    rpc: jest.fn(async (name: string) =>
+      name === "label_designer_whoami"
+        ? { ok: true, organization_id: "org-1", can_read: true, can_write: true }
+        : { ok: true, value: {}, drafts: [] }),
+    me: jest.fn(me),
+    listResource,
+  });
+
+  it.each(["clients", "senders", "shipments", "me"])(
+    "a failed %s read shows the shared error state, and Try again reloads",
+    async (failing) => {
+      let failures = 1;
+      const fail = () => {
+        if (failures-- > 0) throw readFailure();
+        return failing === "me" ? { capabilities: [] } : { items: [] };
+      };
+      const listResource = lists(failing === "me" ? {} : { [failing]: fail });
+      mockBrowserClient(designerClient(listResource, failing === "me" ? async () => fail() : undefined));
+      renderWithIntl(<LabelDesignerPage appBasePath="/console" testIdPrefix="ld" />);
+
+      const errorState = await screen.findByTestId("ld-boot-error");
+      expect(screen.queryByTestId("ld-ready")).toBeNull();
+      fireEvent.click(within(errorState).getByRole("button", { name: uiText("feedback.error.action") }));
+      expect(await screen.findByTestId("ld-ready")).toBeInTheDocument();
+      expect(screen.queryByTestId("ld-boot-error")).toBeNull();
+    },
+  );
+
+  it("explains refused client, sender and shipment lists instead of showing them as empty", async () => {
+    mockBrowserClient(designerClient(lists({ clients: tableRefusal, senders: capabilityRefusal, shipments: tableRefusal })));
+    renderWithIntl(<LabelDesignerPage appBasePath="/console" testIdPrefix="ld" />);
+
+    await screen.findByTestId("ld-ready");
+    expect(screen.getByTestId("ld-scope-select")).toHaveAccessibleDescription(uiText("labelDesigner.scope.refused"));
+    const shipment = screen.getByTestId("ld-shipment");
+    expect(shipment).toBeDisabled();
+    expect(shipment).toHaveAccessibleDescription(uiText("labelDesigner.preview.shipmentsRefused"));
+    expect(screen.queryByTestId("ld-boot-error")).toBeNull();
+  });
+
+  it("keeps a genuinely empty result as an empty, enabled picker", async () => {
+    mockBrowserClient(designerClient(lists()));
+    renderWithIntl(<LabelDesignerPage appBasePath="/console" testIdPrefix="ld" />);
+
+    await screen.findByTestId("ld-ready");
+    expect(screen.getByTestId("ld-shipment")).toBeEnabled();
+    expect(screen.queryByText(uiText("labelDesigner.scope.refused"))).toBeNull();
+    expect(screen.queryByText(uiText("labelDesigner.preview.shipmentsRefused"))).toBeNull();
+  });
+});
+
+describe("workflow trigger context lookups (#1526)", () => {
+  const cp = (key: string) => uiText(`workflowStudio.triggers.contextPatch.${key}`);
+  type LookupClient = Parameters<typeof loadWorkflowTriggerContextLookupOptions>[0];
+  const lookupClient = (overrides: Record<string, () => unknown> = {}) => ({
+    listResource: jest.fn(async (resource: string) => overrides[resource]?.() ?? { items: [] }),
+    listLookupValues: jest.fn(async () => overrides.service_type?.() ?? []),
+  }) as unknown as LookupClient;
+  const controlProps = {
+    value: "{}", onChange: jest.fn(), label: "Context", hint: "", invalidContextPatchMessage: "bad",
+    formatLabel: "Format", resetLabel: "Reset", lookupTestId: "ctx",
+  };
+
+  it.each(["clients", "senders", "service_type"])("a failed %s read rejects instead of resolving empty", async (failing) => {
+    await expect(loadWorkflowTriggerContextLookupOptions(lookupClient({ [failing]: () => { throw readFailure(); } })))
+      .rejects.toThrow("Synthetic read failure");
+  });
+
+  it("marks refused lists and disables their pickers with an explanation", async () => {
+    const options = await loadWorkflowTriggerContextLookupOptions(
+      lookupClient({ senders: capabilityRefusal, service_type: tableRefusal }),
+    );
+    expect([...options.refused].sort()).toEqual(["senders", "serviceTypes"]);
+
+    render(<WorkflowTriggerContextPatchControls {...controlProps} lookupOptions={options} />);
+    const [client, sender, serviceType] = within(screen.getByTestId("ctx")).getAllByRole("combobox");
+    expect(client).toBeEnabled();
+    for (const picker of [sender, serviceType]) {
+      expect(picker).toBeDisabled();
+      expect(picker).toHaveAccessibleDescription(cp("refused"));
+    }
+  });
+
+  it("keeps genuinely empty lists empty, enabled and unexplained", async () => {
+    const options = await loadWorkflowTriggerContextLookupOptions(lookupClient());
+    expect(options).toMatchObject({ clients: [], senders: [], serviceTypes: [], refused: [], error: null });
+  });
+
+  it("shows the shared error state with Try again after a real failure, and the retry reloads", async () => {
+    let failures = 1;
+    mockBrowserClient(lookupClient({ clients: () => {
+      if (failures-- > 0) throw readFailure();
+      return { items: [{ id: "client-1", name: "Synthetic client" }] };
+    } }));
+    const { result } = renderHook(() => useWorkflowTriggerContextLookups(true));
+    await waitFor(() => expect(result.current.error).toBe(cp("loadFailed")));
+
+    render(<WorkflowTriggerContextPatchControls {...controlProps} lookupOptions={result.current} />);
+    const errorState = screen.getByTestId("ctx-error");
+    expect(errorState).toHaveTextContent(cp("loadFailed"));
+    act(() => {
+      fireEvent.click(within(errorState).getByRole("button", { name: uiText("feedback.error.action") }));
+    });
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.clients).toEqual([{ value: "client-1", label: "Synthetic client" }]);
+  });
+});
+
+describe("resource import reference picker (#1526)", () => {
+  const prepare = jest.fn();
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: jest.fn() });
+  });
+  const importClient = (listResource: jest.Mock) => ({
+    readRegistry: jest.fn().mockResolvedValue({
+      resources: [
+        {
+          key: "clients", label: "Clients", relation: "public.clients", id_column: "id", capability_read: "clients.read",
+          columns: [{ key: "id", label: "ID", edit_type: "uuid" }, { key: "name", label: "Name", edit_type: "text" }],
+        },
+        {
+          key: "shipments", label: "Shipments", relation: "public.shipments", capability_write: "shipments.write",
+          import: { enabled: true, capability: "shipments.write", default_write_mode: "create", accepted_formats: ["xlsx", "csv"] },
+          columns: [
+            {
+              key: "client_id", label: "Client", edit_type: "uuid",
+              import: { enabled: true, required: true, reference: { resource: "clients", id_column: "id", label_column: "name" } },
+            },
+            { key: "tracking_number", label: "Tracking Number", edit_type: "text", import: { enabled: true, required: true } },
+          ],
+        },
+      ],
+    }),
+    me: jest.fn().mockResolvedValue({ org: { id: "org-1" }, capabilities: ["shipments.write", "clients.read"] }),
+    resourceImports: { prepare, start: jest.fn(), getRun: jest.fn(), cancel: jest.fn() },
+    listResource,
+  });
+
+  async function openClientPicker(listResource: jest.Mock) {
+    mockBrowserClient(importClient(listResource));
+    mockParseTabularFile.mockResolvedValue({
+      format: "xlsx", fileName: "shipments.xlsx", workbookSheets: ["Sheet1"], selectedSheet: "Sheet1",
+      headers: ["Tracking Number"], rows: [{ "Tracking Number": "trk-1" }], totalRows: 1,
+    });
+    prepare.mockResolvedValue({
+      ok: true,
+      dry_run: {
+        run_id: "run-1", resource: "shipments", write_mode: "create", source_format: "xlsx", source_file_name: "shipments.xlsx",
+        sheet_name: "Sheet1", total_rows: 1, will_create: 0, will_update: 0, will_skip: 0, blocked_count: 1, warning_count: 0,
+        unresolved_targets: ["client_id"], unmatched_headers: [], rows: [{ row_number: 1, action: "block", execution_status: "blocked" }],
+      },
+      available_profiles: [],
+      resolved_rules: [{ source_column: "Tracking Number", target_field: "tracking_number", confidence: 0.98, source: "label", enabled: true }],
+    });
+    renderWithIntl(<ResourceImportPage appBasePath="/console" initialResourceKey="shipments" />);
+    await screen.findByTestId("resource-import-file-input");
+    const file = new File(["xlsx"], "shipments.xlsx");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new ArrayBuffer(16) });
+    fireEvent.change(screen.getByTestId("resource-import-file-input"), { target: { files: [file] } });
+    await waitFor(() => expect(prepare).toHaveBeenCalled());
+    fireEvent.change(screen.getByTestId("resource-import-mode-client_id"), { target: { value: "fixed" } });
+    await waitFor(() => expect(listResource).toHaveBeenCalledWith("clients", {}, 100, 0, expect.anything()));
+    return screen.getByTestId("resource-import-fixed-client_id");
+  }
+
+  it("a failed read shows the shared error state, and Try again reloads the options", async () => {
+    const listResource = jest.fn()
+      .mockRejectedValueOnce(readFailure())
+      .mockResolvedValue({ items: [{ id: "client-1", name: "Synthetic client" }] });
+    const picker = await openClientPicker(listResource);
+
+    const errorState = await within(picker).findByTestId("resource-import-fixed-client_id-error");
+    expect(errorState).toHaveTextContent(uiText("resourceImport.editor.referenceFailed", { resource: "Clients" }));
+    fireEvent.click(within(errorState).getByRole("button", { name: uiText("feedback.error.action") }));
+    await waitFor(() => expect(within(picker).queryByTestId("resource-import-fixed-client_id-error")).toBeNull());
+    expect(listResource.mock.calls.filter(([resource]) => resource === "clients")).toHaveLength(2);
+  });
+
+  it.each([["table permission", tableRefusal], ["capability", capabilityRefusal]])(
+    "a %s refusal disables the picker with an explanation instead of an empty list",
+    async (_name, refusal) => {
+      const picker = await openClientPicker(jest.fn().mockRejectedValue(refusal()));
+      const message = uiText("resourceImport.editor.referenceRefused", { resource: "Clients" });
+      expect(await within(picker).findByText(message)).toBeInTheDocument();
+      const combobox = within(picker).getByRole("combobox");
+      expect(combobox).toHaveAttribute("aria-disabled", "true");
+      expect(combobox).toHaveAccessibleDescription(message);
+      expect(within(picker).queryByTestId("resource-import-fixed-client_id-error")).toBeNull();
+    },
+  );
+
+  it("keeps a genuinely empty result as an empty picker with no error or refusal", async () => {
+    const picker = await openClientPicker(jest.fn().mockResolvedValue({ items: [] }));
+    await waitFor(() => expect(within(picker).getByRole("combobox")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(within(picker).queryByTestId("resource-import-fixed-client_id-error")).toBeNull();
+    expect(within(picker).queryByText(uiText("resourceImport.editor.referenceRefused", { resource: "Clients" }))).toBeNull();
   });
 });

@@ -34,6 +34,7 @@ import {
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { Combobox } from "./combobox";
+import { ErrorState } from "./error-state";
 import { Input } from "./input";
 import { LoadingState } from "./loading-state";
 import { PageHeader } from "./page-header";
@@ -47,6 +48,7 @@ import { buildHref } from "./url";
 import { createUiTranslator } from "./i18n";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
+import { isAccessRefusalUiError } from "./utils";
 import type { ComboboxOption } from "./use-combobox";
 import { buildResourceImportRecordHref, deriveResourceImportHandoffRows } from "./resource-import-handoff";
 
@@ -76,6 +78,8 @@ type ReferenceOptionState = {
   loading: boolean;
   loaded?: boolean;
   options: ComboboxOption[];
+  // Why a load ended without options: the server refused it, or it failed and can be retried (#1526).
+  failure?: "refused" | "failed";
 };
 
 type RowOverrideMap = Record<string, Record<string, string>>;
@@ -224,7 +228,7 @@ type ImportValueEditorProps = {
   registry: UiReadRegistry | null;
   value: string;
   onChange: (value: string) => void;
-  ensureReferenceOptions: (column: UiReadColumn, filters?: Record<string, string>) => void;
+  ensureReferenceOptions: (column: UiReadColumn, filters?: Record<string, string>, retry?: boolean) => void;
   referenceOptions: ReferenceOptionState | null;
   referenceFilters?: Record<string, string>;
   testId?: string;
@@ -306,18 +310,32 @@ function ImportValueEditor({
       normalizedValue && !options.some((option) => option.value === normalizedValue)
         ? [{ value: normalizedValue, label: normalizedValue }, ...options]
         : options;
+    const resourceLabel = targetResource.label ?? targetResource.key;
+    const refused = referenceOptions?.failure === "refused";
+    const refusedId = testId ? `${testId}-refused` : undefined;
     return (
-      <div data-testid={testId}>
+      <div data-testid={testId} className="space-y-2">
         <Combobox
           mode="single"
           options={comboboxOptions}
           value={value}
           onChange={(nextValue) => onChange(String(nextValue ?? ""))}
           loading={referenceOptions?.loading ?? false}
-          disabled={disabled}
+          disabled={disabled || refused}
+          aria-describedby={refused ? refusedId : undefined}
           placeholder={placeholder}
-          emptyMessage={tr("noReferenceResults", { resource: targetResource.label ?? targetResource.key })}
+          emptyMessage={tr("noReferenceResults", { resource: resourceLabel })}
         />
+        {refused ? (
+          <p id={refusedId} className="text-xs text-ui-muted">{tr("referenceRefused", { resource: resourceLabel })}</p>
+        ) : referenceOptions?.failure === "failed" ? (
+          <ErrorState
+            variant="inline"
+            title={tr("referenceFailed", { resource: resourceLabel })}
+            onAction={() => ensureReferenceOptions(column, normalizeReferenceFilters(referenceFilters ?? {}), true)}
+            testId={testId ? `${testId}-error` : undefined}
+          />
+        ) : null}
       </div>
     );
   }
@@ -932,18 +950,18 @@ export function ResourceImportPage({
   }, [appBasePath, effectiveResourceKey, returnHref]);
 
   const ensureReferenceOptions = React.useCallback(
-    (column: UiReadColumn, filters: Record<string, string> = {}) => {
+    (column: UiReadColumn, filters: Record<string, string> = {}, retry = false) => {
       const reference = resolveImportReference(column);
       if (!reference) return;
       const targetResource = resolveReferenceTargetResource(registry, column);
       if (!targetResource) return;
       const normalizedFilters = normalizeReferenceFilters(filters);
       const cacheKey = buildReferenceOptionCacheKey(reference.resource, normalizedFilters);
-      if (admittedReferenceOptionKeysRef.current.has(cacheKey)) return;
+      if (!retry && admittedReferenceOptionKeysRef.current.has(cacheKey)) return;
       admittedReferenceOptionKeysRef.current.add(cacheKey);
       setReferenceOptionCache((current) => {
         const existing = current[cacheKey];
-        if (existing?.loading || existing?.loaded) {
+        if (existing?.loading || (existing?.loaded && !retry)) {
           return current;
         }
         return {
@@ -988,13 +1006,15 @@ export function ResourceImportPage({
             },
           }));
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          const failure: ReferenceOptionState["failure"] = isAccessRefusalUiError(error) ? "refused" : "failed";
           setReferenceOptionCache((current) => ({
             ...current,
             [cacheKey]: {
               loading: false,
               options: current[cacheKey]?.options ?? [],
               loaded: true,
+              failure,
             },
           }));
         });
