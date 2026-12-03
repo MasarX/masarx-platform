@@ -315,10 +315,13 @@ test('the pinned Playwright worker reports known errors without forwarding priva
         });
       `);
     }
+    const env = { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary };
+    // The separate Playwright process must not inherit Jest's worker marker.
+    delete env.JEST_WORKER_ID;
     const result = spawnSync(process.execPath, [
       require.resolve('@playwright/test/cli'), 'test', '--config', config, '--project', 'desktop-light',
     ], {
-      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary },
+      env,
       stdio: 'ignore',
       timeout: 20_000,
     });
