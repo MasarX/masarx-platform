@@ -137,6 +137,8 @@ npm run test:unit
 
 Use this when editing scripts, plan tooling, or small helpers.
 
+The [Arabic label regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) uses the locked Noto Sans Arabic WOFF fixture and checks that the renderer writes a PDF with an embedded TrueType font. An encoder failure returns a classified job failure with an `x-correlation-id` and does not upload a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) checks storage, shaping and right-to-left order on the Edge runtime.
+
 ---
 
 ### 2) pgTAP (schema + RLS verification)

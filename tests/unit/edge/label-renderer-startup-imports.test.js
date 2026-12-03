@@ -8,27 +8,28 @@ const source = fs.readFileSync(filename, 'utf8');
 const pdfSpecifier = 'npm:pdf-lib@1.17.1';
 const heavy = [
   pdfSpecifier, 'npm:qrcode-generator@1.5.2',
-  'npm:@pdf-lib/fontkit@1.1.1', 'npm:bidi-js@1.1.0', 'npm:bwip-js@4.11.2',
+  'npm:fontkit@2.0.4', 'npm:bidi-js@1.1.0', 'npm:bwip-js@4.11.2',
 ];
 let cors;
-let classifyError;
+let edgeHelpers;
 let errorResponse;
 
 beforeAll(async () => {
   cors = await import('../../../supabase/functions/_shared/cors.mjs');
-  ({ classifyError } = await import('../../../supabase/functions/_shared/mod.mjs'));
+  edgeHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   errorResponse = await import('../../../supabase/functions/label-renderer/error-response.mjs');
 });
 
 // Execute the real entrypoint and private construction boundaries with substituted
 // external modules. This is isolate-loading proof, not native JWT/PDF/DB proof.
-function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch, File, authorized = false, setTimeout: schedule = setTimeout } = {}) {
+function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFailure, env = {}, client, fetch, File,
+  authorized = false, setTimeout: schedule = setTimeout } = {}) {
   const imports = [];
   const reachedPdf = new Error('fixture reached PDF construction');
   const createPdf = jest.fn(() => { throw reachedPdf; });
   const bidiFactory = jest.fn(() => {
     if (bidiFailure) throw bidiFailure;
-    return { getEmbeddingLevels() {}, getReorderedString: value => value };
+    return bidiModule ? bidiModule() : { getEmbeddingLevels() {}, getReorderedString: value => value };
   });
   const authorize = jest.fn(() => authorized ? { ok: true } : { ok: false, status: 401, message: 'Authentication required' });
   const logStructured = jest.fn();
@@ -56,7 +57,7 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
       if (client) return client;
       throw new Error('unexpected database access');
     }) },
-    './_shared/mod.mjs': { classifyError, logStructured, readEnv: key => env[key] ?? '' },
+    './_shared/mod.mjs': { ...edgeHelpers, logStructured, readEnv: key => env[key] ?? '' },
     './_shared/cors.mjs': cors,
     './error-response.mjs': errorResponse,
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
@@ -66,11 +67,12 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
     '../_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
     [pdfSpecifier]: pdf,
     'npm:qrcode-generator@1.5.2': { default: jest.fn() },
-    'npm:@pdf-lib/fontkit@1.1.1': { default: {} },
+    'npm:fontkit@2.0.4': fontModule,
     'npm:bidi-js@1.1.0': { default: bidiFactory },
   };
   execute(specifier => {
     if (heavy.includes(specifier)) imports.push(specifier);
+    if (specifier === 'node:stream') return require('node:stream');
     if (specifier === './barcode.ts') return require('../../../supabase/functions/label-renderer/barcode');
     if (specifier === 'npm:bwip-js@4.11.2') return { default: require('bwip-js') };
     if (!Object.hasOwn(mocks, specifier)) throw new Error('Unexpected module: ' + specifier);
@@ -78,6 +80,21 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
     return mocks[specifier];
   }, module, module.exports);
   return { api: module.exports, handler, imports, createPdf, bidiFactory, reachedPdf, authorize, logStructured };
+}
+
+function rendererPdfModule(pdf) {
+  return {
+    ...pdf,
+    PDFDocument: {
+      async create() {
+        const doc = await pdf.PDFDocument.create();
+        const addPage = doc.addPage.bind(doc);
+        // pdf-lib validates page-size arrays against its own realm.
+        doc.addPage = page => addPage(Array.isArray(page) ? Array.from(page) : page);
+        return doc;
+      },
+    },
+  };
 }
 
 describe('label renderer CORS', () => {
@@ -188,18 +205,7 @@ describe('label renderer internal errors', () => {
     const File = jest.fn(() => { throw fileFailure; });
     const pdf = require('pdf-lib');
     const renderer = loadRenderer({
-      pdfModule: {
-        ...pdf,
-        PDFDocument: {
-          async create() {
-            const doc = await pdf.PDFDocument.create();
-            const addPage = doc.addPage.bind(doc);
-            // pdf-lib validates page-size arrays against its own realm.
-            doc.addPage = page => addPage(Array.isArray(page) ? Array.from(page) : page);
-            return doc;
-          },
-        },
-      },
+      pdfModule: rendererPdfModule(pdf),
       env: { ...previewEnv, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
       client: {
         rpc: jest.fn(name => ({
@@ -503,6 +509,86 @@ describe('label renderer response privacy', () => {
       : { status: 'failed', reason: 'compose_label_payload_failed', error_class: '42501' };
     expectSafe(result, 200, resultFields);
     expect(JSON.stringify(rpc.mock.calls)).not.toContain(upstreamText);
+  });
+
+  test.each(['embedded font', 'encoder error'])('renders the Arabic label fixture with %s', async result => {
+    const pdf = require('pdf-lib');
+    const fontkit = require('fontkit');
+    const fontBytes = fs.readFileSync(require.resolve('@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff'));
+    const orgId = '22d717aa-49fc-4ac2-9bd2-b100fd7a3d11';
+    const requestId = '3907cb15-6dba-4564-b5b8-c35cdd974376';
+    const fontAsset = `${orgId}/arabic-label.woff`;
+    const arabicJob = { ...job, organization_id: orgId };
+    const arabicComposed = {
+      job: { ...arabicJob, template: { renderer_config: { blocks: [
+        { type: 'text', x: 24, y: 24, width: 240, height: 24, font_size: 12, value_path: 'shipment_metadata.label_text' },
+      ] } } },
+      payload: {
+        shipment_metadata: { label_text: 'ID سم' },
+        label_render_policy: { arabic: { enabled: true, direction: 'rtl', font_asset_regular: fontAsset } },
+      },
+    };
+    const encodeFailure = jest.fn(() => { throw new RangeError(upstreamText); });
+    const fontModule = result === 'embedded font' ? fontkit : {
+      create(bytes) {
+        const font = fontkit.create(bytes);
+        const createSubset = font.createSubset.bind(font);
+        font.createSubset = () => Object.assign(createSubset(), { encode: encodeFailure });
+        return font;
+      },
+    };
+    const storage = jest.fn(async url => url.endsWith(fontAsset) ? new Response(fontBytes) : Response.json({}));
+    const renderer = loadRenderer({
+      env: { ...env, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
+      authorized: true,
+      client: {
+        rpc(name) {
+          if (name === 'lease_label_job') return { single: async () => success(arabicJob) };
+          if (name === 'compose_label_payload') return { single: async () => success(arabicComposed) };
+          return success();
+        },
+        from: () => ({ insert: async () => success() }),
+      },
+      pdfModule: rendererPdfModule(pdf),
+      bidiModule: require('bidi-js'),
+      fontModule,
+      fetch: storage,
+      File: require('node:buffer').File,
+    });
+    const response = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-correlation-id': requestId },
+      body: JSON.stringify({ organization_id: orgId, job_id: arabicJob.id }),
+    }));
+    const body = await response.json();
+    const upload = storage.mock.calls.find(([, options]) => options.method === 'PUT');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-correlation-id')).toBe(requestId);
+    if (result === 'encoder error') {
+      expect(encodeFailure).toHaveBeenCalledTimes(1);
+      expectSafe({ statusCode: response.status, body }, 200, {
+        status: 'failed', reason: 'label_render_failed', error_class: 'unknown',
+      });
+      expect(upload).toBeUndefined();
+      return;
+    }
+
+    expect(body.status).toBe('ok');
+    expect(upload).toBeDefined();
+    const document = await pdf.PDFDocument.load(await upload[1].body.arrayBuffer());
+    expect(document.getPageCount()).toBe(1);
+    const { PDFName, PDFDict, PDFArray, PDFRawStream, decodePDFRawStream } = pdf;
+    const page = document.getPage(0).node;
+    const fonts = page.Resources().lookup(PDFName.of('Font'), PDFDict);
+    const [arabicFontName, arabicFontRef] = fonts.entries().find(([, ref]) =>
+      document.context.lookup(ref, PDFDict).get(PDFName.of('Subtype')) === PDFName.of('Type0'));
+    const arabicFont = document.context.lookup(arabicFontRef, PDFDict);
+    const descendant = arabicFont.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict);
+    const descriptor = descendant.lookup(PDFName.of('FontDescriptor'), PDFDict);
+    const embedded = descriptor.lookup(PDFName.of('FontFile2'), PDFRawStream);
+    expect(fontkit.create(decodePDFRawStream(embedded).decode()).numGlyphs).toBeGreaterThan(2);
+    const stream = page.lookup(PDFName.of('Contents'), PDFArray).lookup(0, PDFRawStream);
+    expect(Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii')).toContain(`${arabicFontName} 12 Tf`);
   });
 });
 
