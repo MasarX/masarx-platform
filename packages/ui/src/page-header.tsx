@@ -23,7 +23,7 @@ export function PageHeader({
     <div className="mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-ui-accent/15 pb-4">
       <div className="min-w-0">
         {eyebrowNodes.length > 0 ? (
-          <div className="text-[11px] font-medium text-ui-accent/70">{eyebrowNodes}</div>
+          <div className="text-xs font-medium text-ui-accent/70">{eyebrowNodes}</div>
         ) : null}
         <h1
           className={[

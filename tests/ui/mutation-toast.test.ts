@@ -30,10 +30,11 @@ describe("withMutationToast", () => {
     expect(toastFn).toHaveBeenCalledTimes(1);
     expect(toastFn).toHaveBeenCalledWith({
       title: "Save failed",
-      description: "network error",
+      description: "Something went wrong. Try again.",
       tone: "error",
       durationMs: 10000,
     });
+    expect(JSON.stringify(toastFn.mock.calls)).not.toContain("network error");
   });
 
   test("uses default messages when none provided", async () => {
@@ -55,10 +56,11 @@ describe("withMutationToast", () => {
 
     expect(toastFn).toHaveBeenCalledWith(
       expect.objectContaining({
-        description: "string error",
+        description: "Something went wrong. Try again.",
         tone: "error",
       })
     );
+    expect(JSON.stringify(toastFn.mock.calls)).not.toContain("string error");
   });
 
   test("returns the resolved value from the promise", async () => {

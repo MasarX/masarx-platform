@@ -205,7 +205,7 @@ export function TableColumnPanel({
                 >
                   {isPinned ? t("columns.unpin") : t("columns.pin")}
                 </Button>
-                <label className="flex items-center gap-2 text-[10px] font-medium text-ui-muted">
+                <label className="flex items-center gap-2 text-xs font-medium text-ui-muted">
                   <span>{t("columns.width")}</span>
                   <Input
                     type="number"
@@ -268,7 +268,7 @@ export function TableColumnPanel({
         {t("density.title")}
       </div>
       <label className="mt-2 flex min-w-[220px] flex-1 flex-col gap-2">
-        <span className="text-[10px] font-medium text-ui-muted">
+        <span className="text-xs font-medium text-ui-muted">
           {t("density.label")}
         </span>
         <Select
@@ -288,7 +288,7 @@ export function TableColumnPanel({
         {t("openMode.title")}
       </div>
       <label className="mt-2 flex min-w-[220px] flex-1 flex-col gap-2">
-        <span className="text-[10px] font-medium text-ui-muted">
+        <span className="text-xs font-medium text-ui-muted">
           {t("openMode.label")}
         </span>
         <Select
@@ -360,7 +360,7 @@ export function TableColumnPanel({
             {t("paging.title")}
           </div>
           {paginationModeOptions.length > 1 ? (
-            <label className="mt-2 flex min-w-[220px] flex-1 flex-col gap-2 text-[10px] font-medium text-ui-muted">
+            <label className="mt-2 flex min-w-[220px] flex-1 flex-col gap-2 text-xs font-medium text-ui-muted">
               <span>{t("paging.modeLabel")}</span>
               <Select
                 value={paginationMode}
@@ -383,7 +383,7 @@ export function TableColumnPanel({
               {paginationMode === "client" ? t("paging.client") : t("paging.server")}
             </div>
           )}
-          <label className="mt-2 flex min-w-[220px] flex-1 flex-col gap-2 text-[10px] font-medium text-ui-muted">
+          <label className="mt-2 flex min-w-[220px] flex-1 flex-col gap-2 text-xs font-medium text-ui-muted">
             <span>{t("paging.size")}</span>
             <Select
               value={pageSize ?? ""}

@@ -85,7 +85,7 @@ export function ResourceDetailNavigation({
         </svg>
       </Button>
       {positionLabel ? (
-        <span className="text-[11px] tabular-nums text-ui-muted">{positionLabel}</span>
+        <span className="text-xs tabular-nums text-ui-muted">{positionLabel}</span>
       ) : null}
       <Button
         type="button"

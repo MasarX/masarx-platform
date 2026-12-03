@@ -68,7 +68,7 @@ export function TableAnalyticsPanel({
           aria-label={t("analytics.title")}
         >
           <table className="min-w-full border-collapse text-left text-xs">
-            <thead className="text-[10px] font-medium text-ui-muted">
+            <thead className="text-xs font-medium text-ui-muted">
               <tr>
                 <th className="px-3 py-2 font-medium">
                   {t("analytics.columns.column")}
@@ -181,7 +181,7 @@ export function TableAnalyticsPanel({
               aria-label={t("analytics.selectedTitle")}
             >
               <table className="min-w-full border-collapse text-left text-xs">
-                <thead className="text-[10px] font-medium text-ui-muted">
+                <thead className="text-xs font-medium text-ui-muted">
                   <tr>
                     <th className="px-3 py-2 font-medium">
                       {t("analytics.columns.column")}
