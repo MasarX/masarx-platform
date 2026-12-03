@@ -1036,8 +1036,9 @@ jobs:
           const attempt = Number(GITHUB_RUN_ATTEMPT);
           const readJobs = number => {
             const endpoint = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${number}/jobs?per_page=100`;
-            const response = spawnSync('gh', ['api', endpoint], { encoding: 'utf8', timeout: 5000 });
-            if (response.status !== 0) throw new Error('Job history unavailable');
+            // Listing the in-progress attempt took 3 s unloaded and over 5 s on a busy hosted run (#1571).
+            const response = spawnSync('gh', ['api', endpoint], { encoding: 'utf8', timeout: 30000 });
+            if (response.status !== 0) throw new Error(`Job history unavailable (${response.error?.code ?? `exit ${response.status}`})`);
             const { jobs, total_count } = JSON.parse(response.stdout);
             if (total_count !== jobs.length || jobs.some(job => String(job.run_id) !== GITHUB_RUN_ID
                 || job.run_attempt !== number || job.head_sha !== RUN_HEAD)) {
@@ -1066,8 +1067,8 @@ jobs:
             if (verified && producerExecutions(prior) === producerExecutions(readJobs(attempt))) {
               appendFileSync(GITHUB_OUTPUT, 'reuse=true\n');
             }
-          } catch {
-            console.log('Verified database coverage could not be reused. Running the full coverage check.');
+          } catch (error) {
+            console.log(`Verified database coverage could not be reused: ${error.message}. Running the full coverage check.`);
           }
           NODE
       - name: Accept previously verified database coverage

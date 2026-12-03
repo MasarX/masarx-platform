@@ -520,8 +520,9 @@ unzip() { printf 'unpacked\n'; }
     ['producer re-execution', { reran: true }, false],
     ['missing producer record', { missing: true }, false],
     ['wrong head', { wrongHead: true }, false],
-    ['failed history request', { unavailable: true }, false],
-  ])('checks database evidence for %s', (_label, fixture, expected) => {
+    ['failed history request', { unavailable: true }, false, 'Job history unavailable (exit 1)'],
+    ['timed-out history request', { timedOut: true }, false, 'Job history unavailable (ETIMEDOUT)'],
+  ])('checks database evidence for %s', (_label, fixture, expected, reason) => {
     const { steps } = workflow.jobs['ci-gate'];
     const check = steps.find(step => step.id === 'prior-coverage');
     const program = check.run.split('\n').slice(1, -2).join('\n');
@@ -544,9 +545,12 @@ unzip() { printf 'unpacked\n'; }
     ];
     if (fixture.missing) current.shift();
     const appendFileSync = jest.fn();
-    const spawnSync = jest.fn((command, [verb, endpoint]) => {
+    const log = jest.fn();
+    const spawnSync = jest.fn((command, [verb, endpoint], options) => {
       expect(command).toBe('gh');
       expect(verb).toBe('api');
+      expect(options.timeout).toBe(30000);
+      if (fixture.timedOut) return { status: null, error: { code: 'ETIMEDOUT' } };
       const attempt = endpoint.endsWith('/attempts/1/jobs?per_page=100') ? 1 : 2;
       const jobs = (attempt === 1 ? prior : current).map(job => ({ ...job, run_attempt: attempt }));
       return fixture.unavailable ? { status: 1 } : { status: 0, stdout: JSON.stringify({ jobs, total_count: jobs.length }) };
@@ -555,9 +559,10 @@ unzip() { printf 'unpacked\n'; }
       require: id => id === 'node:fs' ? { appendFileSync } : { spawnSync },
       process: { env: { GITHUB_REPOSITORY: 'fixture/repo', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '2',
         RUN_HEAD: head, GITHUB_OUTPUT: 'output' } },
-      console: { log: jest.fn() },
+      console: { log },
     }, { timeout: 1000 });
     expect(appendFileSync.mock.calls).toEqual(expected ? [['output', 'reuse=true\n' ]] : []);
+    if (reason) expect(log.mock.calls[0][0]).toContain(reason);
   });
 
   test('shares UI setup while keeping typecheck selection independent', () => {
