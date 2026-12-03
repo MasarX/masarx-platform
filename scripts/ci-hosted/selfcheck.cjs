@@ -216,7 +216,8 @@ const journeyGates = [
   'signed_in_browser', 'fieldops_android_detox', 'fieldops_android_detox_writes',
 ];
 const affected = files => Object.entries(select(files))
-  .filter(([gate, enabled]) => enabled && !journeyGates.includes(gate)).map(([gate]) => gate);
+  .filter(([gate, enabled]) => enabled && ![...journeyGates, 'landing_e2e', 'console_v2_e2e'].includes(gate))
+  .map(([gate]) => gate);
 for (const file of ['AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md']) {
   assert.deepEqual(affected([file]), ['unit'], file);
 }

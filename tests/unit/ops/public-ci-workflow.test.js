@@ -359,7 +359,7 @@ unzip() { printf 'unpacked\n'; }
       'build-console': { 'Build and measure Console V2': gate },
       'build-portal-landing': { 'Build present portal': `steps.subject.outputs.portal == 'true' && ${gate}` },
       e2e: {
-        'Run browser tests: synthetic local landing suite': `steps.subject.outputs.present == 'true' && ${gate}`,
+        'Run browser tests: synthetic local landing suite': `steps.landing.outputs.present == 'true' && ${gate}`,
         'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
@@ -523,6 +523,12 @@ unzip() { printf 'unpacked\n'; }
     // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
     expect(timeout).toBe(12);
     expect(landing.id).toBe('landing_e2e');
+    expect(steps.find(step => step.id === 'landing').if)
+      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.landing_e2e != 'false' }}");
+    expect(steps.find(step => step.id === 'console').if)
+      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.console_v2_e2e != 'false' }}");
+    expect(steps.find(step => step.id === 'subject').if)
+      .toBe("steps.landing.outputs.present == 'true' || steps.console.outputs.present == 'true'");
     expect(consoleSeed.id).toBe('console_seed_e2e');
     expect(screen).toEqual({
       name: 'Screen Playwright failure output',

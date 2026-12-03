@@ -221,6 +221,8 @@ jobs:
       build_portal: ${{ steps.changes.outputs.build_portal }}
       build_landing: ${{ steps.changes.outputs.build_landing }}
       e2e: ${{ steps.changes.outputs.e2e }}
+      landing_e2e: ${{ steps.changes.outputs.landing_e2e }}
+      console_v2_e2e: ${{ steps.changes.outputs.console_v2_e2e }}
       signed_in_browser: ${{ steps.changes.outputs.signed_in_browser }}
       fieldops_android_detox: ${{ steps.changes.outputs.fieldops_android_detox }}
       fieldops_android_detox_writes: ${{ steps.changes.outputs.fieldops_android_detox_writes }}
@@ -774,25 +776,31 @@ jobs:
           fetch-depth: 1
       - *timing_begin
       - name: Detect landing browser subject
-        id: subject
+        id: landing
+        if: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.landing_e2e != 'false' }}
         run: node scripts/ci-hosted/tasks.cjs detect landing
       - name: Detect Console V2 browser subject
         id: console
+        if: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.console_v2_e2e != 'false' }}
         run: node scripts/ci-hosted/tasks.cjs detect apps/console-v2
+      - name: Select required browser workspace
+        id: subject
+        if: steps.landing.outputs.present == 'true' || steps.console.outputs.present == 'true'
+        run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - *setup_npm
       - *timing_install
       - *install_locked
       - name: Install lockfile-selected Chromium
         id: chromium
-        if: steps.subject.outputs.present == 'true' || steps.console.outputs.present == 'true'
+        if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - *timing_work
       - name: 'Run browser tests: synthetic local landing suite'
         timeout-minutes: 3
         id: landing_e2e
-        if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
+        if: steps.landing.outputs.present == 'true' && steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs landing-e2e
       - name: Report Landing speed measurements
         if: ${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}

@@ -1,7 +1,8 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
 
-const gates = ['database', 'typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'e2e'];
+const gates = ['database', 'typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'e2e',
+  'landing_e2e', 'console_v2_e2e'];
 const state = (value, journeys = Object.fromEntries(Object.keys(journeyInputs).map(gate => [gate, value]))) => ({
   ...Object.fromEntries(gates.map(gate => [gate, value])),
   ...journeys,
@@ -163,23 +164,24 @@ function select(files, event = 'pull_request') {
       const [, app] = file.split('/');
       affected.typecheck = affected.unit = affected.ui = true;
       if (app === 'console' || app === 'portal') affected[`build_${app}`] = true;
-      else if (app === 'landing') affected.build_landing = affected.e2e = true;
+      else if (app === 'console-v2') affected.build_console = affected.e2e = affected.console_v2_e2e = true;
+      else if (app === 'landing') affected.build_landing = affected.e2e = affected.landing_e2e = true;
       else if (app === 'fieldops') {
         // FieldOps has no hosted build target.
         affected.build_console = affected.build_portal = affected.build_landing = true;
       } else return state(true, journeys);
     } else if (file === 'scripts/frontend/design-speed-budgets.cjs') {
-      affected.unit = affected.build_console = affected.build_portal = affected.e2e = true;
+      affected.unit = affected.build_console = affected.build_portal = affected.e2e = affected.landing_e2e = affected.console_v2_e2e = true;
     } else if (file.startsWith('tests/speed-e2e/')) {
       affected.build_console = affected.build_portal = true;
     } else if (/^docs\/marketing\/(?:landing-v2|brand)\/|^scripts\/frontend\/(?:build|serve)-landing\.js$/.test(file)) {
-      affected.unit = affected.build_landing = affected.e2e = true;
+      affected.unit = affected.build_landing = affected.e2e = affected.landing_e2e = true;
     } else if (/^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)) affected.unit = true;
     else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file)) affected.unit = affected.ui = true;
     else if (/^(?:tests\/unit|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)) affected.unit = true;
     else if (file.startsWith('tests/ui/')) affected.unit = affected.ui = true;
     else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
-    else if (/^tests\/landing-e2e\/|^playwright\.landing\.config\.ts$/.test(file)) affected.unit = affected.e2e = true;
+    else if (/^tests\/landing-e2e\/|^playwright\.landing\.config\.ts$/.test(file)) affected.unit = affected.e2e = affected.landing_e2e = true;
     else return state(true, journeys);
   }
   return affected;
