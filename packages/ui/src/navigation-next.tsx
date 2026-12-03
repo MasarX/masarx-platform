@@ -372,7 +372,7 @@ export function NavigationNext({
         >
           <span className="truncate">{t("searchPlaceholder")}</span>
           {commandShortcutLabel ? (
-            <span className="rounded border border-ui-accent/20 bg-ui-accent-soft/20 px-2 py-0.5 text-[10px] text-ui-accent">
+            <span className="rounded border border-ui-accent/20 bg-ui-accent-soft/20 px-2 py-0.5 text-xs text-ui-accent">
               {commandShortcutLabel}
             </span>
           ) : null}

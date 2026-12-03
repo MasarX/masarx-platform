@@ -7,7 +7,6 @@ import * as React from "react";
 import { computeContrastRatio } from "../../../apps/fieldops/src/mobile-a11y-audit";
 import { AR_STRINGS } from "../../../apps/fieldops/src/i18n/strings-ar";
 import { EN_STRINGS } from "../../../apps/fieldops/src/i18n/strings-en";
-import { formatMobileV2CurrencyCompact } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import { MOBILE_V2_THEMES, type MobileV2Theme } from "../../../apps/fieldops/src/mobile-v2-themes";
 import type { MobileV2CodLedgerScreenProps } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
 
@@ -113,7 +112,7 @@ describe("FieldOps V2 COD ledger summary (#1110, #1111)", () => {
     expect(AR_STRINGS.codLedger).toEqual({ collected: "المحصّل", expected: "المتوقع", variance: "الفرق" });
     expect(EN_STRINGS.codLedger).toEqual({ collected: "Collected", expected: "Expected", variance: "Variance" });
     const texts = renderSummary(MOBILE_V2_THEMES.light, "ar", {}).map((e) => e.props.children);
-    expect(texts.slice(0, 6)).toEqual(["المحصّل", "0", "المتوقع", "0", "الفرق", "0"]);
+    expect(texts.slice(0, 6)).toEqual(["المحصّل", "٠", "المتوقع", "٠", "الفرق", "٠"]);
     for (const english of ["Collected", "Expected", "Variance"]) expect(texts).not.toContain(english);
   });
 
@@ -127,10 +126,10 @@ describe("FieldOps V2 COD ledger summary (#1110, #1111)", () => {
     ],
   };
   const CASES = [
-    ["balanced", BALANCED, "0"],
-    ["short", SHORT, (-10).toLocaleString()],
-    ["balanced mixed-currency", MIXED, formatMobileV2CurrencyCompact(0, "AED")],
-    ["over mixed-currency", MIXED, `+${formatMobileV2CurrencyCompact(10, "SAR")}`],
+    ["balanced", BALANCED, "٠"],
+    ["short", SHORT, new Intl.NumberFormat("ar", { numberingSystem: "arab" }).format(-10)],
+    ["balanced mixed-currency", MIXED, "٠ د.إ"],
+    ["over mixed-currency", MIXED, "+١٠ ﷼"],
   ] as const;
 
   test.each((["light", "dark"] as const).flatMap((key) => CASES.map(([state, extra, value]) => [key, state, extra, value] as const)))(

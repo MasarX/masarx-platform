@@ -65,7 +65,7 @@ export function TableDetailRow({
             <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">
               {detailEntries.map((entry) => (
                 <div key={entry.key} className="space-y-1">
-                  <dt className="text-[11px] font-medium text-ui-muted">
+                  <dt className="text-xs font-medium text-ui-muted">
                     {entry.label}
                   </dt>
                   <dd className="text-sm text-ui-ink whitespace-pre-wrap break-words">

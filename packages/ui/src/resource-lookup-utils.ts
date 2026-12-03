@@ -1,6 +1,8 @@
 import * as React from "react";
 import { createUiClient } from "@masarx/api";
+import { createUiTranslator } from "./i18n";
 import { formatReferenceValue, isUuidValue } from "./resource-utils";
+import { formatUiError } from "./utils";
 
 export type ResourceLookupConfig = {
   resource: string;
@@ -151,14 +153,10 @@ export function useResourceLookupOptions(
         setState({ items: unique, loading: false, error: null });
       } catch (error) {
         if (cancelled) return;
-        const message =
-          error && typeof error === "object" && "message" in error
-            ? String((error as { message?: unknown }).message ?? "").trim()
-            : "";
         setState({
           items: [],
           loading: false,
-          error: message || "Resource options unavailable.",
+          error: formatUiError(error, createUiTranslator("ui.common")("optionsUnavailable")),
         });
       }
     })();

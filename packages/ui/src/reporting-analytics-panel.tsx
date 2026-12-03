@@ -107,7 +107,7 @@ export function ReportingAnalyticsPanel({
               className={cn(
                 "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
                 activeDateRange === opt.key
-                  ? "bg-ui-accent text-white shadow-sm"
+                  ? "bg-ui-accent text-ui-accent-ink shadow-sm"
                   : "bg-ui-highlight/60 text-ui-muted hover:bg-ui-highlight hover:text-ui-ink"
               )}
             >
