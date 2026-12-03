@@ -52,6 +52,7 @@ test('selects the signed-in journey for affected PRs and every merge group', () 
 test('pins every signed-in driver journey selection path', () => {
   expect(journeyInputs.signed_in_browser).toEqual([
     '.github/workflows/public-ci.yml',
+    '.gitattributes',
     '.nvmrc',
     '.npmrc',
     'apps/console-v2/package.json',
@@ -135,6 +136,7 @@ test('pins every signed-in driver journey selection path', () => {
 test('pins every Android persisted-writes selection path', () => {
   expect(journeyInputs.fieldops_android_detox_writes).toEqual([
     '.github/workflows/public-ci.yml',
+    '.gitattributes',
     '.nvmrc',
     '.npmrc',
     'apps/console-v2/package.json',

@@ -13,6 +13,7 @@ const cdPaths = new Set([
   'tests/unit/ops/release-tag-types.test.js',
   'tests/unit/ops/release-workflow.test.js',
 ]);
+const repositoryBootstrapInputs = ['.gitattributes', '.nvmrc', '.npmrc'];
 const sharedInputs = [
   /^(?:\.github|scripts\/ci-hosted|config|packages)\/|(?:^|\/)\.yarn\//,
   /(?:^|\/)(?:[^/]*manifest[^/]*\.(?:jsonc?|ya?ml|toml|xml)|(?:package|project|deno|composer)\.jsonc?|[^/]+\.webmanifest)$/i,
@@ -22,8 +23,7 @@ const sharedInputs = [
 // The persisted-state legs all use the disposable Supabase stack.
 const disposableBackendInputs = [
   '.github/workflows/public-ci.yml',
-  '.nvmrc',
-  '.npmrc',
+  ...repositoryBootstrapInputs,
   'apps/console-v2/package.json',
   'config/ci/cloud-pool-db-local.json',
   'config/ci/deploy-cli-contract.json',
@@ -121,7 +121,7 @@ const fieldopsAndroidDetoxInputs = [
   '.github/workflows/fieldops-android-ci.yml',
   '.github/workflows/fieldops-android-detox.yml',
   '.github/workflows/public-ci.yml',
-  '.nvmrc',
+  ...repositoryBootstrapInputs,
   'apps/fieldops/',
   'config/ci/',
   'package.json',
@@ -148,6 +148,8 @@ const journeyInputs = {
 const touches = (files, inputs) => files.some(file => inputs.some(input =>
   input.endsWith('/') ? file.startsWith(input) : file === input));
 
+const isSharedInput = file => repositoryBootstrapInputs.includes(file) || sharedInputs.some(pattern => pattern.test(file));
+
 function select(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return state(true);
   const journeys = Object.fromEntries(Object.entries(journeyInputs)
@@ -157,7 +159,7 @@ function select(files, event = 'pull_request') {
   const affected = state(false, journeys);
   affected.database = cdFiles > 0 && !cdOnly;
   for (const file of files) {
-    if (sharedInputs.some(pattern => pattern.test(file))) return { ...state(true, journeys), database: !cdOnly };
+    if (isSharedInput(file)) return { ...state(true, journeys), database: !cdOnly };
     if (file.startsWith('supabase/')) affected.database = affected.unit = true;
     else if (file.startsWith('apps/')) {
       const [, app] = file.split('/');
@@ -187,7 +189,7 @@ function select(files, event = 'pull_request') {
 
 function selectPreviewSweep(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return true;
-  return files.some(file => sharedInputs.some(pattern => pattern.test(file))
+  return files.some(file => isSharedInput(file)
     || (!/^(?:apps\/(?:fieldops|landing)|tests\/ui)\//.test(file) && select([file]).ui));
 }
 
