@@ -595,6 +595,8 @@ export const EN_STRINGS = {
     session_expired_action: "Sign in again",
   },
   auth: {
+    signupEmailLabel: "Work email",
+    signupEmailPlaceholder: "account@example.com",
     signupBrowser: "Apply as a driver in your browser",
     signupPending: "Application submission is not approval. Return here to sign in after your account is approved.",
     signupUnavailable: "Driver applications are currently unavailable.",
