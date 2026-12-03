@@ -147,6 +147,8 @@ export interface MobileV2StopScreenProps {
   readonly onScanParcel?: () => void;
   /** Tap a parcel to open its detail. Parcel status renders only from the stop read-back. */
   readonly onParcelPress?: (parcelId: string) => void;
+  /** Persisted id of the parcel the driver tapped; its row renders as selected and parcel actions such as Damage hold act on it. */
+  readonly selectedParcelId?: string | null;
   /** Open the damaged-parcel hold sheet for this stop. */
   readonly onDamageHold?: () => void;
   /** Open the delivery reschedule sheet for this stop. */
@@ -831,12 +833,13 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 accessibilityLabel={strings.stop.parcelA11y
                   .replace("{code}", () => p.code)
                   .replace("{status}", () => strings.stop.parcelStatus[resolveParcelStatus(p)])}
-                accessibilityState={{ disabled: isTerminal }}
+                accessibilityState={{ disabled: isTerminal, selected: p.id === props.selectedParcelId }}
                 disabled={isTerminal}
                 style={{
                   backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
+                  borderColor: p.id === props.selectedParcelId ? theme.accent : theme.border,
+                  // A thicker edge marks the selected parcel without relying on colour alone.
+                  borderWidth: p.id === props.selectedParcelId ? 2 : 1,
                   borderRadius: MOBILE_V2_RADII.tile,
                   paddingVertical: MOBILE_V2_SPACING.xl,
                   paddingHorizontal: MOBILE_V2_SPACING["2xl"],

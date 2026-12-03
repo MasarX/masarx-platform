@@ -1,0 +1,157 @@
+// Issue #1718: Damage hold acts on the parcel the driver picks on the stop
+// screen, by its persisted id. One parcel is taken as is; with several and none
+// picked, the driver is asked to pick one and no parcel is guessed.
+import * as React from "react";
+
+import type { MobileV2StopDetail, MobileV2StopParcel } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
+import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
+
+const FIRST: MobileV2StopParcel = { id: "7d0c3a52-1f4e-4b8a-9c11-2a6f0e5b7c01", code: "TEST-BOX-01", status: "pending" };
+const SECOND: MobileV2StopParcel = { id: "7d0c3a52-1f4e-4b8a-9c11-2a6f0e5b7c02", code: "TEST-BOX-02", status: "pending" };
+
+function choiceModule() {
+  return require("../../../apps/fieldops/src/mobile-v2-stop-parcel-status") as typeof import("../../../apps/fieldops/src/mobile-v2-stop-parcel-status");
+}
+
+describe("resolveMobileV2StopParcelChoice (#1718)", () => {
+  test("holds the second parcel when the driver picked it", () => {
+    const choice = choiceModule().resolveMobileV2StopParcelChoice([FIRST, SECOND], SECOND.id);
+    expect(choice).toEqual({ kind: "parcel", parcel: SECOND });
+  });
+
+  test("takes the only parcel without a pick", () => {
+    expect(choiceModule().resolveMobileV2StopParcelChoice([SECOND], null)).toEqual({ kind: "parcel", parcel: SECOND });
+  });
+
+  test("asks for a pick when several parcels and none is selected", () => {
+    const { resolveMobileV2StopParcelChoice } = choiceModule();
+    expect(resolveMobileV2StopParcelChoice([FIRST, SECOND], null)).toEqual({ kind: "pick" });
+    // A selection left over from another stop matches no parcel here.
+    expect(resolveMobileV2StopParcelChoice([FIRST, SECOND], "7d0c3a52-1f4e-4b8a-9c11-2a6f0e5b7c99")).toEqual({ kind: "pick" });
+  });
+
+  test("reports a stop with no parcels", () => {
+    expect(choiceModule().resolveMobileV2StopParcelChoice([], null)).toEqual({ kind: "none" });
+  });
+});
+
+describe("FieldOps catalogs: pick-a-parcel prompt (#1718)", () => {
+  test("has English and hand-written Arabic copy", () => {
+    const { EN_STRINGS, AR_STRINGS } = require("../../../apps/fieldops/src/i18n") as typeof import("../../../apps/fieldops/src/i18n");
+    expect(EN_STRINGS.stop.pickDamagedParcel).toBe("Tap the damaged parcel first, then report it");
+    expect(AR_STRINGS.stop.pickDamagedParcel).toBe("اضغط على الطرد التالف أولًا، ثم أبلغ عنه");
+  });
+});
+
+function createReactNativeMock() {
+  const ReactRuntime = require("react") as typeof React;
+  const native = (name: string) =>
+    function MockNativeComponent(props: { readonly children?: React.ReactNode }) {
+      return ReactRuntime.createElement(name, props, props.children);
+    };
+
+  return {
+    Pressable: native("Pressable"),
+    ScrollView: native("ScrollView"),
+    StyleSheet: {
+      create: <T>(styles: T): T => styles,
+      hairlineWidth: 1,
+    },
+    Text: native("Text"),
+    View: native("View"),
+  };
+}
+
+function createReactNativeSvgMock() {
+  const ReactRuntime = require("react") as typeof React;
+  const svg = (name: string) =>
+    function MockSvgComponent(props: { readonly children?: React.ReactNode }) {
+      return ReactRuntime.createElement(name, props, props.children);
+    };
+
+  return {
+    __esModule: true,
+    default: svg("Svg"),
+    Circle: svg("Circle"),
+    Defs: svg("Defs"),
+    G: svg("G"),
+    Path: svg("Path"),
+    Pattern: svg("Pattern"),
+    Rect: svg("Rect"),
+    Text: svg("SvgText"),
+  };
+}
+
+function mockMobileV2StopScreenNativeModules(): void {
+  jest.doMock("react-native", createReactNativeMock);
+  jest.doMock("../../../apps/fieldops/node_modules/react-native", createReactNativeMock, { virtual: true });
+  jest.doMock("react-native-svg", createReactNativeSvgMock);
+  try {
+    jest.doMock(
+      require.resolve("../../../apps/fieldops/node_modules/react-native"),
+      createReactNativeMock,
+    );
+  } catch {
+    // Clean installs may not have an app-local package; the module-name mock covers that path.
+  }
+}
+
+type NodeProps = {
+  readonly [key: string]: unknown;
+  readonly accessibilityLabel?: string;
+  readonly accessibilityState?: { readonly selected?: boolean };
+  readonly onPress?: () => void;
+};
+
+function collectNodeProps(node: unknown): NodeProps[] {
+  if (Array.isArray(node)) return node.flatMap(collectNodeProps);
+  if (!React.isValidElement<NodeProps>(node)) return [];
+  const props = node.props;
+  return [props, ...Object.values(props).flatMap(collectNodeProps)];
+}
+
+const stop: MobileV2StopDetail = Object.freeze({
+  id: "50fa256f-58e9-4071-a8f8-54be6743210f",
+  seq: 1,
+  customerInitials: "PV",
+  customerName: "Preview Recipient",
+  trackingCode: "FIXTURE-TRACKING",
+  stopType: "delivery",
+  hazards: [],
+  etaMinutes: 0,
+  distanceKm: 0,
+  window: "10:00",
+  addressLines: ["Preview address"],
+  parcels: [FIRST, SECOND],
+  proofChecklist: [],
+  timeline: [],
+});
+
+function parcelRow(nodes: NodeProps[], parcel: MobileV2StopParcel): NodeProps | undefined {
+  return nodes.find((n) => n.accessibilityLabel === `Parcel ${parcel.code} pending`);
+}
+
+describe("MobileV2StopScreen parcel picker (#1718)", () => {
+  beforeEach(() => {
+    jest.resetModules();
+    mockMobileV2StopScreenNativeModules();
+  });
+
+  function renderStop(props: { onParcelPress?: (id: string) => void; selectedParcelId?: string | null }): NodeProps[] {
+    const { MobileV2StopScreen } =
+      require("../../../apps/fieldops/src/mobile-v2-stop-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-stop-screen");
+    return collectNodeProps(MobileV2StopScreen({ theme: MOBILE_V2_THEMES.hivis, stop, onDamageHold: () => undefined, ...props }));
+  }
+
+  test("tapping a parcel reports its persisted id", () => {
+    const onParcelPress = jest.fn();
+    parcelRow(renderStop({ onParcelPress }), SECOND)?.onPress?.();
+    expect(onParcelPress).toHaveBeenCalledWith(SECOND.id);
+  });
+
+  test("marks only the selected parcel as selected", () => {
+    const nodes = renderStop({ onParcelPress: () => undefined, selectedParcelId: SECOND.id });
+    expect(parcelRow(nodes, SECOND)?.accessibilityState?.selected).toBe(true);
+    expect(parcelRow(nodes, FIRST)?.accessibilityState?.selected).toBe(false);
+  });
+});

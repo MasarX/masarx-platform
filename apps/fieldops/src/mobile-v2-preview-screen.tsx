@@ -98,6 +98,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import { MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
+import { resolveMobileV2StopParcelChoice } from "./mobile-v2-stop-parcel-status";
 import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
@@ -880,6 +881,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [incidentStopId, setIncidentStopId] = React.useState<string | null>(null);
   const [damageHoldSheetOpen, setDamageHoldSheetOpen] = React.useState(false);
   const [damageHoldParcelId, setDamageHoldParcelId] = React.useState<string | null>(null);
+  // Parcel the driver tapped on the stop screen; an id from another stop matches nothing there.
+  const [selectedStopParcelId, setSelectedStopParcelId] = React.useState<string | null>(null);
   const [damageHoldParcelLabel, setDamageHoldParcelLabel] = React.useState<string | null>(null);
   const [damageHoldSeverityId, setDamageHoldSeverityId] = React.useState<string | null>(null);
   const [damageHoldNote, setDamageHoldNote] = React.useState("");
@@ -2866,11 +2869,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
-    const parcel =
-      liveStop.parcels.find((entry) => isMobileV2PersistedUuid(entry.id)) ??
-      liveStop.parcels[0] ??
-      null;
-    if (parcel === null) {
+    const choice = resolveMobileV2StopParcelChoice(liveStop.parcels, selectedStopParcelId);
+    if (choice.kind === "none") {
       setToast({
         id: `damage-hold-no-parcel-${Date.now()}`,
         message: "This stop has no parcel to hold",
@@ -2878,6 +2878,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       });
       return;
     }
+    if (choice.kind === "pick") {
+      setToast({
+        id: `damage-hold-pick-parcel-${Date.now()}`,
+        message: strings.stop.pickDamagedParcel,
+        kind: "warning",
+      });
+      return;
+    }
+    const { parcel } = choice;
     setDamageHoldParcelId(parcel.id);
     setDamageHoldParcelLabel(parcel.code.trim() !== "" ? parcel.code : parcel.id);
     setDamageHoldSeverityId(damageHoldPolicy.severities[0]?.id ?? null);
@@ -2886,7 +2895,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     setDamageHoldSheetOpen(true);
-  }, [damageHoldPolicy.severities, liveStop.parcels]);
+  }, [damageHoldPolicy.severities, liveStop.parcels, selectedStopParcelId, strings.stop.pickDamagedParcel]);
 
   const openRescheduleForActiveStop = React.useCallback((): void => {
     if (activeStopTerminalState !== null) {
@@ -6760,6 +6769,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
+            selectedParcelId={selectedStopParcelId}
+            onParcelPress={setSelectedStopParcelId}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
             onProofPress={() => {

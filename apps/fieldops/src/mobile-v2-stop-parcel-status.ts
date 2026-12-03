@@ -26,6 +26,26 @@ export function resolveMobileV2StopParcelStatus(
   return parcel.status;
 }
 
+export type MobileV2StopParcelChoice =
+  | { readonly kind: "parcel"; readonly parcel: MobileV2StopParcel }
+  | { readonly kind: "none" }
+  | { readonly kind: "pick" };
+
+/**
+ * #1718: the parcel a one-parcel stop action (such as Damage hold) acts on.
+ * A lone parcel is taken as is; among several, only the driver's selection
+ * counts, so the action never guesses which parcel is meant.
+ */
+export function resolveMobileV2StopParcelChoice(
+  parcels: ReadonlyArray<MobileV2StopParcel>,
+  selectedParcelId: string | null,
+): MobileV2StopParcelChoice {
+  if (parcels.length === 1) return { kind: "parcel", parcel: parcels[0]! };
+  if (parcels.length === 0) return { kind: "none" };
+  const selected = parcels.find((parcel) => parcel.id === selectedParcelId);
+  return selected === undefined ? { kind: "pick" } : { kind: "parcel", parcel: selected };
+}
+
 export function countMobileV2ResolvedScannedParcels(
   parcels: ReadonlyArray<MobileV2StopParcel>,
   proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,

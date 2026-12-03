@@ -950,6 +950,7 @@ export const EN_STRINGS = {
     },
     scanToVerify: "scan to verify",
     reportDamagedParcel: "Report damaged parcel",
+    pickDamagedParcel: "Tap the damaged parcel first, then report it",
     rescheduleDelivery: "Reschedule delivery",
     codCollection: "COD collection",
     collectionConfirmed: "Collection confirmed",
