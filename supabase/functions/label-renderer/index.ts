@@ -1,5 +1,5 @@
-import { Readable } from "node:stream";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
+import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
 type PdfModule = typeof import("npm:pdf-lib@1.17.1");
 type PDFDocument = import("npm:pdf-lib@1.17.1").PDFDocument;
 let PDFDocument: PdfModule["PDFDocument"];
@@ -29,18 +29,7 @@ const ensureRendererDeps = (): Promise<void> => {
       degrees = pdf.degrees;
       qrcode = qr.default;
       bwip = bwipModule.default;
-      fontkit = {
-        create(bytes, postscriptName) {
-          const font = fonts.create(bytes, postscriptName);
-          const createSubset = font.createSubset.bind(font);
-          font.createSubset = () => {
-            const subset = createSubset();
-            // Encode inside pdf-lib's save promise so encoder errors reject the request's awaited work.
-            return Object.assign(subset, { encodeStream: () => Readable.from([subset.encode()]) });
-          };
-          return font;
-        },
-      };
+      fontkit = createPdfFontkit(fonts.create);
       bidi = loadedBidi;
     });
   }
@@ -5991,13 +5980,15 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  let corsHeaders: Record<string, string> = {};
+  const corsHeaders: Record<string, string> = {};
   try {
-    ({ headers: corsHeaders } = resolveCorsPolicy(req, {
+    const correlationId = resolveCorrelationId(req);
+    corsHeaders["x-correlation-id"] = correlationId;
+    Object.assign(corsHeaders, resolveCorsPolicy(req, {
       hostedAllowedOrigins: readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS"),
       localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
       allowedMethods: "POST, OPTIONS",
-    }));
+    }).headers);
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
@@ -6009,8 +6000,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return withCors(new Response(null, { status: 204 }), corsHeaders);
     }
     const payload = await parseRequest(req);
-    const correlationId = resolveCorrelationId(req);
-    corsHeaders["x-correlation-id"] = correlationId;
     if (
       payload &&
       typeof payload === "object" &&
@@ -6236,6 +6225,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     }), corsHeaders);
   } catch (err) {
+    corsHeaders["x-correlation-id"] ??= resolveCorrelationId();
     try {
       logRenderer("error", "request_failed", { error: err });
     } catch {

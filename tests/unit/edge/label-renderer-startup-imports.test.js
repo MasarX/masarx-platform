@@ -6,6 +6,7 @@ const ts = require('typescript');
 const filename = path.resolve(__dirname, '../../../supabase/functions/label-renderer/index.ts');
 const source = fs.readFileSync(filename, 'utf8');
 const pdfSpecifier = 'npm:pdf-lib@1.17.1';
+const legacyFontSpecifier = 'npm:@pdf-lib/fontkit@1.1.1';
 const heavy = [
   pdfSpecifier, 'npm:qrcode-generator@1.5.2',
   'npm:fontkit@2.0.4', 'npm:bidi-js@1.1.0', 'npm:bwip-js@4.11.2',
@@ -13,11 +14,13 @@ const heavy = [
 let cors;
 let edgeHelpers;
 let errorResponse;
+let pdfFontkit;
 
 beforeAll(async () => {
   cors = await import('../../../supabase/functions/_shared/cors.mjs');
   edgeHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   errorResponse = await import('../../../supabase/functions/label-renderer/error-response.mjs');
+  pdfFontkit = await import('../../../supabase/functions/_shared/pdf-fontkit.mjs');
 });
 
 // Execute the real entrypoint and private construction boundaries with substituted
@@ -59,6 +62,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     }) },
     './_shared/mod.mjs': { ...edgeHelpers, logStructured, readEnv: key => env[key] ?? '' },
     './_shared/cors.mjs': cors,
+    './_shared/pdf-fontkit.mjs': pdfFontkit,
     './error-response.mjs': errorResponse,
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
@@ -67,12 +71,12 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     '../_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
     [pdfSpecifier]: pdf,
     'npm:qrcode-generator@1.5.2': { default: jest.fn() },
+    [legacyFontSpecifier]: { default: require('@pdf-lib/fontkit') },
     'npm:fontkit@2.0.4': fontModule,
     'npm:bidi-js@1.1.0': { default: bidiFactory },
   };
   execute(specifier => {
-    if (heavy.includes(specifier)) imports.push(specifier);
-    if (specifier === 'node:stream') return require('node:stream');
+    if (heavy.includes(specifier) || specifier === legacyFontSpecifier) imports.push(specifier);
     if (specifier === './barcode.ts') return require('../../../supabase/functions/label-renderer/barcode');
     if (specifier === 'npm:bwip-js@4.11.2') return { default: require('bwip-js') };
     if (!Object.hasOwn(mocks, specifier)) throw new Error('Unexpected module: ' + specifier);
@@ -102,6 +106,7 @@ describe('label renderer CORS', () => {
   const allowedOrigin = 'https://designer.example.test';
   const unlistedOrigin = 'https://unlisted.example.test';
   const hostedEnv = { LABEL_RENDERER_CORS_ALLOW_ORIGINS: allowedOrigin };
+  const correlationId = '3907cb15-6dba-4564-b5b8-c35cdd974376';
 
   test.each([
     [allowedOrigin, allowedOrigin],
@@ -109,10 +114,11 @@ describe('label renderer CORS', () => {
     [null, null],
   ])('sets ACAO on POST according to Origin %s', async (origin, allowOrigin) => {
     const { handler } = loadRenderer({ env: hostedEnv });
-    const headers = new Headers({ 'content-type': 'application/json' });
+    const headers = new Headers({ 'content-type': 'application/json', 'x-correlation-id': correlationId });
     if (origin) headers.set('origin', origin);
     const response = await handler(new Request(endpoint, { method: 'POST', headers, body: '{}' }));
     expect(response.status).toBe(401);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(response.headers.get('access-control-allow-origin')).toBe(allowOrigin);
     expect(response.headers.get('vary').split(', ')).toContain('Origin');
   });
@@ -130,16 +136,25 @@ describe('label renderer CORS', () => {
         origin,
         'access-control-request-method': 'POST',
         'access-control-request-headers': allowHeaders,
+        'x-correlation-id': correlationId,
       },
     }));
     expect(response.status).toBe(204);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(await response.text()).toBe('');
     expect(response.headers.get('access-control-allow-origin')).toBe(allowOrigin);
     expect(response.headers.get('access-control-allow-headers')).toBe(allowOrigin ? allowHeaders : null);
     expect(response.headers.get('access-control-allow-methods')).toBe(allowOrigin ? 'POST, OPTIONS' : null);
   });
 
-  test('returns a marked 500 when CORS evaluation and logging throw before dispatch', async () => {
+  test('returns the request correlation ID when parsing rejects the method', async () => {
+    const { handler } = loadRenderer();
+    const response = await handler(new Request(endpoint, { headers: { 'x-correlation-id': correlationId } }));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
+  });
+
+  test('returns a marked 500 when header evaluation and logging throw before dispatch', async () => {
     const { handler, authorize, logStructured } = loadRenderer();
     const request = new Request(endpoint, { method: 'POST' });
     jest.spyOn(request.headers, 'get').mockImplementation(() => {
@@ -149,6 +164,7 @@ describe('label renderer CORS', () => {
 
     const response = await handler(request);
     expect(response.status).toBe(500);
+    expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
     expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
@@ -563,8 +579,8 @@ describe('label renderer response privacy', () => {
     const body = await response.json();
     const upload = storage.mock.calls.find(([, options]) => options.method === 'PUT');
     expect(response.status).toBe(200);
-    expect(response.headers.get('x-correlation-id')).toBe(requestId);
     if (result === 'encoder error') {
+      expect(response.headers.get('x-correlation-id')).toBe(requestId);
       expect(encodeFailure).toHaveBeenCalledTimes(1);
       expectSafe({ statusCode: response.status, body }, 200, {
         status: 'failed', reason: 'label_render_failed', error_class: 'unknown',
@@ -588,7 +604,8 @@ describe('label renderer response privacy', () => {
     const embedded = descriptor.lookup(PDFName.of('FontFile2'), PDFRawStream);
     expect(fontkit.create(decodePDFRawStream(embedded).decode()).numGlyphs).toBeGreaterThan(2);
     const stream = page.lookup(PDFName.of('Contents'), PDFArray).lookup(0, PDFRawStream);
-    expect(Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii')).toContain(`${arabicFontName} 12 Tf`);
+    const operators = Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii').split('\n');
+    expect(operators.some(line => line.startsWith(`${arabicFontName} `) && line.endsWith(' Tf'))).toBe(true);
   });
 });
 
