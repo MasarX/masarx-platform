@@ -428,7 +428,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 assert.equal(prAdmission.planned, 24);
 assert.deepEqual(prAdmission.reserve, {
-  './.github/workflows/deploy.yml': 6,
+  './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/dev-deploy-bug.yml': 1,

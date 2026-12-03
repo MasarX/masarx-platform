@@ -173,7 +173,7 @@ function renderShipmentTimelineSection(params: {
         <div className="space-y-2 text-sm text-ui-muted">
           <p>{t("timelineUnavailable")}</p>
           {timelineError !== t("timelineUnavailable") ? (
-            <p className="text-xs text-ui-muted/70">{timelineError}</p>
+            <p className="text-xs text-ui-muted">{timelineError}</p>
           ) : null}
         </div>
       ) : events.length === 0 ? (
@@ -216,7 +216,7 @@ function renderShipmentTimelineSection(params: {
                       <dl className="grid gap-2 text-xs text-ui-muted sm:grid-cols-2">
                         {facts.map((fact) => (
                           <div key={`${event.event_id}-${fact.label}`} className="space-y-1">
-                            <dt className="uppercase tracking-wide text-ui-muted/70">
+                            <dt className="uppercase tracking-wide text-ui-muted">
                               {fact.label}
                             </dt>
                             <dd className="text-ui-ink" dir="auto">{fact.value}</dd>
@@ -291,7 +291,7 @@ function renderShipmentPodAssetSection(params: {
       {assetsError ? (
         <div className="space-y-2 text-sm text-ui-muted">
           <p>{tResource("pod.unavailable")}</p>
-          <p className="text-xs text-ui-muted/70">{assetsError}</p>
+          <p className="text-xs text-ui-muted">{assetsError}</p>
         </div>
       ) : assets.length === 0 ? (
         <p className="text-sm text-ui-muted">{tResource("pod.empty")}</p>

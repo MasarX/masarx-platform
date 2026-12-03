@@ -143,7 +143,7 @@ export function BlockCatalogSidebar({
     <div className="space-y-3" data-testid={`${prefix}-sidebar`}>
       {/* Block types */}
       <div className="space-y-1">
-        <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
+        <p className="text-xs font-semibold tracking-wide text-ui-muted">
           {t("blocks")}
         </p>
         <div className="grid grid-cols-2 gap-1">
@@ -170,7 +170,7 @@ export function BlockCatalogSidebar({
 
       {/* Field catalog */}
       <div className="space-y-1">
-        <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
+        <p className="text-xs font-semibold tracking-wide text-ui-muted">
           {t("fields", { count: formatNumber(fieldCatalog.length) })}
         </p>
         <input
@@ -204,17 +204,17 @@ export function BlockCatalogSidebar({
                 onClick={() => handleAddFieldAsText(field)}
                 title={field.label_ar ? `${field.label} / ${field.label_ar}` : field.label}
               >
-                <span className="min-w-0 truncate font-mono text-[11px]">
+                <span className="min-w-0 truncate font-mono text-xs">
                   {field.path}
                 </span>
-                <span className="ms-1 hidden text-[10px] text-ui-muted group-hover:inline">
+                <span className="ms-1 hidden text-xs text-ui-muted group-hover:inline">
                   {t("addBlock")}
                 </span>
               </button>
             );
           })}
           {filteredFields.length === 0 ? (
-            <p className="px-2 py-1 text-[10px] text-ui-muted">{t("noFieldsMatch")}</p>
+            <p className="px-2 py-1 text-xs text-ui-muted">{t("noFieldsMatch")}</p>
           ) : null}
         </div>
       </div>
@@ -222,7 +222,7 @@ export function BlockCatalogSidebar({
       {/* Assets */}
       {assets.length > 0 ? (
         <div className="space-y-1">
-          <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
+          <p className="text-xs font-semibold tracking-wide text-ui-muted">
             {t("blockCatalog.assets", { count: formatNumber(assets.length) })}
           </p>
           <div className="max-h-32 space-y-0.5 overflow-y-auto">
@@ -246,7 +246,7 @@ export function BlockCatalogSidebar({
                   onClick={() => handleAddAssetBlock(asset)}
                 >
                   <span className="min-w-0 truncate">{asset.name}</span>
-                  <span className="ms-1 hidden text-[10px] text-ui-muted group-hover:inline">
+                  <span className="ms-1 hidden text-xs text-ui-muted group-hover:inline">
                     {t("addBlock")}
                   </span>
                 </button>
