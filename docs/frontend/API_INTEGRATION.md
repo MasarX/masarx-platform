@@ -36,6 +36,20 @@ await ui.createWorkflowTemplate({ name, steps });
 await ui.rpc("ui_delete_resource_v1", { p_resource: "tasks", p_id: id });
 ```
 
+## Console V2 settings
+
+Console V2 reads effective settings through `api.resolve_console_settings_v1`.
+The RPC binds the context to the signed-in user's organization and checks their
+capabilities at the requested scope. Settings administrators use
+`settings.read`. Operational pages use the capabilities listed on each category
+in `settings_category_registry.console_read_capabilities`. Route-driven
+provider account categories are identified by their registered schema.
+
+The result includes the winning version and scope path. It can inherit
+a shared global default. Values are screened for secrets before they reach
+the browser. Configuration uses the redaction flag to keep a redacted value
+out of the change form's starting JSON.
+
 ## Retry Logic
 
 `createRpc(client)` in `packages/api/src/rpc.ts` wraps every RPC call with automatic retries:
