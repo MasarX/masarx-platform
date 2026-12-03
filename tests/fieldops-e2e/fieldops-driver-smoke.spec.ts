@@ -265,7 +265,9 @@ async function phase(info: TestInfo, name: string, action: () => Promise<void>, 
 }
 
 test('sign in both generated drivers through the web app', { tag: [hosted, '@auth'] }, async ({ browser, page, baseURL }, info) => {
-  const { drivers: [driver, other] } = fixture();
+  const { drivers } = fixture();
+  expect(drivers).toHaveLength(2);
+  const [driver, other] = drivers;
   try {
     await phase(info, 'sign-in', async () => {
       await signIn(page, baseURL!, driver, 'a');

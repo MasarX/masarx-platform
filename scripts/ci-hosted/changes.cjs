@@ -107,7 +107,6 @@ const fieldopsDriverInputs = [
   'scripts/ops/preview/shared.js',
   'scripts/ops/vercel/fieldops-dev-hosting.js',
   'scripts/ops/workspace/with-full-preview-stack.js',
-  'tests/fieldops-e2e/',
 ];
 const fieldopsAndroidWritesInputs = [
   ...disposableBackendInputs,
