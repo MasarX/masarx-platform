@@ -375,6 +375,7 @@ SELECT is((SELECT response->'body' - 'correlation_id' FROM binding_responses WHE
 SELECT is((SELECT COUNT(*) FROM public.webhook_inbox WHERE webhook_source_id IN (SELECT source_id FROM binding_cases)),
   9::BIGINT, 'each source binding rejection keeps its own attempt record');
 SELECT ok(wi.id IS NOT NULL AND wi.processing_status = 'failed' AND wi.workflow_run_id IS NULL
+  AND wi.idempotency_key IS NULL AND wi.external_id IS NULL
   AND wi.correlation_id::TEXT = r.response->>'correlation_id'
   AND wi.headers::TEXT NOT LIKE '%binding-secret%',
   r.label || ' persists failed sanitized source-bound inbox evidence')

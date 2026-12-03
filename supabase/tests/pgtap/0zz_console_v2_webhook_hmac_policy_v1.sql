@@ -6,7 +6,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-SELECT plan(40);
+SELECT plan(43);
 
 SELECT has_function(
   'public',
@@ -309,6 +309,13 @@ SELECT * FROM signed;
 CREATE TEMP TABLE _webhook_hmac_valid AS
 SELECT public.workflow_intake_webhook_core_v1(token, headers, raw_body, raw_body::jsonb) AS result
 FROM _webhook_hmac_signed_request;
+
+CREATE TEMP TABLE _webhook_hmac_stored AS
+SELECT ah.*
+FROM public.webhook_ack_history ah
+WHERE ah.webhook_inbox_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)
+ORDER BY ah.ack_sent_at DESC
+LIMIT 1;
 
 CREATE TEMP TABLE _webhook_hmac_replay AS
 SELECT public.workflow_intake_webhook_core(token, headers, raw_body, raw_body::jsonb) AS result
@@ -755,6 +762,27 @@ SELECT is(
   'source-level webhook policy remains shipment.create after shipment.created alias repair'
 );
 
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM _webhook_hmac_stored
+    WHERE ack_outcome = 'ack_sent' AND ack_status_code BETWEEN 200 AND 299 AND ack_body IS NOT NULL
+  ),
+  'the signed delivery stores its acknowledgement before replay'
+);
+
+SELECT is(
+  jsonb_build_array(result->'status', result->'headers', result->'body'),
+  jsonb_build_array(400, '{"content-type":"application/json"}'::jsonb, jsonb_build_object('error', reason)),
+  description
+)
+FROM (
+  SELECT result, 'HMAC signature mismatch' AS reason, 'a wrong signature returns only the refusal' AS description
+    FROM _webhook_hmac_invalid
+  UNION ALL
+  SELECT result, 'Missing signature header x-signature', 'a missing signature returns only the refusal'
+    FROM _webhook_hmac_missing_signature
+) AS refusal;
+
 SELECT is(
   (SELECT result->>'ack_outcome' FROM _webhook_hmac_replay),
   'ack_replayed',
@@ -769,10 +797,7 @@ SELECT is(
      CASE WHEN jsonb_typeof(ah.ack_headers) = 'object' THEN ah.ack_headers
           ELSE '{"content-type":"application/json"}'::jsonb END,
      ah.ack_body, ah.webhook_inbox_id)
-   FROM public.webhook_ack_history ah
-   WHERE ah.webhook_inbox_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)
-   ORDER BY ah.ack_sent_at DESC
-   LIMIT 1),
+   FROM _webhook_hmac_stored ah),
   'signed replay uses the stored acknowledgement and original delivery'
 );
 
