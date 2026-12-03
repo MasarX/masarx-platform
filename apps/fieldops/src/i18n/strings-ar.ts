@@ -671,6 +671,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     shiftStartFailed: "تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا",
     shiftEndFailed: "تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا",
     sessionUpdateFailed: "تعذّر تحديث الجلسة. تحقّق من حالة الجلسة قبل المحاولة مجددًا",
+    loaderSessionReady: "جلسة عامل التحميل جاهزة - الرصيف {bay}",
     noActiveShift: "لا توجد وردية سائق نشطة على هذا الجهاز.",
     activeShift: "الوردية نشطة",
     shiftOpenedAt: "بدأت في",

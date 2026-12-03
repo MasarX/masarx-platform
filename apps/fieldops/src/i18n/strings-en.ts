@@ -669,6 +669,7 @@ export const EN_STRINGS = {
     shiftStartFailed: "Could not start the shift. Check the shift status before trying again",
     shiftEndFailed: "Could not end the shift. Check the shift status before trying again",
     sessionUpdateFailed: "Could not update the session. Check the session status before trying again",
+    loaderSessionReady: "Loader session ready - Bay {bay}",
     noActiveShift: "No active driver shift on this device.",
     activeShift: "Shift active",
     shiftOpenedAt: "Opened",

@@ -72,6 +72,8 @@ import {
   type MobileV2ActiveDriverShift,
 } from "./mobile-v2-driver-shift";
 import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
+import { logDebugFailure } from "./mobile-debug";
+import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
@@ -735,7 +737,6 @@ interface PreviewBodyProps {
    * showcase so preview remains visual-only.
    */
   readonly driverShift?: MobileV2DriverShiftPanel;
-  readonly shiftErrorCode?: MobileV2SessionMessageCode | null;
   /**
    * Native shell role state. The showcase omits this and keeps the sample
    * role switcher, while production wires it to auth_get/set_active_role_v1.
@@ -2717,13 +2718,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       }
       setActiveLoaderSession({ opsSessionId, openedAt, context: loaderSessionContext });
       await Promise.all([loaderTodayRpc.refetch(), sortationRpc.refetch()]);
+      // Bay digits follow the FieldOps numeral policy for the active language.
+      const bay = loaderSessionContext.bay.replace(/\d/g, (digit) =>
+        formatNumber(STATIC_NUMERAL_SYSTEM, Number(digit), localeCode),
+      );
       setToast({
         id: `loader-session-${Date.now()}`,
-        message: `Loader session ready - Bay ${loaderSessionContext.bay}`,
+        message: strings.more.loaderSessionReady.replace("{bay}", () => bay),
         kind: "success",
       });
     })()
-      .catch(() => {
+      .catch((error: unknown) => {
+        logDebugFailure("failed to start loader session", error);
         setLoaderSessionErrorCode("loader_start_failed");
       })
       .finally(() => setLoaderSessionMutating(false));
@@ -2734,11 +2740,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     loaderSessionContext,
     loaderSessionMutating,
     loaderTodayRpc,
+    localeCode,
     mobileRpc.attestRpc,
     mobileRpc.supabase,
     online,
     registeredDeviceId,
     sortationRpc,
+    strings.more,
   ]);
   const loaderSessionPanel = React.useMemo<MobileV2LoaderSessionPanel | undefined>(() => {
     if (activeRole !== "loader") return undefined;
@@ -2764,16 +2772,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           : policyContext?.cutOff ?? null,
       canStart: activeOpsSessionId === null && online && registeredDeviceId !== null && policyContext !== null,
       isMutating: loaderSessionMutating,
+      errorCode: loaderSessionErrorCode,
       readinessLabel:
-        loaderSessionErrorCode !== null
-          ? getMobileV2SessionMessage(strings.more, loaderSessionErrorCode)
-          : activeOpsSessionId !== null
-            ? strings.more.readinessSessionReady
-            : policyContext === null
-              ? strings.more.readinessLoaderNoBay
-              : online && registeredDeviceId !== null
-                ? strings.more.readinessLoaderReady
-                : strings.more.readinessRegisterDevice,
+        activeOpsSessionId !== null
+          ? strings.more.readinessSessionReady
+          : policyContext === null
+            ? strings.more.readinessLoaderNoBay
+            : online && registeredDeviceId !== null
+              ? strings.more.readinessLoaderReady
+              : strings.more.readinessRegisterDevice,
       onStartSession: handleStartLoaderSession,
     };
   }, [
@@ -4073,16 +4080,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const moreDriverShift = React.useMemo<MobileV2DriverShiftPanel | undefined>(() => {
     if (props.driverShift === undefined) return undefined;
-    if (props.driverShift.activeOpsSessionId !== null || driverShiftReadinessAllowsStart) {
-      if (props.shiftErrorCode == null) return props.driverShift;
-      return {
-        ...props.driverShift,
-        readinessLabel: getMobileV2SessionMessage(strings.more, props.shiftErrorCode),
-      };
-    }
+    if (props.driverShift.activeOpsSessionId !== null || driverShiftReadinessAllowsStart) return props.driverShift;
     const readinessLabel = getMobileV2SessionMessage(strings.more, "pre_shift_blocked");
     return {
       ...props.driverShift,
+      errorCode: null,
       readinessLabel,
       onStartShift: () => {
         setPreShiftReadbackError(readinessLabel);
@@ -4094,7 +4096,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         });
       },
     };
-  }, [driverShiftReadinessAllowsStart, props.driverShift, props.shiftErrorCode, strings.more]);
+  }, [driverShiftReadinessAllowsStart, props.driverShift, strings.more]);
 
   // Incident type registry is resolved via mobile_incident_policy; the
   // fixture is the preview/offline fallback only (B1 / I2).
@@ -8248,7 +8250,8 @@ function MobileV2NativeShellBody(props: {
       await storage.setItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY, JSON.stringify(nextShift));
       setActiveDriverShift(nextShift);
     })()
-      .catch(() => {
+      .catch((error: unknown) => {
+        logDebugFailure("failed to start driver shift", error);
         setShiftErrorCode("shift_start_failed");
       })
       .finally(() => {
@@ -8305,7 +8308,8 @@ function MobileV2NativeShellBody(props: {
       await storage.removeItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY);
       setActiveDriverShift(null);
     })()
-      .catch(() => {
+      .catch((error: unknown) => {
+        logDebugFailure("failed to end driver shift", error);
         setShiftErrorCode("shift_end_failed");
       })
       .finally(() => {
@@ -8322,6 +8326,7 @@ function MobileV2NativeShellBody(props: {
       isMutating: shiftMutating,
       deviceRegistrationFailed,
       readinessLabel: null,
+      errorCode: shiftErrorCode,
       onStartShift: handleStartDriverShift,
       onEndShift: handleEndDriverShift,
     }),
@@ -8333,6 +8338,7 @@ function MobileV2NativeShellBody(props: {
       deviceRegistrationFailed,
       handleEndDriverShift,
       handleStartDriverShift,
+      shiftErrorCode,
       shiftMutating,
     ],
   );
@@ -8349,7 +8355,6 @@ function MobileV2NativeShellBody(props: {
       onSignOut={handleSignOut}
       onManualSync={handleManualSync}
       driverShift={driverShift}
-      shiftErrorCode={shiftErrorCode}
       deviceId={deviceId}
     />
   );
