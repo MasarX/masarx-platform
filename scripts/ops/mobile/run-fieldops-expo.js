@@ -71,10 +71,13 @@ function prepareFieldopsMapWorker(projectRoot = fieldopsRoot) {
 }
 
 function run(argv = process.argv.slice(2), env = process.env, { prepareMapWorker = prepareFieldopsMapWorker } = {}) {
-  const projectRoot = argv[0] === 'run:android'
-    ? path.join(resolveFieldopsRepoRoot(), 'apps', 'fieldops')
-    : fieldopsRoot;
-  const expoCliPath = require.resolve('expo/bin/cli', { paths: [projectRoot] });
+  const checkoutRoot = argv[0] === 'run:android' ? resolveFieldopsRepoRoot() : fs.realpathSync(repoRoot);
+  const projectRoot = path.join(checkoutRoot, 'apps', 'fieldops');
+  const expoCliPath = fs.realpathSync(require.resolve('expo/bin/cli', { paths: [projectRoot] }));
+  const relativeCli = path.relative(checkoutRoot, expoCliPath);
+  if (relativeCli === '..' || relativeCli.startsWith(`..${path.sep}`) || path.isAbsolute(relativeCli)) {
+    throw new Error('FieldOps Expo CLI must be installed inside the launcher checkout.');
+  }
   // Interactive start may open web later; native run:android/run:ios remain untouched.
   if (!argv[0] || argv[0] === 'start' || argv[0] === 'export') prepareMapWorker(projectRoot);
   const result = spawnSync(process.execPath, [expoCliPath, ...argv], {

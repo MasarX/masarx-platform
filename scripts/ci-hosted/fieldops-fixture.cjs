@@ -5,9 +5,6 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
-const { isDevDispatcherWorkflow } = require('../deploy/dev-journey-accounts.cjs');
-const { normalizeTrustedOrigin } = require('../../apps/shared/security-headers.js');
-const { FIELDOPS_BASE_PATH } = require('../ops/vercel/fieldops-dev-hosting.js');
 
 const reason = 'scanner_unavailable';
 // The V2 shell uses the policy hook and the incident-types hook for these categories.
@@ -19,47 +16,15 @@ const ingestRpcs = [
   'register_user_device_v1', 'record_location_ping_v1', 'record_scan_event_v1', 'open_ops_session_v1',
 ];
 
-function devJourneyTarget() {
-  if (process.env.FIELDOPS_DEV_JOURNEY !== '1') return null;
-  const { CONSOLE_V2_DEV_ORIGIN, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA } = process.env;
-  const origin = normalizeTrustedOrigin(CONSOLE_V2_DEV_ORIGIN);
-  if (!isDevDispatcherWorkflow(process.env) || !origin?.startsWith('https://') || origin !== CONSOLE_V2_DEV_ORIGIN
-    || new URL(origin).port || !/^\d+$/.test(GITHUB_RUN_ID) || !/^\d+$/.test(GITHUB_RUN_ATTEMPT)) {
-    throw new Error('The hosted FieldOps journey requires the protected DEV deploy and its exact Worker build identity.');
-  }
-  return {
-    baseURL: `${origin}${FIELDOPS_BASE_PATH}/`,
-    marker: `${origin}/__deploy/dev-build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.txt`,
-    sha: GITHUB_SHA,
-  };
-}
-
 function fixtureDirectory() {
   const { GITHUB_ACTIONS, RUNNER_ENVIRONMENT, RUNNER_TEMP } = process.env;
   assert(GITHUB_ACTIONS === 'true' && RUNNER_ENVIRONMENT === 'github-hosted'
     && process.platform === 'linux' && path.isAbsolute(RUNNER_TEMP || ''));
-  return path.join(RUNNER_TEMP, devJourneyTarget() ? 'dev-fieldops-fixture' : 'disposable-backend');
+  return path.join(RUNNER_TEMP, 'disposable-backend');
 }
 
 function connection() {
   const directory = fixtureDirectory();
-  if (devJourneyTarget()) {
-    const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
-    const { isCanonicalSupabasePoolerHost, isCanonicalSupabaseProjectRef } = require('../ops/workspace/supabase-api');
-    const { SUPABASE_PROJECT_REF, VITE_SUPABASE_URL } = process.env;
-    try {
-      const { SUPABASE_URL, DATABASE_URL } = parseEnv(fs.readFileSync(path.join(directory, 'connection.env'), 'utf8'));
-      const database = new URL(DATABASE_URL);
-      assert(isCanonicalSupabaseProjectRef(SUPABASE_PROJECT_REF)
-        && SUPABASE_URL === VITE_SUPABASE_URL && SUPABASE_URL === buildSupabaseProjectUrl(SUPABASE_PROJECT_REF)
-        && database.protocol === 'postgresql:' && isCanonicalSupabasePoolerHost(database.hostname)
-        && database.port === '5432' && database.username === `postgres.${SUPABASE_PROJECT_REF}`
-        && database.password && database.pathname === '/postgres' && !database.search && !database.hash);
-      return { SUPABASE_URL, DATABASE_URL };
-    } catch {
-      throw new Error('The isolated driver fixture connection does not match the configured DEV backend.');
-    }
-  }
   assert.match(fs.readFileSync(path.join(directory, 'project'), 'utf8'), /^journey-[a-f0-9]{16}$/);
   const values = parseEnv(fs.readFileSync(path.join(directory, 'connection.env'), 'utf8'));
   const api = new URL(values.SUPABASE_URL);
@@ -302,7 +267,6 @@ async function attestation(db, mode, fixture) {
 }
 
 async function main() {
-  if (devJourneyTarget()) throw new Error('The loopback fixture tool can only write to a disposable local backend.');
   const [command, mode] = process.argv.slice(2);
   const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
   const values = connection();
@@ -354,4 +318,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { connection, devJourneyTarget, fieldopsPolicyCategories, fixtureDirectory, reason };
+module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };

@@ -24,12 +24,13 @@ let checkDispatcherStage;
 let verifyServedRoutes;
 let assetRouting;
 let checkAssetLimits;
+let fieldopsPwaFailures;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    readDispatcher, verifyServedRoutes, assetRouting, checkAssetLimits } =
+    readDispatcher, verifyServedRoutes, assetRouting, checkAssetLimits, fieldopsPwaFailures } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -298,6 +299,51 @@ test('fails immediately when the exact entry path serves different bytes', async
   } finally {
     fetch.mockRestore();
   }
+});
+
+test('names the Console entry probe when the response body times out', async () => {
+  const entry = new Response();
+  const timeout = new DOMException('https://private.example.test', 'AbortError');
+  jest.spyOn(entry, 'arrayBuffer').mockRejectedValueOnce(timeout);
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(servedDocument('nonce')).mockResolvedValueOnce(entry);
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, jest.fn()))
+      .rejects.toThrow(new Error('Console V2 entry script for / failed. The probe timed out.'));
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('names the exact Console document and HTTP status without logging response data', async () => {
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(new Response('private response body', { status: 503 }));
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, jest.fn()))
+      .rejects.toThrow(new Error('Console V2 HTML at / failed. Expected HTTP 200, received HTTP 503.'));
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('reports the PWA process deadline and an unrelated process signal distinctly', () => {
+  expect(fieldopsPwaFailures({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }))
+    .toEqual(['FieldOps PWA runner timed out after 90 seconds.']);
+  expect(fieldopsPwaFailures({ status: null, signal: 'SIGTERM' }))
+    .toEqual(['FieldOps PWA runner was stopped by SIGTERM.']);
+});
+
+test('logs only known PWA checks and their failure types from the JSON report', () => {
+  const spec = (title, status, message) => ({ title, tests: [{ results: [{ status, errors: [{ message }] }] }] });
+  const stdout = JSON.stringify({ suites: [{ specs: [
+    spec('FieldOps web shell is installable and fits a mobile viewport', 'failed', 'unexpected manifest'),
+    spec('FieldOps public shell can reload offline without caching API responses', 'failed', 'Timeout: 15000ms'),
+    spec('https://private.example.test', 'failed', 'private error'),
+  ] }] });
+  expect(fieldopsPwaFailures({ status: 1, stdout })).toEqual([
+    'FieldOps web shell is installable and fits a mobile viewport failed.',
+    'FieldOps public shell can reload offline without caching API responses timed out.',
+  ]);
+  expect(fieldopsPwaFailures({ status: 1, stdout: 'private configuration error' }))
+    .toEqual(['FieldOps PWA runner failed before reporting a smoke check.']);
 });
 
 test('rewrites HTML metadata and replaces only placeholder nonces on each response', async () => {

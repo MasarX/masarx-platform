@@ -95,14 +95,13 @@ describe('FieldOps Android checkout admission', () => {
     const previous = process.cwd();
     runGit.mockReturnValue({ ok: true, value: repoRoot });
     spawnSync.mockReturnValue({ status: 0 });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
     try {
       process.chdir(require('os').tmpdir());
       expect(run(['run:android', '--no-bundler'], {})).toBe(0);
       expect(runGit).toHaveBeenCalledWith(repoRoot, ['rev-parse', '--show-toplevel']);
       expect(spawnSync).toHaveBeenCalledWith(
         process.execPath,
-        [require.resolve('expo/bin/cli', { paths: [path.join(repoRoot, 'apps/fieldops')] }), 'run:android', '--no-bundler'],
+        [fs.realpathSync(path.join(repoRoot, 'node_modules/expo/bin/cli')), 'run:android', '--no-bundler'],
         expect.objectContaining({ cwd: path.join(repoRoot, 'apps/fieldops') }),
       );
     } finally {
@@ -135,9 +134,40 @@ describe('FieldOps Android checkout admission', () => {
     expect(resolveFieldopsRepoRoot()).toBe('/physical checkout');
   });
 
+  test('refuses Expo resolved from a parent installation before preparing or spawning', () => {
+    const { createRequire } = require('node:module');
+    const { runInNewContext } = require('node:vm');
+    const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fieldops-expo-'));
+    try {
+      const checkout = path.join(temp, 'checkout');
+      const project = path.join(checkout, 'apps', 'fieldops');
+      const launcher = path.join(checkout, 'scripts', 'ops', 'mobile');
+      const cli = path.join(temp, 'node_modules', 'expo', 'bin', 'cli');
+      fs.mkdirSync(project, { recursive: true });
+      fs.mkdirSync(path.dirname(cli), { recursive: true });
+      fs.writeFileSync(cli, '');
+      const resolver = createRequire(path.join(project, 'package.json'));
+      expect(resolver.resolve('expo/bin/cli')).toBe(fs.realpathSync(cli));
+
+      const module = { exports: {} };
+      const source = fs.readFileSync(path.join(repoRoot, 'scripts/ops/mobile/run-fieldops-expo.js'), 'utf8');
+      const prepareMapWorker = jest.fn();
+      const launchRequire = Object.assign(name => ({
+        child_process: { spawnSync }, fs, path,
+        '../../frontend/prepare-map-worker': { prepareMapWorker },
+        '../workspace/docker-runtime/git-metadata': { runGit },
+      }[name]), { resolve: resolver.resolve });
+      runInNewContext(source, { module, process, __dirname: launcher, require: launchRequire });
+      expect(() => module.exports.run(['export', '--platform', 'web'], {})).toThrow('inside the launcher checkout');
+      expect(prepareMapWorker).not.toHaveBeenCalled();
+      expect(spawnSync).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   test.each([['start', '--web'], ['start'], ['export', '--platform', 'web']])('stages web asset without Android Git admission: %j (case %#)', (...argv) => {
     spawnSync.mockReturnValue({ status: 0 });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
     const prepareMapWorker = jest.fn();
     expect(run(argv, {}, { prepareMapWorker })).toBe(0);
     expect(prepareMapWorker).toHaveBeenCalledWith(path.join(repoRoot, 'apps/fieldops'));
