@@ -51,7 +51,7 @@ describe('dependency security foundation', () => {
       'eslint-config-next': '16.4.6',
       esbuild: '^0.28.2',
       nx: '22.7.12',
-      postcss: '8.5.33',
+      postcss: '8.5.34',
       sharp: '0.35.5',
       undici: '6.29.1',
     });

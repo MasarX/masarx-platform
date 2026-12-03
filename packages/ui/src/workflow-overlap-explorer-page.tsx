@@ -191,7 +191,7 @@ export async function WorkflowOverlapExplorerPage({
         {groupsError ? (
           <div className="space-y-2 text-sm text-ui-muted">
             <p>{t("overlapExplorer.errors.unavailable")}</p>
-            <p className="text-xs text-ui-muted/70">{groupsError}</p>
+            <p className="text-xs text-ui-muted">{groupsError}</p>
           </div>
         ) : groups.length === 0 ? (
           <p className="text-sm text-ui-muted">{t("overlapExplorer.results.empty")}</p>
@@ -213,7 +213,7 @@ export async function WorkflowOverlapExplorerPage({
                         <div className="text-sm font-semibold text-ui-ink">
                           {group.stepsChecksum.slice(0, 12)}
                         </div>
-                        <Badge tone="warning" className="px-2 py-0.5 text-[10px]">
+                        <Badge tone="warning" className="px-2 py-0.5 text-xs">
                           {t("overlapExplorer.results.templates", {
                             count: String(uniqueTemplates),
                           })}

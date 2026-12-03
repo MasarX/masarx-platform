@@ -250,7 +250,7 @@ export async function TenantSignupRequestsPage({
           : t("errors.reviewFailed");
       const message = response.status >= 500 || response.status === 401 || response.status === 403
         ? fallback
-        : formatUiError(err?.message, fallback);
+        : formatUiError(err, fallback);
       return { status: "error", message };
     }
 
@@ -303,7 +303,7 @@ export async function TenantSignupRequestsPage({
         const failure = result?.error && typeof result.error === "object"
           ? (result.error as Record<string, unknown>)
           : null;
-        return { status: "error", message: typeof failure?.code === "string" ? failure.code : t("errors.createFailed") };
+        return { status: "error", message: formatUiError(failure, t("errors.createFailed")) };
       }
       revalidatePath(baseHref);
       const params = new URLSearchParams({ id: requestId, status });

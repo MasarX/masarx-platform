@@ -457,7 +457,8 @@
       "errorReference": "المرجع: {id}",
       "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
-      "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى."
+      "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى.",
+      "optionsUnavailable": "تعذّر تحميل الخيارات. حاول مرة أخرى لاحقًا."
     },
     "operationReport": {
       "title": "تقرير العملية",
@@ -629,7 +630,8 @@
     "mutationToast": {
       "success": "اكتملت العملية بنجاح",
       "failed": "فشلت العملية",
-      "retry": "أعد المحاولة"
+      "retry": "أعد المحاولة",
+      "failedDescription": "حدث خطأ ما. حاول مرة أخرى."
     },
     "datePicker": {
       "placeholder": "اختر التاريخ",
@@ -963,7 +965,8 @@
       "editor": {
         "save": "حفظ",
         "saving": "جارٍ الحفظ…",
-        "cancel": "إلغاء"
+        "cancel": "إلغاء",
+        "saveFailed": "تعذّر حفظ هذا الحقل. حاول مرة أخرى."
       }
     },
     "recordNavigation": {
@@ -2250,7 +2253,8 @@
             "hint": "اسحب إلى التدفق",
             "loading": "جارٍ تحميل العمليات…",
             "unavailable": "مكتبة العمليات غير متاحة.",
-            "managePlugins": "إدارة الإضافات"
+            "managePlugins": "إدارة الإضافات",
+            "unavailableDetail": "غيّر البحث أو حاول مرة أخرى بعد قليل."
           },
           "add": {
             "label": "إضافة خطوة",
@@ -3650,7 +3654,7 @@
       "noReviewPermission": "ليست لديك صلاحية مراجعة تغييرات الشحنات.",
       "shipmentStatus": "حالة الشحنة: {status}",
       "notAvailable": "غير متاح",
-      "lastApplyError": "آخر خطأ في التطبيق",
+      "lastApplyError": "تعذّر تطبيق هذا التغيير في المحاولة الأخيرة.",
       "reviewReasonValue": "سبب المراجعة: {reason}",
       "tabs": {
         "needsReview": "بحاجة إلى مراجعة",
@@ -3733,7 +3737,8 @@
           "title": "طلب السوق",
           "description": "تعذّر تحميل مساحة عمل الطلب لهذا المستخدم وهذا الطلب.",
           "section": "غير متاح",
-          "fallback": "مساحة عمل الطلب غير متاحة."
+          "fallback": "مساحة عمل الطلب غير متاحة.",
+          "back": "العودة إلى الطلبات"
         },
         "sections": {
           "overview": "نظرة عامة على الطلب",
@@ -3923,7 +3928,8 @@
           "title": "غرفة عقد السوق",
           "description": "تعذّر تحميل غرفة العقد لهذا العقد.",
           "section": "غير متاح",
-          "fallback": "غرفة العقد غير متاحة."
+          "fallback": "غرفة العقد غير متاحة.",
+          "back": "العودة إلى العقود"
         },
         "sections": {
           "summary": "ملخص العقد",

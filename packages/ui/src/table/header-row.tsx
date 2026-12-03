@@ -109,7 +109,7 @@ export function TableHeaderRow({
           <th
             className={cn("font-medium text-center w-10", cellPadding, "border-e border-ui-border/20")}
           >
-            <span className="text-[10px] text-ui-muted">{t("rowNumbers.header")}</span>
+            <span className="text-xs text-ui-muted">{t("rowNumbers.header")}</span>
           </th>
         ) : null}
         {displayColumns.map((column) => {
@@ -172,7 +172,7 @@ export function TableHeaderRow({
                     <span className="inline-flex items-center gap-0.5 text-ui-muted">
                       {sortIcon}
                       {sortState.length > 1 ? (
-                        <span className="text-[10px]">{sortIndex + 1}</span>
+                        <span className="text-xs">{sortIndex + 1}</span>
                       ) : null}
                     </span>
                   ) : null}

@@ -2441,7 +2441,9 @@ describe("ResourceImportPage", () => {
     await stageLifecycleRun();
     fireEvent.change(await screen.findByRole("textbox", { name: "Cancellation reason (required)" }), { target: { value: "Keep this reason" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel import" }));
-    expect(await screen.findByText("Permission denied")).toBeInTheDocument();
+    expect(await screen.findByText("Unable to cancel the import run.")).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain("Permission denied");
+    expect(screen.getByRole("button", { name: "Cancel import" })).toBeEnabled();
     expect(screen.getByText("Queued")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Cancellation reason (required)" })).toHaveValue("Keep this reason");
     expect(screen.queryByText("Import canceled")).not.toBeInTheDocument();
