@@ -7,12 +7,17 @@ import { renderWithProviders } from '@/test/render';
 import { LabelsModule } from '@/modules/platform/labels';
 import * as api from '@/lib/api';
 import { englishT } from '@/lib/i18n';
+import { getConsoleCatalog, translateCatalog } from '@/lib/i18n-catalog';
 import type { IdentityProviderMockValue } from '@/lib/identity';
-import { en } from '@/lib/seed-raw/i18n/en.js';
-import { ar } from '@/lib/seed-raw/i18n/ar.js';
 
 const REAL_UI_LIST_RESOURCE = api.ui_list_resource_v1;
 const READ_FAILURE = () => new Error('synthetic read failure');
+const RETRY = englishT('common.retry');
+const arabicT = (key: string) => translateCatalog(getConsoleCatalog('ar'), key);
+// A failed list read keeps failing until the test clicks Retry, as a real outage
+// would; the 2 s live refresh for the seeded queued print job would otherwise
+// consume a one-time failure and recover before the error state is seen.
+let listReadsRecovered = false;
 
 const identity: IdentityProviderMockValue = {
   user: {
@@ -25,13 +30,9 @@ const identity: IdentityProviderMockValue = {
   capabilities: ['labels.read', 'label_design.read', 'label_design.write'],
 };
 
-function failResourceOnce(resource: string) {
-  let failed = false;
+function failResourceUntilRetry(resource: string) {
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((name, opts) => {
-    if (name === resource && !failed) {
-      failed = true;
-      return Promise.reject(READ_FAILURE());
-    }
+    if (name === resource && !listReadsRecovered) return Promise.reject(READ_FAILURE());
     return REAL_UI_LIST_RESOURCE(name, opts);
   });
 }
@@ -46,6 +47,7 @@ function assetCatalogField() {
 }
 
 beforeEach(() => {
+  listReadsRecovered = false;
   vi.spyOn(api, 'label_designer_get_field_catalog').mockResolvedValue({
     ok: true,
     value: {
@@ -78,35 +80,35 @@ const READ_CASES: ReadCase[] = [
   { read: 'designer asset catalog', arrange: () => { vi.spyOn(api, 'label_designer_list_assets').mockRejectedValueOnce(READ_FAILURE()); } },
   { read: 'designer field catalog', arrange: () => { vi.spyOn(api, 'label_designer_get_field_catalog').mockRejectedValueOnce(READ_FAILURE()); } },
   { read: 'effective configuration', arrange: () => { vi.spyOn(api, 'label_designer_get_effective_label_design').mockRejectedValueOnce(READ_FAILURE()); } },
-  { read: 'preview shipments', arrange: () => failResourceOnce('shipment_directory') },
+  { read: 'preview shipments', arrange: () => failResourceUntilRetry('shipment_directory') },
   { read: 'design drafts', arrange: () => { vi.spyOn(api, 'label_designer_list_drafts').mockRejectedValueOnce(READ_FAILURE()); } },
   {
     read: 'renderer readiness',
     arrange: () => { vi.spyOn(api, 'ui_label_renderer_readiness_v1').mockRejectedValueOnce(READ_FAILURE()); },
     title: () => englishT('platformLabels.labelRendererReadinessCard.rendererReadinessDidNot'),
   },
-  { read: 'label types', arrange: () => failResourceOnce('lookup_values') },
-  { read: 'client scopes', arrange: () => failResourceOnce('clients'), open: (user) => chooseScope(user, 'client') },
-  { read: 'sender scopes', arrange: () => failResourceOnce('sender_summary'), open: (user) => chooseScope(user, 'sender') },
-  { read: 'route run targets', arrange: () => failResourceOnce('route_run_directory') },
+  { read: 'label types', arrange: () => failResourceUntilRetry('lookup_values') },
+  { read: 'client scopes', arrange: () => failResourceUntilRetry('clients'), open: (user) => chooseScope(user, 'client') },
+  { read: 'sender scopes', arrange: () => failResourceUntilRetry('sender_summary'), open: (user) => chooseScope(user, 'sender') },
+  { read: 'route run targets', arrange: () => failResourceUntilRetry('route_run_directory') },
   {
     read: 'saved target labels',
-    arrange: () => failResourceOnce('label_artifacts'),
+    arrange: () => failResourceUntilRetry('label_artifacts'),
     title: () => englishT('platformLabels.labelsModule.targetLabelFilesDid'),
   },
   {
     read: 'template directory',
-    arrange: () => failResourceOnce('label_template_directory'),
+    arrange: () => failResourceUntilRetry('label_template_directory'),
     title: () => englishT('platformLabels.labelsModule.labelTemplateDirectoryDid'),
   },
   {
     read: 'print queue',
-    arrange: () => failResourceOnce('label_jobs'),
+    arrange: () => failResourceUntilRetry('label_jobs'),
     title: () => englishT('platformLabels.labelsModule.printQueueDidNot'),
   },
   {
     read: 'shipment labels',
-    arrange: () => failResourceOnce('labels'),
+    arrange: () => failResourceUntilRetry('labels'),
     title: () => englishT('platformLabels.labelsModule.shipmentLabelsDidNot'),
   },
 ];
@@ -116,7 +118,7 @@ describe('Labels read failures', () => {
     renderWithProviders(<LabelsModule />, { identity });
     await screen.findByTestId('label-design-composer');
     await waitFor(() => expect(assetCatalogField()).toHaveTextContent(/designer assets? available/));
-    expect(screen.queryByRole('button', { name: en.common.retry })).toBeNull();
+    expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
   });
 
   it.each(READ_CASES)('shows the error state with Retry for a failed $read read, then recovers', async ({ arrange, open, title }) => {
@@ -125,15 +127,16 @@ describe('Labels read failures', () => {
     renderWithProviders(<LabelsModule />, { identity });
     if (open) await open(user);
 
-    const retry = await screen.findByRole('button', { name: en.common.retry }, { timeout: 3000 });
-    expect(screen.getAllByRole('button', { name: en.common.retry })).toHaveLength(1);
+    const retry = await screen.findByRole('button', { name: RETRY }, { timeout: 3000 });
+    expect(screen.getAllByRole('button', { name: RETRY })).toHaveLength(1);
     const alert = retry.closest('[role="alert"]') as HTMLElement;
-    expect(alert).toHaveTextContent(title ? title() : en.states.error.title);
-    if (!title) expect(alert).toHaveTextContent(en.states.deferredLoadErrorHint);
+    expect(alert).toHaveTextContent(title ? title() : englishT('states.error.title'));
+    if (!title) expect(alert).toHaveTextContent(englishT('states.deferredLoadErrorHint'));
     expect(alert).not.toHaveTextContent('synthetic read failure');
 
+    listReadsRecovered = true;
     await user.click(retry);
-    await waitFor(() => expect(screen.queryByRole('button', { name: en.common.retry })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: RETRY })).toBeNull());
   });
 
   it('replaces the asset count with the error state, and shows zero only after a successful empty read', async () => {
@@ -144,7 +147,7 @@ describe('Labels read failures', () => {
     renderWithProviders(<LabelsModule />, { identity });
 
     await screen.findByTestId('label-design-composer');
-    const retry = await within(assetCatalogField()).findByRole('button', { name: en.common.retry }, { timeout: 3000 });
+    const retry = await within(assetCatalogField()).findByRole('button', { name: RETRY }, { timeout: 3000 });
     expect(assetCatalogField()).not.toHaveTextContent('0 designer assets available');
 
     await user.click(retry);
@@ -156,9 +159,13 @@ describe('Labels read failures', () => {
     vi.spyOn(api, 'label_designer_list_assets').mockRejectedValueOnce(READ_FAILURE());
     renderWithProviders(<LabelsModule />, { identity, locale: 'ar' });
 
-    const retry = await screen.findByRole('button', { name: ar.common.retry }, { timeout: 3000 });
+    // The Arabic catalog has its own copy for each string, so the test cannot pass on English text.
+    for (const key of ['common.retry', 'states.error.title', 'states.deferredLoadErrorHint']) {
+      expect(arabicT(key)).not.toBe(englishT(key));
+    }
+    const retry = await screen.findByRole('button', { name: arabicT('common.retry') }, { timeout: 3000 });
     const alert = retry.closest('[role="alert"]') as HTMLElement;
-    expect(alert).toHaveTextContent(ar.states.error.title);
-    expect(alert).toHaveTextContent(ar.states.deferredLoadErrorHint);
+    expect(alert).toHaveTextContent(arabicT('states.error.title'));
+    expect(alert).toHaveTextContent(arabicT('states.deferredLoadErrorHint'));
   });
 });
