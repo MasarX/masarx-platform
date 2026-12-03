@@ -6,6 +6,7 @@ import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { ContextNotice } from "./context-notice";
+import { ErrorState } from "./error-state";
 import { createUiTranslator } from "./i18n";
 import { LoadingState } from "./loading-state";
 import { PageHeader } from "./page-header";
@@ -236,6 +237,19 @@ export function LabelDesignerPage({
     return <LoadingState variant="page" testId={`${prefix}-loading`} />;
   }
 
+  if (state.bootError) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t("title")} description={t("description")} />
+        <ErrorState
+          error={state.bootError}
+          onAction={() => void loadBootstrap()}
+          testId={`${prefix}-boot-error`}
+        />
+      </div>
+    );
+  }
+
   if (!canRead) {
     return (
       <div className="space-y-6" data-testid={`${prefix}-denied`}>
@@ -299,6 +313,7 @@ export function LabelDesignerPage({
         selectedScopeKey={selectedScope?.key || ""}
         organizationId={state.organizationId}
         scopeLoading={state.scopeLoading}
+        scopesRefused={state.scopesRefused}
         onScopeChange={(key) => dispatch({ type: "SET_SELECTED_SCOPE_KEY", payload: key })}
       />
 
@@ -332,6 +347,7 @@ export function LabelDesignerPage({
         isBusy={isBusy}
         busyAction={state.busyAction}
         shipments={state.shipments}
+        shipmentsRefused={state.shipmentsRefused}
         selectedShipmentId={state.selectedShipmentId}
         shipmentBoxes={state.shipmentBoxes}
         selectedShipmentBoxId={state.selectedShipmentBoxId}

@@ -97,10 +97,8 @@ export function WorkflowEdge({
             className={[
               "nodrag nopan",
               "flex h-6 w-6 items-center justify-center rounded-full",
-              "border border-gray-200 bg-white text-gray-400 shadow-sm",
-              "hover:border-blue-400 hover:text-blue-500 hover:shadow-md",
-              "dark:border-gray-700 dark:bg-gray-800 dark:text-gray-500",
-              "dark:hover:border-blue-500 dark:hover:text-blue-400",
+              "border border-ui-border bg-ui-surface text-ui-muted shadow-sm",
+              "hover:border-ui-accent hover:text-ui-accent hover:shadow-md",
               "transition-all duration-150",
               hovered || selected
                 ? "scale-100 opacity-100"

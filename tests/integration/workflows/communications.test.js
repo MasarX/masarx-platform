@@ -20,5 +20,9 @@ describeOrSkip('Communications workflow', () => {
     });
     expect(response).toHaveProperty('messages');
     expect(Array.isArray(response.messages)).toBe(true);
+    expect(response.mock).not.toBe(true);
+    expect(response.messages).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: expect.stringMatching(/\S/) })])
+    );
   });
 });
