@@ -20,6 +20,7 @@ import {
   WorkflowTriggerContextPatchControls,
 } from "../../packages/ui/src/workflow-trigger-context-patch-controls";
 import ProviderRouteError from "../../apps/portal/app/marketplace/provider/error";
+import OrganizationRequestsRouteError from "../../apps/console/app/organizations/requests/error";
 import { renderWithIntl } from "./test-utils";
 
 // #1526: a failed page read must reach the route error boundary (shared ErrorState with a retry),
@@ -166,6 +167,21 @@ describe("other pages that turned a failed read into empty data (#1526)", () => 
     }],
   ])("%s: a failed read rejects to the route error boundary", async (_name, renderPage) => {
     await expect(renderPage()).rejects.toThrow("Synthetic read failure");
+  });
+
+  it("tenant signup decision lookup: the console route boundary shows a safe error with Try again", async () => {
+    mockClient({ listLookupValues: lookups("tenant_signup_review_decision"), me: jest.fn() });
+    const failure = await TenantSignupRequestsPage({ appKey: "console", searchParams: {}, appBasePath: "/console", baseHref: "/console/organizations/requests", testIdPrefix: "ts" } as Parameters<typeof TenantSignupRequestsPage>[0])
+      .then(() => null, (error: unknown) => error);
+    expect(failure).toEqual(readFailure());
+
+    const reset = jest.fn();
+    render(<OrganizationRequestsRouteError error={failure as Error} reset={reset} />);
+    expect(screen.getByText(uiText("feedback.error.title"))).toBeInTheDocument();
+    expect(screen.queryByText(/Synthetic read failure/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: uiText("feedback.error.action") }));
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 });
 
