@@ -154,6 +154,10 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
+The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
+uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
+connected glyphs and right-to-left positioning in the stored label PDF.
+
 The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
 sign in through the disposable stack's loopback gateway. They check that Integration
 Plugin Studio parses a nested webhook sample without saving a draft and Resource
