@@ -699,6 +699,9 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
         });
         evidence.proof = result;
 
+        // Finish the current page's returns read before matching the reload's RPC.
+        await expect(page.getByText('Latest return saved', { exact: true })).toBeVisible();
+
         mkdirSync(artifactDir(), { recursive: true });
         for (const locale of ['en', 'ar'] as const) {
           if (locale === 'ar') {
