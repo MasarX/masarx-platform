@@ -1317,6 +1317,7 @@ function ShipmentDrawerFooter({
   onOpenAmend: () => void;
 }) {
   const t = useT();
+  const fmtList = useFmtList();
   const [isResortSubmitting, setIsResortSubmitting] = useState(false);
   const operationOptionsQuery = useShipmentOperationOptions(shipment.id);
   const policyState = {
