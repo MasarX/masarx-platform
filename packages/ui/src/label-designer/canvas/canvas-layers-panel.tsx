@@ -52,7 +52,7 @@ export function CanvasLayersPanel({
 
   return (
     <div className="space-y-1" data-testid="layers-panel">
-      <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
+      <p className="text-xs font-semibold tracking-wide text-ui-muted">
         {t("layers")}
       </p>
       <div className="max-h-48 overflow-y-auto space-y-0.5">
@@ -75,7 +75,7 @@ export function CanvasLayersPanel({
             >
               <button
                 type="button"
-                className="h-4 w-4 shrink-0 text-[10px]"
+                className="h-4 w-4 shrink-0 text-xs"
                 onClick={(e) => toggleVisibility(index, e)}
                 disabled={readOnly}
                 title={isHidden ? t("hidden") : t("visible")}
@@ -89,7 +89,7 @@ export function CanvasLayersPanel({
               </button>
               <button
                 type="button"
-                className="h-4 w-4 shrink-0 text-[10px]"
+                className="h-4 w-4 shrink-0 text-xs"
                 onClick={(e) => toggleLock(index, e)}
                 disabled={readOnly}
                 title={isLocked ? t("locked") : t("unlocked")}

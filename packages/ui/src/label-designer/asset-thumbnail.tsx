@@ -54,7 +54,7 @@ export function AssetThumbnail({
             <circle cx="8.5" cy="8.5" r="1.5" />
             <path d="M21 15l-5-5L5 21" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="w-full truncate text-center text-[8px] text-ui-muted">
+          <span className="w-full truncate text-center text-xs text-ui-muted">
             {asset.name}
           </span>
         </div>
@@ -62,7 +62,7 @@ export function AssetThumbnail({
 
       {/* Hover overlay with name */}
       <div className="absolute inset-x-0 bottom-0 bg-ui-ink/70 px-1 py-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-        <p className="truncate text-center text-[8px] text-ui-paper">{asset.name}</p>
+        <p className="truncate text-center text-xs text-ui-paper">{asset.name}</p>
       </div>
     </button>
   );

@@ -2759,7 +2759,7 @@ export function ResourceImportPage({
                         ) : null}
                         {originalRow ? (
                           <div className="mt-3 rounded-xl border border-ui-border/30 bg-ui-surface/70 p-3">
-                            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ui-muted">
+                            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-ui-muted">
                               {tr("review.originalRow")}
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs">
@@ -2773,7 +2773,7 @@ export function ResourceImportPage({
                         ) : null}
                         {(row.related_nodes?.length ?? 0) > 0 ? (
                           <div className="mt-3 rounded-xl border border-ui-border/30 bg-ui-surface/70 p-3">
-                            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ui-muted">
+                            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-ui-muted">
                               {tr("review.relatedActions")}
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs">

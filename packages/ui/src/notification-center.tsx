@@ -97,7 +97,7 @@ export function NotificationCenter({
           />
         </svg>
         {unreadCount > 0 ? (
-          <span className="absolute -end-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[rgb(var(--ui-danger))] px-1 text-[10px] font-bold text-white">
+          <span className="absolute -end-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[rgb(var(--ui-danger))] px-1 text-xs font-bold text-[rgb(var(--ui-danger-ink))]">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         ) : null}
@@ -158,7 +158,7 @@ export function NotificationCenter({
                       {notif.body ? (
                         <p className="mt-0.5 text-xs text-ui-muted line-clamp-2">{notif.body}</p>
                       ) : null}
-                      <time className="mt-1 text-[10px] text-ui-muted/60">
+                      <time className="mt-1 text-xs text-ui-muted">
                         {formatNotificationTime(notif.createdAt)}
                       </time>
                     </div>

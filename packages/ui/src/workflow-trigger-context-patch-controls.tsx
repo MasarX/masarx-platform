@@ -304,7 +304,7 @@ export function WorkflowTriggerContextPatchControls({
         </label>
       </div>
       {lookupOptions.loading ? (
-        <p className="text-xs text-ui-muted/70">{t("loading")}</p>
+        <p className="text-xs text-ui-muted">{t("loading")}</p>
       ) : null}
       {lookupOptions.error ? (
         <p className="text-xs text-ui-danger">{lookupOptions.error}</p>
@@ -349,7 +349,7 @@ export function WorkflowTriggerContextPatchControls({
           {resetLabel}
         </Button>
       </div>
-      <p className="text-xs text-ui-muted/70">{hint}</p>
+      <p className="text-xs text-ui-muted">{hint}</p>
     </div>
   );
 }

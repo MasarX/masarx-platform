@@ -362,7 +362,7 @@ export async function CustomerShipmentChangesPage({
                     <div className="space-y-3 text-sm text-ui-muted">
                       {beforeRows.map((row) => (
                         <div key={`before-${row.key}`} className="space-y-1">
-                          <div className="text-xs uppercase tracking-wide text-ui-muted/80">{row.label}</div>
+                          <div className="text-xs uppercase tracking-wide text-ui-muted">{row.label}</div>
                           <div className="rounded-lg bg-ui-paper/70 px-3 py-2 text-ui-ink">{row.value}</div>
                         </div>
                       ))}
@@ -374,7 +374,7 @@ export async function CustomerShipmentChangesPage({
                     <div className="space-y-3 text-sm text-ui-muted">
                       {requestedRows.map((row) => (
                         <div key={`requested-${row.key}`} className="space-y-1">
-                          <div className="text-xs uppercase tracking-wide text-ui-muted/80">{row.label}</div>
+                          <div className="text-xs uppercase tracking-wide text-ui-muted">{row.label}</div>
                           <div className="rounded-lg bg-ui-paper/70 px-3 py-2 text-ui-ink">{row.value}</div>
                         </div>
                       ))}
@@ -388,7 +388,7 @@ export async function CustomerShipmentChangesPage({
                     <div className="space-y-3 text-sm text-ui-muted">
                       {currentRows.map((row) => (
                         <div key={`current-${row.key}`} className="space-y-1">
-                          <div className="text-xs uppercase tracking-wide text-ui-muted/80">{row.label}</div>
+                          <div className="text-xs uppercase tracking-wide text-ui-muted">{row.label}</div>
                           <div className="rounded-lg bg-ui-paper/70 px-3 py-2 text-ui-ink">{row.value}</div>
                         </div>
                       ))}

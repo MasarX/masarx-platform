@@ -56,34 +56,34 @@ export function PodViewer({ pod, className, statusToneMap }: PodViewerProps) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {pod.capturedAt ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-            <p className="text-[10px] tracking-wide text-ui-muted">{t("capturedAt")}</p>
+            <p className="text-xs tracking-wide text-ui-muted">{t("capturedAt")}</p>
             <p className="mt-0.5 text-sm font-medium text-ui-ink">{new Date(pod.capturedAt).toLocaleString()}</p>
           </div>
         ) : null}
         {pod.recipientName ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-            <p className="text-[10px] tracking-wide text-ui-muted">{t("receivedBy")}</p>
+            <p className="text-xs tracking-wide text-ui-muted">{t("receivedBy")}</p>
             <p className="mt-0.5 text-sm font-medium text-ui-ink">{pod.recipientName}</p>
             {pod.recipientClass ? (<Badge tone="neutral" size="sm" className="mt-1">{pod.recipientClass}</Badge>) : null}
           </div>
         ) : null}
         {pod.completionKind ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-            <p className="text-[10px] tracking-wide text-ui-muted">{t("completion")}</p>
+            <p className="text-xs tracking-wide text-ui-muted">{t("completion")}</p>
             <Badge tone={resolveCompletionTone(pod.completionKind, statusToneMap)} size="sm" dot className="mt-1">{pod.completionKind}</Badge>
           </div>
         ) : null}
         {pod.otpConfirmed != null ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-            <p className="text-[10px] tracking-wide text-ui-muted">{t("otpVerified")}</p>
+            <p className="text-xs tracking-wide text-ui-muted">{t("otpVerified")}</p>
             <Badge tone={pod.otpConfirmed ? "success" : "danger"} size="sm" dot className="mt-1">{pod.otpConfirmed ? t("confirmed") : t("notConfirmed")}</Badge>
           </div>
         ) : null}
         {pod.latitude != null && pod.longitude != null ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-            <p className="text-[10px] tracking-wide text-ui-muted">{t("gpsLocation")}</p>
+            <p className="text-xs tracking-wide text-ui-muted">{t("gpsLocation")}</p>
             <p className="mt-0.5 font-mono text-xs text-ui-ink">{pod.latitude.toFixed(6)}, {pod.longitude.toFixed(6)}</p>
-            {pod.accuracyM != null ? (<p className="text-[10px] text-ui-muted">{t("accuracy", { meters: pod.accuracyM.toFixed(0) })}</p>) : null}
+            {pod.accuracyM != null ? (<p className="text-xs text-ui-muted">{t("accuracy", { meters: pod.accuracyM.toFixed(0) })}</p>) : null}
           </div>
         ) : null}
       </div>
@@ -95,7 +95,7 @@ export function PodViewer({ pod, className, statusToneMap }: PodViewerProps) {
             {photos.map((photo, i) => (
               <button key={photo.url} type="button" className="group relative aspect-square overflow-hidden rounded-lg border border-ui-border/30 bg-ui-highlight transition hover:border-ui-accent/50" onClick={() => setSelectedPhoto(photo.url)}>
                 <img src={photo.url} alt={photo.label ?? t("photoAlt", { number: i + 1 })} className="h-full w-full object-cover transition group-hover:scale-105" loading="lazy" referrerPolicy="no-referrer" />
-                {photo.label ? (<span className="absolute bottom-0 start-0 end-0 bg-black/50 px-2 py-1 text-[10px] text-white">{photo.label}</span>) : null}
+                {photo.label ? (<span className="absolute bottom-0 start-0 end-0 bg-ui-ink/80 px-2 py-1 text-xs text-ui-paper">{photo.label}</span>) : null}
               </button>
             ))}
           </div>
