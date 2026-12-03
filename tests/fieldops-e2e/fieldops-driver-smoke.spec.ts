@@ -29,7 +29,7 @@ type HandoverMode = { id: string; label: string; value: string };
 type DriverTask = { task_id: string };
 type PolicyIds = { settings_id: string; settings_version_id: string };
 type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
-type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?: string; policy?: string;
+type RpcResult = { name: string; driver: 'a' | 'b' | 'rider'; status: number | null; code?: string; policy?: string;
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
 type CaseEvidence = {
@@ -99,7 +99,7 @@ function requestPolicy(request: Request, name: string) {
   return observedPolicies.has(scoped) ? scoped : undefined;
 }
 
-function observeRpcs(page: Page, evidence: CaseEvidence, driver: 'a' | 'b' = 'a') {
+function observeRpcs(page: Page, evidence: CaseEvidence, driver: RpcResult['driver'] = 'a') {
   const origin = apiOrigin();
   const requests = new WeakMap<Request, { result: RpcResult; navigation: number }>();
   let navigation = 0;
@@ -834,10 +834,14 @@ test.describe('rider pickup', () => {
 
   test('confirm the assigned pickup as a rider', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
     const { drivers, riderPickup: rider, otherPickup, organizationId } = fixture();
+    const evidence: CaseEvidence = { drivers, rpcs: [] };
+    observeRpcs(page, evidence, 'rider');
     await phase(info, 'rider-pickup', async () => {
       await page.goto('/');
       await submitFixturePassword(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
+      await expect(page.getByTestId('mobile-v2-start-driver-shift'), 'rider device is online and registered')
+        .toBeEnabled();
       await expect(page.getByRole('button', { name: 'Switch to supervisor', exact: true })).toHaveCount(0);
       const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
         && response.request().postDataJSON().p_active_role === 'rider';
@@ -938,6 +942,6 @@ test.describe('rider pickup', () => {
           }
         }
       }
-    }, { drivers, rpcs: [] }, 'rider');
+    }, evidence, 'rider');
   });
 });
