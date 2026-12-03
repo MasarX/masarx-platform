@@ -77,7 +77,8 @@ function fillCountTemplate(template: string, count: number, locale: string): str
   const forms = new Map<string, string>();
   for (const part of plural[1]!.split("}")) {
     const open = part.indexOf("{");
-    if (open > 0) forms.set(part.slice(0, open).trim(), part.slice(open + 1));
+    // The selector is the last word before "{", as ICU reads it.
+    if (open > 0) forms.set(part.slice(0, open).trim().split(" ").pop()!, part.slice(open + 1));
   }
   return (forms.get(pluralCategory(locale, count)) ?? forms.get("other") ?? "").replace("#", formatted);
 }

@@ -114,9 +114,13 @@ describe("template renderer plural forms", () => {
 
   test("a malformed plural template reads in linear time (CodeQL js/polynomial-redos)", () => {
     // The earlier selector regex backtracked quadratically on a long run of word characters with no "{".
-    const minute = `{count, plural, ${"0".repeat(100_000)}}`;
+    const zeros = "0".repeat(100_000);
+    const render = (minute: string) =>
+      formatRelativeTimeFromTemplates(NOW - 5 * MINUTE, NOW, "en", { ...en.ui.relativeTime, minute });
     const started = Date.now();
-    expect(formatRelativeTimeFromTemplates(NOW - 5 * MINUTE, NOW, "en", { ...en.ui.relativeTime, minute })).toBe("");
+    expect(render(`{count, plural, ${zeros}}`)).toBe("");
+    expect(render(`{count, plural, ${zeros} other {# min}}`)).toBe("5 min");
+    expect(render(`{count, plural, one {# min} other {${zeros}}}`)).toBe(zeros);
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 });
