@@ -34,11 +34,11 @@ function renderRecords(locale: LocaleCode, timeZone: string, submittedAt: string
 }
 
 test.each([
-  ["2026-03-08T06:45:00Z", "1:45 AM", "1:45 ص"],
-  ["2026-03-08T07:15:00Z", "3:15 AM", "3:15 ص"],
-  ["2026-03-08T17:45:00Z", "1:45 PM", "1:45 م"],
-  ["2026-03-08T05:00:00Z", "12:00 AM", "12:00 ص"],
-  ["2026-03-08T16:00:00Z", "12:00 PM", "12:00 م"],
+  ["2026-03-08T06:45:00Z", "1:45 AM", "١:٤٥ ص"],
+  ["2026-03-08T07:15:00Z", "3:15 AM", "٣:١٥ ص"],
+  ["2026-03-08T17:45:00Z", "1:45 PM", "١:٤٥ م"],
+  ["2026-03-08T05:00:00Z", "12:00 AM", "١٢:٠٠ ص"],
+  ["2026-03-08T16:00:00Z", "12:00 PM", "١٢:٠٠ م"],
 ] as const)("both readbacks show %s in the app zone in English and Arabic", (instant, en, ar) => {
   for (const [locale, expected] of [["en", en], ["ar", ar]] as const) {
     const { ledger, eor } = renderRecords(locale, "America/New_York", instant);

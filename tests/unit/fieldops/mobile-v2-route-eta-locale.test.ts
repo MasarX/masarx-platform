@@ -1,6 +1,6 @@
 import { MOBILE_V2_PREVIEW_ROUTE } from "../../../apps/fieldops/src/fixtures/mobile-v2-route-fixtures";
 import { MOBILE_V2_PREVIEW_TODAY } from "../../../apps/fieldops/src/fixtures/mobile-v2-today-fixtures";
-import { getStrings, type LocaleCode } from "../../../apps/fieldops/src/i18n";
+import { formatFieldOpsSubmittedTime, getStrings, type LocaleCode } from "../../../apps/fieldops/src/i18n";
 import {
   fieldopsRouteQuery,
   projectMobileV2TodaySummary,
@@ -50,13 +50,20 @@ function routeQuery(locale: LocaleCode, timeZone: string, tasks = routeTasks) {
 
 test.each([
   ["en", "2:05 PM", "12:15 AM"],
-  ["ar", "2:05 م", "12:15 ص"],
+  ["ar", "٢:٠٥ م", "١٢:١٥ ص"],
 ] as const)("Route and Today show %s ETAs in the display time zone", async (locale, active, finish) => {
   const route = await routeQuery(locale, "Asia/Riyadh").queryFn();
   expect(route.rows.map((stop) => stop.sla)).toEqual([active, finish, "—", "—"]);
   expect(route.today.activeStop?.sla).toBe(active);
   // 21:15 UTC on May 17 is 00:15 in Riyadh on May 18.
   expect(route.today.etaFinish).toBe(finish);
+});
+
+test.each([
+  ["en", "1:45 AM"],
+  ["ar", "١:٤٥ ص"],
+] as const)("closeout shows the exact %s clock label", (locale, expected) => {
+  expect(formatFieldOpsSubmittedTime("2026-03-08T06:45:00Z", locale, "America/New_York")).toBe(expected);
 });
 
 test("the route cache distinguishes display locale and time zone", () => {
@@ -73,7 +80,7 @@ const windowTasks = [
 
 test.each([
   ["en", "11:00 AM", "1:00 PM"],
-  ["ar", "11:00 ص", "1:00 م"],
+  ["ar", "١١:٠٠ ص", "١:٠٠ م"],
 ] as const)("Route views order %s ETAs chronologically", async (locale, lateMorning, midday) => {
   const route = await routeQuery(locale, "Asia/Riyadh", windowTasks).queryFn();
   const result = applyMobileV2RouteView(route.rows, { statusFilter: [], codOnly: false, sort: "sla", group: "none" }, "");
