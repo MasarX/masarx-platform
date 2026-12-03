@@ -64,7 +64,12 @@ for (const path of ['/resources/unknown-e2e-resource', '/resources/unknown-e2e-r
 
     await expect(page.getByText('Page not found', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to dashboard' }).click();
-    await expect(page.getByRole('main').getByRole('heading', { level: 1, name: /Dashboard/i })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === '/');
+    await expect(page.getByRole('main').getByRole('heading', {
+      level: 1,
+      name: 'Operations command center',
+      exact: true,
+    })).toBeVisible();
     expect(runtimeErrors).toEqual([]);
   });
 }
