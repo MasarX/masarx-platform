@@ -280,7 +280,6 @@ const messages: CatalogShape<typeof English> = {
     ladder: {
       inherit: 'موروث',
       none: 'لا شيء',
-      field: '{key}: {value}',
       policyFields: 'حقول السياسة: {count}',
     },
     table: {

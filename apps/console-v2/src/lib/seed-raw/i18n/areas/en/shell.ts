@@ -281,7 +281,6 @@ const messages = {
     ladder: {
       inherit: 'inherit',
       none: 'none',
-      field: '{key}: {value}',
       policyFields: '{count} policy fields',
     },
     table: {

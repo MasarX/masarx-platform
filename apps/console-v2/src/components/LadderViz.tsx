@@ -92,7 +92,7 @@ function formatLadderValue(v: unknown, t: Translate, fmtList: FmtList): string {
     );
     const summary = fmtList(primitiveEntries
       .slice(0, 3)
-      .map(([key, value]) => fill(t('shell.ladder.field'), { key, value: value == null ? t('shell.ladder.none') : String(value) })));
+      .map(([key, value]) => `${key}: ${value == null ? t('shell.ladder.none') : String(value)}`));
     return summary || fill(t('shell.ladder.policyFields'), { count: String(entries.length) });
   }
   return String(v);
