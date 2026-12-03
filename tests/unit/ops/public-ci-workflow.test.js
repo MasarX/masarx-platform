@@ -164,10 +164,29 @@ unzip() { printf 'unpacked\n'; }
       if: "${{ !cancelled() && steps.landing_install.outcome == 'success' }}",
       run: 'node scripts/ci-hosted/tasks.cjs build landing',
     });
-    for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
     expect(landing).toMatch(/^  retries: 0,$/m);
+  });
+
+  test('caps PR matrices and leaves full-suite matrices uncapped', () => {
+    const workflows = new Map(fs.readdirSync(workflowDir).filter(file => /\.ya?ml$/.test(file))
+      .map(file => [file, readWorkflow(file)]));
+    const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
+      .map(([file]) => file));
+    for (const file of prWorkflows) {
+      for (const { if: condition, uses, strategy } of Object.values(workflows.get(file).jobs)) {
+        const runsOnPr = condition !== fullEvent;
+        if (runsOnPr && uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
+        const limit = strategy?.['max-parallel'];
+        if (!runsOnPr || !strategy?.matrix) {
+          expect(limit).toBeUndefined();
+          continue;
+        }
+        const fullWidth = Object.values(strategy.matrix).reduce((width, axis) => width * axis.length, 1);
+        expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
+      }
+    }
   });
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {

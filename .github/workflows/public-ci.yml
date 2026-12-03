@@ -493,6 +493,7 @@ jobs:
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         shard: [1, 2]
     env:
