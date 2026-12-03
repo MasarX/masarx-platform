@@ -2077,9 +2077,12 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     staleTime: 5 * 60_000,
   });
   const displayPolicy = React.useMemo(
-    () => authorizedThemeScope
-      ? normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null)
-      : normalizeMobileDisplayPolicy(null),
+    () => !authorizedThemeScope
+      ? normalizeMobileDisplayPolicy(null)
+      // #1471: with no policy yet (pending, or failed after its retries) the tenant may force any theme, so only the default shows.
+      : devicePolicyQuery.data === undefined
+        ? { ...normalizeMobileDisplayPolicy(null), allowThemeSelect: false }
+        : normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null),
     [authorizedThemeScope, devicePolicyQuery.data]
   );
 

@@ -2,9 +2,10 @@
 
 // #1471: the FieldOps V2 shell waits for the device policy, which carries the
 // tenant display policy, before it mounts the V2 theme provider. Until then the
-// provider would see no policy, offer every theme and show the saved one. The
-// shell hold, the display policy, the shell theme state and the native
-// appearance effect are all run from App.tsx.
+// provider would see no policy, offer every theme and show the saved one. When
+// the policy fails, the driver is not blocked: only the product default theme
+// shows until the policy loads. The shell hold, the display policy, the shell
+// theme state and the native appearance effect are all run from App.tsx.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -154,6 +155,8 @@ const SHELL_READY: PolicyQuery = { isLoading: false, isPending: false, isSuccess
 const LOADING: PolicyQuery = { isLoading: true, isPending: true, isSuccess: false, data: undefined };
 /** Pending but not fetching: paused offline, or a disabled query. */
 const PAUSED: PolicyQuery = { isLoading: false, isPending: true, isSuccess: false, data: undefined };
+/** Failed after its retries: no longer pending, and no policy. */
+const FAILED: PolicyQuery = { isLoading: false, isPending: false, isSuccess: false, data: undefined };
 const FORCED_LIGHT: PolicyQuery = {
   isLoading: false,
   isPending: false,
@@ -177,6 +180,64 @@ async function settle(): Promise<void> {
   }
 }
 
+/**
+ * Mounts the shell's theme boot with the real V2 theme provider, as App.tsx
+ * wires them, and records what it shows: the shell theme mode, whether the V2
+ * shell is mounted, and each hydrated V2 theme with the themes it offers.
+ */
+function mountBoot(storage: MobileStorageAdapter, deviceQuery: PolicyQuery) {
+  const { ThemeProvider } =
+    require("../../../apps/fieldops/src/mobile-theme-context") as typeof import("../../../apps/fieldops/src/mobile-theme-context");
+  const { MobileV2ThemeProvider, useMobileV2Theme } =
+    require("../../../apps/fieldops/src/mobile-v2-theme-context") as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
+  const shown: MobileThemeMode[] = [];
+  const rendered: string[] = [];
+  const offered: (readonly string[] | undefined)[] = [];
+  const mounted: boolean[] = [];
+
+  function Probe(): null {
+    const theme = useMobileV2Theme();
+    if (theme.isHydrated) {
+      rendered.push(theme.themeKey);
+      offered.push(theme.availableThemeKeys);
+    }
+    return null;
+  }
+  function Boot(props: { readonly deviceQuery: PolicyQuery }): React.ReactElement {
+    const displayPolicy = React.useMemo(() => displayPolicyFor(true, props.deviceQuery), [props.deviceQuery]);
+    const shell = useShellTheme(true, displayPolicy);
+    shown.push(shell.selectedThemeMode);
+    useShellAppearance(shell.selectedThemeMode);
+    const held = shellHold(SHELL_READY, props.deviceQuery, true);
+    mounted.push(!held);
+    const value = React.useMemo(
+      () => ({
+        appliedTheme: "light" as const,
+        tokens: {} as never,
+        mode: shell.selectedThemeMode,
+        setMode: shell.setReportedThemeMode,
+        legacyThemeStore: undefined,
+      }),
+      [shell.selectedThemeMode, shell.setReportedThemeMode],
+    );
+    return React.createElement(
+      ThemeProvider,
+      { value },
+      held ? null : React.createElement(MobileV2ThemeProvider, { storage, displayPolicy }, React.createElement(Probe)),
+    );
+  }
+
+  const view = render(React.createElement(Boot, { deviceQuery }));
+  return {
+    shown,
+    rendered,
+    offered,
+    mounted,
+    unmount: () => view.unmount(),
+    load: (next: PolicyQuery) => view.rerender(React.createElement(Boot, { deviceQuery: next })),
+  };
+}
+
 describe("FieldOps V2 waits for the device policy before showing a theme (#1471)", () => {
   test("the shell is held while the device policy is pending, and mounts once it has loaded", () => {
     expect(shellHold(LOADING, LOADING, false)).toBe(true);
@@ -188,59 +249,53 @@ describe("FieldOps V2 waits for the device policy before showing a theme (#1471)
   });
 
   test("with a forced Light theme and a saved Dark theme, Dark is never rendered or reported", async () => {
-    const { ThemeProvider } =
-      require("../../../apps/fieldops/src/mobile-theme-context") as typeof import("../../../apps/fieldops/src/mobile-theme-context");
-    const { MobileV2ThemeProvider, useMobileV2Theme } =
-      require("../../../apps/fieldops/src/mobile-v2-theme-context") as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
-    const storage = device("dark");
-    const shown: MobileThemeMode[] = [];
-    const rendered: string[] = [];
-    const mounted: boolean[] = [];
-
-    function Probe(): null {
-      const theme = useMobileV2Theme();
-      if (theme.isHydrated) rendered.push(theme.themeKey);
-      return null;
-    }
-    function Boot(props: { readonly deviceQuery: PolicyQuery }): React.ReactElement {
-      const displayPolicy = React.useMemo(() => displayPolicyFor(true, props.deviceQuery), [props.deviceQuery]);
-      const shell = useShellTheme(true, displayPolicy);
-      shown.push(shell.selectedThemeMode);
-      useShellAppearance(shell.selectedThemeMode);
-      const held = shellHold(SHELL_READY, props.deviceQuery, true);
-      mounted.push(!held);
-      const value = React.useMemo(
-        () => ({
-          appliedTheme: "light" as const,
-          tokens: {} as never,
-          mode: shell.selectedThemeMode,
-          setMode: shell.setReportedThemeMode,
-          legacyThemeStore: undefined,
-        }),
-        [shell.selectedThemeMode, shell.setReportedThemeMode],
-      );
-      return React.createElement(
-        ThemeProvider,
-        { value },
-        held ? null : React.createElement(MobileV2ThemeProvider, { storage, displayPolicy }, React.createElement(Probe)),
-      );
-    }
-
     // The device policy is loading: the V2 shell, and so the saved theme, stay out.
-    const view = render(React.createElement(Boot, { deviceQuery: LOADING }));
+    const { shown, rendered, mounted, unmount, load } = mountBoot(device("dark"), LOADING);
     await settle();
     expect(mounted).not.toContain(true);
     expect(rendered).toEqual([]);
     expect(shown).not.toContain("dark");
 
     // The tenant's forced Light arrives; the shell mounts and shows only Light.
-    view.rerender(React.createElement(Boot, { deviceQuery: FORCED_LIGHT }));
+    load(FORCED_LIGHT);
     await waitFor(() => expect(rendered).toContain("light"));
     await waitFor(() => expect(mockSetColorScheme).toHaveBeenLastCalledWith("light"));
     await settle();
     expect(rendered).not.toContain("dark");
     expect(shown).not.toContain("dark");
     expect(mockSetColorScheme.mock.calls).not.toContainEqual(["dark"]);
-    view.unmount();
+    unmount();
+  });
+
+  test("when the device policy fails, the driver gets the default theme, never the saved Dark, until the forced Light loads", async () => {
+    const { MOBILE_V2_DEFAULT_THEME } =
+      require("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");
+    const { toMobileShellThemeMode } =
+      require("../../../apps/fieldops/src/mobile-v2-display-prefs") as typeof import("../../../apps/fieldops/src/mobile-v2-display-prefs");
+    const defaultAppearance = toAppearanceColorScheme(toMobileShellThemeMode(MOBILE_V2_DEFAULT_THEME));
+
+    // The policy failed after its retries: the driver is not blocked, and the
+    // tenant may lock any theme, so only the product default shows.
+    const { shown, rendered, offered, mounted, unmount, load } = mountBoot(device("dark"), FAILED);
+    await waitFor(() => expect(rendered.length).toBeGreaterThan(0));
+    await waitFor(() => expect(mockSetColorScheme).toHaveBeenLastCalledWith(defaultAppearance));
+    await settle();
+    expect(mounted).not.toContain(false);
+    expect(new Set(rendered)).toEqual(new Set([MOBILE_V2_DEFAULT_THEME]));
+    expect(offered).not.toContainEqual(expect.arrayContaining(["dark"]));
+    expect(shown[shown.length - 1]).toBe(toMobileShellThemeMode(MOBILE_V2_DEFAULT_THEME));
+
+    // The policy loads on a later try: the tenant's forced Light applies.
+    load(FORCED_LIGHT);
+    await waitFor(() => expect(rendered[rendered.length - 1]).toBe("light"));
+    await waitFor(() => expect(mockSetColorScheme).toHaveBeenLastCalledWith("light"));
+    await settle();
+    expect(rendered).not.toContain("dark");
+    expect(new Set(rendered)).toEqual(new Set([MOBILE_V2_DEFAULT_THEME, "light"]));
+    expect(shown[shown.length - 1]).toBe("light");
+    expect(new Set(mockSetColorScheme.mock.calls.map(([scheme]) => scheme))).toEqual(
+      new Set([toAppearanceColorScheme("system"), defaultAppearance, "light"]),
+    );
+    unmount();
   });
 });
