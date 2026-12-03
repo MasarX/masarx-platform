@@ -13,6 +13,7 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
   const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
+  expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
   expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
 
   const env = jest.replaceProperty(process, 'env', { ...journey.env, RUNNER_TEMP: tmpdir() });

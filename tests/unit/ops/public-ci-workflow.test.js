@@ -17,9 +17,7 @@ const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
 ];
-const fullEvent = "${{ github.event_name != 'pull_request' && "
-  + "(github.event_name != 'workflow_dispatch' || github.ref_type == 'branch' "
-  + "&& github.ref_name == github.event.repository.default_branch) }}";
+const fullEvent = "${{ github.event_name != 'pull_request' }}";
 
 describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
@@ -172,10 +170,10 @@ unzip() { printf 'unpacked\n'; }
     expect(landing).toMatch(/^  retries: 0,$/m);
   });
 
-  test('keeps the light PR graph and retains all full-suite jobs within the 20-job cap', () => {
-    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'workflow_dispatch']
+  test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
+    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 7, merge_group: 19, push: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 7, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
     for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);

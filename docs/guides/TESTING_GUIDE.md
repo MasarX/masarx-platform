@@ -33,7 +33,7 @@ For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-p
 
 ## Hosted suite coverage
 
-The [delivery checks](../../DELIVERY.md#checks) describe affected PR runs and the full `merge_group` suite. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
+The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
 
 Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
@@ -82,8 +82,8 @@ quarantine and before the first production release.
 ### FieldOps native Android
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
-[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on pull requests when each job’s inputs change
-and runs both jobs on every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
+[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
 
@@ -341,8 +341,8 @@ server's stale handover mode refusal and unchanged closeout. The other verifies
 the completion receipt and persisted proof after reloading the stop.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
-on affected pull requests and every merge group. `ci-gate` requires the journey
-to pass whenever CI schedules it. The strict mobile verifier and the default
+in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
+to pass. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
