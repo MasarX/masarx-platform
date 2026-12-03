@@ -23,7 +23,7 @@ BEGIN
 
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
   VALUES (operator_id, own_org, operator_id || '@example.test', 'Gateway operator', 'ops_admin', 'active', 'platform', NULL),
-         (viewer_id, own_org, viewer_id || '@example.test', 'Billing viewer', 'billing_viewer', 'active', 'tenant', own_org);
+         (viewer_id, own_org, viewer_id || '@example.test', 'Billing viewer', 'billing_viewer', 'active', 'tenant', NULL);
 
   SELECT sv.value, sv.schema_version INTO STRICT baseline, schema_version
   FROM public.settings s JOIN public.settings_versions sv ON sv.id = s.settings_version_id
