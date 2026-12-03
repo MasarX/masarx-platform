@@ -1,0 +1,38 @@
+'use strict';
+
+const { test, expect } = require('@playwright/test');
+const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
+
+const shell = body => `<!doctype html><html><body style="margin:0">
+  <header style="position:sticky;top:0;height:60px;background:#fff;z-index:1">App</header>${body}</body></html>`;
+
+test.describe('capture masks must be fully visible and uncovered', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('a mask fully on screen passes', async ({ page }) => {
+    await page.setContent(shell('<p id="m" style="margin:0;height:20px"><span>sender@example.invalid</span></p>'));
+    await assertMasksUncovered(page.locator('#m'));
+  });
+
+  test('a mask scrolled under the sticky header fails', async ({ page }) => {
+    await page.setContent(shell('<p id="m" style="margin:0;height:20px">id</p><div style="height:3000px"></div>'));
+    await page.evaluate(() => window.scrollTo(0, 50));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_COVERED');
+  });
+
+  test('a mask clipped by its scroll container fails', async ({ page }) => {
+    await page.setContent(shell(`<div style="height:100px;overflow:auto">
+      <div style="height:90px"></div><p id="m" style="margin:0;height:20px">id</p></div>`));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_COVERED');
+  });
+
+  test('a mask below the viewport fails', async ({ page }) => {
+    await page.setContent(shell('<div style="height:2000px"></div><p id="m" style="margin:0;height:20px">id</p>'));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_NOT_IN_VIEW');
+  });
+
+  test('a hidden mask fails', async ({ page }) => {
+    await page.setContent(shell('<p id="m" style="display:none">id</p>'));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_NOT_VISIBLE');
+  });
+});

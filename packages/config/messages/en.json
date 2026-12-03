@@ -621,6 +621,11 @@
       "layoutFullAria": "Switch to full width",
       "layoutContainedAria": "Switch to contained width",
       "pinLabel": "Pin",
+      "userMenu": {
+        "title": "User menu",
+        "open": "{user}, user menu",
+        "close": "Close"
+      },
       "shortcuts": {
         "showKeyboardShortcuts": "Show keyboard shortcuts",
         "toggleSidebar": "Toggle sidebar",

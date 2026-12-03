@@ -589,6 +589,11 @@
       "layoutFullAria": "التبديل إلى العرض الكامل",
       "layoutContainedAria": "التبديل إلى العرض المحدود",
       "pinLabel": "تثبيت",
+      "userMenu": {
+        "title": "قائمة المستخدم",
+        "open": "{user}، قائمة المستخدم",
+        "close": "إغلاق"
+      },
       "shortcuts": {
         "showKeyboardShortcuts": "إظهار اختصارات لوحة المفاتيح",
         "toggleSidebar": "تبديل الشريط الجانبي",

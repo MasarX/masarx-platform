@@ -152,7 +152,7 @@ const normalizeScopeOptions = (options?: UiScopeOption[] | null) => {
 };
 
 /**
- * Context strip showing user/org/scope metadata with optional sign-out link.
+ * Access details (user, org, scope), scope controls and sign-out, shown inside the app shell user menu.
  */
 export function ContextStrip({
   organizationId,
@@ -287,9 +287,6 @@ export function ContextStrip({
   );
   const safeScopeRequestHrefWithRequestId =
     safeScopeRequestNavigation?.href ?? null;
-  React.useEffect(() => {
-    if (userId === null && signOutHref === null) clearFormDrafts();
-  }, [userId, signOutHref]);
 
   const handleSignOut = React.useCallback(() => {
     if (!safeSignOutNavigation) {
@@ -404,7 +401,7 @@ export function ContextStrip({
   };
 
   return (
-    <div className="mb-6 flex flex-wrap items-center gap-2 rounded-lg bg-ui-highlight/40 px-3 py-2 text-sm text-ui-muted">
+    <div className="flex flex-col items-start gap-2 text-sm text-ui-muted">
       {entries.map((entry) => (
         <div
           key={entry.key}
@@ -524,7 +521,7 @@ export function ContextStrip({
           href={safeSignOutHrefWithRequestId ?? safeSignOutHref ?? "#"}
           onClick={safeSignOutHrefWithRequestId ? handleSignOut : handleUnsafeLink}
           data-testid="ui-context-strip-sign-out"
-          className="ms-auto text-xs font-medium text-ui-ink underline underline-offset-4"
+          className="mt-2 text-xs font-medium text-ui-ink underline underline-offset-4"
         >
           {t("signOut")}
         </a>
