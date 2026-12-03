@@ -666,7 +666,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     readinessPreShiftBlocked: "أكمل المستندات والمركبة والصور والتنظيف وتصريح ما قبل الوردية قبل بدء الوردية",
     noActiveShift: "لا توجد وردية سائق نشطة على هذا الجهاز.",
     activeShift: "الوردية نشطة",
-    shiftOpenedAt: "بدأت في",
+    shiftOpenedAt: "بدأت في {time}",
     startShift: "بدء الوردية",
     endShift: "إنهاء الوردية",
     taskVisibility: "ظهور المهام",

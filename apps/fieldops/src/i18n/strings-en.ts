@@ -664,7 +664,7 @@ export const EN_STRINGS = {
     readinessPreShiftBlocked: "Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift",
     noActiveShift: "No active driver shift on this device.",
     activeShift: "Shift active",
-    shiftOpenedAt: "Opened",
+    shiftOpenedAt: "Opened {time}",
     startShift: "Start shift",
     endShift: "End shift",
     taskVisibility: "Task visibility",
