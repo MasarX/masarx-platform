@@ -453,7 +453,9 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     await page.getByRole('tab', { name: 'More', exact: true }).click();
     await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
     await tasksTab(page).click();
-    await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+    const tablist = page.getByRole('tablist');
+    const background = dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)';
+    await expect(tablist).toHaveCSS('background-color', background);
     const tracking = page.getByText(driver.trackingNumber, { exact: true });
     await expect(tracking.first()).toBeVisible();
     const task = page.getByRole('button').filter({ has: tracking });
@@ -461,38 +463,34 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     mkdirSync(artifactDir(), { recursive: true });
     await page.screenshot({ path: join(artifactDir(), `${info.project.name}.png`), animations: 'disabled' });
 
-    if (info.project.name.startsWith('phone-')) {
-      const taskRows: NonNullable<CaseEvidence['taskRows']> = {};
-      evidence.taskRows = taskRows;
-      const measureRows = async (locale: LocaleCode) => {
-        const rows = await measureTaskRows(page, driver, locale);
-        taskRows[locale] = rows.map(row => assertionValue({
-          titleWidth: row.titleWidth,
-          codeWidth: row.codeWidth,
-          codeFullyVisible: Number(row.codeFullyVisible),
-          leadingIconOnRight: Number(row.leadingIconOnRight),
-          codeDirection: Number(row.codeDirection === 'ltr'), // 1 for LTR, 0 for RTL.
-        }, drivers));
-        return rows;
-      };
-      const en = await measureRows('en');
-      // The signed-in V2 shell hydrates locale from its saved display preference.
-      await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
-      await page.reload();
-      const ar = await measureRows('ar');
-      for (const [locale, rows] of Object.entries({ en, ar })) {
-        expect(rows.length, `${locale} task rows to measure`).toBeGreaterThan(0);
-        for (const [index, row] of rows.entries()) {
-          const label = `${locale} task row ${index + 1}`;
-          expect(row.titleWidth, `${label} title width >= tracking code width`).toBeGreaterThanOrEqual(row.codeWidth);
-          expect(row.codeFullyVisible, `${label} full tracking code inside the row`).toBe(true);
-          if (locale === 'ar') {
-            expect(row.leadingIconOnRight, `${label} leading icon on the right`).toBe(true);
-            expect(row.codeDirection, `${label} tracking code reads left to right`).toBe('ltr');
-          }
+    const en = await measureTaskRows(page, driver, 'en');
+    // The signed-in V2 shell hydrates locale from its saved display preference.
+    await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+    await page.reload();
+    const ar = await measureTaskRows(page, driver, 'ar');
+    const taskRows: NonNullable<CaseEvidence['taskRows']> = {};
+    evidence.taskRows = taskRows;
+    for (const [locale, rows] of Object.entries({ en, ar })) {
+      taskRows[locale] = rows.map(row => assertionValue({
+        titleWidth: row.titleWidth,
+        codeWidth: row.codeWidth,
+        codeFullyVisible: Number(row.codeFullyVisible),
+        leadingIconOnRight: Number(row.leadingIconOnRight),
+        codeDirection: Number(row.codeDirection === 'ltr'), // 1 for LTR, 0 for RTL.
+      }, drivers));
+      expect(rows.length, `${locale} task rows to measure`).toBeGreaterThan(0);
+      for (const [index, row] of rows.entries()) {
+        const label = `${locale} task row ${index + 1}`;
+        expect(row.titleWidth, `${label} title width >= tracking code width`).toBeGreaterThanOrEqual(row.codeWidth);
+        expect(row.codeFullyVisible, `${label} full tracking code inside the row`).toBe(true);
+        if (locale === 'ar') {
+          expect(row.leadingIconOnRight, `${label} leading icon on the right`).toBe(true);
+          expect(row.codeDirection, `${label} tracking code reads left to right`).toBe('ltr');
         }
       }
     }
+    await expect(tablist).toHaveCSS('background-color', background);
+    await page.screenshot({ path: join(artifactDir(), `${info.project.name}-ar.png`), animations: 'disabled' });
   }, evidence);
 });
 
