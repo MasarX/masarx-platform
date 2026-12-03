@@ -3,48 +3,13 @@ import * as path from "path";
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { WorkflowStepNode } from "../../packages/ui/src/workflow-canvas/nodes/workflow-step-node";
+import { THEMES, contrast, over, rgb, tokenOf, type Rgb } from "./ui-token-contrast";
 
 // Handles need a React Flow store; the badge under test does not.
 jest.mock("../../packages/ui/src/workflow-canvas/nodes/node-handle", () => ({ NodeHandle: () => null }));
 
 // #1528: shared UI badges and labels use semantic --ui-* token pairs (4.5:1 in both themes) and the type scale.
-const ROOT = path.join(__dirname, "..", "..");
-const SRC = path.join(ROOT, "packages/ui/src");
-const TOKENS = fs.readFileSync(path.join(SRC, "tokens.css"), "utf8");
-
-function themeVars(selector: string): Record<string, string> {
-  const start = TOKENS.indexOf(`${selector} {`);
-  if (start < 0) throw new Error(`selector not found: ${selector}`);
-  const body = TOKENS.slice(start, TOKENS.indexOf("}", start));
-  return Object.fromEntries([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
-}
-const LIGHT = themeVars(":root");
-const THEMES = { light: LIGHT, dark: { ...LIGHT, ...themeVars(':root[data-theme="dark"]') } };
-
-type Rgb = [number, number, number];
-
-function rgb(token: string, vars: Record<string, string>): Rgb {
-  const value = vars[token];
-  if (!value || !/^[\d.]+\s+[\d.]+\s+[\d.]+$/.test(value)) throw new Error(`not an RGB token: ${token}`);
-  const [r, g, b] = value.split(/\s+/).map(Number);
-  return [r!, g!, b!];
-}
-function luminance([r, g, b]: Rgb): number {
-  const lin = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-}
-function contrast(a: Rgb, b: Rgb): number {
-  const [la, lb] = [luminance(a), luminance(b)] as const;
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-const over = (fg: Rgb, alpha: number, bg: Rgb): Rgb => [0, 1, 2].map((i) => fg[i]! * alpha + bg[i]! * (1 - alpha)) as Rgb;
-
-// Tailwind ui-* utility on an element, as its --ui-* token (`bg-ui-highlight` -> `--ui-highlight`).
-function tokenOf(className: string, prefix: "bg" | "text"): string {
-  const m = className.match(new RegExp(`(?:^|\\s)${prefix}-ui-([a-z-]+)(?=\\s|$)`));
-  if (!m) throw new Error(`no ${prefix}-ui-* token class in "${className}"`);
-  return `--ui-${m[1]}`;
-}
+const SRC = path.join(__dirname, "..", "..", "packages/ui/src");
 
 describe("workflow disabled-step badge", () => {
   it("uses a semantic token pair at 4.5:1 in both themes, a type-scale size and no faded ancestor", () => {
@@ -89,7 +54,7 @@ const RAW_PALETTE =
   /(?<![\w-])(?:bg|text|border|ring|ring-offset|from|to|via|fill|stroke|divide|outline|placeholder|shadow|accent|caret|decoration)-(?:gray|slate|zinc|neutral|stone|red|green|blue|amber|yellow|emerald|orange|sky|indigo|violet|purple|pink|rose|teal|cyan|lime|fuchsia|white|black)(?:-\d+)?(?![\w-])/g;
 const OFF_SCALE_SIZE = /(?<![\w-])text-\[\d+(?:\.\d+)?(?:px|rem|em)\]/g;
 
-// Each exception carries no themed text, or is pinned by a trunk test.
+// Each exception carries no themed text.
 const ALLOWED: Record<string, string[]> = {
   // Dialog scrims: a theme-independent dark veil with no text on it.
   "drawer.tsx": ["bg-black"],
@@ -99,8 +64,6 @@ const ALLOWED: Record<string, string[]> = {
   // The printed label and the captured signature stay on white paper in every theme.
   "label-designer/canvas/label-canvas.tsx": ["bg-white"],
   "pod/pod-viewer.tsx": ["bg-white"],
-  // Light-theme selected layer row (6.2:1); tests/ui/label-designer-layer-row-dark.test.tsx asserts these classes.
-  "label-designer/canvas/canvas-layers-panel.tsx": ["bg-blue-50", "text-blue-700"],
 };
 
 function sources(dir: string): string[] {
