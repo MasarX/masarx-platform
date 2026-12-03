@@ -103,11 +103,11 @@ const GUARDED_EGRESS_PROXY_USERNAME = readEnv(GUARDED_EGRESS_PROXY_ENV.username,
 const GUARDED_EGRESS_PROXY_PASSWORD = readEnv(GUARDED_EGRESS_PROXY_ENV.password, []);
 const EDGE_ENVIRONMENT = Deno.env?.get("EDGE_ENVIRONMENT");
 const CI_SIMULATED_PROVIDER = {
-  url: Deno.env.get("CI_SIMULATED_PROVIDER_URL"),
-  deployEnv: Deno.env.get("DEPLOY_ENV"),
+  url: Deno.env?.get("CI_SIMULATED_PROVIDER_URL"),
+  deployEnv: Deno.env?.get("DEPLOY_ENV"),
   edgeEnvironment: EDGE_ENVIRONMENT,
-  githubActions: Deno.env.get("GITHUB_ACTIONS"),
-  runnerEnvironment: Deno.env.get("RUNNER_ENVIRONMENT"),
+  githubActions: Deno.env?.get("GITHUB_ACTIONS"),
+  runnerEnvironment: Deno.env?.get("RUNNER_ENVIRONMENT"),
   stackUrl: SUPABASE_URL,
 };
 const ALLOW_DEV_DIRECT_EGRESS = EDGE_ENVIRONMENT === "dev" &&

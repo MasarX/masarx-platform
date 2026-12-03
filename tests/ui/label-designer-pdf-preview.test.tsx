@@ -101,7 +101,8 @@ describe("PdfPreview document lifecycle", () => {
   test("a new document recovers after the previous document fails", () => {
     const { rerender } = render(preview("YnJva2Vu"));
     act(() => latest().onLoadError(new Error("broken PDF")));
-    expect(screen.getByTestId("pdf-error")).toHaveTextContent("broken PDF");
+    expect(screen.getByTestId("pdf-error")).toHaveTextContent("PDF load failed: Failed to load PDF.");
+    expect(document.body.innerHTML).not.toContain("broken PDF");
     expect(screen.queryByTestId("document-boundary")).not.toBeInTheDocument();
     rerender(preview("cmVjb3ZlcmVk"));
     expect(screen.queryByTestId("pdf-error")).not.toBeInTheDocument();

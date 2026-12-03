@@ -154,7 +154,7 @@ export function InlineEditor({
         </div>
       ) : null}
       {uuidHint ? (
-        <div className="text-[10px] text-ui-muted">{uuidHint}</div>
+        <div className="text-xs text-ui-muted">{uuidHint}</div>
       ) : null}
     </div>
   );

@@ -60,6 +60,31 @@ through the ordinary provider workflow. Only the hosted CI identity can route
 it to the fixture. Outbound dispatch still enforces tenant policy and applies
 the ordinary timeout, retry and finalization rules.
 
+### Provider certification
+
+Use [Provider certification](../../.github/workflows/provider-certification.yml) on the default
+branch. The workflow also runs weekly. It executes the
+[two registered suites](../../config/ci/provider-certification.json) against provider sandboxes
+using a disposable PostgreSQL fixture for adapter settings. PRs and merge groups exercise the
+secret-free runner contract in Unit Jest. The live workflow reports separately from `ci-gate`.
+
+Configure the `provider-certification` GitHub environment for the default branch only. Define
+the following names as environment secrets and keep those names unset at repository and
+organization scope. For each provider, verify the vendor's sandbox origin before recording
+it as `*_APPROVED_ORIGIN`. Set `*_ORIGIN` to that same HTTPS origin. The runner requires an
+exact match and sends the request only to the registered path on that origin.
+
+| Provider | Environment secrets | Account and fixture |
+| --- | --- | --- |
+| 360dialog | `CERT_360DIALOG_ORIGIN`, `CERT_360DIALOG_APPROVED_ORIGIN`, `CERT_360DIALOG_API_KEY`, `CERT_360DIALOG_RECIPIENT` | Use a sandbox key tied to a dedicated, project-controlled WhatsApp test number. The sandbox quota is 25 requests. If the freeform window has closed, reopen it from that test number before dispatch. |
+| LogesTechs | `CERT_LOGESTECHS_ORIGIN`, `CERT_LOGESTECHS_APPROVED_ORIGIN`, `CERT_LOGESTECHS_COMPANY_ID`, `CERT_LOGESTECHS_USERNAME`, `CERT_LOGESTECHS_PASSWORD` | Require a vendor-confirmed, no-charge sandbox under its own HTTPS subdomain with the legacy by-email shipment endpoint, a dedicated company and customer login, and disabled delivery, notifications and billing. The public API reference describes API-key authentication on a different endpoint. |
+
+Missing credentials, skipped assertions and missing message or shipment receipts fail the
+provider job. Its `result.json` records the commit, run attempt and assertion count without
+storing raw provider or Jest output. Record both passing artifacts on
+[#134](https://github.com/MasarX/masarx-platform/issues/134) before removing the suite
+quarantine and before the first production release.
+
 ### FieldOps native Android
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
