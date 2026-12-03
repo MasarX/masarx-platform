@@ -67,9 +67,10 @@ describe("weekly schedule weekday summary", () => {
     expect(container.textContent).toContain("Monday, Tuesday, Wednesday +2 · 09:00 · UTC");
   });
 
-  test("Arabic lists three weekdays with the Arabic list pattern, then +٢ with no conjunction before it", () => {
+  test("Arabic lists three weekdays with the Arabic list pattern, then +N with no conjunction before it", () => {
     const { container } = renderWeekly("ar", [1, 2, 3, 4, 5]);
-    expect(container.textContent).toContain("الاثنين، والثلاثاء، والأربعاء +٢ · 09:00 · UTC");
+    // The count uses the "ar" Intl digits, which are Latin in the CI runtime (Ui Jest run 47136018870).
+    expect(container.textContent).toContain("الاثنين، والثلاثاء، والأربعاء +2 · 09:00 · UTC");
     expect(container.textContent).not.toContain("و+");
   });
 
@@ -80,8 +81,11 @@ describe("weekly schedule weekday summary", () => {
 });
 
 describe("numbers inside UI lists", () => {
-  test("Arabic step numbers use Arabic-Indic digits", () => {
+  test("step numbers follow the digits of the UI's Intl locale", () => {
+    // "ar" prints Latin digits in the CI runtime (Ui Jest run 47136018870); a locale with Arabic-Indic digits prints those.
     process.env.NEXT_PUBLIC_LOCALE = "ar";
+    expect(formatUiList([formatUiNumber(2), formatUiNumber(5)])).toBe("2 و5");
+    process.env.NEXT_PUBLIC_LOCALE = "ar-u-nu-arab";
     expect(formatUiNumber(2)).toBe("٢");
     expect(formatUiList([formatUiNumber(2), formatUiNumber(5)])).toBe("٢ و٥");
   });

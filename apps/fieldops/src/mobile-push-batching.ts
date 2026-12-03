@@ -1,4 +1,5 @@
 import { EN_STRINGS, formatFieldOpsList, type FieldOpsStrings } from "./i18n";
+import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
 export type PushPayload = {
   id: string;
@@ -116,7 +117,7 @@ function buildDigestPayload(
   const previewTitles = pending.slice(0, 3).map((p) => p.title);
   return {
     id: `digest-${now}`,
-    title: strings.pushDigest.title.replace("{count}", () => strings.taskControls.formatCount(count)),
+    title: strings.pushDigest.title.replace("{count}", () => formatNumber(STATIC_NUMERAL_SYSTEM, count, strings.listFormat.locale)),
     body: formatFieldOpsList(previewTitles, strings),
     receivedAt: now,
     priority: "normal",
