@@ -107,9 +107,9 @@ describe("template renderer plural forms", () => {
     expect([1, 2, 3, 6].map((n) => ago(n * DAY, "ar"))).toEqual(["أمس", "أول أمس", "قبل 3 أيام", "قبل 6 أيام"]);
   });
 
-  test("English keeps the abbreviated units for every count", () => {
+  test("English keeps the abbreviated units, and one day reads yesterday as on the web", () => {
     expect([1, 2, 11].map((n) => ago(n * MINUTE, "en"))).toEqual(["1m ago", "2m ago", "11m ago"]);
-    expect([1, 2].map((n) => ago(n * DAY, "en"))).toEqual(["1d ago", "2d ago"]);
+    expect([1, 2].map((n) => ago(n * DAY, "en"))).toEqual(["yesterday", "2d ago"]);
   });
 
   test("a malformed plural template reads in linear time (CodeQL js/polynomial-redos)", () => {
@@ -127,15 +127,15 @@ describe("template renderer plural forms", () => {
 
 describe("FieldOps callers", () => {
   test("the outbox age shows its 7-day date in the given time zone", () => {
-    expect(formatRelativeAge(7 * DAY, "en", NOW, "UTC")).toBe("Apr 14, 2026");
-    expect(formatRelativeAge(7 * DAY, "en", NOW, ZONE)).toBe("Apr 15, 2026");
-    expect(formatRelativeAge(7 * DAY, "ar", NOW, ZONE)).toBe("15 أبريل 2026");
+    expect(formatRelativeAge(7 * DAY, "en", "UTC", NOW)).toBe("Apr 14, 2026");
+    expect(formatRelativeAge(7 * DAY, "en", ZONE, NOW)).toBe("Apr 15, 2026");
+    expect(formatRelativeAge(7 * DAY, "ar", ZONE, NOW)).toBe("١٥ أبريل ٢٠٢٦");
   });
 
-  test("outbox diagnostics take the reader's language, English by default", () => {
+  test("outbox diagnostics take the reader's language and the FieldOps digits", () => {
     const entry = { id: "a", created_at: NOW - 5 * MINUTE };
-    expect(deriveEntryDiagnostics(entry, NOW, "ar").createdAtRelative).toBe("قبل 5 دقائق");
-    expect(deriveEntryDiagnostics(entry, NOW).createdAtRelative).toBe("5m ago");
+    expect(deriveEntryDiagnostics(entry, NOW, "ar", ZONE).createdAtRelative).toBe("قبل ٥ دقائق");
+    expect(deriveEntryDiagnostics(entry, NOW, "en", ZONE).createdAtRelative).toBe("5m ago");
   });
 });
 

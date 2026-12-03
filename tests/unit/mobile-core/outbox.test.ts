@@ -186,8 +186,8 @@ describe("outbox aging helpers", () => {
   });
   test.each([[0, "now"], [-1, "now"], [NaN, "now"], [Infinity, "now"],
     [59_999, "now"], [60_000, "1m ago"], [hour - 1, "59m ago"],
-    [hour, "1h ago"], [day - 1, "23h ago"], [day, "1d ago"], [2 * day + hour, "2d ago"]])
-    ("relative age boundary %s", (value, expected) => { expect(formatRelativeAge(value as number)).toBe(expected); });
+    [hour, "1h ago"], [day - 1, "23h ago"], [day, "yesterday"], [2 * day + hour, "2d ago"]])
+    ("relative age boundary %s", (value, expected) => { expect(formatRelativeAge(value as number, "en", now, "Asia/Riyadh")).toBe(expected); });
 });
 
 test.each([NaN, Infinity, -Infinity, -1, 0, 1.9, 9999])("sync normalizes query limit %s", async limit => {

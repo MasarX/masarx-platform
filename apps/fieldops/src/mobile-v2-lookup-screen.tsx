@@ -51,12 +51,14 @@ export interface MobileV2LookupScreenProps {
   readonly onOpenRecent?: (recent: MobileV2LookupRecent) => void;
   /** Display language for recent-lookup ages; English when omitted. */
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function timeSince(iso: string, locale: string | undefined): string {
+function timeSince(iso: string, locale: string | undefined, timeZone: string | null | undefined): string {
   const d = Date.parse(iso);
-  return Number.isFinite(d) ? formatRelativeAge(Date.now() - d, locale) : "—";
+  return Number.isFinite(d) ? formatRelativeAge(Date.now() - d, locale, timeZone) : "—";
 }
 
 export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.ReactElement {
@@ -186,7 +188,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                         </Text>
                       </FxCol>
                       <Text style={{ fontSize: 10.5, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
-                        {timeSince(r.atIso, props.locale)}
+                        {timeSince(r.atIso, props.locale, props.timeZone)}
                       </Text>
                     </FxRow>
                   </Pressable>

@@ -1,3 +1,6 @@
+import { formatRelativeAge as formatSharedRelativeAge } from "@masarx/mobile-core";
+import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+
 export type OutboxEntryLike = {
   id: string;
   rpc: string;
@@ -213,5 +216,18 @@ export function pickDeadEntriesForPurge(
   return candidates.slice(0, batchSize).map((c) => c.entry);
 }
 
-// One renderer for the shared relative-time rule on FieldOps (#1453).
-export { formatRelativeAge } from "@masarx/mobile-core";
+/**
+ * The one FieldOps renderer of the shared relative-time rule (#1453). Counts and the 7-day date take the digits of
+ * the FieldOps numeral policy (bare `ar` gives Arabic-Indic, `ar_AE` Latin), and the date uses the organization time
+ * zone (`me.timezone`; UTC when the organization has none, as the server defaults it), never the device zone.
+ */
+export function formatRelativeAge(
+  agoMs: number,
+  locale: string | undefined,
+  timeZone: string | null | undefined,
+  nowMs: number = Date.now()
+): string {
+  const tag = (locale ?? "").trim() || "en";
+  const intlLocale = `${tag.replace(/_/g, "-")}-u-nu-${resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, tag)}`;
+  return formatSharedRelativeAge(agoMs, intlLocale, nowMs, timeZone ?? "UTC");
+}

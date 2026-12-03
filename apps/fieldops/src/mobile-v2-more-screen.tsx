@@ -63,6 +63,8 @@ export interface MobileV2LoaderSessionPanel {
 export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
   readonly onSelectTheme: (key: MobileV2ThemeKey) => void;
@@ -289,7 +291,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {formatRelativeAge(o.ageMin * 60_000, locale)}
+                    {formatRelativeAge(o.ageMin * 60_000, locale, props.timeZone)}
                   </Text>
                 </FxCol>
                 <FxChip
