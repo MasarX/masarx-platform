@@ -138,7 +138,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 3 || 6 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 6 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     env:

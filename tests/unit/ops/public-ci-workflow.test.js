@@ -6,6 +6,7 @@ const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
+const { workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -160,18 +161,35 @@ unzip() { printf 'unpacked\n'; }
     expect(landing).toMatch(/^  retries: 0,$/m);
   });
 
-  test('caps PR matrix concurrency and keeps both Detox jobs within the 20-job graph budget', () => {
+  test('caps PR matrix concurrency and leaves other events at full matrix width', () => {
+    const directory = path.resolve(__dirname, '../../../.github/workflows');
+    const workflows = new Map(fs.readdirSync(directory).filter(file => /\.ya?ml$/.test(file)).map(file => [
+      file, yaml.parse(fs.readFileSync(path.join(directory, file), 'utf8')),
+    ]));
+    const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
+      .map(([file]) => file));
+    for (const file of prWorkflows) {
+      for (const [id, { uses, strategy }] of Object.entries(workflows.get(file).jobs)) {
+        if (uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
+        const limit = strategy?.['max-parallel'];
+        if (!strategy?.matrix) {
+          expect(limit).toBeUndefined();
+          continue;
+        }
+        const prWidth = file === 'public-ci.yml' && id === 'database-pgtap' ? 2 : 1;
+        const fullWidth = Object.values(strategy.matrix).reduce((width, axis) => width * axis.length, 1);
+        expect(limit).toBe(`\${{ github.event_name == 'pull_request' && ${prWidth} || ${fullWidth} }}`);
+      }
+    }
+  });
+
+  test('fits the 20-job cap on pull request and merge group graphs with both Detox jobs', () => {
     const jobs = Object.entries(workflow.jobs)
       .filter(([name]) => name !== 'visual-baselines' && name !== 'dependency-review')
-      .flatMap(([name, job]) => job.uses
-        ? Object.entries(yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', job.uses), 'utf8')).jobs)
-        : [[name, job]]);
-    const matrices = jobs.filter(([, job]) => job.strategy?.matrix);
-    expect(Object.fromEntries(matrices.map(([name, job]) => [name, job.strategy['max-parallel']]))).toEqual({
-      'database-pgtap': "${{ github.event_name == 'pull_request' && 3 || 6 }}",
-      unit: "${{ github.event_name == 'pull_request' && 1 || 2 }}",
-    });
-    const count = jobs.reduce((total, [, job]) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
+      .flatMap(([, job]) => job.uses
+        ? Object.values(yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', job.uses), 'utf8')).jobs)
+        : [job]);
+    const count = jobs.reduce((total, job) => total + (job.strategy?.matrix.shard.length ?? 1), 0);
     // The largest PR also runs the single PR-only dependency review job.
     const largestGraphs = { pull_request: count + 1, merge_group: count };
     expect(largestGraphs).toEqual({ pull_request: 20, merge_group: 19 });
