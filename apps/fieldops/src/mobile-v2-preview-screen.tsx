@@ -71,6 +71,8 @@ import {
   readMobileV2ActiveDriverShift,
   type MobileV2ActiveDriverShift,
 } from "./mobile-v2-driver-shift";
+import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
+import { logDebugFailure } from "./mobile-debug";
 import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
@@ -282,6 +284,7 @@ import {
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
+  formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveMobileV2CodHandover,
@@ -1270,7 +1273,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const [activeLoaderSession, setActiveLoaderSession] = React.useState<MobileV2ActiveLoaderSession | null>(null);
   const [loaderSessionMutating, setLoaderSessionMutating] = React.useState(false);
-  const [loaderSessionError, setLoaderSessionError] = React.useState<string | null>(null);
+  const [loaderSessionErrorCode, setLoaderSessionErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
 
   const SAMPLE_WALLET = MOBILE_V2_PREVIEW_WALLET;
 
@@ -2662,7 +2665,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const loaderSessionContext = loaderPolicy.sessionContext;
   const handleStartLoaderSession = React.useCallback((): void => {
     if (activeRole !== "loader") {
-      setLoaderSessionError("Switch to loader before starting a warehouse scan session");
+      setLoaderSessionErrorCode("loader_role_required");
       return;
     }
     const liveActiveOpsSessionId = liveLoaderToday.activeOpsSessionId.trim();
@@ -2671,22 +2674,22 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     }
     const supabase = mobileRpc.supabase;
     if (supabase === null) {
-      setLoaderSessionError("Loader session needs a live session");
+      setLoaderSessionErrorCode("sign_in_required");
       return;
     }
     if (!online) {
-      setLoaderSessionError("Connect online before starting loader session");
+      setLoaderSessionErrorCode("connection_required");
       return;
     }
     if (registeredDeviceId === null) {
-      setLoaderSessionError("Register this device before starting loader session");
+      setLoaderSessionErrorCode("device_registration_required");
       return;
     }
     if (loaderSessionContext === null) {
-      setLoaderSessionError("Loader session policy is missing an active bay");
+      setLoaderSessionErrorCode("loader_bay_required");
       return;
     }
-    setLoaderSessionError(null);
+    setLoaderSessionErrorCode(null);
     setLoaderSessionMutating(true);
     void (async () => {
       const openedAt = new Date().toISOString();
@@ -2722,17 +2725,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       await Promise.all([loaderTodayRpc.refetch(), sortationRpc.refetch()]);
       setToast({
         id: `loader-session-${Date.now()}`,
-        message: `Loader session ready - Bay ${loaderSessionContext.bay}`,
+        message: strings.more.loaderSessionReady.replace("{bay}", () => formatMobileV2Bay(loaderSessionContext.bay, ctx.locale)),
         kind: "success",
       });
     })()
-      .catch((error) => {
-        setLoaderSessionError(formatMobileV2UserError(error, "Unable to start loader session"));
+      .catch((error: unknown) => {
+        logDebugFailure("failed to start loader session", error);
+        setLoaderSessionErrorCode("loader_start_failed");
       })
       .finally(() => setLoaderSessionMutating(false));
   }, [
     activeLoaderSession,
     activeRole,
+    ctx.locale,
     liveLoaderToday.activeOpsSessionId,
     loaderSessionContext,
     loaderSessionMutating,
@@ -2742,6 +2747,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     online,
     registeredDeviceId,
     sortationRpc,
+    strings.more,
   ]);
   const loaderSessionPanel = React.useMemo<MobileV2LoaderSessionPanel | undefined>(() => {
     if (activeRole !== "loader") return undefined;
@@ -2767,15 +2773,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           : policyContext?.cutOff ?? null,
       canStart: activeOpsSessionId === null && online && registeredDeviceId !== null && policyContext !== null,
       isMutating: loaderSessionMutating,
+      errorCode: loaderSessionErrorCode,
       readinessLabel:
-        loaderSessionError ??
-        (activeOpsSessionId !== null
+        activeOpsSessionId !== null
           ? strings.more.readinessSessionReady
           : policyContext === null
-          ? strings.more.readinessLoaderNoBay
-          : online && registeredDeviceId !== null
-            ? strings.more.readinessLoaderReady
-            : strings.more.readinessRegisterDevice),
+            ? strings.more.readinessLoaderNoBay
+            : online && registeredDeviceId !== null
+              ? strings.more.readinessLoaderReady
+              : strings.more.readinessRegisterDevice,
       onStartSession: handleStartLoaderSession,
     };
   }, [
@@ -2788,7 +2794,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     liveLoaderToday.routeLabel,
     liveLoaderToday.waveLabel,
     loaderSessionContext,
-    loaderSessionError,
+    loaderSessionErrorCode,
     loaderSessionMutating,
     online,
     registeredDeviceId,
@@ -4075,17 +4081,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const moreDriverShift = React.useMemo<MobileV2DriverShiftPanel | undefined>(() => {
     if (props.driverShift === undefined) return undefined;
-    if (props.driverShift.activeOpsSessionId !== null) return props.driverShift;
-    if (driverShiftReadinessAllowsStart) return props.driverShift;
+    if (props.driverShift.activeOpsSessionId !== null || driverShiftReadinessAllowsStart) return props.driverShift;
+    const readinessLabel = getMobileV2SessionMessage(strings.more, "pre_shift_blocked");
     return {
       ...props.driverShift,
-      readinessLabel: strings.more.readinessPreShiftBlocked,
+      errorCode: null,
+      readinessLabel,
       onStartShift: () => {
-        setPreShiftReadbackError(strings.more.readinessPreShiftBlocked);
+        setPreShiftReadbackError(readinessLabel);
         setActiveTabId("mobile-pre-shift");
         setToast({
           id: `driver-shift-readiness-${Date.now()}`,
-          message: strings.more.readinessPreShiftBlocked,
+          message: readinessLabel,
           kind: "warning",
         });
       },
@@ -7980,7 +7987,7 @@ function MobileV2NativeShellBody(props: {
   const deviceRegistrationAttemptedRef = React.useRef(false);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
   const [shiftMutating, setShiftMutating] = React.useState(false);
-  const [shiftError, setShiftError] = React.useState<string | null>(null);
+  const [shiftErrorCode, setShiftErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
   const shiftMutationInFlightRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -8196,19 +8203,19 @@ function MobileV2NativeShellBody(props: {
     }
     const supabase = rpcCtx.supabase;
     if (supabase === null) {
-      setShiftError("Shift needs a live session");
+      setShiftErrorCode("sign_in_required");
       return;
     }
     if (!connectivity.online) {
-      setShiftError("Connect online before starting shift");
+      setShiftErrorCode("connection_required");
       return;
     }
     if (deviceId === null) {
-      setShiftError("Register this device before starting shift");
+      setShiftErrorCode("device_registration_required");
       return;
     }
     shiftMutationInFlightRef.current = true;
-    setShiftError(null);
+    setShiftErrorCode(null);
     setShiftMutating(true);
     void (async () => {
       const openedAt = new Date().toISOString();
@@ -8244,8 +8251,9 @@ function MobileV2NativeShellBody(props: {
       await storage.setItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY, JSON.stringify(nextShift));
       setActiveDriverShift(nextShift);
     })()
-      .catch((error) => {
-        setShiftError(formatMobileV2UserError(error, "Unable to start shift"));
+      .catch((error: unknown) => {
+        logDebugFailure("failed to start driver shift", error);
+        setShiftErrorCode("shift_start_failed");
       })
       .finally(() => {
         shiftMutationInFlightRef.current = false;
@@ -8258,12 +8266,12 @@ function MobileV2NativeShellBody(props: {
       return;
     }
     if (rpcCtx.supabase === null) {
-      setShiftError("Shift needs a live session");
+      setShiftErrorCode("sign_in_required");
       return;
     }
     const supabase = rpcCtx.supabase;
     if (!connectivity.online) {
-      setShiftError("Connect online before ending shift");
+      setShiftErrorCode("connection_required");
       return;
     }
     if (activeDriverShift === null) {
@@ -8272,7 +8280,7 @@ function MobileV2NativeShellBody(props: {
       return;
     }
     shiftMutationInFlightRef.current = true;
-    setShiftError(null);
+    setShiftErrorCode(null);
     setShiftMutating(true);
     void (async () => {
       const effectiveAt = new Date().toISOString();
@@ -8301,8 +8309,9 @@ function MobileV2NativeShellBody(props: {
       await storage.removeItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY);
       setActiveDriverShift(null);
     })()
-      .catch((error) => {
-        setShiftError(formatMobileV2UserError(error, "Unable to end shift"));
+      .catch((error: unknown) => {
+        logDebugFailure("failed to end driver shift", error);
+        setShiftErrorCode("shift_end_failed");
       })
       .finally(() => {
         shiftMutationInFlightRef.current = false;
@@ -8317,7 +8326,8 @@ function MobileV2NativeShellBody(props: {
       canStart: connectivity.online && deviceId !== null,
       isMutating: shiftMutating,
       deviceRegistrationFailed,
-      readinessLabel: shiftError,
+      readinessLabel: null,
+      errorCode: shiftErrorCode,
       onStartShift: handleStartDriverShift,
       onEndShift: handleEndDriverShift,
     }),
@@ -8329,7 +8339,7 @@ function MobileV2NativeShellBody(props: {
       deviceRegistrationFailed,
       handleEndDriverShift,
       handleStartDriverShift,
-      shiftError,
+      shiftErrorCode,
       shiftMutating,
     ],
   );
