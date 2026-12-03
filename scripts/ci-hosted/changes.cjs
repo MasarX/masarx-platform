@@ -71,11 +71,16 @@ const disposableBackendInputs = [
   'tests/utils/',
   'tsconfig.base.json',
 ];
+const fieldopsBrowserConfig = 'playwright.fieldops.config.ts';
+const fieldopsBrowserTests = 'tests/fieldops-e2e/';
+const fieldopsDetoxTests = 'tests/e2e/fieldops-e2e-detox/';
+const fieldopsTestInputs = [fieldopsBrowserConfig, fieldopsBrowserTests, fieldopsDetoxTests];
+
 const signedInBrowserInputs = [
   ...disposableBackendInputs,
   '.github/actions/ci-workspace-dependencies/',
   '.github/workflows/signed-in-browser.yml',
-  'playwright.fieldops.config.ts',
+  fieldopsBrowserConfig,
   'tsconfig.json',
   'tests/e2e/utils/',
   'apps/console/',
@@ -107,7 +112,7 @@ const fieldopsDriverInputs = [
   'scripts/ops/preview/shared.js',
   'scripts/ops/vercel/fieldops-dev-hosting.js',
   'scripts/ops/workspace/with-full-preview-stack.js',
-  'tests/fieldops-e2e/',
+  fieldopsBrowserTests,
 ];
 const fieldopsAndroidWritesInputs = [
   ...disposableBackendInputs,
@@ -115,7 +120,7 @@ const fieldopsAndroidWritesInputs = [
   '.github/workflows/fieldops-android-detox.yml',
   'apps/console/package.json',
   'apps/portal/package.json',
-  'tests/e2e/fieldops-e2e-detox/',
+  fieldopsDetoxTests,
 ];
 const fieldopsAndroidDetoxInputs = [
   '.github/workflows/fieldops-android-ci.yml',
@@ -134,7 +139,7 @@ const fieldopsAndroidDetoxInputs = [
   'scripts/ops/workspace/edge-db-jwt.js',
   'supabase/config.toml',
   'supabase/migrations/',
-  'tests/e2e/fieldops-e2e-detox/',
+  fieldopsDetoxTests,
   'tests/integration/helpers/',
   'tests/utils/',
 ];
@@ -164,10 +169,9 @@ function select(files, event = 'pull_request') {
       affected.typecheck = affected.unit = affected.ui = true;
       if (app === 'console' || app === 'portal') affected[`build_${app}`] = true;
       else if (app === 'landing') affected.build_landing = affected.e2e = true;
-      else if (app === 'fieldops') {
-        // FieldOps has no hosted build target.
-        affected.build_console = affected.build_portal = affected.build_landing = true;
-      } else return state(true, journeys);
+      else if (app !== 'fieldops') return state(true, journeys);
+    } else if (touches([file], fieldopsTestInputs)) {
+      affected.unit = true;
     } else if (file === 'scripts/frontend/design-speed-budgets.cjs') {
       affected.unit = affected.build_console = affected.build_portal = affected.e2e = true;
     } else if (file.startsWith('tests/speed-e2e/')) {
