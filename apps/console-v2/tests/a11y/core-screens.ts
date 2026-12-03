@@ -21,7 +21,7 @@ export const VARIANTS = [
 
 export type Variant = { id: string; theme: string; locale: string; width: number; height: number };
 
-// Opens a screen in a variant and waits until the shell has mounted it and its data has loaded.
+// Opens a screen in a variant and waits until the shell has mounted it, its data has loaded and it settles.
 export async function openScreen(page: Page, variant: Variant, route: string) {
   await page.setViewportSize({ width: variant.width, height: variant.height });
   await page.addInitScript(
@@ -41,4 +41,28 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   // Screens show a loading StateView before their data arrives; measure the loaded screen, not the placeholder.
   await expect(page.locator('main .state--loading')).toHaveCount(0, { timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  // Content keeps arriving after that: the status bar replays the seed evidence entries 80 ms apart,
+  // starting 200 ms after it mounts, and secondary queries (map labels) render later. Measure only once
+  // no node or text has changed for 250 ms, longer than either gap; a page still changing after 5 s fails.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+          clearTimeout(quiet);
+          quiet = setTimeout(settle, 250);
+        });
+        const settle = () => {
+          observer.disconnect();
+          clearTimeout(deadline);
+          resolve();
+        };
+        let quiet = setTimeout(settle, 250);
+        const deadline = setTimeout(() => {
+          observer.disconnect();
+          clearTimeout(quiet);
+          reject(new Error('the screen was still changing after 5 s'));
+        }, 5_000);
+        observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      })
+  );
 }
