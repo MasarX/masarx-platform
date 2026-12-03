@@ -1,3 +1,4 @@
+import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import type {
   MobileV2MapLocationReadback,
@@ -37,16 +38,111 @@ export const MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS = Object.freeze({
   requiredAccuracy: 100,
 });
 
-export function formatMobileV2RouteMapLocationError(error: unknown): string {
+// #1171: every driver-facing message of the save-location flow. The screen
+// passes its display catalog, so this has no English default.
+const MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS = [
+  "deviceMissing",
+  "routeMissing",
+  "stopMissing",
+  "saving",
+  "saved",
+  "permissionRequired",
+  "invalidCoordinates",
+  "currentLocationUnavailable",
+] as const;
+
+export type MobileV2SaveLocationMessageKind = (typeof MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS)[number];
+
+export function formatMobileV2SaveLocationMessage(
+  kind: MobileV2SaveLocationMessageKind,
+  strings: FieldOpsStrings,
+): string {
+  const routeMap = strings.routeMap;
+  switch (kind) {
+    case "deviceMissing":
+      return strings.actionAccessibility.deviceMissing;
+    case "routeMissing":
+      return routeMap.saveNeedsRoute;
+    case "stopMissing":
+      return routeMap.saveNeedsStop;
+    case "saving":
+      return routeMap.savingLocation;
+    case "saved":
+      // The map status line. The driver needs the result only, never the saved record id.
+      return routeMap.locationSaved;
+    case "permissionRequired":
+      return routeMap.locationPermissionRequired;
+    case "invalidCoordinates":
+      return routeMap.invalidCoordinates;
+    case "currentLocationUnavailable":
+      return routeMap.currentLocationUnavailable;
+  }
+}
+
+// #1182: the success toast names the saved stop, so it never repeats the map's
+// "Location saved" status line. No record id here either.
+export function formatMobileV2SaveLocationToast(
+  stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  strings: FieldOpsStrings,
+): string {
+  if (stop === null) return strings.routeMap.routeLocationSaved;
+  // shortcut: the stop label has no bidi isolation because FieldOps has no isolation helper yet; add one when a second caller needs it.
+  const label = formatMobileV2SavedStopLabel(stop, strings);
+  return strings.routeMap.locationSavedForStop.replace("{stop}", () => label);
+}
+
+interface MobileV2SaveLocationError extends Error {
+  readonly saveLocationKind: MobileV2SaveLocationMessageKind;
+}
+
+// A known save failure. Its message stays English for logs; the screen shows
+// the catalog text through formatMobileV2RouteMapLocationError.
+export function createMobileV2SaveLocationError(kind: MobileV2SaveLocationMessageKind): Error {
+  const error: MobileV2SaveLocationError = Object.assign(
+    new Error(formatMobileV2SaveLocationMessage(kind, EN_STRINGS)),
+    { saveLocationKind: kind },
+  );
+  return error;
+}
+
+function isMobileV2SaveLocationMessageKind(value: unknown): value is MobileV2SaveLocationMessageKind {
+  return (MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS as ReadonlyArray<unknown>).includes(value);
+}
+
+// #1202: the catalog is required, so a caller that drops it fails the type
+// check instead of silently showing English.
+export function formatMobileV2RouteMapLocationError(
+  error: unknown,
+  strings: FieldOpsStrings,
+): string {
+  if (error instanceof Error && "saveLocationKind" in error) {
+    const kind: unknown = error.saveLocationKind;
+    // #1205: an unrecognised kind gets the generic failure, never no text or the English log message.
+    return isMobileV2SaveLocationMessageKind(kind)
+      ? formatMobileV2SaveLocationMessage(kind, strings)
+      : strings.routeMap.unableToSaveLocation;
+  }
   return redactDisplayErrorText(
     error instanceof Error && error.message.trim() !== "" ? error.message : undefined,
-    "Unable to save location",
+    strings.routeMap.unableToSaveLocation,
   );
 }
 
+// #1153: stored in location_pings.metadata.route_stop_label. It must stay
+// byte-stable and independent of the display language; never show it.
+export function buildMobileV2RouteStopStoredLabel(
+  stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+): string | null {
+  return stop !== null ? `Stop ${stop.seq} · ${stop.customer}` : null;
+}
+
+// #1153: routeStopLabel is the stored value; the map shows routeStop
+// through the display catalog instead. #1202: the catalog is required.
 export function buildMobileV2RouteMapReadback(
   readback: MobileV2LocationPingReadback,
   routeStopLabel: string | null,
+  routeStop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  strings: FieldOpsStrings,
 ): MobileV2MapLocationReadback {
   return Object.freeze({
     status: "saved",
@@ -56,7 +152,8 @@ export function buildMobileV2RouteMapReadback(
     longitude: readback.longitude,
     accuracyM: readback.accuracyM,
     routeStopLabel,
-    message: "Location saved",
+    ...(routeStop ? { routeStop: { seq: routeStop.seq, customer: routeStop.customer } } : {}),
+    message: formatMobileV2SaveLocationMessage("saved", strings),
   });
 }
 
@@ -84,7 +181,11 @@ export function resolveMobileV2RouteMapGeocodeReadbackStop(
   return mapStops.find(mobileV2MapStopHasGeocodeReadback) ?? null;
 }
 
-export function formatMobileV2MapStopCoordinateLine(stop: MobileV2MapStop): string | null {
+// #1143: display labels take the caller's catalog; English when none is given.
+export function formatMobileV2MapStopCoordinateLine(
+  stop: MobileV2MapStop,
+  strings: FieldOpsStrings = EN_STRINGS,
+): string | null {
   if (
     typeof stop.latitude !== "number" ||
     !Number.isFinite(stop.latitude) ||
@@ -95,7 +196,7 @@ export function formatMobileV2MapStopCoordinateLine(stop: MobileV2MapStop): stri
   }
   const accuracy =
     typeof stop.accuracyM === "number" && Number.isFinite(stop.accuracyM)
-      ? ` - +/-${Math.round(stop.accuracyM)} m`
+      ? ` - ${strings.routeMap.accuracyRange.replace("{m}", String(Math.round(stop.accuracyM)))}`
       : "";
   return `${stop.latitude.toFixed(5)}, ${stop.longitude.toFixed(5)}${accuracy}`;
 }
@@ -108,42 +209,51 @@ function normalizeMobileV2GeocodeToken(value: string | null | undefined): string
   return normalized !== "" ? normalized : null;
 }
 
-function formatMobileV2GeocodeStatusLabel(value: string | null | undefined): string | null {
+function formatMobileV2GeocodeStatusLabel(
+  value: string | null | undefined,
+  labels: FieldOpsStrings["routeMap"]["geocodeStatus"],
+): string | null {
   const token = normalizeMobileV2GeocodeToken(value);
   if (token === null) return null;
   if (token === "geocoded" || token === "verified" || token === "resolved" || token === "matched") {
-    return "Verified";
+    return labels.verified;
   }
-  if (token === "review_required" || token === "needs_review") return "Needs review";
-  if (token === "failed" || token === "error") return "Location needs review";
-  if (token === "pending") return "Verification pending";
+  if (token === "review_required" || token === "needs_review") return labels.needsReview;
+  if (token === "failed" || token === "error") return labels.locationNeedsReview;
+  if (token === "pending") return labels.pending;
   return null;
 }
 
-function formatMobileV2GeocodeAccuracyLabel(value: string | null | undefined): string | null {
+function formatMobileV2GeocodeAccuracyLabel(
+  value: string | null | undefined,
+  labels: FieldOpsStrings["routeMap"]["geocodeAccuracy"],
+): string | null {
   const token = normalizeMobileV2GeocodeToken(value);
   if (token === null) return null;
-  if (token.includes("rooftop")) return "Rooftop";
-  if (token.includes("entrance")) return "Entrance";
-  if (token.includes("parcel")) return "Parcel";
-  if (token.includes("centroid")) return "Locality centroid";
-  if (token.includes("street")) return "Street";
-  if (token.includes("district")) return "District";
-  if (token.includes("city")) return "City";
+  if (token.includes("rooftop")) return labels.rooftop;
+  if (token.includes("entrance")) return labels.entrance;
+  if (token.includes("parcel")) return labels.parcel;
+  if (token.includes("centroid")) return labels.centroid;
+  if (token.includes("street")) return labels.street;
+  if (token.includes("district")) return labels.district;
+  if (token.includes("city")) return labels.city;
   return null;
 }
 
-function formatMobileV2GeocodeMatchLabel(value: string | null | undefined): string | null {
+function formatMobileV2GeocodeMatchLabel(
+  value: string | null | undefined,
+  labels: FieldOpsStrings["routeMap"]["geocodeMatch"],
+): string | null {
   const token = normalizeMobileV2GeocodeToken(value);
   if (token === null) return null;
   if (token.includes("sa_short_code") || (token.includes("short") && token.includes("code"))) {
-    return "Short address match";
+    return labels.shortAddress;
   }
-  if (token.includes("district")) return "District match";
-  if (token.includes("locality")) return "Locality match";
-  if (token.includes("address")) return "Address match";
-  if (token.includes("exact")) return "Exact match";
-  if (token.includes("fuzzy")) return "Close match";
+  if (token.includes("district")) return labels.district;
+  if (token.includes("locality")) return labels.locality;
+  if (token.includes("address")) return labels.address;
+  if (token.includes("exact")) return labels.exact;
+  if (token.includes("fuzzy")) return labels.fuzzy;
   return null;
 }
 
@@ -151,11 +261,15 @@ function pushUniqueMobileV2LocationLabel(labels: string[], value: string | null)
   if (value !== null && !labels.includes(value)) labels.push(value);
 }
 
-export function formatMobileV2MapStopGeocodeLine(stop: MobileV2MapStop): string | null {
+export function formatMobileV2MapStopGeocodeLine(
+  stop: MobileV2MapStop,
+  strings: FieldOpsStrings = EN_STRINGS,
+): string | null {
+  const labels = strings.routeMap;
   const parts: string[] = [];
-  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeStatusLabel(stop.geocodingStatus));
-  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeAccuracyLabel(stop.geocodingAccuracy));
-  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeMatchLabel(stop.geocodingMatch));
+  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeStatusLabel(stop.geocodingStatus, labels.geocodeStatus));
+  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeAccuracyLabel(stop.geocodingAccuracy, labels.geocodeAccuracy));
+  pushUniqueMobileV2LocationLabel(parts, formatMobileV2GeocodeMatchLabel(stop.geocodingMatch, labels.geocodeMatch));
   return parts.length > 0 ? parts.join(" - ") : null;
 }
 
@@ -177,11 +291,12 @@ export function buildMobileV2StopLocationReadback(
     | "geocodingProvider"
     | "geocodingMatch"
   > | null,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): MobileV2StopLocationReadback | null {
   if (stop === null) return null;
   const shortAddress = formatMobileV2MapStopShortAddress(stop as MobileV2MapStop);
-  const coordinateLine = formatMobileV2MapStopCoordinateLine(stop as MobileV2MapStop);
-  const geocodeLine = formatMobileV2MapStopGeocodeLine(stop as MobileV2MapStop);
+  const coordinateLine = formatMobileV2MapStopCoordinateLine(stop as MobileV2MapStop, strings);
+  const geocodeLine = formatMobileV2MapStopGeocodeLine(stop as MobileV2MapStop, strings);
   if (shortAddress === null && coordinateLine === null && geocodeLine === null) return null;
   return Object.freeze({
     shortAddress,
@@ -209,7 +324,7 @@ export async function resolveMobileV2RouteMapPosition(input: {
   try {
     const currentTimeoutPromise = new Promise<never>((_, reject) => {
       currentTimeout = setTimeout(() => {
-        reject(new Error("Current location is unavailable. Make sure that location services are enabled"));
+        reject(createMobileV2SaveLocationError("currentLocationUnavailable"));
       }, timeoutMs);
     });
     return await Promise.race([
@@ -296,24 +411,41 @@ export function buildMobileV2RouteMapLocationError(message: string): MobileV2Map
 
 export function formatMobileV2MapLocationChipLabel(
   location: MobileV2MapLocationReadback,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  if (location.status === "saving") return "Saving location";
-  if (location.status === "error") return location.message ?? "Location failed";
-  return "Location saved";
+  if (location.status === "saving") return strings.routeMap.savingLocation;
+  if (location.status === "error") return location.message ?? strings.routeMap.locationFailed;
+  return strings.routeMap.locationSaved;
+}
+
+function formatMobileV2SavedStopLabel(
+  stop: Pick<MobileV2MapStop, "seq" | "customer">,
+  strings: FieldOpsStrings,
+): string {
+  return strings.routeMap.savedStop
+    .replace("{seq}", () => String(stop.seq))
+    .replace("{name}", () => stop.customer);
 }
 
 export function formatMobileV2MapLocationIdentityLine(
   location: MobileV2MapLocationReadback,
   fallbackStopSeq: number,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  return location.routeStopLabel ?? `Stop ${fallbackStopSeq}`;
+  const stop = location.routeStop;
+  if (stop) return formatMobileV2SavedStopLabel(stop, strings);
+  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
 }
 
 export function formatMobileV2MapLocationCoordinateLine(
   location: MobileV2MapLocationReadback,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
   const lat = location.latitude?.toFixed(5) ?? "?";
   const lng = location.longitude?.toFixed(5) ?? "?";
-  const accuracy = location.accuracyM !== null ? ` - ${Math.round(location.accuracyM)}m` : "";
+  const accuracy =
+    location.accuracyM !== null
+      ? ` - ${strings.routeMap.accuracyMeters.replace("{m}", String(Math.round(location.accuracyM)))}`
+      : "";
   return `${lat}, ${lng}${accuracy}`;
 }

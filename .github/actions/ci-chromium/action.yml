@@ -1,0 +1,34 @@
+name: Lockfile-selected Chromium
+description: Restore or install the Playwright Chromium build on Ubuntu CI runners
+inputs:
+  warm:
+    description: Save a missing browser cache without restoring an existing one
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Resolve Playwright version
+      id: playwright
+      shell: bash
+      run: |
+        version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+        echo "PLAYWRIGHT_BROWSERS_PATH=${{ runner.temp }}/ms-playwright" >> "$GITHUB_ENV"
+    - name: Restore locked Chromium
+      id: chromium
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium
+        lookup-only: ${{ inputs.warm }}
+    - name: Install Chromium on cache miss
+      if: steps.chromium.outputs.cache-hit != 'true'
+      shell: bash
+      # The Ubuntu runner image already supplies the Chromium runtime libraries.
+      run: node node_modules/@playwright/test/cli.js install chromium
+    - name: Save locked Chromium
+      if: inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ms-playwright
+        key: ${{ steps.chromium.outputs.cache-primary-key }}

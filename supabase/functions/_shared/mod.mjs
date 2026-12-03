@@ -30,10 +30,21 @@ export const readEnv = (primary, fallbacks = []) => {
   return "";
 };
 
+// The inbound gateway and the worker's configured gateway can be on different networks.
+export const resolveSupabaseUrl = (configuredUrl) => {
+  try {
+    return new URL(configuredUrl).origin;
+  } catch {
+    return configuredUrl.replace(/\/+$/g, "");
+  }
+};
+
 // Prefer over-redaction to prevent accidental credential leakage in structured logs.
 // Match common secret-bearing keys including prefixed header names (e.g. x-webhook-token, x-signature, x-hub-signature-256).
 const LOG_SENSITIVE_KEY_PATTERN =
   /(authorization|cookie|set-cookie|x-api-key|api[_-]?key|password|secret|token|signature|private[_-]?key)/i;
+const LOG_PRIVATE_DATA_KEY_PATTERN =
+  /^(?:.*(?:name|email|phone|address|contact|payload|headers|body|path|url)|query[_-]?(?:string|params)|content[_-]?type|rpc[_-]?error|error[_-]?stack)$/i;
 const LOG_JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 const LOG_BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._-]+\b/gi;
 const INGRESS_SECRET_QUERY_PATTERN =
@@ -135,7 +146,7 @@ export const redactLogValue = (value, maxDepth = 6) => {
     if (typeof current === "object") {
       const out = {};
       for (const [key, rawValue] of Object.entries(current)) {
-        if (LOG_SENSITIVE_KEY_PATTERN.test(String(key))) {
+        if (LOG_SENSITIVE_KEY_PATTERN.test(key) || LOG_PRIVATE_DATA_KEY_PATTERN.test(key)) {
           out[key] = "[redacted]";
         } else {
           out[key] = walk(rawValue, depth + 1);
@@ -444,7 +455,9 @@ export const buildStructuredLogRecord = (level, event, context = {}) => {
     trimToNull(context?.request_id) ||
     null;
   const requestId = trimToNull(context?.request_id) || null;
-  const traceId = trimToNull(context?.trace_id) || null;
+  const traceId = uuidToTraceId(traceIdToUuid(context?.trace_id)) || (!requestId
+    ? uuidToTraceId(resolveCorrelationId(undefined, correlationId))
+    : null);
   const spanId = trimToNull(context?.span_id) || null;
   const errorContext = normalizeErrorForLog(context?.error);
   const cleanContext = { ...context };
@@ -470,14 +483,18 @@ export const buildStructuredLogRecord = (level, event, context = {}) => {
 
   const redacted = redactLogValue(cleanContext);
   return {
-    ...base,
     ...redacted,
+    ...base,
     ...(errorContext || {}),
   };
 };
 
 export const logStructured = (level, event, context = {}) => {
-  const record = buildStructuredLogRecord(level, event, context);
+  const record = buildStructuredLogRecord(level, event, {
+    ...context,
+    request_id: normalizeUuid(context?.request_id),
+    correlation_id: normalizeUuid(context?.correlation_id),
+  });
   const line = JSON.stringify(record);
   if (level === "error") {
     console.error(line);

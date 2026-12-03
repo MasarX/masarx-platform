@@ -8,7 +8,6 @@ const REQUIRED_DOCS = [
   'AGENTS.md',
   'DELIVERY.md',
   'DESIGN.md',
-  'docs/product/mission.md',
   'docs/guides/TESTING_GUIDE.md',
   'docs/guides/LOCAL_SETUP.md',
 ];

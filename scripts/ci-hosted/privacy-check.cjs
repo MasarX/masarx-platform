@@ -1,5 +1,8 @@
 'use strict';
+const { isUtf8 } = require('node:buffer');
+const { globSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } = require('node:fs');
 const { isIPv4 } = require('node:net');
+const { dirname, join, resolve } = require('node:path');
 const { git } = require('./target-policy.cjs');
 
 const githubNoReply = /^(?:[^\s@<>]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
@@ -52,7 +55,7 @@ function scanPatch(base, parent, sha, report) {
   }
 }
 
-function scanCommit(sha, event, report) {
+function scanCommit(sha, report) {
   const location = `commit/${sha}`;
   const fields = git(['show', '-s', '--no-show-signature', '--format=%an%x00%ae%x00%cn%x00%ce%x00%B', sha, '--']).split('\0');
   if (fields.length !== 5) throw new Error('Invalid commit metadata');
@@ -62,8 +65,8 @@ function scanCommit(sha, event, report) {
   for (const rule of contentRules(`${author} <${authorEmail}>`)) report(rule, location, 1);
   for (const rule of contentRules(`${committer} <${committerEmail}>`)) report(rule, location, 2);
 
-  // GitHub appends the squash author's attribution when creating the queue commit.
-  const queueFooter = event === 'merge_group' && webFlowEmail.test(committerEmail) && githubNoReply.test(authorEmail)
+  // Stacked pull requests can contain GitHub squash footers that repeat the screened author.
+  const queueFooter = webFlowEmail.test(committerEmail) && githubNoReply.test(authorEmail)
     ? `Co-authored-by: ${author} <${authorEmail}>` : null;
   const lines = message.trimEnd().split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
@@ -73,6 +76,37 @@ function scanCommit(sha, event, report) {
       report('co-author-trailer', location, lineNumber);
     }
     if (toolTrailer.test(line)) report('tool-attribution-trailer', location, lineNumber);
+  }
+}
+
+function report(rule, path, line) {
+  process.exitCode = 1;
+  console.error(`${rule} ${path}:${line}`);
+}
+
+function stageArtifacts(output, patterns) {
+  if (!output || !patterns.length) throw new Error('Missing artifact paths');
+  const cwd = realpathSync('.');
+  const files = globSync(patterns).sort().map((file, index) => {
+    if (!lstatSync(file).isFile() || realpathSync(file) !== resolve(cwd, file)) {
+      throw new Error('Artifact must be a regular file');
+    }
+    const bytes = readFileSync(file);
+    if (!isUtf8(bytes) || bytes.includes(0)) throw new Error('Artifact must be UTF-8 text');
+    const location = `artifact/${index + 1}`;
+    for (const rule of contentRules(file)) report(rule, location, 1);
+    for (const [line, text] of bytes.toString('utf8').split(/\r?\n/).entries()) {
+      for (const rule of contentRules(text)) report(rule, location, line + 1);
+    }
+    return { file, bytes };
+  });
+  if (process.exitCode) return;
+  // Publish the screened bytes from a fresh directory, outside the test output tree.
+  mkdirSync(output);
+  for (const { file, bytes } of files) {
+    const target = join(output, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
   }
 }
 
@@ -89,12 +123,8 @@ function main() {
   if (!commits) throw new Error('Empty candidate range');
   const rows = commits.split('\n').map(line => line.split(' '));
   const candidateShas = new Set(rows.map(([sha]) => sha));
-  const report = (rule, path, line) => {
-    process.exitCode = 1;
-    console.error(`${rule} ${path}:${line}`);
-  };
   for (const [sha, ...parents] of rows) {
-    scanCommit(sha, event, report);
+    scanCommit(sha, report);
     // Prefer a base-side parent when a merge brings the target branch into the PR.
     const parent = parents.find(parentSha => !candidateShas.has(parentSha)) || parents[0];
     if (!parent) throw new Error('Candidate commit has no parent');
@@ -102,9 +132,12 @@ function main() {
   }
 }
 
+const [mode, output, ...patterns] = process.argv.slice(2);
+const stagingArtifacts = mode === '--stage-artifacts';
 try {
-  main();
+  if (stagingArtifacts) stageArtifacts(output, patterns);
+  else main();
 } catch {
-  console.error('privacy-range range:1');
-  process.exitCode = 1;
+  if (stagingArtifacts) report('privacy-artifact', 'artifact', 1);
+  else report('privacy-range', 'range', 1);
 }

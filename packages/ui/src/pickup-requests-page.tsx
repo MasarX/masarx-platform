@@ -28,9 +28,11 @@ import {
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
-import { extractCapabilityDeniedKey, formatUiError } from "./utils";
+import { formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildLookupFriendlyLabel, resolveLookupOptionLabel } from "./lookup-friendly-label";
+import { createUiTranslator } from "./i18n";
+import { pickupErrorText, pickupKindLabel } from "./pickup-text";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupRow = Record<string, unknown>;
@@ -45,13 +47,8 @@ type PickupUserContext = {
   timezone?: string | null;
 };
 
-function resolveDeniedMessage(message: string) {
-  const capability = extractCapabilityDeniedKey(message);
-  if (capability) {
-    return `Capability denied: ${capability}`;
-  }
-  return message;
-}
+// Server actions cannot close over a translator function, so each one creates its own.
+const requestsTranslator = () => createUiTranslator("ui.pickupRequests");
 
 export async function PickupRequestsPage({
   appKey,
@@ -64,6 +61,7 @@ export async function PickupRequestsPage({
   searchParams: SearchParams;
   testIdPrefix: string;
 }) {
+  const t = requestsTranslator();
   const ui = createUiServerClient();
   const meResult = await ui.me().catch(() => null);
   const me = normalizeObject(meResult) as PickupUserContext | null;
@@ -84,9 +82,9 @@ export async function PickupRequestsPage({
     try {
       const sender = await ui.getResource("senders", scopeSenderId);
       scopeClientId = stringValue(sender?.client_id) ?? undefined;
-      if (!scopeClientId) senderScopeError = "Your sender has no visible client binding. Reload to retry.";
+      if (!scopeClientId) senderScopeError = t("errors.senderNoClient");
     } catch (error) {
-      senderScopeError = formatUiError(error, "Your sender client could not be loaded. Reload to retry.");
+      senderScopeError = formatUiError(error, t("errors.senderLoadFailed"));
     }
   }
   const lookups = canWrite ? await loadPickupLookups(me, "request") : null;
@@ -100,6 +98,7 @@ export async function PickupRequestsPage({
     formData: FormData,
   ): Promise<PickupMutationFormState> {
     "use server";
+    const t = requestsTranslator();
     const ui = createUiServerClient();
     const originAddressResult = parseJsonValue(
       String(formData.get("origin_address_json") ?? "{}"),
@@ -141,14 +140,15 @@ export async function PickupRequestsPage({
       });
       revalidatePath(activePath);
       revalidatePath(`${appBasePath}/operations/pickups/waves`);
+      const trackingNumber = stringValue((result as PickupRow)?.tracking_number);
       return {
         status: "success",
-        message: `Pickup request ${stringValue((result as PickupRow)?.tracking_number) ?? "created"}.`,
+        message: trackingNumber ? t("messages.created", { trackingNumber }) : t("messages.createdFallback"),
       };
     } catch (error) {
       return {
         status: "error",
-        message: formatUiError(error, "Pickup request creation failed."),
+        message: formatUiError(error, t("messages.createFailed")),
       };
     }
   }
@@ -157,9 +157,9 @@ export async function PickupRequestsPage({
     return (
       <PageContainer className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
         <PageHeader
-          eyebrow="Operations / Pickup"
-          title="Pickup requests"
-          description="Capture first-mile pickup requests and review the canonical request ledger."
+          eyebrow={t("eyebrow")}
+          title={t("title")}
+          description={t("unavailable.description")}
           actions={
             <div className="flex flex-wrap gap-2">
               <PickupPageNavigation appBasePath={appBasePath} activePath={activePath} />
@@ -167,9 +167,9 @@ export async function PickupRequestsPage({
           }
         />
         <ContextNotice
-          title="Pickup requests unavailable"
-          action="Check the pickup request view and database read permissions."
-          detail={pickupErrorMessage(requestsResult.error, "Unable to load pickup requests.")}
+          title={t("unavailable.title")}
+          action={t("unavailable.action")}
+          detail={pickupErrorMessage(requestsResult.error, t("unavailable.fallback"))}
           testId={buildTestId(testIdPrefix, "error")}
         />
       </PageContainer>
@@ -179,9 +179,9 @@ export async function PickupRequestsPage({
   return (
     <PageContainer className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
-        eyebrow="Operations / Pickup"
-        title="Pickup requests"
-        description="Capture pickup requests, keep the requested window explicit, and read the live request ledger from the pickup_requests view."
+        eyebrow={t("eyebrow")}
+        title={t("title")}
+        description={t("description")}
         actions={
           <div className="flex flex-wrap gap-2">
             <PickupPageNavigation appBasePath={appBasePath} activePath={activePath} />
@@ -189,81 +189,79 @@ export async function PickupRequestsPage({
         }
       />
 
-      <Section title="Create pickup request" collapsible={false}>
+      <Section title={t("create.title")} collapsible={false}>
         {senderScopeError || clientChoices.error || senderChoices.error || branchChoices.error ? (
-          <ContextNotice title="Pickup choices unavailable" action="Reload to retry; your saved requests are unchanged."
+          <ContextNotice title={t("choicesUnavailable.title")} action={t("choicesUnavailable.action")}
             detail={senderScopeError || clientChoices.error || senderChoices.error || branchChoices.error || ""}
             testId={`${testIdPrefix}-lookup-error`} />
         ) : null}
         {!canWrite ? (
           <ContextNotice
-            title="Pickup request creation is blocked"
-            action="You can still review the pickup request ledger below."
-            detail={resolveDeniedMessage(
-              me ? "Capability denied: shipments.write" : "Your session could not be loaded.",
-            )}
+            title={t("blocked.title")}
+            action={t("blocked.action")}
+            detail={me ? t("blocked.capabilityDenied", { capability: "shipments.write" }) : pickupErrorText("session")}
             testId={`${testIdPrefix}-blocked`}
           />
         ) : (
           <PickupMutationForm
             action={submitPickupRequest}
-            submitLabel="Create pickup request"
-            pendingLabel="Creating..."
+            submitLabel={t("create.submit")}
+            pendingLabel={t("create.pending")}
             testIdPrefix={`${testIdPrefix}-create`}
-            helperText="The form accepts structured pickup address data and optional idempotency metadata."
+            helperText={t("create.helper")}
             fields={[
               {
                 name: "organization_id",
-                label: "Organization ID",
+                label: t("fields.organizationId"),
                 kind: "text",
                 defaultValue: stringValue(me?.org?.id) ?? "",
                 required: true,
               },
               ...(scopeClientId ? [{ name: "client_id", kind: "hidden" as const, defaultValue: scopeClientId }]
-                : [{ name: "client_id", label: "Client", kind: "relation" as const, required: true,
+                : [{ name: "client_id", label: pickupKindLabel("client"), kind: "relation" as const, required: true,
                     options: clientChoices.options.filter((option) => option.groupValue === stringValue(me?.org?.id)) }]),
               ...(scopeSenderId ? [{ name: "sender_id", kind: "hidden" as const, defaultValue: scopeSenderId }]
-                : [{ name: "sender_id", label: "Sender", kind: "relation" as const, options: senderChoices.options,
+                : [{ name: "sender_id", label: pickupKindLabel("sender"), kind: "relation" as const, options: senderChoices.options,
                   ...(scopeClientId ? {} : { dependsOn: "client_id" }) }]),
-              { name: "branch_id", label: "Branch", kind: "relation", options: branchChoices.options },
+              { name: "branch_id", label: pickupKindLabel("branch"), kind: "relation", options: branchChoices.options },
               {
                 name: "requested_window_start_at",
-                label: "Requested window start",
+                label: t("fields.requestedWindowStart"),
                 kind: "datetime-local",
                 required: true,
               },
               {
                 name: "requested_window_end_at",
-                label: "Requested window end",
+                label: t("fields.requestedWindowEnd"),
                 kind: "datetime-local",
                 required: true,
               },
               {
                 name: "box_count",
-                label: "Box count",
+                label: t("fields.boxCount"),
                 kind: "number",
                 defaultValue: 1,
                 min: 1,
               },
               {
                 name: "tracking_number",
-                label: "Tracking number",
+                label: t("fields.trackingNumber"),
                 kind: "text",
-                placeholder: "Optional tracking number",
+                placeholder: t("fields.trackingNumberPlaceholder"),
               },
               {
                 name: "client_reference_number",
-                label: "Client reference number",
+                label: t("fields.clientReferenceNumber"),
                 kind: "text",
               },
               {
                 name: "carrier_reference_number",
-                label: "Carrier reference number",
+                label: t("fields.carrierReferenceNumber"),
                 kind: "text",
               },
               {
                 name: "origin_address_json",
-                label: "Origin address JSON",
+                label: t("fields.originAddressJson"),
                 kind: "textarea",
                 layout: "full",
                 rows: 8,
@@ -284,12 +282,11 @@ export async function PickupRequestsPage({
                   null,
                   2,
                 ),
-                helpText:
-                  "Keep the payload dynamic. The pickup contract stores the address object exactly as submitted.",
+                helpText: t("fields.originAddressHelp"),
               },
               {
                 name: "metadata_json",
-                label: "Metadata JSON",
+                label: t("fields.metadataJson"),
                 kind: "textarea",
                 layout: "full",
                 rows: 4,
@@ -301,15 +298,15 @@ export async function PickupRequestsPage({
       </Section>
 
       <Section
-        title="Pickup request ledger"
-        description={`Loaded from pickup_requests. ${requestsResult.rows.length} row(s) on this page.`}
+        title={t("ledger.title")}
+        description={t("ledger.description", { count: requestsResult.rows.length })}
         collapsible={false}
       >
         {requestsResult.rows.length === 0 ? (
           <EmptyState
             variant="card"
-            title="No pickup requests yet"
-            description="Create the first pickup request to seed the ledger."
+            title={t("ledger.emptyTitle")}
+            description={t("ledger.emptyDescription")}
           />
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">
@@ -344,10 +341,10 @@ export async function PickupRequestsPage({
                     {stringValue(row.client_reference_number) ??
                       stringValue(row.carrier_reference_number) ??
                       stringValue(row.tracking_number) ??
-                      buildLookupFriendlyLabel("Shipment", shipmentId)}
+                      buildLookupFriendlyLabel(pickupKindLabel("shipment"), shipmentId)}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-2 text-sm text-ui-muted">
-                    {formatPickupAddress(originAddress) ?? "No origin address captured."}
+                    {formatPickupAddress(originAddress) ?? t("ledger.noOrigin")}
                   </div>
                   <div className="mt-3 text-xs text-ui-muted">
                     {formatDateTimeRange(
@@ -355,20 +352,20 @@ export async function PickupRequestsPage({
                       row.requested_window_end_at,
                       me?.locale,
                       me?.timezone,
-                    ) ?? "No requested window."}
+                    ) ?? t("ledger.noWindow")}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3">
                     {renderFieldPairs([
-                      ["Client", stringValue(row.client_label) ?? stringValue(row.client_id)],
-                      ["Sender", stringValue(row.sender_label) ?? stringValue(row.sender_id)],
-                      ["Branch", stringValue(row.branch_label)],
-                      ["Box count", row.box_count],
-                      ["Route run", stringValue(row.route_run_id)],
-                      ["Planned date", formatDateTime(row.planned_date, me?.locale, me?.timezone)],
-                      ["Driver", stringValue(row.driver_label) ?? stringValue(row.driver_user_id)],
-                      ["Vehicle", stringValue(row.vehicle_label) ?? stringValue(row.vehicle_id)],
-                      ["Failed at", formatDateTime(row.failed_at, me?.locale, me?.timezone)],
-                      ["Failure reason", resolveLookupOptionLabel(row.failure_reason, row.failure_reason_label)],
+                      [pickupKindLabel("client"), stringValue(row.client_label) ?? stringValue(row.client_id)],
+                      [pickupKindLabel("sender"), stringValue(row.sender_label) ?? stringValue(row.sender_id)],
+                      [pickupKindLabel("branch"), stringValue(row.branch_label)],
+                      [t("fields.boxCount"), row.box_count],
+                      [t("ledger.routeRun"), stringValue(row.route_run_id)],
+                      [t("ledger.plannedDate"), formatDateTime(row.planned_date, me?.locale, me?.timezone)],
+                      [pickupKindLabel("driver"), stringValue(row.driver_label) ?? stringValue(row.driver_user_id)],
+                      [pickupKindLabel("vehicle"), stringValue(row.vehicle_label) ?? stringValue(row.vehicle_id)],
+                      [t("ledger.failedAt"), formatDateTime(row.failed_at, me?.locale, me?.timezone)],
+                      [t("ledger.failureReason"), resolveLookupOptionLabel(row.failure_reason, row.failure_reason_label)],
                     ])}
                   </div>
                   {pickupRequest ? (

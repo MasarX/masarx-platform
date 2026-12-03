@@ -47,7 +47,7 @@ async function upsertPolicy(db, category, scope, id, value, version) {
 async function seed(db, values, stage) {
   const { createClient } = require('@supabase/supabase-js');
   const {
-    createCrossSurfaceActors, createShipmentViaUi, seedRouteRunWorkflowForShipment, assignRouteRunToDriver,
+    createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
   } = require('../../tests/integration/helpers/cross-surface-utils');
   const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
@@ -106,26 +106,64 @@ async function seed(db, values, stage) {
     policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, value, version);
   }
 
+  stage('seed generated proof handover mode');
+  const { rowCount: modeCount, rows: [handoverMode] } = await db.query(
+    `INSERT INTO public.lookup_values (lookup_definition_id, value, label, status, metadata)
+     SELECT id, $1, $2, 'active', '{"requires_signature":true}'::jsonb
+       FROM public.lookup_definitions WHERE category = 'delivery_handover_mode'
+     RETURNING id, value, label`,
+    ['proof-journey-' + randomUUID(), 'Generated signature handover'],
+  );
+  assert.equal(modeCount, 1);
+
   for (const [index, driver] of drivers.entries()) {
-    stage('create generated shipment and parcels');
+    stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
-    const shipment = await createShipmentViaUi(db, input);
-    assert.equal(shipment.result.status, 'shipment_created');
-    await setServiceContext(db, operatorUserId, organizationId);
     const boxCount = index === 0 ? 2 : 1;
-    await db.query('SELECT * FROM public.ensure_shipment_boxes($1, $2)', [shipment.shipmentId, boxCount]);
+    await setServiceContext(db, operatorUserId, organizationId);
+    const { rows: [{ shipment }] } = await db.query(
+      'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
+      [{
+        organization_id: organizationId,
+        client_id: clientId,
+        sender_id: senderId,
+        tracking_number: 'CS-' + randomUUID(),
+        client_reference_number: 'CS-REF-' + randomUUID(),
+        service_type: 'delivery',
+        status: 'pending',
+        box_count: boxCount,
+      }],
+    );
+    assert.equal(shipment.workflow_status, 'completed');
+    // The create handler can omit the operation on a fresh insert.
+    assert.equal(shipment.operation ?? 'inserted', 'inserted');
+
+    stage('prepare labels and verify generated parcel counts');
+    const { id: shipmentId, tracking_number: trackingNumber } = shipment;
+    await db.query('SELECT public.resolve_label_print_targets_v1($1, $2)', [
+      organizationId, JSON.stringify([{ shipment_id: shipmentId }]),
+    ]);
     const { rows: parcels } = await db.query(
       'SELECT id, barcode FROM public.shipment_boxes WHERE shipment_id = $1 ORDER BY box_number',
-      [shipment.shipmentId],
+      [shipmentId],
     );
+    const { rows: [stored] } = await db.query(
+      'SELECT box_count FROM public.shipments WHERE id = $1',
+      [shipmentId],
+    );
+    assert.equal(stored.box_count, parcels.length);
     assert.equal(parcels.length, boxCount);
     stage('create and assign generated route stop');
-    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId: shipment.shipmentId });
+    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
+    if (index === 1) {
+      stage('prepare assigned proof delivery');
+      await markRouteRunInProgress(db, { ...input, ...route, status: 'in_progress' });
+    }
     Object.assign(driver, {
-      shipmentId: shipment.shipmentId, trackingNumber: shipment.trackingNumber,
-      routeRunId: route.routeRunId, routeStopId: route.routeStopId, parcels,
+      shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
+      routeStopTaskId: route.routeStopTaskId, parcels,
     });
   }
   stage('verify effective stop parcel scan policy for both drivers');
@@ -140,7 +178,60 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies };
+  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode };
+}
+
+async function onboardDrivers(db, { organizationId, drivers }, stage) {
+  const { setAuthContext } = require('../../tests/integration/helpers/tenant-utils');
+  const docKeys = { national_id: 'idDoc', iqama: 'iqamaDoc', driving_licence: 'licenseDoc' };
+  for (const driver of drivers) {
+    await setAuthContext(db, driver.id, { organization_id: organizationId });
+    const readback = async () => {
+      const { rows: [{ value }] } = await db.query(
+        'SELECT api.resolve_fieldops_onboarding_readback_v1($1, $2) AS value',
+        ['driver', { shift_id: driver.routeRunId }],
+      );
+      assert.equal(value.organization_id, organizationId);
+      assert.equal(value.user_id, driver.id);
+      return value;
+    };
+    const write = async (sql, params) => {
+      const { rows: [{ value }] } = await db.query(sql, [...params, randomUUID()]);
+      assert.equal(value.ok, true);
+    };
+    const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
+
+    stage('read generated driver onboarding requirements');
+    const { policy, requirements } = await readback();
+    stage('submit generated driver documents');
+    for (const key of policy.required_documents.map(kind => docKeys[kind]).filter(Boolean)) {
+      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, proof()]);
+    }
+
+    stage('submit generated vehicle registration');
+    const vehicleRef = randomBytes(8).toString('hex').toUpperCase();
+    await write('SELECT api.submit_fieldops_kyc_vehicle_v1($1, $2, $3, $4, $5, $6) AS value',
+      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', proof()]);
+
+    stage('submit generated vehicle angle photos');
+    const photos = Object.fromEntries(policy.vehicle_photo_angles.map(angle => [angle, proof()]));
+    await write('SELECT api.submit_fieldops_vehicle_photos_v1($1, $2) AS value', [photos]);
+
+    if (requirements.cleaning_required) {
+      stage('attest the configured cleaning items');
+      const cleaningItems = policy.cleaning_items.map(item => typeof item === 'string' ? item : item.id);
+      await write('SELECT api.record_fieldops_cleaning_check_v1($1, $2, $3) AS value', [cleaningItems, proof()]);
+    }
+
+    stage('clear the generated driver pre-shift gate');
+    await write('SELECT api.pass_fieldops_pre_shift_gate_v1($1, $2, $3) AS value', [driver.routeRunId, true]);
+
+    stage('verify generated driver onboarding readback');
+    const { requirements: ready } = await readback();
+    for (const key of ['docs_complete', 'vehicle_submitted', 'vehicle_photos_submitted', 'cleaning_attested', 'pre_shift_cleared']) {
+      assert.equal(ready[key], true, key);
+    }
+  }
 }
 
 async function attestation(db, mode, fixture) {
@@ -199,6 +290,15 @@ async function main() {
           id, shipmentId, routeRunId, routeStopId, parcelIds: parcels.map(parcel => parcel.id),
         })),
       }));
+    } else if (command === 'onboard') {
+      stage = 'select generated drivers for onboarding';
+      assert(mode === undefined || mode === 'a' || mode === 'b');
+      const { organizationId, drivers } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const selectedDrivers = mode === undefined ? drivers : [drivers[mode === 'a' ? 0 : 1]];
+      await onboardDrivers(db, { organizationId, drivers: selectedDrivers }, value => { stage = value; });
+      stage = 'commit generated driver onboarding';
+      await db.query('COMMIT');
+      console.log(`FieldOps onboarding readback verified for ${selectedDrivers.length} generated driver(s).`);
     } else {
       stage = 'apply and read back tenant attestation policy';
       assert(command === 'attestation' && ['enforce', 'off'].includes(mode));

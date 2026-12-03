@@ -16,6 +16,7 @@ import {
 } from "./marketplace-participant-review-form";
 import { formatUiError, normalizeReviewDecisionOptions } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { createUiTranslator } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -27,6 +28,9 @@ type MarketplaceParticipantRequestsPageProps = {
   testIdPrefix: string;
   description?: string;
 };
+
+// Server actions cannot close over a translator function, so each one creates its own.
+const requestsTranslator = () => createUiTranslator("ui.marketplace.participantRequests");
 
 const uuidRegex =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -101,8 +105,10 @@ export async function MarketplaceParticipantRequestsPage({
   testIdPrefix,
   description,
 }: MarketplaceParticipantRequestsPageProps) {
+  const t = requestsTranslator();
   const ui = createUiServerClient();
-  const decisionRows = await ui.listLookupValues?.("marketplace_participant_request_review_decision").catch(() => []);
+  // A failed lookup read throws to the route error boundary, never an empty decision list (#1526).
+  const decisionRows = await ui.listLookupValues?.("marketplace_participant_request_review_decision");
   const reviewDecisionOptions = decisionRows?.length ? normalizeReviewDecisionOptions(
     decisionRows,
     ["approved", "rejected", "request_additional_docs"],
@@ -113,7 +119,7 @@ export async function MarketplaceParticipantRequestsPage({
   try {
     me = await ui.me();
   } catch (error) {
-    meError = formatUiError(error, "Unable to load current reviewer profile.");
+    meError = formatUiError(error, t("meError"));
   }
 
   const statusFilter = firstValue(searchParams.status);
@@ -131,6 +137,7 @@ export async function MarketplaceParticipantRequestsPage({
     formData: FormData,
   ): Promise<MarketplaceParticipantReviewState> {
     "use server";
+    const t = requestsTranslator();
     const requestId = String(formData.get("request_id") ?? "").trim();
     const participantTypeKey = String(formData.get("participant_type_key") ?? "").trim();
     const decision = normalizeDecision(String(formData.get("decision") ?? ""));
@@ -140,28 +147,28 @@ export async function MarketplaceParticipantRequestsPage({
       .split(/\r?\n/).map((value) => value.trim()).filter(Boolean))];
 
     if (!uuidRegex.test(requestId)) {
-      return { status: "error", message: "Invalid request id." };
+      return { status: "error", message: t("errors.invalidId") };
     }
 
     if (!decision) {
-      return { status: "error", message: "Select a valid decision." };
+      return { status: "error", message: t("errors.invalidDecision") };
     }
 
     if (decision === "request_additional_docs" && requestedDocuments.some((value) => value.length > 100)) {
-      return { status: "error", message: "Each requested document type must be at most 100 characters." };
+      return { status: "error", message: t("errors.documentTooLong") };
     }
 
     const inviteRedirectTo = normalizeHostedUrl(inviteRedirectRaw);
     if (inviteRedirectRaw && !inviteRedirectTo) {
       return {
         status: "error",
-        message: "Invite redirect must be a hosted non-localhost http/https URL.",
+        message: t("errors.invalidRedirect"),
       };
     }
     if (decision === "approved" && participantTypeKey === "freelancer_driver" && !inviteRedirectTo) {
       return {
         status: "error",
-        message: "Freelancer-driver approvals require a hosted invite redirect.",
+        message: t("errors.redirectRequired"),
       };
     }
 
@@ -169,11 +176,11 @@ export async function MarketplaceParticipantRequestsPage({
     try {
       supabaseUrl = getPublicConfig().supabaseUrl;
     } catch {
-      return { status: "error", message: "Supabase runtime configuration is unavailable." };
+      return { status: "error", message: t("errors.configUnavailable") };
     }
 
     if (!supabaseUrl) {
-      return { status: "error", message: "Supabase runtime URL is missing." };
+      return { status: "error", message: t("errors.urlMissing") };
     }
 
     // Server actions can legally refresh auth cookies; allow that here so
@@ -185,7 +192,7 @@ export async function MarketplaceParticipantRequestsPage({
     if (sessionError || !accessToken) {
       return {
         status: "error",
-        message: "Authenticated reviewer session is required.",
+        message: t("errors.sessionRequired"),
       };
     }
 
@@ -215,7 +222,7 @@ export async function MarketplaceParticipantRequestsPage({
     } catch (error) {
       return {
         status: "error",
-        message: formatUiError(error, "Review request failed before reaching the API."),
+        message: formatUiError(error, t("errors.unreachable")),
       };
     }
 
@@ -231,7 +238,7 @@ export async function MarketplaceParticipantRequestsPage({
       const message =
         (typeof err?.message === "string" && err.message.trim()) ||
         (typeof err?.code === "string" && err.code.trim()) ||
-        `Review request failed with status ${response.status}.`;
+        t("errors.failedStatus", { status: response.status });
       return { status: "error", message };
     }
 
@@ -239,7 +246,7 @@ export async function MarketplaceParticipantRequestsPage({
       const result = payloadRecord?.result as Record<string, unknown> | undefined;
       if (payloadRecord?.ok !== true || result?.ok !== true || result.status !== "pending"
         || result.decision !== "request_additional_docs") {
-        return { status: "error", message: "The API did not confirm a pending additional-document review. Reload the request before retrying." };
+        return { status: "error", message: t("errors.documentsNotConfirmed") };
       }
     }
 
@@ -247,10 +254,10 @@ export async function MarketplaceParticipantRequestsPage({
       status: "success",
       message:
         decision === "approved"
-          ? "Marketplace participant approved."
+          ? t("success.approved")
           : decision === "request_additional_docs"
-          ? "Additional documents requested. The application remains pending."
-          : "Marketplace participant rejected.",
+          ? t("success.documentsRequested")
+          : t("success.rejected"),
     };
   }
 
@@ -263,7 +270,7 @@ export async function MarketplaceParticipantRequestsPage({
       baseHref={baseHref}
       description={
         description ??
-        "Review freelancer-driver and provider-tenant marketplace onboarding requests."
+        t("description")
       }
       testIdPrefix={testIdPrefix}
       renderDetailFooter={({ detail, detailError, detailId }) => {
@@ -287,7 +294,7 @@ export async function MarketplaceParticipantRequestsPage({
 
         return (
           <div className="space-y-4">
-            <Section title="Review status" collapsible={false}>
+            <Section title={t("reviewStatus")} collapsible={false}>
               <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
                 <Badge>{reviewBadgeLabel(status)}</Badge>
                 {participantTypeKey ? <Badge>{reviewBadgeLabel(participantTypeKey)}</Badge> : null}
@@ -295,8 +302,11 @@ export async function MarketplaceParticipantRequestsPage({
               </div>
               {reviewedAt || reviewedBy ? (
                 <p className="mt-3 text-sm text-ui-muted">
-                  Reviewed {reviewedAt ? `at ${reviewedAt}` : ""}{" "}
-                  {reviewedBy ? `by ${reviewedBy}` : ""}.
+                  {reviewedAt && reviewedBy
+                    ? t("reviewedAtBy", { at: reviewedAt, by: reviewedBy })
+                    : reviewedAt
+                    ? t("reviewedAt", { at: reviewedAt })
+                    : t("reviewedBy", { by: reviewedBy ?? "" })}
                 </p>
               ) : null}
               {reviewReason ? (
@@ -304,7 +314,7 @@ export async function MarketplaceParticipantRequestsPage({
               ) : null}
               {decision === "request_additional_docs" && requestedDocuments.length ? (
                 <div className="mt-3 text-sm text-ui-muted" data-testid={`${testIdPrefix}-requested-documents`}>
-                  <p>Requested documents</p>
+                  <p>{t("requestedDocuments")}</p>
                   <ul className="list-inside list-disc">
                     {requestedDocuments.map((document) => <li key={document}>{document}</li>)}
                   </ul>
@@ -313,10 +323,10 @@ export async function MarketplaceParticipantRequestsPage({
             </Section>
 
             {lastErrorCode || lastErrorMessage ? (
-              <Section title="Provisioning error" collapsible={false}>
+              <Section title={t("provisioningError")} collapsible={false}>
                 <div className="space-y-2 rounded-2xl border border-ui-border bg-ui-surface/80 p-4">
                   {lastErrorCode ? (
-                    <p className="text-sm text-ui-ink">Code: {lastErrorCode}</p>
+                    <p className="text-sm text-ui-ink">{t("errorCode", { code: lastErrorCode })}</p>
                   ) : null}
                   {lastErrorMessage ? (
                     <p className="text-sm text-ui-muted">{lastErrorMessage}</p>
@@ -325,7 +335,7 @@ export async function MarketplaceParticipantRequestsPage({
               </Section>
             ) : null}
 
-            <Section title="Apply review" collapsible={false}>
+            <Section title={t("applyReview")} collapsible={false}>
               {canReview ? (
                 <MarketplaceParticipantReviewForm
                   decisionOptions={reviewDecisionOptions}
@@ -336,7 +346,7 @@ export async function MarketplaceParticipantRequestsPage({
                   disabledMessage={
                     isPending
                       ? undefined
-                      : "This request has already been processed."
+                      : t("alreadyProcessed")
                   }
                   defaultInviteRedirectTo={inviteRedirectTo}
                   testIdPrefix={`${testIdPrefix}-review`}
@@ -345,7 +355,7 @@ export async function MarketplaceParticipantRequestsPage({
                 <div className="rounded-2xl border border-ui-border bg-ui-surface/80 p-4 text-sm text-ui-muted">
                   {meError
                     ? meError
-                    : "Marketplace participant review capability is required."}
+                    : t("capabilityRequired")}
                 </div>
               )}
             </Section>

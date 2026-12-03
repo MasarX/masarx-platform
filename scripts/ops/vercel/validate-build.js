@@ -53,28 +53,19 @@ function verifyPrebuilt(root = process.cwd()) {
   return { functions: configs.length, files: sources.size };
 }
 
-async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, request = fetch) {
-  const { DEV_WEB_ORIGINS = '', VERCEL_ORG_ID, VERCEL_PROJECT_ID, VERCEL_TOKEN,
-    GITHUB_SHA, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
-  const shaPattern = /^[a-f0-9]{40}$/;
-  const aliases = new Set(DEV_WEB_ORIGINS.split(',').map(origin =>
-    origin.trim().match(/^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/)?.[1],
-  ).filter(host => host?.startsWith(`${surface}-dev.`)));
-  if (!['console', 'portal'].includes(surface) || aliases.size !== 1 ||
-      !VERCEL_ORG_ID || !VERCEL_PROJECT_ID || !VERCEL_TOKEN || !shaPattern.test(GITHUB_SHA) ||
-      !GITHUB_API_URL || !GITHUB_REPOSITORY || !GH_TOKEN ||
-      !/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(deploymentUrl) ||
-      !/^_next\/static\/dev-build-\d+-\d+\.txt$/.test(marker)) {
+const requestOptions = () => ({ redirect: 'error', signal: AbortSignal.timeout(20_000) });
+
+function devAliasApi(surface, alias, { VERCEL_ORG_ID, VERCEL_PROJECT_ID, VERCEL_TOKEN }, request) {
+  if (!['console', 'portal'].includes(surface) || !alias?.startsWith(`${surface}-dev.`) ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(alias) || !VERCEL_ORG_ID || !VERCEL_PROJECT_ID || !VERCEL_TOKEN) {
     throw new Error('Invalid DEV web alias configuration');
   }
-  const [alias] = aliases;
-  const options = () => ({ redirect: 'error', signal: AbortSignal.timeout(20_000) });
   async function vercel(endpoint, operation, body, allowMissing = false) {
     const url = new URL(endpoint, 'https://api.vercel.com');
     url.searchParams.set('teamId', VERCEL_ORG_ID);
     try {
       const response = await request(url, {
-        ...options(),
+        ...requestOptions(),
         headers: { authorization: `Bearer ${VERCEL_TOKEN}`, 'content-type': 'application/json' },
         method: body ? 'POST' : 'GET',
         body: JSON.stringify(body),
@@ -87,10 +78,68 @@ async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, requ
     throw new Error(`DEV web ${operation} failed`);
   }
 
+  async function verifyDomain() {
+    const domain = await vercel(`/v9/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}/domains/${alias}`, 'domain lookup');
+    if (domain.name !== alias || domain.projectId !== VERCEL_PROJECT_ID || !domain.verified || domain.redirect) {
+      throw new Error('DEV web domain binding failed');
+    }
+  }
+
+  async function currentAlias() {
+    const current = await vercel(`/v4/aliases/${alias}`, 'current alias lookup', undefined, true);
+    if (current && (current.alias !== alias || current.projectId !== VERCEL_PROJECT_ID)) {
+      throw new Error('DEV web current alias binding failed');
+    }
+    return current;
+  }
+
+  const getDeployment = id => vercel(`/v13/deployments/${encodeURIComponent(id)}`, 'deployment lookup');
+  const assignAlias = id => vercel(`/v2/deployments/${encodeURIComponent(id)}/aliases`, 'alias assignment', { alias });
+  return { assignAlias, currentAlias, getDeployment, verifyDomain };
+}
+
+async function restoreDevAlias(surface, { origin, previous, candidate }, env, request = fetch) {
+  const alias = new URL(origin).hostname;
+  const { assignAlias, currentAlias, getDeployment, verifyDomain } = devAliasApi(surface, alias, env, request);
+  await verifyDomain();
+  const current = (await currentAlias())?.deploymentId ?? null;
+  if (current === previous) return 'unchanged';
+  if (current !== candidate) throw new Error('Active DEV web alias moved');
+  if (!previous) throw new Error('No previous DEV web deployment to restore');
+  const deployment = await getDeployment(previous);
+  if (deployment.id !== previous || deployment.projectId !== env.VERCEL_PROJECT_ID ||
+      deployment.readyState !== 'READY' || (deployment.target != null && deployment.target !== 'preview')) {
+    throw new Error('Previous DEV web deployment binding failed');
+  }
+  await assignAlias(previous);
+  if ((await currentAlias())?.deploymentId !== previous) throw new Error('Could not confirm the restored DEV web alias');
+  return 'restored';
+}
+
+function getDevWebAlias(surface, origins = '') {
+  const aliases = new Set(origins.split(',').map(origin =>
+    origin.trim().match(/^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/)?.[1],
+  ).filter(host => host?.startsWith(`${surface}-dev.`)));
+  if (aliases.size !== 1) throw new Error('Invalid DEV web alias configuration');
+  return [...aliases][0];
+}
+
+async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, request = fetch, record = () => {}) {
+  const { DEV_WEB_ORIGINS, VERCEL_PROJECT_ID, GITHUB_SHA, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
+  const shaPattern = /^[a-f0-9]{40}$/;
+  const alias = getDevWebAlias(surface, DEV_WEB_ORIGINS);
+  if (!shaPattern.test(GITHUB_SHA) ||
+      !GITHUB_API_URL || !GITHUB_REPOSITORY || !GH_TOKEN ||
+      !/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(deploymentUrl) ||
+      !/^_next\/static\/dev-build-\d+-\d+\.txt$/.test(marker)) {
+    throw new Error('Invalid DEV web alias configuration');
+  }
+  const { assignAlias, currentAlias, getDeployment, verifyDomain } = devAliasApi(surface, alias, env, request);
+
   async function github(endpoint) {
     try {
       const response = await request(new URL(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}${endpoint}`), {
-        ...options(),
+        ...requestOptions(),
         headers: { authorization: `Bearer ${GH_TOKEN}`, accept: 'application/vnd.github+json' },
       });
       if (response.ok) return await response.json();
@@ -100,12 +149,9 @@ async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, requ
     throw new Error('Could not verify DEV web deployment commit order');
   }
 
-  const domain = await vercel(`/v9/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}/domains/${alias}`, 'domain lookup');
-  if (domain.name !== alias || domain.projectId !== VERCEL_PROJECT_ID || !domain.verified || domain.redirect) {
-    throw new Error('DEV web domain binding failed');
-  }
+  await verifyDomain();
   const host = new URL(deploymentUrl).hostname;
-  const deployment = await vercel(`/v13/deployments/${host}`, 'deployment lookup');
+  const deployment = await getDeployment(host);
   if (deployment.url !== host || deployment.projectId !== VERCEL_PROJECT_ID ||
       deployment.readyState !== 'READY' || (deployment.target != null && deployment.target !== 'preview') ||
       !deployment.id || deployment.meta?.devCommitSha !== GITHUB_SHA) {
@@ -113,10 +159,7 @@ async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, requ
   }
 
   // The workflow serializes deployments for this alias. Its binding includes assignments whose probe failed.
-  const current = await vercel(`/v4/aliases/${alias}`, 'current alias lookup', undefined, true);
-  if (current && (current.alias !== alias || current.projectId !== VERCEL_PROJECT_ID)) {
-    throw new Error('DEV web current alias binding failed');
-  }
+  const current = await currentAlias();
   const meta = current?.deployment?.meta;
   const deployedSha = meta?.devCommitSha ?? meta?.githubCommitSha ?? meta?.gitCommitSha;
   if (!shaPattern.test(deployedSha)) {
@@ -136,7 +179,8 @@ async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, requ
     if (comparison?.status !== 'ahead') throw new Error('Could not verify DEV web deployment commit order');
   }
 
-  await vercel(`/v2/deployments/${encodeURIComponent(deployment.id)}/aliases`, 'alias assignment', { alias });
+  record({ origin: `https://${alias}`, previous: current?.deploymentId ?? null, candidate: deployment.id }, current);
+  await assignAlias(deployment.id);
 
   const markerUrl = new URL(`/${marker}`, `https://${alias}`);
   const deadline = performance.now() + 120_000;
@@ -170,7 +214,13 @@ async function main() {
       const result = verifyPrebuilt();
       console.log(`Verified ${result.files} mapped files across ${result.functions} prebuilt functions`);
     } else if (process.argv[2] === 'dev-alias') {
-      if (await assignAndVerifyDevAlias(...process.argv.slice(3, 6), process.env)) {
+      const { recordPublication } = require('../../deploy/dev-health.cjs');
+      const surface = process.argv[3];
+      if (await assignAndVerifyDevAlias(...process.argv.slice(3, 6), process.env, fetch, (publication, current) => {
+        if (current && !publication.previous) throw new Error('Could not identify the previous DEV web deployment');
+        recordPublication(surface, publication, process.env.VERCEL_TOKEN);
+      })) {
+        if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'served_build_marker=' + process.argv[5] + '\n');
         console.log('Verified stable DEV alias serves the new build');
       }
     } else throw new Error('Usage: validate-build.js public-key|prebuilt|dev-alias <surface> <deployment-url> <build-marker>');
@@ -180,5 +230,5 @@ async function main() {
   }
 }
 
+module.exports = { validatePublicKey, verifyPrebuilt, assignAndVerifyDevAlias, restoreDevAlias, getDevWebAlias };
 if (require.main === module) main();
-module.exports = { validatePublicKey, verifyPrebuilt, assignAndVerifyDevAlias };

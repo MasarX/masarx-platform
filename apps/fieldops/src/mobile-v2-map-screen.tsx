@@ -13,12 +13,14 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
@@ -45,6 +47,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2MapAlert {
   readonly id: string;
@@ -82,6 +86,7 @@ export interface MobileV2MapLocationReadback {
   readonly longitude: number | null;
   readonly accuracyM: number | null;
   readonly routeStopLabel: string | null;
+  readonly routeStop?: { readonly seq: number; readonly customer: string } | null;
   readonly message: string | null;
 }
 
@@ -99,6 +104,8 @@ export interface MobileV2MapScreenProps {
   readonly trafficEnabled: boolean;
   readonly locationReadback?: MobileV2MapLocationReadback | null;
   readonly currency?: string;
+  /** Display locale for control names; defaults to English. */
+  readonly locale?: string;
   readonly onToggleFollow?: () => void;
   readonly onToggleTraffic?: () => void;
   readonly onRecordLocation?: () => void;
@@ -171,6 +178,13 @@ function formatMobileMapStackLabel(policy: MobileMapPolicy): string {
 
 export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactElement {
   const { theme, alerts, upcoming, active } = props;
+  const strings = getStrings(resolveLocaleCode(props.locale));
+  const a11y = strings.actionAccessibility;
+  const formatEta = (etaMin: number): string =>
+    etaMin > 0 ? strings.stop.etaMinutes.replace("{n}", String(etaMin)) : strings.stop.etaNow;
+  const formatStopSeq = (seq: number): string => strings.stop.stopSeq.replace("{seq}", String(seq));
+  // A function replacement keeps any "$" in a customer name literal.
+  const withCustomer = (template: string, customer: string): string => template.replace("{name}", () => customer);
   const mapStops = props.mapStops ?? upcoming;
   const mapPolicy = props.mapPolicy ?? DEFAULT_MOBILE_MAP_POLICY;
   const providerLabel = formatMobileMapProviderLabel(mapPolicy);
@@ -180,9 +194,9 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const location = props.locationReadback ?? null;
   const readbackStop = resolveMobileV2RouteMapGeocodeReadbackStop(active, mapStops);
   const readbackCoordinateLine =
-    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop) : null;
+    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings) : null;
   const readbackGeocodeLine =
-    readbackStop !== null ? formatMobileV2MapStopGeocodeLine(readbackStop) : null;
+    readbackStop !== null ? formatMobileV2MapStopGeocodeLine(readbackStop, strings) : null;
   const readbackShortAddress =
     readbackStop !== null ? formatMobileV2MapStopShortAddress(readbackStop) : null;
   const topReadbackVisible = active === null && readbackStop !== null;
@@ -277,7 +291,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
               dense
               mono
             >
-              {formatMobileV2MapLocationChipLabel(location)}
+              {formatMobileV2MapLocationChipLabel(location, strings)}
             </FxChip>
           ) : null}
         </View>
@@ -296,27 +310,27 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
             icon="locate"
             active={props.followEnabled}
             onPress={props.onToggleFollow}
-            accessibilityLabel="Follow my location"
+            accessibilityLabel={a11y.followLocation}
           />
           <MapBtn
             theme={theme}
             icon="layers"
             active={props.trafficEnabled}
             onPress={props.onToggleTraffic}
-            accessibilityLabel="Toggle traffic layer"
+            accessibilityLabel={a11y.toggleTraffic}
           />
           <MapBtn
             theme={theme}
             icon="route"
             onPress={props.onOptimize}
-            accessibilityLabel="Re-optimize route"
+            accessibilityLabel={a11y.reoptimizeRoute}
           />
           <MapBtn
             theme={theme}
             icon="pin"
             active={location?.status === "saved"}
             onPress={props.onRecordLocation}
-            accessibilityLabel="Save current location"
+            accessibilityLabel={a11y.saveCurrentLocation}
           />
         </View>
 
@@ -342,7 +356,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 key={s.id}
                 onPress={() => props.onSelectStop?.(s.id)}
                 accessibilityRole="button"
-                accessibilityLabel={`Stop ${s.seq}, ${s.customer}`}
+                accessibilityLabel={withCustomer(a11y.stopCustomer.replace("{seq}", String(s.seq)), s.customer)}
                 style={{
                   // Design canvas FxMap carousel card uses content-box
                   // sizing with minWidth:128 + padding 10/10 + border 1/1,
@@ -367,7 +381,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  STOP {s.seq} · {s.sla}
+                  {formatStopSeq(s.seq).toUpperCase()} · {s.sla}
                 </Text>
                 <Text
                   style={{
@@ -388,7 +402,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {s.etaMin > 0 ? `+${s.etaMin}m` : "now"} · {s.distanceKm.toFixed(1)} km
+                  {formatEta(s.etaMin)} · {strings.stop.distanceKm.replace("{km}", s.distanceKm.toFixed(1))}
                 </Text>
               </Pressable>
             );
@@ -417,7 +431,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Stop {active.seq} · {active.sla}
+                  {formatStopSeq(active.seq)} · {active.sla}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md}>
                   {active.cod > 0 ? (
@@ -425,11 +439,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       {/* Design ScrMap (flow-route.jsx:267) renders the
                           active-stop COD chip as the raw value + ﷼
                           (`{active.cod} ﷼`) — no thousands separator. */}
-                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false })}
+                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}
                   <FxChip theme={theme} dense mono>
-                    {active.etaMin > 0 ? `+${active.etaMin}m` : "now"}
+                    {formatEta(active.etaMin)}
                   </FxChip>
                 </FxRow>
               </FxRow>
@@ -504,7 +518,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    Latest location saved
+                    {strings.routeMap.latestLocationSaved}
                   </Text>
                   <Text
                     style={{
@@ -514,7 +528,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationIdentityLine(location, active.seq)}
+                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings)}
                   </Text>
                   <Text
                     style={{
@@ -524,7 +538,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationCoordinateLine(location)}
+                    {formatMobileV2MapLocationCoordinateLine(location, strings)}
                   </Text>
                 </View>
               ) : null}
@@ -535,9 +549,9 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   size="sm"
                   icon="phone"
                   onPress={props.onCallActive}
-                  accessibilityLabel={`Call ${active.customer}`}
+                  accessibilityLabel={withCustomer(a11y.callCustomer, active.customer)}
                 >
-                  Call
+                  {strings.detail.call}
                 </FxButton>
                 <FxButton
                   theme={theme}
@@ -545,9 +559,9 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   size="sm"
                   icon="message"
                   onPress={props.onMessageActive}
-                  accessibilityLabel={`Notify ${active.customer}`}
+                  accessibilityLabel={withCustomer(a11y.notifyCustomer, active.customer)}
                 >
-                  Notify
+                  {strings.routeMap.notify}
                 </FxButton>
                 <FxButton
                   theme={theme}
@@ -556,9 +570,9 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   icon="pin"
                   onPress={props.onRecordLocation}
                   disabled={location?.status === "saving"}
-                  accessibilityLabel="Save current location"
+                  accessibilityLabel={a11y.saveCurrentLocation}
                 >
-                  {location?.status === "saving" ? "Saving" : "Save location"}
+                  {location?.status === "saving" ? strings.composer.saving : strings.routeMap.saveLocation}
                 </FxButton>
                 <FxButton
                   theme={theme}
@@ -567,10 +581,10 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   full
                   iconRight="arrow-right"
                   onPress={props.onOpenActive}
-                  accessibilityLabel="Open stop detail"
+                  accessibilityLabel={strings.currentStopBanner.open_cta}
                   style={{ flex: 1 }}
                 >
-                  Open stop
+                  {strings.currentStopBanner.open_cta}
                 </FxButton>
               </FxRow>
             </FxCard>

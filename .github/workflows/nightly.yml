@@ -1,0 +1,53 @@
+name: Nightly full suite
+
+'on':
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  hosted-ci:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/public-ci.yml
+
+  extended-tests:
+    name: Extended local browser and Edge tests
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install the pinned Supabase CLI
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { installHostedCli } = require('./scripts/ci-hosted/backend.cjs');
+          const { run } = require('./scripts/ci-hosted/process.cjs');
+          const bin = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'nightly-cli-'));
+          installHostedCli((cmd, args, env) => run(cmd, args, { env, timeout: 60000 }), process.env, bin, bin)
+            .then(() => fs.appendFileSync(process.env.GITHUB_PATH, `${bin}\n`))
+            .catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Run extended tests with disposable fixtures
+        shell: bash
+        run: bash scripts/ci/nightly-full.sh --hosted-extended

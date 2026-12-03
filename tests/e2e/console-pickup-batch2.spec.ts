@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence } from "./utils/evidence";
+import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import {
   CONSOLE_AUTH_GATE,
   CONSOLE_SIGNED_IN_SHELL,
@@ -21,6 +21,7 @@ const pickups = [
 
 test("dispatcher can open the route workspace and review pickup ledgers", async ({ context }) => {
   const role = "dispatcher";
+  const servedSha = readServedAppSha("console");
   const page = await strictConsoleSignIn(context, role, dispatch.route);
   const origin = new URL(page.url()).origin;
 
@@ -67,6 +68,7 @@ test("dispatcher can open the route workspace and review pickup ledgers", async 
     await captureRouteEvidence(page, assertedLocator, {
       role,
       route,
+      servedSha,
       ...(ledgerState === undefined ? {} : { ledgerState }),
     });
   }

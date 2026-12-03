@@ -15,12 +15,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Text,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -37,7 +38,10 @@ import {
   applyMobileV2CashAdjust,
   computeMobileV2CashVariance,
   formatMobileV2CurrencyCompact,
+  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
 } from "./mobile-v2-ops-helpers";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2CashDropLastDrop {
   readonly decisionLogId: string;
@@ -45,6 +49,7 @@ export interface MobileV2CashDropLastDrop {
   readonly expectedSar: number;
   readonly actualSar: number;
   readonly varianceSar: number;
+  readonly currency?: string;
   readonly supervisorName?: string | null;
   readonly submittedAt?: string | null;
   readonly photoId?: string | null;
@@ -126,7 +131,8 @@ export function MobileV2CashDropScreen(
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
   // Zero-hardcoding: currency symbol resolved through the centralized
   // formatter keyed by the ladder-resolved currency code (default SAR).
-  const currency = props.currency ?? "SAR";
+  const currency = props.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const lastDropCurrency = props.lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
@@ -330,7 +336,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatMobileV2CurrencyCompact(props.lastDrop.actualSar, currency)} {" "}
+                  {formatMobileV2CurrencyCompact(props.lastDrop.actualSar, lastDropCurrency)} {" "}
                   {formatCashDropState(props.lastDrop.state)}
                 </Text>
                 <Text
@@ -340,7 +346,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Expected {formatMobileV2CurrencyCompact(props.lastDrop.expectedSar, currency)}
+                  Expected {formatMobileV2CurrencyCompact(props.lastDrop.expectedSar, lastDropCurrency)}
                   {" "}variance {props.lastDrop.varianceSar >= 0 ? "+" : ""}
                   {props.lastDrop.varianceSar}
                 </Text>

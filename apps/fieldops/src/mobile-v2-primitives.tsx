@@ -9,13 +9,15 @@ import {
   Pressable,
   type PressableProps,
   StyleSheet,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
   type TextStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -28,6 +30,7 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+import { useMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   type FxAvatarTone,
   type FxButtonSize,
@@ -49,11 +52,13 @@ import {
   resolveFxStickyActionStyle,
 } from "./mobile-v2-primitives-styles";
 
+const Text = createFieldOpsText(NativeText);
+
 // ---------------------------------------------------------------------------
 // FxButton
 // ---------------------------------------------------------------------------
 
-export interface FxButtonProps {
+interface FxButtonBaseProps {
   readonly theme: MobileV2Theme;
   readonly variant?: FxButtonVariant;
   readonly size?: FxButtonSize;
@@ -63,13 +68,20 @@ export interface FxButtonProps {
   readonly full?: boolean;
   readonly disabled?: boolean;
   readonly onPress?: PressableProps["onPress"];
-  readonly children?: React.ReactNode;
-  readonly accessibilityLabel?: string;
   /** Optional test handle — forwarded to the underlying Pressable so E2E /
    *  capture harnesses can locate the button by an exact element handle. */
   readonly testID?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
+
+// Icons are decorative (#1131), so a button without visible text must carry a
+// translated accessibilityLabel; the type makes an unnamed icon-only button a
+// compile error.
+export type FxButtonProps = FxButtonBaseProps &
+  (
+    | { readonly children: React.ReactNode; readonly accessibilityLabel?: string }
+    | { readonly children?: undefined; readonly accessibilityLabel: string }
+  );
 
 export function FxButton(props: FxButtonProps): React.ReactElement {
   const variant: FxButtonVariant = props.variant ?? "primary";
@@ -351,8 +363,19 @@ export interface FxNumberPadProps {
   readonly suffix?: string;
 }
 
+// The control labels follow the display locale; outside a theme provider
+// (early boot, plain-function test renders) they stay English.
+function useFxControlStrings(): FieldOpsStrings["fxControls"] {
+  try {
+    return getStrings(resolveLocaleCode(useMobileV2Theme().locale)).fxControls;
+  } catch {
+    return EN_STRINGS.fxControls;
+  }
+}
+
 export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
   const t = props.theme;
+  const labels = useFxControlStrings();
   const value = props.value;
   const suffix = props.suffix ?? "﷼";
   const tap = (k: string): void => {
@@ -407,7 +430,7 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
             key={k}
             onPress={() => tap(k)}
             accessibilityRole="button"
-            accessibilityLabel={k === "del" ? "Delete last digit" : `Enter ${k}`}
+            accessibilityLabel={k === "del" ? labels.deleteDigit : labels.enterDigit.replace("{digit}", k)}
             style={{
               flexBasis: "30%",
               flexGrow: 1,
@@ -454,13 +477,14 @@ export interface FxPhotoCaptureProps {
 export function FxPhotoCapture(props: FxPhotoCaptureProps): React.ReactElement {
   const t = props.theme;
   const taken = props.taken;
-  const label = props.label ?? "Add photo";
+  const labels = useFxControlStrings();
+  const label = props.label ?? labels.addPhoto;
   return (
     <Pressable
       onPress={props.onCapture}
       accessibilityRole="button"
       accessibilityLabel={
-        props.accessibilityLabel ?? (taken ? "Photo captured — tap to retake" : label)
+        props.accessibilityLabel ?? (taken ? labels.photoRetake : label)
       }
     >
       <View
@@ -490,7 +514,7 @@ export function FxPhotoCapture(props: FxPhotoCaptureProps): React.ReactElement {
             fontFamily: MOBILE_V2_FONT_SANS,
           }}
         >
-          {taken ? "Captured · GPS + timestamp" : label}
+          {taken ? labels.photoCaptured : label}
         </Text>
       </View>
     </Pressable>

@@ -1,4 +1,5 @@
 import { Skeleton } from "./skeleton";
+import { createUiTranslator } from "./i18n";
 
 type TableBodySkeletonProps = {
   rows?: number;
@@ -13,12 +14,13 @@ export function TableBodySkeleton({
   rows = 5,
   columns = 4,
 }: TableBodySkeletonProps) {
+  const t = createUiTranslator("ui.skeleton");
   const widthCycle = ["w-full", "w-5/6", "w-3/4", "w-2/3", "w-4/5"];
   return (
     <div
       role="status"
       aria-busy="true"
-      aria-label="Loading table data"
+      aria-label={t("loadingTable")}
       className="space-y-3 py-2"
     >
       {Array.from({ length: rows }).map((_, rowIdx) => (

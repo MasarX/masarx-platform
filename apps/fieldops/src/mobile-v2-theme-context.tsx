@@ -5,16 +5,18 @@
 // Pure state-update reducer logic lives in mobile-v2-display-prefs
 // (reduceMobileV2DisplayPrefs); this file only adds the React surface.
 //
-// Per AGENTS.md Mobile Field Ops Policy Contract these are user
-// preferences, NOT policy-governed. The provider falls back to the design
-// defaults (hivis / en-SA / ltr / comfy) on first launch and on KV
+// The theme is the driver's choice within the tenant display policy (#992);
+// locale and density are user preferences. The provider falls back to the
+// design defaults (hivis / en-SA / ltr / comfy) on first launch and on KV
 // failure so a fresh install or a corrupted device never shows a broken
 // shell.
 
 import * as React from "react";
-import { I18nManager } from "react-native";
+import { I18nManager, Platform, View } from "react-native";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
+import type { MobileDisplayPolicy } from "./mobile-shell-display";
+import { ThemeContext as ShellThemeContext } from "./mobile-theme-context";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
   type MobileV2DensityMode,
@@ -22,11 +24,16 @@ import {
   type MobileV2DisplayPrefs,
   type MobileV2LocaleCode,
   loadMobileV2DisplayPrefs,
+  migrateMobileV2LegacyTheme,
+  resolveMobileV2EffectiveTheme,
+  resolveMobileV2ThemeChoices,
   saveMobileV2Density,
   saveMobileV2Locale,
   saveMobileV2Theme,
+  toMobileShellThemeMode,
 } from "./mobile-v2-display-prefs";
 import {
+  MOBILE_V2_THEME_KEYS,
   MOBILE_V2_THEMES,
   type MobileV2Theme,
   type MobileV2ThemeKey,
@@ -40,8 +47,13 @@ import {
 export interface MobileV2ThemeContextValue {
   /** True until the initial KV load resolves. */
   readonly isHydrated: boolean;
-  /** Currently active theme key (light / dark / hivis). */
+  /** Theme the shell applies: the saved one, within the tenant display policy. */
   readonly themeKey: MobileV2ThemeKey;
+  /**
+   * Themes Display offers under the tenant display policy (#992). The
+   * provider always sets it; optional so hand-built values stay valid.
+   */
+  readonly availableThemeKeys?: ReadonlyArray<MobileV2ThemeKey>;
   /** Resolved frozen token bundle for the active theme. */
   readonly theme: MobileV2Theme;
   /** All four user preferences as a single frozen object. */
@@ -49,7 +61,7 @@ export interface MobileV2ThemeContextValue {
   readonly locale: MobileV2LocaleCode;
   readonly direction: MobileV2DirectionMode;
   readonly density: MobileV2DensityMode;
-  /** Set the theme; persists to canonical KV without blocking the UI. */
+  /** Set an offered theme; persists to canonical KV without blocking the UI. */
   readonly setTheme: (theme: MobileV2ThemeKey) => void;
   /** Set the locale; direction is recomputed unless explicitly pinned later. */
   readonly setLocale: (locale: MobileV2LocaleCode) => void;
@@ -65,6 +77,8 @@ export interface MobileV2ThemeProviderProps {
   readonly storage: MobileStorageAdapter;
   /** Optional initial prefs override (used by tests + Storybook). */
   readonly initialPrefs?: MobileV2DisplayPrefs;
+  /** Tenant display policy resolved by App.tsx; omitted, every V2 theme is offered. */
+  readonly displayPolicy?: MobileDisplayPolicy;
   readonly children: React.ReactNode;
 }
 
@@ -84,17 +98,24 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     dispatch({ kind: "hydrate", prefs: loaded });
   }, [props.storage]);
 
+  // #992: the shell boot hands over its old theme store, once signed in, and
+  // takes the applied theme for the native appearance.
+  const shell = React.useContext(ShellThemeContext);
+  const legacyThemeStore = shell?.legacyThemeStore;
+  const reportShellTheme = shell?.setMode;
+
   React.useEffect(() => {
     if (props.initialPrefs !== undefined) return;
     let cancelled = false;
     void (async () => {
+      if (legacyThemeStore) await migrateMobileV2LegacyTheme(props.storage, legacyThemeStore);
       const loaded = await loadMobileV2DisplayPrefs(props.storage);
       if (!cancelled) dispatch({ kind: "hydrate", prefs: loaded });
     })();
     return () => {
       cancelled = true;
     };
-  }, [props.storage, props.initialPrefs]);
+  }, [props.storage, props.initialPrefs, legacyThemeStore]);
 
   // P1 audit fix: wire I18nManager.forceRTL from the user's direction
   // preference. Without this, Arabic / Urdu locales render the wrong-side
@@ -110,18 +131,48 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
         I18nManager.allowRTL(true);
         I18nManager.forceRTL(wantRtl);
       } catch {
-        // Best-effort; some platforms (notably web) don't expose RTL flips
-        // through I18nManager — the CSS direction attribute below covers them.
+        // Best-effort; react-native-web's I18nManager is a no-op, so web
+        // takes its direction from the root `dir` below instead.
       }
     }
   }, [state.prefs.direction]);
 
+  // #1119: on web, the document element carries the direction and language
+  // too, so Modal portals under <body> mirror and the page language is right.
+  const { direction, locale } = state.prefs;
+  React.useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const root = globalThis.document?.documentElement;
+    if (!root) return;
+    root.dir = direction;
+    root.lang = locale;
+  }, [direction, locale]);
+
+  const { displayPolicy } = props;
+  const availableThemeKeys = React.useMemo(
+    () => (displayPolicy === undefined ? MOBILE_V2_THEME_KEYS : resolveMobileV2ThemeChoices(displayPolicy)),
+    [displayPolicy],
+  );
+  const themeKey = resolveMobileV2EffectiveTheme(state.prefs.theme, availableThemeKeys);
+  const prefs = React.useMemo(
+    () => (themeKey === state.prefs.theme ? state.prefs : Object.freeze({ ...state.prefs, theme: themeKey })),
+    [state.prefs, themeKey],
+  );
+
+  // Policy first, then the shell's native appearance call (#992). The shell
+  // drops a report until its signed-in cache is ready and hands over its store
+  // then, so a new store means report again (#1470).
+  React.useEffect(() => {
+    if (state.isHydrated) void reportShellTheme?.(toMobileShellThemeMode(themeKey));
+  }, [state.isHydrated, themeKey, reportShellTheme, legacyThemeStore]);
+
   const setTheme = React.useCallback(
     (theme: MobileV2ThemeKey) => {
+      if (!availableThemeKeys.includes(theme)) return;
       dispatch({ kind: "patch", patch: { theme } });
       void saveMobileV2Theme(props.storage, theme);
     },
-    [props.storage],
+    [props.storage, availableThemeKeys],
   );
 
   const setLocale = React.useCallback(
@@ -143,22 +194,37 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
   const value: MobileV2ThemeContextValue = React.useMemo(
     () => ({
       isHydrated: state.isHydrated,
-      themeKey: state.prefs.theme,
-      theme: MOBILE_V2_THEMES[state.prefs.theme],
-      prefs: state.prefs,
-      locale: state.prefs.locale,
-      direction: state.prefs.direction,
-      density: state.prefs.density,
+      themeKey,
+      availableThemeKeys,
+      theme: MOBILE_V2_THEMES[themeKey],
+      prefs,
+      locale: prefs.locale,
+      direction: prefs.direction,
+      density: prefs.density,
       setTheme,
       setLocale,
       setDensity,
       reload: loadFromStorage,
     }),
-    [state.isHydrated, state.prefs, setTheme, setLocale, setDensity, loadFromStorage],
+    [state.isHydrated, themeKey, availableThemeKeys, prefs, setTheme, setLocale, setDensity, loadFromStorage],
   );
 
-  return <MobileV2ThemeContext.Provider value={value}>{props.children}</MobileV2ThemeContext.Provider>;
+  // #1119: react-native-web flips a subtree from a View's `dir` and `lang`:
+  // it sets the DOM attributes and the locale context its logical styles
+  // read. React Native's View types omit both props, hence the spread.
+  const children =
+    Platform.OS === "web" ? (
+      <View {...({ dir: direction, lang: locale } as object)} style={WEB_DIRECTION_ROOT_STYLE}>
+        {props.children}
+      </View>
+    ) : (
+      props.children
+    );
+
+  return <MobileV2ThemeContext.Provider value={value}>{children}</MobileV2ThemeContext.Provider>;
 }
+
+const WEB_DIRECTION_ROOT_STYLE = { flex: 1 } as const;
 
 /**
  * Read the current Mobile V2 theme context. Throws when called outside the

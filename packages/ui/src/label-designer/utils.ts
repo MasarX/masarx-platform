@@ -1,3 +1,4 @@
+import { createUiTranslator } from "../i18n";
 import type { DraftRow, ScopeOption, ScopeType, ShipmentBoxOption, ShipmentOption } from "./types";
 
 export function firstParam(value: string | string[] | undefined) {
@@ -81,6 +82,7 @@ export function parseShipmentOptions(value: unknown): ShipmentOption[] {
 }
 
 export function parseShipmentBoxOptions(value: unknown): ShipmentBoxOption[] {
+  const t = createUiTranslator("ui.labelDesigner.preview");
   const items = Array.isArray(value) ? value : [];
   return items
     .map((item) => {
@@ -90,7 +92,7 @@ export function parseShipmentBoxOptions(value: unknown): ShipmentBoxOption[] {
       const boxNumber = Number(record.box_number);
       const barcode = asText(record.barcode);
       const label = Number.isFinite(boxNumber)
-        ? `Box ${boxNumber}${barcode ? ` \u2022 ${barcode}` : ""}`
+        ? `${t("boxOption", { number: boxNumber })}${barcode ? ` \u2022 ${barcode}` : ""}`
         : barcode || shortId(id);
       return { id, label };
     })
@@ -102,12 +104,13 @@ export function parseScopeOptions(params: {
   clients: unknown;
   senders: unknown;
 }): ScopeOption[] {
+  const t = createUiTranslator("ui.labelDesigner.scope");
   const options: ScopeOption[] = [
     {
       key: `tenant:${params.organizationId}`,
       scopeType: "tenant",
       scopeId: params.organizationId,
-      label: `Tenant \u2022 ${shortId(params.organizationId)}`,
+      label: t("tenantOption", { id: shortId(params.organizationId) }),
     },
   ];
 
@@ -121,7 +124,7 @@ export function parseScopeOptions(params: {
       key: `client:${id}`,
       scopeType: "client",
       scopeId: id,
-      label: `Client \u2022 ${name}`,
+      label: t("clientOption", { name }),
     });
   }
 
@@ -135,7 +138,7 @@ export function parseScopeOptions(params: {
       key: `sender:${id}`,
       scopeType: "sender",
       scopeId: id,
-      label: `Sender \u2022 ${name}`,
+      label: t("senderOption", { name }),
     });
   }
 
@@ -143,10 +146,11 @@ export function parseScopeOptions(params: {
 }
 
 export function readFileAsBase64(file: File): Promise<string> {
+  const t = createUiTranslator("ui.labelDesigner.assets");
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => {
-      reject(reader.error || new Error("Could not read file."));
+      reject(reader.error || new Error(t("readFileFailed")));
     };
     reader.onload = () => {
       const raw = typeof reader.result === "string" ? reader.result : "";

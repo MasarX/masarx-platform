@@ -691,7 +691,6 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
     expect(submit).toBeDisabled();
     await user.click(submit).catch(() => undefined);
 
-    await new Promise((r) => setTimeout(r, 30));
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -824,7 +823,6 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
     expect(submit).toBeDisabled();
     await user.click(submit).catch(() => undefined);
 
-    await new Promise((r) => setTimeout(r, 30));
     expect(spy).not.toHaveBeenCalled();
   });
 

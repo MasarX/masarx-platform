@@ -6,6 +6,7 @@ import { normalizePath } from "./navigation-paths";
 import { PinIcon, SectionIcon } from "./icons";
 import { resolveNavigationDisabledReason } from "./navigation-disabled-reason";
 import { resolveSafeAppBasePath } from "./url-guard";
+import { focusRingClasses } from "./form-classes";
 
 export type NavigationItem = {
   id: string;
@@ -129,7 +130,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
   const favoriteButton = canToggleFavorite ? (
     <button
       type="button"
-      className="min-h-[32px] min-w-[32px] rounded-md px-2 text-ui-muted opacity-100 transition hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+      className={`min-h-[32px] min-w-[32px] rounded-md px-2 text-ui-muted opacity-100 transition hover:text-ui-ink ${focusRingClasses} lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100`}
       aria-pressed={isFavorite}
       aria-label={favoriteActionAria}
       title={favoriteActionLabel}
@@ -271,7 +272,7 @@ export function Navigation({
   );
 
   return (
-    <nav className="space-y-6" aria-label={t.has?.("mainLabel") ? t("mainLabel") : "Navigation"} data-testid="navigation-list">
+    <nav className="space-y-6" aria-label={t("mainLabel")} data-testid="navigation-list">
       {sections.map((section) => {
         const isCollapsed = Boolean(
           collapsedSections?.includes(section.id)

@@ -1,3 +1,12 @@
+gradle.settingsEvaluated { settings ->
+    def fixtureProject = System.getenv('FIELDOPS_DETOX_LOCATION_FIXTURE')
+    if (fixtureProject == null) return
+    def appProject = new File(System.getenv('GITHUB_WORKSPACE'), 'apps/fieldops/android')
+    if (settings.settingsDir.canonicalFile != appProject.canonicalFile) return
+    settings.include(':fieldopsLocationFixture')
+    settings.project(':fieldopsLocationFixture').projectDir = new File(fixtureProject)
+}
+
 gradle.beforeProject { project ->
     if (project.path != ':app') return
     project.pluginManager.withPlugin('com.android.application') {

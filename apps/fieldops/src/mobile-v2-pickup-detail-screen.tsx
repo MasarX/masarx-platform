@@ -10,7 +10,8 @@
 // Footer: confirm-or-continue + cannot-pick-up.
 
 import * as React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
@@ -21,6 +22,7 @@ import {
 } from "./mobile-v2-pickup-policy";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { StatusText } from "./mobile-status-announcement";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -33,6 +35,8 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
+const Text = createFieldOpsText(NativeText);
+
 export interface MobileV2PickupDetailScreenProps {
   readonly theme: MobileV2Theme;
   readonly pickup: MobileV2Pickup;
@@ -41,6 +45,10 @@ export interface MobileV2PickupDetailScreenProps {
   readonly onWhatsApp?: () => void;
   readonly onNote?: () => void;
   readonly onScanParcel?: () => void;
+  /** #678: scan policy state, shown as the reason when `onScanParcel` is unset. */
+  readonly scanPolicyLoading?: boolean;
+  readonly scanPolicyFailed?: boolean;
+  readonly onRetryScanPolicy?: () => void;
   readonly onAddManually?: () => void;
   readonly onConfirm?: () => void;
   readonly onFail?: () => void;
@@ -97,6 +105,8 @@ export function MobileV2PickupDetailScreen(
   const pct = pickup.expectedQty > 0 ? Math.round((pickup.picked / pickup.expectedQty) * 100) : 0;
   const remaining = Math.max(0, pickup.expectedQty - pickup.picked);
   const canCapture = pickup.status === "pending";
+  const scanPolicyLoading = props.scanPolicyLoading === true;
+  const scanPolicyFailed = props.scanPolicyFailed === true;
   const canCommit = pickup.expectedQty > 0 && pickup.picked >= pickup.expectedQty && pickup.status === "pending";
   const catalogReasonLabel = pickup.failureReason ? failureReasons[pickup.failureReason] : undefined;
   const failureReasonLabel = pickup.failureReason
@@ -412,26 +422,51 @@ export function MobileV2PickupDetailScreen(
             size="lg"
             icon="scan"
             onPress={props.onScanParcel}
-            disabled={!canCapture}
+            disabled={!canCapture || props.onScanParcel === undefined}
           >
             {strings.pickupDetail.scanParcelBarcode}
           </FxButton>
+
+          {/* #678: why the scan button is disabled, as the POD handover card does it: one status line that
+              stays mounted from loading to failed, so the change is announced once. */}
+          {canCapture && props.onScanParcel === undefined ? (
+            <FxCol gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.lg }}>
+              <StatusText
+                style={{ fontFamily: MOBILE_V2_FONT_SANS, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body }}
+                politeness={!scanPolicyLoading && scanPolicyFailed ? "assertive" : "polite"}
+              >
+                {scanPolicyLoading
+                  ? strings.pickupDetail.scanPolicyLoading
+                  : scanPolicyFailed
+                    ? strings.pickupDetail.scanPolicyFailed
+                    : strings.pickupDetail.scanNotAllowed}
+              </StatusText>
+              {!scanPolicyLoading && scanPolicyFailed && props.onRetryScanPolicy !== undefined ? (
+                <FxButton theme={theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetryScanPolicy}>
+                  {strings.pickupDetail.scanPolicyRetry}
+                </FxButton>
+              ) : null}
+            </FxCol>
+          ) : null}
 
           <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.lg }} wrap>
             <FxChip theme={theme} icon="qr" dense>
               {strings.pickupDetail.bulkQr}
             </FxChip>
-            <Pressable
-              onPress={canCapture ? props.onAddManually : undefined}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canCapture }}
-              disabled={!canCapture}
-              style={{ opacity: canCapture ? 1 : 0.45 }}
-            >
-              <FxChip theme={theme} icon="plus" dense>
-                {strings.pickupDetail.addManually}
-              </FxChip>
-            </Pressable>
+            {/* #678: shown only when the scan policy allows manual entry. */}
+            {props.onAddManually ? (
+              <Pressable
+                onPress={canCapture ? props.onAddManually : undefined}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canCapture }}
+                disabled={!canCapture}
+                style={{ opacity: canCapture ? 1 : 0.45 }}
+              >
+                <FxChip theme={theme} icon="plus" dense>
+                  {strings.pickupDetail.addManually}
+                </FxChip>
+              </Pressable>
+            ) : null}
             <FxChip
               theme={theme}
               icon="alert"
@@ -460,7 +495,15 @@ export function MobileV2PickupDetailScreen(
           ) : null}
 
           {pickup.status === "pending" && !canCommit ? (
-            <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanParcel}>
+            <FxButton
+              theme={theme}
+              variant="primary"
+              full
+              size="lg"
+              icon="scan"
+              onPress={props.onScanParcel}
+              disabled={props.onScanParcel === undefined}
+            >
               {strings.pickupDetail.continueScanning.replace("{n}", () => String(remaining))}
             </FxButton>
           ) : null}

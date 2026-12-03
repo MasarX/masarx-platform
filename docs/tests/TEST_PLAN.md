@@ -1,33 +1,17 @@
 # Master Test Plan
 
-This matrix tracks what we verify, how we automate it, and what evidence to capture.
-
-## Canonical Gates
-
-- Cloud (CI-equivalent): `ENV_FILE=path/to/cloud-config npm test` (runs `verify:cloud:core`)
-- Local (optional): `npm run local:configure` + `npm run local:env` + `npm run local:start` + `npm run local:verify`
+This matrix tracks what we verify and what evidence to capture. Use the [testing guide](../guides/TESTING_GUIDE.md#hosted-suite-coverage) for hosted and [focused runs](../guides/TESTING_GUIDE.md#run-one-test-file). Use the [verification guide](../guides/VERIFICATION.md#run-a-journey) for running-app checks.
 
 ## Workflow Matrix
 
 | Area | Key scenarios | Automation | Baseline | Evidence |
 | --- | --- | --- | --- | --- |
-| Schema & migrations | RLS enabled, policies present, constraints/index contracts | `npm run test:pgtap` | Applied migrations (`npm run db:push`) | `pgtap.log` (or CI pgTAP output) |
-| Config validation | Schema registry, provider defaults, template sanity | `npm test` (includes `validate:configs` + `lint:db`) | Migrations applied | `config-validation.log` + db lint output |
-| Deterministic seed | Baseline org/client/sender/providers/webhook sources | `npm run seed:small`, `npm run seed:medium`, `npm run seed:large` | Clean environment (cloud project-per-workspace or local reset) | Seed output + spot-check SQL in `SEED_BASELINES.md` |
-| Webhook ingest | 200/202 ACK, idempotency replay, HMAC pass/fail, JSON schema toggle | `npm run test:integration -- tests/integration/webhook-ingest.test.js` | Seed baseline + ingest policies | `jest.log` + `webhook_inbox` / `webhook_response_events` rows |
-| Outbound queue | Lease/complete lifecycle, retry paths, edge dispatch hooks | `npm run test:integration -- tests/integration/outbound-queue.test.js` | Seed baseline + provider auth config | `jest.log` + `outbound_calls` transitions |
-| Geocoding | Primary/fallback/cache/manual-review paths | `npm run test:integration` (geocoding suites) | Seed baseline + geocoding policy | `jest.log` + `geocoding_attempts` / `decision_log` rows |
-| Labels | Policy, render, upload, decision trail | `npm run test:integration` (label suites) | Seed baseline + renderer defaults | `jest.log` + label tables + storage evidence |
-| RLS isolation | Tenant/client isolation + sensitive tables denied | `npm run test:integration` (rls suites) + pgTAP RLS contracts | Multi-tenant seed baseline | `jest.log` + pgTAP output |
-| Performance | Partition routing + p95 targets under CI load profile | `npm run test:load:cloud` | Seed baseline + cloud env | `load.log` + any `tmp/*` artifacts |
-
-## Focused Runs (Jest)
-
-```bash
-# Single integration file
-ENV_FILE=path/to/cloud-config npm run test:integration -- tests/integration/webhook-ingest.test.js --runInBand
-
-# Single test name pattern
-ENV_FILE=path/to/cloud-config npm run test:integration -- --testNamePattern="idempotency" --runInBand
-```
-
+| Schema & migrations | RLS enabled, policies present, constraints/index contracts | [pgTAP](../guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification) | Isolated database with migrations applied | CI pgTAP output |
+| Config validation | Schema registry, provider defaults, template sanity | [Configuration validator](../../scripts/qa/validate-configs.js) and [hosted database checks](../guides/TESTING_GUIDE.md#hosted-suite-coverage) | Migrations applied | Validator and database lint output |
+| Deterministic seed | Baseline org/client/sender/providers/webhook sources | [Seed baselines](SEED_BASELINES.md) | Clean, isolated environment | Seed output and spot-check SQL |
+| Webhook ingest | 200/202 ACK, idempotency replay, HMAC pass/fail, JSON schema toggle | [Webhook contracts](../../supabase/tests/pgtap/0zz_webhook_api_hardening_v1.sql), [HMAC contracts](../../supabase/tests/pgtap/0zz_console_v2_webhook_hmac_policy_v1.sql) and [schema toggle integration](../../tests/integration/webhook-ingest-schema.test.js) | Seed baseline + ingest policies | Suite output and inbox and response-event rows |
+| Outbound queue | Lease/complete lifecycle, retry paths, edge dispatch hooks | [Outbound queue integration](../../tests/integration/outbound-queue.test.js) | Seed baseline + provider auth config | Jest output and `outbound_calls` transitions |
+| Geocoding | Primary/fallback/cache/manual-review paths | [Geocoding integration suites](../../tests/integration/geocoding/) | Seed baseline + geocoding policy | Jest output and `geocoding_attempts` / `decision_log` rows |
+| Labels | Policy, render, upload, decision trail | [Integration suites](../guides/TESTING_GUIDE.md#3-integration-tests-jest-cloud-db) | Seed baseline + renderer defaults | Jest output, label tables and storage evidence |
+| RLS isolation | Tenant/client isolation + sensitive tables denied | [Integration RLS tests](../guides/TESTING_GUIDE.md#3-integration-tests-jest-cloud-db) and [pgTAP contracts](../guides/TESTING_GUIDE.md#2-pgtap-schema--rls-verification) | Multi-tenant seed baseline | Jest and pgTAP output |
+| Performance | Partition routing + p95 targets under CI load profile | [Load tests](../guides/TESTING_GUIDE.md#5-load-tests-k6) | Seed baseline + isolated test environment | Load output and summary |

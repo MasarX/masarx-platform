@@ -577,14 +577,17 @@
   function applyTheme(next) {
     root.dataset.theme = next;
 
-    const lang = root.lang || 'en';
-    if (themeToggle) {
-      const labelKey = next === 'dark' ? 'theme_light' : 'theme_dark';
-      themeToggle.textContent = getText(labelKey, lang);
-      themeToggle.setAttribute('aria-pressed', String(next === 'dark'));
-    }
+    labelThemeToggle(root.lang || 'en');
 
     refreshTurnstileTheme();
+  }
+
+  // Plain action button: its name says what a click does, so it carries no aria-pressed (#426).
+  function labelThemeToggle(lang) {
+    if (!themeToggle) return;
+    const dark = isDarkTheme();
+    themeToggle.textContent = getText(dark ? 'theme_light' : 'theme_dark', lang);
+    themeToggle.setAttribute('aria-label', getText(dark ? 'theme_light_aria' : 'theme_dark_aria', lang));
   }
 
   let motionMode = 'system';
@@ -1717,7 +1720,15 @@
     }
   }
 
+  let lastFocusedTrackingStage = null;
+
+  // Returns true when it moved focus to the new stage's heading (#1274, WCAG 2.4.3).
   function setTrackingStage(stage) {
+    const stages = { lookup: lookupStage, verify: verifyStage, results: resultsStage };
+    const active = document.activeElement;
+    // A disabled submit button drops focus to the body, so fall back to the stage that last held focus.
+    const focusStage = active && active !== document.body ? active.closest('[data-track-stage]') : lastFocusedTrackingStage;
+    const moveFocus = Boolean(focusStage && !focusStage.hidden && focusStage !== stages[stage]);
     state.trackingStage = stage;
     if (lookupStage) lookupStage.hidden = stage !== 'lookup';
     if (verifyStage) verifyStage.hidden = stage !== 'verify';
@@ -1728,6 +1739,9 @@
       invalidateMap(mapControllers.inline);
       if (state.mapPin) focusMapOnPin(mapControllers.inline, mapControllers.inline.map?.getZoom() || mapRuntime.defaultZoom);
     }
+    const heading = moveFocus && stages[stage]?.querySelector('h2[tabindex="-1"]');
+    if (heading) heading.focus();
+    return Boolean(heading);
   }
 
   function refreshTrackingRequestsLinks() {
@@ -1778,14 +1792,14 @@
     }
 
     resetMapPin();
-    setTrackingStage('lookup');
+    const movedFocus = setTrackingStage('lookup');
     resetTurnstile();
 
     const scrollTarget = scroll && lookupStage;
     if (scrollTarget) {
       scrollTarget.scrollIntoView({ behavior: isMotionOn() ? 'smooth' : 'auto', block: 'start' });
     }
-    focusTrackingReferenceInput({ preventScroll: Boolean(scrollTarget) });
+    if (!movedFocus) focusTrackingReferenceInput({ preventScroll: Boolean(scrollTarget) });
     return true;
   }
 
@@ -3500,11 +3514,11 @@
         setOwnedTrackingRequestStatus(request, resolveTrackingErrorKey(data?.error?.code), 'error');
         return;
       }
-      setTrackingStage('verify');
+      const movedFocus = setTrackingStage('verify');
       setOwnedTrackingRequestStatus(request, '');
       setTrackingStatus(trackVerifyStatus, '');
       const input = trackVerifyForm && trackVerifyForm.querySelector('input[name="phone_last3"]');
-      if (input) input.focus();
+      if (!movedFocus && input) input.focus();
     } catch (error) {
       if (!isCurrentTrackingRequest(request)) return;
       setOwnedTrackingRequestStatus(
@@ -3738,14 +3752,10 @@
 
     if (langToggle) {
       langToggle.textContent = next === 'ar' ? 'EN' : 'AR';
-      langToggle.setAttribute('aria-pressed', String(next === 'ar'));
+      langToggle.setAttribute('aria-label', getText('lang_toggle_aria', next));
     }
 
-    if (themeToggle) {
-      const labelKey = isDarkTheme() ? 'theme_light' : 'theme_dark';
-      themeToggle.textContent = getText(labelKey, next);
-      themeToggle.setAttribute('aria-pressed', String(isDarkTheme()));
-    }
+    labelThemeToggle(next);
     labelMotionToggle(next);
 
     document.querySelectorAll('[data-i18n]').forEach((el) => {
@@ -3976,6 +3986,9 @@
 
   hydrateDriverStatusToken();
   if (trackingPage) {
+    document.addEventListener('focusin', (event) => {
+      lastFocusedTrackingStage = event.target instanceof Element ? event.target.closest('[data-track-stage]') : null;
+    });
     setTrackingStage('lookup');
     resetMapPin();
 
@@ -4006,10 +4019,10 @@
     if (trackBackBtn) {
       trackBackBtn.addEventListener('click', () => {
         invalidateTrackingRequests(['session', 'lookup', 'verify']);
-        setTrackingStage('lookup');
+        const movedFocus = setTrackingStage('lookup');
         setTrackingStatus(trackVerifyStatus, '');
         resetTurnstile();
-        focusTrackingReferenceInput();
+        if (!movedFocus) focusTrackingReferenceInput();
       });
     }
 
@@ -4517,12 +4530,14 @@
       let contactVisible = false;
 
       const floatLink = floatCta.querySelector('a');
+      // Never hide the float while it holds focus (WCAG 2.4.11, #1427); focusout re-evaluates.
       const updateFloat = () => {
-        const show = !heroVisible && !contactVisible;
+        const show = (!heroVisible && !contactVisible) || floatCta.contains(document.activeElement);
         floatCta.classList.toggle('is-visible', show);
         floatCta.setAttribute('aria-hidden', String(!show));
         if (floatLink) floatLink.setAttribute('tabindex', show ? '0' : '-1');
       };
+      floatCta.addEventListener('focusout', updateFloat);
 
       const heroVisObs = new IntersectionObserver((entries) => {
         entries.forEach((e) => { heroVisible = e.isIntersecting; updateFloat(); });

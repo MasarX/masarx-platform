@@ -27,6 +27,11 @@
 import { expect, type Page, type Locator, type Response } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import routeCatalog from '../../src/lib/seed-raw/i18n/areas/en/routes.ts';
+import supportCasesCatalog from '../../src/lib/seed-raw/i18n/areas/en/support-cases.ts';
+
+const ROUTE_TITLES = routeCatalog.routes.titles;
+type RoutePath = keyof typeof ROUTE_TITLES;
 
 interface LiveAuthCredentials {
   email: string;
@@ -166,7 +171,11 @@ async function maybeVisible(locator: Locator): Promise<boolean> {
   }
 }
 
-async function signInThroughConsoleUi(page: Page, credentials = resolveLiveAuthCredentials()): Promise<void> {
+async function signInThroughConsoleUi(
+  page: Page,
+  credentials = resolveLiveAuthCredentials(),
+  beforeSignIn?: () => void,
+): Promise<void> {
   const signInRequired = page.getByRole('region', { name: 'Sign in required' });
   if (await maybeVisible(signInRequired)) {
     await signInRequired.getByRole('button', { name: /^Sign in$/ }).click();
@@ -176,33 +185,32 @@ async function signInThroughConsoleUi(page: Page, credentials = resolveLiveAuthC
   await expect(loginModule, 'Expected production Console login module').toBeVisible({
     timeout: 10_000,
   });
+  beforeSignIn?.();
   await page.getByLabel('Email', { exact: true }).fill(credentials.email);
   await page.getByLabel('Password', { exact: true }).fill(credentials.password);
   await page.getByRole('button', { name: /^Sign in$/ }).click();
 }
 
-async function ensureConsoleAuthenticated(page: Page, credentials?: LiveAuthCredentials): Promise<void> {
+async function ensureConsoleAuthenticated(
+  page: Page, credentials?: LiveAuthCredentials, beforeSignIn?: () => void,
+): Promise<void> {
   if (!isLiveConsoleE2E()) return;
-  if (await maybeVisible(page.locator('header'))) return;
-
+  const header = page.locator('header');
   const loginModule = page.getByTestId('login-module');
   const signInRequired = page.getByRole('region', { name: 'Sign in required' });
   const sessionError = page.getByRole('region', { name: 'Session error' });
+  // The document can finish loading before the Console resolves its auth state.
+  await header.or(loginModule).or(signInRequired).or(sessionError).first().waitFor({ timeout: 30_000 });
+  if (await maybeVisible(header)) return;
+
   if (await maybeVisible(loginModule) || await maybeVisible(signInRequired)) {
-    await signInThroughConsoleUi(page, credentials);
+    await signInThroughConsoleUi(page, credentials, beforeSignIn);
   } else if (await maybeVisible(sessionError)) {
     await sessionError.getByRole('button', { name: /^Sign in again$/ }).click();
-    await signInThroughConsoleUi(page, credentials);
+    await signInThroughConsoleUi(page, credentials, beforeSignIn);
   }
 
   await page.waitForSelector('header', { timeout: 30_000 });
-  await settle(page, 1_000);
-}
-
-/** Wait for the page to settle after navigation (toasts/data-source/queries). */
-export async function settle(page: Page, ms = 600): Promise<void> {
-  await page.waitForLoadState('domcontentloaded');
-  await page.waitForTimeout(ms);
 }
 
 /**
@@ -250,7 +258,8 @@ export async function expectButtonEnabled(
  * that opens a row drawer.
  */
 export async function clickFirstDataTableRow(page: Page): Promise<void> {
-  const row = page.locator('.dt__table tbody tr').first();
+  // Only openable data rows take focus; loading and empty-state rows don't.
+  const row = page.locator('.dt__table tbody tr[tabindex="0"]').first();
   await expect(row, 'Expected at least one data-table row to be visible').toBeVisible();
   await row.click();
 }
@@ -259,26 +268,26 @@ export async function clickFirstDataTableRow(page: Page): Promise<void> {
  *  is generous because Vite dev-mode HMR can cause re-bundling pauses
  *  between tests in the same suite run. */
 export async function gotoSurface(
-  page: Page, hashPath: string, credentials?: LiveAuthCredentials,
+  page: Page, hashPath: string, credentials?: LiveAuthCredentials, beforeSignIn?: () => void,
 ): Promise<void> {
   await page.goto(hashPath, { waitUntil: 'load' });
-  await ensureConsoleAuthenticated(page, credentials);
+  await ensureConsoleAuthenticated(page, credentials, beforeSignIn);
   // The shell's `<header>` (banner) renders only after the IdentityProvider +
   // I18nProvider are mounted — waiting for it gives a deterministic anchor
   // for "the surface is alive" rather than a fixed sleep.
   await page.waitForSelector('header', { timeout: 15_000 });
-  await settle(page, 1_000);
 }
 
 /**
  * Primary operator-journey navigation proof. Start at the shell entry and
  * reach a module by clicking the visible sidebar label; direct URLs remain
- * useful only for deep-link/redirect assertions.
+ * useful only for deep-link/redirect assertions. Wait for the module's
+ * heading in main before interacting with it.
  */
 export async function gotoSurfaceBySidebar(
   page: Page,
   label: string | RegExp,
-  expectedPath: string,
+  expectedPath: RoutePath,
   startPath = '/',
 ): Promise<void> {
   await page.goto(startPath, { waitUntil: 'load' });
@@ -293,5 +302,10 @@ export async function gotoSurfaceBySidebar(
   await link.click();
   const escapedPath = expectedPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   await expect(page).toHaveURL(new RegExp(`${escapedPath}(?:[?#].*)?$`));
-  await settle(page, 1_000);
+
+  const { cases, triageQueue } = supportCasesCatalog.supportCases.supportCasesModule;
+  const headingName = expectedPath === '/support/cases'
+    ? `${cases} ${triageQueue}`
+    : ROUTE_TITLES[expectedPath];
+  await expect(page.getByRole('main').getByRole('heading', { level: 1, name: headingName })).toBeVisible();
 }

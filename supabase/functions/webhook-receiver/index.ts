@@ -260,7 +260,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ...(isErrorResponse
         ? {
           error: responseBody.error,
-          error_code: responseBody.code,
         }
         : {}),
     });
@@ -505,7 +504,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch (error) {
     return jsonResponse(500, { error: "Internal server error" }, "edge.request.exception", "error", {
       error,
-      path: redactIngressSecretText(req.url),
     });
   }
 });

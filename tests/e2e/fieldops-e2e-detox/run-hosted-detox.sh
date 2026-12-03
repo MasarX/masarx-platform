@@ -11,6 +11,15 @@ case "$mode" in
     [[ "$SUPABASE_URL" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]
     port="${BASH_REMATCH[1]}"
     adb -e reverse "tcp:$port" "tcp:$port"
+    location_fixture="$FIELDOPS_DETOX_APK_DIR/location-fixture.apk"
+    aapt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt"
+    FIELDOPS_LOCATION_FIXTURE_PACKAGE=$("$aapt" dump badging "$location_fixture" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+    [[ "$FIELDOPS_LOCATION_FIXTURE_PACKAGE" =~ ^[a-z][a-z0-9.]+$ ]]
+    export FIELDOPS_LOCATION_FIXTURE_PACKAGE
+    adb -e install "$location_fixture"
+    # Play services requires a runtime location grant as well as mock-app selection.
+    adb -e shell pm grant "$FIELDOPS_LOCATION_FIXTURE_PACKAGE" android.permission.ACCESS_COARSE_LOCATION
+    adb -e shell appops set "$FIELDOPS_LOCATION_FIXTURE_PACKAGE" android:mock_location allow
     ;;
   *) echo 'Expected Detox mode: smoke or fixture' >&2; exit 1 ;;
 esac

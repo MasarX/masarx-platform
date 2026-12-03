@@ -14,8 +14,6 @@ import { isDraftStatus, shortId } from "./utils";
 import { useUndoRedo } from "./use-undo-redo";
 import { fitBlockToPage, placeAddedBlock } from "./canvas/block-geometry";
 
-const t = createUiTranslator("ui.labelDesigner.draft");
-
 const LazyLabelCanvas = React.lazy(() =>
   import("./canvas/label-canvas").then((mod) => ({ default: mod.LabelCanvas })),
 );
@@ -168,6 +166,7 @@ export function DraftWorkflow({
   onValidateDraft,
   onPublishDraft,
 }: DraftWorkflowProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.draft"), []);
   const selectedDraft = drafts.find((d) => d.id === selectedDraftId) || null;
   const readOnly = !canWrite || isBusy;
   const [editorMode, setEditorMode] = React.useState<"visual" | "code">("visual");
@@ -370,7 +369,7 @@ export function DraftWorkflow({
             <ErrorBoundary
               fallback={
                 <div className="flex items-center justify-center rounded-lg border border-ui-danger/30 bg-ui-danger/5 p-8 text-sm text-ui-danger">
-                  Visual editor failed to load. Switch to Code tab to continue editing.
+                  {t("visualEditorFailed")}
                 </div>
               }
             >

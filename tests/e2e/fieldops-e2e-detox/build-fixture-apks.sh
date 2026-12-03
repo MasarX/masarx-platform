@@ -10,6 +10,7 @@ export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="$SUPABASE_URL" EXPO_PUBLIC_SUPABA
 export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" EXPO_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 export FIELDOPS_ANDROID_NATIVE_BUILD_ROOT="$RUNNER_TEMP/fieldops-fixture-native"
 export DETOX_PROJECT="$GITHUB_WORKSPACE/tests/e2e/fieldops-e2e-detox"
+export FIELDOPS_DETOX_LOCATION_FIXTURE="$DETOX_PROJECT/location-fixture"
 export DETOX_MAVEN_DIR="$GITHUB_WORKSPACE/node_modules/detox/Detox-android"
 DETOX_VERSION=$(node -p 'require("./node_modules/detox/package.json").version')
 export DETOX_VERSION
@@ -17,14 +18,48 @@ export DETOX_VERSION
 log=$(mktemp "$RUNNER_TEMP/fieldops-fixture-build.XXXXXX")
 trap 'rm -f -- "$log"' EXIT
 cd "$GITHUB_WORKSPACE/apps/fieldops"
+# Expo links its published location artifact without including an :expo-location subproject.
+FIELDOPS_DETOX_LOCATION_MAVEN=$(node <<'NODE'
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+const configPath = require.resolve('expo-location/expo-module.config.json');
+const { repository, groupId, artifactId, version } = require(configPath).android.publication;
+const metadataPath = join(dirname(configPath), repository, ...groupId.split('.'), artifactId,
+  version, `${artifactId}-${version}.module`);
+const { variants } = JSON.parse(readFileSync(metadataPath, 'utf8'));
+const group = 'com.google.android.gms';
+const moduleName = 'play-services-location';
+const versions = new Set(variants.flatMap(variant => variant.dependencies ?? [])
+  .filter(dependency => dependency.group === group && dependency.module === moduleName)
+  .map(dependency => dependency.version?.requires));
+assert.equal(versions.size, 1, 'Expo Location must publish one Play services location version');
+const [locationVersion] = versions;
+assert.match(locationVersion, /^\d+\.\d+\.\d+$/);
+console.log(`${group}:${moduleName}:${locationVersion}`);
+NODE
+)
+export FIELDOPS_DETOX_LOCATION_MAVEN
+
 if ! node ../../node_modules/expo/bin/cli prebuild --platform android --no-install \
   --template ../../node_modules/expo/template.tgz > "$log" 2>&1; then
   echo '::error::FieldOps Expo Android prebuild failed.'
   exit 1
 fi
-if ! android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
+report_build_resources() {
+  printf 'Gradle resources %s: disk free 1 KiB blocks and inodes (workspace, runner temp, home)\n' "$1"
+  df -k --output=avail,iavail -- "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$HOME" ||
+    echo '::warning::Could not measure free disk space for the Gradle build.'
+  awk '/^MemAvailable:/ { print }' /proc/meminfo ||
+    echo '::warning::Could not measure available runner memory for the Gradle build.'
+}
+
+report_build_resources 'before build'
+if ! android/gradlew -p android --no-daemon --console=plain --stacktrace --init-script "$DETOX_PROJECT/android.init.gradle" \
   -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
-  :app:assembleRelease :app:assembleAndroidTest > "$log" 2>&1; then
+  :app:assembleRelease :app:assembleAndroidTest :fieldopsLocationFixture:assembleDebug > "$log" 2>&1; then
+  node "$DETOX_PROJECT/gradle-failure.cjs" "$log"
+  report_build_resources 'after failure'
   echo '::error::FieldOps Android release bundle or Detox instrumentation build failed.'
   exit 1
 fi
@@ -45,4 +80,6 @@ grep -F 'android:targetPackage(' <<< "$manifest" | grep -Fq "=\"$NEXT_PUBLIC_AND
 mkdir "$FIELDOPS_DETOX_APK_DIR"
 cp "$app" "$FIELDOPS_DETOX_APK_DIR/fieldops.apk"
 cp "$test_apk" "$FIELDOPS_DETOX_APK_DIR/fieldops-androidTest.apk"
+cp "$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/location-fixture/outputs/apk/debug/fieldopsLocationFixture-debug.apk" \
+  "$FIELDOPS_DETOX_APK_DIR/location-fixture.apk"
 echo 'FieldOps test-only APK and instrumentation signatures match.'

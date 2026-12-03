@@ -1,10 +1,13 @@
 const { randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { Client } = require('pg');
 const supabase = require('../ops/workspace/supabase-api');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
+
+const insertSyntheticShipment = `INSERT INTO public.shipments
+  (id, organization_id, client_id, tracking_number, sender_id, recipient_id, service_type, status)
+  SELECT id, organization_id, client_id, tracking_number, sender_id, recipient_id, 'delivery', 'pending' FROM shipment_fixture`;
 
 const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -67,8 +70,9 @@ async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
     await db.query('INSERT INTO public.clients (id, organization_id, name, slug) VALUES ($1, $2, $3, $3)',
       [clientId, organizationId, tag]);
     await seedUser(db, fixture, userId);
-    await db.query(`INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
-      VALUES ($1, $2, $3, $4, 'delivery', 'pending')`, [shipmentId, organizationId, clientId, tracking]);
+    await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number, sender_id, recipient_id) AS (
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, NULL::uuid, NULL::uuid)
+    ) ${insertSyntheticShipment}`, [shipmentId, organizationId, clientId, tracking]);
     await seedExtra?.(db, fixture, userId);
   });
 }
@@ -155,10 +159,26 @@ async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { ma
   return errors;
 }
 
+function isStagingDeployRef(env) {
+  return env.DEPLOY_ENV === 'stg' && env.DEPLOY_TARGET_ENV === 'stg'
+    && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)
+    && Boolean(env.STG_RELEASE_REF_PATTERN && env.GITHUB_REF?.match(env.STG_RELEASE_REF_PATTERN));
+}
+
+function verifyFixtureSession(session, userId, exitCode) {
+  mask(session?.access_token, exitCode);
+  mask(session?.refresh_token, exitCode);
+  const claims = decodeJwtPayload(session.access_token);
+  requireFixture(uuid.test(userId) && claims?.role === 'authenticated' && claims.sub === userId, exitCode);
+  return session;
+}
+
 async function withDevFixture(env, options, use) {
-  const { prefix, marker, appMetadata, exit } = options;
+  const { prefix, marker, appMetadata, exit, allowStaging } = options;
   const projectRef = env.SUPABASE_PROJECT_REF;
-  requireFixture(env.GITHUB_ACTIONS === 'true' && env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main'
+  const allowedRef = (env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main')
+    || (allowStaging === true && isStagingDeployRef(env));
+  requireFixture(env.GITHUB_ACTIONS === 'true' && allowedRef
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && supabase.isCanonicalSupabaseProjectRef(projectRef)
     && env.GITHUB_STEP_SUMMARY && !env.SUPABASE_MGMT_URL, exit.configuration);
   mask(env.SUPABASE_ACCESS_TOKEN, exit.configuration);
@@ -185,6 +205,7 @@ async function withDevFixture(env, options, use) {
   requireFixture(Array.isArray(poolers), exit.database);
   const primary = poolers.filter((pooler) => pooler?.database_type === 'PRIMARY');
   requireFixture(primary.length === 1 && supabase.isCanonicalSupabasePoolerHost(primary[0].db_host), exit.database);
+  const { Client } = require('pg');
   const db = new Client({
     host: primary[0].db_host, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
     password: env.SUPABASE_DB_PASSWORD, connectionTimeoutMillis: 8000, query_timeout: 25_000,
@@ -232,13 +253,7 @@ async function withDevFixture(env, options, use) {
       `${projectUrl}/auth/v1/token?grant_type=password`, { apikey: anonKey }, exit.signIn, 'POST', credentials,
     )) => {
       try {
-        const session = await readSession();
-        const jwt = session?.access_token;
-        mask(jwt, exit.signIn);
-        mask(session?.refresh_token, exit.signIn);
-        const claims = decodeJwtPayload(jwt);
-        requireFixture(claims?.role === 'authenticated' && claims.sub === userId, exit.signIn);
-        return session;
+        return verifyFixtureSession(await readSession(), userId, exit.signIn);
       } catch {
         throw new FixtureError(exit.signIn);
       }
@@ -253,11 +268,13 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) throw failure;
+        if (!cleanupErrors.length) {
+          throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
+        }
       }
     }
   }
   return { result, error, cleanupErrors, cleaned: createAttempted && cleanupErrors.length === 0 };
 }
 
-module.exports = { FixtureError, requireFixture, request, withDevFixture };
+module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture, request, verifyFixtureSession, withDevFixture };

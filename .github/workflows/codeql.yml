@@ -35,24 +35,31 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.3 (Node24)
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         env:
           # Use full analysis to avoid saving an overlay-base cache for every main commit.
           CODEQL_OVERLAY_DATABASE_MODE: 'none'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.3 (Node24)
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         with:
           category: /language:${{ matrix.language }}
 
   cache-maintenance:
     name: Cap Actions cache usage
-    if: github.event_name == 'schedule'
+    # Each main push saves a TRAP cache of about 170 MB, so a weekly prune let usage pass the 10 GiB limit within a day.
+    needs: analyze
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'push')
     runs-on: ubuntu-24.04
     permissions:
       actions: write
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
       - name: Prune oldest caches
         timeout-minutes: 5
         continue-on-error: true
@@ -62,10 +69,22 @@ jobs:
           python3 -I - <<'PY'
           import json
           import os
+          import re
           import subprocess
           from datetime import datetime
 
-          endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/caches"
+          repo = f"repos/{os.environ['GITHUB_REPOSITORY']}"
+          endpoint = f"{repo}/actions/caches"
+          main_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          image_inventory = json.loads(subprocess.check_output([
+              "node", "-p",
+              "JSON.stringify(require('./scripts/ci-hosted/backend.cjs').hostedImageCacheInventory())",
+          ]))
+          active_image_keys = set(image_inventory["keys"])
+
+          def is_main_image_cache(cache):
+              return cache["ref"] == "refs/heads/main" and cache["key"].startswith(image_inventory["prefix"])
+
           pages = json.loads(subprocess.check_output([
               "gh", "api", "--paginate", "--slurp",
               f"{endpoint}?per_page=100&sort=last_accessed_at&direction=asc",
@@ -92,9 +111,17 @@ jobs:
                   prefix = key.rsplit("-", 1)[0] + "-"
               elif ref == "refs/heads/main" and key.startswith("label-renderer-runtime-"):
                   prefix = "label-renderer-runtime-"
+              elif is_main_image_cache(cache):
+                  if key in active_image_keys:
+                      protected.add(cache["id"])
+                  continue
               elif ref == "refs/heads/main":
-                  # Require an exact-key replacement for unfamiliar main caches.
-                  prefix = key
+                  trap = re.fullmatch(
+                      r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
+                      key,
+                  )
+                  # Keep TRAP family tuples distinct from exact keys on main.
+                  prefix = trap.groups() if trap else key
               else:
                   continue
               created_at = datetime.fromisoformat(cache["created_at"])
@@ -114,6 +141,13 @@ jobs:
               cache_id = cache["id"]
               if cache_id in protected:
                   continue
+              if is_main_image_cache(cache):
+                  live_sha = subprocess.check_output([
+                      "gh", "api", f"{repo}/git/ref/heads/main", "--jq", ".object.sha",
+                  ], text=True).strip()
+                  if live_sha != main_sha:
+                      print("::warning::Image pins may have changed on main; skipping remaining cleanup.", flush=True)
+                      raise SystemExit(1)
               size = cache["size_in_bytes"]
               print(f"Deleting cache {cache_id} ({size} bytes)", flush=True)
               subprocess.run(

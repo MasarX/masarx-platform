@@ -7,12 +7,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxCard, FxChip, FxChipButton, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -28,6 +29,8 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
+const Text = createFieldOpsText(NativeText);
+
 export type MobileV2PickupStatus = "pending" | "completed" | "failed";
 export type MobileV2PickupPriority = "normal" | "high";
 
@@ -36,6 +39,7 @@ export interface MobileV2Pickup {
   readonly routeStopId?: string | null;
   readonly routeStopTaskId?: string | null;
   readonly shipmentId?: string | null;
+  readonly clientId?: string | null;
   readonly routeRunId?: string | null;
   readonly workflowRunId?: string | null;
   readonly failureReason?: string | null;

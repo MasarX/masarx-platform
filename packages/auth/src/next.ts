@@ -19,6 +19,7 @@ const CORRELATION_HEADERS = [
   "x-correlation",
 ];
 const MAX_LOG_FIELD_LENGTH = 240;
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function createRequestId() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -71,15 +72,8 @@ function extractRequestId(request: Request) {
 function reportAuthServerEvent(
   requestId: string,
   eventType: string,
-  context: Record<string, string | boolean | null | undefined>
+  safeContext?: { hasCode: boolean; hasNext: boolean; hasError: boolean }
 ) {
-  const safeContext = Object.fromEntries(
-    Object.entries(context).map(([key, value]) => [
-      key,
-      typeof value === "string" ? sanitizeForLogs(value) : value ?? null,
-    ])
-  );
-
   if (process.env.NODE_ENV !== "production") {
     console.info("auth.route", JSON.stringify({ eventType, requestId, ...safeContext }));
   }
@@ -121,13 +115,12 @@ export async function handleAuthCallback(
   options: AuthCallbackOptions = {}
 ) {
   const requestId = extractRequestId(request);
+  const logId = UUID_PATTERN.test(requestId) ? requestId : createRequestId();
   const requestUrl = new URL(request.url);
-  reportAuthServerEvent(requestId, "auth.callback.start", {
-    requestPath: requestUrl.pathname,
+  reportAuthServerEvent(logId, "auth.callback.start", {
     hasCode: requestUrl.searchParams.has("code"),
     hasNext: requestUrl.searchParams.has("next"),
     hasError: requestUrl.searchParams.has("error") || requestUrl.searchParams.has("error_description"),
-    defaultRedirectPath: options.defaultRedirectPath ?? resolveDefaultCallbackPath(),
   });
 
   const nextParam = requestUrl.searchParams.get("next");
@@ -145,12 +138,7 @@ export async function handleAuthCallback(
       appendError(redirectTarget, safeErrorMessage(externalError))
     );
     errorRedirect.headers.set(REQUEST_ID_HEADER, requestId);
-    reportAuthServerEvent(requestId, "auth.callback.blocked.external_error", {
-      path: requestUrl.pathname,
-      reason: truncate(safeErrorMessage(externalError)),
-      next: nextParam,
-      redirectTo: errorRedirect.headers.get("Location"),
-    });
+    reportAuthServerEvent(logId, "auth.callback.blocked.external_error");
     return errorRedirect;
   }
 
@@ -164,44 +152,30 @@ export async function handleAuthCallback(
           appendError(redirectTarget, safeErrorMessage(error.message))
         );
         errorRedirect.headers.set(REQUEST_ID_HEADER, requestId);
-        reportAuthServerEvent(requestId, "auth.callback.exchange_error", {
-          path: requestUrl.pathname,
-          reason: safeErrorMessage(error.message),
-          redirectTo: errorRedirect.headers.get("Location"),
-        });
+        reportAuthServerEvent(logId, "auth.callback.exchange_error");
         return errorRedirect;
       }
     }
 
     const response = redirectWithinApp(redirectTarget);
     response.headers.set(REQUEST_ID_HEADER, requestId);
-    reportAuthServerEvent(requestId, "auth.callback.success", {
-      path: requestUrl.pathname,
-      redirectTo: response.headers.get("Location"),
-    });
+    reportAuthServerEvent(logId, "auth.callback.success");
     return response;
   } catch (error) {
     const response = redirectWithinApp(
       appendError(redirectTarget, safeErrorMessage((error as Error)?.message))
     );
     response.headers.set(REQUEST_ID_HEADER, requestId);
-    reportAuthServerEvent(requestId, "auth.callback.failure", {
-      path: requestUrl.pathname,
-      reason: safeErrorMessage((error as Error)?.message),
-      redirectTo: response.headers.get("Location"),
-    });
+    reportAuthServerEvent(logId, "auth.callback.failure");
     return response;
   }
 }
 
 export async function handleSignOut(request: Request, options: SignOutOptions = {}) {
   const requestId = extractRequestId(request);
+  const logId = UUID_PATTERN.test(requestId) ? requestId : createRequestId();
   const requestUrl = new URL(request.url);
-  reportAuthServerEvent(requestId, "auth.sign_out.start", {
-    path: requestUrl.pathname,
-    redirectPath: options.redirectPath,
-    appBasePath: process.env.NEXT_PUBLIC_APP_BASE_PATH ?? null,
-  });
+  reportAuthServerEvent(logId, "auth.sign_out.start");
 
   const target = resolveRedirect(
     requestUrl,
@@ -215,10 +189,7 @@ export async function handleSignOut(request: Request, options: SignOutOptions = 
       { status: trustedRequest.status }
     );
     response.headers.set(REQUEST_ID_HEADER, requestId);
-    reportAuthServerEvent(requestId, "auth.sign_out.blocked.untrusted_request", {
-      path: requestUrl.pathname,
-      reason: trustedRequest.code,
-    });
+    reportAuthServerEvent(logId, "auth.sign_out.blocked.untrusted_request");
     return response;
   }
 
@@ -227,21 +198,14 @@ export async function handleSignOut(request: Request, options: SignOutOptions = 
     await supabase.auth.signOut({ scope: "local" });
     const response = redirectWithinApp(target);
     response.headers.set(REQUEST_ID_HEADER, requestId);
-    reportAuthServerEvent(requestId, "auth.sign_out.success", {
-      path: requestUrl.pathname,
-      redirectTo: response.headers.get("Location"),
-    });
+    reportAuthServerEvent(logId, "auth.sign_out.success");
     return response;
   } catch (error) {
     const response = redirectWithinApp(
       appendError(target, safeErrorMessage((error as Error)?.message))
     );
     response.headers.set(REQUEST_ID_HEADER, requestId);
-    reportAuthServerEvent(requestId, "auth.sign_out.failure", {
-      path: requestUrl.pathname,
-      reason: safeErrorMessage((error as Error)?.message),
-      redirectTo: response.headers.get("Location"),
-    });
+    reportAuthServerEvent(logId, "auth.sign_out.failure");
     return response;
   }
 }

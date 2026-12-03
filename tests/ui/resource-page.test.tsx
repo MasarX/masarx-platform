@@ -95,6 +95,50 @@ import { renderWithIntl } from "./test-utils";
 
 const mockedCreateUiServerClient = createUiServerClient as unknown as jest.Mock;
 
+describe("Portal import launcher", () => {
+  it.each([
+    { resourceKey: "shipments", role: "sender_user", scope: "sender", canCreate: false },
+    { resourceKey: "shipments", role: "client_admin", scope: "client", canCreate: false },
+    { resourceKey: "recipients", role: "client_admin", scope: "client", canCreate: false },
+    { resourceKey: "shipments", role: "ops_admin", scope: "tenant", canCreate: true },
+    { resourceKey: "recipients", role: "ops_admin", scope: "tenant", canCreate: true },
+  ])("shows the enabled $resourceKey launcher only with create access ($role)", async ({
+    resourceKey, role, scope, canCreate,
+  }) => {
+    const readCapability = `${resourceKey}.read`;
+    const writeCapability = `${resourceKey}.write`;
+    mockedCreateUiServerClient.mockReturnValue({
+      readRegistry: jest.fn().mockResolvedValue({ resources: [{
+        key: resourceKey, relation: `public.${resourceKey}`, id_column: "id",
+        columns: [{ key: "id" }], capability_read: readCapability,
+        capability_write: resourceKey === "shipments" ? writeCapability : undefined,
+        import: { enabled: true, capability: readCapability },
+      }] }),
+      me: jest.fn().mockResolvedValue({
+        org: { id: "org-1" }, user: { user_type: role },
+        access_scope: { scope_type: scope, scope_id: scope === "tenant" ? null : "scope-1" },
+        capabilities: canCreate ? [readCapability, writeCapability] : [readCapability],
+      }),
+      settingsPreview: jest.fn().mockResolvedValue({ value: {} }),
+      filterOperators: jest.fn().mockResolvedValue([]),
+      tableViews: jest.fn().mockResolvedValue({ views: [] }),
+      commandRegistry: jest.fn().mockResolvedValue({ commands: [] }),
+      listResource: jest.fn().mockResolvedValue({ items: [], total: 0, offset: 0, keys: ["id"] }),
+    });
+    renderWithIntl(await ResourcePage({
+      appKey: "portal", appBasePath: "/portal", resourceKey, searchParams: {}, testIdPrefix: "portal-resource",
+    }));
+    expect(screen.getByTestId("portal-resource-ready")).toBeVisible();
+    const button = screen.queryByRole("button", { name: "ui.resourcePage.actions.import", hidden: true });
+    if (canCreate) {
+      expect(button).toBeVisible();
+      expect(button).toBeEnabled();
+    } else {
+      expect(button).not.toBeInTheDocument();
+    }
+  });
+});
+
 describe("ResourcePage explicit registry scope denial", () => {
   it.each([true, false])("tenant null identity uses authenticated organization present=%s", async (hasOrg) => {
     const listResource = jest.fn().mockResolvedValue({ items: [], total: 0, offset: 0, keys: ["id"] });

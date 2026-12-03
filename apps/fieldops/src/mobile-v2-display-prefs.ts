@@ -1,7 +1,7 @@
 // Mobile V2 display preferences — user-controlled (theme, locale, direction,
-// density) persisted in canonical KV. Per AGENTS.md Mobile Field Ops Policy
-// Contract these are user preferences, NOT policy-governed; ux_safety_policy
-// governs accessibility floors only (motion-reduce, contrast minimum, etc).
+// density) persisted in canonical KV. Locale and density are user
+// preferences; the theme is the driver's choice within the tenant display
+// policy (#992, resolveMobileV2ThemeChoices below).
 //
 // Coexists with mobile-shell-display.ts which serves V1 screens (light/dark
 // only). V2 introduces a third "hivis" theme and the design's locale catalog
@@ -11,9 +11,12 @@
 // defaults so a stale device never shows a broken shell.
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
+import type { KeyValueStore } from "@masarx/mobile-core";
 
+import { type MobileDisplayPolicy, type MobileThemeMode, resolveEffectiveTheme } from "./mobile-shell-display";
 import {
   MOBILE_V2_DEFAULT_THEME,
+  MOBILE_V2_THEME_KEYS,
   resolveMobileV2ThemeKey,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
@@ -58,6 +61,12 @@ export const MOBILE_V2_KV_KEYS = Object.freeze({
   locale: "mobile.v2.locale",
   density: "mobile.v2.density",
 } as const);
+
+/**
+ * #992: the shell's old theme key in the app cache store. Nothing reads or
+ * writes it except migrateMobileV2LegacyTheme, which carries it over once.
+ */
+export const MOBILE_V2_LEGACY_THEME_KEY = "theme_mode_v1";
 
 // ---------------------------------------------------------------------------
 // Normalizers (pure, fail-safe)
@@ -112,6 +121,73 @@ export function resolveMobileV2Density(candidate: unknown): MobileV2DensityMode 
     if (lowered === "comfy" || lowered === "compact") return lowered;
   }
   return MOBILE_V2_DEFAULT_DENSITY;
+}
+
+// ---------------------------------------------------------------------------
+// Tenant display policy (#992)
+// ---------------------------------------------------------------------------
+
+/**
+ * The V2 themes the tenant display policy offers, in Display order. A locked
+ * policy offers only its forced theme, from the shell's own resolver. A free
+ * choice offers the permitted light and dark, plus Hi-Vis, which has no policy
+ * value; "system" has no V2 theme and is ignored (Design decision on #992).
+ */
+export function resolveMobileV2ThemeChoices(
+  policy: MobileDisplayPolicy,
+): ReadonlyArray<MobileV2ThemeKey> {
+  if (!policy.enabled || !policy.allowThemeSelect) {
+    const forced = resolveEffectiveTheme({ storedValue: null, policy });
+    return Object.freeze([forced === "system" ? MOBILE_V2_DEFAULT_THEME : forced]);
+  }
+  const permitted: ReadonlyArray<string> = policy.allowedThemes;
+  return Object.freeze(
+    MOBILE_V2_THEME_KEYS.filter((key) => key === "hivis" || permitted.includes(key)),
+  );
+}
+
+/**
+ * The theme the shell applies: the saved one when offered, else the V2
+ * default when offered (a free choice), else the forced theme.
+ */
+export function resolveMobileV2EffectiveTheme(
+  saved: MobileV2ThemeKey,
+  choices: ReadonlyArray<MobileV2ThemeKey>,
+): MobileV2ThemeKey {
+  if (choices.includes(saved)) return saved;
+  return choices.includes(MOBILE_V2_DEFAULT_THEME) ? MOBILE_V2_DEFAULT_THEME : choices[0];
+}
+
+/** The shell theme mode for the native appearance: Hi-Vis is dark-based. */
+export function toMobileShellThemeMode(theme: MobileV2ThemeKey): MobileThemeMode {
+  return theme === "light" ? "light" : "dark";
+}
+
+// ---------------------------------------------------------------------------
+// Legacy theme key carry-over (#992)
+// ---------------------------------------------------------------------------
+
+/**
+ * Carry a theme saved under the shell's old key into the V2 key, once. A saved
+ * V2 theme wins. A legacy light or dark carries over. A legacy "system" has no
+ * V2 theme, so nothing is written and the V2 default or the forced theme
+ * applies. The old key is removed only after that, so a failed step is retried
+ * on the next launch, and a second run finds nothing to do.
+ */
+export async function migrateMobileV2LegacyTheme(
+  storage: MobileStorageAdapter,
+  legacy: Pick<KeyValueStore, "get" | "remove">,
+): Promise<void> {
+  try {
+    const saved = await legacy.get(MOBILE_V2_LEGACY_THEME_KEY);
+    if (saved === null || saved === undefined) return;
+    if ((saved === "light" || saved === "dark") && (await storage.getItem(MOBILE_V2_KV_KEYS.theme)) === null) {
+      await storage.setItem(MOBILE_V2_KV_KEYS.theme, saved);
+    }
+    await legacy.remove(MOBILE_V2_LEGACY_THEME_KEY);
+  } catch {
+    // Retried on the next launch; the saved V2 theme or the V2 default applies meanwhile.
+  }
 }
 
 // ---------------------------------------------------------------------------

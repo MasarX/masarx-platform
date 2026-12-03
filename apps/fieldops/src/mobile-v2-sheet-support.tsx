@@ -9,13 +9,15 @@
 import * as React from "react";
 import {
   Pressable,
-  Text,
+  Text as NativeText,
   TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -30,6 +32,9 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2SupportSeverity = "high" | "med" | "low";
 
@@ -91,6 +96,9 @@ export function MobileV2SupportSheet(
   props: MobileV2SupportSheetProps,
 ): React.ReactElement {
   const { theme, topics } = props;
+  // #1139: names follow the display locale from the theme context; outside
+  // a provider the English catalog applies.
+  const a11y = getStrings(resolveLocaleCode(useOptionalMobileV2Theme()?.locale)).actionAccessibility;
   const mode: MobileV2SupportMode = props.mode ?? "topic-picker";
   const isChat = mode === "chat";
   const picked = topics.find((x) => x.id === props.selectedTopicId);
@@ -141,7 +149,7 @@ export function MobileV2SupportSheet(
           onPress={props.onSubmit}
           disabled={!ready}
           accessibilityRole="button"
-          accessibilityLabel="Send message"
+          accessibilityLabel={a11y.sendMessage}
           style={{
             width: 44,
             height: 44,
