@@ -48,6 +48,7 @@ const proofCases = ['proof-denied', 'proof-persist'] as const;
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
+  'resolve_fieldops_returns_v1', 'mark_fieldops_return_received_v1',
   'register_mobile_artifact_v1', proofRpc,
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
@@ -279,6 +280,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
   } catch (error) {
     for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
       const cases = ['route-isolation', 'stop-readback', 'design-capture'];
+      cases.push('return-received');
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan', ...proofCases);
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
@@ -639,6 +641,108 @@ test('a denied parcel leaves the UI and persisted state unchanged', { tag: [host
     expect(after).toEqual(before);
     await visibleParcels(page, after);
     expect(await ledger(driver, other)).toEqual(priorLedger);
+  }, evidence);
+});
+
+test('a returned stop and its audit record persist after reload', { tag: hosted }, async ({ page }, info) => {
+  const { drivers, organizationId } = fixture();
+  const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
+  const returnsRpc = rpc('resolve_fieldops_returns_v1');
+  const openReturns = async (locale: LocaleCode) => {
+    const menuLabel = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).shell.openMenu;
+    await page.getByRole('button', { name: menuLabel, exact: true }).click();
+    await page.getByRole('link', { name: locale === 'ar' ? 'المرتجعات' : 'Returns', exact: true }).click();
+  };
+  const returnedId = 'RTO-' + driver.routeStopId.slice(0, 8);
+  const customer = driver.trackingNumber;
+
+  observeRpcs(page, evidence);
+  await phase(info, 'return-received', async () => {
+    const db = disposableDatabase();
+    await db.connect();
+    try {
+      const stopKey = [driver.routeStopId, driver.routeRunId, organizationId];
+      const { rows: [before] } = await db.query(
+        'SELECT metadata FROM public.route_stops WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+        stopKey,
+      );
+      expect(before).toBeDefined();
+
+      // Supply an assigned failed stop, then restore the shared route fixture for the other cases.
+      try {
+        const { rowCount } = await db.query(
+          'UPDATE public.route_stops SET metadata = COALESCE(metadata, \'{}\'::jsonb) || $4::jsonb'
+            + ' WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+          [...stopKey, { status: 'failed', customer_name: customer, parcels: driver.parcels.length }],
+        );
+        expect(rowCount).toBe(1);
+
+        const [initial] = await Promise.all([page.waitForResponse(returnsRpc), readTasks(page)]);
+        expect(initial.ok()).toBe(true);
+        expect((await initial.json()).failed).toContainEqual(expect.objectContaining({
+          id: driver.routeStopId, customer, parcels: driver.parcels.length,
+        }));
+
+        const dark = info.project.name.endsWith('-dark');
+        await page.getByRole('tab', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
+        await openReturns('en');
+        const [saved] = await Promise.all([
+          page.waitForResponse(rpc('mark_fieldops_return_received_v1')),
+          page.getByRole('button', { name: 'Mark ' + customer + ' returned', exact: true }).click(),
+        ]);
+        expect(saved.ok()).toBe(true);
+        const result = await responseRow(saved);
+        expect(result).toMatchObject({
+          ok: true, state: 'rto', stop_id: driver.routeStopId, decision_log_id: expect.stringMatching(opaqueId),
+        });
+        evidence.proof = result;
+
+        mkdirSync(artifactDir(), { recursive: true });
+        for (const locale of ['en', 'ar'] as const) {
+          if (locale === 'ar') {
+            await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+          }
+          const [reloaded] = await Promise.all([page.waitForResponse(returnsRpc), page.reload()]);
+          expect(reloaded.ok()).toBe(true);
+          const state = await reloaded.json();
+          expect(state.failed).not.toContainEqual(expect.objectContaining({ id: driver.routeStopId }));
+          expect(state.returned).toContainEqual(expect.objectContaining({
+            id: returnedId, stop_id: driver.routeStopId, customer, parcels: driver.parcels.length,
+          }));
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await openReturns(locale);
+          const row = page.getByText(new RegExp('^' + returnedId));
+          await expect(row).toBeVisible();
+          await row.scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: join(artifactDir(), info.project.name + '-return-received-' + locale + '.png'),
+            animations: 'disabled',
+          });
+        }
+
+        const { rows } = await db.query(
+          "SELECT rs.metadata->>'status' AS status, dl.decision_outcome AS outcome,"
+            + " dl.decision_inputs->>'actor_user_id' AS actor_user_id,"
+            + " dl.decision_inputs->>'previous_status' AS previous_status"
+            + ' FROM public.route_stops rs JOIN public.decision_log dl'
+            + ' ON dl.organization_id = rs.organization_id AND dl.resource_id = rs.id'
+            + " WHERE rs.id = $1 AND rs.route_run_id = $2 AND rs.organization_id = $3"
+            + " AND dl.id = $4 AND dl.resource_type = 'route_stop'"
+            + " AND dl.decision_category = 'fieldops_return_received' AND dl.decision_point = 'mark_return_received'",
+          [...stopKey, result.decision_log_id],
+        );
+        expect(rows).toEqual([{ status: 'rto', outcome: 'rto', actor_user_id: driver.id, previous_status: 'failed' }]);
+      } finally {
+        await db.query(
+          'UPDATE public.route_stops SET metadata = $4 WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+          [...stopKey, before.metadata],
+        );
+      }
+    } finally {
+      await db.end();
+    }
   }, evidence);
 });
 
