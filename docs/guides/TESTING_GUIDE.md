@@ -116,8 +116,11 @@ Lint, Unit Jest and the DEV dry-run use pinned Deno and
 [verify its esbuild archive during setup](../../scripts/edge/prepare-frozen-lock-fixture.sh).
 The suite serves that archive and a synthetic package built with the runner's
 `tar` command on loopback. It checks cache and bundle mode, including rejection
-of missing entries and bad integrity. The offline case runs the verifier with
-`--cached-only` and an empty `DENO_DIR` and requires a cache-miss error. Cached-only verification uses the caller's cache if supplied
+of missing entries and bad integrity. The integrity cases check that Deno
+requested the fixture tarball. Cache mode reports the checksum mismatch and
+bundle mode reports that it could not resolve the package. The offline case
+runs the verifier with `--cached-only` and an empty `DENO_DIR` and requires a
+cache-miss error. Cached-only verification uses the caller's cache if supplied
 and does not build a bundle.
 
 ---

@@ -20,7 +20,7 @@ const temp = () => fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'edge-
 const denoEnv = { ...process.env, DENO_NO_UPDATE_CHECK: '1' };
 let registryServer;
 let registryUrl;
-let integrity;
+let fixturePackage;
 
 beforeAll(async () => {
   await exec('deno', ['--version'], { env: denoEnv });
@@ -48,30 +48,37 @@ beforeAll(async () => {
     // Frozen lock entries can load the canonical tarball path without fetching metadata.
     const archivePath = `/${name}/-/${path.posix.basename(name)}-${version}.tgz`;
     const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
-    routes.set(archivePath, response => response.end(tarball));
-    routes.set('/' + name, response => {
-      response.setHeader('Content-Type', 'application/json');
-      response.end(JSON.stringify({
+    const archive = { body: tarball, contentType: 'application/octet-stream', requests: 0 };
+    routes.set(archivePath, archive);
+    routes.set('/' + name, {
+      contentType: 'application/json',
+      requests: 0,
+      body: JSON.stringify({
         name,
         'dist-tags': { latest: version },
         versions: {
           [version]: { name, version, dist: { integrity, tarball: new URL(archivePath, registryUrl).href } },
         },
-      }));
+      }),
     });
-    return integrity;
+    return { integrity, archive };
   };
-  integrity = servePackage(packageName, version, tarball);
-  servePackage(esbuild.name, esbuild.version, fs.readFileSync(esbuildArchive));
 
   registryServer = createServer((request, response) => {
-    const serve = routes.get(request.url.replace(/%2f/gi, '/'));
-    if (serve) serve(response);
-    else response.writeHead(404).end();
+    const route = routes.get(request.url?.replace(/%2f/gi, '/'));
+    if (!route) {
+      response.writeHead(404).end();
+      return;
+    }
+    route.requests += 1;
+    response.setHeader('Content-Type', route.contentType);
+    response.end(route.body);
   });
   registryServer.listen(0, '127.0.0.1');
   await once(registryServer, 'listening');
   registryUrl = 'http://127.0.0.1:' + registryServer.address().port + '/';
+  fixturePackage = servePackage(packageName, version, tarball);
+  servePackage(esbuild.name, esbuild.version, fs.readFileSync(esbuildArchive));
 });
 
 afterAll(async () => {
@@ -136,7 +143,9 @@ test.each([
   ['changed integrity hash', { changeLock: changeIntegrity, checkExitCode: true }, integrityError],
   ['clean lock in bundle mode', { bundle: true }, null],
   ['missing npm entry in bundle mode', { bundle: true, changeLock: missingNpmEntry }, missingNpmError],
-  ['changed integrity hash in bundle mode', { bundle: true, changeLock: changeIntegrity }, integrityError],
+  // Deno bundle reports the unresolved package after rejecting its tarball.
+  ['changed integrity hash in bundle mode', { bundle: true, changeLock: changeIntegrity },
+    "Could not resolve 'npm:" + npmEntry + "'"],
   ['missing cache in offline mode', { cachedOnly: true }, /npm package not found in cache:[\s\S]*--cached-only is specified/],
 ])('checks the frozen Edge lock with a %s', async (_label, options, errorPattern) => {
   const { bundle, cachedOnly, changeLock, checkExitCode, devPublication } = options;
@@ -164,7 +173,7 @@ test.each([
     const lock = {
       version: JSON.parse(fs.readFileSync(path.join(root, 'deno.lock'), 'utf8')).version,
       specifiers: { [`npm:${npmEntry}`]: version },
-      npm: { [npmEntry]: { integrity } },
+      npm: { [npmEntry]: { integrity: fixturePackage.integrity } },
     };
     changeLock?.(lock);
     write('deno.lock', JSON.stringify(lock, null, 2) + '\n');
@@ -204,7 +213,11 @@ test.each([
         return { stdout: error.stdout, stderr: error.stderr, status: error.code };
       }
     };
+    const archiveRequests = fixturePackage.archive.requests;
     const result = await runVerifier();
+    if (changeLock === changeIntegrity) {
+      expect(fixturePackage.archive.requests).toBeGreaterThan(archiveRequests);
+    }
     if (errorPattern) {
       const expectRejectedLock = ({ stderr, status }) => {
         expect(status).toBeGreaterThan(0);
