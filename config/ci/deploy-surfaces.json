@@ -1519,6 +1519,21 @@
         "propagates_to_surface_ids": []
       },
       {
+        "impact_id": "integration",
+        "display_name": "Hosted Jest integration",
+        "impact_tags": [
+          "integration"
+        ],
+        "include_re": [
+          "^tests/integration/"
+        ],
+        "exclude_re": [],
+        "required_suites": [
+          "integration"
+        ],
+        "propagates_to_surface_ids": []
+      },
+      {
         "impact_id": "shared_client_runtime",
         "display_name": "Shared client runtime fanout",
         "impact_tags": [
