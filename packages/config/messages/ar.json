@@ -913,9 +913,6 @@
         }
       }
     },
-    "resourceDelete": {
-      "failed": "فشل الحذف"
-    },
     "resourceDownload": {
       "label": "تنزيل الملصقات",
       "labelWithCount": "تنزيل الملصقات ({count})",
