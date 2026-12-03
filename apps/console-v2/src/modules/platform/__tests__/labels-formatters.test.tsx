@@ -56,7 +56,7 @@ describe.each(LOCALES)('label formatters in $intlLocale', ({ locale, intlLocale 
     vi.spyOn(api, 'resolveSettings').mockImplementation((category, scope) =>
       category === 'tenant_default_timezone'
         ? Promise.resolve({
-          value: { iana: tenantZone }, resolved_from: 'tenant', ladder_path: [],
+          category, value: { iana: tenantZone }, resolved_from: 'tenant', ladder_path: [],
           settings_resolution_id: 'settings_label_zone', override_of: null,
         })
         : REAL_RESOLVE_SETTINGS(category, scope));
