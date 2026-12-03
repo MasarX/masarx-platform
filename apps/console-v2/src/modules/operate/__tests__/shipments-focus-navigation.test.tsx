@@ -46,17 +46,20 @@ const CREATED = shipmentRow('shp_1667_created', 'FOCUS1667CREATED');
 const ARRIVED = shipmentRow('shp_1667_arrived', 'FOCUS1667ARRIVED');
 const OFF_PAGE = shipmentRow('shp_1667_off_page', 'FOCUS1667OFFPAGE');
 
+const makeRouter = () =>
+  createRouter({ routeTree: createRootRoute(), history: createBrowserHistory() });
+
 describe('ShipmentsModule · focused navigation (#1667)', () => {
   let backendList: Row[];
   let lookups: string[];
-  let router: ReturnType<typeof createRouter>;
+  let router: ReturnType<typeof makeRouter>;
 
   beforeEach(() => {
     window.history.pushState(null, '', '/operate/shipments');
     clearToasts();
     backendList = [LISTED];
     lookups = [];
-    router = createRouter({ routeTree: createRootRoute(), history: createBrowserHistory() });
+    router = makeRouter();
 
     const realList = apiMod.ui_list_resource_v1;
     vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {

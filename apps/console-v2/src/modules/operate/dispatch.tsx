@@ -95,7 +95,7 @@ import {
   type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -1679,15 +1679,17 @@ export function DispatchModule() {
     [assignmentByRunId],
   );
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('route_stop') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
     const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
     setSelectedStops(new Set([stop.id]));
-  }, [stops]);
+  }, [focusParam, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
