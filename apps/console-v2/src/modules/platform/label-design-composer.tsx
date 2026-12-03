@@ -28,7 +28,9 @@ import {
   type LabelTypeOption,
   nonEmptyString,
   objectRecord,
-  operatorTokenLabel,
+  labelDesignDefaultDraftName,
+  labelDesignDraftStatusName,
+  labelDesignScopeName,
   specDisplayName,
   pageFromSpec,
   blocksFromSpec,
@@ -241,7 +243,7 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t: appT } = useI18n();
   const t = createUiTranslator('ui.labelDesigner.studio', { locale });
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
@@ -262,7 +264,7 @@ export function LabelDesignComposer({
   const initialLabelType = defaultLabelTypeValue(availableLabelTypes);
   const initialDraftLabelType = initialDraft?.label_type ?? initialLabelType;
   const [draftName, setDraftName] = useState(
-    initialDraft?.draft_name ?? `${baseSpec ? specDisplayName(baseSpec) : (initialDraftLabelType || 'label')} active design`,
+    () => initialDraft?.draft_name ?? labelDesignDefaultDraftName(appT, baseSpec ? specDisplayName(baseSpec) : initialDraftLabelType),
   );
   const [labelType, setLabelType] = useState(initialDraftLabelType);
   const [currentDraft, setCurrentDraft] = useState<LabelDesignDraft | null>(initialDraft ?? null);
@@ -273,7 +275,7 @@ export function LabelDesignComposer({
     scopeId?: string | null;
     version?: number | null;
   } | null>(null);
-  const [changeReason, setChangeReason] = useState(`Activate ${scopeType} label design from Console V2`);
+  const [changeReason, setChangeReason] = useState(() => appT(`platformLabels.labelDesign.changeReason.${scopeType}`));
   const [draftText, setDraftText] = useState(() => (
     initialDraft
       ? formatJson(initialDraft.draft_value)
@@ -352,8 +354,8 @@ export function LabelDesignComposer({
     if (!baseSpec && nextLabelType) {
       setDraftText(formatJson(labelDesignValueFromSpec(undefined, nextLabelType)));
       setDraftName((current) => (
-        current.trim() === '' || current === `${labelType || 'label'} active design`
-          ? `${nextLabelType} active design`
+        current.trim() === '' || current === labelDesignDefaultDraftName(appT, labelType)
+          ? labelDesignDefaultDraftName(appT, nextLabelType)
           : current
       ));
     }
@@ -717,13 +719,13 @@ export function LabelDesignComposer({
         <div className="dt-toolbar" data-testid="label-design-save-readback" style={{ marginBottom: '8px' }}>
           <span className="eyebrow">{t('draftConfirmation')}</span>
           <Chip label={t('draftId', { id: lastSavedDraftId })} size="xs" kind="good" />
-          <Chip label={t('draftStatus', { status: currentDraft?.status ?? 'draft' })} size="xs" />
+          <Chip label={t('draftStatus', { status: labelDesignDraftStatusName(appT, currentDraft?.status ?? 'draft') })} size="xs" />
           {publishedReadback ? (
             <>
               <Chip label={t('settingsVersion', { version: publishedReadback.settingsVersionId ?? '-' })} size="xs" kind="good" />
               <Chip
                 label={fillNodes(t.raw('scope'), {
-                  type: <bdi>{operatorTokenLabel(publishedReadback.scopeType ?? scopeType)}</bdi>,
+                  type: <bdi>{labelDesignScopeName(appT, publishedReadback.scopeType ?? scopeType)}</bdi>,
                   id: <bdi>{publishedReadback.scopeId ?? scopeId}</bdi>,
                 })}
                 size="xs"
@@ -780,6 +782,7 @@ export function LabelDesignComposer({
           busyAction={designerBusyAction}
           selectedScope={sharedSelectedScope}
           drafts={sharedDesignerDrafts}
+          formatStatus={(status) => labelDesignDraftStatusName(appT, status)}
           selectedDraftId={currentDraft?.id ?? ''}
           draftName={draftName}
           labelType={labelType}

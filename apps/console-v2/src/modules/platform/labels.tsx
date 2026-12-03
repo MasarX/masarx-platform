@@ -27,13 +27,14 @@ import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow, resolve_resource_download_url_v1 } from '@/lib/api';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
 import { labelReprintReasonOptions } from '@/lib/label-reprint';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, useI18n, type Translate } from '@/lib/i18n';
 import {
   type LabelSpec,
   type LabelTypeOption,
   nonEmptyString,
   objectRecord,
   operatorTokenLabel,
+  labelDesignDraftStatusName,
   specDisplayName,
   pageFromSpec,
   blocksFromSpec,
@@ -283,14 +284,13 @@ function labelDesignSenderId(row: LabelDesignSenderScopeRow): string | null {
   return nonEmptyString(row.sender_id) ?? nonEmptyString(row.id);
 }
 
-function labelDesignSenderLabel(row: LabelDesignSenderScopeRow): string {
-  return nonEmptyString(row.sender_name) ?? nonEmptyString(row.name) ?? nonEmptyString(row.slug) ?? labelDesignSenderId(row) ?? 'Sender';
+function labelDesignSenderLabel(row: LabelDesignSenderScopeRow, senderId: string): string {
+  return nonEmptyString(row.sender_name) ?? nonEmptyString(row.name) ?? nonEmptyString(row.slug) ?? senderId;
 }
 
-function labelDesignScopeDisplay(scopeType: LabelDesignScopeType, scopeId: string | null, label?: string | null): string {
-  const resolvedLabel = nonEmptyString(label);
-  if (resolvedLabel) return `${scopeType}: ${resolvedLabel}`;
-  return scopeId ? `${scopeType}: ${scopeId}` : `${scopeType}: scope required`;
+function labelDesignScopeDisplay(t: Translate, scopeType: LabelDesignScopeType, scopeId: string | null, label?: string | null): string {
+  const value = nonEmptyString(label) ?? nonEmptyString(scopeId) ?? t('platformLabels.labelsModule.scopeRequired');
+  return fill(t(`platformLabels.labelDesign.scopeDisplay.${scopeType}`), { value });
 }
 
 function routeRunTargetLabel(row: RouteRunDirectoryRow | null | undefined): string {
@@ -661,11 +661,11 @@ function labelTypeSupportsTarget(option: LabelTypeOption, targetType: TargetLabe
   return values.some((value) => String(value).trim() === targetType);
 }
 
-function labelDesignSummaryText(summary: LabelDesignTemplateSummary): string {
+function labelDesignSummaryText(summary: LabelDesignTemplateSummary, t: Translate): string {
   return [
-    `Blocks ${summary.blocks.length}`,
-    `Assets ${summary.assetsCount}`,
-    summary.firstBinding ? `Sample field ${summary.firstBinding}` : null,
+    fill(t('platformLabels.labelTemplateSpecDesignerPreview.blocks'), { length: summary.blocks.length }),
+    fill(t('platformLabels.labelTemplateSpecDesignerPreview.assets'), { assetsCount: summary.assetsCount }),
+    summary.firstBinding ? fill(t('platformLabels.labelDesign.sampleField'), { value: summary.firstBinding }) : null,
   ].filter(Boolean).join(' - ');
 }
 
@@ -958,7 +958,7 @@ function LabelDesignDraftsPanel({
     try {
       const result = await archiveDraft.mutateAsync({
         draft_id: draft.id,
-        archive_reason: `Archived stale label draft ${draft.draft_name ?? draft.id} from Console V2`,
+        archive_reason: fill(t('platformLabels.labelDesign.archiveReason'), { value: draft.draft_name ?? draft.id }),
         scopeType,
         scopeId,
       });
@@ -1022,7 +1022,7 @@ function LabelDesignDraftsPanel({
             >
               <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <Chip
-                  label={draft.status}
+                  label={labelDesignDraftStatusName(t, draft.status)}
                   size="xs"
                   kind={draft.status === 'published' ? 'good' : draft.status === 'archived' ? 'warn' : 'neutral'}
                 />
@@ -1036,7 +1036,7 @@ function LabelDesignDraftsPanel({
               </div>
               {designSummary ? (
                 <div className="state__hint mono" style={{ marginTop: '4px', fontSize: 11, overflowWrap: 'anywhere' }}>
-                  {labelDesignSummaryText(designSummary)}
+                  {labelDesignSummaryText(designSummary, t)}
                 </div>
               ) : null}
               <LabelDesignReadOnlyCanvas
@@ -1138,6 +1138,7 @@ function LabelRendererReadinessCard({
   const renderPolicyStatus = readinessStatus(renderPolicy);
   const printProfileStatus = readinessStatus(printProfile);
   const certificationStatus = readinessStatus(certification);
+  const readinessStatusName = (status: string) => t(`platformLabels.labelRendererReadinessCard.statuses.${status}`, operatorTokenLabel(status));
   const providerError = Boolean(nonEmptyString(provider.error));
   const canSubmitCertification = canRecordCertification
     && Boolean(nonEmptyString(evidenceReference))
@@ -1156,10 +1157,10 @@ function LabelRendererReadinessCard({
     >
       <div className="dt-toolbar">
         <span className="eyebrow">{t('platformLabels.labelRendererReadinessCard.rendererAndPrinterReadiness')}</span>
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.provider'), { value: String(operatorTokenLabel(providerStatus)) })} size="xs" kind={providerStatus === 'ready' ? 'good' : 'warn'} />
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.policy'), { value: String(operatorTokenLabel(renderPolicyStatus)) })} size="xs" kind={renderPolicyStatus === 'ready' ? 'good' : 'warn'} />
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.profile'), { value: String(operatorTokenLabel(printProfileStatus)) })} size="xs" kind={printProfileStatus === 'ready' ? 'good' : 'warn'} />
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.printerCertification'), { value: String(operatorTokenLabel(certificationStatus)) })} size="xs" kind={certificationStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.provider'), { value: readinessStatusName(providerStatus) })} size="xs" kind={providerStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.policy'), { value: readinessStatusName(renderPolicyStatus) })} size="xs" kind={renderPolicyStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.profile'), { value: readinessStatusName(printProfileStatus) })} size="xs" kind={printProfileStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.printerCertification'), { value: readinessStatusName(certificationStatus) })} size="xs" kind={certificationStatus === 'ready' ? 'good' : 'warn'} />
       </div>
       <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
         <div className="field">
@@ -1194,7 +1195,7 @@ function LabelRendererReadinessCard({
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.printerCertificationReadiness')}</label>
           <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
-            <div>{fill(t('platformLabels.labelRendererReadinessCard.status'), { value: String(operatorTokenLabel(certificationStatus)) })}</div>
+            <div>{fill(t('platformLabels.labelRendererReadinessCard.status'), { value: readinessStatusName(certificationStatus) })}</div>
             <div>{friendlyMissingList(certification)}</div>
             {certificationStatus === 'ready' ? (
               <textarea
@@ -1420,11 +1421,13 @@ export function LabelsModule() {
         const clientLabel = nonEmptyString(row.client_label);
         return [{
           id,
-          label: labelDesignSenderLabel(row),
-          sub: clientLabel ? `Client ${clientLabel}` : (nonEmptyString(row.sender_status) ?? nonEmptyString(row.status) ?? undefined),
+          label: labelDesignSenderLabel(row, id),
+          sub: clientLabel
+            ? fill(t('platformLabels.labelDesign.senderOptionClient'), { value: clientLabel })
+            : (nonEmptyString(row.sender_status) ?? nonEmptyString(row.status) ?? undefined),
         }];
       })
-  ), [senderScopeQuery.data]);
+  ), [senderScopeQuery.data, t]);
   const selectedClientScopeId = designClientScopeId || clientScopeOptions[0]?.id || '';
   const selectedSenderScopeId = designSenderScopeId || senderScopeOptions[0]?.id || '';
   const selectedClientScope = clientScopeOptions.find((option) => option.id === selectedClientScopeId) ?? null;
@@ -1503,10 +1506,10 @@ export function LabelsModule() {
       ? (selectedClientScopeId || null)
       : (selectedSenderScopeId || null);
   const designScopeLabel = designScopeType === 'tenant'
-    ? labelDesignScopeDisplay('tenant', activeTenantId, identity.scope.tenant?.label)
+    ? labelDesignScopeDisplay(t, 'tenant', activeTenantId, identity.scope.tenant?.label)
     : designScopeType === 'client'
-      ? labelDesignScopeDisplay('client', designScopeId, selectedClientScope?.label)
-      : labelDesignScopeDisplay('sender', designScopeId, selectedSenderScope?.label);
+      ? labelDesignScopeDisplay(t, 'client', designScopeId, selectedClientScope?.label)
+      : labelDesignScopeDisplay(t, 'sender', designScopeId, selectedSenderScope?.label);
   const designScopeReady = Boolean(designScopeId);
   const rendererReadinessQuery = useLabelRendererReadiness(designScopeType, designScopeId, {
     enabled: canRead && designScopeReady,
@@ -1936,7 +1939,7 @@ export function LabelsModule() {
         <div className="dt-toolbar">
           <span className="eyebrow">{t('platformLabels.labelsModule.downloadRequest')}</span>
           <Chip
-            label={fill(t('platformLabels.labelsModule.status2'), { status: String(downloadHandoff.status) })}
+            label={fill(t('platformLabels.labelsModule.status2'), { status: t(`platformLabels.labelsModule.downloadStatuses.${downloadHandoff.status}`) })}
             size="xs"
             kind={downloadHandoff.status === 'ready' ? 'good' : downloadHandoff.status === 'failed' ? 'danger' : 'warn'}
           />
@@ -2059,9 +2062,9 @@ export function LabelsModule() {
               onChange={(event) => setDesignScopeType(event.target.value as LabelDesignScopeType)}
               disabled={!activeTenantId}
             >
-              <option value="tenant">{t('platformLabels.labelsModule.tenant')}</option>
-              <option value="client">{t('platformLabels.labelsModule.client')}</option>
-              <option value="sender">{t('platformLabels.labelsModule.sender')}</option>
+              <option value="tenant">{t('platformLabels.labelDesign.scopes.tenant')}</option>
+              <option value="client">{t('platformLabels.labelDesign.scopes.client')}</option>
+              <option value="sender">{t('platformLabels.labelDesign.scopes.sender')}</option>
             </select>
           </div>
           <div className="field">

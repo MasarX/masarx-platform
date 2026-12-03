@@ -1,4 +1,5 @@
 import type { PageConfig } from '@masarx/ui/label-designer/canvas-types';
+import { fill, type Translate } from '@/lib/i18n-catalog';
 
 export interface LabelSpec extends Record<string, unknown> {
   id: string;                          // SSOT: label_template_specs.id
@@ -45,6 +46,24 @@ export function operatorTokenLabel(value: string | null | undefined): string {
     .trim()
     .replace(/\b\w/g, (match) => match.toUpperCase())
     .replace(/\b(Dpi|Url|Id|Api|Rpc|Sql|Rls)\b/g, (match) => match.toUpperCase());
+}
+
+// The catalog maps hold only the known scope types and draft statuses, so an unknown value falls back to its own token.
+export function labelDesignScopeName(t: Translate, scopeType: string | null | undefined): string {
+  const value = nonEmptyString(scopeType);
+  return value ? t(`platformLabels.labelDesign.scopes.${value}`, operatorTokenLabel(value)) : '-';
+}
+
+export function labelDesignDraftStatusName(t: Translate, status: string | null | undefined): string {
+  const value = nonEmptyString(status);
+  return value ? t(`platformLabels.labelDesign.draftStatuses.${value}`, value) : '-';
+}
+
+/** Default draft name for a label type or template key; also used to tell an untouched default from an operator's name. */
+export function labelDesignDefaultDraftName(t: Translate, subject: string | null | undefined): string {
+  return fill(t('platformLabels.labelDesign.draftName'), {
+    value: nonEmptyString(subject) ?? t('platformLabels.labelDesign.draftNameSubject'),
+  });
 }
 
 export function specDisplayName(spec: LabelSpec): string {

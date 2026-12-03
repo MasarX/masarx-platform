@@ -50,6 +50,8 @@ type DraftWorkflowProps = {
   draftEditorError: string | null;
   fieldCatalogJson?: string;
   assets?: AssetItem[];
+  /** Display name for a draft status; the raw status shows when it is not given. */
+  formatStatus?: (status: string) => string;
 
   onDraftSelection: (draftId: string) => void;
   onDraftNameChange: (name: string) => void;
@@ -157,6 +159,7 @@ export function DraftWorkflow({
   draftEditorError,
   fieldCatalogJson,
   assets,
+  formatStatus,
   onDraftSelection,
   onDraftNameChange,
   onLabelTypeChange,
@@ -292,7 +295,7 @@ export function DraftWorkflow({
                     draft.label_type ||
                     shortId(draft.id)
                   ).trim()}{" "}
-                  • {draft.status}
+                  • {formatStatus ? formatStatus(draft.status) : draft.status}
                 </option>
               ))}
             </Select>
