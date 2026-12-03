@@ -6,7 +6,9 @@ import { Client } from 'pg';
 import { AR_STRINGS, EN_STRINGS, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 
-const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const {
+  connection, devJourneyTarget, fieldopsPolicyCategories, fixtureDirectory, reason,
+} = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const {
   assertionValue, failureEvidence, opaqueId, policyScopes, proofMethods: proofEvidenceMethods, proofRefusal,
   recordCase: writeCase, sqlCode,
@@ -72,6 +74,7 @@ const scanSheet = (page: Page) => page.getByTestId('mobile-v2-stop-scan-done');
 const artifactDir = () => join(process.env.RUNNER_TEMP!, 'fieldops-journey-evidence');
 const sessionFile = (driver: 'a' | 'b') => join(fixtureDirectory(), `driver-${driver}.json`);
 const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
+const devTarget = devJourneyTarget();
 
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
@@ -160,7 +163,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 
   });
   let stage = 'document';
   try {
-    const document = await page.goto('/');
+    const document = await page.goto('./');
     statuses.document = document?.status() ?? 'missing';
     expect(document?.ok()).toBe(true);
     stage = 'password-form';
@@ -204,7 +207,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: 'a' | 
 async function readTasks(page: Page): Promise<DriverTask[]> {
   const [response] = await Promise.all([
     page.waitForResponse(rpc('resolve_fieldops_tasks_v1')),
-    page.goto('/').then(async () => expect(tasksTab(page)).toBeVisible()),
+    page.goto('./').then(async () => expect(tasksTab(page)).toBeVisible()),
   ]);
   expect(response.ok(), 'authenticated tasks read succeeded').toBe(true);
   return response.json();
@@ -289,6 +292,37 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
   }
 });
 
+test.beforeAll(async () => {
+  if (!devTarget) return;
+  const marker = await fetch(devTarget.marker, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  expect(marker.status, 'DEV Worker build marker status').toBe(200);
+  expect(await marker.text() === devTarget.sha + '\n', 'DEV Worker build marker matches the tested commit').toBe(true);
+  const { organizationId, drivers } = fixture();
+  expect(drivers.length, 'two disposable drivers').toBe(2);
+  expect(new Set(drivers.map(({ id }) => id)).size, 'distinct disposable drivers').toBe(2);
+  if (drivers.some(({ email }) => !/^fieldops-ci-[0-9a-f-]{36}@example\.invalid$/.test(email))) {
+    throw new Error('DEV FieldOps requires generated driver accounts.');
+  }
+  const db = fixtureDatabase();
+  await db.connect();
+  try {
+    const { rowCount } = await db.query(
+      `SELECT 1 FROM public.organizations o
+        JOIN public.users u ON u.organization_id = o.id
+        JOIN auth.users a ON a.id = u.id AND a.email = u.email
+        JOIN public.route_stops rs ON rs.organization_id = o.id
+        JOIN public.shipments s ON s.id = rs.shipment_id AND s.organization_id = o.id
+       WHERE o.id = $1 AND starts_with(o.slug, 'fieldops-ci-') AND u.user_type = 'driver'
+         AND ((u.id, u.email, rs.id, s.tracking_number) = ($2::uuid, $3, $4::uuid, $5)
+           OR (u.id, u.email, rs.id, s.tracking_number) = ($6::uuid, $7, $8::uuid, $9))`,
+      [organizationId, ...drivers.flatMap(driver => [driver.id, driver.email, driver.routeStopId, driver.trackingNumber])],
+    );
+    expect(rowCount, 'both driver and stop pairs belong to the generated tenant').toBe(2);
+  } finally {
+    await db.end();
+  }
+});
+
 test.beforeEach(async ({ page, baseURL }, info) => {
   if (info.project.name !== 'auth') await allowFixtureOrigins(page, baseURL!);
 });
@@ -315,7 +349,7 @@ async function assertTenantPolicy(page: Page, category: string, driver: 'a' | 'b
       // A scoped resolver may use a different RPC name. Bind it to the seeded policy row.
       return response.ok() && (await responseRow(response))?.settings_id === expected.settings_id;
     }, { timeout: 15_000 }),
-    page.goto('/'),
+    page.goto('./'),
   ]);
   const row = await responseRow(response);
   const id = (value: unknown) => typeof value === 'string' && opaqueId.test(value) ? value : undefined;
@@ -496,14 +530,18 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
   }, evidence);
 });
 
-function disposableDatabase() {
+function fixtureDatabase() {
   return new Client({
     connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
+    ...(devTarget ? {
+      ssl: { ca: readFileSync(join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt')), rejectUnauthorized: true },
+      options: '-c default_transaction_read_only=on',
+    } : {}),
   });
 }
 
 async function recordStopDetailCatalog() {
-  const db = disposableDatabase();
+  const db = fixtureDatabase();
   await db.connect();
   try {
     const { rows } = await db.query(
@@ -531,7 +569,7 @@ async function recordStopDetailCatalog() {
 }
 
 async function ledger(driver: Driver, other: Driver) {
-  const db = disposableDatabase();
+  const db = fixtureDatabase();
   await db.connect();
   try {
     const { rows } = await db.query(
@@ -658,7 +696,7 @@ async function visibleProof(page: Page, checklist: ProofCheckpoint[], complete: 
 }
 
 async function proofState(driver: Driver) {
-  const db = disposableDatabase();
+  const db = fixtureDatabase();
   await db.connect();
   try {
     const { rows } = await db.query(
@@ -686,7 +724,7 @@ async function proofState(driver: Driver) {
 }
 
 async function setFixtureModeExpired(mode: HandoverMode, expired: boolean) {
-  const db = disposableDatabase();
+  const db = fixtureDatabase();
   await db.connect();
   try {
     const { rowCount } = await db.query(

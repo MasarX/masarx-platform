@@ -6,16 +6,21 @@ name: Verify Console V2 Worker
       - .github/workflows/deploy.yml
       - .github/workflows/verify-console-v2-worker.yml
       - apps/console-v2/**
+      - apps/fieldops/**
       - apps/shared/security-headers.js
       - packages/config/**
       - packages/ui/**
       - config/dev/console-v2-readout.json
       - config/dev/sweep-roles.json
+      - config/ci/managed-hosting.json
       - scripts/deploy/console-v2-dev.mjs
       - scripts/deploy/dev-journey-accounts.cjs
       - scripts/deploy/dev-sweep-role.cjs
       - scripts/deploy/dev-synthetic-fixture.cjs
       - scripts/ops/vercel/validate-build.js
+      - scripts/ops/vercel/fieldops-dev-hosting.js
+      - scripts/ops/mobile/**
+      - scripts/frontend/prepare-map-worker.js
       - tooling/apps/console-v2-worker/**
       - tooling/apps/deploy/**
       - .nvmrc
@@ -38,6 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
+      DEPLOY_ENV: dev
       CONSOLE_V2_DEV_ORIGIN: https://console.example.invalid
       CORS_ALLOW_ORIGIN: https://console.example.invalid
       CLOUDFLARE_WORKER_CONSOLE_V2: synthetic-console-v2

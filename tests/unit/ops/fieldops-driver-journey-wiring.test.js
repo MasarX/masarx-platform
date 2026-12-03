@@ -49,6 +49,27 @@ test('selects the signed-in journey for affected PRs and every merge group', () 
   expect(select().signed_in_browser).toBe(true);
 });
 
+test('admits the hosted FieldOps target from a protected DEV deploy only', () => {
+  const { devJourneyTarget } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
+  const env = jest.replaceProperty(process, 'env', {
+    FIELDOPS_DEV_JOURNEY: '1', CONSOLE_V2_DEV_ORIGIN: 'https://console.example.test',
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'a'.repeat(40), DEPLOY_ENV: 'dev',
+    GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
+  });
+  try {
+    expect(devJourneyTarget()).toEqual({
+      baseURL: 'https://console.example.test/fieldops/',
+      marker: 'https://console.example.test/__deploy/dev-build-123-2.txt',
+      sha: 'a'.repeat(40),
+    });
+    process.env.GITHUB_REF = 'refs/pull/1/merge';
+    expect(() => devJourneyTarget()).toThrow('protected DEV deploy');
+  } finally {
+    env.restore();
+  }
+});
+
 test('pins every signed-in driver journey selection path', () => {
   expect(journeyInputs.signed_in_browser).toEqual([
     '.github/workflows/public-ci.yml',

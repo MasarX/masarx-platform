@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import securityHeaders from '../../apps/shared/security-headers.js';
 import { retry } from '../ci-hosted/process.cjs';
 import { RETRYABLE_NETWORK_ERROR_CODES } from '../ops/ci/github-api-retry.js';
+import fieldopsHosting from '../ops/vercel/fieldops-dev-hosting.js';
 import vercelValidation from '../ops/vercel/validate-build.js';
 import preview from '../ops/workspace/preview-project.js';
 import supabase from '../ops/workspace/supabase-api.js';
@@ -22,12 +23,16 @@ const deploymentLabel = env.DEPLOY_ENV === 'stg' ? 'staging' : 'DEV';
 const assets = resolve('apps/console-v2/dist');
 const worker = resolve('tooling/apps/console-v2-worker/index.mjs');
 const wrangler = resolve('tooling/apps/deploy/node_modules/.bin/wrangler');
-const { cloudflareApi } = JSON.parse(readFileSync(new URL('../../config/ci/managed-hosting.json', import.meta.url), 'utf8'));
+const { cloudflareApi, cloudflareFreeAssets } = JSON.parse(readFileSync(
+  new URL('../../config/ci/managed-hosting.json', import.meta.url), 'utf8',
+));
+const { FIELDOPS_BASE_PATH, exportFieldopsWeb } = fieldopsHosting;
+const mapWorker = JSON.parse(readFileSync(new URL('../../packages/ui/map-worker-asset.json', import.meta.url), 'utf8'));
 const sha = env.GITHUB_SHA;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runNumberPattern = /^\d+$/;
 const entryScript = /<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"[^>]*>/;
-const { buildStaticSecurityHeaders, normalizeTrustedOrigin } = securityHeaders;
+const { buildFieldopsSecurityHeaders, buildStaticSecurityHeaders, normalizeTrustedOrigin } = securityHeaders;
 const sweepRoles = JSON.parse(readFileSync(new URL('../../config/dev/sweep-roles.json', import.meta.url), 'utf8'));
 const { additionalReadCapabilities } = JSON.parse(
   readFileSync(new URL('../../config/dev/console-v2-readout.json', import.meta.url), 'utf8'),
@@ -124,6 +129,35 @@ function workerCommand(args, message) {
   }
 }
 
+export function checkAssetLimits(files, limits = cloudflareFreeAssets) {
+  requireValue(files.length <= limits.maxFiles, 'The combined Worker build exceeds the free-tier asset file count.');
+  requireValue(files.every(size => size <= limits.maxFileBytes),
+    'The combined Worker build contains an asset larger than the free-tier file limit.');
+}
+
+function assetFiles() {
+  return readdirSync(assets, { recursive: true, withFileTypes: true }).filter(file => !file.isDirectory()).map(file => {
+    requireValue(file.isFile(), 'The Worker asset directory must contain only regular files.');
+    return relative(assets, join(file.parentPath, file.name));
+  }).sort();
+}
+
+export function assetRouting(fieldops, options) {
+  const consoleHeaders = buildStaticSecurityHeaders().map(({ key, value }) => `  ${key}: ${value}`);
+  const rules = ['/*', ...consoleHeaders];
+  const runWorkerFirst = ['/*', '!/assets/*', '!/__deploy/*'];
+  if (fieldops) {
+    const headers = buildFieldopsSecurityHeaders(options)
+      .filter(({ key, value }) => !consoleHeaders.includes(`  ${key}: ${value}`));
+    rules.push('', `${fieldops}/*`, '  ! Permissions-Policy', '  ! Cache-Control',
+      ...headers.map(({ key, value }) => `  ${key}: ${value}`));
+    runWorkerFirst.push(`!${fieldops}/_expo/static/*`, `!${fieldops}/assets/*`,
+      ...[mapWorker.filename, ...mapWorker.companions].map(file => `!${fieldops}/${file}`));
+  }
+  requireValue(rules.every(line => line.length <= 2000), 'A Worker asset header exceeds the Cloudflare line limit.');
+  return { headers: `${rules.join('\n')}\n`, runWorkerFirst };
+}
+
 function prepare() {
   const origin = targetOrigin();
   requireValue(/^[a-z][a-z0-9-]{0,62}$/.test(env.CLOUDFLARE_WORKER_CONSOLE_V2),
@@ -161,10 +195,24 @@ function prepare() {
     .map(link => link.match(/\bhref="(https:\/\/[^"/]+)[/"]/)?.[1]).filter(Boolean));
   const fontOrigins = new Set(links.filter(link => /\brel="preconnect"/.test(link) && /\bcrossorigin\b/.test(link))
     .map(link => link.match(/\bhref="(https:\/\/[^"/]+)[/"]/)?.[1]).filter(Boolean));
+  const fieldops = env.DEPLOY_ENV === 'dev' ? FIELDOPS_BASE_PATH : undefined;
+  if (fieldops) {
+    exportFieldopsWeb({
+      cwd: process.cwd(),
+      exportDir: join(assets, fieldops),
+      env: { ...env, NEXT_PUBLIC_SUPABASE_URL: supabase, NEXT_PUBLIC_SUPABASE_ANON_KEY: env.VITE_SUPABASE_ANON_KEY,
+        EXPO_PUBLIC_SUPABASE_URL: supabase, EXPO_PUBLIC_SUPABASE_ANON_KEY: env.VITE_SUPABASE_ANON_KEY },
+    });
+  }
   mkdirSync(join(assets, '__deploy'), { recursive: true });
   writeFileSync(join(assets, marker), `${sha}\n`);
-  writeFileSync(join(assets, '_headers'), `/*\n${buildStaticSecurityHeaders()
-    .map(({ key, value }) => `  ${key}: ${value}`).join('\n')}\n`);
+  const routing = assetRouting(fieldops, {
+    supabaseUrl: supabase,
+    trustedExternalDataOrigins: env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS ?? '',
+    mapTileOrigins: env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS ?? '',
+  });
+  writeFileSync(join(assets, '_headers'), routing.headers);
+  checkAssetLimits(assetFiles().filter(file => file !== '_headers').map(file => statSync(join(assets, file)).size));
 
   writeFileSync(configPath(), JSON.stringify({
     name: env.CLOUDFLARE_WORKER_CONSOLE_V2,
@@ -176,10 +224,11 @@ function prepare() {
       directory: assets,
       binding: 'ASSETS',
       html_handling: 'none',
-      run_worker_first: ['/*', '!/assets/*', '!/__deploy/*'],
+      run_worker_first: routing.runWorkerFirst,
     },
     vars: {
       DEV_ORIGIN: origin,
+      FIELDOPS_BASE_PATH: fieldops,
       SUPABASE_URL: supabase,
       NONCE_PLACEHOLDER: placeholder,
       TRUSTED_EXTERNAL_DATA_ORIGINS: env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS ?? '',
@@ -314,11 +363,10 @@ async function deploy() {
   await checkDomain(cf, hostname, name);
   if (!await deploymentAllowed(await activeVersion())) return superseded();
   const digest = createHash('sha256');
-  for (const file of globSync('**/*', { cwd: assets }).sort()) {
-    const path = join(assets, file);
-    if (statSync(path).isFile()) {
-      digest.update(JSON.stringify([file, createHash('sha256').update(readFileSync(path)).digest('hex')]));
-    }
+  const files = assetFiles();
+  checkAssetLimits(files.filter(file => file !== '_headers').map(file => statSync(join(assets, file)).size));
+  for (const file of files) {
+    digest.update(JSON.stringify([file, createHash('sha256').update(readFileSync(join(assets, file))).digest('hex')]));
   }
   const artifactDigest = digest.digest('hex');
   const tag = `${sha}-${buildId()}`;
@@ -348,6 +396,58 @@ function fetchAsset(origin, path, headers = {}) {
   return fetch(new URL(path, origin), {
     redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { 'Cache-Control': 'no-cache', ...headers },
   });
+}
+
+async function verifyFieldops(origin) {
+  const base = `${FIELDOPS_BASE_PATH}/`;
+  const redirect = await fetchAsset(origin, `${FIELDOPS_BASE_PATH}?check=1`);
+  requireValue(redirect.status === 307 && redirect.headers.get('location') === `${base}?check=1`,
+    'FieldOps must redirect the bare path to its directory, preserving the query.');
+
+  const exportDir = join(assets, FIELDOPS_BASE_PATH);
+  const shell = readFileSync(join(exportDir, 'index.html'), 'utf8');
+  const bundles = [...shell.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/g)]
+    .map(([, src]) => new URL(src, new URL(base, origin)).pathname)
+    .filter(path => path.startsWith(`${base}_expo/static/`));
+  requireValue(bundles.length > 0, 'FieldOps HTML has no Expo entry script.');
+  const javascript = /^(?:text|application)\/javascript\b/;
+  const checks = [
+    [base, 'index.html', /^text\/html\b/],
+    [`${base}index.html`, 'index.html', /^text\/html\b/],
+    [`${base}manifest.json`, 'manifest.json', /^application\/(?:manifest\+)?json\b/],
+    ...['icon-192.png', 'icon-512.png'].map(name => [`${base}${name}`, name, /^image\/png\b/]),
+    ...['sw.js', 'register-sw.js', mapWorker.filename, ...mapWorker.companions].map(name =>
+      [`${base}${name}`, name, javascript]),
+    ...bundles.map(path => [path, decodeURIComponent(path.slice(base.length)), javascript]),
+  ];
+  const { vars } = JSON.parse(readFileSync(configPath(), 'utf8'));
+  const headers = buildFieldopsSecurityHeaders({
+    supabaseUrl: vars.SUPABASE_URL,
+    trustedExternalDataOrigins: vars.TRUSTED_EXTERNAL_DATA_ORIGINS,
+    mapTileOrigins: vars.MAP_TILE_ORIGINS,
+  });
+  for (const [path, file, mime] of checks) {
+    const response = await fetchAsset(origin, path);
+    requireValue(response.status === 200 && mime.test(response.headers.get('content-type') ?? '')
+      && headers.every(({ key, value }) => response.headers.get(key) === value)
+      && !response.headers.has('service-worker-allowed')
+      && Buffer.from(await response.arrayBuffer()).equals(readFileSync(join(exportDir, file))),
+    'A FieldOps route served unexpected content, MIME type, or security headers.');
+  }
+  const missing = await fetchAsset(origin, `${base}_expo/static/missing-${buildId()}.js`, { Accept: 'text/html' });
+  requireValue(missing.status === 404, 'A missing FieldOps asset must return 404.');
+}
+
+function verifyFieldopsPwa(origin) {
+  const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '-c',
+    'playwright.fieldops.config.ts', '--project=fieldops-android-web', '--reporter=dot'], {
+    env: {
+      PATH: env.PATH, CI: 'true', HOME: env.HOME, ENV_FILE: '/dev/null', ENV_FILE_APPEND: '0',
+      FIELDOPS_BASE_URL: new URL(`${FIELDOPS_BASE_PATH}/`, origin).href, FIELDOPS_PWA_SMOKE: '1',
+    },
+    timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  requireValue(result.status === 0, 'FieldOps PWA install, scope, or offline shell readout failed.');
 }
 
 async function markerMatches(origin) {
@@ -491,6 +591,12 @@ async function readout() {
   const missing = await fetchAsset(origin, `/assets/missing-${buildId()}.js`, { Accept: 'text/html' });
   requireValue(missing.status === 404, 'A missing JavaScript asset must return 404.');
 
+  if (env.DEPLOY_ENV === 'dev') {
+    await verifyFieldops(origin);
+    verifyFieldopsPwa(origin);
+    requireValue(await markerMatches(origin), 'The DEV commit marker changed during the FieldOps readout.');
+    appendFileSync(env.GITHUB_STEP_SUMMARY, '\nFieldOps asset, header, PWA scope and offline shell readout passed.\n');
+  }
   await runDispatcherReadout(env, fixture => readDispatcher(origin, fixture));
   appendFileSync(env.GITHUB_STEP_SUMMARY,
     env.DEPLOY_ENV === 'stg'

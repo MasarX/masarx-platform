@@ -3,18 +3,21 @@ import path from "node:path";
 
 import { loadEnv } from "./scripts/utils/load-env.js";
 
-loadEnv();
+if (process.env.FIELDOPS_DEV_JOURNEY !== "1") loadEnv();
 
 const isCi = Boolean(process.env.CI);
 const hostedJourney = process.env.FIELDOPS_HOSTED_JOURNEY === "1";
+const { devJourneyTarget, fixtureDirectory } = require("./scripts/ci-hosted/fieldops-fixture.cjs");
+const devTarget = devJourneyTarget();
+if (devTarget && !hostedJourney) throw new Error("FIELDOPS_DEV_JOURNEY requires FIELDOPS_HOSTED_JOURNEY=1");
 
 function hostedJourneyConfig() {
   const temp = process.env.RUNNER_TEMP;
   if (!temp) throw new Error("FieldOps journey requires a runner temporary directory");
   const loopback = "127.0.0.1";
   const port = 8081;
-  const baseURL = `http://${loopback}:${port}`;
-  const backend = path.join(temp, "disposable-backend");
+  const baseURL = devTarget?.baseURL ?? `http://${loopback}:${port}`;
+  const backend = devTarget ? fixtureDirectory() : path.join(temp, "disposable-backend");
   const web = path.join(backend, "fieldops-web");
   const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
   return defineConfig({
@@ -31,7 +34,9 @@ function hostedJourneyConfig() {
       (["light", "dark"] as const).map(colorScheme => ({
         name: `${size}-${colorScheme}`,
         dependencies: ["auth"],
-        grepInvert: size === "desktop" && colorScheme === "light" ? /@auth\b/ : /@(auth|scan|today|policy|proof)\b/,
+        grepInvert: size === "desktop" && colorScheme === "light"
+          ? (devTarget ? /@(auth|proof)\b/ : /@auth\b/)
+          : /@(auth|scan|today|policy|proof)\b/,
         use: {
           viewport, colorScheme, hasTouch: size === "phone", storageState: path.join(backend, "driver-a.json"),
           launchOptions: size === "desktop" && colorScheme === "light" ? {
@@ -40,7 +45,7 @@ function hostedJourneyConfig() {
         },
       })))],
     use: { baseURL, browserName: "chromium", serviceWorkers: "block", trace: "off", video: "off", screenshot: "off" },
-    webServer: {
+    webServer: devTarget ? undefined : {
       command: `node scripts/frontend/serve-landing.js --skip-build --out ${JSON.stringify(web)} --port ${port}`,
       cwd: __dirname,
       env: { LANDING_HOST: loopback },

@@ -74,10 +74,7 @@ function run(argv = process.argv.slice(2), env = process.env, { prepareMapWorker
   const projectRoot = argv[0] === 'run:android'
     ? path.join(resolveFieldopsRepoRoot(), 'apps', 'fieldops')
     : fieldopsRoot;
-  const expoCliPath = path.join(projectRoot, 'node_modules', 'expo', 'bin', 'cli');
-  if (!fs.existsSync(expoCliPath)) {
-    throw new Error(`Missing FieldOps Expo CLI at ${expoCliPath}`);
-  }
+  const expoCliPath = require.resolve('expo/bin/cli', { paths: [projectRoot] });
   // Interactive start may open web later; native run:android/run:ios remain untouched.
   if (!argv[0] || argv[0] === 'start' || argv[0] === 'export') prepareMapWorker(projectRoot);
   const result = spawnSync(process.execPath, [expoCliPath, ...argv], {

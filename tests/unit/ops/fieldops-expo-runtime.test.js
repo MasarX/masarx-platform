@@ -102,7 +102,7 @@ describe('FieldOps Android checkout admission', () => {
       expect(runGit).toHaveBeenCalledWith(repoRoot, ['rev-parse', '--show-toplevel']);
       expect(spawnSync).toHaveBeenCalledWith(
         process.execPath,
-        [path.join(repoRoot, 'apps/fieldops/node_modules/expo/bin/cli'), 'run:android', '--no-bundler'],
+        [require.resolve('expo/bin/cli', { paths: [path.join(repoRoot, 'apps/fieldops')] }), 'run:android', '--no-bundler'],
         expect.objectContaining({ cwd: path.join(repoRoot, 'apps/fieldops') }),
       );
     } finally {

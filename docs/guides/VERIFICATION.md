@@ -29,12 +29,16 @@ SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
 
 ### FieldOps
 
-Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable backend, seed the generated driver accounts and export the web app. Run this in its journey step after that setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
+Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable loopback backend, seed two generated drivers and export the web app. Run this in its journey step after setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
 
 ```bash
 FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \
   npm run test:e2e:fieldops -- --reporter=json
 ```
+
+The DEV FieldOps web entry is `/fieldops/` on the configured Console V2 DEV origin. Existing installs need to open the new URL, sign in and reinstall the PWA if used. The [DEV deploy readout](../../scripts/deploy/console-v2-dev.mjs) checks both entry routes, exact asset bytes, MIME and headers, missing-asset status, service-worker scope and offline reload before admitting the version.
+
+For signed-in DEV qualification, add `FIELDOPS_DEV_JOURNEY=1` to the driver journey command on the protected DEV deploy runner. The target uses the deploy's origin, commit marker and backend. It requires a provisioned isolated synthetic tenant with two generated drivers and the driver fixture files in `$RUNNER_TEMP/dev-fieldops-fixture`. Have the provisioner retain custody of the tenant cleanup and verify cleanup after the run. The DEV target covers sign-in, stop isolation, tenant policy and scan persistence. Proof cases that change the global handover-mode lookup run on the disposable loopback backend. DEV fixture provisioning and teardown are still required before the deploy can run the signed-in target automatically. Record the signed-in DEV result before retiring the legacy route. [Console retirement step 6](https://github.com/MasarX/masarx-platform/issues/1727)
 
 For end-of-route cash, sign a cash drop for a synthetic single-currency route and verify the hand-back checklist reads the counted amount from the signed handover. For a synthetic route with collections in two currencies, open the checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance. For a historical handover without a currency on a mixed route, verify the stored count remains visible separately. For a synthetic collection with no currency on either the action or the shipment, compare `route_cash_totals` from the cash-drop resolver and the end-of-route reconciliation. Both should return the same collected amounts, including a separate entry with a null currency. Repeat with a currency in a different action payload branch that has no collected amount. The collection should still have a null currency. Verify the checklist directs the driver to dispatch to correct it and that the current cash-drop signer refuses to record a handover until the collection has a currency.
 
