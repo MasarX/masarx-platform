@@ -470,10 +470,17 @@ unzip() { printf 'unpacked\n'; }
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     const verdict = gate.steps.find(step => step.run === 'node scripts/ci-hosted/review-verdict.cjs');
-    expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
+    expect(gate.permissions).toEqual({ actions: 'read', contents: 'read', 'pull-requests': 'read' });
     expect(gate.env.DATABASE_REQUESTED)
       .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.database != 'false' }}");
-    expect(checkout.if).toBe("${{ always() && env.DATABASE_REQUESTED == 'true' }}");
+    expect(checkout.if).toBe("${{ always() && env.DATABASE_REQUESTED == 'true' && steps.prior-coverage.outputs.reuse != 'true' }}");
+    const prior = gate.steps.find(step => step.id === 'prior-coverage');
+    expect(prior.if).toContain('github.run_attempt > 1');
+    expect(prior.env).toEqual({ GH_TOKEN: '${{ github.token }}', RUN_HEAD: '${{ github.event.pull_request.head.sha || github.sha }}' });
+    expect(gate.steps.indexOf(prior)).toBeGreaterThan(gate.steps.indexOf(verdict));
+    expect(gate.steps.indexOf(prior)).toBeLessThan(gate.steps.indexOf(checkout));
+    expect(gate.steps.find(step => step.name === 'Accept previously verified database coverage').if)
+      .toBe("${{ !cancelled() && steps.prior-coverage.outputs.reuse == 'true' }}");
     expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
     expect(checkout.with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
       'supabase/tests/pgtap',
@@ -504,6 +511,53 @@ unzip() { printf 'unpacked\n'; }
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
+  });
+
+  test.each([
+    ['verified verdict-only evaluation', {}, true],
+    ['reuse recorded in the preceding attempt', { reused: true }, true],
+    ['failed prior coverage', { failed: true }, false],
+    ['producer re-execution', { reran: true }, false],
+    ['missing producer record', { missing: true }, false],
+    ['wrong head', { wrongHead: true }, false],
+    ['failed history request', { unavailable: true }, false],
+  ])('checks database evidence for %s', (_label, fixture, expected) => {
+    const { steps } = workflow.jobs['ci-gate'];
+    const check = steps.find(step => step.id === 'prior-coverage');
+    const program = check.run.split('\n').slice(1, -2).join('\n');
+    const head = 'a'.repeat(40);
+    const common = { run_id: 1, head_sha: head, status: 'completed' };
+    const coverage = steps.find(step => step.run === 'node scripts/ci-hosted/database-result.cjs');
+    const reused = steps.find(step => step.name === 'Accept previously verified database coverage');
+    const gate = { ...common, name: 'ci-gate', conclusion: 'failure', steps: [
+      { name: (fixture.reused ? reused : coverage).name, status: 'completed', conclusion: fixture.failed ? 'failure' : 'success' },
+    ] };
+    const producer = { ...common, name: 'Database pgTAP (1/6)', conclusion: 'success', started_at: '2026-12-01T01:00:00Z',
+      completed_at: '2026-12-01T01:05:00Z' };
+    const skipped = { ...common, name: 'Visual baselines', conclusion: 'skipped' };
+    const prior = [producer, skipped, gate];
+    const current = [
+      { ...producer, head_sha: fixture.wrongHead ? 'b'.repeat(40) : head,
+        started_at: fixture.reran ? '2026-12-02T01:00:00Z' : producer.started_at },
+      { ...skipped, started_at: '2026-12-02T01:00:00Z' },
+      { ...gate, status: 'in_progress', steps: [] },
+    ];
+    if (fixture.missing) current.shift();
+    const appendFileSync = jest.fn();
+    const spawnSync = jest.fn((command, [verb, endpoint]) => {
+      expect(command).toBe('gh');
+      expect(verb).toBe('api');
+      const attempt = endpoint.endsWith('/attempts/1/jobs?per_page=100') ? 1 : 2;
+      const jobs = (attempt === 1 ? prior : current).map(job => ({ ...job, run_attempt: attempt }));
+      return fixture.unavailable ? { status: 1 } : { status: 0, stdout: JSON.stringify({ jobs, total_count: jobs.length }) };
+    });
+    runInNewContext(program, {
+      require: id => id === 'node:fs' ? { appendFileSync } : { spawnSync },
+      process: { env: { GITHUB_REPOSITORY: 'fixture/repo', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '2',
+        RUN_HEAD: head, GITHUB_OUTPUT: 'output' } },
+      console: { log: jest.fn() },
+    }, { timeout: 1000 });
+    expect(appendFileSync.mock.calls).toEqual(expected ? [['output', 'reuse=true\n' ]] : []);
   });
 
   test('shares UI setup while keeping typecheck selection independent', () => {

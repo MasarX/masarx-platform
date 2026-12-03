@@ -941,6 +941,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     env:
@@ -1021,10 +1022,61 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci-hosted/review-verdict.cjs
+      - name: Find verified database coverage for this attempt
+        id: prior-coverage
+        if: ${{ !cancelled() && env.DATABASE_REQUESTED == 'true' && github.run_attempt > 1 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node - <<'NODE'
+          const { spawnSync } = require('node:child_process');
+          const { appendFileSync } = require('node:fs');
+          const { GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, RUN_HEAD, GITHUB_OUTPUT } = process.env;
+          const attempt = Number(GITHUB_RUN_ATTEMPT);
+          const readJobs = number => {
+            const endpoint = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${number}/jobs?per_page=100`;
+            const response = spawnSync('gh', ['api', endpoint], { encoding: 'utf8', timeout: 5000 });
+            if (response.status !== 0) throw new Error('Job history unavailable');
+            const { jobs, total_count } = JSON.parse(response.stdout);
+            if (total_count !== jobs.length || jobs.some(job => String(job.run_id) !== GITHUB_RUN_ID
+                || job.run_attempt !== number || job.head_sha !== RUN_HEAD)) {
+              throw new Error('Job history is incomplete or belongs to another run');
+            }
+            return jobs;
+          };
+          const producerExecutions = jobs => {
+            const producers = jobs.filter(job => job.name !== 'ci-gate');
+            if (!producers.length || new Set(producers.map(job => job.name)).size !== producers.length
+                || producers.some(job => job.status !== 'completed' || !job.conclusion
+                  || (job.conclusion !== 'skipped' && (!job.started_at || !job.completed_at)))) {
+              throw new Error('Producer executions are incomplete');
+            }
+            // GitHub assigns new job IDs to copied jobs and may change the start time of a skipped job.
+            return JSON.stringify(producers.map(job => job.conclusion === 'skipped'
+              ? [job.name, job.conclusion]
+              : [job.name, job.conclusion, job.started_at, job.completed_at]).sort());
+          };
+          try {
+            const prior = readJobs(attempt - 1);
+            const gates = prior.filter(job => job.name === 'ci-gate');
+            const verified = gates.length === 1 && gates[0].status === 'completed' && gates[0].steps?.some(step =>
+              step.status === 'completed' && step.conclusion === 'success' &&
+              ['Run tests: require database build and complete shard coverage', 'Accept previously verified database coverage'].includes(step.name));
+            if (verified && producerExecutions(prior) === producerExecutions(readJobs(attempt))) {
+              appendFileSync(GITHUB_OUTPUT, 'reuse=true\n');
+            }
+          } catch {
+            console.log('Verified database coverage could not be reused. Running the full coverage check.');
+          }
+          NODE
+      - name: Accept previously verified database coverage
+        if: ${{ !cancelled() && steps.prior-coverage.outputs.reuse == 'true' }}
+        run: echo 'Database coverage passed for the same producer executions in this workflow run.'
       # Run the trusted review verdict before checking out the candidate's database report code.
       - name: Check out the database coverage inventory
         id: database-checkout
-        if: ${{ always() && env.DATABASE_REQUESTED == 'true' }}
+        if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.prior-coverage.outputs.reuse != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ github.sha }}
