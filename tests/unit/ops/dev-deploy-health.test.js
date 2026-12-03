@@ -39,6 +39,26 @@ test('checks only dev deployments from main, after every deploy job and the rend
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
 
+test('DEV database jobs run in sequence, including when the label probe fails or skips', () => {
+  const ordered = ['database', 'label-render-probe', 'console-v2', 'dev-health', 'api-caller-proof', 'signed-in-journeys'];
+  for (const [index, job] of ordered.slice(1).entries()) {
+    expect([deploy.jobs[job].needs].flat()).toContain(ordered[index]);
+  }
+  expect(deploy.jobs['console-v2'].if).toContain('!cancelled()');
+  expect(deploy.jobs['console-v2'].if).not.toMatch(/needs\.label-render-probe|success\(\)/);
+});
+
+test('DEV apply, diagnostics and manual database jobs share the non-cancelling release queue', () => {
+  const lock = { group: 'dev-release', 'cancel-in-progress': false, queue: 'max' };
+  expect(deploy.concurrency).toEqual({
+    ...lock,
+    group: `\${{ (inputs.environment || 'dev') == 'dev' && '${lock.group}' || format('deploy-run-{0}', github.run_id) }}`,
+  });
+  for (const file of ['dev-sweep-users.yml', 'dev-outbound-probe.yml']) {
+    expect(parse(readFileSync(join(workflows, file), 'utf8')).concurrency).toEqual(lock);
+  }
+});
+
 test('grants issue writes only to the reporter for a failed or cancelled main push of the deploy workflow', () => {
   expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
