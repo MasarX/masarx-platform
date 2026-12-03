@@ -40,6 +40,8 @@ For end-of-route cash, sign a cash drop for a synthetic single-currency route an
 
 Gap: the runners use separate configurations and fixtures, with no single launcher or combined JSON report; tracked in [#1148](https://github.com/MasarX/masarx-platform/issues/1148).
 
+For supervisor approvals, use a synthetic tenant supervisor with the active supervisor role. Open Approvals, select a pending route change or incident, and save an approval, clarification request or rejection with a reason. Check the result in English and Arabic, then reload and confirm the item has left Approvals and any route review task has cleared. Verify the exact saved action against the receipt and check its linked audit row for the reason and authenticated actor. A clarification request records the review disposition. The flow has no notification step. Hosted coverage is tracked in [#1704](https://github.com/MasarX/masarx-platform/issues/1704).
+
 ## Core journeys
 
 The [sweep roles](../../config/dev/sweep-roles.json) define the finance viewer, dispatcher and sender scopes used in the signed-in web checks.

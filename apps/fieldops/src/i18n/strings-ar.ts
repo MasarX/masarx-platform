@@ -1,5 +1,40 @@
 import type { FieldOpsStrings } from "./strings-en";
 export const AR_STRINGS: FieldOpsStrings = {
+  supervisorQueue: {
+    title: "الموافقات",
+    pending: "قيد المراجعة: {count}",
+    loadFailed: "تعذّر تحميل قائمة الموافقات.",
+    empty: "لا توجد موافقات للمراجعة.",
+    now: "الآن",
+    minutes: "{count} د",
+    rowLabel: "{kind} من {driver}",
+    kinds: {
+      cod_variance: "فرق في التحصيل النقدي",
+      route_change: "تغيير المسار",
+      fail_reattempt: "إعادة المحاولة بعد التعذّر",
+      incident: "مراجعة بلاغ",
+      void_pod: "إلغاء إثبات التسليم",
+      edit_cod: "تعديل مبلغ التحصيل",
+    },
+    actions: {
+      approve: "موافقة",
+      clarify: "طلب توضيح",
+      reject: "رفض",
+    },
+    save: "حفظ القرار",
+    refresh: "تحديث القائمة",
+    outcomes: {
+      approve: "تم حفظ الموافقة.",
+      clarify: "تم حفظ قرار طلب التوضيح.",
+      reject: "تم حفظ الرفض.",
+    },
+    reason: "السبب (مطلوب)",
+    reasonPlaceholder: "أدخل سبب هذا القرار",
+    reasonRequired: "أدخل سببًا لحفظ القرار.",
+    saving: "جارٍ حفظ القرار…",
+    saveFailed: "تعذّر تأكيد القرار. تحقّق من الاتصال أو أعد تحميل القائمة وحاول مجددًا.",
+    refreshFailed: "تعذّر تحديث القائمة.",
+  },
   routeReadAccess: {
     title: "الوصول مرفوض",
     message: "اختر دورًا مصرحًا به أو اطلب صلاحية الوصول من المسؤول.",

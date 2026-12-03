@@ -985,15 +985,6 @@ function SupervisorDemo({
       activeId={activeId}
       forceLayout="split"
       onSelectItem={setActiveId}
-      onApprove={() => {
-        /* no-op */
-      }}
-      onClarify={() => {
-        /* no-op */
-      }}
-      onReject={() => {
-        /* no-op */
-      }}
     />
   );
 }

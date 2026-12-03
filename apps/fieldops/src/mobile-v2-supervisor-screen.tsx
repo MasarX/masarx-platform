@@ -21,6 +21,9 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -55,15 +58,18 @@ export interface MobileV2SupervisorItem {
   readonly detail: string;
 }
 
+export type MobileV2SupervisorAction = "approve" | "clarify" | "reject";
+
 export interface MobileV2SupervisorScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   readonly supervisorName: string;
   readonly queue: ReadonlyArray<MobileV2SupervisorItem>;
   readonly activeId: string | null;
   readonly onSelectItem?: (id: string) => void;
-  readonly onApprove?: (id: string) => void;
-  readonly onClarify?: (id: string) => void;
-  readonly onReject?: (id: string) => void;
+  /** Resolves after the write is confirmed, with whether the queue refreshed. */
+  readonly onDecide?: (id: string, action: MobileV2SupervisorAction, reason: string) => Promise<boolean>;
+  readonly onRefresh?: () => void;
   /**
    * Optional explicit two-column layout override; when omitted the
    * component picks the split when width >= 720. Tests pass this
@@ -74,18 +80,17 @@ export interface MobileV2SupervisorScreenProps {
 }
 
 interface KindMeta {
-  readonly label: string;
   readonly icon: MobileV2IconName;
   readonly tone: FxChipTone;
 }
 
 const KIND_META: Readonly<Record<MobileV2SupervisorKind, KindMeta>> = Object.freeze({
-  cod_variance: Object.freeze({ label: "COD variance", icon: "cash", tone: "warning" }),
-  route_change: Object.freeze({ label: "Route change", icon: "route", tone: "info" }),
-  fail_reattempt: Object.freeze({ label: "Fail re-attempt", icon: "refresh", tone: "warning" }),
-  incident: Object.freeze({ label: "Incident review", icon: "alert", tone: "danger" }),
-  void_pod: Object.freeze({ label: "Void POD", icon: "x", tone: "danger" }),
-  edit_cod: Object.freeze({ label: "Edit COD", icon: "cash", tone: "warning" }),
+  cod_variance: Object.freeze({ icon: "cash", tone: "warning" }),
+  route_change: Object.freeze({ icon: "route", tone: "info" }),
+  fail_reattempt: Object.freeze({ icon: "refresh", tone: "warning" }),
+  incident: Object.freeze({ icon: "alert", tone: "danger" }),
+  void_pod: Object.freeze({ icon: "x", tone: "danger" }),
+  edit_cod: Object.freeze({ icon: "cash", tone: "warning" }),
 });
 
 function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string; fg: string } {
@@ -105,27 +110,22 @@ function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string
   }
 }
 
-function formatAgeMin(atMs: number): string {
-  if (!Number.isFinite(atMs)) return "—";
-  const delta = Date.now() - atMs;
-  if (delta < 60_000) return "now";
-  return `${Math.floor(delta / 60_000)}m`;
-}
-
 function QueueRow(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem;
   readonly selected: boolean;
+  readonly copy: FieldOpsStrings["supervisorQueue"];
+  readonly age: string;
   readonly onPress?: () => void;
 }): React.ReactElement {
-  const { theme: t, item, selected } = props;
+  const { theme: t, item, selected, copy } = props;
   const meta = KIND_META[item.kind];
   const colors = resolveSoftColors(t, meta.tone);
   return (
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${meta.label} from ${item.driver}`}
+      accessibilityLabel={copy.rowLabel.replace("{kind}", copy.kinds[item.kind]).replace("{driver}", () => item.driver)}
       accessibilityState={{ selected }}
       style={{
         backgroundColor: selected ? t.accentSoft : t.surface,
@@ -160,7 +160,7 @@ function QueueRow(props: {
           }}
           numberOfLines={1}
         >
-          {meta.label}
+          {copy.kinds[item.kind]}
         </Text>
         <Text
           style={{
@@ -179,7 +179,7 @@ function QueueRow(props: {
             fontFamily: MOBILE_V2_FONT_MONO,
           }}
         >
-          {formatAgeMin(item.atMs)}
+          {props.age}
         </Text>
       </FxCol>
     </Pressable>
@@ -189,11 +189,11 @@ function QueueRow(props: {
 function DetailColumn(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem | null;
-  readonly onApprove?: (id: string) => void;
-  readonly onClarify?: (id: string) => void;
-  readonly onReject?: (id: string) => void;
+  readonly copy: FieldOpsStrings["supervisorQueue"];
+  readonly age: string;
+  readonly onAction: (id: string, action: MobileV2SupervisorAction) => void;
 }): React.ReactElement {
-  const { theme: t, item } = props;
+  const { theme: t, item, copy } = props;
   if (item === null) {
     return (
       <FxCard theme={t} padding={20}>
@@ -205,7 +205,7 @@ function DetailColumn(props: {
             textAlign: "center",
           }}
         >
-          Pick an item from the queue to review.
+          {copy.empty}
         </Text>
       </FxCard>
     );
@@ -226,7 +226,7 @@ function DetailColumn(props: {
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              {meta.label}
+              {copy.kinds[item.kind]}
             </Text>
             <Text
               style={{
@@ -249,7 +249,7 @@ function DetailColumn(props: {
             </Text>
           </FxCol>
           <FxChip theme={t} tone={meta.tone} dense>
-            {formatAgeMin(item.atMs)}
+            {props.age}
           </FxChip>
         </FxRow>
         <Text
@@ -270,30 +270,27 @@ function DetailColumn(props: {
           variant="success"
           full
           icon="check"
-          onPress={() => props.onApprove?.(item.id)}
-          accessibilityLabel={`Approve ${meta.label} from ${item.driver}`}
+          onPress={() => props.onAction(item.id, "approve")}
         >
-          Approve
+          {copy.actions.approve}
         </FxButton>
         <FxButton
           theme={t}
           variant="ghost"
           full
           icon="message"
-          onPress={() => props.onClarify?.(item.id)}
-          accessibilityLabel={`Ask for clarification from ${item.driver}`}
+          onPress={() => props.onAction(item.id, "clarify")}
         >
-          Ask for clarification
+          {copy.actions.clarify}
         </FxButton>
         <FxButton
           theme={t}
           variant="danger"
           full
           icon="x"
-          onPress={() => props.onReject?.(item.id)}
-          accessibilityLabel={`Reject ${meta.label} from ${item.driver}`}
+          onPress={() => props.onAction(item.id, "reject")}
         >
-          Reject
+          {copy.actions.reject}
         </FxButton>
       </FxCol>
     </FxCol>
@@ -303,7 +300,51 @@ function DetailColumn(props: {
 export function MobileV2SupervisorScreen(
   props: MobileV2SupervisorScreenProps,
 ): React.ReactElement {
-  const { theme, queue } = props;
+  const { theme, queue, onDecide } = props;
+  const locale = resolveLocaleCode(props.locale);
+  const copy = getStrings(locale).supervisorQueue;
+  const [draft, setDraft] = React.useState<{ id: string; action: MobileV2SupervisorAction } | null>(null);
+  const [reason, setReason] = React.useState("");
+  const [pending, setPending] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const [result, setResult] = React.useState<{ id: string; action: MobileV2SupervisorAction; refreshed: boolean } | null>(null);
+  const submitting = React.useRef(false);
+
+  function openDecision(id: string, action: MobileV2SupervisorAction) {
+    if (!onDecide || submitting.current) return;
+    setReason("");
+    setFailed(false);
+    setResult(null);
+    setDraft({ id, action });
+  }
+
+  async function confirmDecision() {
+    const cleanedReason = reason.trim();
+    if (!draft || !onDecide || !cleanedReason || submitting.current) return;
+
+    submitting.current = true;
+    setPending(true);
+    setFailed(false);
+    try {
+      const refreshed = await onDecide(draft.id, draft.action, cleanedReason);
+      setResult({ id: draft.id, action: draft.action, refreshed });
+      setDraft(null);
+    } catch {
+      setFailed(true);
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  }
+
+  function formatAge(atMs: number) {
+    if (!Number.isFinite(atMs)) return "—";
+    const elapsed = Date.now() - atMs;
+    if (elapsed < 60_000) return copy.now;
+    const minutes = formatNumber(STATIC_NUMERAL_SYSTEM, Math.floor(elapsed / 60_000), locale);
+    return copy.minutes.replace("{count}", minutes);
+  }
+
   const { width } = useWindowDimensions();
   const layout: "stack" | "split" =
     props.forceLayout !== undefined ? props.forceLayout : width >= 720 ? "split" : "stack";
@@ -312,6 +353,16 @@ export function MobileV2SupervisorScreen(
     if (props.activeId === null) return queue.length > 0 ? queue[0]! : null;
     return queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
   }, [props.activeId, queue]);
+  const refreshFailed = result !== null && !result.refreshed && queue.some((item) => item.id === result.id);
+  const detail = (
+    <DetailColumn
+      theme={theme}
+      item={activeItem}
+      copy={copy}
+      age={activeItem ? formatAge(activeItem.atMs) : ""}
+      onAction={openDecision}
+    />
+  );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -326,6 +377,18 @@ export function MobileV2SupervisorScreen(
 
           The host should re-surface that via the AppBar `right` prop. */}
 
+      {result ? (
+        <FxCol gap={MOBILE_V2_SPACING.xs} style={{ padding: MOBILE_V2_SPACING.md }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
+            {copy.outcomes[result.action]}{refreshFailed ? " " + copy.refreshFailed : ""}
+          </Text>
+          {refreshFailed ? (
+            <FxButton theme={theme} variant="ghost" onPress={props.onRefresh}>
+              {copy.refresh}
+            </FxButton>
+          ) : null}
+        </FxCol>
+      ) : null}
       {layout === "split" ? (
         // Use explicit flex ratios (2 + 3 = 5 → left 40% / right 60%)
         // instead of `width: "40%"` on the left ScrollView. In React
@@ -347,6 +410,8 @@ export function MobileV2SupervisorScreen(
                 key={q.id}
                 theme={theme}
                 item={q}
+                copy={copy}
+                age={formatAge(q.atMs)}
                 selected={activeItem !== null && activeItem.id === q.id}
                 onPress={() => props.onSelectItem?.(q.id)}
               />
@@ -356,13 +421,7 @@ export function MobileV2SupervisorScreen(
             style={{ flex: 3, flexShrink: 1, minWidth: 0, backgroundColor: theme.bg }}
             contentContainerStyle={{ padding: 14 }}
           >
-            <DetailColumn
-              theme={theme}
-              item={activeItem}
-              onApprove={props.onApprove}
-              onClarify={props.onClarify}
-              onReject={props.onReject}
-            />
+            {detail}
           </ScrollView>
         </View>
       ) : (
@@ -379,6 +438,8 @@ export function MobileV2SupervisorScreen(
                 key={q.id}
                 theme={theme}
                 item={q}
+                copy={copy}
+                age={formatAge(q.atMs)}
                 selected={activeItem !== null && activeItem.id === q.id}
                 onPress={() => props.onSelectItem?.(q.id)}
               />
@@ -386,16 +447,28 @@ export function MobileV2SupervisorScreen(
           </View>
           {/* Detail */}
           <View style={{ padding: 14, rowGap: MOBILE_V2_SPACING["2xl"] }}>
-            <DetailColumn
-              theme={theme}
-              item={activeItem}
-              onApprove={props.onApprove}
-              onClarify={props.onClarify}
-              onReject={props.onReject}
-            />
+            {detail}
           </View>
         </ScrollView>
       )}
+      {draft ? (
+        <MobileV2NoteSheet
+          theme={theme}
+          visible
+          title={copy.actions[draft.action]}
+          prompt={copy.reason}
+          placeholder={copy.reasonPlaceholder}
+          requiredMessage={copy.reasonRequired}
+          errorMessage={failed ? copy.saveFailed : undefined}
+          value={reason}
+          onChangeValue={setReason}
+          confirmLabel={pending ? copy.saving : copy.save}
+          destructive={draft.action === "reject"}
+          pending={pending}
+          onClose={() => { if (!submitting.current) setDraft(null); }}
+          onConfirm={() => { void confirmDecision(); }}
+        />
+      ) : null}
     </View>
   );
 }
