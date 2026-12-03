@@ -13,33 +13,51 @@ function choiceModule() {
   return require("../../../apps/fieldops/src/mobile-v2-stop-parcel-status") as typeof import("../../../apps/fieldops/src/mobile-v2-stop-parcel-status");
 }
 
+// The pickup and delivery stops of one shipment list the same parcel ids.
+const PICKUP_STOP = "1b6f4c0e-8a2d-4f37-9e15-3c7a0d2b9f01";
+const DELIVERY_STOP = "1b6f4c0e-8a2d-4f37-9e15-3c7a0d2b9f02";
+
 describe("resolveMobileV2StopParcelChoice (#1718)", () => {
-  test("holds the second parcel when the driver picked it", () => {
-    const choice = choiceModule().resolveMobileV2StopParcelChoice([FIRST, SECOND], SECOND.id);
+  test("holds the second parcel when the driver picked it on this stop", () => {
+    const choice = choiceModule().resolveMobileV2StopParcelChoice(
+      DELIVERY_STOP, [FIRST, SECOND], { stopId: DELIVERY_STOP, parcelId: SECOND.id },
+    );
     expect(choice).toEqual({ kind: "parcel", parcel: SECOND });
   });
 
   test("takes the only parcel without a pick", () => {
-    expect(choiceModule().resolveMobileV2StopParcelChoice([SECOND], null)).toEqual({ kind: "parcel", parcel: SECOND });
+    expect(choiceModule().resolveMobileV2StopParcelChoice(DELIVERY_STOP, [SECOND], null)).toEqual({ kind: "parcel", parcel: SECOND });
   });
 
   test("asks for a pick when several parcels and none is selected", () => {
     const { resolveMobileV2StopParcelChoice } = choiceModule();
-    expect(resolveMobileV2StopParcelChoice([FIRST, SECOND], null)).toEqual({ kind: "pick" });
-    // A selection left over from another stop matches no parcel here.
-    expect(resolveMobileV2StopParcelChoice([FIRST, SECOND], "7d0c3a52-1f4e-4b8a-9c11-2a6f0e5b7c99")).toEqual({ kind: "pick" });
+    expect(resolveMobileV2StopParcelChoice(DELIVERY_STOP, [FIRST, SECOND], null)).toEqual({ kind: "pick" });
+    // The stop's parcel list reloaded without the picked parcel.
+    expect(resolveMobileV2StopParcelChoice(
+      DELIVERY_STOP, [FIRST, SECOND], { stopId: DELIVERY_STOP, parcelId: "7d0c3a52-1f4e-4b8a-9c11-2a6f0e5b7c99" },
+    )).toEqual({ kind: "pick" });
+  });
+
+  test("a pick on another stop of the same shipment does not carry over", () => {
+    const { resolveMobileV2SelectedStopParcelId, resolveMobileV2StopParcelChoice } = choiceModule();
+    const pickedAtPickup = { stopId: PICKUP_STOP, parcelId: SECOND.id };
+    expect(resolveMobileV2StopParcelChoice(DELIVERY_STOP, [FIRST, SECOND], pickedAtPickup)).toEqual({ kind: "pick" });
+    expect(resolveMobileV2SelectedStopParcelId(DELIVERY_STOP, pickedAtPickup)).toBeNull();
+    expect(resolveMobileV2SelectedStopParcelId(PICKUP_STOP, pickedAtPickup)).toBe(SECOND.id);
   });
 
   test("reports a stop with no parcels", () => {
-    expect(choiceModule().resolveMobileV2StopParcelChoice([], null)).toEqual({ kind: "none" });
+    expect(choiceModule().resolveMobileV2StopParcelChoice(DELIVERY_STOP, [], null)).toEqual({ kind: "none" });
   });
 });
 
-describe("FieldOps catalogs: pick-a-parcel prompt (#1718)", () => {
-  test("has English and hand-written Arabic copy", () => {
+describe("FieldOps catalogs: Damage hold parcel prompts (#1718)", () => {
+  test("have English and hand-written Arabic copy", () => {
     const { EN_STRINGS, AR_STRINGS } = require("../../../apps/fieldops/src/i18n") as typeof import("../../../apps/fieldops/src/i18n");
     expect(EN_STRINGS.stop.pickDamagedParcel).toBe("Tap the damaged parcel first, then report it");
     expect(AR_STRINGS.stop.pickDamagedParcel).toBe("اضغط على الطرد التالف أولًا، ثم أبلغ عنه");
+    expect(EN_STRINGS.stop.noParcelToHold).toBe("This stop has no parcel to hold");
+    expect(AR_STRINGS.stop.noParcelToHold).toBe("لا يوجد طرد في هذه المحطة لحجزه");
   });
 });
 

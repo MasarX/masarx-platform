@@ -98,7 +98,11 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import { MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
-import { resolveMobileV2StopParcelChoice } from "./mobile-v2-stop-parcel-status";
+import {
+  resolveMobileV2SelectedStopParcelId,
+  resolveMobileV2StopParcelChoice,
+  type MobileV2StopParcelSelection,
+} from "./mobile-v2-stop-parcel-status";
 import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
@@ -881,8 +885,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [incidentStopId, setIncidentStopId] = React.useState<string | null>(null);
   const [damageHoldSheetOpen, setDamageHoldSheetOpen] = React.useState(false);
   const [damageHoldParcelId, setDamageHoldParcelId] = React.useState<string | null>(null);
-  // Parcel the driver tapped on the stop screen; an id from another stop matches nothing there.
-  const [selectedStopParcelId, setSelectedStopParcelId] = React.useState<string | null>(null);
+  // #1718: the parcel the driver tapped, keyed to its stop so a pick never carries to another stop.
+  const [stopParcelSelection, setStopParcelSelection] = React.useState<MobileV2StopParcelSelection | null>(null);
   const [damageHoldParcelLabel, setDamageHoldParcelLabel] = React.useState<string | null>(null);
   const [damageHoldSeverityId, setDamageHoldSeverityId] = React.useState<string | null>(null);
   const [damageHoldNote, setDamageHoldNote] = React.useState("");
@@ -2869,11 +2873,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
-    const choice = resolveMobileV2StopParcelChoice(liveStop.parcels, selectedStopParcelId);
+    const choice = resolveMobileV2StopParcelChoice(activeStopId, liveStop.parcels, stopParcelSelection);
     if (choice.kind === "none") {
       setToast({
         id: `damage-hold-no-parcel-${Date.now()}`,
-        message: "This stop has no parcel to hold",
+        message: strings.stop.noParcelToHold,
         kind: "warning",
       });
       return;
@@ -2895,7 +2899,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     setDamageHoldSheetOpen(true);
-  }, [damageHoldPolicy.severities, liveStop.parcels, selectedStopParcelId, strings.stop.pickDamagedParcel]);
+  }, [activeStopId, damageHoldPolicy.severities, liveStop.parcels, stopParcelSelection, strings.stop]);
 
   const openRescheduleForActiveStop = React.useCallback((): void => {
     if (activeStopTerminalState !== null) {
@@ -3088,6 +3092,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       },
       {
         onSuccess: async (write) => {
+          // The held parcel's pick is spent; the next hold asks again.
+          setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
             // The stop-detail refetch renders the parcel as damaged from the open hold.
@@ -6769,8 +6775,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
-            selectedParcelId={selectedStopParcelId}
-            onParcelPress={setSelectedStopParcelId}
+            selectedParcelId={resolveMobileV2SelectedStopParcelId(activeStopId, stopParcelSelection)}
+            onParcelPress={(parcelId) => setStopParcelSelection({ stopId: activeStopId, parcelId })}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
             onProofPress={() => {

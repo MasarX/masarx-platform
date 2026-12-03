@@ -145,7 +145,7 @@ export interface MobileV2StopScreenProps {
   readonly onCopyAddress?: () => void;
   readonly onShareAddress?: () => void;
   readonly onScanParcel?: () => void;
-  /** Tap a parcel to open its detail. Parcel status renders only from the stop read-back. */
+  /** Tap a parcel to select it for parcel actions such as Damage hold; the caller passes it back as `selectedParcelId`. Parcel status renders only from the stop read-back. */
   readonly onParcelPress?: (parcelId: string) => void;
   /** Persisted id of the parcel the driver tapped; its row renders as selected and parcel actions such as Damage hold act on it. */
   readonly selectedParcelId?: string | null;

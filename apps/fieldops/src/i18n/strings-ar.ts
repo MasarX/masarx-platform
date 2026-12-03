@@ -953,6 +953,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     scanToVerify: "امسح للتحقق",
     reportDamagedParcel: "الإبلاغ عن طرد تالف",
     pickDamagedParcel: "اضغط على الطرد التالف أولًا، ثم أبلغ عنه",
+    noParcelToHold: "لا يوجد طرد في هذه المحطة لحجزه",
     rescheduleDelivery: "إعادة جدولة التسليم",
     codCollection: "تحصيل الدفع عند الاستلام",
     collectionConfirmed: "تم تأكيد التحصيل",

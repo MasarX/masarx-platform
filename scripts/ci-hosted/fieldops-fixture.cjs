@@ -58,7 +58,7 @@ async function seed(db, values, stage) {
   });
   stage('create generated Auth accounts');
   const drivers = [];
-  for (const label of ['A', 'B']) {
+  for (const label of ['A', 'B', 'C']) {
     const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
     const password = randomBytes(24).toString('base64url') + 'A1!';
     const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
@@ -69,9 +69,11 @@ async function seed(db, values, stage) {
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
   const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
   assert.equal(actors.driverUserId, drivers[0].id);
-  await createUser(db, organizationId, drivers[1].email, {
-    id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
-  });
+  for (const driver of drivers.slice(1)) {
+    await createUser(db, organizationId, driver.email, {
+      id: driver.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: driver.fullName,
+    });
+  }
   await setServiceContext(db, operatorUserId, organizationId);
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
@@ -119,7 +121,8 @@ async function seed(db, values, stage) {
   for (const [index, driver] of drivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
-    const boxCount = index === 0 ? 2 : 1;
+    // Driver C's two-parcel stop serves the @damage case.
+    const boxCount = index === 1 ? 1 : 2;
     await setServiceContext(db, operatorUserId, organizationId);
     const { rows: [{ shipment }] } = await db.query(
       'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
@@ -166,7 +169,7 @@ async function seed(db, values, stage) {
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
   }
-  stage('verify effective stop parcel scan policy for both drivers');
+  stage('verify effective stop parcel scan policy for every driver');
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
     const { rows: [resolved] } = await db.query(
@@ -296,7 +299,7 @@ async function main() {
       await onboardDrivers(db, fixture, value => { stage = value; });
       stage = 'commit generated driver onboarding';
       await db.query('COMMIT');
-      console.log('FieldOps onboarding readback verified for both generated drivers.');
+      console.log('FieldOps onboarding readback verified for every generated driver.');
     } else {
       stage = 'apply and read back tenant attestation policy';
       assert(command === 'attestation' && ['enforce', 'off'].includes(mode));
