@@ -5,6 +5,6 @@ test("Portal amends a shipment and verifies the saved change", async ({ page }, 
   await exerciseShipmentChange(page, testInfo, "portal", "modify");
 });
 
-test("Portal soft-cancels an eligible shipment and blocks expired cancellation", async ({ page }, testInfo) => {
+test("Portal soft-cancels an eligible shipment and blocks expired cancellation", { tag: "@portal-cancel" }, async ({ page }, testInfo) => {
   await exerciseShipmentChange(page, testInfo, "portal", "cancel");
 });

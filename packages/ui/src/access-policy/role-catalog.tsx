@@ -272,7 +272,7 @@ export function RoleCatalog({
               </div>
               <div className="flex items-center justify-between border-t border-ui-border pt-3">
                 <div className="text-xs text-ui-muted">
-                  {selectedRole.capability_keys?.length ?? 0} assigned
+                  {t("roles.assignedCount", { count: selectedRole.capability_keys?.length ?? 0 })}
                 </div>
                 <Button
                   type="button"

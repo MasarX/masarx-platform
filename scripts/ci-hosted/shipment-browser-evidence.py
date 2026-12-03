@@ -44,8 +44,10 @@ def main():
         result = destination / trace.parent.name
         result.mkdir(parents=True, exist_ok=True)
         save_trace(trace, result / "trace.zip")
-        for screenshot in trace.parent.glob("test-failed-*.png"):
-            (result / screenshot.name).write_bytes(screenshot.read_bytes())
+    for screenshot in sorted(source.glob("*/test-failed-*.png")):
+        result = destination / screenshot.parent.name
+        result.mkdir(parents=True, exist_ok=True)
+        (result / screenshot.name).write_bytes(screenshot.read_bytes())
 
 
 if __name__ == "__main__":

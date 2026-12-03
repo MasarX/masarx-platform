@@ -23,6 +23,7 @@ beforeAll(async () => {
       './marketplace-participant-review-form': { MarketplaceParticipantReviewForm: formType },
       './utils': { formatUiError: (_error, fallback) => fallback },
       './capabilities': { hasCapability: () => true, resolveCapabilitySet: () => [] },
+      './i18n': require('../../utils/ui-translator'),
     };
     if (!(specifier in modules)) throw new Error(`Unexpected import: ${specifier}`);
     return modules[specifier];

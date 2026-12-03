@@ -54,11 +54,36 @@ For a suite that needs unavailable infrastructure, record its scope, owning lead
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
 
+### Provider certification
+
+Use [Provider certification](../../.github/workflows/provider-certification.yml) on the default
+branch. The workflow also runs weekly. It executes the
+[two registered suites](../../config/ci/provider-certification.json) against provider sandboxes
+using a disposable PostgreSQL fixture for adapter settings. PRs and merge groups exercise the
+secret-free runner contract in Unit Jest. The live workflow reports separately from `ci-gate`.
+
+Configure the `provider-certification` GitHub environment for the default branch only. Define
+the following names as environment secrets and keep those names unset at repository and
+organization scope. For each provider, verify the vendor's sandbox origin before recording
+it as `*_APPROVED_ORIGIN`. Set `*_ORIGIN` to that same HTTPS origin. The runner requires an
+exact match and sends the request only to the registered path on that origin.
+
+| Provider | Environment secrets | Account and fixture |
+| --- | --- | --- |
+| 360dialog | `CERT_360DIALOG_ORIGIN`, `CERT_360DIALOG_APPROVED_ORIGIN`, `CERT_360DIALOG_API_KEY`, `CERT_360DIALOG_RECIPIENT` | Use a sandbox key tied to a dedicated, project-controlled WhatsApp test number. The sandbox quota is 25 requests. If the freeform window has closed, reopen it from that test number before dispatch. |
+| LogesTechs | `CERT_LOGESTECHS_ORIGIN`, `CERT_LOGESTECHS_APPROVED_ORIGIN`, `CERT_LOGESTECHS_COMPANY_ID`, `CERT_LOGESTECHS_USERNAME`, `CERT_LOGESTECHS_PASSWORD` | Require a vendor-confirmed, no-charge sandbox under its own HTTPS subdomain with the legacy by-email shipment endpoint, a dedicated company and customer login, and disabled delivery, notifications and billing. The public API reference describes API-key authentication on a different endpoint. |
+
+Missing credentials, skipped assertions and missing message or shipment receipts fail the
+provider job. Its `result.json` records the commit, run attempt and assertion count without
+storing raw provider or Jest output. Record both passing artifacts on
+[#134](https://github.com/MasarX/masarx-platform/issues/134) before removing the suite
+quarantine and before the first production release.
+
 ### FieldOps native Android
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
-[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on affected pull requests
-and every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on pull requests when each job’s inputs change
+and runs both jobs on every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
 
@@ -154,11 +179,26 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
+The six **Database pgTAP** jobs run the Jest integration inventory after pgTAP
+against a pristine, isolated Supabase snapshot. Hosted CI uses
+`test:integration:cloud`'s runner and shares its [Jest configuration](../../config/tooling/jest.config.js)
+with `test:integration`. The CI gate checks that every suite reports exactly once
+and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
+
+The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
+sign in through the disposable stack's loopback gateway. They check that Integration
+Plugin Studio parses a nested webhook sample without saving a draft and Resource
+Import Studio reads a prepared import run. Both Studios use the Edge worker's
+configured gateway. On a projection or import RPC failure, use the correlation
+ID to find the structured log and its allowed upstream error code.
+
 ---
 
 ### 4) Edge Smoke Tests (cloud)
 
-Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it.
+Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
+
+Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. Each request has a 5-second timeout. Network failures and HTTP 502, 503 or 504 without `sb-error-code` allow up to two retries, after 250 ms and 500 ms. The tracing header is for diagnostics. The handler response check below provides invocation evidence.
 
 After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
@@ -287,10 +327,11 @@ connection file, including the seeded accounts and records.
 The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
-cancellations, the expired cancellation guard and audit attribution. Both
-specs run once per selected run, with zero retries, in the same hosted job as
-the FieldOps driver journey. Repeated merge-group and nightly runs provide
-stability evidence. Failure artifacts retain the tested commit, screenshots
+cancellations, the expired cancellation guard and audit attribution. The
+specs run on affected pull requests and every merge group in the same hosted
+job as the FieldOps driver journey. Each job runs ten independent Portal
+cancellation cases with fresh fixtures and zero retries. Failure artifacts
+retain the tested commit, screenshots
 and a Playwright action trace with network and credential-bearing fields
 removed for one day.
 

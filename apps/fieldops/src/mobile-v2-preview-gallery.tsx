@@ -11,7 +11,8 @@
 // gallery resolves data via RPC the same way as PreviewBody.
 
 import * as React from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -171,6 +172,8 @@ import {
   MOBILE_V2_PREVIEW_PROFILE,
   MOBILE_V2_PREVIEW_NAV,
 } from "./fixtures";
+
+const Text = createFieldOpsText(NativeText);
 
 interface GalleryEntry {
   readonly id: string;

@@ -36,9 +36,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
           node scripts/ci-hosted/disposable-backend.cjs start
-      - name: Install lockfile-selected Chromium
-        id: browser
-        uses: ./.github/actions/ci-chromium
       - name: Seed generated drivers and read back the tenant attestation policy
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
@@ -76,8 +73,17 @@ jobs:
           }
           console.log('FieldOps export bound the disposable public backend configuration');
           NODE
+      - name: Install lockfile-selected Chromium
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+      - name: Report Chromium install failure
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
+        run: |
+          echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
+          exit 1
       - name: Run the FieldOps driver journey
         id: journey
+        if: steps.chromium.outcome == 'success'
         env:
           FIELDOPS_HOSTED_JOURNEY: '1'
           FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -86,7 +92,7 @@ jobs:
             sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'
       - name: Build Console and Portal against the disposable backend
         id: shipment_build
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           NEXT_PUBLIC_AUTH_METHODS: password
           NEXT_PUBLIC_LOCALE: en

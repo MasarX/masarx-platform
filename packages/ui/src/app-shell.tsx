@@ -130,7 +130,7 @@ function AppShellBreadcrumbs() {
 
   return (
     <nav aria-label={t("breadcrumb")} data-testid="app-shell-breadcrumbs">
-      <ol className="flex flex-wrap items-center gap-1 text-[11px] font-medium text-ui-muted">
+      <ol className="flex flex-wrap items-center gap-1 text-xs font-medium text-ui-muted">
         <li className="truncate">{match.section.label}</li>
         {crumbs.map((crumb, index) => {
           const isLast = index === crumbs.length - 1 && match.tail.length === 0;
@@ -184,7 +184,7 @@ function AppShellLayout({
   const shellShortcuts: ShortcutDef[] = [{
     combo: "?",
     action: () => setShortcutHelpOpen((open) => !open),
-    description: "Show keyboard shortcuts",
+    description: t("shortcuts.showKeyboardShortcuts"),
   }];
   useKeyboardShortcuts(shellShortcuts);
   const {
@@ -337,7 +337,7 @@ function AppShellLayout({
                 {canToggleLayout ? (
                   <button
                     type="button"
-                    className="rounded-md border border-ui-border/60 bg-ui-highlight/40 px-2 py-1 text-[11px] font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
+                    className="rounded-md border border-ui-border/60 bg-ui-highlight/40 px-2 py-1 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
                     onClick={handleLayoutToggle}
                     aria-label={layoutToggleAria}
                     data-testid={`${testIdPrefix}-app-shell-layout-toggle`}
@@ -347,7 +347,7 @@ function AppShellLayout({
                 ) : null}
                 <button
                   type="button"
-                  className="rounded-md border border-ui-border px-2 py-1 text-[11px] font-medium text-ui-muted transition hover:text-ui-ink"
+                  className="rounded-md border border-ui-border px-2 py-1 text-xs font-medium text-ui-muted transition hover:text-ui-ink"
                   onClick={handleSidebarToggle}
                   aria-label={navToggleAria}
                   data-testid={`${testIdPrefix}-app-shell-sidebar-toggle`}

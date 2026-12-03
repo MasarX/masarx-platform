@@ -79,7 +79,7 @@ export function DonutChart({
             ))}
           </ul>
         </>
-      ) : <p className="text-sm text-ui-muted">{t.has?.("noData") ? t("noData") : "No data"}</p>}
+      ) : <p className="text-sm text-ui-muted">{t("noData")}</p>}
     </figure>
   );
 }

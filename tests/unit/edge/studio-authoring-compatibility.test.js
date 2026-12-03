@@ -15,9 +15,11 @@ const policy = { domain_allowlist: ['*.provider.test'], domain_denylist: ['block
   header_allowlist: ['content-type', 'authorization'] };
 const contract = { source_type: 'manual', plugin_kind: 'api', route: { method: 'POST', path_template: '/events' } };
 let egress;
+let sharedHelpers;
 let responseProjection;
 beforeAll(async () => {
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
+  sharedHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   responseProjection = await import('../../../supabase/functions/integration-plugin-studio/studio-response.mjs');
 });
 
@@ -42,6 +44,7 @@ function fixture({ value = policy, settingsError = null, me = { org: { id: tenan
   let handler;
   const edgeModule = { exports: {} };
   const shared = {
+    ...sharedHelpers,
     readEnv: (name) => name === 'EDGE_SUPABASE_URL' ? 'https://database.example.test'
       : name === 'EDGE_SUPABASE_ANON_KEY' ? 'anon' : '',
     extractToken: () => 'actor', parseRequestBody: async (req) => ({ json: await req.json() }),

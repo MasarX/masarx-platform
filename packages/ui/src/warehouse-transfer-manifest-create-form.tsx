@@ -60,6 +60,8 @@ function buildTransferDetailHref(returnTo: string, transferId: string) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+// A transfer code format sample, the same in every language.
+const TRANSFER_CODE_EXAMPLE = "XFER-20260404-001";
 const SCOPE_TYPES = new Set(["tenant", "platform", "client", "sender"]);
 
 function scopeLabel(scope: UiScope | null | undefined, t: ManifestTranslator) {
@@ -346,7 +348,7 @@ export function WarehouseTransferManifestCreateForm({
     <div className="space-y-6" data-testid={`${resolvedTestIdPrefix}-form`}>
       <div className="grid gap-3 rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted md:grid-cols-2">
         <div>
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("form.organization")}</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted">{t("form.organization")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-organization`}>
             {organizationId?.trim()
               ? accessScope?.scope_type === "tenant" && scopeId === organizationId.trim() && accessScope.scope_label?.trim()
@@ -356,7 +358,7 @@ export function WarehouseTransferManifestCreateForm({
           </div>
         </div>
         <div>
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("form.sessionScope")}</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted">{t("form.sessionScope")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-scope`}>
             {accessScope?.scope_label?.trim() || scopeLabel(accessScope, t)}
             {scopeId && !accessScope?.scope_label?.trim() ? " - " + formatReferenceValue(scopeId) : ""}
@@ -381,7 +383,7 @@ export function WarehouseTransferManifestCreateForm({
             <Input id={fieldId} invalid={invalid} aria-describedby={describedBy}
               value={transferCode}
               onChange={(event) => setTransferCode(event.target.value)}
-              placeholder="XFER-20260404-001"
+              placeholder={TRANSFER_CODE_EXAMPLE}
               disabled={pending}
               data-testid={`${resolvedTestIdPrefix}-transfer-code`}
             />
@@ -389,7 +391,7 @@ export function WarehouseTransferManifestCreateForm({
         </FormFieldLayout>
 
         <div className="space-y-2 rounded-2xl border border-ui-border bg-ui-surface/60 px-4 py-3 text-sm text-ui-muted">
-          <div className="text-xs uppercase tracking-wide text-ui-muted/70">{t("form.manifestSize")}</div>
+          <div className="text-xs uppercase tracking-wide text-ui-muted">{t("form.manifestSize")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-shipment-count`}>
             {t("form.shipmentCount", { count: shipmentIds.length })}
           </div>

@@ -2,7 +2,20 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(13);
+SELECT plan(16);
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.tabular_import_prepare_base_v1(jsonb)', 'EXECUTE'),
+  'anon cannot execute the internal import prepare helper'
+);
+SELECT ok(
+  NOT has_function_privilege('authenticated', 'public.tabular_import_prepare_base_v1(jsonb)', 'EXECUTE'),
+  'authenticated cannot execute the internal import prepare helper directly'
+);
+SELECT ok(
+  has_function_privilege('service_role', 'public.tabular_import_prepare_base_v1(jsonb)', 'EXECUTE'),
+  'service_role can execute the internal import prepare helper'
+);
 
 CREATE FUNCTION pg_temp.test_portal_shipment_import_permission()
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$

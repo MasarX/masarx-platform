@@ -8,15 +8,12 @@ const preparationSource = readFileSync(path.join(repoRoot, 'supabase/functions/r
 const importStudioSource = readFileSync(path.join(repoRoot, 'apps/console-v2/src/modules/platform/imports.tsx'), 'utf8');
 
 describe('resource-import-studio edge contract', () => {
-  it('keeps the Docker internal Supabase URL for in-container import RPC and storage calls', () => {
-    expect(resourceImportSource).toContain('const LOCAL_EDGE_SUPABASE_HOSTS = new Set(["kong", "rvzwwjlztwwisjthghnipgjr.example.invalid"]);');
-    expect(resourceImportSource).toContain(String.raw`if (
-      /^(127\.0\.0\.1|localhost)$/i.test(requestUrl.hostname) &&
-      LOCAL_EDGE_SUPABASE_HOSTS.has(configured.hostname.toLowerCase())
-    ) {
-      return requestUrl.origin;
-    }
-    return configured.origin;`);
+  it('uses the configured Supabase origin for import RPC and storage clients', () => {
+    expect(resourceImportSource).toContain(`const supabaseUrl = resolveSupabaseUrl(SUPABASE_URL);
+    userClient = createUserClient(supabaseUrl, token);
+    serviceClient = createServiceClient(supabaseUrl);`);
+    expect(resourceImportSource).toContain('return createClient(supabaseUrl, SUPABASE_ANON_KEY, {');
+    expect(resourceImportSource).toContain('return createClient(supabaseUrl, serviceKey, {');
   });
 
   it('fails unmapped file headers before upload or DB prepare unless a profile matches', () => {

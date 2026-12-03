@@ -1,3 +1,4 @@
+const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -36,6 +37,18 @@ function createLocalTlsCertificate() {
     cert: forge.pki.certificateToPem(certificate),
     key: forge.pki.privateKeyToPem(keys.privateKey),
   };
+}
+
+function armTimeoutAfterConnectRecorded(socket, connectRecorded) {
+  const setTimeout = socket.setTimeout.bind(socket);
+  jest.spyOn(socket, 'setTimeout').mockImplementationOnce((timeoutMs) => {
+    // Start the idle timer when the fixture can actually withhold a response.
+    connectRecorded.then(() => {
+      if (!socket.destroyed) setTimeout(timeoutMs);
+    });
+    return socket;
+  });
+  return socket;
 }
 
 function proofEnv(overrides = {}) {
@@ -265,6 +278,7 @@ describe('API caller guarded egress proxy proof', () => {
     const expectedAuthorization = `Basic ${Buffer.from('wire-user:wire-password', 'utf8').toString('base64')}`;
     const { cert, key } = createLocalTlsCertificate();
     const authorities = [];
+    const timeoutConnectRecorded = Promise.withResolvers();
     let rebindingRequestCount = 0;
     let openProxyMode = false;
     const server = tls.createServer({ cert, key }, (socket) => {
@@ -284,7 +298,10 @@ describe('API caller guarded egress proxy proof', () => {
           ].join('\r\n'));
           return;
         }
-        if (authority === 'timeout.example.test:443') return;
+        if (authority === 'timeout.example.test:443') {
+          timeoutConnectRecorded.resolve();
+          return;
+        }
         if (authority === 'partial.example.test:443') {
           socket.end('HTTP/1.1 403 Forbidden\r\n');
           return;
@@ -357,7 +374,13 @@ describe('API caller guarded egress proxy proof', () => {
         config,
         new URL('https://timeout.example.test'),
         'timeout',
-        { ...transport, timeoutMs: 50 },
+        {
+          timeoutMs: 50,
+          connectTls: (options) => armTimeoutAfterConnectRecorded(
+            transport.connectTls(options),
+            timeoutConnectRecorded.promise,
+          ),
+        },
       )).rejects.toThrow('timeout:timeout');
       await expect(defaultAuthenticationProbe(config, transport)).resolves.toEqual({
         correctStatus: 200,
@@ -404,6 +427,49 @@ describe('API caller guarded egress proxy proof', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   }, 20_000);
+
+  test('starts the response timeout after the proxy records CONNECT', async () => {
+    jest.useFakeTimers();
+    try {
+      const timeoutMs = 50;
+      const connectRecorded = Promise.withResolvers();
+      const socket = new EventEmitter();
+      socket.destroy = jest.fn();
+      socket.write = jest.fn();
+      socket.setTimeout = (delay) => {
+        setTimeout(() => socket.emit('timeout'), delay);
+        return socket;
+      };
+
+      const probe = defaultConnectProbe(
+        resolveConfig(proofEnv()),
+        new URL('https://timeout.example.test'),
+        'timeout',
+        {
+          timeoutMs,
+          connectTls: () => armTimeoutAfterConnectRecorded(socket, connectRecorded.promise),
+        },
+      );
+      const rejection = expect(probe).rejects.toThrow('timeout:timeout');
+
+      jest.advanceTimersByTime(timeoutMs);
+      expect(socket.destroy).not.toHaveBeenCalled();
+      socket.emit('secureConnect');
+      expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('CONNECT timeout.example.test:443 HTTP/1.1'));
+      jest.advanceTimersByTime(timeoutMs);
+      expect(socket.destroy).not.toHaveBeenCalled();
+
+      connectRecorded.resolve();
+      await connectRecorded.promise;
+      jest.advanceTimersByTime(timeoutMs - 1);
+      expect(socket.destroy).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(socket.destroy).toHaveBeenCalledTimes(1);
+      await rejection;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   test('harvests independent transport failures without leaking exception text', async () => {
     const config = resolveConfig(proofEnv());

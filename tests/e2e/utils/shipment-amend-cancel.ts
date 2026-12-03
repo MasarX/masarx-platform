@@ -93,17 +93,17 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
     if (operation === "cancel") {
       await page.goto(`${route}?shipment_id=${blocked}`);
       const blockedForm = page.getByTestId(`${prefix}-cancel-form`);
-      await expect(blockedForm).toContainText(/cancel is limited to the first \d+ hours/i);
-      await expect(blockedForm.getByTestId(`${prefix}-cancel-submit`)).toBeDisabled();
+      await expect(blockedForm, "Expired cancellation shows the policy window").toContainText(/cancel is limited to the first \d+ hours/i);
+      await expect(blockedForm.getByTestId(`${prefix}-cancel-submit`), "Expired cancellation is disabled").toBeDisabled();
     }
 
     await page.goto(`${route}?shipment_id=${allowed}`);
-    await expect(page.getByTestId(`${prefix}-panel`)).toBeVisible();
+    await expect(page.getByTestId(`${prefix}-panel`), "Eligible shipment shows the change panel").toBeVisible();
     const marker = `Shipment browser test ${randomUUID()}`;
     await page.getByTestId(`${prefix}-${operation === "modify" ? "modify-special-instructions" : "cancel-reason"}`).fill(marker);
 
     const submit = page.getByTestId(`${prefix}-${operation}-submit`);
-    await expect(submit).toBeEnabled();
+    await expect(submit, "Eligible shipment allows submission").toBeEnabled();
     const [response] = await Promise.all([
       page.waitForResponse((candidate) => {
         const url = new URL(candidate.url());
@@ -120,11 +120,11 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
       [allowed],
     );
     if (operation === "modify") {
-      expect(shipment.rows).toEqual([{ status: "pending", special_instructions: marker }]);
+      expect(shipment.rows, "Amendment saves the instructions and preserves pending status").toEqual([{ status: "pending", special_instructions: marker }]);
     } else {
-      expect(shipment.rows[0]?.status).toBe("cancelled");
+      expect(shipment.rows[0]?.status, "Soft-cancellation persists cancelled status").toBe("cancelled");
       const blockedShipment = await pool.query("SELECT status FROM public.shipments WHERE id = $1::uuid", [blocked]);
-      expect(blockedShipment.rows).toEqual([{ status: "pending" }]);
+      expect(blockedShipment.rows, "Expired shipment stays pending").toEqual([{ status: "pending" }]);
     }
 
     const audit = await pool.query(
@@ -135,8 +135,8 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
       [allowed, operation === "cancel" ? "delete" : "modify"],
     );
     const actor = `${surface}.shipment_amend_cancel`;
-    expect(audit.rows).toEqual([{ performed_by_system: actor, source: actor, surface }]);
-    await expect(page.getByTestId(`${prefix}-success`)).toContainText(
+    expect(audit.rows, "Exactly one audit action identifies the submitting surface").toEqual([{ performed_by_system: actor, source: actor, surface }]);
+    await expect(page.getByTestId(`${prefix}-success`), "The shipment change reports completion in the UI").toContainText(
       operation === "modify" ? "Shipment modify completed." : "Shipment soft-cancel completed.",
     );
   } finally {

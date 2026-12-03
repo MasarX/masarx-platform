@@ -4,7 +4,8 @@
 // Reference: docs/ops/evidence/2026-05-10/mobile-v2/reference/01-start.png
 
 import * as React from "react";
-import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
@@ -22,6 +23,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2TodayPreShiftBlocker {
   readonly key: string;

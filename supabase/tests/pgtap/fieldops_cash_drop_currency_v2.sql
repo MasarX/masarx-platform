@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(22);
+SELECT plan(34);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -44,6 +44,8 @@ DECLARE
   v_sar_shipment UUID := gen_random_uuid();
   v_aed_stop UUID := gen_random_uuid();
   v_sar_stop UUID := gen_random_uuid();
+  v_unrecorded_shipment UUID := gen_random_uuid();
+  v_unrecorded_stop UUID := gen_random_uuid();
   v_key UUID := gen_random_uuid();
   v_write JSONB;
   v_sar_write JSONB;
@@ -189,6 +191,71 @@ BEGIN
     '22023', 'cash_drop_currency_mismatch', 'a route without COD refuses a currency other than the configured default'
   );
 
+  PERFORM set_config('pgtap.cash_drop_empty',
+    api.resolve_fieldops_cash_drop_v1('driver', jsonb_build_object('route_run_id', v_empty_route))::text, true);
+  PERFORM set_config('pgtap.eor_cash_empty',
+    api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_empty_route))::text, true);
+
+  INSERT INTO public.shipments (
+    id, organization_id, client_id, sender_id, service_type, tracking_number,
+    box_count, priority_score, status, status_updated_at, cod_amount, cod_currency
+  ) VALUES (
+    v_unrecorded_shipment, v_org, v_client, v_sender, 'delivery',
+    'WB' || left(v_unrecorded_shipment::text, 8), 1, 50, 'pending', now(), 17.375, NULL
+  );
+  INSERT INTO public.route_stops (
+    id, organization_id, route_run_id, client_id, shipment_id, stop_kind,
+    sequence_order, planned_window_start_at, metadata
+  ) VALUES (v_unrecorded_stop, v_org, v_route, v_client, v_unrecorded_shipment, 'delivery', 3, now(), '{}'::jsonb);
+  INSERT INTO public.shipment_actions (
+    organization_id, client_id, shipment_id, action_type, action_category,
+    canonical_status, action_data, timestamp
+  ) VALUES (
+    v_org, v_client, v_unrecorded_shipment, 'status_change', 'operational', 'delivered',
+    jsonb_build_object('route_stop_id', v_unrecorded_stop, 'delivery_completion',
+      jsonb_build_object('payment_collection', jsonb_build_object('collected_amount', 17.375))),
+    now()
+  );
+
+  PERFORM set_config('pgtap.cash_drop_mixed', api.resolve_fieldops_cash_drop_v1('driver', v_context)::text, true);
+  PERFORM set_config('pgtap.eor_cash_mixed', (api.resolve_fieldops_eor_v1('driver', v_context)->'recon')::text, true);
+  BEGIN
+    PERFORM api.sign_fieldops_cash_drop_v2(67, 67, 'SAR', v_route, NULL, NULL, gen_random_uuid());
+    PERFORM set_config('pgtap.cash_drop_unrecorded_signer', 'accepted', true);
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    PERFORM set_config('pgtap.cash_drop_unrecorded_signer', SQLERRM, true);
+  END;
+
+  UPDATE public.shipment_actions
+     SET action_data = action_data || '{"task_event_payload":{"payment_collection":{"currency":"KWD"}}}'::jsonb
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
+  PERFORM is(api.resolve_fieldops_cash_drop_v1('driver', v_context)->'route_cash_totals',
+    current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',
+    'a task-event currency without an amount cannot label a different collection');
+
+  UPDATE public.shipment_actions
+     SET action_data = (action_data - 'delivery_completion') ||
+       '{"task_event_payload":{"payment_collection":{"collected_amount":17.375,"currency":"KWD"}}}'::jsonb
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
+  PERFORM results_eq(
+    format('SELECT * FROM public.fieldops_cash_drop_route_totals_v1(%L::uuid, %L::uuid) ORDER BY currency', v_org, v_route),
+    $expected$VALUES ('AED'::text, 100::numeric), ('KWD'::text, 17.375::numeric), ('SAR'::text, 50::numeric)$expected$,
+    'a task-event collection with its own amount and currency counts once'
+  );
+
+  UPDATE public.shipment_actions
+     SET action_data = (action_data - 'task_event_payload') ||
+       '{"delivery_completion":{"payment_collection":{"collected_amount":17.375}}}'::jsonb
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
+
+  UPDATE public.shipment_actions
+     SET action_data = jsonb_set(action_data, '{delivery_completion,payment_collection,collected_amount}', '0')
+   WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
+  PERFORM set_config('pgtap.cash_drop_zero',
+    api.resolve_fieldops_cash_drop_v1('driver', v_context)::text, true);
+  PERFORM set_config('pgtap.cash_drop_zero_signer',
+    api.sign_fieldops_cash_drop_v2(50, 50, 'SAR', v_route, NULL, NULL, gen_random_uuid())->>'currency', true);
+
   PERFORM set_config('request.jwt.claim.sub', v_legacy_driver::text, true);
   PERFORM set_config('request.jwt.claims',
     jsonb_build_object('sub', v_legacy_driver, 'role', 'authenticated')::text, true);
@@ -201,6 +268,31 @@ BEGIN
     'old rows without a currency read back as SAR');
 END;
 $$;
+
+SELECT is(current_setting('pgtap.cash_drop_empty')::jsonb->'route_cash_totals',
+  '[]'::jsonb, 'an empty route has no cash-drop collection buckets');
+SELECT is(current_setting('pgtap.eor_cash_empty')::jsonb #> '{recon,route_cash_totals}',
+  '[]'::jsonb, 'end-of-route totals exclude collections from a different route');
+SELECT is(current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',
+  '[{"currency":"AED","collected_amount":100},{"currency":"SAR","collected_amount":50},
+    {"currency":null,"collected_amount":17.375}]'::jsonb,
+  'cash drop separates unrecorded currency and preserves collection precision');
+SELECT is(current_setting('pgtap.eor_cash_mixed')::jsonb->'route_cash_totals',
+  current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',
+  'end-of-route and cash drop expose identical collection buckets');
+SELECT is(current_setting('pgtap.eor_cash_mixed')::jsonb->'cash_by_currency',
+  'null'::jsonb, 'end-of-route still signals that reconciliation cannot attribute all collections');
+SELECT is((current_setting('pgtap.eor_cash_mixed')::jsonb->>'cash_declared')::numeric,
+  167.375::numeric, 'the legacy end-of-route scalar still includes the unrecorded amount');
+SELECT is(current_setting('pgtap.cash_drop_mixed')::jsonb->>'expected_sar',
+  '0', 'the legacy cash-drop field does not attribute unrecorded cash');
+SELECT is(current_setting('pgtap.cash_drop_unrecorded_signer'),
+  'cash_drop_currency_not_recorded', 'the v2 signer refuses a route with unattributed cash');
+SELECT is(current_setting('pgtap.cash_drop_zero')::jsonb->'route_cash_totals',
+  '[{"currency":"AED","collected_amount":100},{"currency":"SAR","collected_amount":50}]'::jsonb,
+  'a zero-amount action does not add an unrecorded collection');
+SELECT is(current_setting('pgtap.cash_drop_zero_signer'),
+  'SAR', 'a zero-amount action does not prevent a recorded-currency handover');
 
 SELECT * FROM finish();
 ROLLBACK;

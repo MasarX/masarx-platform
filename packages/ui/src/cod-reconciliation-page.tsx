@@ -3,6 +3,7 @@ import "server-only";
 import { createUiServerClient } from "@masarx/api/server";
 import type { UiResourceList } from "@masarx/api";
 import { createUiTranslator } from "./i18n";
+import { isAccessRefusalUiError } from "./utils";
 import { PageHeader } from "./page-header";
 import { Button } from "./button";
 import { Input } from "./input";
@@ -32,8 +33,12 @@ export async function CodReconciliationPage({ appBasePath, searchParams = {}, te
   const t = createUiTranslator("ui.codReconciliation");
   const ui = createUiServerClient();
   const header = <PageHeader title={t("title")} description={t("description")} />;
-  const unavailable = () => <div className="space-y-6" data-testid={`${testIdPrefix}-error`}>{header}<p role="alert">{t("unavailable")}</p></div>;
   const baseHref = resolveSafeHref(appBasePath, "/marketplace/cod-reconciliation");
+  // A failed read offers Try again (the same page and filters); refusals and contract mismatches do not (#1526).
+  const unavailable = (retryHref?: string) => <div className="space-y-6" data-testid={`${testIdPrefix}-error`}>
+    {header}<p role="alert">{t("unavailable")}</p>
+    {retryHref ? <Button asChild size="sm"><a href={retryHref} data-testid={`${testIdPrefix}-retry`}>{createUiTranslator("ui.feedback.error")("action")}</a></Button> : null}
+  </div>;
   if (!baseHref) return unavailable();
   let list: UiResourceList;
   let page = 1;
@@ -77,7 +82,17 @@ export async function CodReconciliationPage({ appBasePath, searchParams = {}, te
         list.items.length !== Math.min(limit, Math.max(list.total - offset, 0)) ||
         list.items.some((row) => !row || typeof row !== "object" || Array.isArray(row) || typeof row.id !== "string" || !row.id.trim()) ||
         new Set(list.items.map((row) => row.id)).size !== list.items.length) return unavailable();
-  } catch { return unavailable(); }
+  } catch (error) {
+    if (isAccessRefusalUiError(error)) return unavailable();
+    const retryQuery = new URLSearchParams();
+    for (const key of [...filterKeys, "limit", "page"]) {
+      const raw = searchParams[key];
+      const value = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+      if (value) retryQuery.set(key, value);
+    }
+    const query = retryQuery.toString();
+    return unavailable(query ? baseHref + "?" + query : baseHref);
+  }
 
   const rows = list.items.map((row) => ({ row, amounts: readCodAmounts(row) }));
   const totals = totalCodAmounts(rows.map(({ amounts }) => amounts));

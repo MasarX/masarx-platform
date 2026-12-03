@@ -6,14 +6,15 @@
 // via formatMobileV2CurrencyCompact so no currency symbol is hardcoded.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { ScrollView, Text as NativeText, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
-import { formatMobileV2CurrencyCompact, MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -22,6 +23,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2CodStopState = "pending" | "paid";
 
@@ -67,6 +70,7 @@ export function projectMobileV2CodLedgerTotals(
 export interface MobileV2CodLedgerScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
+  readonly timeZone?: string | null;
   /** Cash actually collected so far (sum of paid stops). */
   readonly collected: number;
   /**
@@ -98,26 +102,6 @@ export interface MobileV2CodLedgerScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function formatVariance(variance: number): string {
-  const sign = variance > 0 ? "+" : "";
-  return `${sign}${variance.toLocaleString()}`;
-}
-
-function formatHandoffState(state: string): string {
-  return state
-    .split(/[_\s-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function formatHandoffSubmittedAt(value: string | null | undefined): string {
-  if (!value) return "Just now";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Just now";
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
 function shortHandoffDecisionId(value: string): string {
   return value.length <= 8 ? value : value.slice(0, 8);
 }
@@ -131,6 +115,13 @@ export function MobileV2CodLedgerScreen(
   const currency = props.currency ?? "SAR";
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
+  const amount = (value: number) => formatMobileV2Amount(value, locale);
+  const money = (value: number, code: string, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale, exact });
+  const signed = (value: number, code?: string) =>
+    (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
+  const copy = strings.codLedgerCard;
+  const handoffState = (state: string) =>
+    Object.hasOwn(copy.handoffStates, state) ? copy.handoffStates[state as keyof typeof copy.handoffStates] : copy.savedState;
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
@@ -145,12 +136,12 @@ export function MobileV2CodLedgerScreen(
         const v = t.collected - t.armedExpected;
         return {
           key: t.currency,
-          collected: formatMobileV2CurrencyCompact(t.collected, t.currency),
-          expected: formatMobileV2CurrencyCompact(t.expected, t.currency),
-          variance: `${v > 0 ? "+" : ""}${formatMobileV2CurrencyCompact(v, t.currency)}`,
+          collected: money(t.collected, t.currency),
+          expected: money(t.expected, t.currency),
+          variance: signed(v, t.currency),
         };
       })
-    : [{ key: currency, collected: collected.toLocaleString(), expected: expected.toLocaleString(), variance: formatVariance(variance) }];
+    : [{ key: currency, collected: amount(collected), expected: amount(expected), variance: signed(variance) }];
   type HeroLine = (typeof heroLines)[number];
   const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
     heroLines.map((l) => (
@@ -256,7 +247,7 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    Latest COD handoff saved
+                    {copy.handoffSaved}
                   </Text>
                   <Text
                     style={{
@@ -266,7 +257,7 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {formatHandoffState(lastHandoff.state)}
+                    {handoffState(lastHandoff.state)}
                   </Text>
                 </FxCol>
                 <Text
@@ -280,7 +271,7 @@ export function MobileV2CodLedgerScreen(
                   // @ts-expect-error RN Web Text supports dir.
                   dir="ltr"
                 >
-                  {formatMobileV2CurrencyCompact(lastHandoff.actualSar, lastHandoffCurrency)}
+                  {money(lastHandoff.actualSar, lastHandoffCurrency, true)}
                 </Text>
               </FxRow>
               <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
@@ -297,7 +288,7 @@ export function MobileV2CodLedgerScreen(
                     // @ts-expect-error RN Web Text supports dir.
                     dir="ltr"
                   >
-                    {formatMobileV2CurrencyCompact(lastHandoff.expectedSar, lastHandoffCurrency)}
+                    {money(lastHandoff.expectedSar, lastHandoffCurrency, true)}
                   </Text>
                 </Text>
                 <Text
@@ -308,7 +299,7 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Variance {formatVariance(lastHandoff.varianceSar)}
+                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, locale, { exact: true, signDisplay: "exceptZero" })}
                 </Text>
               </FxRow>
               <Text
@@ -318,8 +309,9 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Decision {shortHandoffDecisionId(lastHandoff.decisionLogId)} saved{" "}
-                {formatHandoffSubmittedAt(lastHandoff.submittedAt)}
+                {copy.decisionSaved
+                  .replace("{id}", () => shortHandoffDecisionId(lastHandoff.decisionLogId))
+                  .replace("{time}", () => formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone))}
               </Text>
             </FxCol>
           </FxCard>
@@ -330,7 +322,7 @@ export function MobileV2CodLedgerScreen(
             paddingVertical), so apply the design padding locally. */}
         <FxSectionHead
           theme={theme}
-          label="Per-stop ledger"
+          label={copy.perStop}
           style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 }}
         />
         <View
@@ -374,7 +366,10 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {s.id} · stop {s.seq}
+                    {/* A sequence number is an identifier: app digits, no grouping. */}
+                    {copy.stopRef
+                      .replace("{id}", () => s.id)
+                      .replace("{seq}", () => formatMobileV2Amount(s.seq, locale, { useGrouping: false }))}
                   </Text>
                 </FxCol>
                 <Text
@@ -394,7 +389,7 @@ export function MobileV2CodLedgerScreen(
                   {/* Design ScrCOD (flow-pod.jsx:308) renders the per-stop
                       amount as a grouped value + ﷼
                       (`{s.cod.toLocaleString()} ﷼`). */}
-                  {formatMobileV2CurrencyCompact(s.amount, s.currency ?? currency)}
+                  {money(s.amount, s.currency ?? currency, true)}
                 </Text>
               </View>
             );
@@ -452,9 +447,9 @@ export function MobileV2CodLedgerScreen(
           size="lg"
           icon="check-double"
           onPress={props.onHandOver}
-          accessibilityLabel="Hand over collected cash to cashier"
+          accessibilityLabel={copy.handOverLabel}
         >
-          Hand over to cashier
+          {copy.handOver}
         </FxButton>
       </View>
     </View>

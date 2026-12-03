@@ -12,6 +12,7 @@ name: Verify Console V2 Worker
       - config/dev/console-v2-readout.json
       - config/dev/sweep-roles.json
       - scripts/deploy/console-v2-dev.mjs
+      - scripts/deploy/dev-journey-accounts.cjs
       - scripts/deploy/dev-sweep-role.cjs
       - scripts/deploy/dev-synthetic-fixture.cjs
       - scripts/ops/vercel/validate-build.js

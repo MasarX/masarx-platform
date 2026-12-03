@@ -1184,7 +1184,10 @@ async function createWorkflowContext(client, params = {}) {
     `SELECT start_workflow_run($1::uuid, $2::jsonb) AS run_id`,
     [resolvedTemplateId, JSON.stringify(context || {})]
   );
-  const runId = runRows[0].run_id;
+  const runId = runRows[0]?.run_id;
+  if (!runId) {
+    throw Object.assign(new Error('Workflow start did not return a run ID'), { code: 'workflow_run_missing' });
+  }
 
   const { rows: stepRows } = await client.query(
     `
@@ -1197,11 +1200,11 @@ async function createWorkflowContext(client, params = {}) {
     [runId]
   );
 
-  if (!stepRows.length) {
-    throw new Error(`Workflow run ${runId} missing steps`);
+  const stepId = stepRows[0]?.id;
+  if (!stepId) {
+    throw Object.assign(new Error(`Workflow run ${runId} missing steps`), { code: 'workflow_steps_missing' });
   }
 
-  const stepId = stepRows[0].id;
   await setWorkflowEngineContext(client, { runId, stepId, local });
 
   return { runId, stepId, templateId: resolvedTemplateId };

@@ -76,11 +76,15 @@ function hostedShipmentJourneyConfig() {
       trace: { mode: "retain-on-failure", snapshots: false, screenshots: false, sources: false },
       screenshot: "only-on-failure",
     },
-    projects: surfaces.map(({ name, baseURL }) => ({
-      name,
-      testMatch: `**/${name}-shipment-amend-cancel.spec.ts`,
-      use: { baseURL },
-    })),
+    projects: surfaces.flatMap(({ name, baseURL }) => {
+      const project = { name, testMatch: `**/${name}-shipment-amend-cancel.spec.ts`, use: { baseURL } };
+      if (name !== "portal") return [project];
+      const cancellation = /@portal-cancel\b/;
+      return [
+        { ...project, grepInvert: cancellation },
+        { ...project, name: "portal-cancel", grep: cancellation, repeatEach: 10 },
+      ];
+    }),
     webServer: [
       {
         command: "node scripts/ci-hosted/deny-egress.cjs",
