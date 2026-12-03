@@ -144,14 +144,14 @@ unzip() { printf 'unpacked\n'; }
     expect(consoleSteps[budgetIndex]?.run).toBe('npm run check:bundle-size --workspace @masarx/console-v2');
     expect(liveBuildIndex).toBeGreaterThan(legacyBuildIndex);
     expect(budgetIndex).toBeGreaterThan(liveBuildIndex);
-    const [portal, landingInstall, landing] = jobs['build-portal-landing'].steps.slice(-3);
-    expect(portal.run).toBe('node scripts/ci-hosted/tasks.cjs build apps/portal');
+    const [portalBuild, landingInstall, landingBuild] = jobs['build-portal-landing'].steps.slice(-3);
+    expect(portalBuild.run).toBe('node scripts/ci-hosted/tasks.cjs build apps/portal');
     expect(landingInstall).toMatchObject({
       id: 'landing_install',
       if: "${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.setup_node.outcome == 'success' }}",
       run: 'npm run ci:install:landing',
     });
-    expect(landing).toMatchObject({
+    expect(landingBuild).toMatchObject({
       if: "${{ !cancelled() && steps.landing_install.outcome == 'success' }}",
       run: 'node scripts/ci-hosted/tasks.cjs build landing',
     });
