@@ -1,19 +1,18 @@
 /** @jest-environment jsdom */
 
-// #1471: the FieldOps V2 shell waits for the device policy, which carries the
-// tenant display policy, before it mounts the V2 theme provider. Until then the
-// provider would see no policy, offer every theme and show the saved one. When
-// the policy fails, the driver is not blocked: only the product default theme
-// shows until the policy loads. The shell hold, the display policy, the shell
-// theme state and the native appearance effect are all run from App.tsx.
+// Run the FieldOps boot policy and hold from App.tsx with the V2 theme provider.
+// The boot harness leaves unrelated sign-in and offline storage setup out of scope.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import * as React from "react";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, onlineManager, useQuery } from "@tanstack/react-query";
 import * as ts from "typescript";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
+import { resolvePolicyRow } from "../../../apps/fieldops/src/mobile-policy-row";
+import { boundedMobileRead } from "../../../apps/fieldops/src/mobile-request-timeout";
 
 import {
   type MobileDisplayPolicy,
@@ -66,7 +65,13 @@ function findNode<T extends ts.Node>(match: (node: ts.Node) => node is T, what: 
   return hit;
 }
 
-type PolicyQuery = { isLoading: boolean; isPending: boolean; isSuccess: boolean; data: unknown };
+type PolicyQuery = {
+  isLoading: boolean;
+  isPending: boolean;
+  isFetched: boolean;
+  failureCount: number;
+  data: unknown;
+};
 
 /** The condition that holds the session screen instead of the V2 gate, run from App.tsx. */
 function loadShellHold(): (shellQuery: PolicyQuery, deviceQuery: PolicyQuery, authorizedThemeScope: boolean) => boolean {
@@ -151,16 +156,15 @@ const displayPolicyFor = loadDisplayPolicy();
 const useShellTheme = loadShellThemeState();
 const useShellAppearance = loadShellAppearanceEffect();
 
-const SHELL_READY: PolicyQuery = { isLoading: false, isPending: false, isSuccess: true, data: { value: { v2_enabled: true } } };
-const LOADING: PolicyQuery = { isLoading: true, isPending: true, isSuccess: false, data: undefined };
-/** Pending but not fetching: paused offline, or a disabled query. */
-const PAUSED: PolicyQuery = { isLoading: false, isPending: true, isSuccess: false, data: undefined };
-/** Failed after its retries: no longer pending, and no policy. */
-const FAILED: PolicyQuery = { isLoading: false, isPending: false, isSuccess: false, data: undefined };
+const SHELL_READY: PolicyQuery = { isLoading: false, isPending: false, isFetched: true, failureCount: 0, data: { value: { v2_enabled: true } } };
+const LOADING: PolicyQuery = { isLoading: true, isPending: true, isFetched: false, failureCount: 0, data: undefined };
+const DISABLED: PolicyQuery = { ...LOADING, isLoading: false };
+const FAILED: PolicyQuery = { isLoading: false, isPending: false, isFetched: true, failureCount: 2, data: undefined };
 const FORCED_LIGHT: PolicyQuery = {
   isLoading: false,
   isPending: false,
-  isSuccess: true,
+  isFetched: true,
+  failureCount: 0,
   data: { value: { display: { allow_theme_select: false, allowed_themes: ["light"], default_theme: "light" } } },
 };
 
@@ -175,9 +179,7 @@ function device(theme: string): MobileStorageAdapter {
 }
 
 async function settle(): Promise<void> {
-  for (let tick = 0; tick < 5; tick += 1) {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  }
+  await act(() => Promise.resolve());
 }
 
 /**
@@ -185,7 +187,16 @@ async function settle(): Promise<void> {
  * wires them, and records what it shows: the shell theme mode, whether the V2
  * shell is mounted, and each hydrated V2 theme with the themes it offers.
  */
-function mountBoot(storage: MobileStorageAdapter, deviceQuery: PolicyQuery) {
+function useMockQuery(query: PolicyQuery): PolicyQuery {
+  return query;
+}
+
+function mountBoot<T>(
+  storage: MobileStorageAdapter,
+  initial: T,
+  useDeviceQuery: (input: T) => PolicyQuery,
+  wrapper?: React.ComponentType<React.PropsWithChildren>,
+) {
   const { ThemeProvider } =
     require("../../../apps/fieldops/src/mobile-theme-context") as typeof import("../../../apps/fieldops/src/mobile-theme-context");
   const { MobileV2ThemeProvider, useMobileV2Theme } =
@@ -194,21 +205,24 @@ function mountBoot(storage: MobileStorageAdapter, deviceQuery: PolicyQuery) {
   const rendered: string[] = [];
   const offered: (readonly string[] | undefined)[] = [];
   const mounted: boolean[] = [];
+  const probeMounts = jest.fn();
 
   function Probe(): null {
     const theme = useMobileV2Theme();
+    React.useEffect(() => { probeMounts(); }, []);
     if (theme.isHydrated) {
       rendered.push(theme.themeKey);
       offered.push(theme.availableThemeKeys);
     }
     return null;
   }
-  function Boot(props: { readonly deviceQuery: PolicyQuery }): React.ReactElement {
-    const displayPolicy = React.useMemo(() => displayPolicyFor(true, props.deviceQuery), [props.deviceQuery]);
+  function Boot({ input }: { readonly input: T }): React.ReactElement {
+    const deviceQuery = useDeviceQuery(input);
+    const displayPolicy = React.useMemo(() => displayPolicyFor(true, deviceQuery), [deviceQuery]);
     const shell = useShellTheme(true, displayPolicy);
     shown.push(shell.selectedThemeMode);
     useShellAppearance(shell.selectedThemeMode);
-    const held = shellHold(SHELL_READY, props.deviceQuery, true);
+    const held = shellHold(SHELL_READY, deviceQuery, true);
     mounted.push(!held);
     const value = React.useMemo(
       () => ({
@@ -227,14 +241,15 @@ function mountBoot(storage: MobileStorageAdapter, deviceQuery: PolicyQuery) {
     );
   }
 
-  const view = render(React.createElement(Boot, { deviceQuery }));
+  const view = render(React.createElement(Boot, { input: initial }), { wrapper });
   return {
     shown,
     rendered,
     offered,
     mounted,
+    probeMounts,
     unmount: () => view.unmount(),
-    load: (next: PolicyQuery) => view.rerender(React.createElement(Boot, { deviceQuery: next })),
+    load: (input: T) => view.rerender(React.createElement(Boot, { input })),
   };
 }
 
@@ -242,15 +257,16 @@ describe("FieldOps V2 waits for the device policy before showing a theme (#1471)
   test("the shell is held while the device policy is pending, and mounts once it has loaded", () => {
     expect(shellHold(LOADING, LOADING, false)).toBe(true);
     expect(shellHold(SHELL_READY, LOADING, true)).toBe(true);
-    expect(shellHold(SHELL_READY, PAUSED, true)).toBe(true);
+    expect(shellHold(SHELL_READY, { ...LOADING, failureCount: 1 }, true)).toBe(false);
+    expect(shellHold(SHELL_READY, { ...LOADING, isFetched: true }, true)).toBe(false);
     expect(shellHold(SHELL_READY, FORCED_LIGHT, true)).toBe(false);
     // Outside the authorized scope the device query never runs; the V2 gate decides, with no endless hold.
-    expect(shellHold(SHELL_READY, PAUSED, false)).toBe(false);
+    expect(shellHold(SHELL_READY, DISABLED, false)).toBe(false);
   });
 
   test("with a forced Light theme and a saved Dark theme, Dark is never rendered or reported", async () => {
     // The device policy is loading: the V2 shell, and so the saved theme, stay out.
-    const { shown, rendered, mounted, unmount, load } = mountBoot(device("dark"), LOADING);
+    const { shown, rendered, mounted, unmount, load } = mountBoot(device("dark"), LOADING, useMockQuery);
     await settle();
     expect(mounted).not.toContain(true);
     expect(rendered).toEqual([]);
@@ -276,7 +292,7 @@ describe("FieldOps V2 waits for the device policy before showing a theme (#1471)
 
     // The policy failed after its retries: the driver is not blocked, and the
     // tenant may lock any theme, so only the product default shows.
-    const { shown, rendered, offered, mounted, unmount, load } = mountBoot(device("dark"), FAILED);
+    const { shown, rendered, offered, mounted, unmount, load } = mountBoot(device("dark"), FAILED, useMockQuery);
     await waitFor(() => expect(rendered.length).toBeGreaterThan(0));
     await waitFor(() => expect(mockSetColorScheme).toHaveBeenLastCalledWith(defaultAppearance));
     await settle();
@@ -297,5 +313,161 @@ describe("FieldOps V2 waits for the device policy before showing a theme (#1471)
       new Set([toAppearanceColorScheme("system"), defaultAppearance, "light"]),
     );
     unmount();
+  });
+});
+
+const listeners = new Set<(state: string) => void>();
+const appState = {
+  currentState: "active",
+  addEventListener(_event: string, listener: (state: string) => void) {
+    listeners.add(listener);
+    return { remove: () => listeners.delete(listener) };
+  },
+};
+
+function changeAppState(state: string) {
+  appState.currentState = state;
+  for (const listener of listeners) listener(state);
+}
+
+type Network = { state: object; online: boolean };
+const ONLINE: Network = { state: {}, online: true };
+const OFFLINE: Network = { state: {}, online: false };
+const TIMEOUT_MS = 300;
+
+function loadDevicePolicyQuery(rpc: unknown): (network: Network) => PolicyQuery {
+  const deviceQuery = findNode(
+    (node): node is ts.VariableDeclaration =>
+      ts.isVariableDeclaration(node) && node.name.getText(APP) === "devicePolicyQuery",
+    "the FieldOps V2 devicePolicyQuery",
+  );
+  const statement = deviceQuery.parent.parent as ts.VariableStatement;
+  const { statements } = statement.parent as ts.Block;
+  const start = statements.indexOf(statement);
+  const end = statements.findIndex((node, index) => index > start && ts.isVariableStatement(node) &&
+    node.declarationList.declarations[0].name.getText(APP) === "displayPolicy");
+  if (end < 0) throw new Error("App.tsx: device policy hooks have no displayPolicy consumer");
+  const code = statements.slice(start, end).map(node => node.getText(APP)).join("\n");
+  return run(`(network) => { ${code}\nreturn devicePolicyQuery; }`, {
+    React,
+    useQuery,
+    resolvePolicyRow,
+    boundedMobileRead,
+    authorizedThemeScope: true,
+    client: { rpc },
+    AppState: appState,
+    Platform: { OS: "android" },
+    publicConfig: { devicePolicyTimeoutMs: TIMEOUT_MS },
+    mobileShellPolicyContext: {},
+    stableStringify: JSON.stringify,
+  });
+}
+
+const createQueryClient = run<() => QueryClient>(
+  findNode((node): node is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(node) && node.name?.text === "createQueryClient",
+  "the FieldOps query client").getText(APP) + "\ncreateQueryClient",
+  { QueryClient },
+);
+
+type RpcResult = { data: unknown; error: { message: string } | null };
+const RPC_ERROR = { data: null, error: { message: "Network unavailable" } };
+const RPC_LIGHT = { data: [FORCED_LIGHT.data], error: null };
+
+function mountPolicyRead(read: () => Promise<RpcResult>, initial = ONLINE) {
+  const signals: AbortSignal[] = [];
+  const rpc = jest.fn(() => {
+    const result = read();
+    return Object.assign(result, {
+      abortSignal: (signal: AbortSignal) => {
+        signals.push(signal);
+        return result;
+      },
+    });
+  });
+  const queryClient = createQueryClient();
+  function Provider({ children }: React.PropsWithChildren) {
+    return React.createElement(QueryClientProvider, { client: queryClient }, children);
+  }
+  const shell = mountBoot(device("dark"), initial, loadDevicePolicyQuery(rpc), Provider);
+  return { ...shell, rpc, signals };
+}
+
+async function advance(ms = 0) {
+  await act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+}
+
+describe("FieldOps V2 device policy request recovery", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    appState.currentState = "active";
+  });
+
+  afterEach(() => {
+    cleanup();
+    onlineManager.setOnline(true);
+    jest.useRealTimers();
+  });
+
+  test("a stalled offline request is aborted at the configured bound and the shell mounts with locked Hi-Vis", async () => {
+    onlineManager.setOnline(false);
+    const read = new Promise<RpcResult>(() => {});
+    const shell = mountPolicyRead(() => read, OFFLINE);
+    await advance(TIMEOUT_MS - 1);
+    expect(shell.mounted).not.toContain(true);
+    await advance(2);
+    expect(shell.rpc).toHaveBeenCalledTimes(1);
+    expect(shell.signals[0]?.aborted).toBe(true);
+    expect(shell.mounted).toContain(true);
+    expect(shell.rendered).toContain("hivis");
+    expect(shell.rendered).not.toContain("dark");
+    expect(shell.offered).not.toContainEqual(expect.arrayContaining(["dark"]));
+    shell.unmount();
+  });
+
+  test.each(["foreground", "reconnect"])("after a failed read, %s applies forced Light without remounting", async (event) => {
+    const read = jest.fn<Promise<RpcResult>, []>()
+      .mockResolvedValueOnce(RPC_ERROR)
+      .mockResolvedValueOnce(RPC_ERROR)
+      .mockResolvedValue(RPC_LIGHT);
+    const shell = mountPolicyRead(read, event === "reconnect" ? OFFLINE : ONLINE);
+    await advance(1_001);
+    expect(shell.rpc).toHaveBeenCalledTimes(2);
+    expect(shell.rendered).toContain("hivis");
+    const firstRecoveryRender = shell.mounted.length;
+
+    act(() => {
+      if (event === "foreground") {
+        changeAppState("background");
+        changeAppState("active");
+      } else {
+        shell.load(ONLINE);
+      }
+    });
+    await advance(2);
+    expect(shell.rpc).toHaveBeenCalledTimes(3);
+    expect(shell.rendered[shell.rendered.length - 1]).toBe("light");
+    expect(shell.rendered).not.toContain("dark");
+    expect(shell.mounted.slice(firstRecoveryRender)).not.toContain(false);
+    expect(shell.probeMounts).toHaveBeenCalledTimes(1);
+    shell.unmount();
+  });
+
+  test("recovery backs off once and stops retrying after the limit", async () => {
+    const shell = mountPolicyRead(() => Promise.resolve(RPC_ERROR), OFFLINE);
+    await advance(999);
+    expect(shell.rpc).toHaveBeenCalledTimes(1);
+    await advance(2);
+    expect(shell.rpc).toHaveBeenCalledTimes(2);
+
+    act(() => shell.load(ONLINE));
+    await advance(999);
+    expect(shell.rpc).toHaveBeenCalledTimes(3);
+    await advance(2);
+    expect(shell.rpc).toHaveBeenCalledTimes(4);
+    await advance(30_000);
+    expect(shell.rpc).toHaveBeenCalledTimes(4);
+    expect(shell.rendered[shell.rendered.length - 1]).toBe("hivis");
+    shell.unmount();
   });
 });
