@@ -21,7 +21,6 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createUiServerClient } from "@masarx/api/server";
 import arUiMessages from "../../packages/config/messages/ar.json";
 import arConsoleMessages from "../../apps/console/messages/ar.json";
-import { ResourcePage } from "../../packages/ui/src/resource-page";
 import { resolveResourceBulkActions } from "../../packages/ui/src/resource-actions-core";
 import { WorkflowTemplateStepsBuilder } from "../../packages/ui/src/workflow-template-steps-builder";
 import { WorkflowTemplateStudioPage } from "../../packages/ui/src/workflow-template-studio-page";
@@ -50,32 +49,6 @@ beforeEach(() => {
 afterEach(() => {
   if (previousLocale === undefined) delete process.env.NEXT_PUBLIC_LOCALE;
   else process.env.NEXT_PUBLIC_LOCALE = previousLocale;
-});
-
-test("resource page import reason isolates the missing import capability in Arabic", async () => {
-  mockServerClient({
-    readRegistry: jest.fn().mockResolvedValue({
-      resources: [
-        {
-          key: "orders", relation: "public.orders", id_column: "id", columns: [{ key: "id" }],
-          capability_read: "orders.read", import: { enabled: true, capability: "orders.import" },
-        },
-      ],
-    }),
-    me: jest.fn().mockResolvedValue({ org: { id: "org-1" }, capabilities: ["orders.read"] }),
-    settingsPreview: jest.fn().mockResolvedValue({ value: {} }),
-    filterOperators: jest.fn().mockResolvedValue([]),
-    tableViews: jest.fn().mockResolvedValue({ views: [] }),
-    commandRegistry: jest.fn().mockResolvedValue({ commands: [] }),
-    listResource: jest.fn().mockResolvedValue({ items: [], total: 0, offset: 0, keys: ["id"] }),
-  });
-  const { container } = renderArabic(
-    await ResourcePage({ appKey: "console", appBasePath: "/console", resourceKey: "orders", searchParams: {}, testIdPrefix: "orders" }),
-  );
-  expect(screen.getByTestId("orders-ready")).toBeInTheDocument();
-  expect(container.textContent).toContain(
-    arUiMessages.ui.resourcePage.actions.importRequiresCapability.replace("{capability}", isolated("orders.import")),
-  );
 });
 
 test("resource download and clone reasons isolate the capability in Arabic", () => {

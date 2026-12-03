@@ -160,6 +160,40 @@ test("resource page keeps its blocked state in Arabic and isolates the capabilit
   );
 });
 
+test("resource page import reason isolates the missing import capability in Arabic", async () => {
+  const page = loadArabicPages();
+  page.mockClient({
+    readRegistry: jest.fn().mockResolvedValue({
+      resources: [
+        {
+          key: "orders", relation: "public.orders", id_column: "id", columns: [{ key: "id" }],
+          capability_read: "orders.read", import: { enabled: true, capability: "orders.import" },
+        },
+      ],
+    }),
+    me: jest.fn().mockResolvedValue({ org: { id: "org-1" }, capabilities: ["orders.read"] }),
+    settingsPreview: jest.fn().mockResolvedValue({ value: {} }),
+    filterOperators: jest.fn().mockResolvedValue([]),
+    tableViews: jest.fn().mockResolvedValue({ views: [] }),
+    commandRegistry: jest.fn().mockResolvedValue({ commands: [] }),
+    listResource: jest.fn().mockResolvedValue({ items: [], total: 0, offset: 0, keys: ["id"] }),
+  });
+  const markup = page.renderMarkup(
+    await page.resource.ResourcePage({
+      appKey: "console",
+      appBasePath: "/console",
+      resourceKey: "orders",
+      searchParams: {},
+      testIdPrefix: "orders",
+    }),
+    consoleMessages,
+  );
+  expect(markup).toContain('data-testid="orders-ready"');
+  expect(markup).toContain(
+    text(arUiMessages, "ui.resourcePage.actions.importRequiresCapability")?.replace("{capability}", isolated("orders.import")),
+  );
+});
+
 test("pickup waves page shows the Arabic denial with the capability isolated", async () => {
   const page = loadArabicPages();
   page.mockClient({ me: jest.fn().mockResolvedValue({ org: { id: "tenant" }, capabilities: [] }) });
