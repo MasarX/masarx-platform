@@ -101,6 +101,7 @@ describe('dependency security foundation', () => {
     });
     expect(fieldops.dependencies).not.toHaveProperty('@react-native/virtualized-lists');
     expect(mobileCore.dependencies).toEqual({
+      '@masarx/config': '0.1.0',
       'expo-modules-core': '55.0.27',
       'expo-sqlite': '~55.0.20',
     });
