@@ -109,6 +109,8 @@ test("the opted-in Console host redirects legacy pages with their query and leav
       const origin = "https://console-v2.example";
       const cases = [
         ["/", "/"],
+        ["/dashboard", "/"],
+        ["/overview", "/"],
         ["/operations/customer-shipment-changes", "/support/cases"],
         ["/operations/public-tracking-requests", "/support/cases"],
         ["/resources/shipments", "/operate/shipments"],
@@ -123,6 +125,15 @@ test("the opted-in Console host redirects legacy pages with their query and leav
         const query = { focus: ["first", "second"], q: "a+b" };
         const result = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
         assert.deepEqual({ ...result.parsedDestination.query }, query);
+      }
+      const { LEGACY_RESOURCE_REDIRECTS } = require("./apps/console-v2/src/lib/legacy-routes.ts");
+      for (const [resource, entry] of Object.entries(LEGACY_RESOURCE_REDIRECTS)) {
+        const source = "/resources/" + resource;
+        const { rule, params } = match(source);
+        const query = { focus: "record+1", q: ["first", "second"] };
+        const destination = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
+        assert.equal(rule.destination, origin + (typeof entry === "string" ? entry : "/console" + source));
+        assert.deepEqual({ ...destination.parsedDestination.query }, query);
       }
       assert.equal(match("/fieldops").rule.destination, "/fieldops/");
       assert.equal(routes.rewrites.beforeFiles[0].destination, "/fieldops/index.html");

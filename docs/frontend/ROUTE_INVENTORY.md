@@ -26,11 +26,11 @@ All page routes use the `withConsoleConfig` or `withPortalConfig` HOC pattern. M
 
 ## Console transition to V2
 
-The [legacy redirect map](../../apps/console-v2/src/lib/legacy-routes.ts) handles root paths from the Next.js Console and older `/console` bookmarks. V2 replaces a matching legacy URL in browser history and carries its query parameters to the target. Customer shipment changes and public tracking requests both land in Support Cases. Detail URLs land on the corresponding V2 list or workspace. Known resource keys use their workbench, and unmapped resource keys land on the dashboard.
+The [legacy redirect map](../../apps/console-v2/src/lib/legacy-routes.ts) handles root paths from the Next.js Console and older `/console` bookmarks. V2 replaces a matching legacy URL in browser history and carries its query parameters to the target. The shared map preserves the resource key alongside a focused child ID so the workspace can distinguish it from a parent ID. Customer shipment changes and public tracking requests both land in Support Cases. Detail URLs land on the corresponding V2 list or workspace. Known resource keys use their workbench, and unmapped resource keys land on the dashboard.
 
 The workflow overlap explorer points to Workflow Templates. Automation marketplace links point to Integration Catalog or Credentials for connection links. These destinations are navigation fallbacks. Feature coverage and retirement decisions are tracked in [#1727](https://github.com/MasarX/masarx-platform/issues/1727).
 
-At the soak, the `CONSOLE_V2_LEGACY_REDIRECTS` environment variable enables temporary host redirects when set to `true`. The Next.js build uses the existing Console V2 origin for that deployment environment. API and auth handlers stay on the Next.js host, as does `/fieldops/` wherever FieldOps web is hosted there. The [route inventory test](../../apps/console-v2/src/lib/legacy-routes.test.ts) discovers Console pages and handlers from disk and checks their redirect destinations or documented exclusions.
+During the soak, the Next.js Console host can issue temporary redirects using the [deployment switch](../../DELIVERY.md#deploys). API and auth handlers stay on the Next.js host, as does `/fieldops/` wherever FieldOps web is hosted there. The [route inventory test](../../apps/console-v2/src/lib/legacy-routes.test.ts) discovers Console pages and handlers from disk and checks their redirect destinations or documented exclusions.
 
 ## Console Routes
 

@@ -16,7 +16,7 @@ import { UserMenuDrawer } from './UserMenuDrawer';
 import { AppGuard } from './AppGuard';
 import { isConsoleAuthRoute } from '@/lib/auth';
 import { resolveLegacyHashNavigation } from '@/lib/legacy-hash-navigation';
-import { resolveLegacyConsoleRoute } from '@/lib/legacy-routes';
+import { resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 import { usePalette, type OpenPaletteOptions } from '@/hooks/useOverlay';
 import { formatCapabilityRequirement } from '@/lib/capabilities';
 import { useIdentity } from '@/lib/identity';
@@ -152,11 +152,11 @@ export function AppShell({
   }, [router]);
 
   useEffect(() => {
-    const target = resolveLegacyConsoleRoute(location.pathname);
+    const { pathname, search, hash } = router.history.location;
+    const target = resolveLegacyConsoleLocation(pathname, search);
     if (!target) return;
-    const { search, hash } = router.history.location;
-    router.history.replace(`${target}${search}${hash}`);
-  }, [location.pathname, router]);
+    router.history.replace(`${target.to}${target.search}${hash}`);
+  }, [location.href, router]);
 
   // At phone width the sidenav is a drawer over the page: it starts closed and closes on navigation.
   useEffect(() => {

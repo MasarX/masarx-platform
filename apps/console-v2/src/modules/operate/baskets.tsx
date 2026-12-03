@@ -17,6 +17,7 @@ import { StateView } from '@/components/StateView';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { readLegacyResourceFocus } from '@/lib/legacy-routes';
 import {
   useCreateBasket,
   useProposeSettingsChange,
@@ -76,12 +77,6 @@ interface ShipmentRow extends Record<string, unknown> {
   id: string;
   tracking_number?: string;
   client_reference_number?: string;
-}
-
-type BasketLegacyFocusResource = 'basket_items' | 'basket_transitions';
-
-function legacyBasketFocusResource(raw: string | null): BasketLegacyFocusResource | null {
-  return raw === 'basket_items' || raw === 'basket_transitions' ? raw : null;
 }
 
 function queryErrorMessage(error: unknown, fallback: string): string {
@@ -949,13 +944,11 @@ export function BasketsModule() {
   const rows = useMemo(() => basketsQuery.data?.rows ?? [], [basketsQuery.data]);
   const zones = useMemo(() => zonesQuery.data?.rows ?? [], [zonesQuery.data]);
   const searchParams = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search);
-  const focusParam = searchParams?.get('focus') ?? null;
-  const legacyFocusResource = legacyBasketFocusResource(searchParams?.get('legacy_resource') ?? null);
-  const legacyFocusParam = legacyFocusResource ? (searchParams?.get('legacy_focus') ?? focusParam) : null;
-  const directBasketFocusParam = legacyFocusResource ? null : focusParam;
+  const legacyFocus = readLegacyResourceFocus(searchParams, '/operate/baskets');
+  const directBasketFocusParam = legacyFocus ? null : searchParams?.get('focus') ?? null;
   const legacyFocusQuery = useResource<BasketItemRow | BasketTransitionRow>(
-    legacyFocusResource ?? 'basket_items',
-    legacyFocusResource && legacyFocusParam ? legacyFocusParam : undefined,
+    legacyFocus?.resource ?? 'basket_items',
+    legacyFocus?.id,
   );
   const legacyBasketFocusParam =
     typeof legacyFocusQuery.data?.basket_id === 'string' && legacyFocusQuery.data.basket_id.trim()

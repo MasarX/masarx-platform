@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildLegacyConsoleHostRedirects,
   LEGACY_RESOURCE_REDIRECTS,
+  resolveLegacyConsoleLocation,
   resolveLegacyConsoleResourceRoute,
   resolveLegacyConsoleRoute,
 } from './legacy-routes';
@@ -127,7 +128,17 @@ const legacyFiles = readdirSync(join(here, '../../../console/app'), { recursive:
 );
 const legacyOrigin = 'https://console-v2.example';
 const hostRedirects = buildLegacyConsoleHostRedirects(legacyOrigin);
-const resourceTargets = new Map<string, string>(Object.entries(LEGACY_RESOURCE_REDIRECTS));
+const resourceKeys = Object.keys(LEGACY_RESOURCE_REDIRECTS);
+const childFocusResources = new Set([
+  'basket_items',
+  'basket_transitions',
+  'label_jobs',
+  'labels',
+  'scan_events',
+  'shipment_actions',
+  'shipment_boxes',
+  'shipment_reference_numbers',
+]);
 
 function findHostRedirect(path: string) {
   const segments = path.split('/');
@@ -171,20 +182,42 @@ describe('Next.js Console route inventory', () => {
     const rule = findHostRedirect(path);
     expect(rule, `No host redirect for ${source}`).toBeDefined();
 
-    const target = new URL(rule!.destination).pathname;
+    const hostPath = new URL(rule!.destination).pathname;
+    const target = resolveLegacyConsoleRoute(hostPath) ?? hostPath;
     const [, section, resource] = source.split('/');
-    const resourceTarget = section === 'resources' ? resourceTargets.get(resource) : undefined;
+    const resourceTarget = section === 'resources' ? resolveLegacyConsoleResourceRoute(resource) : null;
     if (resourceTarget) expect(target).toBe(resourceTarget);
     expect(resolveLegacyConsoleRoute(path) ?? path).toBe(target);
     expect(existsSync(v2RouteFile(target)), `No V2 route file for ${target}`).toBe(true);
   });
 
-  it.each(Object.entries(LEGACY_RESOURCE_REDIRECTS))('maps %s pages to the same V2 workspace', (resource, target) => {
+  it.each(resourceKeys)('keeps %s record focus on all three legacy entry paths', (resource) => {
     const resourcePage = `/resources/${resource}`;
-    for (const path of [resourcePage, `${resourcePage}/sample-subpage`]) {
-      expect(findHostRedirect(path)?.destination, path).toBe(legacyOrigin + target);
-      expect(resolveLegacyConsoleRoute(path), path).toBe(target);
+    const prefixedPage = `/console${resourcePage}`;
+    const target = resolveLegacyConsoleResourceRoute(resource);
+    const needsResource = childFocusResources.has(resource);
+    const query = '?focus=Record%2B1&q=first&q=second';
+    const search = needsResource
+      ? `?q=first&q=second&legacy_resource=${resource}&legacy_focus=Record%2B1`
+      : query;
+
+    for (const suffix of ['', '/sample-subpage']) {
+      const path = resourcePage + suffix;
+      const hostPath = new URL(findHostRedirect(path)!.destination).pathname;
+      expect(hostPath).toBe(needsResource ? prefixedPage : target);
+      expect(resolveLegacyConsoleRoute(path)).toBe(target);
+      expect(resolveLegacyConsoleLocation(path, query)).toEqual({ to: target, search });
+      expect(resolveLegacyConsoleLocation(prefixedPage + suffix, query)).toEqual({ to: target, search });
+
+      const fromHost = resolveLegacyConsoleLocation(hostPath, query) ?? { to: hostPath, search: query };
+      expect(fromHost).toEqual({ to: target, search });
     }
+  });
+
+  it('keeps the query as supplied when a child resource link has no focus', () => {
+    const path = '/resources/basket_items';
+    const query = '?q=a%20b&q=c';
+    expect(resolveLegacyConsoleLocation(path, query)).toEqual({ to: '/operate/baskets', search: query });
   });
 
   it('documents every server handler exclusion and keeps the FieldOps mount out of the map', () => {
@@ -196,6 +229,8 @@ describe('Next.js Console route inventory', () => {
   });
 
   it.each([
+    ['/dashboard', '/'],
+    ['/overview', '/'],
     ['/integrations/plugins/new', '/integrations/plugin-studio'],
     ['/integrations/plugins/example/versions/v1', '/integrations/catalog'],
     ['/operations/routes/route_runs', '/operate/dispatch'],
@@ -216,7 +251,11 @@ describe('Next.js Console route inventory', () => {
   it('only builds temporary redirects with an HTTPS origin', () => {
     expect(hostRedirects.every((rule) => !rule.permanent && !rule.basePath)).toBe(true);
     for (const rule of hostRedirects) {
-      expect(existsSync(v2RouteFile(new URL(rule.destination).pathname)), rule.source).toBe(true);
+      const path = new URL(rule.destination).pathname;
+      const routeFile = resolveLegacyConsoleRoute(path)
+        ? join(here, '../routes/console/resources/$resource.tsx')
+        : v2RouteFile(path);
+      expect(existsSync(routeFile), rule.source).toBe(true);
     }
     for (const invalid of ['', 'http://console-v2.example', 'https://console-v2.example/login']) {
       expect(() => buildLegacyConsoleHostRedirects(invalid)).toThrow('CONSOLE_V2_ORIGIN');

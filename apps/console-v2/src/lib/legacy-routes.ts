@@ -1,18 +1,20 @@
 import type { RoutePath } from './route-meta';
 import { trimTrailingSlashes } from './trim-trailing-slashes.ts';
 
+type LegacyResourceRedirect = RoutePath | { withResourceFocus: RoutePath };
+
 export const LEGACY_RESOURCE_REDIRECTS = {
   addresses: '/network/geocoding',
   api_call_log: '/insights/api-gateway',
   api_route_packs: '/insights/api-gateway',
   api_routes: '/insights/api-gateway',
   shipments: '/operate/shipments',
-  shipment_actions: '/operate/shipments',
-  shipment_boxes: '/operate/shipments',
-  shipment_reference_numbers: '/operate/shipments',
+  shipment_actions: { withResourceFocus: '/operate/shipments' },
+  shipment_boxes: { withResourceFocus: '/operate/shipments' },
+  shipment_reference_numbers: { withResourceFocus: '/operate/shipments' },
   baskets: '/operate/baskets',
-  basket_items: '/operate/baskets',
-  basket_transitions: '/operate/baskets',
+  basket_items: { withResourceFocus: '/operate/baskets' },
+  basket_transitions: { withResourceFocus: '/operate/baskets' },
   dispatch: '/operate/dispatch',
   'route-plans': '/operate/route-plans',
   route_plans: '/operate/route-plans',
@@ -23,7 +25,7 @@ export const LEGACY_RESOURCE_REDIRECTS = {
   exceptions: '/operate/exceptions',
   pickups: '/operate/pickups',
   return_to_branch_shipments: '/operate/returned-to-branch',
-  scan_events: '/operate/shipments',
+  scan_events: { withResourceFocus: '/operate/shipments' },
   drivers: '/operate/fleet/drivers',
   vehicles: '/operate/fleet/vehicles',
   'driver-applications': '/operate/fleet/driver-applications',
@@ -82,9 +84,9 @@ export const LEGACY_RESOURCE_REDIRECTS = {
   users: '/platform/users',
   user_devices: '/platform/mobile-policy',
   imports: '/platform/imports',
-  labels: '/platform/labels',
+  labels: { withResourceFocus: '/platform/labels' },
   label_design_tokens: '/platform/labels',
-  label_jobs: '/platform/labels',
+  label_jobs: { withResourceFocus: '/platform/labels' },
   label_sections: '/platform/labels',
   label_template_validation: '/platform/labels',
   warehouse: '/platform/warehouse',
@@ -93,7 +95,7 @@ export const LEGACY_RESOURCE_REDIRECTS = {
   warehouse_transfers: '/platform/warehouse',
   alerts: '/platform/alerts',
   'feature-flags': '/platform/feature-flags',
-} as const satisfies Record<string, RoutePath>;
+} as const satisfies Record<string, LegacyResourceRedirect>;
 
 export type LegacyConsoleResource = keyof typeof LEGACY_RESOURCE_REDIRECTS;
 
@@ -119,6 +121,7 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/catalog/service-offerings': '/catalog/service-offerings',
   '/commands': '/platform/commands',
   '/commands/shipments.create': '/operate/shipments',
+  '/dashboard': '/',
   '/fleet/vehicles/new': '/operate/fleet/vehicles',
   '/imports/new': '/platform/imports',
   '/integrations/health': '/integrations/health',
@@ -160,6 +163,7 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/operations/tracking-map': '/operate/tracking-map',
   '/organizations/readiness': '/platform/onboarding-readiness',
   '/organizations/requests': '/platform/organizations',
+  '/overview': '/',
   '/reporting': '/insights/reporting',
   [RESOURCE_PAGE_PATTERN]: '/',
   '/security/audit-logs': '/insights/audit',
@@ -179,37 +183,71 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/workflows/templates/new': '/workflows/templates',
 } as const satisfies Record<string, RoutePath>;
 
-const exactPageRedirects = new Map<string, RoutePath>();
-const parameterizedRedirects: [string, RoutePath][] = [];
-for (const [resource, to] of Object.entries(LEGACY_RESOURCE_REDIRECTS)) {
-  exactPageRedirects.set(RESOURCE_PAGE_PATTERN.replace(':resource', resource), to);
-  parameterizedRedirects.push([RESOURCE_SUBPAGE_PATTERN.replace(':resource', resource), to]);
+type LegacyPageRedirect = { to: RoutePath; focusResource?: string };
+
+const exactPageRedirects = new Map<string, LegacyPageRedirect>();
+const parameterizedRedirects: [string, LegacyPageRedirect][] = [];
+for (const [resource, entry] of Object.entries(LEGACY_RESOURCE_REDIRECTS)) {
+  const redirect = typeof entry === 'string' ? { to: entry } : { to: entry.withResourceFocus, focusResource: resource };
+  exactPageRedirects.set(RESOURCE_PAGE_PATTERN.replace(':resource', resource), redirect);
+  parameterizedRedirects.push([RESOURCE_SUBPAGE_PATTERN.replace(':resource', resource), redirect]);
 }
 
 for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
-  if (source.includes('/:')) parameterizedRedirects.push([source, to]);
-  else exactPageRedirects.set(source, to);
+  if (source.includes('/:')) parameterizedRedirects.push([source, { to }]);
+  else exactPageRedirects.set(source, { to });
 }
 
-const routePatterns = parameterizedRedirects.map(([source, to]) => [source.split('/'), to] as const);
+const routePatterns = parameterizedRedirects.map(([source, redirect]) => [source.split('/'), redirect] as const);
 
 export function resolveLegacyConsoleResourceRoute(resource: string): RoutePath | null {
   const key = resource.trim().toLowerCase() as LegacyConsoleResource;
-  return Object.hasOwn(LEGACY_RESOURCE_REDIRECTS, key) ? LEGACY_RESOURCE_REDIRECTS[key] : null;
+  if (!Object.hasOwn(LEGACY_RESOURCE_REDIRECTS, key)) return null;
+  const entry = LEGACY_RESOURCE_REDIRECTS[key];
+  return typeof entry === 'string' ? entry : entry.withResourceFocus;
 }
 
-export function resolveLegacyConsoleRoute(path: string): RoutePath | null {
+function matchLegacyConsoleRoute(path: string): LegacyPageRedirect | null {
   const pathname = trimTrailingSlashes(path.trim().toLowerCase()) || '/';
   const key = pathname.replace(/^\/console(?=\/|$)/, '') || '/';
-  if (key === '/dashboard' || key === '/overview') return '/';
 
   const segments = key.split('/');
-  const target = exactPageRedirects.get(key) ?? routePatterns.find(([parts]) =>
+  const redirect = exactPageRedirects.get(key) ?? routePatterns.find(([parts]) =>
     parts.length === segments.length && parts.every((part, index) =>
       part.startsWith(':') ? Boolean(segments[index]) : part === segments[index],
     ),
   )?.[1];
-  return target && target !== pathname ? target : null;
+  return redirect && redirect.to !== pathname ? redirect : null;
+}
+
+export function resolveLegacyConsoleRoute(path: string): RoutePath | null {
+  return matchLegacyConsoleRoute(path)?.to ?? null;
+}
+
+export function resolveLegacyConsoleLocation(path: string, search: string) {
+  const redirect = matchLegacyConsoleRoute(path);
+  if (!redirect) return null;
+  const { to, focusResource } = redirect;
+  if (!focusResource) return { to, search };
+
+  const params = new URLSearchParams(search);
+  const focus = params.get('focus')?.trim();
+  if (!focus) return { to, search };
+
+  params.delete('focus');
+  params.set('legacy_resource', focusResource);
+  params.set('legacy_focus', focus);
+  return { to, search: `?${params}` };
+}
+
+export function readLegacyResourceFocus(params: URLSearchParams | null, to: RoutePath) {
+  const resource = params?.get('legacy_resource') as LegacyConsoleResource | null | undefined;
+  if (!resource || !Object.hasOwn(LEGACY_RESOURCE_REDIRECTS, resource)) return null;
+  const entry = LEGACY_RESOURCE_REDIRECTS[resource];
+  if (typeof entry === 'string' || entry.withResourceFocus !== to) return null;
+
+  const id = (params?.get('legacy_focus') ?? params?.get('focus'))?.trim() || undefined;
+  return { resource, id };
 }
 
 export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
@@ -217,10 +255,17 @@ export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
   if (origin?.protocol !== 'https:' || origin.origin !== configuredOrigin || origin.port) {
     throw new Error('CONSOLE_V2_ORIGIN must be an HTTPS origin for legacy console redirects.');
   }
-  return [...exactPageRedirects, ...parameterizedRedirects].map(([source, target]) => ({
-    source,
-    destination: `${origin.origin}${target}`,
-    permanent: false as const,
-    basePath: false as const,
-  }));
+  return [...exactPageRedirects, ...parameterizedRedirects].map(([source, redirect]) => {
+    // Use the V2 resource route to interpret a child ID with its resource context.
+    const target = redirect.focusResource
+      ? `/console${RESOURCE_PAGE_PATTERN.replace(':resource', redirect.focusResource)}`
+      : redirect.to;
+
+    return {
+      source,
+      destination: `${origin.origin}${target}`,
+      permanent: false as const,
+      basePath: false as const,
+    };
+  });
 }
