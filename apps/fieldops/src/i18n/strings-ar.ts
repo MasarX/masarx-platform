@@ -520,6 +520,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     windowStart: "بداية الفترة",
     windowEnd: "نهاية الفترة",
     subtitle: "تسوية النقد",
+    previewVariance: "الفرق المبدئي: \u2068{amount}\u2069",
+    previewVarianceUnavailable: "أدخل المبلغ لعرض الفرق المبدئي",
     empty: "لا توجد عناصر متاحة.",
     countQueuedTitle: "تم إدراج العدّ",
     countQueuedMessage:
@@ -1312,6 +1314,10 @@ export const AR_STRINGS: FieldOpsStrings = {
     expectedAmount: "المبلغ المتوقع: {amount}",
     submitted: "تم تسجيل إيداع النقد · {amount}",
     countedEmpty: "عُدّ النقد وأدخل المبلغ للإرسال",
+    expectedAndVariance: "المتوقع: \u2068{expected}\u2069 · الفرق: \u2068{variance}\u2069",
+    adjustCountedBy: "تعديل المبلغ المعدود بمقدار \u2068{delta}\u2069",
+    submit: "إرسال إيداع النقد",
+    submitWithAmount: "إرسال إيداع النقد · \u2068{amount}\u2069",
     handoffSaved: "تم تسجيل تسليم مبالغ الدفع عند الاستلام · {amount}",
   },
   codLedger: {

@@ -518,6 +518,8 @@ export const EN_STRINGS = {
     windowStart: "Window start",
     windowEnd: "Window end",
     subtitle: "Cash reconciliation",
+    previewVariance: "Preview variance: {amount}",
+    previewVarianceUnavailable: "Variance preview unavailable until amount is entered.",
     empty: "No items available.",
     countQueuedTitle: "Count queued",
     countQueuedMessage:
@@ -1308,6 +1310,10 @@ export const EN_STRINGS = {
   cashDrop: {
     ledgerSubtitle: "{count} cash stops - {amount} expected",
     countedEmpty: "Count the cash and enter the amount to submit",
+    expectedAndVariance: "Expected {expected} · variance {variance}",
+    adjustCountedBy: "Adjust counted by {delta}",
+    submit: "Submit drop",
+    submitWithAmount: "Submit drop · {amount}",
     expectedAmount: "{amount} expected",
     submitted: "Cash drop submitted · {amount}",
     handoffSaved: "COD handoff saved · {amount}",

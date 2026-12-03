@@ -10528,8 +10528,10 @@ function SettlementSurfaceDetailExtensions({
         />
         <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>
           {previewVariance == null
-            ? "Variance preview unavailable until amount is entered."
-            : `Preview variance: ${settlement.currency} ${previewVariance}`}
+            ? strings.settlements.previewVarianceUnavailable
+            : strings.settlements.previewVariance.replace(
+                "{amount}", () => `${settlement.currency} ${previewVariance}`,
+              )}
         </Text>
         {requiresDoubleTap ? (
           <Text style={[styles.noticeSubtext, { marginTop: 6 }]}>

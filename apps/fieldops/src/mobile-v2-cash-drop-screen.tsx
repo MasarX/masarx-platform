@@ -37,6 +37,7 @@ import {
 import {
   applyMobileV2CashAdjust,
   computeMobileV2CashVariance,
+  formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
 } from "./mobile-v2-ops-helpers";
@@ -126,12 +127,19 @@ export function MobileV2CashDropScreen(
   props: MobileV2CashDropScreenProps,
 ): React.ReactElement {
   const { theme, expectedSar, countedSar } = props;
-  const copy = getStrings(resolveLocaleCode(props.locale)).cashDrop;
+  const locale = resolveLocaleCode(props.locale);
+  const copy = getStrings(locale).cashDrop;
   const notCounted = countedSar === null;
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
   // Zero-hardcoding: currency symbol resolved through the centralized
   // formatter keyed by the ladder-resolved currency code (default SAR).
   const currency = props.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const signedAmount = (amount: number) =>
+    formatMobileV2Amount(amount, locale, { signDisplay: "always", useGrouping: false, exact: true });
+  const submitLabel = countedSar === null
+    ? copy.submit
+    : copy.submitWithAmount.replace("{amount}", () =>
+        formatMobileV2CurrencyCompact(countedSar, currency, { locale }));
   const lastDropCurrency = props.lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const [cameraOpen, setCameraOpen] = React.useState(false);
@@ -258,8 +266,9 @@ export function MobileV2CashDropScreen(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Expected {formatMobileV2CurrencyCompact(expectedSar, currency)} · variance{" "}
-              {notCounted ? "—" : `${variance >= 0 ? "+" : ""}${variance}`}
+              {copy.expectedAndVariance
+                .replace("{expected}", () => formatMobileV2CurrencyCompact(expectedSar, currency, { locale }))
+                .replace("{variance}", () => (notCounted ? "—" : signedAmount(hasVariance ? variance : 0)))}
             </Text>
           </FxCol>
         </View>
@@ -275,20 +284,23 @@ export function MobileV2CashDropScreen(
             Adjust counted
           </Text>
           <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
-            {ADJUST_DELTAS.map((d) => (
-              <FxButton
-                key={d}
-                theme={theme}
-                variant="soft"
-                size="sm"
-                onPress={() =>
-                  props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, d))
-                }
-                accessibilityLabel={`Adjust counted by ${d}`}
-              >
-                {d > 0 ? `+${d}` : `${d}`}
-              </FxButton>
-            ))}
+            {ADJUST_DELTAS.map((delta) => {
+              const amount = signedAmount(delta);
+              return (
+                <FxButton
+                  key={delta}
+                  theme={theme}
+                  variant="soft"
+                  size="sm"
+                  onPress={() =>
+                    props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, delta))
+                  }
+                  accessibilityLabel={copy.adjustCountedBy.replace("{delta}", () => amount)}
+                >
+                  {amount}
+                </FxButton>
+              );
+            })}
           </FxRow>
           <FxButton
             theme={theme}
@@ -543,9 +555,9 @@ export function MobileV2CashDropScreen(
                 icon="check"
                 disabled={submitBlocked || notCounted}
                 onPress={props.onSubmit}
-                accessibilityLabel={`Submit cash drop${countedSar === null ? "" : ` ${formatMobileV2CurrencyCompact(countedSar, currency)}`}`}
+                accessibilityLabel={submitLabel}
               >
-                Submit drop{countedSar === null ? "" : ` · ${formatMobileV2CurrencyCompact(countedSar, currency)}`}
+                {submitLabel}
               </FxButton>
               {notCounted ? (
                 <Text
