@@ -114,12 +114,19 @@ function main() {
   const [base, head] = process.argv.slice(2);
   const event = process.env.GITHUB_EVENT_NAME;
   const isSha = value => /^[a-f0-9]{40}$/.test(value || '');
-  if (!['pull_request', 'merge_group'].includes(event) || !isSha(base) || !isSha(head) || base === head ||
+  const push = event === 'push';
+  if (!['pull_request', 'merge_group', 'push'].includes(event) || !isSha(base) || !isSha(head) ||
+      (!push && base === head) ||
       git(['rev-parse', 'HEAD']).trim() !== head || git(['rev-parse', '--is-shallow-repository']).trim() !== 'false') {
     throw new Error('Invalid candidate range');
   }
   if (event === 'merge_group') git(['merge-base', '--is-ancestor', base, head]);
   const commits = git(['rev-list', '--parents', '--reverse', '--topo-order', `${base}..${head}`, '--']).trim();
+  if (push) {
+    if (!process.env.GITHUB_REF_NAME) throw new Error('Missing push branch name');
+    for (const rule of contentRules(process.env.GITHUB_REF_NAME)) report(rule, 'ref', 1);
+    if (!commits) return;
+  }
   if (!commits) throw new Error('Empty candidate range');
   const rows = commits.split('\n').map(line => line.split(' '));
   const candidateShas = new Set(rows.map(([sha]) => sha));
@@ -127,8 +134,9 @@ function main() {
     scanCommit(sha, report);
     // Prefer a base-side parent when a merge brings the target branch into the PR.
     const parent = parents.find(parentSha => !candidateShas.has(parentSha)) || parents[0];
-    if (!parent) throw new Error('Candidate commit has no parent');
-    scanPatch(base, parent, sha, report);
+    if (!parent && !push) throw new Error('Candidate commit has no parent');
+    const before = parent || git(['hash-object', '-w', '-t', 'tree', '--stdin'], 'utf8', '').trim();
+    scanPatch(base, before, sha, report);
   }
 }
 

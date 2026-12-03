@@ -103,6 +103,7 @@ const workflowPath = name => `./.github/workflows/${name}.yml`;
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
+  [workflowPath('privacy-on-push')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');

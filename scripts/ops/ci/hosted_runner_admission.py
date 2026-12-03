@@ -1,4 +1,4 @@
-"""Wait for capacity before starting a hosted workflow operation."""
+"""Wait for capacity before an explicitly requested hosted workflow operation."""
 
 import argparse
 from contextlib import contextmanager
@@ -280,32 +280,12 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
         time.sleep(POLL_SECONDS)
 
 
-def commit(ref):
-    return subprocess.check_output(
-        ["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
-        text=True, stderr=subprocess.DEVNULL,
-    ).strip()
-
-
 def read_plan(source, reserve_source, event, workflow):
     command = ["node", str(PLANNER), source, reserve_source, event]
     if workflow:
         command.append(workflow)
     result = subprocess.run(command, check=True, capture_output=True, timeout=20)
     return json.loads(result.stdout)
-
-
-def hook_requests(repository, updates):
-    for update in updates:
-        _, local_sha, remote_ref, remote_sha = update.split()
-        if not local_sha.strip("0"):
-            continue
-        if remote_ref.startswith("refs/tags/"):
-            sha = commit(local_sha)
-            yield sha, {"repository": repository, "event": "push", "sha": sha}
-        if remote_ref.startswith("refs/heads/") and remote_sha.strip("0"):
-            branch = remote_ref.removeprefix("refs/heads/")
-            yield local_sha, {"repository": repository, "event": "pull_request", "branch": branch, "sha": local_sha}
 
 
 def admit(args):
@@ -321,27 +301,20 @@ def admit(args):
     if not directory.is_absolute():
         raise ValueError("HOSTED_RUNNER_CACHE_DIR must be absolute")
 
-    if args.hook:
-        targets = list(hook_requests(repository, sys.stdin))
-    else:
-        if not args.source_sha or not args.event or not (args.branch or args.head_sha or args.run_id):
-            raise ValueError("admission needs source SHA, event and a head or run identity")
-        if args.run_id and (not args.after_attempt or not args.workflow):
-            raise ValueError("reruns need the current attempt and workflow")
-        if args.event == "workflow_dispatch" and not args.workflow:
-            raise ValueError("dispatch needs the workflow filename")
-        targets = [(args.source_sha, {
-            "repository": repository, "event": args.event, "branch": args.branch, "sha": args.head_sha,
-            "workflow": f"./.github/workflows/{args.workflow}" if args.workflow else None,
-            "id": args.run_id, "after_attempt": args.after_attempt,
-        })]
-
-    requests = []
-    for source, target in targets:
-        plan = read_plan(source, args.reserve_sha, target["event"], args.workflow)
-        requests.append({**target, "planned": plan["planned"], "downstream": plan["downstream"]})
-    if requests:
-        wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch)
+    if not args.source_sha or not args.event or not (args.branch or args.head_sha or args.run_id):
+        raise ValueError("admission needs source SHA, event and a head or run identity")
+    if args.run_id and (not args.after_attempt or not args.workflow):
+        raise ValueError("reruns need the current attempt and workflow")
+    if args.event == "workflow_dispatch" and not args.workflow:
+        raise ValueError("dispatch needs the workflow filename")
+    plan = read_plan(args.source_sha, args.reserve_sha, args.event, args.workflow)
+    target = {
+        "repository": repository, "event": args.event, "branch": args.branch, "sha": args.head_sha,
+        "workflow": f"./.github/workflows/{args.workflow}" if args.workflow else None,
+        "id": args.run_id, "after_attempt": args.after_attempt,
+        "planned": plan["planned"], "downstream": plan["downstream"],
+    }
+    wait_for_capacity(directory, [target], plan, repositories, cap_repository, args.default_branch)
 
 
 def main():
@@ -356,7 +329,6 @@ def main():
     parser.add_argument("--workflow", help="one workflow filename for dispatch or rerun")
     parser.add_argument("--run-id", type=int, help="rerun target")
     parser.add_argument("--after-attempt", type=int, help="rerun target's existing attempt")
-    parser.add_argument("--hook", action="store_true", help="read git pre-push ref updates from stdin")
     args = parser.parse_args()
 
     # Child commands are invoked by the configured App reader with an installation token.

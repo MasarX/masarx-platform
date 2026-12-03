@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { test } = require('node:test');
@@ -56,10 +56,10 @@ function fixture(t) {
   }).trim();
   const write = (file, data) => writeFileSync(join(cwd, file), data);
   git(['init', '-q']);
-  return { email, git, write, scan(base, event = 'pull_request') {
+  return { cwd, email, git, write, scan(base, event = 'pull_request') {
     const head = git(['rev-parse', 'HEAD']);
     return spawnSync(process.execPath, [join(__dirname, 'privacy-check.cjs'), base, head], {
-      cwd, env: { ...env, GITHUB_EVENT_NAME: event }, encoding: 'utf8',
+      cwd, env: { ...env, GITHUB_EVENT_NAME: event, GITHUB_REF_NAME: 'ci/topic' }, encoding: 'utf8',
     });
   } };
 }
@@ -146,4 +146,71 @@ test('privacy check rejects a different author or a non-final squash footer on p
     assert.equal(result.stderr, `co-author-trailer commit/${head}:5\n`);
     base = head;
   }
+});
+
+test('push screening checks all new commits, including an orphan root', t => {
+  const { git, scan, write } = fixture(t);
+  git(['commit', '--allow-empty', '-qm', 'Default branch']);
+  const base = git(['rev-parse', 'HEAD']);
+  assert.equal(scan(base, 'push').status, 0);
+
+  git(['switch', '--orphan', 'topic']);
+  const privateAddress = [192, 168, 71, 72].join('.');
+  write('example.txt', privateAddress + '\n');
+  git(['add', '.']);
+  git(['commit', '-qm', 'Synthetic root']);
+  git(['rm', 'example.txt']);
+  git(['commit', '-qm', 'Remove the example']);
+  const result = scan(base, 'push');
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, 'private-ipv4 example.txt:1\n');
+});
+
+test('Git stops a denied push before the ref write and accepts a clean push', t => {
+  const { cwd, git, write } = fixture(t);
+  git(['commit', '--allow-empty', '-qm', 'Default branch']);
+  const base = git(['rev-parse', 'HEAD']);
+  git(['init', '--bare', '--initial-branch=main', 'remote.git']);
+  git(['push', 'remote.git', 'HEAD:refs/heads/main']);
+
+  mkdirSync(join(cwd, 'hooks'));
+  const prePush = join(cwd, 'hooks', 'pre-push');
+  copyFileSync(join(__dirname, '../ops/ci/pre-push'), prePush);
+  chmodSync(prePush, 0o755);
+  git(['config', 'core.hooksPath', 'hooks']);
+  write('checker.py', [
+    'import argparse, os, subprocess',
+    'parser = argparse.ArgumentParser()',
+    'for arg in ("repo", "base", "head", "text"):',
+    '    parser.add_argument("--" + arg, required=True)',
+    'args = parser.parse_args()',
+    'env = dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF_NAME=args.text)',
+    'raise SystemExit(subprocess.call([env["NODE"], env["SCANNER"], args.base, args.head], cwd=args.repo, env=env))',
+  ].join('\n'));
+  git(['config', 'masarx.privacyChecker', join(cwd, 'checker.py')]);
+
+  const push = () => spawnSync('git', ['push', 'remote.git', 'HEAD:refs/heads/ci/topic'], {
+    cwd, env: { ...process.env, NODE: process.execPath, SCANNER: join(__dirname, 'privacy-check.cjs') },
+    encoding: 'utf8',
+  });
+  const pushedTip = () => git(['--git-dir=remote.git', 'rev-parse', 'refs/heads/ci/topic']);
+  git(['commit', '--allow-empty', '-qm', 'Synthetic denied author'], {
+    GIT_AUTHOR_EMAIL: ['fixture-author', 'example.invalid'].join('@'),
+  });
+  const denied = push();
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /author-email commit[/]/);
+  assert.match(denied.stderr, /Push blocked by privacy screening/);
+  assert.equal(git(['--git-dir=remote.git', 'for-each-ref', '--format=%(refname)', 'refs/heads/ci']), '');
+
+  git(['reset', '--hard', base]);
+  git(['commit', '--allow-empty', '-qm', 'Clean candidate']);
+  const clean = push();
+  assert.equal(clean.status, 0, clean.stderr);
+  const first = git(['rev-parse', 'HEAD']);
+  assert.equal(pushedTip(), first);
+  git(['commit', '--allow-empty', '-qm', 'Another clean candidate']);
+  const update = push();
+  assert.equal(update.status, 0, update.stderr);
+  assert.equal(pushedTip(), git(['rev-parse', 'HEAD']));
 });

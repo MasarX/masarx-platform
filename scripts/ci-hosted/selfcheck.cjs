@@ -416,11 +416,16 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   }
 }
 
+const { on: privacyEvents, jobs: privacyJobs } = workflowAt(hostedWorkflows, './.github/workflows/privacy-on-push.yml');
+assert.deepEqual(privacyEvents, { push: { branches: ['**'] } });
+assert.equal(countHostedJobs(privacyJobs, 'push', readHostedWorkflow), 1);
+
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 assert.equal(prAdmission.planned, 24);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 6,
   './.github/workflows/codeql.yml': 2,
+  './.github/workflows/privacy-on-push.yml': 1,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
