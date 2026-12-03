@@ -1338,9 +1338,12 @@ BEGIN
     jsonb_build_object('route_run_id', v_run)
   );
   PERFORM is(
-    (v_cash_drop_readback->>'expected_sar')::int,
-    43,
-    'resolve_fieldops_cash_drop_v1 derives expected_sar from canonical COD payment collection'
+    jsonb_build_object(
+      'expected_sar', v_cash_drop_readback->'expected_sar',
+      'route_cash_totals', v_cash_drop_readback->'route_cash_totals'
+    ),
+    '{"expected_sar":0,"route_cash_totals":[{"currency":null,"collected_amount":42.50}]}'::jsonb,
+    'resolve_fieldops_cash_drop_v1 preserves the exact unrecorded collection without attributing it'
   );
 
   v_resp := public.sign_fieldops_cash_drop_v1(100, 100, NULL, NULL, v_idem_cash);
