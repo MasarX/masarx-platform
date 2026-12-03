@@ -144,10 +144,17 @@ unzip() { printf 'unpacked\n'; }
     expect(consoleSteps[budgetIndex]?.run).toBe('npm run check:bundle-size --workspace @masarx/console-v2');
     expect(liveBuildIndex).toBeGreaterThan(legacyBuildIndex);
     expect(budgetIndex).toBeGreaterThan(liveBuildIndex);
-    expect(jobs['build-portal-landing'].steps.slice(-2).map(step => step.run)).toEqual([
-      'node scripts/ci-hosted/tasks.cjs build apps/portal',
-      'node scripts/ci-hosted/tasks.cjs build landing',
-    ]);
+    const [portal, landingInstall, landing] = jobs['build-portal-landing'].steps.slice(-3);
+    expect(portal.run).toBe('node scripts/ci-hosted/tasks.cjs build apps/portal');
+    expect(landingInstall).toMatchObject({
+      id: 'landing_install',
+      if: "${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.setup_node.outcome == 'success' }}",
+      run: 'npm run ci:install:landing',
+    });
+    expect(landing).toMatchObject({
+      if: "${{ !cancelled() && steps.landing_install.outcome == 'success' }}",
+      run: 'node scripts/ci-hosted/tasks.cjs build landing',
+    });
     for (const job of Object.values(jobs)) expect(job.strategy?.['max-parallel']).toBeUndefined();
     expect(workflow.env.JEST_RETRY_TIMES).toBe('0');
     const landing = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs'), 'utf8');
@@ -291,7 +298,8 @@ unzip() { printf 'unpacked\n'; }
       expect(setup.with['package-manager-cache']).toBe(false);
       expect(setup.with['node-version-file']).toBe('.nvmrc');
       expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-      expect(install.if).toBe("steps.subject.outputs.present == 'true'");
+      const subject = name === 'build-portal-landing' ? 'portal' : 'present';
+      expect(install.if).toBe(`steps.subject.outputs.${subject} == 'true'`);
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];

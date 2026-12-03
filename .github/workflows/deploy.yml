@@ -1479,7 +1479,7 @@ jobs:
           package-manager-cache: false
       - name: Install locked Landing dependencies
         if: steps.guard.outputs.configured == 'true'
-        run: npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+        run: npm run ci:install:landing
       - name: Resolve Landing endpoints
         id: landing-endpoints
         if: steps.guard.outputs.configured == 'true'
