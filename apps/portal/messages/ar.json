@@ -1,27 +1,27 @@
 {
   "app": {
-    "title": "‏MasarX Portal",
-    "subtitle": "‏Workflow-first client portal",
-    "loading": "‏Loading portal context.",
+    "title": "MasarX Portal",
+    "subtitle": "Workflow-first client portal",
+    "loading": "Loading portal context.",
     "notFound": {
-      "title": "‏Page not found",
-      "description": "‏This portal route does not exist or is not available for your scope.",
-      "hint": "‏Check the URL or return to the portal overview.",
-      "action": "‏Go to {appLabel}"
+      "title": "Page not found",
+      "description": "This portal route does not exist or is not available for your scope.",
+      "hint": "Check the URL or return to the portal overview.",
+      "action": "Go to {appLabel}"
     },
     "configMissing": {
-      "title": "‏Portal config missing",
-      "description": "‏Set the required public env values and restart the dev server.",
-      "required": "‏Required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, and NEXT_PUBLIC_APP_NAME (or NEXT_PUBLIC_APP_NAME_CONSOLE/PORTAL).",
-      "optional": "‏Optional: NEXT_PUBLIC_AUTH_METHODS, NEXT_PUBLIC_LOCALE.",
-      "errorLabel": "‏Error: {error}",
-      "errorFallback": "‏Missing required public configuration."
+      "title": "Portal config missing",
+      "description": "Set the required public env values and restart the dev server.",
+      "required": "Required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, and NEXT_PUBLIC_APP_NAME (or NEXT_PUBLIC_APP_NAME_CONSOLE/PORTAL).",
+      "optional": "Optional: NEXT_PUBLIC_AUTH_METHODS, NEXT_PUBLIC_LOCALE.",
+      "errorLabel": "Error: {error}",
+      "errorFallback": "Missing required public configuration."
     }
   },
   "help": {
-    "title": "‏المساعدة",
-    "intro": "‏Need help? This portal is workflow-first and driven by your organization configuration.",
-    "contact": "‏Contact your organization admin or operations team for access, troubleshooting, or label downloads."
+    "title": "المساعدة",
+    "intro": "Need help? This portal is workflow-first and driven by your organization configuration.",
+    "contact": "Contact your organization admin or operations team for access, troubleshooting, or label downloads."
   },
   "observability": {
     "trace": {

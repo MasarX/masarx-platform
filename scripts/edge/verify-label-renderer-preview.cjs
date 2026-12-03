@@ -1,16 +1,15 @@
 'use strict';
 
 const { spawn, spawnSync } = require('node:child_process');
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { TRANSIENT_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
-const { resolveEdgeRuntimeCacheImage } = require('./runtime-image-contract.cjs');
+const { resolveEdgeRuntimeCacheImage, runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('./runtime-image-contract.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const gateway = path.join(__dirname, 'fixtures/label-renderer-preview');
 const dockerTimeoutMs = 120_000;
-const runtimePlatform = 'linux/amd64';
 const sha256 = /^sha256:[a-f0-9]{64}$/;
 const safeMessages = [
   [/cannot access .+ before initialization/i, 'Cannot access binding before initialization'],
@@ -45,24 +44,6 @@ function formatDockerFailure(result) {
   const code = result.error?.code;
   const spawnError = ['EACCES', 'ENOENT', 'ENOBUFS', 'ETIMEDOUT'].includes(code) ? code : result.error ? 'redacted' : 'none';
   return `exit_status=${result.status ?? 'unavailable'} spawn_error=${spawnError} stderr=${JSON.stringify(excerpt)}`;
-}
-
-function verifiedManifest(bytes, digest) {
-  if ('sha256:' + createHash('sha256').update(bytes).digest('hex') !== digest) {
-    throw new Error('Runtime image manifest digest mismatch');
-  }
-  return JSON.parse(bytes);
-}
-
-function runtimePlatformDigest(bytes, digest) {
-  const manifest = verifiedManifest(bytes, digest);
-  if (!Array.isArray(manifest.manifests)) return digest;
-  const matching = manifest.manifests.filter(({ platform }) =>
-    platform?.os + '/' + platform?.architecture === runtimePlatform);
-  if (matching.length !== 1 || !sha256.test(matching[0].digest)) {
-    throw new Error('Expected one runtime manifest for ' + runtimePlatform);
-  }
-  return matching[0].digest;
 }
 
 function runtimeImageTag(digest) {

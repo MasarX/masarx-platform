@@ -24,7 +24,14 @@ describeOrSkip('Outbound 3PL workflow', () => {
     expect(response).toBeDefined();
     expect(typeof response).toBe('object');
     if (response.error || response.status === 'ERROR') {
-      throw new Error(`Logestechs API returned error: ${JSON.stringify(response)}`);
+      throw new Error('Logestechs API returned an error');
     }
+    const receipt = [
+      response.barcode, response.trackingNumber, response.tracking_number,
+      response.data?.trackingNumber, response.data?.tracking_number,
+      response.id, response.data?.shipmentId, response.data?.shipment_id
+    ];
+    expect(receipt.some(value => (typeof value === 'string' && value.trim()) ||
+      (Number.isSafeInteger(value) && value > 0))).toBe(true);
   });
 });

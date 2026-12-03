@@ -72,7 +72,9 @@ function withUiErrorReference(fallback: string, error: unknown) {
     }
     const ui = resolveUiMessages(locale).ui as { common?: { errorReference?: unknown } } | undefined;
     const template = ui?.common?.errorReference;
-    return typeof template === "string" ? `${fallback} ${template.replace("{id}", id)}` : fallback;
+    // This formatter returns plain text, so isolate the Arabic reference at insertion.
+    const reference = locale.toLowerCase().split("-")[0] === "ar" ? `\u2066${id}\u2069` : id;
+    return typeof template === "string" ? `${fallback} ${template.replace("{id}", reference)}` : fallback;
   } catch {
     return fallback;
   }
@@ -131,6 +133,11 @@ export function isAuthorizationUiError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = (error as { code?: unknown }).code;
   return code != null && AUTHORIZATION_UI_ERROR_CODES.has(String(code).trim().toUpperCase());
+}
+
+// A read the server refused (database permission, session or capability), as opposed to a failure worth retrying.
+export function isAccessRefusalUiError(error: unknown): boolean {
+  return isAuthorizationUiError(error) || isCapabilityDeniedMessage(getUiErrorMessage(error));
 }
 
 function normalizeCapabilityKeyCandidate(value: string | null): string | null {

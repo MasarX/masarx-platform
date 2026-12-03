@@ -39,6 +39,12 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         '.github/actions/label-renderer-runtime/action.yml',
         'scripts/edge/install-pinned-deno.sh',
         '.github/actions/pinned-deno/action.yml',
+        'config/ci/hosted-supabase-images.json',
+        'config/ci/hosted-integration-images.json',
+        'scripts/ci-hosted/backend.cjs',
+        'scripts/ci-hosted/images.cjs',
+        '.github/actions/ci-pgtap-image/action.yml',
+        '.github/actions/ci-pgtap-images/action.yml',
         warmFile,
       ],
     },
@@ -89,4 +95,38 @@ test('keeps pinned npm on cache hits and uses the locked install on misses', asy
   checked.mockClear();
   await install(checked, true);
   expect(checked.mock.calls).toEqual([['npm', ['install', '--global', manager, ...npmArgs]]]);
+});
+
+test('database jobs restore every applicable pin before setup and only main pushes save verified misses', () => {
+  const action = './.github/actions/ci-pgtap-images';
+  const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
+  const warmer = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml')).jobs['warm-pgtap-images'];
+  for (const id of ['database-build', 'database-pgtap']) {
+    const job = jobs[id];
+    const restore = job.steps.findIndex(step => step.uses === action);
+    expect(restore).toBeGreaterThan(-1);
+    expect(restore).toBeLessThan(job.steps.findIndex(step => step.id === 'qualification'));
+    expect(job.steps[restore].with).toEqual(id === 'database-build' ? { integration: 'false' } : undefined);
+    expect(warmer['runs-on']).toBe(job['runs-on']);
+  }
+  expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
+  const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  expect(warmer.if).toContain(trusted);
+  const roles = name => JSON.parse(read('config/ci/hosted-' + name + '-images.json')).map(pin => pin.role);
+  const { steps } = yaml.parse(read(action + '/action.yml')).runs;
+  expect(steps.filter(step => !step.if).map(step => step.with.role)).toEqual(roles('supabase'));
+  expect(steps.filter(step => step.if === "inputs.integration == 'true'").map(step => step.with.role))
+    .toEqual(roles('integration'));
+  const image = yaml.parse(read(steps[0].uses + '/action.yml')).runs.steps;
+  const restore = image.find(step => step.id === 'archive');
+  const fill = image.find(step => step.id === 'fill');
+  const save = image.find(step => step.uses?.startsWith('actions/cache/save@'));
+  expect(restore.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+  expect(restore.with['restore-keys']).toBeUndefined();
+  expect(fill.if).toContain(trusted);
+  expect(fill.if).toContain("steps.archive.outputs.cache-hit != 'true'");
+  expect(save.if).toContain(trusted);
+  expect(save.if).toContain("steps.fill.outcome == 'success'");
+  expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
+  expect(save.with).toEqual({ path: restore.with.path, key: restore.with.key });
 });
