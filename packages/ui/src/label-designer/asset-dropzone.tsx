@@ -108,7 +108,7 @@ export function AssetDropzone({
         <p className="text-xs font-medium">
           {isDragOver ? t("dropzoneHover") : t("dropzoneText")}
         </p>
-        <p className="mt-0.5 text-[10px]">
+        <p className="mt-0.5 text-xs">
           {t("maxSize", { size: Math.round(maxSizeBytes / 1024 / 1024) })}
         </p>
         <input

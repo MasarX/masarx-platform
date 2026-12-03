@@ -387,7 +387,7 @@ export function WorkflowScheduleTriggersPanel({
             <h3 className="text-sm font-medium text-ui-ink">
               {t("triggers.schedules.title")}
             </h3>
-            <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-[10px] text-ui-muted">
+            <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-xs text-ui-muted">
               {totalCount}
             </span>
           </div>
@@ -445,17 +445,17 @@ export function WorkflowScheduleTriggersPanel({
                 ? t("triggers.schedules.shipmentGuide.reserveDescription")
                 : t("triggers.schedules.shipmentGuide.directCreateDescription")}
             </p>
-            <p className="text-xs text-ui-muted/80">
+            <p className="text-xs text-ui-muted">
               {t("triggers.schedules.shipmentGuide.scopeHint")}
             </p>
           </div>
           {scheduleGuideExample ? (
             <div className="space-y-1">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-ui-muted">
+              <p className="text-xs font-medium uppercase tracking-wide text-ui-muted">
                 {t("triggers.schedules.shipmentGuide.exampleLabel")}
               </p>
               <pre
-                className="overflow-x-auto rounded-lg bg-ui-surface px-3 py-2 font-mono text-[11px] text-ui-ink"
+                className="overflow-x-auto rounded-lg bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink"
                 data-testid={
                   resolvedTestIdPrefix
                     ? `${resolvedTestIdPrefix}-shipment-guide-example`
@@ -505,7 +505,7 @@ export function WorkflowScheduleTriggersPanel({
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="truncate font-medium text-ui-ink">{summary.title}</div>
-                    <span className="rounded-full border border-ui-border bg-ui-paper/60 px-2 py-0.5 text-[10px] text-ui-muted">
+                    <span className="rounded-full border border-ui-border bg-ui-paper/60 px-2 py-0.5 text-xs text-ui-muted">
                       {enabled
                         ? t("triggers.schedules.enabled")
                         : t("triggers.schedules.disabled")}
@@ -523,7 +523,7 @@ export function WorkflowScheduleTriggersPanel({
                       </span>
                     ) : null}
                   </div>
-                  {notes ? <div className="text-xs text-ui-muted/80">{notes}</div> : null}
+                  {notes ? <div className="text-xs text-ui-muted">{notes}</div> : null}
                   {runReceiptId ? (
                     <div role="status" className="text-xs text-ui-muted"
                       data-testid={resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-run-readback-${triggerId}` : undefined}>

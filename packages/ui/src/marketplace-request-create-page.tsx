@@ -58,7 +58,7 @@ function normalizeRequestKinds(catalog: Record<string, unknown> | null): Marketp
 }
 
 async function loadPrivatePoolOptions(ui: ReturnType<typeof createUiServerClient>) {
-  const list = await ui.listResource("marketplace_participants", {}, 200, 0, null).catch(() => null);
+  const list = await ui.listResource("marketplace_participants", {}, 200, 0, null);
   const options = new Map<string, MarketplacePrivatePoolOption>();
   for (const item of list?.items ?? []) {
     const organizationId = stringValue(item.organization_id);
@@ -79,7 +79,8 @@ export async function MarketplaceRequestCreatePage({
 }: MarketplaceRequestCreatePageProps) {
   const t = requestCreateTranslator();
   const ui = createUiServerClient();
-  const me = await ui.me().catch(() => null);
+  // Failed reads throw to the route error boundary, never an empty kind or pool list (#1526).
+  const me = await ui.me();
   const contextOrgId = me?.org?.id ?? null;
   const [catalog, privatePoolOptions] = await Promise.all([
     ui.marketplaceRequestKindCatalog({
@@ -87,7 +88,7 @@ export async function MarketplaceRequestCreatePage({
         organization_id: contextOrgId,
       },
       includeInactive: false,
-    }).catch(() => null),
+    }),
     privatePoolLookup ? loadPrivatePoolOptions(ui) : undefined,
   ]);
 
@@ -175,10 +176,7 @@ export async function MarketplaceRequestCreatePage({
     if (createResult.ok === false || createError) {
       return {
         status: "error",
-        message:
-          (typeof createError?.message === "string" && createError.message.trim()) ||
-          (typeof createError?.code === "string" && createError.code.trim()) ||
-          t("errors.failed"),
+        message: formatUiError(createError, t("errors.failed")),
       };
     }
 

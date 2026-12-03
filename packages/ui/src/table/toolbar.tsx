@@ -160,7 +160,7 @@ export function TableToolbar({
           <Badge>{pageSummaryLabel}</Badge>
         ) : null}
         {showDebounceSelect ? (
-          <label className="flex items-center gap-2 text-[10px] font-medium text-ui-muted">
+          <label className="flex items-center gap-2 text-xs font-medium text-ui-muted">
             <span>{t("search.debounceLabel")}</span>
             <Select
               value={String(searchDebounceMs)}
@@ -233,7 +233,7 @@ export function TableToolbar({
               </div>
             ) : null}
             {showPageControls ? (
-              <label className="flex items-center gap-2 text-[10px] font-medium text-ui-muted">
+              <label className="flex items-center gap-2 text-xs font-medium text-ui-muted">
                 <span>{t("paging.goto")}</span>
                 <Input
                   type="number"

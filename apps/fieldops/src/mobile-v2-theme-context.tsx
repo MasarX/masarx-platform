@@ -159,10 +159,12 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     [state.prefs, themeKey],
   );
 
-  // Policy first, then the shell's native appearance call (#992).
+  // Policy first, then the shell's native appearance call (#992). The shell
+  // drops a report until its signed-in cache is ready and hands over its store
+  // then, so a new store means report again (#1470).
   React.useEffect(() => {
     if (state.isHydrated) void reportShellTheme?.(toMobileShellThemeMode(themeKey));
-  }, [state.isHydrated, themeKey, reportShellTheme]);
+  }, [state.isHydrated, themeKey, reportShellTheme, legacyThemeStore]);
 
   const setTheme = React.useCallback(
     (theme: MobileV2ThemeKey) => {

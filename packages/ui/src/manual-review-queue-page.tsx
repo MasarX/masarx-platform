@@ -55,7 +55,8 @@ export async function ManualReviewQueuePage({
 }: ManualReviewQueuePageProps) {
   const ui = createUiServerClient();
   const outcomeOptions = normalizeReviewDecisionOptions(
-    await (ui.listLookupValues?.("manual_review_resolution_outcome") ?? Promise.resolve([])).catch(() => []),
+    // A failed lookup read throws to the route error boundary, never an empty outcome list (#1526).
+    await ui.listLookupValues?.("manual_review_resolution_outcome"),
   );
   let me: UiMe | null = null;
   let meError: string | null = null;
