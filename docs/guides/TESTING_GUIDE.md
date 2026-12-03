@@ -308,6 +308,8 @@ only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
 from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
 The seed also verifies the effective stop scan policy as both drivers in
 the generated shipment's sender, client and branch context.
+It provisions a warehouse operator with a generated bay in the same
+disposable tenant for the loader session case.
 
 Set the generated tenant's attestation mode with
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
@@ -333,6 +335,11 @@ database error codes. Failed assertions record their matcher and sanitized
 values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
 replayed catalog's resolver chain and display field sources.
+
+The desktop-light project selects the loader role through More, opens a
+warehouse scan session, and verifies its saved role, device ownership and
+session after reload. The same case captures the active session at desktop
+and phone widths in light and dark, in English and Arabic.
 
 The desktop-light delivery proof cases use the second generated driver's
 assigned stop. They capture parcel confirmation, a photo from Chromium's

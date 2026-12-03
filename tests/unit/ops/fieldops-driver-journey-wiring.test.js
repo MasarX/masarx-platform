@@ -31,6 +31,10 @@ test('the signed-in workflow selects the disposable driver spec', () => {
         const proof = '@disposable-backend @proof';
         return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
       }).map(({ name }) => name)).toEqual(['desktop-light']);
+      expect(config.projects.filter(({ grep, grepInvert }) => {
+        const loader = '@disposable-backend @loader-session';
+        return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
+      }).map(({ name }) => name)).toEqual(['desktop-light']);
     });
   } finally {
     jest.dontMock('@playwright/test');
