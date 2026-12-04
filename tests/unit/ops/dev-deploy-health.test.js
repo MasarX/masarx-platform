@@ -367,21 +367,41 @@ test.each([
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 
+const rollbackId = '10000000-0000-4000-8000-000000000003';
+const rollbackTraffic = versionId => [{ version_id: versionId, percentage: 100 }];
+
 test('restores the replaced Worker version only while the failed candidate is still active', async () => {
   const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
   const candidate = previous.replaceAll('a', 'b');
   const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
-  const cf = jest.fn().mockResolvedValueOnce(version(candidate)).mockResolvedValueOnce({})
-    .mockResolvedValueOnce(version(previous));
+  const cf = jest.fn().mockResolvedValueOnce(version(candidate)).mockResolvedValueOnce({ id: rollbackId })
+    .mockResolvedValueOnce({ id: rollbackId, versions: rollbackTraffic(previous) });
   await expect(restoreWorker({ previous, candidate }, cf)).resolves.toBe('restored');
   expect(cf.mock.calls).toEqual([
     ['/deployments'],
-    ['/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] }],
-    ['/deployments'],
+    ['/deployments', { strategy: 'percentage', versions: rollbackTraffic(previous) }],
+    ['/deployments/' + rollbackId],
   ]);
   const different = jest.fn().mockResolvedValue(version(previous.replaceAll('a', 'c')));
   await expect(restoreWorker({ previous, candidate }, different)).rejects.toThrow('Active Worker version changed');
   expect(different).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['no deployment ID', null, false],
+  ['different deployment ID', '10000000-0000-4000-8000-000000000004', false],
+  ['different Worker version', rollbackId, true],
+])('fails closed when rollback returns %s', async (_case, readbackId, wrongVersion) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const cf = jest.fn()
+    .mockResolvedValueOnce({ deployments: [{ versions: rollbackTraffic(candidate) }] })
+    .mockResolvedValueOnce(readbackId ? { id: rollbackId } : {})
+    .mockResolvedValueOnce({ id: readbackId, versions: rollbackTraffic(wrongVersion ? candidate : previous) });
+  await expect(restoreWorker({ previous, candidate }, cf)).rejects.toThrow('Could not confirm the restored Worker version');
+  const paths = ['/deployments', '/deployments'];
+  if (readbackId) paths.push('/deployments/' + rollbackId);
+  expect(cf.mock.calls.map(([path]) => path)).toEqual(paths);
 });
 
 test.each([
@@ -420,8 +440,8 @@ test.each([
     if (!otherVersionActive) {
       requests.push(
         [`${script}/schedules`, 'GET', response(schedules)],
-        [`${script}/deployments`, 'POST', response({})],
-        [`${script}/deployments`, 'GET', response(version(previous))],
+        [`${script}/deployments`, 'POST', response({ id: rollbackId })],
+        [`${script}/deployments/${rollbackId}`, 'GET', response({ id: rollbackId, versions: rollbackTraffic(previous) })],
       );
     }
   }
@@ -462,8 +482,8 @@ test.each([
     .mockResolvedValueOnce(response({ schedules: [{ cron: '* * * * *' }] }))
     .mockResolvedValueOnce(response({ schedules }))
     .mockResolvedValueOnce(response({ schedules: [...schedules].reverse() }))
-    .mockResolvedValueOnce(response({}))
-    .mockResolvedValueOnce(response(version(previous)));
+    .mockResolvedValueOnce(response({ id: rollbackId }))
+    .mockResolvedValueOnce(response({ id: rollbackId, versions: rollbackTraffic(previous) }));
   const log = { log: jest.fn(), error: jest.fn() };
   await expect(runHealth({
     ...env, INGRESS_PUBLICATION: receipt, DEPLOY_FAILED: 'true',
@@ -477,7 +497,7 @@ test.each([
     [prefix + '/schedules', 'PUT'],
     [prefix + '/schedules', 'GET'],
     [prefix + '/deployments', 'POST'],
-    [prefix + '/deployments', 'GET'],
+    [prefix + '/deployments/' + rollbackId, 'GET'],
   ]);
   expect(JSON.parse(request.mock.calls[3][1].body)).toEqual(schedules);
   expect(log.log).toHaveBeenCalledWith('ingress rollback=restored');
