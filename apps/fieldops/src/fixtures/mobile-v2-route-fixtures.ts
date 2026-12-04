@@ -135,7 +135,7 @@ const ROUTE = {
   mapDistanceLeftKm: 38.4,
 };
 
-export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone?: string | null) {
+export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone: string | null) {
   const projectEta = createMobileV2RouteEta(locale, timeZone);
   const rows = Object.freeze(STOPS.map(({ etaIso, ...stop }) => Object.freeze({ ...stop, ...projectEta(etaIso) })));
   // The map artboard shows three stops, with the third stop active.
@@ -152,4 +152,4 @@ export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone?: string 
   });
 }
 
-export const MOBILE_V2_PREVIEW_ROUTE = buildMobileV2PreviewRoute("en");
+export const MOBILE_V2_PREVIEW_ROUTE = buildMobileV2PreviewRoute("en", null);

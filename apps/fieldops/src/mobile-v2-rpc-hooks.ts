@@ -1124,7 +1124,7 @@ export function useFieldopsTasksRpc(
 export function mapMobileV2TaskToRouteStop(
   task: MobileV2Task,
   index: number,
-  projectEta = createMobileV2RouteEta(),
+  projectEta = createMobileV2RouteEta("en", null),
 ): MobileV2RouteStop {
   const meta = task.meta;
   const seqRaw = meta.sequence_order;
@@ -1854,7 +1854,7 @@ export interface UseFieldopsRouteOptions {
   /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
   readonly locale?: LocaleCode;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;

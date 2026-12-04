@@ -698,7 +698,7 @@ function buildMobileV2CodLedgerStops(
 }
 
 interface PreviewBodyProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /**
    * Connectivity snapshot for the shell's "online · N queued" indicator.
    * Engineering audit B3 (BLOCKER): when omitted the body falls back to
@@ -753,7 +753,7 @@ interface PreviewBodyProps {
   readonly deviceId?: string | null;
 }
 
-function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
+function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const ctx = useMobileV2Theme();
   // Digits follow the same resolved app language as the strings.
   const localeCode = resolveLocaleCode(ctx.locale);
@@ -7850,10 +7850,10 @@ export function MobileV2PreviewScreen(): React.ReactElement {
           <MobileV2ThemeProvider storage={storage}>
             {startAtLogin ? (
               <PreviewLoginGate>
-                <PreviewBody />
+                <PreviewBody timeZone={null} />
               </PreviewLoginGate>
             ) : (
-              <PreviewBody />
+              <PreviewBody timeZone={null} />
             )}
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>
@@ -7891,7 +7891,7 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
   /** App-level registered device id from the canonical Mobile shell. */
@@ -7964,7 +7964,7 @@ function MobileV2OutboxDrainerMount(props: {
  * supabase auth session.
  */
 function MobileV2NativeShellBody(props: {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;

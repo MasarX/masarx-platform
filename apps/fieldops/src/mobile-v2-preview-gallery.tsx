@@ -617,6 +617,7 @@ function CodLedgerDemo({
   return (
     <MobileV2CodLedgerScreen
       theme={theme}
+      timeZone={null}
       collected={seed.collected}
       expected={seed.expected}
       stops={seed.stops}
@@ -808,7 +809,7 @@ function TasksDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
 }
 
 function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale)), [locale]);
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale), null), [locale]);
   const [search, setSearch] = React.useState(seed.searchValue);
   return (
     <MobileV2RouteScreen
@@ -864,7 +865,7 @@ function MapDemo({
   theme,
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale)), [locale]);
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale), null), [locale]);
   const [follow, setFollow] = React.useState(true);
   const [traffic, setTraffic] = React.useState(true);
   return (

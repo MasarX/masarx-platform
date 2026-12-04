@@ -70,7 +70,7 @@ export function projectMobileV2CodLedgerTotals(
 export interface MobileV2CodLedgerScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /** Cash actually collected so far (sum of paid stops). */
   readonly collected: number;
   /**
