@@ -637,6 +637,8 @@ unzip() { printf 'unpacked\n'; }
   test('reviews pull request dependencies at high severity inside the required append-only job', () => {
     const appendOnly = workflow.jobs['append-only'];
     const review = appendOnly.steps.find(step => step.name === 'Review dependency changes');
+    const privacy = appendOnly.steps.find(step => step.name === 'Check candidate commits and added content');
+    expect(appendOnly.steps.indexOf(privacy)).toBeLessThan(appendOnly.steps.indexOf(review));
     expect(appendOnly.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
     expect(review).toEqual({
       name: 'Review dependency changes',

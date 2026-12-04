@@ -290,13 +290,7 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      - name: Review dependency changes
-        if: github.event_name == 'pull_request' && !cancelled()
-        timeout-minutes: 1
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
-        with:
-          fail-on-severity: high
-      # Last step: it fetches the full commit history without file contents and checks out the candidate head.
+      # Fetch full history without file contents and leave the checkout at the candidate head.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -309,6 +303,12 @@ jobs:
           git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
           git checkout --quiet --detach "$PRIVACY_HEAD"
           node scripts/ci-hosted/privacy-check.cjs "$PRIVACY_BASE" "$PRIVACY_HEAD"
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request' && !cancelled()
+        timeout-minutes: 1
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+        with:
+          fail-on-severity: high
 
   lint:
     name: Lint
