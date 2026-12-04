@@ -2,7 +2,7 @@
 // organization time zone for the 7-day date, and the web's wording. Expected text is written out by hand from the
 // .nvmrc Node's output; it is never built from Intl, the helpers or a catalog. Every case passes its language,
 // time zone and "now".
-import { formatRelativeDate, formatRelativeTime } from "@masarx/config";
+import { formatRelativeTime } from "@masarx/config";
 import { formatRelativeAge } from "../../../apps/fieldops/src/mobile-outbox-aging";
 
 const SECOND = 1_000;
@@ -64,7 +64,7 @@ describe("a language tag Intl rejects reads its FieldOps language instead of thr
 
 describe("FieldOps and the web rule give the same words at every step", () => {
   const webRule = (ago: number, locale: string) =>
-    formatRelativeTime(NOW - ago, NOW, locale, (at) => formatRelativeDate(at, locale, ORG_ZONE));
+    formatRelativeTime(NOW - ago, NOW, locale, ORG_ZONE);
 
   // [time before now, English (web and FieldOps), Arabic web (bare `ar`), Arabic FieldOps (Arabic-Indic digits)].
   // A negative time is a future instant, which reads as now.
