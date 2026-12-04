@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(14);
+SELECT plan(15);
 
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
@@ -88,13 +88,17 @@ CREATE ROLE acl_report_reader NOLOGIN;
 CREATE ROLE acl_report_unrelated NOLOGIN;
 CREATE ROLE acl_report_member_only NOLOGIN;
 CREATE ROLE acl_report_set_only NOLOGIN;
-GRANT acl_report_reader, acl_report_member_only, acl_report_set_only
+GRANT acl_report_reader, acl_report_member_only, acl_report_set_only, acl_report_unrelated
   TO postgres WITH INHERIT FALSE, SET TRUE;
 GRANT acl_report_member_only TO acl_report_reader WITH INHERIT FALSE, SET FALSE;
 GRANT acl_report_set_only TO acl_report_reader WITH INHERIT FALSE, SET TRUE;
+GRANT acl_report_member_only TO acl_report_unrelated WITH INHERIT TRUE, SET TRUE;
 
--- Schema flags (owner, owner member, USAGE grant option):
--- Reader: net TTT, cron FTF. Set-only role: net FFT, cron FFF.
+-- Schema flags by role and schema:
+--                 reader net  reader cron  set-only net  set-only cron  unrelated net  unrelated cron
+-- Owner              T            F             F             F              F               F
+-- Owner member       T            T             F             F              F               T
+-- USAGE grant option T            F             T             F              F               T
 CREATE SCHEMA acl_report_net AUTHORIZATION acl_report_reader;
 CREATE SCHEMA acl_report_cron AUTHORIZATION acl_report_member_only;
 SET LOCAL ROLE acl_report_member_only;
@@ -153,11 +157,11 @@ UNION ALL
 SELECT oid, 'cron'::name, nspowner, NULL::aclitem[]
 FROM pg_catalog.pg_namespace WHERE nspname = 'acl_report_cron';
 
-GRANT USAGE ON SCHEMA acl_report_catalog TO acl_report_reader, acl_report_set_only;
+GRANT USAGE ON SCHEMA acl_report_catalog TO acl_report_reader, acl_report_set_only, acl_report_unrelated;
 GRANT SELECT ON acl_report_catalog.pg_class, acl_report_catalog.pg_namespace
-  TO acl_report_reader, acl_report_set_only;
+  TO acl_report_reader, acl_report_set_only, acl_report_unrelated;
 GRANT EXECUTE ON FUNCTION acl_report_catalog.to_regclass(text)
-  TO acl_report_reader, acl_report_set_only;
+  TO acl_report_reader, acl_report_set_only, acl_report_unrelated;
 
 SET LOCAL search_path TO acl_report_catalog, pg_catalog, public, extensions;
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
@@ -245,6 +249,18 @@ SELECT is((
   FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
 ), '[["cron",false,false,false],["net",false,false,true]]'::jsonb,
   'catalog report distinguishes an independent USAGE grant option from schema ownership and membership');
+
+SET LOCAL ROLE acl_report_unrelated;
+\ir ../../../scripts/deploy/dev-extension-public-acl.sql
+RESET ROLE;
+
+SELECT is((
+  SELECT jsonb_agg(jsonb_build_array(entry->'schema_name', entry->'migration_role_is_owner',
+    entry->'migration_role_is_owner_member', entry->'migration_role_usage_grant_option')
+    ORDER BY entry->>'schema_name')
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
+), '[["cron",false,true,true],["net",false,false,false]]'::jsonb,
+  'catalog report distinguishes schema ownership from inherited privileges and SET');
 
 SELECT * FROM finish();
 ROLLBACK;
