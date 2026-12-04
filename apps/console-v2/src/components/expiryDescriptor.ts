@@ -31,8 +31,9 @@ export function computeExpiryDescriptor(
   if (expiresAt == null) return { kind: 'neutral', label: 'No expiry' };
   const target = new Date(expiresAt);
   if (Number.isNaN(target.getTime())) return { kind: 'neutral', label: 'Invalid date' };
+  // Any passed expiry, even under a day ago (where the day count rounds up to 0), reads as expired.
+  if (target.getTime() < now.getTime()) return { kind: 'danger', label: '', expiredAt: target };
   const days = diffInDays(target, now);
-  if (days < 0) return { kind: 'danger', label: '', expiredAt: target };
   if (days <= thresholds.danger) {
     return {
       kind: 'danger',

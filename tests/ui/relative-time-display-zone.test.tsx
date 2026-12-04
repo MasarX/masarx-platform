@@ -7,6 +7,7 @@ import { formatRelativeTime } from '@masarx/config';
 import { ActivityTimeline } from '../../packages/ui/src/detail/activity-timeline';
 import { CommentThread } from '../../packages/ui/src/comments/comment-thread';
 import { renderTypedCell } from '../../packages/ui/src/table/cell-renderer-dispatch';
+import { resolveUiTimeZone } from '../../packages/ui/src/i18n';
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn(), refresh: jest.fn() }), usePathname: () => '/' }));
 
@@ -68,6 +69,20 @@ describe.each([
     expect(screen.getByText(date[zone]).tagName).toBe('TIME');
   });
 
+  // An organization zone the runtime's Intl does not know, or a blank one, reads UTC instead of breaking the column.
+  test.each(['Not/A_Zone', '', '  ', null])('resolveUiTimeZone(%p) reads UTC and the date column still renders', (timezone) => {
+    const zone = resolveUiTimeZone({ timezone });
+    expect(zone).toBe('UTC');
+    const cell = render(<>{renderTypedCell({ key: 'd', label: 'D', renderType: 'date' }, TEN_DAYS_AGO, { primary: '' }, false, undefined, zone)}</>)
+      .container.querySelector('span');
+    expect(cell?.textContent).toBe(date.UTC);
+    expect(cell?.getAttribute('title')).toBe(date.UTC);
+  });
+
+  test('resolveUiTimeZone keeps a zone the runtime knows, trimmed', () => {
+    expect(resolveUiTimeZone({ timezone: ' Asia/Riyadh ' })).toBe('Asia/Riyadh');
+  });
+
   test.each(['UTC', 'Asia/Riyadh'] as const)('date cell: "today" and older dates follow %s', (zone) => {
     const cell = (value: string) =>
       render(<>{renderTypedCell({ key: 'd', label: 'D', renderType: 'date' }, value, { primary: '' }, false, undefined, zone)}</>)
@@ -76,7 +91,7 @@ describe.each([
     expect(cell('2026-04-22')?.getAttribute('title')).toBe(cellToday[zone]);
     const older = cell(TEN_DAYS_AGO);
     expect(older?.getAttribute('title')).toBe(date[zone]);
-    // The visible date keeps the browser's language (listed as not changed) but takes the display zone's day.
-    expect(older?.textContent).toMatch(zone === 'UTC' ? /\b11\b/ : /\b12\b/);
+    // The visible date uses the UI locale and the display zone's day, as the title does (R1592d finding 3).
+    expect(older?.textContent).toBe(date[zone]);
   });
 });

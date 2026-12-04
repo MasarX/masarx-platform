@@ -220,7 +220,8 @@ export function pickDeadEntriesForPurge(
 
 /**
  * The one FieldOps renderer of the shared relative-time rule (#1453). Counts and the 7-day date take the digits of
- * the FieldOps numeral policy (bare `ar` gives Arabic-Indic, `ar_AE` Latin), and the date uses the organization time
+ * the FieldOps numeral policy for the full display locale (bare `ar` and `ar-SA` give Arabic-Indic, `ar-AE` Latin), the
+ * date is Gregorian (DESIGN.md; `ar-SA` would default to the Hijri calendar), and the date uses the organization time
  * zone (`me.timezone`; UTC when the organization has none, as the server defaults it), never the device zone.
  * An input this device's Intl rejects never throws: the zone reads UTC and the language its FieldOps language.
  */
@@ -236,7 +237,8 @@ export function formatRelativeAge(
 
 // A tag Intl rejects (for example one that already carries a `-u-` extension) falls back to its FieldOps language.
 function toFieldOpsIntlLocale(locale: string | undefined): string {
-  const withDigits = (tag: string) => `${tag.replace(/_/g, "-")}-u-nu-${resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, tag)}`;
+  const withDigits = (tag: string) =>
+    `${tag.replace(/_/g, "-")}-u-ca-gregory-nu-${resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, tag)}`;
   const tag = (locale ?? "").trim() || "en";
   try {
     new Intl.NumberFormat(withDigits(tag));

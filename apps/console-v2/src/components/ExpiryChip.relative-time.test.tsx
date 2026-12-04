@@ -51,6 +51,21 @@ describe('ExpiryChip expired copy', () => {
   });
 
   it.each([
+    ['en', 'Expired 1h ago'],
+    ['ar', 'انتهى قبل ساعة واحدة'],
+  ] as const)('%s: an expiry 1 hour ago reads expired, never "Expires today"', async (locale, text) => {
+    renderChip(new Date(NOW - 3_600_000).toISOString(), locale, 'UTC');
+    await waitFor(() => expect(screen.getByText(text).className).toMatch(/chip--danger/));
+    expect(screen.queryByText(/Expires today/)).toBeNull();
+  });
+
+  it('en: an expiry 1 hour ahead has not expired yet', async () => {
+    renderChip(new Date(NOW + 3_600_000).toISOString(), 'en', 'UTC');
+    await waitFor(() => expect(screen.getByText('Expires in 1 day').className).toMatch(/chip--danger/));
+    expect(screen.queryByText(/^Expired/)).toBeNull();
+  });
+
+  it.each([
     ['en', 'UTC', 'Expired Apr 16, 2026'],
     ['en', 'Pacific/Kiritimati', 'Expired Apr 17, 2026'],
     ['ar', 'UTC', 'انتهى 16 أبريل 2026'],

@@ -6,11 +6,9 @@ import * as fs from "fs";
 import * as path from "path";
 import {
   RELATIVE_TIME_DATE_FROM_DAYS,
-  formatRelativeDate,
   formatRelativeTime,
   formatRelativeTimeFromTemplates,
   resolveRelativeTimeStep,
-  type RelativeDateFormatter,
 } from "@masarx/config";
 import * as en from "../../packages/config/messages/en.json";
 import * as ar from "../../packages/config/messages/ar.json";
@@ -52,7 +50,7 @@ describe("relative-time rule", () => {
     expect(resolveRelativeTimeStep(Number.NaN, NOW)).toBeNull();
     expect(resolveRelativeTimeStep(NOW, Number.POSITIVE_INFINITY)).toBeNull();
     expect(formatRelativeTime(Number.NaN, NOW, "en", ZONE)).toBeNull();
-    expect(formatRelativeTimeFromTemplates(Number.NaN, NOW, "en", en.ui.relativeTime)).toBeNull();
+    expect(formatRelativeTimeFromTemplates(Number.NaN, NOW, "en", en.ui.relativeTime, ZONE)).toBeNull();
   });
 
   test("dates start at seven days", () => {
@@ -74,31 +72,27 @@ describe.each([
     date: "15 أبريل 2026",
   },
 ])("relative time in $locale", ({ locale, web, catalog, date }) => {
-  const inZone = (at: number) => formatRelativeDate(at, locale, ZONE);
   // The template renderer reads the shared catalog's templates for this language.
   const templates = (locale === "ar" ? ar : en).ui.relativeTime;
-  const fromTemplates = (then: number, now: number, lang: string, formatDate: RelativeDateFormatter) =>
-    formatRelativeTimeFromTemplates(then, now, lang, templates, formatDate);
-
-  // The web renderer takes the display zone itself (#1453 finding 2); the template renderer takes a date formatter.
-  const webInZone = (then: number, now: number, lang: string, _formatDate: RelativeDateFormatter) =>
-    formatRelativeTime(then, now, lang, ZONE);
+  // Both renderers take the display time zone as a required argument (#1453 finding 2; R1592d finding 5).
+  const webInZone = (then: number, now: number) => formatRelativeTime(then, now, locale, ZONE);
+  const fromTemplates = (then: number, now: number) => formatRelativeTimeFromTemplates(then, now, locale, templates, ZONE);
   test.each([
     ["web", webInZone, web],
     ["template", fromTemplates, catalog],
   ] as const)("%s renderer: steps, clamp and date fallback", (_name, render, text) => {
-    expect(render(NOW, NOW, locale, inZone)).toBe(text.now);
-    expect(render(NOW + 5 * MINUTE, NOW, locale, inZone)).toBe(text.now);
-    expect(render(NOW - 5 * MINUTE, NOW, locale, inZone)).toBe(text.minute);
-    expect(render(NOW - 3 * HOUR, NOW, locale, inZone)).toBe(text.hour);
-    expect(render(NOW - 6 * DAY, NOW, locale, inZone)).toBe(text.day);
-    expect(render(NOW - 7 * DAY, NOW, locale, inZone)).toBe(date);
+    expect(render(NOW, NOW)).toBe(text.now);
+    expect(render(NOW + 5 * MINUTE, NOW)).toBe(text.now);
+    expect(render(NOW - 5 * MINUTE, NOW)).toBe(text.minute);
+    expect(render(NOW - 3 * HOUR, NOW)).toBe(text.hour);
+    expect(render(NOW - 6 * DAY, NOW)).toBe(text.day);
+    expect(render(NOW - 7 * DAY, NOW)).toBe(date);
   });
 });
 
 describe("template renderer plural forms", () => {
   const ago = (ms: number, lang: "en" | "ar") =>
-    formatRelativeTimeFromTemplates(NOW - ms, NOW, lang, (lang === "ar" ? ar : en).ui.relativeTime);
+    formatRelativeTimeFromTemplates(NOW - ms, NOW, lang, (lang === "ar" ? ar : en).ui.relativeTime, ZONE);
 
   test("Arabic spells each unit out in its plural form, never a one-letter abbreviation", () => {
     expect([1, 2, 3, 10, 11, 59].map((n) => ago(n * MINUTE, "ar"))).toEqual([
@@ -119,7 +113,7 @@ describe("template renderer plural forms", () => {
     // The earlier selector regex backtracked quadratically on a long run of word characters with no "{".
     const zeros = "0".repeat(100_000);
     const render = (minute: string) =>
-      formatRelativeTimeFromTemplates(NOW - 5 * MINUTE, NOW, "en", { ...en.ui.relativeTime, minute });
+      formatRelativeTimeFromTemplates(NOW - 5 * MINUTE, NOW, "en", { ...en.ui.relativeTime, minute }, ZONE);
     const started = Date.now();
     expect(render(`{count, plural, ${zeros}}`)).toBe("");
     expect(render(`{count, plural, ${zeros} other {# min}}`)).toBe("5 min");

@@ -291,7 +291,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {formatRelativeAge(o.ageMin * 60_000, locale, props.timeZone)}
+                    {formatRelativeAge(o.ageMin * 60_000, props.locale, props.timeZone)}
                   </Text>
                 </FxCol>
                 <FxChip

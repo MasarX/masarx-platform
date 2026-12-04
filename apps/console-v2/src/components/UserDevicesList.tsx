@@ -8,7 +8,7 @@ import { Chip, type ChipKind } from './Chip';
 import { StateView } from './StateView';
 import { CapabilityLock } from './CapabilityLock';
 import { pushToast } from './toastStore';
-import { fill, useI18n, useT } from '@/lib/i18n';
+import { NUMERIC_DATE_TIME, fill, useI18n, useT } from '@/lib/i18n';
 
 type Translate = ReturnType<typeof useT>;
 
@@ -82,11 +82,11 @@ function formatSeen(ts: string | null | undefined, t: Translate, fmtRelative: (a
   return fill(t('shell.devices.seen'), { time: fmtRelative(then) });
 }
 
-function formatRevokedAt(ts: string | null | undefined, t: Translate): string {
+function formatRevokedAt(ts: string | null | undefined, t: Translate, fmtDateTime: (iso: string, fields?: Intl.DateTimeFormatOptions) => string): string {
   if (!ts) return t('shell.devices.revokedUnknown');
   const parsed = Date.parse(ts);
   if (Number.isNaN(parsed)) return t('shell.devices.revokedUnknown');
-  return fill(t('shell.devices.revokedAt'), { time: new Date(parsed).toLocaleString() });
+  return fill(t('shell.devices.revokedAt'), { time: fmtDateTime(ts, NUMERIC_DATE_TIME) });
 }
 
 function isRevoked(row: UserDeviceRow): boolean {
@@ -101,7 +101,7 @@ export function UserDevicesList({
   readCapability = CAP.USER_DEVICES_READ,
   writeCapability = CAP.USER_DEVICES_WRITE,
 }: UserDevicesListProps) {
-  const { t, fmtRelative } = useI18n();
+  const { t, fmtRelative, fmtDateTime } = useI18n();
   const title = titleProp ?? t('shell.devices.title');
   const canRead = useCapability(readCapability);
   const canManage = useCapability(writeCapability);
@@ -220,7 +220,7 @@ export function UserDevicesList({
                       data-testid={`user-devices-revoked-state-${row.id}`}
                       style={{ display: 'grid', gap: 2, marginTop: 8, fontSize: 12, color: 'var(--ink-2)' }}
                     >
-                      <span>{formatRevokedAt(row.revoked_at, t)}</span>
+                      <span>{formatRevokedAt(row.revoked_at, t, fmtDateTime)}</span>
                       <span>{fill(t('shell.devices.reason'), { reason: row.revoked_reason ?? t('shell.devices.noReason') })}</span>
                       {row.push_token_cleared ? <span>{t('shell.devices.pushCleared')}</span> : null}
                     </div>

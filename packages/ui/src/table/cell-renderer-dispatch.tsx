@@ -21,7 +21,7 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
  * Date-cell title: time since a past instant, through the shared rule (#1453).
  * A future instant (due, expiry, schedule) shows its date and time, never "now".
  * A date-only value has no time of day: "today" on the display zone's calendar day, else its date.
- * Dates and "today" use the display time zone, never the browser's.
+ * Dates and "today" use the display time zone and the UI locale, never the browser's.
  */
 function dateCellTitle(value: string, timeZone: string, nowMs = Date.now()): string {
   const atMs = new Date(value).getTime();
@@ -40,12 +40,7 @@ function CellDateDisplay({ value, timeZone }: { value: string; timeZone: string 
   if (!value) return <span className="text-ui-muted">&mdash;</span>;
   const date = new Date(value);
   if (isNaN(date.getTime())) return <span title={value}>{value}</span>;
-  const formatted = date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: DATE_ONLY.test(value) ? "UTC" : timeZone,
-  });
+  const formatted = formatRelativeDate(date.getTime(), resolveUiLocale(), DATE_ONLY.test(value) ? "UTC" : timeZone);
   return (
     <span className="whitespace-nowrap" title={dateCellTitle(value, timeZone)}>
       {formatted}
@@ -58,7 +53,7 @@ function CellNumberDisplay({ value }: { value: unknown }) {
     return <span className="text-ui-muted">&mdash;</span>;
   const num = typeof value === "number" ? value : Number(value);
   if (isNaN(num)) return <span>{String(value)}</span>;
-  const formatted = num.toLocaleString(undefined, {
+  const formatted = num.toLocaleString(resolveUiLocale(), {
     maximumFractionDigits: 4,
   });
   return (

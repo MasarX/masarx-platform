@@ -42,7 +42,7 @@ import { Chip, type ChipKind } from './Chip';
 import { StateView } from './StateView';
 import { CapabilityLock } from './CapabilityLock';
 import { pushToast } from './toastStore';
-import { fill, useI18n } from '@/lib/i18n';
+import { NUMERIC_DATE_TIME, fill, useI18n } from '@/lib/i18n';
 
 type Translate = (path: string, fallback?: string) => string;
 
@@ -110,12 +110,12 @@ function revocationStatusLabel(status: string, t: Translate): string {
   return t(`shell.revocation.${status}`, status);
 }
 
-function formatRevocation(row: UserSessionRow, t: Translate): string {
+function formatRevocation(row: UserSessionRow, t: Translate, fmtDateTime: (iso: string, fields?: Intl.DateTimeFormatOptions) => string): string {
   const status = revocationStatusOf(row);
   if (!status) return '';
   let line = fill(t('shell.sessions.revocation'), { status: revocationStatusLabel(status, t) });
   if (row.revocation_requested_at) {
-    line = fill(t('shell.sessions.revocationAt'), { line, time: new Date(row.revocation_requested_at).toLocaleString() });
+    line = fill(t('shell.sessions.revocationAt'), { line, time: fmtDateTime(row.revocation_requested_at, NUMERIC_DATE_TIME) });
   }
   if (row.revocation_reason) line = fill(t('shell.sessions.revocationReason'), { line, reason: row.revocation_reason });
   return line;
@@ -129,7 +129,7 @@ export function SessionsList({
   className,
   hideTitle = false,
 }: SessionsListProps) {
-  const { t, fmtRelative } = useI18n();
+  const { t, fmtRelative, fmtDateTime } = useI18n();
   const title = titleProp ?? t('shell.sessions.title');
   const canRead = useCapability(readCapability);
   const canManage = useCapability(writeCapability);
@@ -304,7 +304,7 @@ export function SessionsList({
                       data-testid={`sessions-list-revocation-${row.id}`}
                       style={{ fontSize: 11, color: 'var(--ink-2)', marginTop: 4 }}
                     >
-                      {formatRevocation(row, t)}
+                      {formatRevocation(row, t, fmtDateTime)}
                     </div>
                   ) : null}
                   {isRevokeFormOpen && !revokeBlocked ? (

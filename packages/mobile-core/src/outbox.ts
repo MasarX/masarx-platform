@@ -1,4 +1,4 @@
-import { formatRelativeDate, formatRelativeTimeFromTemplates, unwrapMessagesImport, type RelativeTimeTemplates } from "@masarx/config";
+import { formatRelativeTimeFromTemplates, unwrapMessagesImport, type RelativeTimeTemplates } from "@masarx/config";
 // Temporary third catalog reader (#1607): remove by 2026-12-08 for the one shared loader in packages/config/src/messages.ts.
 // Namespace imports load the catalogs with and without module interop (Metro, ts-jest).
 import * as enCatalog from "@masarx/config/messages/en.json";
@@ -946,6 +946,5 @@ export function pickDeadEntriesForPurge<T extends OutboxAgingEntry>(
  */
 export function formatRelativeAge(agoMs: number, locale: string, nowMs: number, timeZone: string): string {
   const templates = RELATIVE_TIME_TEMPLATES[locale.toLowerCase().split("-")[0] ?? ""] ?? EN_TEMPLATES;
-  const formatDate = (atMs: number) => formatRelativeDate(atMs, locale, timeZone);
-  return formatRelativeTimeFromTemplates(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale, templates, formatDate) ?? "";
+  return formatRelativeTimeFromTemplates(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale, templates, timeZone) ?? "";
 }

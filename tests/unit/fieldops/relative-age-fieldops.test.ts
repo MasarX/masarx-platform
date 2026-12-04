@@ -13,10 +13,14 @@ const DAY = 24 * HOUR;
 const NOW = Date.parse("2026-04-21T22:30:00.000Z");
 const ORG_ZONE = "Asia/Riyadh";
 
+// The full display locale (language plus region) sets the digits (Design ruling on #1774, 7400976623): `ar-AE` is
+// Latin and `ar-SA` Arabic-Indic, and `ar-SA` keeps the Gregorian calendar (DESIGN.md), not its Hijri default.
 describe("FieldOps digits follow the FieldOps numeral policy", () => {
   test.each([
     ["ar", "قبل ٥ دقائق", "قبل ٣ أيام", "١٥ أبريل ٢٠٢٦"],
     ["ar_AE", "قبل 5 دقائق", "قبل 3 أيام", "15 أبريل 2026"],
+    ["ar-AE", "قبل 5 دقائق", "قبل 3 أيام", "15 أبريل 2026"],
+    ["ar-SA", "قبل ٥ دقائق", "قبل ٣ أيام", "١٥ أبريل ٢٠٢٦"],
     ["en", "5m ago", "3d ago", "Apr 15, 2026"],
   ])("%s", (locale, minutes, days, date) => {
     expect(formatRelativeAge(5 * MINUTE, locale, ORG_ZONE, NOW)).toBe(minutes);

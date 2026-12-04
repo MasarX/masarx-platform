@@ -42,9 +42,19 @@ export function resolveUiLocale(): string {
   }
 }
 
-/** The organization's display time zone from ui_me_v1; UTC when it is unknown, as the server defaults it. */
+/**
+ * The organization's display time zone from ui_me_v1; UTC when it is missing, blank or unknown to this runtime's
+ * Intl, as the server defaults it. The server accepts any zone in its own time zone data, which the browser may lack.
+ */
 export function resolveUiTimeZone(me: { timezone?: string | null } | null | undefined): string {
-  return me?.timezone || "UTC";
+  const zone = typeof me?.timezone === "string" ? me.timezone.trim() : "";
+  if (!zone) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return zone;
+  } catch {
+    return "UTC";
+  }
 }
 
 /**

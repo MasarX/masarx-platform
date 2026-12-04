@@ -965,6 +965,7 @@ function ProfileTab({
   branches: BranchChoiceRow[];
 }) {
   const t = useT();
+  const { fmtNumber } = useI18n();
   const driver = vehicle.current_driver_user_id
     ? drivers.find((d) => (d.user_id ?? d.id) === vehicle.current_driver_user_id)
     : null;
@@ -995,7 +996,7 @@ function ProfileTab({
       value: `${Math.round(vehicle.fuel_level * 100)}%`,
       mono: true,
     },
-    { key: 'odometer', label: t('fleetVehicles.field.odometer'), value: Number(vehicle.odometer_km ?? 0).toLocaleString(), mono: true },
+    { key: 'odometer', label: t('fleetVehicles.field.odometer'), value: fmtNumber(Number(vehicle.odometer_km ?? 0)), mono: true },
     {
       key: 'last_telemetry',
       label: t('fleetVehicles.field.lastTelemetry'),
@@ -2457,6 +2458,7 @@ function TelemetryTab({
   onChanged: () => void;
 }) {
   const t = useT();
+  const { fmtNumber } = useI18n();
   const recordEventMutation = useRecordVehicleEvent();
   const { eventRows, confirmRecordedEventReadback } = useVehicleEventReadbackRows(vehicle.id, myEvents);
 
@@ -2511,7 +2513,7 @@ function TelemetryTab({
             { key: 'last_telemetry', label: t('fleetVehicles.field.lastTelemetry'), value: vehicle.last_telemetry_at ?? '-', mono: true },
             { key: 'last_event', label: t('fleetVehicles.telemetry.lastEvent'), value: vehicle.last_event_at ?? '-', mono: true },
             { key: 'fuel_level', label: t('fleetVehicles.field.fuelLevel'), value: `${Math.round((vehicle.fuel_level ?? 0) * 100)}%`, mono: true },
-            { key: 'odometer', label: t('fleetVehicles.field.odometer'), value: Number(vehicle.odometer_km ?? 0).toLocaleString(), mono: true },
+            { key: 'odometer', label: t('fleetVehicles.field.odometer'), value: fmtNumber(Number(vehicle.odometer_km ?? 0)), mono: true },
             { key: 'event_count_24h', label: t('fleetVehicles.telemetry.events24h'), value: vehicle.event_count_24h ?? 0, mono: true },
           ]}
         />

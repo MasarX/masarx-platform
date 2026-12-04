@@ -16,9 +16,6 @@ export type RelativeTimeStep =
   | { readonly unit: "minute" | "hour" | "day"; readonly value: number }
   | { readonly unit: "date"; readonly at: number };
 
-/** Formats the instant of a "date" step. */
-export type RelativeDateFormatter = (atMs: number) => string;
-
 /** The step for an instant seen at `nowMs`; null when either instant is not a finite number. */
 export function resolveRelativeTimeStep(thenMs: number, nowMs: number): RelativeTimeStep | null {
   if (!Number.isFinite(thenMs) || !Number.isFinite(nowMs)) return null;
@@ -31,8 +28,8 @@ export function resolveRelativeTimeStep(thenMs: number, nowMs: number): Relative
   return { unit: "date", at: thenMs };
 }
 
-/** A date in the given language and time zone (the runtime's zone when none is given). */
-export function formatRelativeDate(atMs: number, locale: string, timeZone?: string): string {
+/** A date in the given language and display time zone; never the runtime's zone. */
+export function formatRelativeDate(atMs: number, locale: string, timeZone: string): string {
   return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", timeZone }).format(atMs);
 }
 
@@ -81,17 +78,20 @@ function fillCountTemplate(template: string, count: number, locale: string): str
   return (forms.get(pluralCategory(locale, count)) ?? forms.get("other") ?? "").replace("#", formatted);
 }
 
-/** Template renderer for runtimes without Intl.RelativeTimeFormat; null for an unreadable instant. */
+/**
+ * Template renderer for runtimes without Intl.RelativeTimeFormat, with the 7-day date in the display time zone the
+ * caller passes; null for an unreadable instant.
+ */
 export function formatRelativeTimeFromTemplates(
   thenMs: number,
   nowMs: number,
   locale: string,
   templates: RelativeTimeTemplates,
-  formatDate: RelativeDateFormatter = (atMs) => formatRelativeDate(atMs, locale),
+  timeZone: string,
 ): string | null {
   const step = resolveRelativeTimeStep(thenMs, nowMs);
   if (!step) return null;
-  if (step.unit === "date") return formatDate(step.at);
+  if (step.unit === "date") return formatRelativeDate(step.at, locale, timeZone);
   if (step.unit === "now") return templates.now;
   return fillCountTemplate(templates[step.unit], step.value, locale);
 }
