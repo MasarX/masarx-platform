@@ -142,9 +142,9 @@ function ciCoverage(files, quarantine) {
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
   step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  // Both locales list the same files, so these values only satisfy the pull request guard for listing.
+  // The locales share a file inventory, so list once using the merge-group context.
   const sweepEnv = {
-    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', RUNNER_ENVIRONMENT: 'github-hosted',
+    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'merge_group', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
   addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
