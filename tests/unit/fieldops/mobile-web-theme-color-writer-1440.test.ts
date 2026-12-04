@@ -6,7 +6,7 @@
 // unmounts. Nothing is written while the V2 theme loads.
 
 import * as React from "react";
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -89,67 +89,52 @@ function themeColor(): string | null | undefined {
   return document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
 }
 
-// Render, then let the V2 provider's storage load settle.
-async function mount(element: React.ReactElement) {
-  const settle = () => new Promise((done) => setTimeout(done, 0));
-  let view: ReturnType<typeof render> | undefined;
-  await act(async () => {
-    view = render(element);
-    await settle();
-  });
-  return {
-    rerender: async (next: React.ReactElement) =>
-      act(async () => {
-        view!.rerender(next);
-        await settle();
-      }),
-  };
-}
-
 beforeEach(() => {
   v2Theme = null;
   document.head.innerHTML = '<meta name="theme-color" content="#123456" />';
 });
 
 describe("web theme-color, one writer (#1440)", () => {
-  it("boot: the app theme sets it before any V2 shell and follows an app theme change", async () => {
-    const view = await mount(shell(appLight));
+  it("boot: the app theme sets it before any V2 shell and follows an app theme change", () => {
+    const view = render(shell(appLight));
     expect(themeColor()).toBe(appLight);
-    await view.rerender(shell(appDark));
+    view.rerender(shell(appDark));
     expect(themeColor()).toBe(appDark);
   });
 
   it.each<MobileV2ThemeKey>(["light", "dark", "hivis"])("the hydrated V2 %s theme sets its background", async (themeKey) => {
-    await mount(shell(appLight, { storage: storage(themeKey) }));
-    expect(themeColor()).toBe(MOBILE_V2_THEMES[themeKey].bg);
+    render(shell(appLight, { storage: storage(themeKey) }));
+    await waitFor(() => expect(themeColor()).toBe(MOBILE_V2_THEMES[themeKey].bg));
   });
 
   it("theme change: follows the driver's V2 theme choice", async () => {
-    await mount(shell(appLight, { storage: storage("light") }));
-    expect(themeColor()).toBe(MOBILE_V2_THEMES.light.bg);
+    render(shell(appLight, { storage: storage("light") }));
+    await waitFor(() => expect(themeColor()).toBe(MOBILE_V2_THEMES.light.bg));
     await act(async () => v2Theme!.setTheme("hivis"));
     expect(themeColor()).toBe(MOBILE_V2_THEMES.hivis.bg);
   });
 
   it("an app theme change does not overwrite the V2 theme, as while the app cache loads", async () => {
-    const view = await mount(shell(appLight, { storage: storage("hivis") }));
-    await view.rerender(shell(appDark, { storage: storage("hivis") }));
+    const v2 = { storage: storage("hivis") };
+    const view = render(shell(appLight, v2));
+    await waitFor(() => expect(themeColor()).toBe(MOBILE_V2_THEMES.hivis.bg));
+    view.rerender(shell(appDark, v2));
     expect(themeColor()).toBe(MOBILE_V2_THEMES.hivis.bg);
   });
 
   it("V2 shell unmount while signed in: the bar returns to the app theme", async () => {
     const v2 = { storage: storage("hivis") };
-    const view = await mount(shell(appLight, v2));
-    expect(themeColor()).toBe(MOBILE_V2_THEMES.hivis.bg);
-    await view.rerender(shell(appLight));
+    const view = render(shell(appLight, v2));
+    await waitFor(() => expect(themeColor()).toBe(MOBILE_V2_THEMES.hivis.bg));
+    view.rerender(shell(appLight));
     expect(themeColor()).toBe(appLight);
   });
 
-  it("V2 theme loading: nothing is written until it hydrates", async () => {
-    const view = await mount(shell(appLight));
+  it("V2 theme loading: nothing is written until it hydrates", () => {
+    const view = render(shell(appLight));
     const loading = { storage: storage(null, true) };
-    await view.rerender(shell(appLight, loading));
-    await view.rerender(shell(appDark, loading));
+    view.rerender(shell(appLight, loading));
+    view.rerender(shell(appDark, loading));
     expect(v2Theme!.isHydrated).toBe(false);
     expect(themeColor()).toBe(appLight);
   });
@@ -165,8 +150,8 @@ describe("web theme-color, one writer (#1440)", () => {
       allowThemeSelect: false,
       allowDirectionOverride: false,
     };
-    await mount(shell(appLight, { storage: storage("light"), displayPolicy: forcedDark }));
+    render(shell(appLight, { storage: storage("light"), displayPolicy: forcedDark }));
+    await waitFor(() => expect(themeColor()).toBe(MOBILE_V2_THEMES.dark.bg));
     expect(v2Theme!.themeKey).toBe("dark");
-    expect(themeColor()).toBe(MOBILE_V2_THEMES.dark.bg);
   });
 });
