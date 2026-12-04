@@ -725,7 +725,7 @@ function TaskMap({ theme, strings, tasks, onTaskPress, locale }: TaskMapProps): 
           borderBottomWidth: 1,
         }}
       >
-        <MobileV2FxMap theme={theme} mini />
+        <MobileV2FxMap theme={theme} locale={locale} mini />
         {/* Per-area map pins — design TaskMap (flow-tasks.jsx:853-865):
             one pin per area, hash-positioned, with an area-name label
             chip above a count circle (danger when the area has a "now"

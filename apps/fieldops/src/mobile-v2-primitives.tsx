@@ -640,7 +640,8 @@ export function FxAvatar(props: FxAvatarProps): React.ReactElement {
 export interface FxMetricProps {
   readonly theme: MobileV2Theme;
   readonly label: string;
-  readonly value: string | number;
+  /** Already formatted with the display locale; a raw number would skip the digit policy. */
+  readonly value: string;
   readonly unit?: string;
   readonly tone?: FxMetricTone;
   readonly style?: StyleProp<ViewStyle>;
@@ -674,7 +675,7 @@ export function FxMetric(props: FxMetricProps): React.ReactElement {
     <View style={[{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.xs }, props.style]}>
       <Text style={labelStyle}>{props.label}</Text>
       <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: MOBILE_V2_SPACING.sm }}>
-        <Text style={valueStyle}>{String(props.value)}</Text>
+        <Text style={valueStyle}>{props.value}</Text>
         {props.unit !== undefined ? <Text style={unitStyle}>{props.unit}</Text> : null}
       </View>
     </View>

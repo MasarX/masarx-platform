@@ -1824,6 +1824,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     activeStopTaskId,
+    ctx.locale,
     livePickups,
     pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
@@ -6977,7 +6978,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             precomputedGroups={tasksViewResult.groups}
             precomputedTasks={tasksViewResult.rows}
             filterLabel={
-              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${tasksFilterCount}` : strings.tasksScreen.filters
+              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${formatMobileV2Number(tasksFilterCount, ctx.locale)}` : strings.tasksScreen.filters
             }
             filterActive={tasksFilterCount > 0}
             groupLabel={`${strings.taskControls.group}: ${getMobileV2TaskGroupLabel(tasksGroupKey, strings)}`}

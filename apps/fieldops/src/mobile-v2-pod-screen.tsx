@@ -456,7 +456,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     return scannedCodes.length > 0
       ? null
       : strings.pod.scanGate.replace("{count}", () => formatMobileV2Number(scanExpectedCodes.length, props.locale));
-  }, [activeStep, scanExpectedCodes, scannedCodes.length, strings]);
+  }, [activeStep, props.locale, scanExpectedCodes, scannedCodes.length, strings]);
   const otpGateHint = React.useMemo(() => {
     if (activeStep !== "otp") return null;
     return otpCode.length >= 4 ? null : strings.pod.otpGate;
