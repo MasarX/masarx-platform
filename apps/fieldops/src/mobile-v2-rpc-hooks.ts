@@ -27,6 +27,9 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { LocaleCode } from "./i18n";
+import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
+
 import {
   emitMobileV2TraceEvent,
   newMobileV2TraceContext,
@@ -1112,14 +1115,6 @@ export function useFieldopsTasksRpc(
 // hardcoded route list, no parallel migration).
 // ---------------------------------------------------------------------------
 
-/** HH:MM extraction from an ISO timestamp; "—" when absent / unparseable. */
-function isoToHhMm(iso: string | null): string {
-  if (iso === null) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 /**
  * Map one driver task (a `stop:<route_stops UUID>` row from
  * `resolve_fieldops_tasks_v1`) to a `MobileV2RouteStop`. Status is
@@ -1129,6 +1124,7 @@ function isoToHhMm(iso: string | null): string {
 export function mapMobileV2TaskToRouteStop(
   task: MobileV2Task,
   index: number,
+  projectEta = createMobileV2RouteEta(),
 ): MobileV2RouteStop {
   const meta = task.meta;
   const seqRaw = meta.sequence_order;
@@ -1174,7 +1170,7 @@ export function mapMobileV2TaskToRouteStop(
     seq,
     customer: task.title,
     address: task.sub ?? task.area ?? "",
-    sla: isoToHhMm(task.eta_iso),
+    ...projectEta(task.eta_iso),
     status,
     cod,
     codCurrency: deriveMobileV2TaskCodCurrency(task),
@@ -1855,8 +1851,10 @@ export function useFieldopsLookupValues(
 }
 
 export interface UseFieldopsRouteOptions {
-  /** Fallback envelope when the RPC errors / preview mode. */
+  /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
+  readonly locale?: LocaleCode;
+  readonly timeZone?: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
@@ -1869,8 +1867,9 @@ export interface UseFieldopsRouteOptions {
  */
 export function fieldopsRouteQuery(
   ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
-  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId">,
+  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone">,
 ) {
+  const { locale = "en", timeZone = null } = options;
   return {
     queryKey: [
       "mobile-v2",
@@ -1879,6 +1878,8 @@ export function fieldopsRouteQuery(
       ctx.policyContext ?? null,
       options.preferredTaskId ?? null,
       options.preferredRouteRunId ?? null,
+      locale,
+      timeZone,
     ] as const,
     ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
@@ -1910,8 +1911,9 @@ export function fieldopsRouteQuery(
           today: projectMobileV2TodaySummary([], currency),
         });
       }
+      const projectEta = createMobileV2RouteEta(locale, timeZone);
       const rows = stopTasks
-        .map((t, i) => mapMobileV2TaskToRouteStop(t, i))
+        .map((t, i) => mapMobileV2TaskToRouteStop(t, i, projectEta))
         .slice()
         .sort((a, b) => a.seq - b.seq);
       const manifestSummary = routeRunId
@@ -5280,19 +5282,17 @@ export async function resolveFieldopsPolicyValue<T>(params: {
   }
 }
 
+export function fieldopsPolicyScope(ctx: Pick<MobileV2RpcContext, "activeRole" | "policyContext">) {
+  return [ctx.activeRole, ctx.policyContext ?? null] as const;
+}
+
 export function useFieldopsPolicy<T>(
   options: UseFieldopsPolicyOptions<T>,
 ): UseQueryResult<T, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<T, Error>({
     ...(options.query ?? {}),
-    queryKey: [
-      "mobile-v2",
-      "policy",
-      options.category,
-      ctx.activeRole,
-      ctx.policyContext ?? null,
-    ],
+    queryKey: ["mobile-v2", "policy", options.category, ...fieldopsPolicyScope(ctx)],
     queryFn: async () =>
       resolveFieldopsPolicyValue({
         ctx,

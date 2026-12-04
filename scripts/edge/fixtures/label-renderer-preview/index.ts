@@ -1,6 +1,7 @@
 const origin = "http://127.0.0.1:9000";
 const organizationId = crypto.randomUUID();
 const anonKey = crypto.randomUUID();
+const fontAsset = `${organizationId}/arabic-label.woff`;
 const draft = {
   organization_id: organizationId,
   label_type: "shipping",
@@ -11,7 +12,7 @@ const draft = {
         page: { width_inch: 4, height_inch: 6, dpi: 203, orientation: "portrait" },
         blocks: [{
           type: "text", x: 24, y: 24, width: 240, height: 24, font_size: 12,
-          text_expr: { op: "literal", value: "Synthetic preview" },
+          value_path: "shipment_metadata.label_text",
         }],
       },
     },
@@ -21,14 +22,25 @@ const fixtures = new Map([
   ["/rest/v1/rpc/label_designer_whoami", { ok: true, organization_id: organizationId }],
   ["/rest/v1/label_design_drafts", draft],
   ["/rest/v1/rpc/label_designer_validate_label_design_draft", { ok: true }],
-  ["/rest/v1/rpc/label_designer_get_sample_payload", { ok: true, payload: { client_id: crypto.randomUUID() } }],
+  ["/rest/v1/rpc/label_designer_get_sample_payload", {
+    ok: true,
+    payload: {
+      client_id: crypto.randomUUID(),
+      shipment_metadata: { label_text: "ID سم" },
+      label_render_policy: { arabic: { enabled: true, direction: "rtl", font_asset_regular: fontAsset } },
+    },
+  }],
 ]);
 
 Deno.serve(async (request) => {
   const { pathname } = new URL(request.url);
   if (pathname !== "/functions/v1/label-renderer") {
+    if (request.headers.get("apikey") !== anonKey) return new Response(null, { status: 404 });
+    if (pathname === `/storage/v1/object/label-render-assets/${fontAsset}`) {
+      return new Response(await Deno.readFile("/arabic-label.woff"), { headers: { "content-type": "font/woff" } });
+    }
     const data = fixtures.get(pathname);
-    if (!data || request.headers.get("apikey") !== anonKey) return new Response(null, { status: 404 });
+    if (!data) return new Response(null, { status: 404 });
     return Response.json(data);
   }
 

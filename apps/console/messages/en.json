@@ -221,7 +221,9 @@
   },
   "webhookTester": {
     "title": "Webhook Tester",
-    "description": "Send test webhook payloads and inspect responses"
+    "description": "Send test webhook payloads and inspect responses",
+    "previewStatus": "Preview only",
+    "previewBody": "Webhook delivery is unavailable on this page. No request was sent."
   },
   "integrationHealth": {
     "title": "Integration Health",

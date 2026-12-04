@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useLocale } from "next-intl";
 import { Button } from "../button";
 import { ErrorBoundary } from "../error-boundary";
 import { createUiTranslator } from "../i18n";
@@ -10,7 +11,7 @@ import { Select } from "../select";
 import { Textarea } from "../textarea";
 import type { AssetItem, DraftRow } from "./types";
 import type { TemplateBlock, PageConfig } from "./canvas/canvas-types";
-import { isDraftStatus, shortId } from "./utils";
+import { draftStatusName, isDraftStatus, shortId } from "./utils";
 import { useUndoRedo } from "./use-undo-redo";
 import { fitBlockToPage, placeAddedBlock } from "./canvas/block-geometry";
 
@@ -169,6 +170,7 @@ export function DraftWorkflow({
   onPublishDraft,
 }: DraftWorkflowProps) {
   const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.draft"), []);
+  const locale = useLocale();
   const selectedDraft = drafts.find((d) => d.id === selectedDraftId) || null;
   const readOnly = !canWrite || isBusy;
   const [editorMode, setEditorMode] = React.useState<"visual" | "code">("visual");
@@ -294,7 +296,7 @@ export function DraftWorkflow({
                     draft.label_type ||
                     shortId(draft.id)
                   ).trim()}{" "}
-                  • {draft.status}
+                  • {draftStatusName(draft.status, locale)}
                 </option>
               ))}
             </Select>

@@ -1,3 +1,4 @@
+import { createUiTranslator } from "@masarx/ui";
 import { ResourcePage } from "../../../_components/resource-page";
 import { withConsoleConfig } from "../../../app-context";
 import { MarketplacePublishLink } from "../../../automation/marketplace/_components/marketplace-page";
@@ -24,6 +25,7 @@ export default withConsoleConfig<PageProps>(({ appKey, appBasePath }, { params, 
       renderDetailFooter={({ detailId, detailError, detail }) => {
         if (!detailId || detailError) return null;
         const activeVersionId = typeof detail?.active_version_id === "string" ? detail.active_version_id : "";
+        const t = createUiTranslator("ui.integrationPlugins.actions");
 
         return (
           <div className="pt-3" data-testid="console-integration-plugin-detail-links">
@@ -32,7 +34,7 @@ export default withConsoleConfig<PageProps>(({ appKey, appBasePath }, { params, 
               href={`${appBasePath}/resources/integration_plugin_versions?plugin_id=${encodeURIComponent(detailId)}`}
               data-testid="console-integration-plugin-open-versions"
             >
-              Open All Versions
+              {t("openAllVersions")}
             </a>
             {activeVersionId ? (
               <a
@@ -40,7 +42,7 @@ export default withConsoleConfig<PageProps>(({ appKey, appBasePath }, { params, 
                 href={`${appBasePath}/integrations/plugins/${encodeURIComponent(detailId)}/versions/${encodeURIComponent(activeVersionId)}`}
                 data-testid="console-integration-plugin-open-active-version"
               >
-                Open Active Version
+                {t("openActiveVersion")}
               </a>
             ) : null}
             {activeVersionId ? <MarketplacePublishLink appBasePath={appBasePath} assetKind="integration_plugin" sourceId={activeVersionId} /> : null}
