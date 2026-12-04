@@ -3,8 +3,8 @@
 // numeral policy. Bare `ar` and `ar-SA` show Arabic-Indic digits; `ar-AE` and
 // `en` keep Latin. Today checks every number it shows; each other screen gets
 // 47 at one number site. The shell chips and tab badge, the map pins and
-// clusters, and the proof-of-delivery scan gate after a locale switch are
-// checked too. Expected digits are literals (QA class rule
+// clusters, the proof-of-delivery scan gate after a locale switch and the
+// profile stats are checked too. Expected digits are literals (QA class rule
 // https://github.com/MasarX/masarx-platform/issues/1758#issuecomment-7395138382).
 // On main bare `ar` shows Latin digits.
 import * as React from "react";
@@ -28,6 +28,8 @@ import { localizeMobileV2Navigation, parseMobileV2NavigationPayload } from "../.
 import { MobileV2PickupDetailScreen } from "../../../apps/fieldops/src/mobile-v2-pickup-detail-screen";
 import { MOBILE_V2_POD_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
 import { MobileV2PodScreen } from "../../../apps/fieldops/src/mobile-v2-pod-screen";
+import { MOBILE_V2_PREVIEW_PROFILE } from "../../../apps/fieldops/src/fixtures/mobile-v2-profile-fixtures";
+import { MobileV2ProfileScreen } from "../../../apps/fieldops/src/mobile-v2-profile-screen";
 import { MobileV2RiderTodayScreen } from "../../../apps/fieldops/src/mobile-v2-rider-today-screen";
 import { MobileV2RouteScreen } from "../../../apps/fieldops/src/mobile-v2-route-screen";
 import { BottomTabs, SyncBanner } from "../../../apps/fieldops/src/mobile-v2-shell";
@@ -53,7 +55,12 @@ jest.mock("react-native-svg", () => {
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
-jest.mock("expo-camera", () => ({ CameraView: () => null, useCameraPermissions: () => [null, jest.fn()] }), { virtual: true });
+// Mocked by its resolved path, as the other FieldOps suites do. A virtual mock leaves a
+// "expo-camera" id in the worker's shared resolver cache, so a later suite in the same
+// worker that mocks expo-camera by path would load the real module.
+jest.mock(require.resolve("expo-camera", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops/src")] }), () => ({
+  CameraView: () => null, useCameraPermissions: () => [null, jest.fn()],
+}));
 
 const theme = MOBILE_V2_THEMES.light;
 const noop = () => undefined;
@@ -166,10 +173,14 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
   });
 });
 
+// One parcel list and one policy for both renders, so only the locale changes.
+const POD_PARCELS = Array.from({ length: 47 }, (_, i) => ({ id: `parcel-${i}`, code: `TEST-PARCEL-${i}` }));
+const POD_SCAN_POLICY: React.ComponentProps<typeof MobileV2PodScreen>["policy"] = { ...MOBILE_V2_POD_DEFAULT_POLICY, methods: ["scan"] };
+
 test("the proof-of-delivery scan gate follows a switch from ar-SA to ar-AE", () => {
   const pod = (locale: string) => themed(locale, React.createElement(MobileV2PodScreen, {
-    theme, locale, policy: { ...MOBILE_V2_POD_DEFAULT_POLICY, methods: ["scan"] }, contextKey: "stop-test-1",
-    scanExpectedParcels: Array.from({ length: 47 }, (_, i) => ({ id: `parcel-${i}`, code: `TEST-PARCEL-${i}` })),
+    theme, locale, policy: POD_SCAN_POLICY, contextKey: "stop-test-1",
+    scanExpectedParcels: POD_PARCELS,
     initialArtifacts: [], handoverModes: [], onRetryHandoverModes: noop,
     failSheetOpen: false, onCloseFailSheet: noop, onExit: noop, onCommit: noop, onSubmitFail: noop,
   }));
@@ -214,8 +225,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
     onNavigatePickup: noop, onCallVendor: noop, onMessageVendor: noop, onPauseQueue: noop,
   })],
   ["proof of delivery (parcels to scan)", (locale) => React.createElement(MobileV2PodScreen, {
-    theme, locale, policy: { ...MOBILE_V2_POD_DEFAULT_POLICY, methods: ["scan"] }, contextKey: "stop-test-1",
-    scanExpectedParcels: Array.from({ length: 47 }, (_, i) => ({ id: `parcel-${i}`, code: `TEST-PARCEL-${i}` })),
+    theme, locale, policy: POD_SCAN_POLICY, contextKey: "stop-test-1", scanExpectedParcels: POD_PARCELS,
     initialArtifacts: [], handoverModes: [], onRetryHandoverModes: noop,
     failSheetOpen: false, onCloseFailSheet: noop, onExit: noop, onCommit: noop, onSubmitFail: noop,
   })],
@@ -235,6 +245,20 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
     theme, locale, stop: { ...MOBILE_V2_PREVIEW_STOP, seq: 47 }, onCall: noop, onWhatsApp: noop, onNavigate: noop, onScanParcel: noop,
   })],
 ];
+
+// The profile stats follow the display locale from the theme context.
+test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, _strings, d) => {
+  const seed = MOBILE_V2_PREVIEW_PROFILE;
+  renderIn(locale, React.createElement(MobileV2ProfileScreen, {
+    theme, role: seed.role, identity: seed.identity, documents: seed.documents, appStatus: seed.appStatus,
+    accountId: seed.accountId, appVersion: seed.appVersion, currency: seed.currency,
+    stats: { deliveredToday: 47, failedToday: 58, codToday: 99, onTimeRate: 38, rating: 8, streakDays: 12 },
+  }));
+  const text = shown();
+  for (const expected of [d.parcels, d.n58, d.n99, `${d.pct}%`, `${d.km}d streak`, d === LATIN ? "8.0" : "٨٫٠"]) {
+    expect(text).toContain(expected);
+  }
+});
 
 describe.each(SCREENS)("%s", (_name, screenFor) => {
   test.each(LOCALES)("shows the number in %s digits", (locale) => {

@@ -18,8 +18,9 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxAvatar, FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   MOBILE_V2_FONT_SANS,
@@ -339,6 +340,8 @@ export function MobileV2ProfileScreen(
   props: MobileV2ProfileScreenProps,
 ): React.ReactElement {
   const { theme, identity, stats, documents, appStatus, role } = props;
+  // #1761: the stats follow the display locale; outside a theme provider they stay Latin.
+  const locale = useOptionalMobileV2Theme()?.locale;
   // COD stat label uses the resolved currency symbol (SAR → ﷼) — the
   // canonical FieldOps Mobile V2 design symbol (`flow-today.jsx` ScrProfile
   // renders the stat label "COD ﷼"). Resolved via the centralized
@@ -424,10 +427,10 @@ export function MobileV2ProfileScreen(
                     KYC verified
                   </FxChip>
                   <FxChip theme={theme} tone="info" dense icon="star">
-                    {stats.rating.toFixed(1)}★
+                    {formatMobileV2Number(stats.rating, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★
                   </FxChip>
                   <FxChip theme={theme} tone="accent" dense icon="flame">
-                    {stats.streakDays}d streak
+                    {formatMobileV2Number(stats.streakDays, locale)}d streak
                   </FxChip>
                 </FxRow>
               </FxCol>
@@ -495,10 +498,10 @@ export function MobileV2ProfileScreen(
           </FxRow>
           <FxCard theme={theme} padding={0}>
             <FxRow align="stretch">
-              <ProfStatCell theme={theme} value={String(stats.deliveredToday)} label="Delivered" tone="success" first />
-              <ProfStatCell theme={theme} value={String(stats.failedToday)} label="Failed" tone="warning" />
-              <ProfStatCell theme={theme} value={String(stats.codToday)} label={`COD ${currencySymbol}`} tone="accent" />
-              <ProfStatCell theme={theme} value={`${stats.onTimeRate}%`} label="On-time" tone="default" />
+              <ProfStatCell theme={theme} value={formatMobileV2Number(stats.deliveredToday, locale)} label="Delivered" tone="success" first />
+              <ProfStatCell theme={theme} value={formatMobileV2Number(stats.failedToday, locale)} label="Failed" tone="warning" />
+              <ProfStatCell theme={theme} value={formatMobileV2Number(stats.codToday, locale)} label={`COD ${currencySymbol}`} tone="accent" />
+              <ProfStatCell theme={theme} value={`${formatMobileV2Number(stats.onTimeRate, locale)}%`} label="On-time" tone="default" />
             </FxRow>
           </FxCard>
         </View>
