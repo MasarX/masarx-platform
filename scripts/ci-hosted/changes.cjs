@@ -38,18 +38,6 @@ function select(files, event = 'pull_request') {
   return affected;
 }
 
-function selectCodeql(files, event = 'pull_request') {
-  if (!files || event !== 'pull_request' || files.some(file =>
-    /^(?:\.github\/(?:codeql\/|workflows\/codeql\.yml$)|scripts\/ci-hosted\/changes\.cjs$)/.test(file))) {
-    return { codeql_javascript: true, codeql_actions: true };
-  }
-  const actionYaml = /^(?:\.github\/workflows\/[^/]+\.ya?ml)$|(?:^|\/)action\.ya?ml$/i;
-  const javascript = files.some(file => !actionYaml.test(file) && !/\.(?:md|txt|sql)$/i.test(file));
-  const actions = files.some(file => file.startsWith('.github/') || actionYaml.test(file));
-  // Code scanning merge protection expects a real CodeQL result even on a non-code PR.
-  return { codeql_javascript: javascript, codeql_actions: actions || !javascript };
-}
-
 function changedPaths(base, read = execFileSync) {
   if (!/^[a-f0-9]{40}$/.test(base || '')) throw new Error('Invalid change-selection base');
   const raw = read('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--'], {
@@ -64,10 +52,9 @@ if (require.main === module) {
   let files;
   try { files = changedPaths(process.argv[2]); }
   catch { console.error('Changed paths unavailable; running all light checks.'); }
-  const event = process.env.GITHUB_EVENT_NAME;
-  const selected = { ...select(files, event), ...selectCodeql(files, event) };
+  const selected = select(files, process.env.GITHUB_EVENT_NAME);
   for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select, selectCodeql };
+module.exports = { changedPaths, select };

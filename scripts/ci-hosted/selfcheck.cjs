@@ -11,7 +11,7 @@ const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select, selectCodeql } = require('./changes.cjs');
+const { changedPaths, select } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -264,24 +264,6 @@ assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.t
 assert.deepEqual(affected(['README.md', 'unknown/path.ts']), allLightChecks);
 assert.deepEqual(affected(['.github/workflows/deploy.yml', 'supabase/migrations/synthetic.sql']), allLightChecks);
 assert.deepEqual(select([], 'merge_group'), select());
-
-for (const [files, javascript, actions] of [
-  [undefined, true, true],
-  [[], false, true],
-  [['DELIVERY.md', 'supabase/migrations/schema.sql'], false, true],
-  [['apps/fieldops/src/view.tsx'], true, false],
-  [['.github/workflows/deploy.yml'], false, true],
-  [['action.yml', 'scripts/ci/deploy.mjs'], true, true],
-  [['.github/workflows/codeql.yml'], true, true],
-  [['.github/codeql/config.yml'], true, true],
-  [['scripts/ci-hosted/changes.cjs'], true, true],
-  [['package-lock.json'], true, false],
-]) {
-  assert.deepEqual(selectCodeql(files), { codeql_javascript: javascript, codeql_actions: actions }, String(files));
-  for (const event of ['merge_group', 'push', 'schedule']) {
-    assert.deepEqual(selectCodeql(files, event), selectCodeql(), event);
-  }
-}
 
 const edgeVerifierPaths = [
   'scripts/qa/verify-dev-edge-startup.cjs',
