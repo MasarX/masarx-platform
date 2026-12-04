@@ -4,7 +4,9 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { checkInstallPolicy } = require('../../../scripts/ci-hosted/install-policy.cjs');
-const { isPreviewOrigin, anonymousSpecs, checkPreviews, validateAnonymousReport } = require('../../../scripts/ci-hosted/dev-e2e-previews.cjs');
+const {
+  isPreviewOrigin, anonymousSpecs, checkPreviews, runPreviewCheck, validateAnonymousReport,
+} = require('../../../scripts/ci-hosted/dev-e2e-previews.cjs');
 const DevE2EReporter = require('../../../scripts/ci-hosted/dev-e2e-reporter.cjs');
 const { specs: journeySpecs, describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
 
@@ -106,7 +108,6 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
     expect(deploy.run).toContain('printf \'%s\' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture');
   }
 });
-
 test('workflows avoid DEV base URL variables and checkout of a workflow_run head', () => {
   const files = readdirSync(join(root, workflowsDir)).filter(name => /\.ya?ml$/i.test(name));
   expect(files).not.toContain('dev-e2e-report.yml');
@@ -153,7 +154,7 @@ function fixtureEnv(dir) {
   };
 }
 
-function previewContexts(env, { redirect, sha = env.GITHUB_SHA, refuse = false } = {}) {
+function previewContexts(env, { redirect, sha = env.GITHUB_SHA, refuse = false, insecure = false } = {}) {
   const contexts = [];
   const requests = [];
   const newContext = jest.fn(async ({ storageState }) => {
@@ -166,7 +167,7 @@ function previewContexts(env, { redirect, sha = env.GITHUB_SHA, refuse = false }
         if (refuse) return { status: () => 401, headers: () => ({}) };
         context.cookies.push({
           name: 'fixture', value: 'synthetic-cookie', domain: '.' + target.hostname,
-          path: '/', secure: true, httpOnly: true, expires: -1, sameSite: 'Lax',
+          path: '/', secure: !insecure, httpOnly: true, expires: -1, sameSite: 'Lax',
         });
         return { status: () => 307, headers: () => ({ location: redirect || target.pathname }) };
       }
@@ -217,22 +218,52 @@ test('uses each bypass header once and verifies the same held publications on co
 });
 
 test.each([
-  [{ redirect: portalOrigin + '/login' }, 'Invalid DEV preview access redirect', 1],
-  [{ redirect: 'https://vercel.com/login?next=%2F' }, 'Invalid DEV preview access redirect', 1],
-  [{ refuse: true }, 'Invalid DEV preview access redirect', 1],
-  [{ sha: 'b'.repeat(40) }, 'DEV build marker mismatch', 2],
-])('holds the report on invalid protected publication (%j)', async (options, error, count) => {
+  [{ redirect: portalOrigin + '/login' }, 'Invalid DEV preview access redirect', 307, 1],
+  [{ redirect: 'https://vercel.com/login?next=%2F' }, 'Invalid DEV preview access redirect', 307, 1],
+  [{ refuse: true }, 'Invalid DEV preview access redirect', 401, 1],
+  [{ insecure: true }, 'Invalid DEV preview access cookie', 307, 1],
+  [{ sha: 'b'.repeat(40) }, 'DEV build marker mismatch', 200, 2],
+])('holds the report on invalid protected publication (%j)', async (options, error, status, count) => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-preview-binding-'));
   const env = fixtureEnv(dir);
   const { newContext, requests } = previewContexts(env, options);
   try {
-    await expect(checkPreviews('prepare', env, newContext)).rejects.toThrow(error);
+    await expect(checkPreviews('prepare', env, newContext))
+      .rejects.toThrow(`${error} (preview=console, HTTP status=${status})`);
     expect(requests.map(([origin, request]) => [origin, request.maxRedirects]))
       .toEqual(Array.from({ length: count }, () => [consoleOrigin, 0]));
     expect(readdirSync(dir)).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('prints only the fixed preview reason, surface and status on a rejected bypass redirect', async () => {
+  const env = fixtureEnv(tmpdir());
+  const location = `${portalOrigin}/login?value=${env.DEV_CONSOLE_HEALTH_BYPASS}`;
+  const { newContext } = previewContexts(env, { redirect: location });
+  const log = { error: jest.fn() };
+  await expect(runPreviewCheck('prepare', env, newContext, log)).resolves.toBe(false);
+  expect(log.error.mock.calls).toEqual([[
+    'DEV preview binding failed. Invalid DEV preview access redirect (preview=console, HTTP status=307)',
+  ]]);
+  const [line] = log.error.mock.calls[0];
+  for (const value of [consoleOrigin, portalOrigin, location, env.DEV_CONSOLE_HEALTH_BYPASS, 'synthetic-cookie']) {
+    expect(line).not.toContain(value);
+  }
+});
+
+test('redacts provider errors while identifying the failed Portal preview', async () => {
+  const env = fixtureEnv(tmpdir());
+  const { newContext } = previewContexts(env);
+  const context = await newContext({ storageState: { cookies: [], origins: [] } });
+  newContext.mockResolvedValueOnce(context);
+  newContext.mockRejectedValueOnce(new Error(`${portalOrigin} ${env.DEV_PORTAL_HEALTH_BYPASS}`));
+  const log = { error: jest.fn() };
+  await expect(runPreviewCheck('prepare', env, newContext, log)).resolves.toBe(false);
+  expect(log.error.mock.calls).toEqual([[
+    'DEV preview binding failed. DEV preview request failed (preview=portal, HTTP status=unavailable)',
+  ]]);
 });
 
 test('requires five executed cases per fixed spec and accepts redacted failing-case counts', () => {
