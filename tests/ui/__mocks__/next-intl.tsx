@@ -1,8 +1,6 @@
 import * as React from "react";
 
-// Jest 29's CommonJS runtime cannot load next-intl's ESM formatter. Node can.
-const { IntlMessageFormat } = process.getBuiltinModule("module")
-  .createRequire(__filename)("intl-messageformat") as typeof import("intl-messageformat");
+import { IntlMessageFormat } from "intl-messageformat";
 
 type Messages = Record<string, unknown>;
 type TranslationValues = Record<string, unknown> | undefined;

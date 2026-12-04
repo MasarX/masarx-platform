@@ -1,3 +1,4 @@
+import { IntlMessageFormat } from "intl-messageformat";
 import type { MobileLocaleMode } from "../mobile-shell-display";
 import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
 import { AR_STRINGS } from "./strings-ar";
@@ -20,6 +21,12 @@ export function resolveLocaleCode(value: unknown): LocaleCode {
 
 export function getStrings(locale: LocaleCode): StringsSchema {
   return getFieldOpsStrings(locale);
+}
+
+export function formatHubPickupReleaseLabel(count: number, locale: LocaleCode): string {
+  const numberingSystem = resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale);
+  const message = getStrings(locale).hubPickup.releaseParcels;
+  return String(new IntlMessageFormat(message, `${locale}-u-nu-${numberingSystem}`).format({ count }));
 }
 
 export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {

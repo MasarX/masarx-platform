@@ -22,6 +22,7 @@ import {
   parseTripList,
   readFieldopsRiderTodayPayload,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { formatHubPickupReleaseLabel } from "../../../apps/fieldops/src/i18n";
 import { isMobileV2CashDropTabDenied } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import {
   MOBILE_V2_PREVIEW_CASH_DROP,
@@ -234,4 +235,28 @@ describe("FieldOps loader quick actions (#600 Design decision)", () => {
     expect(query.initialData?.quickActions).toBe(fixture.quickActions);
     expect(fixture.quickActions?.length ?? 0).toBeGreaterThan(0);
   });
+});
+
+test.each([
+  ["code_expired", "dispatch-expired", false],
+  ["code_locked", "dispatch-locked", false],
+  [null, "dispatch-completed", true],
+] as const)("hub pickup preserves the reissue action and reason %s", (codeIssue, codeReissueDispatchId, canRelease) => {
+  const [item] = parseHubPickupList([{ id: "pickup", customer: "Fixture recipient", codeIssue, codeReissueDispatchId, canRelease }]);
+  expect(item).toMatchObject({ codeIssue: codeIssue ?? undefined, codeReissueDispatchId, canRelease });
+});
+
+test("hub pickup release copy follows ICU plurals and the FieldOps numeral policy", () => {
+  expect(formatHubPickupReleaseLabel(1, "en")).toBe("Release 1 parcel");
+  expect(formatHubPickupReleaseLabel(2, "en")).toBe("Release 2 parcels");
+  expect(formatHubPickupReleaseLabel(1, "ar")).toContain("١");
+  expect(formatHubPickupReleaseLabel(2, "ar")).toContain("٢");
+  expect(formatHubPickupReleaseLabel(3, "ar")).toContain("٣ طرود");
+});
+
+test("hub pickup preserves an intake refusal and its first-code action", () => {
+  const [item] = parseHubPickupList([{
+    id: "pickup", customer: "Fixture recipient", codeIssue: "intake_actor_not_authorized", canRetryCode: true,
+  }]);
+  expect(item).toMatchObject({ codeIssue: "intake_actor_not_authorized", canRetryCode: true, canRelease: false });
 });

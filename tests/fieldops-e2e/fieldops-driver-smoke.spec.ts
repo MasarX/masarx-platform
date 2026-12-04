@@ -412,9 +412,12 @@ test('counter staff release a queued pickup and read back the saved release', { 
     await expect(page.getByRole('button', { name: `Select ${pickup.customer}` })).toBeVisible();
     const localizedCode = pickup.code.replace(/[0-9]/g, (digit: string) => '٠١٢٣٤٥٦٧٨٩'.charAt(Number(digit)));
     await page.getByRole('textbox', { name: 'Enter SMS OTP' }).fill(localizedCode);
+    const release = page.getByRole('button', { name: 'Release 1 parcel' });
+    await expect(release).toHaveText('Release 1 parcel');
+    await expect(page.getByRole('button', { name: 'Send a new code' })).toBeVisible();
     const [response] = await Promise.all([
       page.waitForResponse(rpc('release_fieldops_hub_pickup_v1')),
-      page.getByRole('button', { name: 'Release parcels (1)' }).click(),
+      release.click(),
     ]);
     expect(response.ok(), 'Release request succeeded').toBe(true);
     expect(await response.json()).toMatchObject({ ok: true, state: 'released', queue_id: pickup.queueId });

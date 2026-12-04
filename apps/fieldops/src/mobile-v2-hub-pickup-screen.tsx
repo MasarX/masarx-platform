@@ -24,7 +24,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { getStrings, type LocaleCode, type StringsSchema } from "./i18n";
+import { formatHubPickupReleaseLabel, getStrings, type LocaleCode, type StringsSchema } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
@@ -48,6 +48,7 @@ export interface MobileV2HubPickupQueueItem {
   readonly canRelease?: boolean;
   readonly codeIssue?: keyof StringsSchema["hubPickup"]["codeIssues"];
   readonly canRetryCode?: boolean;
+  readonly codeReissueDispatchId?: string;
   readonly codePending?: boolean;
   readonly heldDays: number;
   readonly priority: MobileV2HubPickupPriority;
@@ -64,7 +65,7 @@ export interface MobileV2HubPickupScreenProps {
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
   readonly onScanId?: () => void;
-  readonly onRetryCode?: () => void;
+  readonly onRetryCode?: (item: MobileV2HubPickupQueueItem) => void;
   readonly retryingCode?: boolean;
   readonly releasing?: boolean;
   readonly onRefreshQueue?: () => void;
@@ -92,7 +93,14 @@ export function MobileV2HubPickupScreen(
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
   const currency = active?.codCurrency ?? props.currency ?? "SAR";
   const codAmount = active === null ? "" : formatMobileV2CurrencyCompact(active.codSar, currency, { locale });
-  const releaseLabel = active === null ? "" : countLabel(strings.releaseParcels, active.parcels);
+  const parcelCount = active?.parcels;
+  const releaseLabel = React.useMemo(
+    () => parcelCount === undefined ? "" : formatHubPickupReleaseLabel(parcelCount, locale),
+    [locale, parcelCount],
+  );
+  const collectLabel = strings.collectAmount.replace("{amount}", codAmount);
+  const codeActionLabel = active?.codeReissueDispatchId ? strings.reissueCode
+    : active?.codeIssue === "intake_actor_not_authorized" ? strings.sendCode : strings.retryCode;
 
   return (
     <KeyboardAvoidingView
@@ -335,15 +343,15 @@ export function MobileV2HubPickupScreen(
                     backgroundColor: theme.surface,
                   }}
                 />
-                {active.codeIssue || active.codePending ? (
+                {active.codeIssue || active.codePending || active.codeReissueDispatchId ? (
                   <FxCol gap={MOBILE_V2_SPACING.sm} style={{ marginTop: MOBILE_V2_SPACING.sm }}>
                     <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
-                      {active.codeIssue ? strings.codeIssues[active.codeIssue] : strings.codePending}
+                      {active.codeIssue ? strings.codeIssues[active.codeIssue] : active.codePending ? strings.codePending : strings.codeNotReceived}
                     </Text>
-                    {active.canRetryCode && props.onRetryCode ? (
-                      <FxButton theme={theme} variant="soft" full onPress={props.onRetryCode}
-                        disabled={props.retryingCode} accessibilityLabel={strings.retryCode}>
-                        {strings.retryCode}
+                    {(active.canRetryCode || active.codeReissueDispatchId) && props.onRetryCode ? (
+                      <FxButton theme={theme} variant="soft" full onPress={() => props.onRetryCode?.(active)}
+                        disabled={props.retryingCode || props.releasing} accessibilityLabel={codeActionLabel}>
+                        {codeActionLabel}
                       </FxButton>
                     ) : active.codePending && props.onRefreshQueue ? (
                       <FxButton theme={theme} variant="soft" full onPress={props.onRefreshQueue}
@@ -365,9 +373,9 @@ export function MobileV2HubPickupScreen(
                     size="lg"
                     icon="cash"
                     onPress={props.onCollectCod}
-                    accessibilityLabel={strings.collectAmount.replace("{amount}", codAmount)}
+                    accessibilityLabel={collectLabel}
                   >
-                    Collect {formatMobileV2CurrencyCompact(active.codSar, currency)} · cash or card
+                    {collectLabel}
                   </FxButton>
                 ) : null}
                 <FxButton
@@ -377,10 +385,10 @@ export function MobileV2HubPickupScreen(
                   size="lg"
                   icon="check"
                   onPress={props.onRelease}
-                  disabled={active.canRelease === false || props.releasing}
+                  disabled={active.canRelease === false || props.releasing || props.retryingCode}
                   accessibilityLabel={releaseLabel}
                 >
-                  Release {active.parcels} parcel{active.parcels === 1 ? "" : "s"}
+                  {releaseLabel}
                 </FxButton>
                 {active.codeIssue === undefined && !active.codePending ? (
                   <FxButton

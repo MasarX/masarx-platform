@@ -27,6 +27,7 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { getStrings } from "./i18n";
 import {
   emitMobileV2TraceEvent,
   newMobileV2TraceContext,
@@ -2556,10 +2557,11 @@ export function parseHubPickupList(raw: unknown): ReadonlyArray<MobileV2HubPicku
         codSar: typeof row.codSar === "number" && Number.isFinite(row.codSar) ? Math.max(0, row.codSar) : 0,
         codCurrency: typeof row.codCurrency === "string" ? row.codCurrency : undefined,
         canRelease: row.canRelease === true,
-        codeIssue: row.codeIssue === "recipient_phone_invalid" || row.codeIssue === "policy_unavailable"
-          || row.codeIssue === "provider_unavailable" || row.codeIssue === "message_unavailable"
-          || row.codeIssue === "dispatch_failed" ? row.codeIssue : undefined,
+        codeIssue: typeof row.codeIssue === "string" && Object.hasOwn(getStrings("en").hubPickup.codeIssues, row.codeIssue)
+          ? row.codeIssue as MobileV2HubPickupQueueItem["codeIssue"]
+          : undefined,
         canRetryCode: row.canRetryCode === true,
+        codeReissueDispatchId: asNonEmpty(row.codeReissueDispatchId) ?? undefined,
         codePending: row.codePending === true,
         heldDays: typeof row.heldDays === "number" && Number.isFinite(row.heldDays) ? Math.max(0, Math.round(row.heldDays)) : 0,
         priority: row.priority === "high" ? "high" : "normal",
@@ -4704,19 +4706,21 @@ export function parseHubPickupRelease(raw: unknown): MobileV2WriteEnvelope {
   return parseWriteEnvelope(raw, "released");
 }
 
-export function useFieldopsRetryHubPickupCodeMutation(): UseMutationResult<boolean, Error, string> {
+export function useFieldopsRetryHubPickupCodeMutation(): UseMutationResult<boolean, Error, MobileV2HubPickupQueueItem> {
   const ctx = useMobileV2Rpc();
   return useMutation({
     networkMode: "always",
     retry: false,
     gcTime: 0,
-    mutationFn: async (queueId: string) => {
-      const name = "retry_fieldops_hub_pickup_code_v1";
+    mutationFn: async ({ id, codeReissueDispatchId }) => {
+      const name = codeReissueDispatchId ? "reissue_fieldops_hub_pickup_code_v1" : "retry_fieldops_hub_pickup_code_v1";
       const result = await callRpc({
         supabase: ctx.supabase,
         schema: "api",
         name,
-        params: { p_queue_id: queueId },
+        params: codeReissueDispatchId
+          ? { p_queue_id: id, p_dispatch_id: codeReissueDispatchId }
+          : { p_queue_id: id },
         attestRpc: ctx.attestRpc,
       });
       if (typeof result !== "boolean") throw mobileV2MalformedPayload(name);

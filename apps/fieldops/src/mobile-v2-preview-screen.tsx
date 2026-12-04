@@ -5375,14 +5375,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 onRefreshQueue={() => { void hubPickupRpc.refetch(); }}
                 retryingCode={retryHubPickupCodeMutation.isPending}
                 releasing={releaseHubPickupMutation.isPending}
-                onRetryCode={() => {
-                  if (activeId === null || retryHubPickupCodeMutation.isPending) return;
+                onRetryCode={(item) => {
+                  if (retryHubPickupCodeMutation.isPending || releaseHubPickupMutation.isPending) return;
                   if (!online) {
                     setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRetry, kind: "danger" });
                     return;
                   }
                   setHubPickupOtp("");
-                  retryHubPickupCodeMutation.mutate(activeId, {
+                  retryHubPickupCodeMutation.mutate(item, {
                     onSuccess: (queued) => setToast({
                       id: `hp-retry-${Date.now()}`,
                       message: queued ? strings.hubPickup.codeQueued : strings.hubPickup.retryFailed,

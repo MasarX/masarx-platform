@@ -391,6 +391,7 @@ const messages = {
     seamChip: 'Returned shipments queue',
     denied: 'You do not have permission to view returned-to-branch.',
     intakeScan: 'Intake scan',
+    hubPickupIntakeIssue: 'Pickup code pending. The intake operator could not issue it. Ask authorized hub desk staff to send the code.',
     empty: 'No shipments currently in return-to-branch state. Return inventory history remains available from each shipment and warehouse view.',
     columns: {
       tracking: 'Tracking',
