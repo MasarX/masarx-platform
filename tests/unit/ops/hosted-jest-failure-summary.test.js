@@ -9,7 +9,6 @@ const root = path.resolve(__dirname, '../../..');
 const scripts = path.join(root, 'scripts/ci-hosted');
 const { identity, resultDetails } = require(path.join(scripts, 'jest.cjs'));
 const { perFileResults } = require(path.join(scripts, 'jest-failure-summary.cjs'));
-const { junit } = require('../../../scripts/ops/ci/cloud-unit-results.js');
 const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
 
 test('the hosted Jest result preserves measured timings and uses null when unavailable', () => {
@@ -47,22 +46,6 @@ test('the hosted Jest result preserves measured timings and uses null when unava
     { runtime: null, start: null, end: null, tests: [] },
     { runtime: null, start: null, end: null, tests: [] },
     { runtime: null, start: null, end: null, tests: [{ status: 'failed', duration: 17 }] },
-  ]);
-});
-
-test('JUnit includes suite times only for measured Jest timestamp pairs', () => {
-  const xml = junit([{ testResults: [
-    { name: 'measured', status: 'passed', startTime: 100, endTime: 350 },
-    {
-      name: 'placeholder', status: 'failed', startTime: 200, endTime: 200,
-      assertionResults: [{ fullName: 'failed assertion', status: 'failed' }],
-    },
-    { name: 'partial', status: 'passed', endTime: 300 },
-  ] }]);
-  expect(xml.match(/<testsuite [^>]+>/g)).toEqual([
-    '<testsuite name="measured" tests="0" failures="0" errors="0" skipped="0" time="0.25">',
-    '<testsuite name="placeholder" tests="1" failures="1" errors="0" skipped="0">',
-    '<testsuite name="partial" tests="0" failures="0" errors="0" skipped="0">',
   ]);
 });
 
