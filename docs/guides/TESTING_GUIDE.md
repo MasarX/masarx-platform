@@ -139,6 +139,8 @@ npm run test:unit
 
 Use this when editing scripts, plan tooling, or small helpers.
 
+The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer and Node label tools use the same [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. An encoder exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
+
 ---
 
 ### 2) pgTAP (schema + RLS verification)
