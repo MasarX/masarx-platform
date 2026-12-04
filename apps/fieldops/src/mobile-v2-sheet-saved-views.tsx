@@ -13,6 +13,8 @@ import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-nat
 import { FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
+import { formatFieldOpsMessage } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -43,13 +45,15 @@ export function MobileV2SavedViewsSheet(
   props: MobileV2SavedViewsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const copy = strings.sheets.savedViews;
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Saved views"
-      subtitle="Switch or pick a view to edit"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       {/* Edge-to-edge stacked rows over a 1px border divider — design
@@ -68,7 +72,7 @@ export function MobileV2SavedViewsSheet(
               key={v.id}
               onPress={() => props.onPick(v.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Saved view ${v.name}`}
+              accessibilityLabel={formatFieldOpsMessage(strings.localeCode, copy.selectA11y, { view: v.name })}
               accessibilityState={{ selected: active }}
               style={{
                 backgroundColor: theme.surface,
@@ -103,7 +107,7 @@ export function MobileV2SavedViewsSheet(
                   </Text>
                   {v.builtin ? (
                     <FxChip theme={theme} dense>
-                      built-in
+                      {copy.builtIn}
                     </FxChip>
                   ) : null}
                 </FxRow>

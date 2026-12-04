@@ -16,6 +16,9 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
+import { formatFieldOpsMessage } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import {
   resolveMobileV2ReceiveSubtitle,
 } from "./mobile-v2-sheet-readiness";
@@ -65,6 +68,10 @@ export function MobileV2ReceiveSheet(
   props: MobileV2ReceiveSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const locale = strings.localeCode;
+  const copy = strings.sheets.receive;
+  const count = (value: number) => formatNumber(STATIC_NUMERAL_SYSTEM, value, locale);
   const pct =
     props.expectedCount > 0
       ? Math.min(1, Math.max(0, props.scannedCount / props.expectedCount))
@@ -75,10 +82,11 @@ export function MobileV2ReceiveSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Receive inbound truck"
+      title={copy.title}
       subtitle={resolveMobileV2ReceiveSubtitle({
         subtitle: props.subtitle,
         manifestId: props.supplier,
+        template: copy.manifestSubtitle,
       })}
       style={props.style}
       primary={
@@ -89,9 +97,9 @@ export function MobileV2ReceiveSheet(
           size="lg"
           icon="check"
           onPress={props.onConfirm}
-          accessibilityLabel="Close manifest and seal pallets"
+          accessibilityLabel={copy.closeA11y}
         >
-          Close manifest · seal pallets
+          {copy.close}
         </FxButton>
       }
     >
@@ -111,12 +119,12 @@ export function MobileV2ReceiveSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Supplier / line-haul ID
+            {copy.supplier}
           </Text>
           <TextInput
             value={props.supplier}
             onChangeText={props.onSupplierChange}
-            accessibilityLabel="Supplier or line-haul ID"
+            accessibilityLabel={copy.supplierA11y}
             placeholderTextColor={theme.muted}
             style={{
               width: "100%",
@@ -144,7 +152,7 @@ export function MobileV2ReceiveSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Scanned
+              {strings.pod.scanned}
             </Text>
             <Text
               style={{
@@ -154,7 +162,7 @@ export function MobileV2ReceiveSheet(
                 color: theme.ink,
               }}
             >
-              {props.scannedCount}
+              {count(props.scannedCount)}
               <Text
                 style={{
                   color: theme.muted,
@@ -164,7 +172,7 @@ export function MobileV2ReceiveSheet(
                 }}
               >
                 {" "}
-                / {props.expectedCount}
+                / {count(props.expectedCount)}
               </Text>
             </Text>
           </FxRow>
@@ -191,23 +199,23 @@ export function MobileV2ReceiveSheet(
             full
             icon="scan"
             onPress={props.onScanParcel}
-            accessibilityLabel="Scan next parcel"
+            accessibilityLabel={copy.scanNext}
             style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}
           >
-            Scan next parcel
+            {copy.scanNext}
           </FxButton>
         </FxCard>
 
         {/* Reconciliation chip row — missing / surplus / verified. */}
         <FxRow gap={MOBILE_V2_SPACING.md} wrap>
           <FxChip theme={theme} dense tone="warning">
-            {`${props.missingCount} missing`}
+            {formatFieldOpsMessage(locale, copy.missing, { count: props.missingCount })}
           </FxChip>
           <FxChip theme={theme} dense tone="info">
-            {`${props.surplusCount} surplus → check`}
+            {formatFieldOpsMessage(locale, copy.surplus, { count: props.surplusCount })}
           </FxChip>
           <FxChip theme={theme} dense tone="success">
-            {`${props.verifiedCount} verified`}
+            {formatFieldOpsMessage(locale, copy.verified, { count: props.verifiedCount })}
           </FxChip>
         </FxRow>
       </FxCol>

@@ -5,14 +5,14 @@
 // resolved upstream (`mobile_loader_transfer_v1`).
 
 import * as React from "react";
-import { formatFieldOpsCount } from "./i18n";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+import { formatFieldOpsCount, formatFieldOpsMessage } from "./i18n";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -83,8 +83,10 @@ export interface MobileV2TransferSheetProps {
 export function MobileV2TransferSheet(
   props: MobileV2TransferSheetProps,
 ): React.ReactElement {
-  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const locale = strings.localeCode;
+  const copy = strings.sheets.transfer;
   const mode: MobileV2TransferMode = props.mode ?? "inter-bay";
   const isInterHub = mode === "inter-hub";
   const hubs = props.hubDestinations ?? [];
@@ -93,12 +95,12 @@ export function MobileV2TransferSheet(
     ? selectedHubId !== null
     : props.selectedIds.length > 0 && props.targetBayId !== null;
   const title =
-    props.title ?? (isInterHub ? "Inter-hub transfer" : "Inter-bay transfer");
+    props.title ?? (isInterHub ? copy.interHubTitle : copy.interBayTitle);
   const subtitle =
     props.subtitle
     ?? (isInterHub
-      ? "Outbound to another hub"
-      : `From ${props.bayLabel} · select parcels + destination`);
+      ? copy.interHubSubtitle
+      : copy.interBaySubtitle.replace("{bay}", () => props.bayLabel));
 
   return (
     <MobileV2BottomSheet
@@ -118,14 +120,14 @@ export function MobileV2TransferSheet(
           disabled={!ready}
           onPress={props.onConfirm}
           accessibilityLabel={
-            isInterHub ? "Open transfer manifest" : "Confirm transfer"
+            isInterHub ? copy.openManifest : copy.confirmA11y
           }
         >
           {isInterHub
-            ? "Open transfer manifest"
+            ? copy.openManifest
             : ready
               ? formatFieldOpsCount(locale, "transferParcels", props.selectedIds.length)
-              : "Pick parcels + destination bay"}
+              : copy.incomplete}
         </FxButton>
       }
     >
@@ -139,7 +141,7 @@ export function MobileV2TransferSheet(
                   key={h.id}
                   onPress={() => props.onSelectHub?.(h.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Select destination hub ${h.name}`}
+                  accessibilityLabel={formatFieldOpsMessage(locale, copy.selectHubA11y, { hub: h.name })}
                   accessibilityState={{ selected: on }}
                   style={{
                     flexDirection: "row",
@@ -201,7 +203,7 @@ export function MobileV2TransferSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Parcels · {props.selectedIds.length}/{props.parcels.length} selected
+              {formatFieldOpsMessage(locale, copy.selected, { selected: props.selectedIds.length, count: props.parcels.length })}
             </Text>
           </FxRow>
           <FxCol gap={MOBILE_V2_SPACING.sm}>
@@ -212,7 +214,7 @@ export function MobileV2TransferSheet(
                   key={p.id}
                   onPress={() => props.onToggleParcel(p.id)}
                   accessibilityRole="checkbox"
-                  accessibilityLabel={`Toggle parcel ${p.sku}`}
+                  accessibilityLabel={formatFieldOpsMessage(locale, copy.toggleParcelA11y, { parcel: p.sku })}
                   accessibilityState={{ checked: on }}
                   style={{
                     flexDirection: "row",
@@ -279,7 +281,7 @@ export function MobileV2TransferSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Target bay
+            {copy.targetBay}
           </Text>
           <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
             {props.targetBays.map((b) => {
@@ -289,7 +291,7 @@ export function MobileV2TransferSheet(
                   key={b.id}
                   onPress={() => props.onSelectBay(b.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Select target bay ${b.label}`}
+                  accessibilityLabel={formatFieldOpsMessage(locale, copy.selectBayA11y, { bay: b.label })}
                   accessibilityState={{ selected: on }}
                 >
                   <FxChip theme={theme} tone={on ? "accent" : "neutral"} icon="layers">
@@ -312,7 +314,7 @@ export function MobileV2TransferSheet(
                 flex: 1,
               }}
             >
-              Transfer event is logged per parcel and reconciles in EOD report.
+              {copy.logHint}
             </Text>
           </FxRow>
         </FxCard>
