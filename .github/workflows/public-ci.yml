@@ -233,12 +233,11 @@ jobs:
           # A missing base helper leaves the full graph enabled during rollout.
           if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
              [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
-             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||
-             ! gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then
             printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
-          printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          node "$RUNNER_TEMP/changes.cjs" "$base" >> "$GITHUB_OUTPUT"
       - *timing_work
       - name: Migrations are append-only
         timeout-minutes: 1
@@ -332,6 +331,9 @@ jobs:
           git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
           printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
+      - name: Check changed-line formatting
+        if: github.event_name == 'pull_request'
+        run: git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
       - name: Detect subject
         id: subject
         run: node scripts/ci-hosted/tasks.cjs detect lint

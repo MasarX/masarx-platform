@@ -1,12 +1,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 const { countHostedJobs, workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
+const { selectFromDiff } = require('../../../scripts/ci-hosted/changes.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -292,6 +293,11 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
+    expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base" >> "$GITHUB_OUTPUT"');
+    const format = jobs.lint.steps.find(step => step.name === 'Check changed-line formatting');
+    expect(format.if).toBe("github.event_name == 'pull_request'");
+    expect(format.run).toBe('git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
+    expect(format['continue-on-error']).toBeUndefined();
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
     expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
@@ -545,6 +551,39 @@ unzip() { printf 'unpacked\n'; }
     check({ full: true, overrides: { 'database-pgtap': { result: 'cancelled' } } }, 1);
     check({ full: true, overrides: { e2e: { result: 'failure' } } }, 1);
     check({ full: true, missing: 'database-build' }, 1);
+
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
+    const changed = 'tests/unit/affected.test.js';
+    const git = (args, options) => execFileSync('git', args, { ...options, cwd: fixture });
+    try {
+      git(['init', '--quiet']);
+      const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
+      git([...commit, '--allow-empty', '-m', 'base']);
+      const base = git(['rev-parse', 'HEAD']).toString().trim();
+      fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, changed), "throw new Error('affected test failure');\n");
+      git(['add', '--', changed]);
+      git([...commit, '-m', 'affected unit test']);
+      const read = (_command, args, options) => git(args, options);
+      expect(selectFromDiff(base, 'pull_request', read)).toEqual({ unit: true, ui: false, typecheck: false });
+      const failed = spawnSync(process.execPath, [path.join(fixture, changed)], { encoding: 'utf8' });
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain('affected test failure');
+      check({ overrides: { unit: { result: failed.status === 0 ? 'success' : 'failure' } } }, 1);
+
+      // Hide the real change from the selector's first read only.
+      const hidden = (_command, args, options) => args[0] === 'diff' ? Buffer.alloc(0) : git(args, options);
+      let selector = { result: 'success', outputs: { unit: 'false' } };
+      try {
+        selectFromDiff(base, 'pull_request', hidden);
+      } catch (error) {
+        expect(error.message).toBe('Affected selection does not cover the complete commit-tree diff');
+        selector = { result: 'failure' };
+      }
+      check({ overrides: { unit: { result: 'skipped' }, 'append-only': selector } }, 1);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   test('requires full-suite database coverage inside ci-gate after the trusted review verdict', () => {

@@ -35,17 +35,47 @@ function changedPaths(base, read = execFileSync) {
   const raw = read('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--'], {
     maxBuffer: 4 * 1024 * 1024, timeout: 30000,
   });
+  return decodePaths(raw);
+}
+
+function decodePaths(raw) {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
   if (text && !text.endsWith('\0')) throw new Error('Incomplete changed path list');
   return text ? text.slice(0, -1).split('\0') : [];
 }
 
-if (require.main === module) {
+function selectFromDiff(base, event, read = execFileSync) {
   let files;
-  try { files = changedPaths(process.argv[2]); }
-  catch { console.error('Changed paths unavailable; running all light checks.'); }
-  for (const [gate, enabled] of Object.entries(select(files, process.env.GITHUB_EVENT_NAME))) {
-    console.log(`${gate}=${enabled}`);
+  let plan;
+  let verified;
+  try {
+    files = changedPaths(base, read);
+    plan = select(files, event);
+    if (Object.values(plan).every(Boolean)) return plan;
+
+    // Confirm any skipped work against the complete commit-tree diff.
+    verified = decodePaths(read('git', [
+      'diff-tree', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', base, 'HEAD', '--',
+    ], { maxBuffer: 4 * 1024 * 1024, timeout: 30000 }));
+  } catch {
+    console.error('Changed paths unavailable; running all light checks.');
+    return state(true);
+  }
+  const selectedPaths = new Set(files);
+  if (selectedPaths.size !== verified.length || verified.some(file => !selectedPaths.has(file))) {
+    throw new Error('Affected selection does not cover the complete commit-tree diff');
+  }
+  return plan;
+}
+
+if (require.main === module) {
+  try {
+    for (const [gate, enabled] of Object.entries(selectFromDiff(process.argv[2], process.env.GITHUB_EVENT_NAME))) {
+      console.log(`${gate}=${enabled}`);
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
 }
-module.exports = { changedPaths, select };
+module.exports = { changedPaths, select, selectFromDiff };
