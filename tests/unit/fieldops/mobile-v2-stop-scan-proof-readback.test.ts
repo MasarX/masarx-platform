@@ -153,8 +153,9 @@ describe("MobileV2StopScreen parcel and proof status (#602)", () => {
     const labels = (status: string) =>
       renderStop(readback("pending", status), { locale: "ar-SA" }).map((n) => n.accessibilityLabel);
 
-    expect(labels("pending")).toContain(`Capture photo at door, ${AR_STRINGS.home.counter_pending}`);
-    expect(labels("done")).toContain(`Capture photo at door, ${AR_STRINGS.home.counter_done}`);
+    expect(labels("pending")).toContain(`التقاط صورة عند الباب, ${AR_STRINGS.home.counter_pending}`);
+    expect(labels("done")).toContain(`التقاط صورة عند الباب, ${AR_STRINGS.home.counter_done}`);
+    expect(labels("pending")).not.toContain(`Capture photo at door, ${AR_STRINGS.home.counter_pending}`);
   });
 
   test("parcel rows are buttons without a checked state", () => {
