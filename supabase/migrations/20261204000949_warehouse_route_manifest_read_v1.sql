@@ -1,13 +1,17 @@
--- Give warehouse branch members read access to the route execution manifest.
+-- Give warehouse operators scoped manifest access and per-parcel load scans.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
 INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, status, metadata)
-SELECT id, 'route_execution_manifest.read', 'Route Execution Manifest Read',
-       'Read the execution manifest for a route at an assigned warehouse.', 155, FALSE, 'active',
-       '{"resource":"route_execution_manifest","action":"read"}'::jsonb
+SELECT id, 'route_execution_manifest.' || permission.action, permission.label, permission.description,
+       permission.sort_order, FALSE, 'active',
+       jsonb_build_object('resource', 'route_execution_manifest', 'action', permission.action)
 FROM public.lookup_definitions
+CROSS JOIN (VALUES
+  ('read', 'Route Execution Manifest Read', 'Read the execution manifest for a route at an assigned warehouse.', 155),
+  ('load', 'Route Execution Manifest Load', 'Record a parcel load scan for a route at an assigned warehouse.', 156)
+) AS permission(action, label, description, sort_order)
 WHERE category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
@@ -16,7 +20,7 @@ SELECT template.id, permission.id, jsonb_build_object('seed', TRUE, 'source', 'w
 FROM public.rbac_role_templates template
 JOIN public.lookup_definitions definition ON definition.category = 'rbac_permission'
 JOIN public.lookup_values permission ON permission.lookup_definition_id = definition.id
-  AND permission.organization_id IS NULL AND permission.value = 'route_execution_manifest.read'
+  AND permission.organization_id IS NULL AND permission.value IN ('route_execution_manifest.read', 'route_execution_manifest.load')
 WHERE template.key = 'warehouse_operator'
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
@@ -27,12 +31,12 @@ FROM public.rbac_roles role
 JOIN public.rbac_role_templates template ON template.key = role.key
 JOIN public.rbac_role_template_permissions grant_row ON grant_row.role_template_id = template.id
 JOIN public.lookup_values permission ON permission.id = grant_row.permission_id
-  AND permission.organization_id IS NULL AND permission.value = 'route_execution_manifest.read'
+  AND permission.organization_id IS NULL AND permission.value IN ('route_execution_manifest.read', 'route_execution_manifest.load')
 JOIN public.lookup_definitions definition ON definition.id = permission.lookup_definition_id
   AND definition.category = 'rbac_permission'
 ON CONFLICT ON CONSTRAINT rbac_role_permissions_unique DO NOTHING;
 
-CREATE OR REPLACE FUNCTION public.warehouse_route_manifest_visible_v1(p_route_run_id UUID)
+CREATE OR REPLACE FUNCTION public.warehouse_route_manifest_visible_v1(p_route_run_id UUID, p_permission_key TEXT)
 RETURNS public.route_runs
 LANGUAGE sql
 STABLE
@@ -57,7 +61,7 @@ AS $function$
       JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id AND r.is_active
       JOIN public.rbac_role_permissions rp ON rp.role_id = r.id AND rp.organization_id = a.organization_id
       JOIN public.lookup_values permission ON permission.id = rp.permission_id
-        AND permission.organization_id IS NULL AND permission.value = 'route_execution_manifest.read'
+        AND permission.organization_id IS NULL AND permission.value = p_permission_key
         AND permission.status = 'active'
         AND (permission.effective_from IS NULL OR permission.effective_from <= now())
         AND (permission.effective_until IS NULL OR permission.effective_until > now())
@@ -69,8 +73,8 @@ AS $function$
         AND (bm.effective_to IS NULL OR bm.effective_to > now())
     );
 $function$;
-REVOKE ALL ON FUNCTION public.warehouse_route_manifest_visible_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.warehouse_route_manifest_visible_v1(UUID) TO postgres;
+REVOKE ALL ON FUNCTION public.warehouse_route_manifest_visible_v1(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.warehouse_route_manifest_visible_v1(UUID, TEXT) TO postgres;
 
 -- The private overloads reuse the projections after manifest authorization.
 CREATE OR REPLACE FUNCTION public.route_run_assignment_projection_current_v1(
@@ -292,7 +296,7 @@ BEGIN
     v_route_run.id,
     v_route_run.driver_user_id
   ) THEN
-    SELECT * INTO v_route_run FROM public.warehouse_route_manifest_visible_v1(p_route_run_id);
+    SELECT * INTO v_route_run FROM public.warehouse_route_manifest_visible_v1(p_route_run_id, 'route_execution_manifest.read');
     IF v_route_run.id IS NULL THEN
       RETURN NULL;
     END IF;
@@ -405,7 +409,7 @@ BEGIN
 
   -- A dispatch change can move the route while the manifest is being assembled.
   IF v_warehouse_manifest AND NOT EXISTS (
-    SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route_run.id) rr
+    SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route_run.id, 'route_execution_manifest.read') rr
     WHERE rr.branch_id = v_route_run.branch_id
   ) THEN
     RETURN NULL;
@@ -465,7 +469,7 @@ DECLARE
   v_scan_out JSONB;
   v_last_note TEXT;
 BEGIN
-  SELECT * INTO v_route FROM public.warehouse_route_manifest_visible_v1(p_route_run_id);
+  SELECT * INTO v_route FROM public.warehouse_route_manifest_visible_v1(p_route_run_id, 'route_execution_manifest.read');
   v_warehouse_manifest := v_route.id IS NOT NULL;
   IF v_route.id IS NULL THEN
     SELECT * INTO v_route FROM public.ui_route_run_visible_v1(p_route_run_id, 'read');
@@ -516,7 +520,7 @@ BEGIN
   SELECT note INTO v_last_note FROM public.route_load_manifest_actions
     WHERE organization_id = v_route.organization_id AND route_run_id = v_route.id AND action = 'report_discrepancy' ORDER BY id DESC LIMIT 1;
   IF v_warehouse_manifest AND NOT EXISTS (
-    SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route.id) rr
+    SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route.id, 'route_execution_manifest.read') rr
     WHERE rr.branch_id = v_route.branch_id
   ) THEN
     RETURN NULL;
@@ -543,7 +547,7 @@ SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE v_route public.route_runs%ROWTYPE; v_manifest JSONB; v_load_manifest JSONB;
 BEGIN
-  SELECT * INTO v_route FROM public.warehouse_route_manifest_visible_v1(p_route_run_id);
+  SELECT * INTO v_route FROM public.warehouse_route_manifest_visible_v1(p_route_run_id, 'route_execution_manifest.read');
   IF v_route.id IS NULL THEN
     SELECT * INTO v_route FROM public.ui_route_run_visible_v1(p_route_run_id, 'read');
   END IF;

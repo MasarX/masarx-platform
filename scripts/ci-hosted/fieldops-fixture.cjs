@@ -56,15 +56,17 @@ async function seed(db, values, stage) {
       ...init, redirect: 'error', signal: AbortSignal.timeout(10_000),
     }) },
   });
-  stage('create generated Auth accounts');
-  const drivers = [];
-  for (const label of ['A', 'B']) {
+  async function createAccount(fullName) {
     const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
     const password = randomBytes(24).toString('base64url') + 'A1!';
     const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
     assert(!error && data.user?.id);
-    drivers.push({ id: data.user.id, fullName: 'Synthetic Driver ' + label, email, password });
+    return { id: data.user.id, fullName, email, password };
   }
+
+  stage('create generated Auth accounts');
+  const drivers = [];
+  for (const label of ['A', 'B']) drivers.push(await createAccount('Synthetic Driver ' + label));
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
   const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
@@ -73,6 +75,30 @@ async function seed(db, values, stage) {
     id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
   });
   await setServiceContext(db, operatorUserId, organizationId);
+  stage('seed warehouse loader identities and membership');
+  const loader = await createAccount('Synthetic Warehouse Loader');
+  const otherLoader = await createAccount('Synthetic Loader at Another Warehouse');
+  const otherBranchId = randomUUID();
+  await db.query(
+    `INSERT INTO public.branches (id, organization_id, code, name, timezone, branch_type)
+     VALUES ($1, $2, $3, 'Generated Other Warehouse', 'UTC', 'warehouse')`,
+    [otherBranchId, organizationId, 'CI-WH-' + otherBranchId.slice(0, 8)],
+  );
+  for (const [actor, warehouseId] of [[loader, branchId], [otherLoader, otherBranchId]]) {
+    await createUser(db, organizationId, actor.email, {
+      id: actor.id, userType: 'account_manager', rbacTemplateKey: 'warehouse_operator', fullName: actor.fullName,
+    });
+    await db.query(
+      "INSERT INTO public.branch_memberships (branch_id, user_id, role_key) VALUES ($1, $2, 'warehouse_operator')",
+      [warehouseId, actor.id],
+    );
+  }
+  loader.deviceId = randomUUID();
+  await db.query(
+    `INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
+     VALUES ($1, $2, $3, 'scanner', $4)`,
+    [loader.deviceId, organizationId, loader.id, randomBytes(32).toString('hex')],
+  );
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
@@ -178,7 +204,7 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode };
+  return { organizationId, branchId, operatorUserId, drivers, loader, otherLoader, policies, handoverMode };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
