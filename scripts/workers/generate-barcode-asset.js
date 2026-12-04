@@ -54,7 +54,6 @@ async function main() {
   emitTraceWithContext(ctx, 'info', {
     event: 'worker.start',
     worker: 'generate-barcode-asset',
-    key,
     dpi,
   });
   // Generate PNG buffer via bwip-js (Code128 auto)
@@ -81,17 +80,16 @@ async function main() {
   if (args.includes('--save-local')) {
     const outPath = path.resolve(process.cwd(), path.basename(key));
     fs.writeFileSync(outPath, png);
-    emitTraceWithContext(ctx, 'info', { event: 'worker.saved_local', path: outPath });
+    emitTraceWithContext(ctx, 'info', { event: 'worker.saved_local' });
   }
 
   emitTraceWithContext(ctx, 'info', {
     event: 'worker.completed',
     status: 'ok',
-    asset: `${ASSET_BUCKET}/${key}`,
   });
 }
 
-main().catch((err) => {
-  emitTraceWithContext(ctx, 'error', { event: 'worker.failed', error_message: err?.message || String(err) });
+main().catch(() => {
+  emitTraceWithContext(ctx, 'error', { event: 'worker.failed' });
   process.exit(1);
 });

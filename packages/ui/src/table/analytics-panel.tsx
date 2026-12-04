@@ -3,6 +3,7 @@ import { resolveColumnLabelByKey } from "./columns";
 import type { ResourceMetrics } from "./metrics";
 import { EMPTY_METRIC, formatMetricValue } from "./metrics";
 import type { TranslateFn } from "./types";
+import { focusRingClasses } from "../form-classes";
 
 type TableAnalyticsPanelProps = {
   t: TranslateFn;
@@ -30,7 +31,7 @@ export function TableAnalyticsPanel({
   hasGrouping,
 }: TableAnalyticsPanelProps) {
   const scrollRegionClassName =
-    "mt-3 overflow-x-auto rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/30 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper";
+    `mt-3 overflow-x-auto rounded-lg ${focusRingClasses}`;
   return (
     <div className="rounded-lg border border-ui-border/40 bg-ui-highlight/30 p-4 text-sm motion-safe:animate-fade-up">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -67,7 +68,7 @@ export function TableAnalyticsPanel({
           aria-label={t("analytics.title")}
         >
           <table className="min-w-full border-collapse text-left text-xs">
-            <thead className="text-[10px] font-medium text-ui-muted">
+            <thead className="text-xs font-medium text-ui-muted">
               <tr>
                 <th className="px-3 py-2 font-medium">
                   {t("analytics.columns.column")}
@@ -180,7 +181,7 @@ export function TableAnalyticsPanel({
               aria-label={t("analytics.selectedTitle")}
             >
               <table className="min-w-full border-collapse text-left text-xs">
-                <thead className="text-[10px] font-medium text-ui-muted">
+                <thead className="text-xs font-medium text-ui-muted">
                   <tr>
                     <th className="px-3 py-2 font-medium">
                       {t("analytics.columns.column")}

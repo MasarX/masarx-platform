@@ -16,7 +16,6 @@ const intake = {
   LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: `${devUrl}/status`,
   LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: `${devUrl}/documents`,
   LANDING_TRACKING_ENDPOINT: `${devUrl}/tracking`,
-  LANDING_CLIENTS_ENDPOINT: `${devUrl}/marketing-lead-intake/clients`,
 };
 
 // Expected <form> count per landing route; track/ also has the delivery-options form.
@@ -46,9 +45,11 @@ function withBuild(env, check) {
 
 for (const env of ["dev", "stg", "prod"]) {
   test(`landing robots rules and localized warnings in ${env}`, () => {
+    const origin = env === "dev" ? devUrl : otherUrl;
     withBuild({
       DEPLOY_ENV: env,
-      ...(env === "dev" ? {} : { LANDING_CONTACT_ENDPOINT: `${otherUrl}/marketing-lead-intake` }),
+      NEXT_PUBLIC_SUPABASE_URL: origin,
+      ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, origin)])),
     }, (result, read) => {
       assert.equal(result.status, 0, result.stderr);
       const expected = env === "dev";
@@ -77,6 +78,17 @@ for (const env of ["dev", "stg", "prod"]) {
     });
   });
 }
+
+test("staging rejects a Landing intake endpoint on a different origin without logging it", () => {
+  withBuild({
+    DEPLOY_ENV: "stg",
+    LANDING_CONTACT_ENDPOINT: `${otherUrl}/marketing-lead-intake`,
+  }, (result) => {
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("LANDING_CONTACT_ENDPOINT must use the NEXT_PUBLIC_SUPABASE_URL origin"));
+    assert.ok(!result.stderr.includes("example.invalid"));
+  });
+});
 
 test("dev builds with all endpoints empty and disables every form", () => {
   const emptyEndpoints = Object.fromEntries(Object.keys(intake).map((name) => [name, ""]));

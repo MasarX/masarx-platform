@@ -20,6 +20,7 @@ function parseRpcResult(value, label) {
 }
 
 function sleep(ms) {
+  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded cross-surface polling.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -90,6 +91,7 @@ async function waitForDomainEventWorkflowRun(client, domainEventId, options = {}
     if (workflowRunId) {
       return workflowRunId;
     }
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the expected cross-surface state.
     await sleep(pollIntervalMs);
   }
 
@@ -391,14 +393,17 @@ async function createShipmentViaTabularImport(client, input) {
     throw new Error(`tabular import did not materialize shipment ${trackingNumber}`);
   }
 
+  await setAuthContext(client, input.userId, {
+    organization_id: input.organizationId,
+    scope_type: 'tenant',
+    scope_id: input.organizationId,
+  });
   const { rows: importRunRows } = await client.query(
-    `SELECT report_id
-       FROM public.tabular_import_runs
-      WHERE id = $1::uuid`,
+    `SELECT public.ui_get_tabular_import_run_v1($1::uuid) AS run`,
     [preparedRun.run_id],
   );
-
-  const importedRow = processedRun.rows?.find(row => row.target_record_id === shipmentId);
+  const importRun = parseRpcResult(importRunRows[0]?.run, 'ui_get_tabular_import_run_v1');
+  const importedRow = importRun.rows?.find((row) => row.target_record_id === shipmentId);
   return {
     shipmentId,
     workflowRunId: importedRow?.workflow_run_id,
@@ -406,7 +411,7 @@ async function createShipmentViaTabularImport(client, input) {
     trackingNumber,
     clientReferenceNumber: shipmentRows[0]?.client_reference_number || clientReferenceNumber,
     importRunId: preparedRun.run_id,
-    reportId: importRunRows[0]?.report_id ?? null,
+    reportId: importRun.report_id ?? null,
     result: importedRow?.primary_result,
   };
 }

@@ -243,6 +243,7 @@ describeIfDb('identity contract runtime', () => {
       let blocked = 0;
       while (blocked < 2 && Date.now() < deadline) {
         if (workerPids.length < 2) {
+          // eslint-disable-next-line no-restricted-syntax -- Pace the bounded wait for the database lock.
           await new Promise((resolve) => setTimeout(resolve, 25));
           continue;
         }
@@ -253,6 +254,7 @@ describeIfDb('identity contract runtime', () => {
           [workerPids],
         );
         blocked = observed.rows[0].blocked;
+        // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for both blocked database sessions.
         if (blocked < 2) await new Promise((resolve) => setTimeout(resolve, 25));
       }
       expect(blocked).toBe(2);

@@ -46,6 +46,8 @@ Native tool routes (mobile `href`)
     - To opt in, save a v3 `scan_policy` row at client scope or a narrower matching scope. Include `stop_parcel` in `accepted_scan_types`, set `manual_entry.enabled` to `true` and list active codes from the `stop_scan_manual_entry_reason` lookup in `manual_entry.reason_codes`. The resolved policy returns the configured choices and retains its camera and scanner list for earlier app versions. Drivers with `tasks.complete` can read the labels through `api.list_lookup_values_v1` with `p_category: stop_scan_manual_entry_reason`. Use the returned labels for the codes allowed by the resolved policy.
     - Manual requests use `metadata.scan_input_mode: manual_entry` and `metadata.scan_reason_code`, with optional text in `metadata.scan_reason_note`. The scan ledger records the reason with the resolved policy version, actor and timestamps.
     - After a confirmed write, refetch `api.resolve_fieldops_stop_detail_v1` and render the matching parcel's `status`. A parcel scan leaves proof-of-delivery state to the proof workflow.
+    - In FieldOps V2, the delivery stop and pickup scan buttons stay disabled while scan settings are unavailable. Retry reloads the settings. Offline, use the policy already cached for the current context, or reconnect and select Retry. Retry stays available offline, and each offline attempt announces that it failed until the connection changes.
+    - When the loaded policy allows no parcel scan mode, the delivery stop's scan button opens proof capture. Pickup scanning remains disabled.
     - While driving lock is active, scan capture/submit is blocked and the UI remains explicit about lock state.
     - Warehouse checkpoint scans are sequence-enforced and append-only: `warehouse_checkpoint` capture must follow the resolved checkpoint order, bulk manifest/container capture must fan out through `api.record_scan_events_batch_v1`, and corrections must append a new supervised scan row instead of mutating the original event.
   - `/mobile/location` (one-shot capture -> `record_location_ping_v1`)
@@ -69,6 +71,7 @@ Native tool routes (mobile `href`)
 - `/mobile/diagnostics` (policy-gated internal visibility via `mobile_diagnostics_policy`)
 - Background location tasking remains optional and policy-gated; when enabled, captures still write through the same Outbox + `record_location_ping_v1` path.
 - Pickup route-stop execution reuses the same composer flow as delivery, but the shell should present pickup-aware labels and payload fields:
+  - Each pickup route stop links one shipment. Scan its parcels through the `stop_parcel` command and refetch `api.resolve_fieldops_pickups_v1` after the write. For the matching `meta.route_stop_id`, `meta.picked` reflects distinct confirmed parcel barcodes when a proof count is unavailable. A shipment with no box barcodes uses its tracking barcode.
   - completion captures `confirmed_quantity`, `handover_contact_name`, `handover_notes`, and `receipt_context`
   - failure captures pickup reasons like `sender_unavailable`, `pickup_not_ready`, `access_restricted`, and `quantity_mismatch`
   - route-stop pickup exceptions still finalize the stop through the completed task-transition bridge, so the app must not invent a separate pickup state machine
@@ -87,6 +90,7 @@ Native tool routes (mobile `href`)
 - A request does not move a stop. An operator uses canonical UC078 reassignment. Its exact event may close only matching linked tasks through a private owner-privilege trigger and canonical task transition, without changing JWT claims.
 
 ## Auth UX (mobile)
+- For the V2 shell, the first device display-policy read can delay startup until it answers or fails. Set `EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS` to a whole number of milliseconds from 1 to 10,000. The default is 4,000 ms. After a failure or timeout, drivers can continue with Hi-Vis and theme selection locked. The read has one retry with backoff. If the policy is still unavailable, returning to the foreground or reconnecting can load it and apply its theme without restarting.
 - Sign-in is controlled by `NEXT_PUBLIC_AUTH_METHODS` (`password` and/or `magic_link`).
 - `magic_link` uses an OTP code verification flow (`verifyOtp`) to avoid deep-link coupling.
 - After sign-in, the app resolves `mobile_shell_policy`. When `v2_enabled` is true, the driver lands in the V2 driver shell (Today, Route, stop, scan and More views) from the normal entry point. Otherwise the app shows the translated "FieldOps V2 is not enabled for this workspace" message.

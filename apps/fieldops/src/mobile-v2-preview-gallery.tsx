@@ -11,7 +11,8 @@
 // gallery resolves data via RPC the same way as PreviewBody.
 
 import * as React from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -163,7 +164,7 @@ import {
   MOBILE_V2_PREVIEW_MANIFEST_DETAIL,
   MOBILE_V2_PREVIEW_SYNC_QUEUE,
   MOBILE_V2_PREVIEW_COD_LEDGER,
-  MOBILE_V2_PREVIEW_ROUTE,
+  buildMobileV2PreviewRoute,
   MOBILE_V2_PREVIEW_INBOX,
   MOBILE_V2_PREVIEW_SETTINGS,
   MOBILE_V2_PREVIEW_RIDER_TODAY,
@@ -171,6 +172,8 @@ import {
   MOBILE_V2_PREVIEW_PROFILE,
   MOBILE_V2_PREVIEW_NAV,
 } from "./fixtures";
+
+const Text = createFieldOpsText(NativeText);
 
 interface GalleryEntry {
   readonly id: string;
@@ -804,12 +807,13 @@ function TasksDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
   );
 }
 
-function RouteDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_ROUTE;
+function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale)), [locale]);
   const [search, setSearch] = React.useState(seed.searchValue);
   return (
     <MobileV2RouteScreen
       theme={theme}
+      locale={locale}
       activeView={seed.activeView}
       views={seed.views}
       rows={seed.rows}
@@ -860,7 +864,7 @@ function MapDemo({
   theme,
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_ROUTE;
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale)), [locale]);
   const [follow, setFollow] = React.useState(true);
   const [traffic, setTraffic] = React.useState(true);
   return (
@@ -1569,7 +1573,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // subtitle reads "<rows> of <tasks> for <role> · <sort>" and a `scan`
   // icon sits top-right.
   { id: "tasks", section: "Driver", label: "Tasks", title: "Smart inbox", sub: "11 of 11 for Driver · smart", menu: true, tabRoot: true, activeTabId: "mobile-tasks", role: "driver", titleEmoji: "⚡", titleDropdown: true, rightAction: { icon: "scan", label: (s) => s.tasksScreen.scanBarcode }, render: (t) => <TasksDemo theme={t} /> },
-  { id: "route", section: "Driver", label: "Route", title: "My route", sub: "12 of 12 · route sequence", menu: true, tabRoot: true, activeTabId: "mobile-route", role: "driver", rightAction: { icon: "map", label: (s) => s.actionAccessibility.openRouteMap }, titleEmoji: "🛣", titleDropdown: true, render: (t) => <RouteDemo theme={t} /> },
+  { id: "route", section: "Driver", label: "Route", title: "My route", sub: "12 of 12 · route sequence", menu: true, tabRoot: true, activeTabId: "mobile-route", role: "driver", rightAction: { icon: "map", label: (s) => s.actionAccessibility.openRouteMap }, titleEmoji: "🛣", titleDropdown: true, render: (t, l) => <RouteDemo theme={t} locale={l} /> },
   // POD is a multi-step wizard (design flow-pod.jsx ScrPOD): it owns its
   // own app-bar because the title changes per step ("Scan parcel barcode"
   // → "Parcel photo" → …). `bare` so the gallery does not double-wrap a

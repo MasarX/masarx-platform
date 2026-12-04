@@ -11,12 +11,12 @@ describe("landing build", () => {
 
     const env = {
       ...process.env,
+      NEXT_PUBLIC_SUPABASE_URL: "",
       LANDING_SITE_URL: "https://example.com",
       LANDING_DOCS_URL: "https://example.com/docs",
       LANDING_APP_URL: "https://example.com/app",
       LANDING_CONTACT_ENDPOINT: "https://example.com/marketing-lead-intake",
       LANDING_TENANT_SIGNUP_ENDPOINT: tenantEndpoint,
-      LANDING_CLIENTS_ENDPOINT: "https://example.com/marketing-lead-intake/clients",
       LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: "https://documents.example.test/return",
       LANDING_TURNSTILE_SITE_KEY: "0x4AAAAAAA",
     };
@@ -97,7 +97,6 @@ describe("landing build", () => {
     expect(headers).toContain("connect-src");
     expect(headers).toContain("https://example.com");
     expect(headers).toContain("https://challenges.cloudflare.com");
-    expect(runtimeJs).toContain('"clientsEndpoint":"https://example.com/marketing-lead-intake/clients"');
     expect(runtimeJs).toContain(`"tenantSignupEndpoint":${JSON.stringify(tenantEndpoint)}`);
     expect(runtimeJs).toContain('"contactEndpoint":"https://example.com/marketing-lead-intake"');
     expect(headers).toContain("https://documents.example.test");
@@ -113,12 +112,12 @@ describe("landing build", () => {
 
     const env = {
       ...process.env,
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.com",
       LANDING_SITE_URL: "https://example.com/landing",
       LANDING_DOCS_URL: "https://example.com/docs",
       LANDING_APP_URL: "https://example.com/app",
       LANDING_TENANT_SIGNUP_ENDPOINT: "https://example.com/tenant-signup-intake",
       LANDING_CONTACT_ENDPOINT: "https://example.com/marketing-lead-intake",
-      LANDING_CLIENTS_ENDPOINT: "https://example.com/marketing-lead-intake/clients",
       LANDING_TURNSTILE_SITE_KEY: "0x4AAAAAAA",
     };
 
@@ -155,13 +154,13 @@ describe("landing build", () => {
 
     const env = {
       ...process.env,
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.com",
       LANDING_SITE_URL: "https://example.com",
       LANDING_DOCS_URL: "https://example.com/docs",
       LANDING_APP_URL: "https://example.com/app",
       LANDING_CONTACT_ENDPOINT: "https://example.com/marketing-lead-intake",
       LANDING_TENANT_SIGNUP_ENDPOINT: "https://example.com/tenant-signup-intake",
       [missing]: "",
-      LANDING_CLIENTS_ENDPOINT: "",
       LANDING_TURNSTILE_SITE_KEY: "",
     };
 

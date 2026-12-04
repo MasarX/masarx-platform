@@ -10,7 +10,8 @@
 // Footer: confirm-or-continue + cannot-pick-up.
 
 import * as React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
@@ -21,6 +22,8 @@ import {
 } from "./mobile-v2-pickup-policy";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { StatusText } from "./mobile-status-announcement";
+import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -33,6 +36,8 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
+const Text = createFieldOpsText(NativeText);
+
 export interface MobileV2PickupDetailScreenProps {
   readonly theme: MobileV2Theme;
   readonly pickup: MobileV2Pickup;
@@ -41,6 +46,7 @@ export interface MobileV2PickupDetailScreenProps {
   readonly onWhatsApp?: () => void;
   readonly onNote?: () => void;
   readonly onScanParcel?: () => void;
+  readonly scanPolicyNotice?: MobileV2ScanPolicyNotice;
   readonly onAddManually?: () => void;
   readonly onConfirm?: () => void;
   readonly onFail?: () => void;
@@ -412,26 +418,44 @@ export function MobileV2PickupDetailScreen(
             size="lg"
             icon="scan"
             onPress={props.onScanParcel}
-            disabled={!canCapture}
+            disabled={!canCapture || props.onScanParcel === undefined}
           >
             {strings.pickupDetail.scanParcelBarcode}
           </FxButton>
+
+          {canCapture && props.onScanParcel === undefined ? (
+            <FxCol style={{ marginTop: MOBILE_V2_SPACING.lg }}>
+              {props.scanPolicyNotice === undefined ? (
+                <StatusText
+                  style={{ fontFamily: MOBILE_V2_FONT_SANS, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body }}
+                  politeness="polite"
+                >
+                  {strings.pickupDetail.scanNotAllowed}
+                </StatusText>
+              ) : (
+                <MobileV2ScanPolicyFeedback theme={theme} locale={props.locale} notice={props.scanPolicyNotice} />
+              )}
+            </FxCol>
+          ) : null}
 
           <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.lg }} wrap>
             <FxChip theme={theme} icon="qr" dense>
               {strings.pickupDetail.bulkQr}
             </FxChip>
-            <Pressable
-              onPress={canCapture ? props.onAddManually : undefined}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canCapture }}
-              disabled={!canCapture}
-              style={{ opacity: canCapture ? 1 : 0.45 }}
-            >
-              <FxChip theme={theme} icon="plus" dense>
-                {strings.pickupDetail.addManually}
-              </FxChip>
-            </Pressable>
+            {/* #678: shown only when the scan policy allows manual entry. */}
+            {props.onAddManually ? (
+              <Pressable
+                onPress={canCapture ? props.onAddManually : undefined}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canCapture }}
+                disabled={!canCapture}
+                style={{ opacity: canCapture ? 1 : 0.45 }}
+              >
+                <FxChip theme={theme} icon="plus" dense>
+                  {strings.pickupDetail.addManually}
+                </FxChip>
+              </Pressable>
+            ) : null}
             <FxChip
               theme={theme}
               icon="alert"
@@ -460,7 +484,15 @@ export function MobileV2PickupDetailScreen(
           ) : null}
 
           {pickup.status === "pending" && !canCommit ? (
-            <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanParcel}>
+            <FxButton
+              theme={theme}
+              variant="primary"
+              full
+              size="lg"
+              icon="scan"
+              onPress={props.onScanParcel}
+              disabled={props.onScanParcel === undefined}
+            >
               {strings.pickupDetail.continueScanning.replace("{n}", () => String(remaining))}
             </FxButton>
           ) : null}

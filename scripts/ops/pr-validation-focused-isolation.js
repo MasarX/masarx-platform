@@ -268,11 +268,12 @@ function statementIsPrelude(statement) {
   return words[offset] === 'search_path';
 }
 
-function calledFunctions(tokens = []) {
+function calledFunctions(tokens = [], { completeNamesOnly = false } = {}) {
   const out = [];
   const identifierType = (token) => token && (token.type === 'identifier' || token.type === 'quoted_identifier');
   for (let index = 0; index < tokens.length; index += 1) {
     if (!identifierType(tokens[index])) continue;
+    if (completeNamesOnly && tokens[index - 1]?.value === '.') continue;
     const segments = [tokens[index].value];
     let cursor = index + 1;
     while (tokens[cursor]?.value === '.' && identifierType(tokens[cursor + 1])) {
@@ -749,4 +750,6 @@ module.exports = {
   analyzeFocusedPgtapIsolation,
   lexSqlForIsolation,
   splitTopLevelSqlStatements,
+  calledFunctions,
+  findMatchingCloseParen,
 };

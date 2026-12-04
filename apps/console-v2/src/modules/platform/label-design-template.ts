@@ -1,4 +1,5 @@
 import type { PageConfig } from '@masarx/ui/label-designer/canvas-types';
+import { fill, type Translate } from '@/lib/i18n-catalog';
 
 export interface LabelSpec extends Record<string, unknown> {
   id: string;                          // SSOT: label_template_specs.id
@@ -45,6 +46,30 @@ export function operatorTokenLabel(value: string | null | undefined): string {
     .trim()
     .replace(/\b\w/g, (match) => match.toUpperCase())
     .replace(/\b(Dpi|Url|Id|Api|Rpc|Sql|Rls)\b/g, (match) => match.toUpperCase());
+}
+
+// The catalog maps hold only the known values, so an unknown value falls back to its own token.
+export function labelDesignScopeName(t: Translate, scopeType: string | null | undefined): string {
+  const value = nonEmptyString(scopeType);
+  return value ? t(`platformLabels.labelDesign.scopes.${value}`, operatorTokenLabel(value)) : '-';
+}
+
+export function labelTargetTypeName(t: Translate, targetType: string | null | undefined): string {
+  const value = nonEmptyString(targetType);
+  return value ? t(`platformLabels.labelDesign.targetTypes.${value}`, operatorTokenLabel(value)) : '-';
+}
+
+/** Name of a print request, target or scope status (`statuses`) or a label or unit type (`types`); English shows the token with spaces. */
+export function labelTokenName(t: Translate, group: 'statuses' | 'types', token: string | null | undefined): string {
+  const value = nonEmptyString(token);
+  return value ? t(`platformLabels.labelDesign.${group}.${value}`, value.replace(/_/g, ' ')) : '-';
+}
+
+/** Default draft name for a label type or template key; also used to tell an untouched default from an operator's name. */
+export function labelDesignDefaultDraftName(t: Translate, subject: string | null | undefined): string {
+  return fill(t('platformLabels.labelDesign.draftName'), {
+    value: nonEmptyString(subject) ?? t('platformLabels.labelDesign.draftNameSubject'),
+  });
 }
 
 export function specDisplayName(spec: LabelSpec): string {
@@ -142,7 +167,7 @@ export function labelDesignTemplateSummary(
   };
 }
 
-export function describeDraftError(error?: Record<string, unknown> | null): string {
-  if (!error) return 'Unknown label designer error';
-  return String(error.message ?? error.code ?? 'Unknown label designer error');
+/** The result's message, which the data source already translates; a bare error code is a machine value, so it shows the catalog text instead. */
+export function describeDraftError(t: Translate, error?: Record<string, unknown> | null): string {
+  return nonEmptyString(error?.message) ?? t('platformLabels.labelDesign.errors.unknown');
 }

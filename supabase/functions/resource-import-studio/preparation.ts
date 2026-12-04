@@ -23,7 +23,7 @@ export class ImportPreparationError extends Error {
 
 async function rpc(client: RpcClient, name: string, args?: JsonRecord) {
   const { data, error } = await client.rpc(name, args);
-  if (error) throw new Error(error.message || `${name} failed`);
+  if (error) throw new Error(error.message || `${name} failed`, { cause: error });
   return data;
 }
 

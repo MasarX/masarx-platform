@@ -1,18 +1,18 @@
 'use strict';
 
 const { spawn, spawnSync } = require('node:child_process');
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { TRANSIENT_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
-const { resolveEdgeRuntimeCacheImage } = require('./runtime-image-contract.cjs');
+const { resolveEdgeRuntimeCacheImage, runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('./runtime-image-contract.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const gateway = path.join(__dirname, 'fixtures/label-renderer-preview');
 const dockerTimeoutMs = 120_000;
-const runtimePlatform = 'linux/amd64';
 const sha256 = /^sha256:[a-f0-9]{64}$/;
 const safeMessages = [
+  [/RangeError: "value" argument is out of bounds[\s\S]*?\bTTFSubset\.encode\b/, 'TrueType subset encoder value out of bounds'],
   [/cannot access .+ before initialization/i, 'Cannot access binding before initialization'],
   [/cannot read properties of (undefined|null)/i, 'Cannot read properties of a missing value'],
   [/dynamic require|require is not defined/i, 'CommonJS require unavailable'],
@@ -45,24 +45,6 @@ function formatDockerFailure(result) {
   const code = result.error?.code;
   const spawnError = ['EACCES', 'ENOENT', 'ENOBUFS', 'ETIMEDOUT'].includes(code) ? code : result.error ? 'redacted' : 'none';
   return `exit_status=${result.status ?? 'unavailable'} spawn_error=${spawnError} stderr=${JSON.stringify(excerpt)}`;
-}
-
-function verifiedManifest(bytes, digest) {
-  if ('sha256:' + createHash('sha256').update(bytes).digest('hex') !== digest) {
-    throw new Error('Runtime image manifest digest mismatch');
-  }
-  return JSON.parse(bytes);
-}
-
-function runtimePlatformDigest(bytes, digest) {
-  const manifest = verifiedManifest(bytes, digest);
-  if (!Array.isArray(manifest.manifests)) return digest;
-  const matching = manifest.manifests.filter(({ platform }) =>
-    platform?.os + '/' + platform?.architecture === runtimePlatform);
-  if (matching.length !== 1 || !sha256.test(matching[0].digest)) {
-    throw new Error('Expected one runtime manifest for ' + runtimePlatform);
-  }
-  return matching[0].digest;
 }
 
 function runtimeImageTag(digest) {
@@ -192,10 +174,12 @@ async function main(command, directory) {
     }
 
     stage = 'runtime_container';
+    const fontFixture = require.resolve('@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff');
     const started = docker([
       'run', '--pull=never', '--detach', '--init', '--platform', runtimePlatform, '--publish', '127.0.0.1::9000',
       '--mount', `type=bind,source=${renderer},target=/renderer,readonly`,
       '--mount', `type=bind,source=${gateway},target=/gateway,readonly`,
+      '--mount', `type=bind,source=${fontFixture},target=/arabic-label.woff,readonly`,
       runtimeImageTag(digest), 'start', '--verbose', '--main-service', '/gateway',
     ]);
     const id = started.stdout?.trim();
@@ -212,7 +196,7 @@ async function main(command, directory) {
     const port = published.stdout?.trim().match(/^127\.0\.0\.1:(\d{1,5})$/)?.[1];
     if (published.status !== 0 || !port) throw new Error(stage);
 
-    stage = 'preview_request';
+    stage = 'embedded_arabic_font';
     const userJwt = randomUUID();
     const response = await fetch(`http://127.0.0.1:${port}/functions/v1/label-renderer`, {
       method: 'POST',
@@ -236,6 +220,14 @@ async function main(command, directory) {
       console.error(`LABEL_RENDERER_EDGE_FAIL status=${response.status} handler=${marked} probe_code=${preview.code}`);
       throw new Error(stage);
     }
+    const { PDFArray, PDFDict, PDFDocument, PDFName } = require('pdf-lib');
+    const document = await PDFDocument.load(Buffer.from(body.pdf_base64, 'base64'));
+    const fonts = document.getPage(0).node.Resources().lookup(PDFName.of('Font'), PDFDict);
+    const arabic = fonts.entries().map(([, ref]) => document.context.lookup(ref, PDFDict))
+      .find(font => font.get(PDFName.of('Subtype')) === PDFName.of('Type0'));
+    const descriptor = arabic?.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict)
+      .lookup(PDFName.of('FontDescriptor'), PDFDict);
+    if (!descriptor?.has(PDFName.of('FontFile2'))) throw new Error(stage);
     console.log(`LABEL_RENDERER_EDGE_PASS status=200 pdf_bytes=${preview.pdfBytes}`);
   } catch {
     console.error(`LABEL_RENDERER_EDGE_FAIL stage=${stage}`);

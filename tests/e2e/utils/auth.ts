@@ -112,6 +112,7 @@ export async function signInWithPassword(
       }
 
       if (await passwordInput.isVisible().catch(() => false)) return;
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the visible password input.
       await page.waitForTimeout(250);
     }
   };
@@ -157,6 +158,7 @@ export async function signInWithPassword(
         enabled = await signInButton.isEnabled().catch(() => false);
       }
       if (enabled) return;
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling until sign-in is submittable.
       await page.waitForTimeout(250);
     }
 
@@ -231,7 +233,6 @@ export async function signInWithPassword(
       return false;
     }
 
-    await page.waitForTimeout(1_000);
     if (isDemoUser) {
       effectivePassword = await resolveUsableDemoPassword({
         email,

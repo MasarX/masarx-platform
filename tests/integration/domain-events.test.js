@@ -14,6 +14,7 @@ if (!DATABASE_URL) {
 
 const pool = new Pool({ connectionString: DATABASE_URL });
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by the bounded event and decision polls.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const fetchOne = async (sql, params = []) => {
@@ -31,6 +32,7 @@ const waitForDomainEvent = async (domainEventId, timeoutMs = 10000) => {
       [domainEventId]
     );
     if (row) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the exact event row.
     await sleep(200);
   }
   return null;
@@ -46,6 +48,7 @@ const waitForDomainEventTerminal = async (domainEventId, timeoutMs = 20000) => {
       [domainEventId]
     );
     if (row && ['completed', 'failed', 'skipped'].includes(row.status)) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the event's terminal status.
     await sleep(250);
   }
   return fetchOne(
@@ -69,6 +72,7 @@ const waitForDecision = async (domainEventId, timeoutMs = 5000) => {
       [domainEventId]
     );
     if (row) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the event decision.
     await sleep(200);
   }
   return null;
@@ -144,8 +148,6 @@ describe('Domain events engine pipeline', () => {
       JSON.stringify({ role: 'service_role', organization_id: orgId })
     ]);
     await pool.query('select run_domain_events_worker();');
-    await sleep(250);
-    await pool.query('select run_domain_events_worker();');
 
     let updatedEvent = await waitForDomainEvent(eventId);
     if (updatedEvent && updatedEvent.status === 'pending') {
@@ -185,9 +187,6 @@ describe('Domain events engine pipeline', () => {
     // Allow worker-driven decisions to arrive (slow CI/preview environments).
     const decision = await waitForDecision(eventId, 15000);
     expect(decision).toBeTruthy();
-
-    // Avoid flaking cleanup if late decision_log writes land after we start deleting.
-    await sleep(300);
 
     if (!['completed', 'failed', 'skipped'].includes(terminalEvent?.status)) {
       // If the domain event is still processing, deleting the org can fail (decision_log FK) or

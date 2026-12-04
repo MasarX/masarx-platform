@@ -4,13 +4,15 @@ const { defineConfig } = require('@playwright/test');
 const { join, resolve } = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { loopback, ports, origin } = require('./preview-sweep-fixture.cjs');
+const { testMatch, projects } = require('./signed-in-journeys.cjs');
 
 const root = resolve(__dirname, '../..');
 const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, RUNNER_ENVIRONMENT, RUNNER_TEMP, SWEEP_LOCALE } = process.env;
 const consoleJourneys = process.env.SWEEP_CONSOLE_JOURNEYS === '1';
-if (GITHUB_ACTIONS !== 'true' || GITHUB_EVENT_NAME !== 'pull_request' ||
-    RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP || !['en', 'ar'].includes(SWEEP_LOCALE)) {
-  throw new Error('Preview sweep requires a GitHub-hosted pull request job');
+if (GITHUB_ACTIONS !== 'true' || RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP ||
+    !['merge_group', 'push', 'schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) ||
+    !['en', 'ar'].includes(SWEEP_LOCALE)) {
+  throw new Error('Preview sweep requires a GitHub-hosted full CI job with an en or ar locale');
 }
 
 const fixtureUrl = origin(ports.fixture);
@@ -36,7 +38,6 @@ const portalServer = server(
   nextEnv,
 );
 const credentialsFile = join(RUNNER_TEMP, 'console-journey-credentials.json');
-const journeyViewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
 if (consoleJourneys) {
   process.env.E2E_SWEEP_CREDENTIALS_FILE = credentialsFile;
   process.env.CONSOLE_BASE_URL = origin(ports.console);
@@ -46,15 +47,7 @@ if (consoleJourneys) {
 
 module.exports = defineConfig({
   testDir: join(root, consoleJourneys ? 'tests/e2e' : 'tests/preview-sweep'),
-  ...(consoleJourneys && {
-    testMatch: [
-      '**/console-signed-in-coverage.spec.ts', '**/console-pickup-batch2.spec.ts', '**/portal-signed-in-coverage.spec.ts',
-    ],
-    projects: Object.entries(journeyViewports).flatMap(([size, viewport]) =>
-      ['light', 'dark'].map(colorScheme => ({
-        name: `${size}-${colorScheme}`, use: { viewport, colorScheme, hasTouch: size === 'phone' },
-      }))),
-  }),
+  ...(consoleJourneys && { testMatch, projects }),
   forbidOnly: true,
   retries: 0,
   workers: 1,

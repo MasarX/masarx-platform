@@ -6,6 +6,7 @@ import { resolveColumnLabelByKey, type ResourceColumn } from "./columns";
 import { formatMetricValue, formatPercentValue, type ResourceMetrics } from "./metrics";
 import type { GroupRow } from "./grouping";
 import type { TranslateFn } from "./types";
+import { focusRingClasses } from "../form-classes";
 
 type GroupHeaderRow = Extract<GroupRow, { type: "group" }>;
 
@@ -88,7 +89,7 @@ export function TableGroupRow({
               type="button"
               onClick={() => onToggleCollapse(row.groupId)}
               aria-label={`${toggleLabel}: ${toggleDescription}`}
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+              className={`inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
             >
               <span
                 className={cn(
@@ -100,7 +101,7 @@ export function TableGroupRow({
               </span>
             </button>
             <span className="text-ui-ink">{row.label}</span>
-            <span className="inline-flex items-center rounded-full bg-ui-highlight px-2 py-0.5 text-[11px] font-medium text-ui-muted">
+            <span className="inline-flex items-center rounded-full bg-ui-highlight px-2 py-0.5 text-xs font-medium text-ui-muted">
               {row.count}
             </span>
           </div>
@@ -142,7 +143,7 @@ export function TableGroupRow({
                   type="button"
                   onClick={() => onToggleCollapse(row.groupId)}
                   aria-label={`${toggleLabel}: ${toggleDescription}`}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+                  className={`inline-flex h-6 w-6 items-center justify-center rounded text-ui-ink transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
                 >
                   <span
                     className={cn(
@@ -189,7 +190,7 @@ export function TableGroupRow({
             )}
             style={cellStyle}
           >
-            <div className="space-y-1 text-[10px] leading-tight text-ui-muted">
+            <div className="space-y-1 text-xs leading-tight text-ui-muted">
               <div>{t("metrics.count", { value: metric.count })}</div>
               <div>{t("metrics.sum", { value: formatMetricValue(metric.sum) })}</div>
               <div>{t("metrics.avg", { value: formatMetricValue(metric.avg) })}</div>

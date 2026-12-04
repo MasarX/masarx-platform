@@ -10,6 +10,7 @@ const ports = { console: 3001, portal: 3002, 'console-v2': 5175, fixture: 54321,
 const origin = port => 'http://' + loopback + ':' + port;
 const appOrigins = ['console', 'console-v2', 'portal'].map(app => origin(ports[app]));
 const readCapability = 'shipments.read';
+const senderAccounts = ['sender_user', 'sender_user_other', 'sender_user_empty'];
 const registry = {
   resources: [{
     key: 'shipments', relation: 'shipments', capability_read: readCapability,
@@ -60,8 +61,9 @@ async function startFixture(credentials = {}) {
       const accountKey = Object.keys(credentials).find(key =>
         credentials[key].email === email && credentials[key].password === password);
       if (!accountKey) return reply(400, { message: 'Synthetic credentials required' });
-      const role = accountKey === 'sender_user_empty' ? 'sender_user' : accountKey;
-      const account = session(role, 'journey', email, credentials[accountKey].scopeId);
+      const role = senderAccounts.includes(accountKey) ? 'sender_user' : accountKey;
+      const scopeLabel = accountKey === 'sender_user_other' ? 'Preview Sender B' : undefined;
+      const account = session(role, 'journey', email, credentials[accountKey].scopeId, scopeLabel);
       account.release();
       return reply(200, account.session);
     }
@@ -108,7 +110,7 @@ async function startFixture(credentials = {}) {
         }
         if (senderJourney) {
           const { scope_type: scopeType, scope_id: scopeId } = identity.access_scope;
-          const sender = [credentials.sender_user, credentials.sender_user_empty].find(account =>
+          const sender = senderAccounts.map(key => credentials[key]).find(account =>
             account?.scopeId === scopeId);
           // This checks request scope in the synthetic fixture. Database RLS requires a separate hosted check.
           if (scopeType !== 'sender' || !sender || !filters || typeof filters !== 'object' ||
@@ -134,7 +136,7 @@ async function startFixture(credentials = {}) {
   });
   await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
 
-  function session(role, state, email, accountScopeId = senderId) {
+  function session(role, state, email, accountScopeId = senderId, scopeLabel) {
     const { required, optional, scope } = roles[role];
     const user = { id: randomUUID(), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {},
       ...(email && { email }) };
@@ -152,7 +154,11 @@ async function startFixture(credentials = {}) {
     const identity = {
       user: { id: user.id, user_type: role, status: 'active' },
       org: { id: tenantId },
-      access_scope: { scope_type: scope, scope_id: scope === 'sender' ? accountScopeId : null },
+      access_scope: {
+        scope_type: scope,
+        scope_id: scope === 'sender' ? accountScopeId : null,
+        ...(scopeLabel && { scope_label: scopeLabel }),
+      },
       capabilities: [...required, ...optional],
     };
     const pending = Promise.withResolvers();
@@ -180,14 +186,17 @@ async function readBody(request) {
 }
 
 if (require.main === module) {
-  const credentials = Object.fromEntries([...Object.keys(roles), 'sender_user_empty'].map(account => [account, {
+  const credentials = Object.fromEntries([...new Set([...Object.keys(roles), ...senderAccounts])].map(account => [account, {
     email: `${randomUUID()}@example.invalid`, password: randomBytes(24).toString('hex'),
   }]));
-  credentials.sender_user.scopeId = randomUUID();
-  credentials.sender_user.shipment = {
-    id: randomUUID(), tracking_number: 'SWP-' + randomBytes(4).toString('hex').toUpperCase(),
-  };
-  credentials.sender_user_empty.scopeId = randomUUID();
+  for (const key of senderAccounts) {
+    const account = credentials[key];
+    account.scopeId = randomUUID();
+    if (key !== 'sender_user_empty') {
+      const prefix = key === 'sender_user' ? 'SWP-A' : 'SWP-B';
+      account.shipment = { id: randomUUID(), tracking_number: prefix + randomBytes(4).toString('hex').toUpperCase() };
+    }
+  }
   writeFile(process.env.E2E_SWEEP_CREDENTIALS_FILE, JSON.stringify(credentials), { mode: 0o600, flag: 'wx' })
     .then(() => startFixture(credentials))
     .catch(() => { console.error('Signed-in journey fixture setup failed'); process.exitCode = 1; });

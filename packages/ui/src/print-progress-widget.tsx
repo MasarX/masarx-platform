@@ -84,7 +84,7 @@ function SpinnerIcon({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent",
+        "inline-block h-4 w-4 motion-safe:animate-spin rounded-full border-2 border-current border-r-transparent",
         className
       )}
     />
@@ -165,8 +165,7 @@ export function resolvePrintProgressWidgetStateLabel(
 
 export function resolvePrintProgressWidgetTitle(selectionCount: number) {
   const t = createUiTranslator("ui.resourceActions");
-  if (selectionCount === 1) return t("printProgress.titleSingle");
-  return t("printProgress.titleMulti", { count: selectionCount });
+  return t("printProgress.selectionTitle", { count: selectionCount });
 }
 
 export function resolvePrintProgressWidgetHelperText(params: {
@@ -318,11 +317,11 @@ function ProgressBar({
     >
       {determinate && typeof percent === "number" ? (
         <div
-          className={cn("h-full rounded-full transition-[width] duration-300", fillClass)}
+          className={cn("h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300", fillClass)}
           style={{ width: `${percent}%` }}
         />
       ) : (
-        <div className={cn("h-full w-2/5 animate-pulse rounded-full", fillClass)} />
+        <div className={cn("h-full w-2/5 motion-safe:animate-pulse rounded-full", fillClass)} />
       )}
     </div>
   );
@@ -462,7 +461,7 @@ export function PrintProgressWidget({
           </div>
           <Badge
             tone={tone}
-            className={cn("shrink-0 px-2.5 py-1 text-[11px] font-semibold", pillToneClass)}
+            className={cn("shrink-0 px-2.5 py-1 text-xs font-semibold", pillToneClass)}
           >
             {stateLabel}
           </Badge>
@@ -475,7 +474,7 @@ export function PrintProgressWidget({
             percent={progress.percent}
             tone={tone}
           />
-          <div className="flex items-center justify-between text-[11px] text-ui-muted">
+          <div className="flex items-center justify-between text-xs text-ui-muted">
             <span>{t("printProgress.elapsed", { elapsed: elapsedMs })}</span>
             {progress.determinate && typeof progress.percent === "number" ? (
               <span>{t("printProgress.percent", { percent: progress.percent })}</span>

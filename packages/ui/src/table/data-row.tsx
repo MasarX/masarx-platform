@@ -28,6 +28,7 @@ import {
 import { renderTypedCell } from "./cell-renderer-dispatch";
 import { conditionalStyleToCss, evaluateConditionalFormatting } from "./conditional-formatting";
 import type { ConditionalFormattingRule } from "./view-types";
+import { focusRingClasses } from "../form-classes";
 
 type DataRow = Extract<DisplayRow, { type: "row" }>;
 
@@ -214,7 +215,7 @@ function TableDataRowContent({
         rowSurfaceClass,
         !rowSelected && "hover:bg-[--table-hover-bg]",
         rowClickable &&
-          "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ui-accent/20 focus-visible:ring-offset-0",
+          `cursor-pointer ${focusRingClasses}`,
         rowSelected && "bg-ui-accent/5"
       )}
       style={{
@@ -254,7 +255,7 @@ function TableDataRowContent({
         </td>
       ) : null}
       {showRowNumbers ? (
-        <td className={cn(cellPadding, "border-e border-ui-border/15 text-center text-[10px] text-ui-muted tabular-nums w-10", rowHighlightClass)}>
+        <td className={cn(cellPadding, "border-e border-ui-border/15 text-center text-xs text-ui-muted tabular-nums w-10", rowHighlightClass)}>
           {rowIndex + 1}
         </td>
       ) : null}

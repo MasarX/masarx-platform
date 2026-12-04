@@ -35,6 +35,7 @@ import {
   normalizeNavigationSections,
 } from "./navigation-utils";
 import { resolveSafeAppBasePath } from "./url-guard";
+import { focusRingClasses } from "./form-classes";
 
 type NavigationNextProps = {
   organizationId?: string | null;
@@ -364,14 +365,14 @@ export function NavigationNext({
       <div className="space-y-2">
         <button
           type="button"
-          className="flex w-full items-center justify-between rounded-md border border-ui-accent/25 bg-ui-highlight/60 px-3 py-2 text-sm text-ui-muted shadow-sm transition hover:bg-ui-highlight hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper"
+          className={`flex w-full items-center justify-between rounded-md border border-ui-accent/25 bg-ui-highlight/60 px-3 py-2 text-sm text-ui-muted shadow-sm transition hover:bg-ui-highlight hover:text-ui-ink ${focusRingClasses}`}
           onClick={() => setPaletteOpen(true)}
           aria-label={t("commandPaletteAria")}
           data-testid={`${testIdPrefix}-navigation-command-palette`}
         >
           <span className="truncate">{t("searchPlaceholder")}</span>
           {commandShortcutLabel ? (
-            <span className="rounded border border-ui-accent/20 bg-ui-accent-soft/20 px-2 py-0.5 text-[10px] text-ui-accent">
+            <span className="rounded border border-ui-accent/20 bg-ui-accent-soft/20 px-2 py-0.5 text-xs text-ui-accent">
               {commandShortcutLabel}
             </span>
           ) : null}

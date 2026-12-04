@@ -442,7 +442,7 @@ export function StepEditorPanel({
               type="button"
               size="sm"
               variant="ghost"
-              className="text-red-600 hover:text-red-700"
+              className="text-[rgb(var(--ui-danger))] hover:text-[rgb(var(--ui-danger))]"
               onClick={onDelete}
               disabled={disabled}
               data-testid={testIdPrefix ? `${testIdPrefix}-delete` : undefined}

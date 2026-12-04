@@ -4,8 +4,10 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
 import { Badge } from "./badge";
+import { Button } from "./button";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
+import { createUiTranslator } from "./i18n";
 import { MarketplaceActionForm, MarketplaceActionFormState } from "./marketplace-action-form";
 import {
   jsonTextareaValue,
@@ -91,11 +93,13 @@ function supplierLabel(row: Record<string, unknown>) {
   );
 }
 
-function workPackageLabel(row: Record<string, unknown>) {
+const NAMESPACE = "ui.marketplace.requestWorkspace";
+
+function workPackageLabel(row: Record<string, unknown>, t: ReturnType<typeof createUiTranslator>) {
   const summary = normalizeObject(row.summary);
   const title = stringValue(row.label ?? row.title) ?? stringValue(summary?.title ?? summary?.label);
   const id = stringValue(row.id);
-  return title ?? (id ? "Work Package " + formatReferenceValue(id) : "Work Package");
+  return title ?? (id ? t("workPackages.reference", { reference: formatReferenceValue(id) }) : t("workPackages.label"));
 }
 
 export async function MarketplaceRequestWorkspacePage({
@@ -107,8 +111,9 @@ export async function MarketplaceRequestWorkspacePage({
 }: MarketplaceRequestWorkspacePageProps) {
   const ui = createUiServerClient();
   const [workspace, releaseStateLookupRows] = await Promise.all([
-    ui.marketplaceRequestWorkspace({ requestId }).catch(() => null),
-    ui.listLookupValues("marketplace_request_release_state").catch(() => []),
+    // Failed reads throw to the route error boundary (retry); an ok:false reply keeps the unavailable state (#1526).
+    ui.marketplaceRequestWorkspace({ requestId }),
+    ui.listLookupValues("marketplace_request_release_state"),
   ]);
   const workspaceRecord = normalizeObject(workspace);
   const workspaceError = normalizeObject(workspaceRecord?.error);
@@ -119,12 +124,15 @@ export async function MarketplaceRequestWorkspacePage({
   const workPackages = normalizeArray(workspaceRecord?.work_packages);
   const disputes = normalizeArray(workspaceRecord?.disputes);
   const privatePool = normalizeArray(workspaceRecord?.private_pool_memberships);
+  const t = createUiTranslator(NAMESPACE);
 
+  // Server actions cannot capture the render translator, so each action creates its own.
   async function releaseRequest(
     _prevState: MarketplaceActionFormState,
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = createUiTranslator(NAMESPACE);
     const releaseState = String(formData.get("release_state") ?? "").trim();
     try {
       const result = await createUiServerClient().marketplaceRequestRelease({
@@ -136,14 +144,14 @@ export async function MarketplaceRequestWorkspacePage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Release failed.",
+          message: formatUiError(error, t("release.failed")),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Release failed.") };
+      return { status: "error", message: formatUiError(error, t("release.failed")) };
     }
     revalidatePath(requestsHref);
-    return { status: "success", message: `Release updated to ${releaseState}.` };
+    return { status: "success", message: t("release.updated", { releaseState }) };
   }
 
   async function counterOffer(
@@ -151,6 +159,7 @@ export async function MarketplaceRequestWorkspacePage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = createUiTranslator(NAMESPACE);
     const offerId = String(formData.get("offer_id") ?? "").trim();
     const termsResult = parseJsonValue(String(formData.get("terms_json") ?? "{}"), {});
     if (!termsResult.ok) return { status: "error", message: termsResult.message };
@@ -168,13 +177,13 @@ export async function MarketplaceRequestWorkspacePage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Counter offer failed.",
+          message: formatUiError(error, t("counter.failed")),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Counter offer failed.") };
+      return { status: "error", message: formatUiError(error, t("counter.failed")) };
     }
-    return { status: "success", message: "Counter offer submitted." };
+    return { status: "success", message: t("counter.submitted") };
   }
 
   async function awardOffer(
@@ -182,6 +191,7 @@ export async function MarketplaceRequestWorkspacePage({
     formData: FormData,
   ): Promise<MarketplaceActionFormState> {
     "use server";
+    const t = createUiTranslator(NAMESPACE);
     const offerId = String(formData.get("offer_id") ?? "").trim();
     const termsResult = parseJsonValue(String(formData.get("award_terms_json") ?? "{}"), {});
     if (!termsResult.ok) return { status: "error", message: termsResult.message };
@@ -196,34 +206,37 @@ export async function MarketplaceRequestWorkspacePage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? "Award failed.",
+          message: formatUiError(error, t("award.failed")),
         };
       }
     } catch (error) {
-      return { status: "error", message: formatUiError(error, "Award failed.") };
+      return { status: "error", message: formatUiError(error, t("award.failed")) };
     }
     revalidatePath(`${appBasePath}/marketplace/contracts`);
-    return { status: "success", message: "Offer awarded." };
+    return { status: "success", message: t("award.awarded") };
   }
 
   if (!workspaceRecord || workspaceRecord.ok === false || !request) {
     return (
       <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
         <PageHeader
-          title="Marketplace request"
-          description="The request workspace could not be loaded for this user and request."
+          title={t("unavailable.title")}
+          description={t("unavailable.description")}
         />
-        <Section title="Unavailable" collapsible={false}>
+        <Section title={t("unavailable.section")} collapsible={false}>
           <div className="rounded-2xl border border-ui-border bg-ui-surface/80 p-4 text-sm text-ui-muted">
-            {stringValue(workspaceError?.message) ?? stringValue(workspaceError?.code) ?? "Request workspace unavailable."}
+            {formatUiError(workspaceError, t("unavailable.fallback"))}
           </div>
+          <Button asChild variant="soft" size="sm" className="mt-4">
+            <a href={requestsHref} data-testid={`${testIdPrefix}-unavailable-back`}>{t("unavailable.back")}</a>
+          </Button>
         </Section>
       </div>
     );
   }
 
   const title = stringValue(request.title) ?? requestId;
-  const status = friendlyLabel(request.status) ?? "Unknown";
+  const status = friendlyLabel(request.status) ?? t("unknownStatus");
   const releaseStateLookupOptions = buildReleaseStateOptions(
     normalizeLookupOptions(releaseStateLookupRows),
     stringValue(request.release_state),
@@ -239,10 +252,10 @@ export async function MarketplaceRequestWorkspacePage({
     <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
       <PageHeader
         title={title}
-        description="Offer comparison, release controls, contracts, and execution all stay on the canonical marketplace request."
+        description={t("description")}
       />
 
-      <Section title="Request overview" collapsible={false}>
+      <Section title={t("sections.overview")} collapsible={false}>
         <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
           <Badge>{status}</Badge>
           {requestKindLabel ? <Badge>{requestKindLabel}</Badge> : null}
@@ -250,17 +263,17 @@ export async function MarketplaceRequestWorkspacePage({
         </div>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
-            <div className="text-sm text-ui-muted">{stringValue(request.summary) ?? "No summary recorded."}</div>
+            <div className="text-sm text-ui-muted">{stringValue(request.summary) ?? t("noSummary")}</div>
             {renderJson(request.request_details)}
           </div>
           <MarketplaceActionForm
             action={releaseRequest}
-            submitLabel="Update release"
+            submitLabel={t("release.submit")}
             testIdPrefix={`${testIdPrefix}-release`}
             fields={[
               {
                 name: "release_state",
-                label: "Release state",
+                label: t("release.stateLabel"),
                 kind: "select",
                 defaultValue: releaseState,
                 options: releaseStateLookupOptions.map(({ label, value }) => ({ label, value })),
@@ -270,24 +283,24 @@ export async function MarketplaceRequestWorkspacePage({
         </div>
       </Section>
 
-      <Section title="Private pool" collapsible={false}>
+      <Section title={t("sections.privatePool")} collapsible={false}>
         {privatePool.length === 0 ? (
-          <div className="text-sm text-ui-muted">No private-pool members are configured for this request.</div>
+          <div className="text-sm text-ui-muted">{t("privatePool.empty")}</div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {privatePool.map((entry) => (
               <div key={`${requestId}-${stringValue(entry.supplier_organization_id) ?? "pool"}`} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
-                <div className="font-medium text-ui-ink">Supplier organization</div>
-                <div>{supplierLabel(entry) ?? "Unknown supplier"}</div>
+                <div className="font-medium text-ui-ink">{t("privatePool.supplierOrganization")}</div>
+                <div>{supplierLabel(entry) ?? t("privatePool.unknownSupplier")}</div>
               </div>
             ))}
           </div>
         )}
       </Section>
 
-      <Section title="Offers" collapsible={false}>
+      <Section title={t("sections.offers")} collapsible={false}>
         {offers.length === 0 ? (
-          <div className="text-sm text-ui-muted">No offers have been submitted yet.</div>
+          <div className="text-sm text-ui-muted">{t("offers.empty")}</div>
         ) : (
           <div className="grid gap-4">
             {offers.map((offer) => {
@@ -297,31 +310,31 @@ export async function MarketplaceRequestWorkspacePage({
                 <div key={offerId} className="grid gap-4 rounded-2xl border border-ui-border bg-ui-surface/60 p-4 lg:grid-cols-[1.1fr,0.9fr,0.9fr]">
                   <div className="space-y-3">
                     <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                      <Badge>{friendlyLabel(offer.status) ?? "submitted"}</Badge>
+                      <Badge>{friendlyLabel(offer.status) ?? t("offers.statusFallback")}</Badge>
                       {supplier ? <Badge>{supplier}</Badge> : null}
                     </div>
-                    <div className="text-sm text-ui-muted">{stringValue(offer.message) ?? "No offer message provided."}</div>
+                    <div className="text-sm text-ui-muted">{stringValue(offer.message) ?? t("offers.noMessage")}</div>
                     {renderJson(offer.pricing)}
                   </div>
                   <MarketplaceActionForm
                     action={counterOffer}
-                    submitLabel="Counter offer"
+                    submitLabel={t("counter.submit")}
                     testIdPrefix={`${testIdPrefix}-counter-${offerId}`}
                     fields={[
                       { name: "offer_id", kind: "hidden", defaultValue: offerId },
-                      { name: "message", label: "Message", kind: "textarea", rows: 3, placeholder: "Counter terms" },
-                      { name: "terms_json", label: "Terms JSON", kind: "textarea", rows: 4, defaultValue: jsonTextareaValue(offer.terms) },
-                      { name: "pricing_json", label: "Pricing JSON", kind: "textarea", rows: 4, defaultValue: jsonTextareaValue(offer.pricing) },
+                      { name: "message", label: t("counter.messageLabel"), kind: "textarea", rows: 3, placeholder: t("counter.messagePlaceholder") },
+                      { name: "terms_json", label: t("counter.termsLabel"), kind: "textarea", rows: 4, defaultValue: jsonTextareaValue(offer.terms) },
+                      { name: "pricing_json", label: t("counter.pricingLabel"), kind: "textarea", rows: 4, defaultValue: jsonTextareaValue(offer.pricing) },
                     ]}
                   />
                   <MarketplaceActionForm
                     action={awardOffer}
-                    submitLabel="Award offer"
+                    submitLabel={t("award.submit")}
                     testIdPrefix={`${testIdPrefix}-award-${offerId}`}
                     fields={[
                       { name: "offer_id", kind: "hidden", defaultValue: offerId },
-                      { name: "award_reason", label: "Award reason", placeholder: "Best SLA / preferred provider" },
-                      { name: "award_terms_json", label: "Award terms JSON", kind: "textarea", rows: 4, defaultValue: jsonTextareaValue(offer.terms) },
+                      { name: "award_reason", label: t("award.reasonLabel"), placeholder: t("award.reasonPlaceholder") },
+                      { name: "award_terms_json", label: t("award.termsLabel"), kind: "textarea", rows: 4, defaultValue: jsonTextareaValue(offer.terms) },
                     ]}
                   />
                 </div>
@@ -331,24 +344,24 @@ export async function MarketplaceRequestWorkspacePage({
         )}
       </Section>
 
-      <Section title="Contracts and execution" collapsible={false}>
+      <Section title={t("sections.contracts")} collapsible={false}>
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
-            <div className="text-xs uppercase tracking-wide text-ui-muted">Contracts</div>
+            <div className="text-xs uppercase tracking-wide text-ui-muted">{t("contracts.heading")}</div>
             {contracts.length === 0 ? (
-              <div className="text-sm text-ui-muted">No contracts exist yet.</div>
+              <div className="text-sm text-ui-muted">{t("contracts.empty")}</div>
             ) : (
               contracts.map((contract) => {
                 const contractId = stringValue(contract.id) ?? "";
                 return (
                   <div key={contractId} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4">
                     <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                      <Badge>{friendlyLabel(contract.status) ?? "pending"}</Badge>
+                      <Badge>{friendlyLabel(contract.status) ?? t("contracts.statusFallback")}</Badge>
                       {friendlyLabel(contract.settlement_mode_key) ? <Badge>{friendlyLabel(contract.settlement_mode_key)}</Badge> : null}
                     </div>
                     <div className="mt-3">
                       <Link className="text-sm font-medium text-ui-ink underline-offset-4 hover:underline" href={`${appBasePath}/marketplace/contracts/${contractId}`}>
-                        Open contract room
+                        {t("contracts.open")}
                       </Link>
                     </div>
                   </div>
@@ -357,17 +370,17 @@ export async function MarketplaceRequestWorkspacePage({
             )}
           </div>
           <div className="space-y-3">
-            <div className="text-xs uppercase tracking-wide text-ui-muted">Work packages</div>
+            <div className="text-xs uppercase tracking-wide text-ui-muted">{t("workPackages.heading")}</div>
             {workPackages.length === 0 ? (
-              <div className="text-sm text-ui-muted">No work packages have been generated yet.</div>
+              <div className="text-sm text-ui-muted">{t("workPackages.empty")}</div>
             ) : (
               workPackages.map((workPackage) => (
                 <div key={stringValue(workPackage.id) ?? "wp"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
                   <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                    <Badge>{friendlyLabel(workPackage.status) ?? "unknown"}</Badge>
+                    <Badge>{friendlyLabel(workPackage.status) ?? t("workPackages.statusFallback")}</Badge>
                     {friendlyLabel(workPackage.materializer_key) ? <Badge>{friendlyLabel(workPackage.materializer_key)}</Badge> : null}
                   </div>
-                  <div className="mt-3">{workPackageLabel(workPackage)}</div>
+                  <div className="mt-3">{workPackageLabel(workPackage, t)}</div>
                 </div>
               ))
             )}
@@ -375,19 +388,19 @@ export async function MarketplaceRequestWorkspacePage({
         </div>
       </Section>
 
-      <Section title="Disputes" collapsible={false}>
+      <Section title={t("sections.disputes")} collapsible={false}>
         {disputes.length === 0 ? (
-          <div className="text-sm text-ui-muted">No disputes are attached to this request.</div>
+          <div className="text-sm text-ui-muted">{t("disputes.empty")}</div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {disputes.map((dispute) => (
               <div key={stringValue(dispute.id) ?? "dispute"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4 text-sm text-ui-muted">
                 <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
-                  <Badge>{friendlyLabel(dispute.status) ?? "open"}</Badge>
+                  <Badge>{friendlyLabel(dispute.status) ?? t("disputes.statusFallback")}</Badge>
                   {friendlyLabel(dispute.category) ? <Badge>{friendlyLabel(dispute.category)}</Badge> : null}
                 </div>
-                <div className="mt-3 font-medium text-ui-ink">{stringValue(dispute.title) ?? "Untitled dispute"}</div>
-                <div className="mt-2">{stringValue(dispute.description) ?? "No dispute description recorded."}</div>
+                <div className="mt-3 font-medium text-ui-ink">{stringValue(dispute.title) ?? t("disputes.untitled")}</div>
+                <div className="mt-2">{stringValue(dispute.description) ?? t("disputes.noDescription")}</div>
               </div>
             ))}
           </div>

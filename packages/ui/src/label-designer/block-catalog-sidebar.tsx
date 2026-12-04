@@ -5,12 +5,11 @@ import { Button } from "../button";
 import { createUiTranslator } from "../i18n";
 import type { BlockType, TemplateBlock } from "./canvas/canvas-types";
 
-const t = createUiTranslator("ui.labelDesigner.canvas");
-
 type BlockCatalogSidebarProps = {
   fieldCatalog: FieldCatalogItem[];
   assets: { name: string; path: string }[];
   testIdPrefix?: string;
+  formatNumber?: (value: number) => string;
   readOnly?: boolean;
   onAddBlock: (block: TemplateBlock) => void;
 };
@@ -24,44 +23,45 @@ type FieldCatalogItem = {
 
 type BlockTemplate = {
   type: BlockType;
-  label: string;
+  /** Catalog key under ui.labelDesigner.canvas.blockCatalog. */
+  labelKey: string;
   defaults: Partial<TemplateBlock>;
 };
 
 const BLOCK_TEMPLATES: BlockTemplate[] = [
   {
     type: "text",
-    label: "Text",
+    labelKey: "text",
     defaults: { type: "text", x: 10, y: 10, width: 150, height: 20, font_size: 12, fallback: "Text" },
   },
   {
     type: "barcode",
-    label: "Barcode",
+    labelKey: "barcode",
     defaults: { type: "barcode", x: 10, y: 10, width: 180, height: 60, barcode_type: "code128", value_path: "barcode_value", fallback: "TRACKING", human_readable: false },
   },
   {
     type: "barcode",
-    label: "QR Code",
+    labelKey: "qrCode",
     defaults: { type: "barcode", x: 10, y: 10, width: 72, height: 72, barcode_type: "qr", value_path: "barcode_value", fallback: "TRACKING", human_readable: false },
   },
   {
     type: "barcode",
-    label: "EAN-13",
+    labelKey: "ean13",
     defaults: { type: "barcode", x: 10, y: 10, width: 180, height: 60, barcode_type: "ean13", value_path: "barcode_value", fallback: "590123412345", human_readable: false },
   },
   {
     type: "image",
-    label: "Image",
+    labelKey: "image",
     defaults: { type: "image", x: 10, y: 10, width: 80, height: 40 },
   },
   {
     type: "line",
-    label: "Line",
+    labelKey: "line",
     defaults: { type: "line", x: 10, y: 10, width: 200, height: 0, stroke_width: 1 },
   },
   {
     type: "rect",
-    label: "Rectangle",
+    labelKey: "rectangle",
     defaults: { type: "rect", x: 10, y: 10, width: 100, height: 60, stroke_width: 1 },
   },
 ];
@@ -79,9 +79,11 @@ export function BlockCatalogSidebar({
   fieldCatalog,
   assets,
   testIdPrefix,
+  formatNumber = String,
   readOnly = false,
   onAddBlock,
 }: BlockCatalogSidebarProps) {
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
   const prefix = testIdPrefix || "block-catalog";
   const [search, setSearch] = React.useState("");
 
@@ -141,7 +143,7 @@ export function BlockCatalogSidebar({
     <div className="space-y-3" data-testid={`${prefix}-sidebar`}>
       {/* Block types */}
       <div className="space-y-1">
-        <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
+        <p className="text-xs font-semibold tracking-wide text-ui-muted">
           {t("blocks")}
         </p>
         <div className="grid grid-cols-2 gap-1">
@@ -159,7 +161,7 @@ export function BlockCatalogSidebar({
                 onDragStart={(e) => handleDragStart(e, block)}
                 onClick={() => { if (!readOnly) onAddBlock(block); }}
               >
-                {template.label}
+                {t(`blockCatalog.${template.labelKey}`)}
               </Button>
             );
           })}
@@ -168,8 +170,8 @@ export function BlockCatalogSidebar({
 
       {/* Field catalog */}
       <div className="space-y-1">
-        <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
-          {t("fields", { count: fieldCatalog.length })}
+        <p className="text-xs font-semibold tracking-wide text-ui-muted">
+          {t("fields", { count: formatNumber(fieldCatalog.length) })}
         </p>
         <input
           type="text"
@@ -202,17 +204,17 @@ export function BlockCatalogSidebar({
                 onClick={() => handleAddFieldAsText(field)}
                 title={field.label_ar ? `${field.label} / ${field.label_ar}` : field.label}
               >
-                <span className="min-w-0 truncate font-mono text-[11px]">
+                <span className="min-w-0 truncate font-mono text-xs">
                   {field.path}
                 </span>
-                <span className="ms-1 hidden text-[10px] text-ui-muted group-hover:inline">
+                <span className="ms-1 hidden text-xs text-ui-muted group-hover:inline">
                   {t("addBlock")}
                 </span>
               </button>
             );
           })}
           {filteredFields.length === 0 ? (
-            <p className="px-2 py-1 text-[10px] text-ui-muted">{t("noFieldsMatch")}</p>
+            <p className="px-2 py-1 text-xs text-ui-muted">{t("noFieldsMatch")}</p>
           ) : null}
         </div>
       </div>
@@ -220,8 +222,8 @@ export function BlockCatalogSidebar({
       {/* Assets */}
       {assets.length > 0 ? (
         <div className="space-y-1">
-          <p className="text-[10px] font-semibold tracking-wide text-ui-muted">
-            Assets ({assets.length})
+          <p className="text-xs font-semibold tracking-wide text-ui-muted">
+            {t("blockCatalog.assets", { count: formatNumber(assets.length) })}
           </p>
           <div className="max-h-32 space-y-0.5 overflow-y-auto">
             {assets.map((asset) => {
@@ -244,7 +246,7 @@ export function BlockCatalogSidebar({
                   onClick={() => handleAddAssetBlock(asset)}
                 >
                   <span className="min-w-0 truncate">{asset.name}</span>
-                  <span className="ms-1 hidden text-[10px] text-ui-muted group-hover:inline">
+                  <span className="ms-1 hidden text-xs text-ui-muted group-hover:inline">
                     {t("addBlock")}
                   </span>
                 </button>

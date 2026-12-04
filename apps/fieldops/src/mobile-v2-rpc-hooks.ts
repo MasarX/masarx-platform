@@ -27,6 +27,9 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { LocaleCode } from "./i18n";
+import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
+
 import {
   emitMobileV2TraceEvent,
   newMobileV2TraceContext,
@@ -73,6 +76,7 @@ import {
 } from "./mobile-v2-settlements-screen";
 import {
   type MobileV2EorChecklistItem,
+  type MobileV2EorCash,
   type MobileV2EorSummary,
 } from "./mobile-v2-eor-screen";
 import {
@@ -112,7 +116,7 @@ export interface MobileV2CashDropEnvelope {
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
 }
 
-/** End-of-day reconciliation inputs for submit_fieldops_eod_recon_v1. */
+/** End-of-day reconciliation inputs from the route resolver. */
 export interface MobileV2EorRecon {
   /** Parcels handled this shift (delivered + failed + returned). */
   readonly parcelsCount: number;
@@ -122,6 +126,8 @@ export interface MobileV2EorRecon {
   readonly cashDeclared: number;
   /** COD cash the hub desk counted. */
   readonly cashCounted: number;
+  readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
+  readonly legacyCashCounted?: number;
   /** Wallet posting status string for the recon row. */
   readonly walletStatus: string;
   /** Backend route run that supplied these inputs, when available. */
@@ -137,6 +143,8 @@ export interface MobileV2EorLastRecon {
   readonly cashDeclared: number;
   readonly cashCounted: number;
   readonly cashVariance: number;
+  readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
+  readonly legacyCashCounted?: number;
   readonly walletStatus: string;
   readonly submittedAt: string | null;
 }
@@ -326,7 +334,8 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -430,6 +439,18 @@ export interface MobileV2RpcContext {
    * wires it; preview and gallery omit it.
    */
   readonly attestRpc?: MobileV2AttestRpc;
+  /**
+   * #1030: the device store that keeps the last good lookup lists, so a
+   * proof opened offline still offers the handover modes. The native shell
+   * wires the app's cache store; preview and gallery omit it.
+   */
+  readonly lookupCache?: MobileV2LookupCache;
+}
+
+/** The two calls the lookup cache needs from the app's key-value store. */
+export interface MobileV2LookupCache {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
 }
 
 export type MobileV2AttestRpc = (
@@ -1094,14 +1115,6 @@ export function useFieldopsTasksRpc(
 // hardcoded route list, no parallel migration).
 // ---------------------------------------------------------------------------
 
-/** HH:MM extraction from an ISO timestamp; "—" when absent / unparseable. */
-function isoToHhMm(iso: string | null): string {
-  if (iso === null) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 /**
  * Map one driver task (a `stop:<route_stops UUID>` row from
  * `resolve_fieldops_tasks_v1`) to a `MobileV2RouteStop`. Status is
@@ -1111,6 +1124,7 @@ function isoToHhMm(iso: string | null): string {
 export function mapMobileV2TaskToRouteStop(
   task: MobileV2Task,
   index: number,
+  projectEta = createMobileV2RouteEta(),
 ): MobileV2RouteStop {
   const meta = task.meta;
   const seqRaw = meta.sequence_order;
@@ -1156,7 +1170,7 @@ export function mapMobileV2TaskToRouteStop(
     seq,
     customer: task.title,
     address: task.sub ?? task.area ?? "",
-    sla: isoToHhMm(task.eta_iso),
+    ...projectEta(task.eta_iso),
     status,
     cod,
     codCurrency: deriveMobileV2TaskCodCurrency(task),
@@ -1749,20 +1763,69 @@ export function mapMobileV2LookupValues(raw: unknown): ReadonlyArray<MobileV2Loo
 }
 
 /**
+ * #1030: one device cache entry per tenant, user and lookup category, so
+ * another tenant or user never reads it. Null (nothing cached) while either
+ * id is unknown.
+ */
+export function mobileV2LookupCacheKey(
+  policyContext: Readonly<Record<string, unknown>> | undefined,
+  category: string,
+): string | null {
+  const organizationId = readMobileV2PolicyContextId(policyContext, "organization_id");
+  const userId = readMobileV2PolicyContextId(policyContext, "user_id");
+  if (organizationId === null || userId === null) return null;
+  return JSON.stringify(["mobile-v2-lookup-values", 1, organizationId, userId, category]);
+}
+
+/**
+ * #1030: a cached row is offered only while it is active and effective at
+ * the device's time. Rows are stored as the server returned them; the
+ * server still refuses a mode retired after the list was cached.
+ */
+function isMobileV2LookupRowEffective(row: unknown, nowMs: number): boolean {
+  const record = asRecord(row);
+  if (record === null) return false;
+  if (record.status !== undefined && record.status !== null && record.status !== "active") return false;
+  const from = Date.parse(typeof record.effective_from === "string" ? record.effective_from : "");
+  const until = Date.parse(typeof record.effective_until === "string" ? record.effective_until : "");
+  return !(from > nowMs) && !(until <= nowMs);
+}
+
+/**
  * #602: one lookup category through the existing `api.list_lookup_values_v1`
  * reader, which grants a driver the categories their registry commands
  * declare. Exported so tests run the real read without a query client.
+ * #1030: with a cache, a good read is kept on the device and a network
+ * failure falls back to it; a server refusal is never masked.
  */
 export async function readMobileV2LookupValues(
   supabase: SupabaseClient | null,
   category: string,
+  cache?: { readonly store: MobileV2LookupCache; readonly key: string; readonly now?: () => Date },
 ): Promise<ReadonlyArray<MobileV2LookupValue>> {
-  return mapMobileV2LookupValues(await callRpc({
-    supabase,
-    schema: "api",
-    name: "list_lookup_values_v1",
-    params: { p_category: category },
-  }));
+  const now = cache?.now ?? (() => new Date());
+  let raw: unknown;
+  try {
+    raw = await callRpc({
+      supabase,
+      schema: "api",
+      name: "list_lookup_values_v1",
+      params: { p_category: category },
+    });
+  } catch (error) {
+    if (cache === undefined || !isRetryableRpcError(error)) throw error;
+    const cached = asRecord(await cache.store.get(cache.key).catch(() => null));
+    const rows = cached?.rows;
+    if (!Array.isArray(rows)) throw error;
+    const nowMs = now().getTime();
+    return mapMobileV2LookupValues(rows.filter((row) => isMobileV2LookupRowEffective(row, nowMs)));
+  }
+  const values = mapMobileV2LookupValues(raw);
+  // A failed write loses only the offline copy; the read itself succeeded.
+  if (cache !== undefined) {
+    await cache.store.set(cache.key, { fetched_at: now().toISOString(), rows: raw }).catch(() => undefined);
+  }
+  return values;
 }
 
 export function useFieldopsLookupValues(
@@ -1770,20 +1833,28 @@ export function useFieldopsLookupValues(
   options: { readonly enabled: boolean },
 ): UseQueryResult<ReadonlyArray<MobileV2LookupValue>, Error> {
   const ctx = useMobileV2Rpc();
+  const cacheKey = mobileV2LookupCacheKey(ctx.policyContext, category);
+  const cache = ctx.lookupCache !== undefined && cacheKey !== null
+    ? { store: ctx.lookupCache, key: cacheKey }
+    : undefined;
   return useQuery<ReadonlyArray<MobileV2LookupValue>, Error>({
-    queryKey: ["mobile-v2", "lookup-values", category],
+    queryKey: ["mobile-v2", "lookup-values", category, cacheKey],
     enabled: options.enabled,
+    // #1030: run the read offline too, so it can fall back to the device copy.
+    networkMode: "always",
     ...fieldopsSurfaceQuery<ReadonlyArray<MobileV2LookupValue>>(
       ctx.supabase,
       [],
-      (supabase) => readMobileV2LookupValues(supabase, category),
+      (supabase) => readMobileV2LookupValues(supabase, category, cache),
     ),
   });
 }
 
 export interface UseFieldopsRouteOptions {
-  /** Fallback envelope when the RPC errors / preview mode. */
+  /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
+  readonly locale?: LocaleCode;
+  readonly timeZone?: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
@@ -1796,8 +1867,9 @@ export interface UseFieldopsRouteOptions {
  */
 export function fieldopsRouteQuery(
   ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
-  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId">,
+  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone">,
 ) {
+  const { locale = "en", timeZone = null } = options;
   return {
     queryKey: [
       "mobile-v2",
@@ -1806,6 +1878,8 @@ export function fieldopsRouteQuery(
       ctx.policyContext ?? null,
       options.preferredTaskId ?? null,
       options.preferredRouteRunId ?? null,
+      locale,
+      timeZone,
     ] as const,
     ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
@@ -1837,8 +1911,9 @@ export function fieldopsRouteQuery(
           today: projectMobileV2TodaySummary([], currency),
         });
       }
+      const projectEta = createMobileV2RouteEta(locale, timeZone);
       const rows = stopTasks
-        .map((t, i) => mapMobileV2TaskToRouteStop(t, i))
+        .map((t, i) => mapMobileV2TaskToRouteStop(t, i, projectEta))
         .slice()
         .sort((a, b) => a.seq - b.seq);
       const manifestSummary = routeRunId
@@ -1949,6 +2024,7 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
     if (typeof idRaw !== "string" || idRaw.length === 0) continue;
     const routeStopTaskId = readStringField(row, meta, ["route_stop_task_id", "task_uuid"]);
     const shipmentId = readStringField(row, meta, ["shipment_id"]);
+    const clientId = readStringField(row, meta, ["client_id"]);
     const routeRunId = readStringField(row, meta, ["route_run_id"]);
     const workflowRunId = readStringField(row, meta, ["workflow_run_id"]);
     const expectedQtyRaw = readNumberField(row, meta, ["expected_qty", "box_count"]);
@@ -1975,6 +2051,7 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
         routeStopId,
         routeStopTaskId,
         shipmentId,
+        clientId,
         routeRunId,
         workflowRunId,
         failureReason,
@@ -2331,6 +2408,8 @@ export function mobileV2CashDropMatchesWrite(
     latestDrop.decisionLogId === write.decision_log_id &&
     latestDrop.expectedSar === expectedSar &&
     latestDrop.actualSar === actualSar &&
+    (write.currency === undefined ||
+      (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === write.currency) &&
     latestDrop.varianceSar === actualSar - expectedSar &&
     (
       expectedPhotoId === null ||
@@ -2565,6 +2644,7 @@ export function useFieldopsHoldRpc(
 export interface UseFieldopsCashDropOptions {
   readonly fallback: MobileV2CashDropEnvelope;
   readonly enabled?: boolean;
+  readonly routeRunId?: string | null;
 }
 
 export function useFieldopsCashDropRpc(
@@ -2573,12 +2653,15 @@ export function useFieldopsCashDropRpc(
   const ctx = useMobileV2Rpc();
   const enabled = options.enabled ?? true;
   return useQuery<MobileV2CashDropEnvelope, Error>({
-    queryKey: ["mobile-v2", "cash-drop", ctx.activeRole],
+    queryKey: ["mobile-v2", "cash-drop", ctx.activeRole, options.routeRunId ?? null],
     ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
         name: "resolve_fieldops_cash_drop_v1",
-        params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
+        params: {
+          p_active_role: ctx.activeRole,
+          p_context: { ...ctx.policyContext, route_run_id: options.routeRunId ?? null },
+        },
       });
       return mapFieldopsCashDropEnvelope(raw);
     }),
@@ -2598,12 +2681,17 @@ function parseCashDropLastDrop(raw: unknown): MobileV2CashDropLastDrop | null {
   const r = raw as Record<string, unknown>;
   const decisionLogId = typeof r.decision_log_id === "string" ? r.decision_log_id : null;
   if (decisionLogId === null || decisionLogId.trim().length === 0) return null;
+  const currency = r.currency;
+  if (currency !== undefined && (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency))) {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
   return Object.freeze({
     decisionLogId,
     state: typeof r.state === "string" && r.state.trim().length > 0 ? r.state : "submitted",
     expectedSar: parseFiniteNumber(r.expected_sar) ?? 0,
     actualSar: parseFiniteNumber(r.actual_sar) ?? 0,
     varianceSar: parseFiniteNumber(r.variance_sar) ?? 0,
+    ...(currency === undefined ? {} : { currency }),
     supervisorName:
       typeof r.supervisor_name === "string" && r.supervisor_name.trim().length > 0
         ? r.supervisor_name
@@ -2833,6 +2921,26 @@ export interface UseFieldopsEorOptions {
   readonly routeRunId?: string | null;
 }
 
+function mapEorCashByCurrency(value: unknown): ReadonlyArray<MobileV2EorCash> | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const totals: MobileV2EorCash[] = [];
+  for (const entry of value) {
+    const row = asRecord(entry);
+    const currency = row?.currency;
+    const declared = asJsonNumber(row?.declared);
+    const counted = asJsonNumber(row?.counted);
+    if (
+      typeof currency !== "string" || !/^[A-Z]{3}$/u.test(currency) || seen.has(currency) ||
+      declared === null || declared < 0 ||
+      (row?.counted !== null && (counted === null || counted < 0))
+    ) return null;
+    seen.add(currency);
+    totals.push({ currency, declared, counted });
+  }
+  return totals;
+}
+
 /**
  * Pure mapper for the `resolve_fieldops_eor_v1` envelope. `raw` is the
  * resolver response; `fallback` supplies only the typed shape for the
@@ -2869,14 +2977,22 @@ export function mapFieldopsEorEnvelope(
     typeof reconRaw.wallet_status === "string"
       ? (() => {
           const routeRunId = asNonEmpty(reconRaw.route_run_id);
+          const legacyCashCounted = asJsonNumber(reconRaw.legacy_cash_counted);
           const base = {
             parcelsCount: asJsonNumber(reconRaw.parcels_count) ?? 0,
             mismatchCount: asJsonNumber(reconRaw.mismatch_count) ?? 0,
             cashDeclared: asJsonNumber(reconRaw.cash_declared) ?? 0,
             cashCounted: asJsonNumber(reconRaw.cash_counted) ?? 0,
             walletStatus: reconRaw.wallet_status,
+            ...("cash_by_currency" in reconRaw
+              ? { cashByCurrency: mapEorCashByCurrency(reconRaw.cash_by_currency) }
+              : {}),
           };
-          return Object.freeze(routeRunId === null ? base : { ...base, routeRunId });
+          return Object.freeze({
+            ...base,
+            ...(routeRunId === null ? {} : { routeRunId }),
+            ...(legacyCashCounted === null ? {} : { legacyCashCounted }),
+          });
         })()
       : null;
   const lastRecon: MobileV2EorLastRecon | null =
@@ -2891,6 +3007,7 @@ export function mapFieldopsEorEnvelope(
     asNonEmpty(lastReconRaw.wallet_status) !== null
       ? (() => {
           const routeRunId = asNonEmpty(lastReconRaw.route_run_id);
+          const legacyCashCounted = asJsonNumber(lastReconRaw.legacy_cash_counted);
           const base = {
             decisionLogId: asNonEmpty(lastReconRaw.decision_log_id) ?? "",
             state: asNonEmpty(lastReconRaw.state) ?? "",
@@ -2901,8 +3018,15 @@ export function mapFieldopsEorEnvelope(
             cashVariance: asJsonNumber(lastReconRaw.cash_variance) ?? 0,
             walletStatus: asNonEmpty(lastReconRaw.wallet_status) ?? "",
             submittedAt: asNonEmpty(lastReconRaw.submitted_at),
+            ...("cash_by_currency" in lastReconRaw
+              ? { cashByCurrency: mapEorCashByCurrency(lastReconRaw.cash_by_currency) }
+              : {}),
           };
-          return Object.freeze(routeRunId === null ? base : { ...base, routeRunId });
+          return Object.freeze({
+            ...base,
+            ...(routeRunId === null ? {} : { routeRunId }),
+            ...(legacyCashCounted === null ? {} : { legacyCashCounted }),
+          });
         })()
       : null;
   return Object.freeze({
@@ -4444,14 +4568,38 @@ export function useFieldopsInductParcelMutation(
 }
 
 // ---------------------------------------------------------------------------
-// 4) sign_fieldops_cash_drop_v1
+// 4) sign_fieldops_cash_drop_v2
 // ---------------------------------------------------------------------------
 
 export interface SignFieldopsCashDropInput {
-  readonly p_expected_sar: number;
-  readonly p_actual_sar: number;
+  readonly p_expected_amount: number;
+  readonly p_actual_amount: number;
+  readonly p_currency: string;
+  readonly p_route_run_id: string | null;
   readonly p_supervisor_name: string | null;
   readonly p_photo_id: string | null;
+}
+
+export async function signFieldopsCashDrop(
+  ctx: MobileV2RpcContext,
+  input: SignFieldopsCashDropInput,
+): Promise<MobileV2WriteEnvelope> {
+  const currency = input.p_currency.trim().toUpperCase();
+  const variance = input.p_actual_amount - input.p_expected_amount;
+  const state = variance === 0 ? "balanced" : "variance";
+  if (isPreviewMode(ctx.supabase)) {
+    return previewEnvelope(state, { currency, variance_amount: variance });
+  }
+  const raw = await callRpcOrEnqueue(ctx, "sign_fieldops_cash_drop_v2", {
+    ...input,
+    p_currency: currency,
+    p_idempotency_key: newIdempotencyKey(),
+  });
+  const write = parseWriteEnvelope(raw, state);
+  if (write.currency !== currency) {
+    throw mobileV2MalformedPayload("sign_fieldops_cash_drop_v2");
+  }
+  return write;
 }
 
 export function useFieldopsSignCashDropMutation(
@@ -4460,20 +4608,7 @@ export function useFieldopsSignCashDropMutation(
   const ctx = useMobileV2Rpc();
   return useMutation<MobileV2WriteEnvelope, Error, SignFieldopsCashDropInput>({
     ...(options ?? {}),
-    mutationFn: async (input) => {
-      const key = newIdempotencyKey();
-      const variance = input.p_actual_sar - input.p_expected_sar;
-      if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope(variance === 0 ? "balanced" : "variance", {
-          variance_sar: variance,
-        });
-      }
-      const raw = await callRpcOrEnqueue(ctx, "sign_fieldops_cash_drop_v1", {
-        ...input,
-        p_idempotency_key: key,
-      });
-      return parseWriteEnvelope(raw, variance === 0 ? "balanced" : "variance");
-    },
+    mutationFn: (input) => signFieldopsCashDrop(ctx, input),
   });
 }
 
@@ -5019,36 +5154,43 @@ export function useFieldopsSubmitDamageHoldMutation(
   });
 }
 
-// 19) submit_fieldops_eod_recon_v1 — end-of-day reconciliation.
-export interface SubmitFieldopsEodReconInput {
-  readonly p_parcels_count: number;
-  readonly p_mismatch_count: number;
-  readonly p_cash_declared: number;
-  readonly p_cash_counted: number;
-  readonly p_wallet_status: string;
-  readonly p_route_run_id?: string | null;
+// 19) End-of-day reconciliation.
+export function fieldopsEodReconRequest(input: MobileV2EorRecon, key: string) {
+  if (input.cashByCurrency === null) throw mobileV2MalformedPayload("resolve_fieldops_eor_v1");
+  const params = {
+    p_parcels_count: input.parcelsCount,
+    p_mismatch_count: input.mismatchCount,
+    p_wallet_status: input.walletStatus,
+    p_route_run_id: input.routeRunId ?? null,
+    p_idempotency_key: key,
+  };
+  return input.cashByCurrency === undefined
+    ? {
+        rpc: "submit_fieldops_eod_recon_v1",
+        params: { ...params, p_cash_declared: input.cashDeclared, p_cash_counted: input.cashCounted },
+      }
+    : {
+        rpc: "submit_fieldops_eod_recon_v2",
+        params: { ...params, p_cash_by_currency: input.cashByCurrency },
+      };
 }
 
 export function useFieldopsSubmitEodReconMutation(
-  options?: WriteMutationOptions<SubmitFieldopsEodReconInput>,
-): UseMutationResult<MobileV2WriteEnvelope, Error, SubmitFieldopsEodReconInput> {
+  options?: WriteMutationOptions<MobileV2EorRecon>,
+): UseMutationResult<MobileV2WriteEnvelope, Error, MobileV2EorRecon> {
   const ctx = useMobileV2Rpc();
-  return useMutation<MobileV2WriteEnvelope, Error, SubmitFieldopsEodReconInput>({
+  return useMutation<MobileV2WriteEnvelope, Error, MobileV2EorRecon>({
     ...(options ?? {}),
     mutationFn: async (input) => {
-      const key = newIdempotencyKey();
-      const variance = input.p_cash_counted - input.p_cash_declared;
+      const { rpc, params } = fieldopsEodReconRequest(input, newIdempotencyKey());
+      const hasVariance = input.cashByCurrency === undefined
+        ? input.cashCounted !== input.cashDeclared
+        : input.cashByCurrency?.some((entry) => entry.counted !== entry.declared);
+      const state = hasVariance ? "eod-variance" : "eod-balanced";
       if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope(variance === 0 ? "eod-balanced" : "eod-variance", {
-          variance,
-        });
+        return previewEnvelope(state);
       }
-      const raw = await callRpcOrEnqueue(ctx, "submit_fieldops_eod_recon_v1", {
-        ...input,
-        p_route_run_id: input.p_route_run_id ?? null,
-        p_idempotency_key: key,
-      });
-      return parseWriteEnvelope(raw, variance === 0 ? "eod-balanced" : "eod-variance");
+      return parseWriteEnvelope(await callRpcOrEnqueue(ctx, rpc, params), state);
     },
   });
 }
@@ -5140,19 +5282,17 @@ export async function resolveFieldopsPolicyValue<T>(params: {
   }
 }
 
+export function fieldopsPolicyScope(ctx: Pick<MobileV2RpcContext, "activeRole" | "policyContext">) {
+  return [ctx.activeRole, ctx.policyContext ?? null] as const;
+}
+
 export function useFieldopsPolicy<T>(
   options: UseFieldopsPolicyOptions<T>,
 ): UseQueryResult<T, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<T, Error>({
     ...(options.query ?? {}),
-    queryKey: [
-      "mobile-v2",
-      "policy",
-      options.category,
-      ctx.activeRole,
-      ctx.policyContext ?? null,
-    ],
+    queryKey: ["mobile-v2", "policy", options.category, ...fieldopsPolicyScope(ctx)],
     queryFn: async () =>
       resolveFieldopsPolicyValue({
         ctx,

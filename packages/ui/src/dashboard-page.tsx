@@ -44,6 +44,7 @@ import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
+import { focusRingClasses } from "./form-classes";
 
 type DashboardPageProps = {
   appLabel: string;
@@ -619,7 +620,7 @@ export async function DashboardPage({
                 {t("capabilitiesActive", { count: String(capabilities.size) })}
               </Badge>
               <Badge>
-                {t("capabilitiesResources", { count: String(registryCount) })}
+                {t("capabilitiesResources", { count: registryCount })}
               </Badge>
             </div>
             <div className="mt-3 text-xs text-ui-muted">
@@ -775,7 +776,7 @@ export async function DashboardPage({
             <div className="mt-1 text-xs text-ui-muted">
               {commandCenterIssues.length > 0
                 ? t("commandCenter.summary.registryReadbackIssues", {
-                    count: String(commandCenterIssues.length),
+                    count: commandCenterIssues.length,
                   })
                 : t("commandCenter.summary.registryReadbackDetail")}
             </div>
@@ -820,9 +821,6 @@ export async function DashboardPage({
                   : !lane.readAllowed
                     ? t("commandCenter.lanes.permissionRequired")
                     : t("moduleUnavailable"));
-              const recordsLabel =
-                formatCount(lane.metricTotal) ??
-                t("commandCenter.lanes.metricUnavailable");
               return (
                 <div
                   key={lane.resourceKey}
@@ -834,9 +832,11 @@ export async function DashboardPage({
                         {lane.resourceLabel}
                       </div>
                       <div className="mt-1 text-xs text-ui-muted">
-                        {t("commandCenter.lanes.records", {
-                          count: recordsLabel,
-                        })}
+                        {lane.metricTotal === null
+                          ? t("commandCenter.lanes.recordsPending")
+                          : t("commandCenter.lanes.records", {
+                              count: lane.metricTotal,
+                            })}
                       </div>
                     </div>
                     <Badge
@@ -849,8 +849,8 @@ export async function DashboardPage({
                       {commandRegistryError
                         ? t("commandCenter.summary.unavailableValue")
                         : t("commandCenter.lanes.commands", {
-                            count: String(lane.allowedCommandCount),
-                            total: String(lane.commandCount),
+                            count: lane.allowedCommandCount,
+                            total: lane.commandCount,
                           })}
                     </Badge>
                   </div>
@@ -1020,15 +1020,12 @@ export async function DashboardPage({
                         : !itemReadState.readAllowed
                           ? t("commandCenter.lanes.permissionRequired")
                           : t("moduleUnavailable");
-                      const countLabel = formatCount(
-                        item.resourceKey
-                          ? resourceCounts.get(item.resourceKey)
-                          : null,
-                      );
+                      const count = item.resourceKey ? resourceCounts.get(item.resourceKey) : null;
+                      const countLabel = formatCount(count);
                       const meta = disabled
                         ? (item.disabledReason ?? readDisabledReason)
                         : countLabel
-                          ? t("moduleRecords", { count: countLabel })
+                          ? t("moduleRecords", { count: count ?? 0 })
                           : t("moduleOpen");
                       const content = (
                         <div className="flex items-center justify-between gap-3">
@@ -1042,7 +1039,7 @@ export async function DashboardPage({
                         return (
                           <a
                             key={item.id}
-                            className="block px-4 py-3 text-sm text-ui-ink transition hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-surface"
+                            className={`block px-4 py-3 text-sm text-ui-ink transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
                             href={itemHref}
                             data-testid={`${testIdPrefix}-module-${item.id}`}
                           >

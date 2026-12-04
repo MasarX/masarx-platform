@@ -5,6 +5,7 @@ import type { ReviewDecisionOption } from "./review-decision-options";
 import { useRouter } from "next/navigation";
 import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { Textarea } from "./textarea";
 import { formatUiError } from "./utils";
 
@@ -44,27 +45,28 @@ function recordValue(value: unknown): Record<string, unknown> | null {
 function buildReviewSuccessMessage(
   payload: ReviewPayload | null,
   outcome: string,
+  t: ReturnType<typeof createUiTranslator>,
 ) {
   const baseMessage =
     outcome === "applied"
-      ? "Shipment change approved and applied."
+      ? t("outcomeApplied")
       : outcome === "rejected"
-        ? "Shipment change rejected."
-        : "Shipment change updated.";
+        ? t("outcomeRejected")
+        : t("outcomeUpdated");
   const currentSnapshot = recordValue(payload?.current_snapshot);
   const trackingNumber = stringValue(currentSnapshot?.tracking_number);
   const shipmentStatus = stringValue(currentSnapshot?.shipment_status);
   const promisedDeliveryDate = stringValue(currentSnapshot?.promised_delivery_date);
   const supportCaseId = stringValue(payload?.support_case_id);
   const readbackFacts = [
-    trackingNumber ? `tracking ${trackingNumber}` : null,
-    shipmentStatus ? `status ${shipmentStatus}` : null,
-    promisedDeliveryDate ? `delivery ${promisedDeliveryDate}` : null,
-    supportCaseId ? `case ${supportCaseId}` : null,
+    trackingNumber ? t("readbackTracking", { value: trackingNumber }) : null,
+    shipmentStatus ? t("readbackStatus", { value: shipmentStatus }) : null,
+    promisedDeliveryDate ? t("readbackDelivery", { value: promisedDeliveryDate }) : null,
+    supportCaseId ? t("readbackCase", { value: supportCaseId }) : null,
   ].filter(Boolean);
 
   if (readbackFacts.length < 1) return baseMessage;
-  return `${baseMessage} Backend readback: ${readbackFacts.join("; ")}.`;
+  return t("readbackMessage", { message: baseMessage, facts: readbackFacts.join("; ") });
 }
 
 export function CustomerShipmentChangeReviewForm({
@@ -76,6 +78,7 @@ export function CustomerShipmentChangeReviewForm({
 }: CustomerShipmentChangeReviewFormProps) {
   const router = useRouter();
   const ui = React.useMemo(() => createUiClient(), []);
+  const t = React.useMemo(() => createUiTranslator("ui.customerShipmentChanges"), []);
   const [state, setState] =
     React.useState<CustomerShipmentChangeReviewState>(initialState);
   const [isPending, setIsPending] = React.useState(false);
@@ -84,9 +87,9 @@ export function CustomerShipmentChangeReviewForm({
   const pendingDecisionRef = React.useRef<string | null>(null);
   const blockedMessage =
     resolvedLocally
-      ? "This shipment change is already resolved."
+      ? t("alreadyResolved")
         : disabled
-          ? disabledMessage ?? "Review is blocked for this change request."
+          ? disabledMessage ?? t("reviewBlocked")
           : null;
 
   const handleSubmit = React.useCallback(
@@ -118,7 +121,7 @@ export function CustomerShipmentChangeReviewForm({
       if (decision !== "approved" && decision !== "rejected") {
         setState({
           status: "error",
-          message: "Choose a valid review decision.",
+          message: t("chooseValidDecision"),
         });
         return;
       }
@@ -165,12 +168,7 @@ export function CustomerShipmentChangeReviewForm({
         ) {
           setState({
             status: "error",
-            message:
-              (typeof responseError?.message === "string" &&
-                responseError.message.trim()) ||
-              (typeof responseError?.code === "string" &&
-                responseError.code.trim()) ||
-              "Customer shipment change review did not return a matching canonical readback.",
+            message: formatUiError(responseError, t("readbackMismatch")),
           });
           return;
         }
@@ -178,7 +176,7 @@ export function CustomerShipmentChangeReviewForm({
         setResolvedLocally(true);
         setState({
           status: "success",
-          message: buildReviewSuccessMessage(payload, outcome),
+          message: buildReviewSuccessMessage(payload, outcome, t),
         });
         router.refresh();
       } catch (error) {
@@ -186,7 +184,7 @@ export function CustomerShipmentChangeReviewForm({
           status: "error",
           message: formatUiError(
             error,
-            "Customer shipment change review failed.",
+            t("reviewFailed"),
           ),
         });
       } finally {
@@ -201,6 +199,7 @@ export function CustomerShipmentChangeReviewForm({
       resolvedLocally,
       supportCaseId,
       router,
+      t,
       ui,
     ],
   );
@@ -224,12 +223,12 @@ export function CustomerShipmentChangeReviewForm({
 
       <label className="space-y-2 text-sm text-ui-ink">
         <span className="text-xs uppercase tracking-wide text-ui-muted">
-          Review reason
+          {t("reviewReason")}
         </span>
         <Textarea
           name="reason"
           rows={4}
-          placeholder="Decision notes and context"
+          placeholder={t("reviewReasonPlaceholder")}
           disabled={!hydrated || Boolean(blockedMessage) || isPending}
           data-testid={`${testIdPrefix}-reason`}
         />
@@ -246,7 +245,9 @@ export function CustomerShipmentChangeReviewForm({
           }}
           data-testid={`${testIdPrefix}-approve`}
         >
-          {isPending ? "Applying..." : decisionOptions?.find((option) => option.value === "approved")?.label ?? "Approve and apply"}
+          {isPending
+            ? t("applying")
+            : decisionOptions?.find((option) => option.value === "approved")?.label ?? t("approveAndApply")}
         </Button>
         <Button
           type="submit"
@@ -259,10 +260,10 @@ export function CustomerShipmentChangeReviewForm({
           }}
           data-testid={`${testIdPrefix}-reject`}
         >
-          {decisionOptions?.find((option) => option.value === "rejected")?.label ?? "Reject"}
+          {decisionOptions?.find((option) => option.value === "rejected")?.label ?? t("reject")}
         </Button>
         <span className="text-xs text-ui-muted">
-          Approvals use the same canonical apply engine as auto-apply.
+          {t("approvalsHint")}
         </span>
       </div>
 
@@ -285,7 +286,7 @@ export function CustomerShipmentChangeReviewForm({
           aria-atomic="true"
           data-testid={`${testIdPrefix}-error`}
         >
-          {state.message ?? "Review failed."}
+          {state.message ?? t("reviewFailedShort")}
         </div>
       ) : null}
 
@@ -297,7 +298,7 @@ export function CustomerShipmentChangeReviewForm({
           aria-atomic="true"
           data-testid={`${testIdPrefix}-success`}
         >
-          {state.message ?? "Shipment change updated."}
+          {state.message ?? t("outcomeUpdated")}
         </div>
       ) : null}
     </form>

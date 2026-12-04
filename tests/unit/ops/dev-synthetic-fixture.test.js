@@ -1,10 +1,13 @@
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 
 jest.mock('pg', () => ({ Client: jest.fn() }));
 
 const { Client } = require('pg');
 const { withDevFixture } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
-const { EXIT } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
+const { EXIT, main: runLabelProbe } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
 
 const projectRef = 'a'.repeat(20);
 const env = {
@@ -21,7 +24,7 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
   let tenantCreated = false;
   let authDeleted = false;
   const db = {
-    connect: jest.fn(), end: jest.fn(), on: jest.fn(),
+    connect: jest.fn().mockResolvedValue(undefined), end: jest.fn(), on: jest.fn(),
     query: jest.fn(async (sql) => {
       if (sql.startsWith('INSERT INTO public.organizations')) tenantCreated = true;
       if (sql.includes('FOR UPDATE')) return { rowCount: tenantCreated ? 1 : 0 };
@@ -33,6 +36,9 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
   Client.mockImplementation(() => db);
   const fetch = jest.spyOn(global, 'fetch').mockImplementation(async (url, request) => {
     const path = new URL(url).pathname;
+    if (path.endsWith('/secrets')) return Response.json([
+      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('stg').digest('hex') },
+    ]);
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
       ({ name: role, api_key: token({ role, ref: projectRef }) })));
     if (path.endsWith('/config/database/pooler')) {
@@ -64,6 +70,49 @@ afterEach(() => {
   Client.mockReset();
 });
 
+const databaseStageFailures = [
+  ['pooler-api', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
+    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))],
+  ['pooler-config', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
+    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
+    .mockResolvedValueOnce(Response.json([]))],
+  ['pooler-connect', ({ db }) => db.connect.mockRejectedValueOnce(new Error(randomUUID()))],
+];
+
+test.each(databaseStageFailures)('reports a database setup failure at %s before creating a fixture', async (stage, fail) => {
+  const fixture = provider();
+  fail(fixture);
+  const use = jest.fn();
+  const result = withDevFixture(env, fixture.options, use);
+  if (stage === 'pooler-connect') {
+    await expect(result).resolves.toMatchObject({ error: { stage, code: EXIT.database }, cleaned: false });
+  } else {
+    await expect(result).rejects.toMatchObject({ stage, code: EXIT.database });
+  }
+  expect(fixture.options.seedUser).not.toHaveBeenCalled();
+  expect(use).not.toHaveBeenCalled();
+});
+
+test.each(databaseStageFailures)('prints the label probe stage %s to stderr and the job summary', async (stage, fail) => {
+  const fixture = provider();
+  fail(fixture);
+  const dir = mkdtempSync(join(tmpdir(), 'label-probe-database-'));
+  const summary = join(dir, 'summary');
+  const reportError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(runLabelProbe({ ...env, GITHUB_STEP_SUMMARY: summary })).resolves.toBe(EXIT.database);
+    const lines = [
+      'LABEL_PROBE_ERROR code=12',
+      'LABEL_PROBE_DATABASE stage=' + stage,
+    ];
+    expect(reportError.mock.calls).toEqual(lines.map(line => [line]));
+    expect(readFileSync(summary, 'utf8')).toBe(lines.join('\n') + '\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('creates a masked, confirmed synthetic account and verifies cleanup after successful use', async () => {
   const { db, fetch, mask, options, userId } = provider();
   const receipt = await withDevFixture(env, options, async fixture => {
@@ -89,6 +138,23 @@ test('creates a masked, confirmed synthetic account and verifies cleanup after s
   expect(remove.method).toBe('DELETE');
   expect(db.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM public.organizations'), expect.any(Array));
   expect(db.query).toHaveBeenCalledWith('SELECT 1 FROM auth.users WHERE email = $1', [credentials.email]);
+  expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test.each([undefined, 'fixture database close'])('reports a failed database close after successful use with stage %s', async (databaseClose) => {
+  const { db, fetch, options } = provider();
+  const failure = new Error(randomUUID());
+  db.end.mockRejectedValue(failure);
+  const use = jest.fn().mockResolvedValue('completed');
+  const result = withDevFixture(env, { ...options, exit: { ...options.exit, databaseClose } }, use);
+
+  if (databaseClose) {
+    await expect(result).rejects.toMatchObject({ code: databaseClose, message: 'DEV synthetic fixture failed' });
+  } else {
+    await expect(result).rejects.toBe(failure);
+  }
+  expect(use).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.at(-1)[1].method).toBe('DELETE');
   expect(db.end).toHaveBeenCalledTimes(1);
 });
 
@@ -119,4 +185,34 @@ test('reports fixed failure codes when the Auth account is still present after c
   const receipt = await withDevFixture(env, options, async () => 'completed');
   expect(receipt).toMatchObject({ result: 'completed', cleanupErrors: [EXIT.cleanupAuth, EXIT.cleanupVerify], cleaned: false });
   expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('only an opted-in caller can use the synthetic fixture on a bound staging release candidate', async () => {
+  const { fetch, options } = provider();
+  const staging = {
+    ...env,
+    DEPLOY_ENV: 'stg',
+    DEPLOY_TARGET_ENV: 'stg',
+    GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REPOSITORY: 'fixture/repo',
+    GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/deploy-stg.yml@refs/tags/v1.2.3-rc.1',
+    GITHUB_RUN_ATTEMPT: '1',
+    NEXT_PUBLIC_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
+    STG_DATABASE_BINDING: createHash('sha256').update(projectRef).digest('hex'),
+    STG_RELEASE_REF_PATTERN: '^refs/tags/v1[.]2[.]3-rc[.]1$',
+  };
+  const use = jest.fn();
+  await expect(withDevFixture(staging, options, use)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
+  const driftedRef = 'c'.repeat(20);
+  await expect(withDevFixture({
+    ...staging, SUPABASE_PROJECT_REF: driftedRef, NEXT_PUBLIC_SUPABASE_URL: 'https://' + driftedRef + '.supabase.co',
+  }, { ...options, allowStaging: true }, use)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(Client).not.toHaveBeenCalled();
+  const receipt = await withDevFixture(staging, { ...options, allowStaging: true }, use);
+  expect(new URL(fetch.mock.calls[0][0]).pathname).toMatch(/\/secrets$/);
+  expect(receipt).toMatchObject({ cleanupErrors: [], cleaned: true });
+  expect(use).toHaveBeenCalledTimes(1);
 });

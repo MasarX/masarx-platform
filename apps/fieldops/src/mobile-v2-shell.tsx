@@ -11,14 +11,16 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
+  Text as NativeText,
   View,
   type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -52,6 +54,8 @@ import type {
   MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
 import { useMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
 // FxFrame — root container with safe-area-aware padding. Replaces the
@@ -243,7 +247,7 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
             <Pressable
               onPress={props.onTitlePress}
               accessibilityRole="button"
-              accessibilityLabel={`${props.title} — change view`}
+              accessibilityLabel={shellStrings.changeView.replace("{title}", () => props.title)}
               hitSlop={6}
               style={{ alignSelf: "flex-start" }}
             >
@@ -290,11 +294,12 @@ export interface SyncBannerProps {
 export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;
   const state = resolveSyncBannerState({
     online: props.online,
     syncing: props.syncing,
     queueCount: props.queueCount,
-  });
+  }, shellStrings);
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
@@ -304,6 +309,8 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={state.label}
+      // A live region, not the status role, so the banner stays a button (#1346, SC 4.1.3).
+      accessibilityLiveRegion="polite"
       style={{
         backgroundColor: bg,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],
@@ -315,6 +322,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
         borderBottomColor: theme.border,
       }}
     >
+      <StatusAnnouncer message={state.label} />
       <FxIcon name={icon} size={16} color={fg} />
       <Text
         style={{
@@ -335,7 +343,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {String(state.count)} POSTs queued
+        {shellStrings.queuedRequests.replace("{count}", String(state.count))}
       </Text>
     </Pressable>
   );
@@ -365,6 +373,7 @@ export interface BottomTabsProps {
 export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;
   const { tabs } = resolveBottomTabs({
     visibleSections: props.visibleSections,
     activeRole: props.activeRole,
@@ -395,7 +404,9 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             onPress={() => props.onPressTab(tab)}
             accessibilityRole="tab"
             accessibilityLabel={
-              badgeCount > 0 ? `${tab.label}, ${badgeCount} pending` : tab.label
+              badgeCount > 0
+                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", String(badgeCount))
+                : tab.label
             }
             accessibilityState={{ selected: active }}
             style={{
@@ -496,6 +507,7 @@ export interface AppDrawerProps {
 export function AppDrawer(props: AppDrawerProps): React.ReactElement {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const strings = getStrings(resolveLocaleCode(ctx.locale));
   const composition = composeDrawer({
     allSections: props.allSections,
     context: { activeRole: props.activeRole, capabilities: props.capabilities },
@@ -532,7 +544,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
               }}
             >
-              {props.identity.name ?? "Field Ops"}
+              {props.identity.name ?? strings.shell.appName}
             </Text>
             {props.identity.employeeId !== undefined ? (
               <Text
@@ -569,7 +581,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                     textTransform: "uppercase",
                   }}
                 >
-                  Active Role
+                  {strings.shell.activeRole}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap>
                   {props.availableRoles.map((role) => (
@@ -657,7 +669,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                 }}
               >
                 <FxButton theme={theme} variant="ghost" full onPress={props.onSignOut} icon="logout">
-                  Sign out
+                  {strings.more.signOut}
                 </FxButton>
               </View>
             ) : null}
@@ -668,7 +680,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
         <Pressable
           style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)" }}
           onPress={props.onClose}
-          accessibilityLabel="Close menu"
+          accessibilityLabel={strings.shell.closeMenu}
         />
       </View>
     </Modal>
@@ -690,11 +702,14 @@ export interface ToastHostProps {
   readonly theme?: MobileV2Theme;
   readonly toast: ToastDescriptor | null;
   readonly onDismiss: () => void;
+  /** Laid-out height of the bottom tab bar under the toast; 0 when none is shown. */
+  readonly tabBarHeight?: number;
 }
 
 export function ToastHost(props: ToastHostProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  const insets = useSafeAreaInsets();
   React.useEffect(() => {
     if (props.toast === null) return;
     const duration = resolveToastDuration({
@@ -724,9 +739,11 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
       pointerEvents="none"
       style={{
         position: "absolute",
-        bottom: MOBILE_V2_SPACING["6xl"],
-        left: MOBILE_V2_SPACING["4xl"],
-        right: MOBILE_V2_SPACING["4xl"],
+        // The frame's absolute children start at its outer edge, below the
+        // safe-area padding and the tab bar, so the toast clears both (#1091).
+        bottom: insets.bottom + (props.tabBarHeight ?? 0) + MOBILE_V2_SPACING["6xl"],
+        insetInlineStart: MOBILE_V2_SPACING["4xl"],
+        insetInlineEnd: MOBILE_V2_SPACING["4xl"],
       }}
     >
       <View
@@ -741,7 +758,7 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
           borderWidth: 1,
           borderColor: palette.fg,
         }}
-        accessibilityRole="alert"
+        {...statusAnnouncementProps(kind === "danger" ? "assertive" : "polite", "alert")}
       >
         <FxIcon name={palette.icon} size={18} color={palette.fg} />
         <Text
@@ -755,6 +772,7 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
         >
           {props.toast.message}
         </Text>
+        <StatusAnnouncer message={props.toast.message} />
       </View>
     </View>
   );
@@ -809,6 +827,8 @@ export interface ScreenShellProps {
 
 export function ScreenShell(props: ScreenShellProps): React.ReactElement {
   const ctx = useMobileV2ThemeOrFallback();
+  // Measured rather than summed from tab styles: the label's line height is the platform's.
+  const [tabBarHeight, setTabBarHeight] = React.useState(0);
   return (
     <FxFrame theme={ctx.theme}>
       {props.hideAppBar === true ? null : (
@@ -835,21 +855,24 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
       />
       <View style={{ flex: 1, backgroundColor: ctx.theme.bg }}>{props.children}</View>
       {props.tabs !== undefined ? (
-        <BottomTabs
-          theme={ctx.theme}
-          visibleSections={props.tabs.visibleSections}
-          activeRole={props.tabs.activeRole}
-          activeItemId={props.tabs.activeItemId}
-          onPressTab={props.tabs.onPressTab}
-          maxTabs={props.tabs.maxTabs}
-          badges={props.tabs.badges}
-        />
+        <View onLayout={(event) => setTabBarHeight(event.nativeEvent.layout.height)}>
+          <BottomTabs
+            theme={ctx.theme}
+            visibleSections={props.tabs.visibleSections}
+            activeRole={props.tabs.activeRole}
+            activeItemId={props.tabs.activeItemId}
+            onPressTab={props.tabs.onPressTab}
+            maxTabs={props.tabs.maxTabs}
+            badges={props.tabs.badges}
+          />
+        </View>
       ) : null}
       {props.toast !== undefined && props.onDismissToast !== undefined ? (
         <ToastHost
           theme={ctx.theme}
           toast={props.toast}
           onDismiss={props.onDismissToast}
+          tabBarHeight={props.tabs !== undefined ? tabBarHeight : 0}
         />
       ) : null}
     </FxFrame>

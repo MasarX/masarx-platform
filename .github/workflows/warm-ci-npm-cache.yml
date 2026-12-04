@@ -10,10 +10,19 @@ name: Warm CI caches
       - .nvmrc
       - scripts/ci-hosted/tasks.cjs
       - .github/actions/ci-workspace-dependencies/action.yml
+      - .github/actions/ci-chromium/action.yml
       - config/ci/deploy-cli-contract.json
       - scripts/edge/verify-label-renderer-preview.cjs
       - scripts/edge/runtime-image-contract.cjs
       - .github/actions/label-renderer-runtime/action.yml
+      - scripts/edge/install-pinned-deno.sh
+      - .github/actions/pinned-deno/action.yml
+      - config/ci/hosted-supabase-images.json
+      - config/ci/hosted-integration-images.json
+      - scripts/ci-hosted/backend.cjs
+      - scripts/ci-hosted/images.cjs
+      - .github/actions/ci-pgtap-image/action.yml
+      - .github/actions/ci-pgtap-images/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -47,6 +56,14 @@ jobs:
         with:
           save: 'true'
           download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
+      - name: Populate the pinned Deno cache
+        uses: ./.github/actions/pinned-deno
+        with:
+          save: 'true'
+      - name: Populate the Chromium cache
+        uses: ./.github/actions/ci-chromium
+        with:
+          warm: 'true'
 
   warm-label-renderer:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -57,5 +74,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/label-renderer-runtime
+        with:
+          warm: 'true'
+
+  warm-pgtap-images:
+    # Keep the cache warming wave within its two reserved runners.
+    needs: warm-label-renderer
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-pgtap-images
         with:
           warm: 'true'

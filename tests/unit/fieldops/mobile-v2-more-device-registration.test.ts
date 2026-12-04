@@ -4,9 +4,9 @@ import { dirname } from "node:path";
 import * as React from "react";
 import { render, waitFor } from "@testing-library/react";
 
+import { getStrings, resolveLocaleCode } from "../../../apps/fieldops/src/i18n";
 import {
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
-  MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
 } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
 import type { MobileV2DriverShiftPanel } from "../../../apps/fieldops/src/mobile-v2-more-screen";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
@@ -150,14 +150,25 @@ describe("Mobile V2 More device registration", () => {
     expect(mockStorage.setItem).not.toHaveBeenCalled();
     expect(registration.deviceId).toBeNull();
 
+    const readinessLabel = locale === "en"
+      ? "Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift"
+      : "أكمل المستندات والمركبة والصور والتنظيف وتصريح ما قبل الوردية قبل بدء الوردية";
     const nodes = renderMore(locale, {
       ...registration.driverShift,
-      readinessLabel: MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE,
+      readinessLabel,
     });
 
-    expect(nodes).toContainEqual(expect.objectContaining({
-      children: ["Readiness: ", MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE],
-    }));
+    const readinessText = nodes
+      .map(({ children }) => React.Children.toArray(children).join(""))
+      .find((text) => text.includes(readinessLabel));
+    const template = getStrings(resolveLocaleCode(locale)).more.readiness;
+    expect(readinessText).toBe(template.replace("{status}", () => readinessLabel));
+    if (locale === "en") {
+      expect(readinessText).toBe(`Readiness: ${readinessLabel}`);
+    } else {
+      expect(readinessText).not.toContain("Readiness");
+      expect(readinessText).not.toContain("Driver shift did not confirm the open session");
+    }
     expect(nodes.find((node) => node.testID === NOTICE_ID)).toMatchObject({
       children: copy,
       accessibilityRole: "alert",

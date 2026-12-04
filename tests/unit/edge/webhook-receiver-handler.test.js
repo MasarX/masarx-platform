@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
-const { webcrypto } = require('crypto');
+const { createHmac, webcrypto } = require('crypto');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const functionsRoot = path.join(repoRoot, 'supabase/functions');
@@ -106,6 +106,25 @@ describe('gateway full entrypoint auth composition', () => {
   const intake = '/rest/v1/rpc/workflow_intake_api_gateway_v1';
   const progress = '/rest/v1/rpc/progress_api_gateway_request_workflow_v1';
   const lookup = '/rest/v1/rpc/get_api_gateway_edge_dispatch_jobs_v1';
+
+  test('gateway logs keep trace correlation and exclude request paths and RPC bodies', async () => {
+    const personalValue = ['Example', 'Recipient'].join('-');
+    const app = loadHandler({
+      entrypointName: 'api-gateway',
+      env: { API_GATEWAY_DB_JWT: 'fixture.db.jwt' },
+      fetchImpl: async () => Response.json({ payload: personalValue }, { status: 502 }),
+    });
+    const req = new Request(`http://127.0.0.1:54321/functions/v1/api-gateway/t/fixture-client-token/v1/${personalValue}`, {
+      headers: { 'x-correlation-id': REQUEST_ID, 'x-request-id': personalValue },
+    });
+
+    const response = await app.handler(req);
+    expect(response.status).toBe(500);
+    expect(app.logs.find(log => log.event === 'edge.rpc.intake_failed')).toMatchObject({
+      trace_id: REQUEST_ID.replace(/-/g, ''), request_id: null, rpc_status: 502,
+    });
+    expect(JSON.stringify(app.logs)).not.toContain(personalValue);
+  });
   const dispatch = '/functions/v1/api-caller';
   const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'content-type': 'application/json' },
@@ -242,6 +261,7 @@ describe('webhook full entrypoint intake timeout', () => {
         expect(target.pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
         signal = options.signal;
         return new Promise((_resolve, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Fail if the expected intake timeout never settles the request.
           guard = setTimeout(() => reject(new Error('Intake timeout was not applied')), 1000);
           const abort = () => reject(Object.assign(new Error('fixture.db.jwt timeout'), { name: 'AbortError' }));
           if (signal.aborted) abort();
@@ -332,6 +352,7 @@ describe('webhook full entrypoint canonical identity', () => {
       const response = await Promise.race([
         app.handler(request()),
         new Promise((_resolve, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Fail if the acknowledgement waits for background dispatch.
           deadline = setTimeout(() => reject(new Error('ACK waited for background dispatch')), 1000);
         }),
       ]);
@@ -479,6 +500,128 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(response.status).toBe(204);
     expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
     expect(app.calls).toEqual([]);
+  });
+
+  test('OPTIONS allows the signed tester preflight from an allowed origin', async () => {
+    const app = loadHandler();
+    const response = await app.handler(request({ method: 'OPTIONS', headers: {
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization, apikey, content-type, x-client-info, x-webhook-token, idempotency-key, x-signature, x-correlation-id',
+    } }));
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:3333');
+    expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+    expect(app.calls).toEqual([]);
+  });
+
+  test.each(['content-type', 'content-type, x-signature'])(
+    'OPTIONS rejects a denied origin requesting %s',
+    async requestedHeaders => {
+      const app = loadHandler();
+      const response = await app.handler(request({ method: 'OPTIONS', headers: {
+        origin: 'https://untrusted.invalid',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': requestedHeaders,
+      } }));
+
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(response.headers.has('access-control-allow-headers')).toBe(false);
+      await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
+      expect(app.calls).toEqual([]);
+    },
+  );
+
+  describe('hosted webhook preflight', () => {
+    const origin = 'https://console.example.test';
+    const receiverUrl = 'https://edge.example.test/functions/v1/webhook-receiver';
+    const preflight = requestOrigin => new Request(
+      receiverUrl,
+      {
+        method: 'OPTIONS',
+        headers: {
+          origin: requestOrigin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type, x-signature',
+        },
+      },
+    );
+
+    test('echoes the configured Console V2 origin and allows the signed request headers', async () => {
+      const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: origin } });
+      const response = await app.handler(preflight(origin));
+
+      expect(response.status).toBe(204);
+      expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+      expect(response.headers.get('access-control-allow-methods')?.split(/,\s*/)).toContain('POST');
+      expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+      expect(app.calls).toEqual([]);
+    });
+
+    test.each([
+      [origin, 'https://unlisted.example.invalid'],
+      [origin, 'http://console.example.test'],
+      [origin, 'https://console.example.test:8443'],
+      [origin, 'https://other.console.example.test'],
+      [undefined, origin],
+      ['', origin],
+      ['*', origin],
+      [`${origin},*`, origin],
+    ])('refuses hosted preflight with config %j and origin %s', async (configured, requestOrigin) => {
+      const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: configured } });
+      const response = await app.handler(preflight(requestOrigin));
+
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(response.headers.has('access-control-allow-headers')).toBe(false);
+      expect(response.headers.has('access-control-allow-methods')).toBe(false);
+      await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
+      expect(app.calls).toEqual([]);
+    });
+
+    test('forwards a signed server POST without an Origin header to intake', async () => {
+      const body = '{"event":{"id":"signed-server-post","type":"shipment.created"}}';
+      const signature = createHmac('sha256', 'fixture-signing-key').update(body).digest('hex');
+      const sourceToken = 'fixture-source-token';
+      const app = loadHandler({
+        env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: `${origin},*` },
+        result: { status: 202, body: { status: 'accepted_async' } },
+      });
+      const response = await app.handler(new Request(receiverUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-webhook-token': sourceToken,
+          'x-signature': signature,
+        },
+        body,
+      }));
+      await app.drain();
+
+      expect(response.status).toBe(202);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(app.calls).toHaveLength(1);
+      expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
+      expect(app.calls[0].body).toMatchObject({
+        p_token: sourceToken,
+        p_raw_body: body,
+        p_headers: { 'x-signature': signature },
+      });
+    });
+  });
+
+  test('POST forwards the signature to intake and preserves a signature rejection', async () => {
+    const signature = 'invalid-signature';
+    const app = loadHandler({ result: { status: 400, body: { error: 'HMAC signature mismatch' } } });
+    const response = await app.handler(request({ headers: { 'x-signature': signature } }));
+    await app.drain();
+
+    expect(app.calls).toHaveLength(1);
+    expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
+    expect(app.calls[0].body.p_headers['x-signature']).toBe(signature);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: 'HMAC signature mismatch' });
   });
 
   test('missing DB credentials remains fail-closed without a service-role fallback', async () => {

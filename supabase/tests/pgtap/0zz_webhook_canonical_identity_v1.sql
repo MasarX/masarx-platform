@@ -93,6 +93,9 @@ INSERT INTO identity_responses
 SELECT 'custom-replay', api.workflow_intake_webhook(token, '{"x-correlation-id":"22222222-2222-4222-8222-222222222222"}',
   '{"event":{"id":"custom-event","type":"comms_reply"}}', '{"event":{"id":"custom-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
+SELECT is(current_setting('request.correlation_id'),
+  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'custom'),
+  'replay reseeds request audit context with canonical correlation');
 SELECT is((SELECT response->>'status' FROM identity_responses WHERE label = 'sync'), '200', 'sync status retained');
 SELECT is((SELECT response->>'status' FROM identity_responses WHERE label = 'custom'), '201', 'mapped status retained');
 SELECT is((SELECT response#>>'{body,provider_receipt}' FROM identity_responses WHERE label = 'custom'),
@@ -137,8 +140,12 @@ SELECT 'hmac-replay', api.workflow_intake_webhook(token, '{"x-correlation-id":"2
   '{"event":{"id":"hmac-event","type":"comms_reply"}}', '{"event":{"id":"hmac-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
 SELECT is((SELECT response->>'status' FROM identity_responses WHERE label = 'hmac'), '400', 'HMAC rejection retained');
-SELECT is((SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac-replay'),
-  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac'), 'failed replay shares canonical correlation');
+SELECT isnt((SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac-replay'),
+  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac'), 'a repeated rejected request gets its own correlation');
+SELECT ok((SELECT response->>'ack_outcome' = 'ack_failed' AND response->>'webhook_id' IS DISTINCT FROM
+    (SELECT response->>'webhook_id' FROM identity_responses WHERE label = 'hmac')
+  FROM identity_responses WHERE label = 'hmac-replay'),
+  'a repeated rejected request keeps its own attempt record and is not replayed');
 SELECT is((SELECT COUNT(*) FROM public.intake_auth_rejections
   WHERE metadata->>'webhook_inbox_id' = (SELECT response->>'webhook_id' FROM identity_responses WHERE label = 'hmac')),
   1::BIGINT, 'failed replay does not mirror a second HMAC rejection');
@@ -212,9 +219,6 @@ SELECT ok(NOT EXISTS (
   SELECT 1 FROM public.webhook_inbox wi WHERE wi.webhook_source_id IN (SELECT source_id FROM identity_sources)
     AND wi.headers::TEXT LIKE '%fixture-secret%'
 ), 'persisted headers still exclude bearer secret');
-SELECT is(current_setting('request.correlation_id'),
-  (SELECT response->>'correlation_id' FROM identity_responses WHERE label = 'hmac'),
-  'replay reseeds request audit context with canonical correlation');
 
 -- External identity priority, independently of transport idempotency.
 CREATE TEMP TABLE identity_external_cases AS
@@ -337,7 +341,7 @@ SELECT 'valid', public.workflow_intake_webhook_core_v1(token,
   '{"event":{"id":"binding-valid","type":"shipment.create"}}')
 FROM binding_cases WHERE label = 'valid';
 SELECT public.upsert_webhook_ingest_policy('source', source_id,
-  '{"workflow":{"intent":"shipment.create"}}'::JSONB)
+  '{"workflow":{"intent":"shipment.create"},"validation":{"hmac":{"enabled":false}}}'::JSONB)
 FROM identity_sources WHERE key = 'primary';
 INSERT INTO binding_responses
 SELECT 'historical-replay', api.workflow_intake_webhook(token,
@@ -345,14 +349,18 @@ SELECT 'historical-replay', api.workflow_intake_webhook(token,
   '{"event":{"id":"shared-event","type":"comms_reply"}}',
   '{"event":{"id":"shared-event","type":"comms_reply"}}')
 FROM identity_sources WHERE key = 'primary';
+-- Restore primary's non-create intent so later cases reach the claim and tied-token replay paths.
+SELECT public.upsert_webhook_ingest_policy('source', source_id,
+  '{"workflow":{"intent":"comms_reply"}}'::JSONB)
+FROM identity_sources WHERE key = 'primary';
 SELECT ok((SELECT (response->>'status')::INT < 400
   AND response->>'ack_outcome' = 'ack_sent'
   AND NULLIF(response->>'workflow_run_id', '') IS NOT NULL
   FROM binding_responses WHERE label = 'valid'),
   'valid canonical source binding is admitted by the actual intake core');
-SELECT is((SELECT response->'body' FROM binding_responses WHERE label = 'historical-replay'),
-  (SELECT response->'body' FROM identity_responses WHERE label = 'primary-async'),
-  'historical noncreate ACK replay survives a later create policy on an unbound source');
+SELECT is((SELECT response->>'response_reason' FROM binding_responses WHERE label = 'historical-replay'),
+  'webhook_source_missing_sender_client',
+  'current source binding is required when a policy now classifies the intake as create');
 SELECT is((SELECT response->>'ack_outcome' FROM identity_responses WHERE label = 'primary-async'),
   'ack_sent', 'noncreate intake remains valid without sender/client binding');
 SELECT is((SELECT COUNT(*) FROM binding_responses), 10::BIGINT, 'all ten binding admission/rejection/replay fixtures executed');
@@ -366,15 +374,16 @@ SELECT ok((response->>'status')::INT >= 400
 FROM binding_responses WHERE label IN ('create-missing', 'alias-missing', 'payload-spoof', 'inactive-sender', 'inactive-client', 'foreign-org');
 SELECT is((SELECT response->>'response_reason' FROM binding_responses WHERE label = 'auth-priority'),
   'Missing signature header x-binding-signature', 'HMAC failure keeps priority over invalid source binding');
-SELECT is((SELECT response->>'correlation_id' FROM binding_responses WHERE label = 'create-replay'),
+SELECT isnt((SELECT response->>'correlation_id' FROM binding_responses WHERE label = 'create-replay'),
   (SELECT response->>'correlation_id' FROM binding_responses WHERE label = 'create-missing'),
-  'binding rejection replay retains original correlation');
-SELECT is((SELECT response->'body' FROM binding_responses WHERE label = 'create-replay'),
-  (SELECT response->'body' FROM binding_responses WHERE label = 'create-missing'),
-  'binding rejection replay retains original response');
+  'a repeated source binding rejection has a fresh correlation');
+SELECT is((SELECT (response->'body') - 'correlation_id' FROM binding_responses WHERE label = 'create-replay'),
+  (SELECT (response->'body') - 'correlation_id' FROM binding_responses WHERE label = 'create-missing'),
+  'a repeated source binding rejection returns the same error');
 SELECT is((SELECT COUNT(*) FROM public.webhook_inbox WHERE webhook_source_id IN (SELECT source_id FROM binding_cases)),
-  8::BIGINT, 'binding replay does not duplicate inbox');
+  9::BIGINT, 'each source binding rejection keeps its own attempt record');
 SELECT ok(wi.id IS NOT NULL AND wi.processing_status = 'failed' AND wi.workflow_run_id IS NULL
+  AND wi.idempotency_key IS NULL AND wi.external_id IS NULL
   AND wi.correlation_id::TEXT = r.response->>'correlation_id'
   AND wi.headers::TEXT NOT LIKE '%binding-secret%',
   r.label || ' persists failed sanitized source-bound inbox evidence')
@@ -389,6 +398,122 @@ SELECT ok(EXISTS (
    AND dl.decision_reason = 'webhook_source_missing_sender_client'
 ), r.label || ' has correlated source-binding rejection decision')
 FROM binding_responses r WHERE r.label IN ('create-missing', 'alias-missing', 'payload-spoof', 'inactive-sender', 'inactive-client', 'foreign-org');
+
+-- Exercise the inbox claim with a stored response that the ordinary replay lookup cannot find.
+INSERT INTO identity_responses
+SELECT 'claim-winner', api.workflow_intake_webhook(token, '{"idempotency-key":"claim-race-key"}',
+  '{"event":{"id":"claim-race-event","type":"comms_reply"}}',
+  '{"event":{"id":"claim-race-event","type":"comms_reply"}}')
+FROM identity_sources WHERE key = 'sibling';
+
+UPDATE public.decision_log
+SET decision_inputs = decision_inputs - 'idempotency_key'
+WHERE resource_id = (SELECT (response->>'webhook_id')::UUID FROM identity_responses WHERE label = 'claim-winner')
+  AND resource_type = 'webhook_inbox' AND decision_category = 'http_response_emitted';
+
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM identity_responses r
+    JOIN public.webhook_ack_history ah ON ah.webhook_inbox_id = (r.response->>'webhook_id')::UUID
+    WHERE r.label = 'claim-winner' AND r.response->>'workflow_run_id' IS NOT NULL
+      AND ah.ack_outcome = 'ack_sent' AND ah.idempotency_key IS NULL
+      AND ah.ack_headers = to_jsonb('REDACTED'::TEXT)
+  ) AND NOT EXISTS (
+    SELECT 1 FROM public.webhook_ack_history ah JOIN identity_sources s ON s.source_id = ah.webhook_source_id
+    WHERE s.key = 'sibling' AND ah.idempotency_key = 'claim-race-key'
+  ),
+  'the winner started a run and stored a response that the first lookup misses'
+);
+
+CREATE TEMP TABLE identity_claim_run_count AS
+SELECT count(*) AS run_count
+FROM public.workflow_runs
+WHERE context->>'organization_id' = (SELECT org_id::TEXT FROM identity_sources WHERE key = 'sibling');
+
+INSERT INTO identity_responses
+SELECT label, api.workflow_intake_webhook(token, '{"idempotency-key":"claim-race-key"}', payload::TEXT, payload)
+FROM identity_sources
+CROSS JOIN (VALUES
+  ('claim-external-id-replay', '{"event":{"id":"claim-race-event","type":"comms_reply"}}'::JSONB),
+  ('claim-idempotency-key-replay', '{"event":{"id":"other-external-event","type":"comms_reply"}}'::JSONB)
+) AS claims(label, payload)
+WHERE key = 'sibling';
+
+SELECT is(
+  ARRAY(
+    SELECT field
+    FROM unnest(ARRAY['webhook_id', 'correlation_id', 'status', 'headers', 'body', 'workflow_run_id']) AS compared(field)
+    WHERE duplicate.response->field IS DISTINCT FROM winner.response->field
+  ),
+  ARRAY[]::TEXT[],
+  duplicate.label || ' returns the winning response fields'
+)
+FROM identity_responses duplicate CROSS JOIN identity_responses winner
+WHERE duplicate.label IN ('claim-external-id-replay', 'claim-idempotency-key-replay')
+  AND winner.label = 'claim-winner';
+SELECT is(
+  (SELECT count(*) FROM identity_responses
+   WHERE label IN ('claim-external-id-replay', 'claim-idempotency-key-replay')
+     AND response->>'response_outcome' = 'response_replayed'
+     AND response->>'followup_workflow_run_id' IS NULL),
+  2::BIGINT,
+  'both claim conflicts report replay without a new follow-up'
+);
+SELECT is(
+  (SELECT count(*) FROM public.workflow_runs
+   WHERE context->>'organization_id' = (SELECT org_id::TEXT FROM identity_sources WHERE key = 'sibling')),
+  (SELECT run_count FROM identity_claim_run_count),
+  'inbox claim replays create no workflow runs'
+);
+SELECT is(
+  (SELECT count(*) FROM public.decision_log
+   WHERE resource_id = (SELECT (response->>'webhook_id')::UUID FROM identity_responses WHERE label = 'claim-winner')
+     AND resource_type = 'webhook_inbox' AND decision_category = 'http_response_emitted'
+     AND decision_outcome = 'response_replayed'),
+  2::BIGINT,
+  'inbox claim replays record their response decisions on the winning inbox'
+);
+
+SELECT is(
+  api.workflow_intake_webhook(s.token, jsonb_build_object('idempotency-key', 'identity-external-' || c.id),
+    '{"event":{"id":"claim-without-response","type":"comms_reply"}}',
+    '{"event":{"id":"claim-without-response","type":"comms_reply"}}')->>'status',
+  '409',
+  'a claimed inbox without a stored response fails safely'
+)
+FROM identity_external_cases c CROSS JOIN identity_sources s
+WHERE c.label = 'absent' AND s.key = 'primary';
+
+UPDATE public.webhook_sources
+SET auth_token = (SELECT token FROM identity_sources WHERE key = 'primary'),
+    created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00'
+WHERE id IN (SELECT source_id FROM identity_sources WHERE key IN ('primary', 'sibling'));
+
+SELECT matches(
+  pg_get_functiondef('public.get_webhook_source_by_token(text)'::regprocedure),
+  'ORDER BY ws[.]created_at DESC, ws[.]id DESC',
+  'the resolver uses a unique tie-breaker for equally recent sources'
+);
+
+INSERT INTO identity_responses
+SELECT 'tied-token-replay-' || attempt, api.workflow_intake_webhook(token,
+  '{"idempotency-key":"shared-event"}',
+  '{"event":{"id":"shared-event","type":"comms_reply"}}',
+  '{"event":{"id":"shared-event","type":"comms_reply"}}')
+FROM identity_sources CROSS JOIN generate_series(1, 2) AS attempts(attempt)
+WHERE key = 'primary';
+
+SELECT is(
+  (SELECT count(*) FROM identity_responses r
+   WHERE r.label LIKE 'tied-token-replay-%' AND r.response->>'response_outcome' = 'response_replayed'
+     AND r.response->>'webhook_id' = (
+       SELECT original.response->>'webhook_id'
+       FROM identity_sources s JOIN identity_responses original ON original.label = s.key || '-async'
+       ORDER BY s.source_id DESC LIMIT 1
+     )),
+  2::bigint,
+  'repeated webhooks sharing a source token and timestamp replay from the same expected source'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

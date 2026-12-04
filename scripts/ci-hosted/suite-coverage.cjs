@@ -7,6 +7,8 @@ const os = require('node:os');
 const { parse } = require('yaml');
 const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
+const { integrationInventory, exceptionFile } = require('./integration.cjs');
+const { rollbackFiles } = require('./rollback.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -112,7 +114,7 @@ function addFiles(covered, paths) {
   return files;
 }
 
-function ciCoverage(files) {
+function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
@@ -140,9 +142,9 @@ function ciCoverage(files) {
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
   step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  // Both locales list the same files, so these values only satisfy the pull request guard for listing.
+  // The locales share a file inventory, so list once using the merge-group context.
   const sweepEnv = {
-    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', RUNNER_ENVIRONMENT: 'github-hosted',
+    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'merge_group', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
   addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
@@ -181,11 +183,24 @@ function ciCoverage(files) {
   }));
   covered.add(devConfig);
 
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  addFiles(covered, rollbackFiles);
   step('database-pgtap', 'node scripts/ci-hosted/backend.cjs');
   const tapDir = 'supabase/tests/pgtap';
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;
   for (const shard of shards) addFiles(covered, shardFiles(fs.readdirSync(tapDir), shard + '/' + shards.length).map(file => path.join(tapDir, file)));
   addScripts('package.json', ['test:pgtap', 'test:pgtap:local']);
+
+  const databaseResult = ciStep(ci, 'ci-gate', 'node scripts/ci-hosted/database-result.cjs');
+  if (databaseResult.env?.HOSTED_INTEGRATION_REQUIRED !== 'true') {
+    throw new Error('CI gate does not require hosted integration coverage');
+  }
+  // Exact-file quarantines can still record separate runners for named shard exceptions.
+  const quarantinedFiles = new Set(quarantine.flatMap(row => row.match));
+  const integrationExceptions = new Set(readJson(exceptionFile).map(row => row.file));
+  addFiles(covered, integrationInventory().filter(file => !integrationExceptions.has(file) || !quarantinedFiles.has(file)));
+  covered.add('config/tooling/jest.config.js');
+  addScripts('package.json', ['test:integration', 'test:integration:cloud']);
 
   const detox = 'tests/e2e/fieldops-e2e-detox';
   const detoxWorkflow = workflow('fieldops-android-detox');
@@ -217,8 +232,9 @@ try {
   selfCheck();
   const files = tracked();
   const discovered = inventory(files);
-  const { covered, consoleV2Files } = ciCoverage(files);
-  const errors = coverageErrors(discovered, covered, readJson(policyPath), new Date().toISOString().slice(0, 10));
+  const quarantine = readJson(policyPath);
+  const { covered, consoleV2Files } = ciCoverage(files, quarantine);
+  const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));

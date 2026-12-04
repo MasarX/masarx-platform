@@ -245,14 +245,75 @@ test('nightly shell preserves later suite results after a test failure and recor
   ]));
 });
 
-function runNightlyShell(signal) {
+test('nightly stages shared Edge modules before Supabase starts', () => {
+  const run = runNightlyShell(':', 'test -f supabase/functions/example/_shared/mod.mjs');
+  expect(run.error).toBeUndefined();
+  expect(run.stdout).toContain('[nightly] green Start local Supabase');
+});
+
+test('nightly prints only a bounded, sanitized tail of a failed Supabase start', () => {
+  const secret = Buffer.from('synthetic local fixture').toString('base64');
+  const start = [
+    'echo earliest-startup-output',
+    'for ((line = 0; line < 30; line++)); do echo image-pull-progress; done',
+    'echo "Authorization: Bearer ' + secret + '"',
+    'echo "::warning::Supabase service health check failed" >&2',
+    'echo "##[warning]Legacy runner command" >&2',
+    'exit 17',
+  ].join('\n');
+  const run = runNightlyShell(':', start);
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(1);
+  expect(run.stdout).toContain('[nightly] error Start local Supabase');
+  expect(run.stderr).toContain('[nightly] Start local Supabase exited with code 17');
+  expect(run.stderr).toContain('| ::warning::Supabase service health check failed');
+  expect(run.stderr).toContain('| # #[warning]Legacy runner command');
+  expect(run.stderr).toContain('Authorization: [REDACTED]');
+  expect(run.stderr).not.toContain(secret);
+  expect(run.stderr).not.toContain('earliest-startup-output');
+  expect(fs.readFileSync(path.join(root, 'nightly.log'), 'utf8')).toContain('earliest-startup-output');
+});
+
+test('nightly caps the published setup output at 4096 UTF-8 bytes', () => {
+  const output = 'é'.repeat(3000) + '!';
+  const run = runNightlyShell(':', "printf '%s\\n' '" + output + "'; exit 17");
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(1);
+  const tail = run.stderr.split(/\r?\n/).find(line => line.startsWith('| '));
+  // The unformatted tail fits 2047 two-byte characters, the marker, and the final newline.
+  expect(tail).toBe('| ' + 'é'.repeat(2047) + '!');
+});
+
+test('nightly TERM during Supabase startup preserves captured setup output', () => {
+  const start = [
+    'echo interrupted-startup-stdout',
+    'echo interrupted-startup-stderr >&2',
+    'kill -TERM "$PPID"',
+  ].join('\n');
+  const run = runNightlyShell(':', start);
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(143);
+  const log = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
+  expect(log).toContain('interrupted-startup-stdout');
+  expect(log).toContain('interrupted-startup-stderr');
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+  expect(result.suites).toContainEqual(expect.objectContaining({ name: 'Nightly interrupted', status: 'error' }));
+});
+
+function runNightlyShell(signal, supabase = 'exit 1') {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
       '../../bin/bash.exe')
     : 'bash';
   fs.mkdirSync(path.join(root, 'bin'));
+  const functions = path.join(root, 'supabase', 'functions');
+  const shared = path.join(functions, '_shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.mkdirSync(path.join(functions, 'example'));
+  fs.writeFileSync(path.join(shared, 'mod.mjs'), 'export {};\n');
   for (const file of ['config/ci/nightly-out-of-scope.json', 'scripts/ci/nightly-full.sh',
-    'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs']) {
+    'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs',
+    'scripts/edge/sync-shared.js']) {
     const destination = path.join(root, file);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.resolve(__dirname, '../../..', file), destination);
@@ -267,6 +328,7 @@ function runNightlyShell(signal) {
     '  "scripts/ci/nightly-result.cjs record "*)',
     '    printf \'{"name":"%s","status":"%s","failed_tests":[],"skipped":0}\\n\' "$4" "$5" >> "$3"; echo "$5" ;;',
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
+    '  "scripts/ci/nightly-local.cjs env") echo SUPABASE_URL=http://127.0.0.1:54321 ;;',
     '  "-p require("*) echo 2 ;;',
     '  "scripts/ci-hosted/backend.cjs")',
     '    if [ -n "$PGTAP_SHARD" ]; then echo "[]" > ci-reports/pgtap-files.json',
@@ -276,13 +338,14 @@ function runNightlyShell(signal) {
   ].join('\n'));
   command('npm', '[ -z "${NIGHTLY_PRIVATE_FIXTURE+x}" ] && [ "$HOME" = "$NIGHTLY_JOB/home" ] || exit 1\n' +
     'case "$*" in\n' +
+    '  "run edge:sync-shared") exec ' + realNode + ' scripts/edge/sync-shared.js ;;\n' +
     '  *test:ui:fieldops*) ' + signal + ' ;;\n' +
-    '  *"playwright.landing.config.cjs --forbid-only --retries=0 --reporter=list,json") : ;;\n' +
+    '  *"playwright.landing.config.cjs --forbid-only --retries=0") [ "$PLAYWRIGHT_JSON_OUTPUT_NAME" = "$PWD/ci-reports/landing.json" ] || exit 2 ;;\n' +
     '  *playwright.landing.config.cjs*) exit 2 ;;\n' +
     'esac\nexit 0');
   command('docker', 'case "$1" in info) echo name=rootless ;; esac');
   command('setsid', 'exit 0');
-  command('supabase', 'exit 1');
+  command('supabase', supabase);
   return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ci/nightly-full.sh'], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,
     env: { ...process.env, NIGHTLY_PRIVATE_FIXTURE: 'discarded' },

@@ -5,7 +5,11 @@ import { Button } from "../button";
 import { Input } from "../input";
 import { Textarea } from "../textarea";
 import { Badge } from "../badge";
-import { cn } from "../utils";
+import { cn, formatUiError } from "../utils";
+import { createUiTranslator } from "../i18n";
+
+// A URL format sample, the same in every language.
+const WEBHOOK_URL_EXAMPLE = "https://example.com/webhook";
 
 type WebhookTestResult = {
   status: number;
@@ -32,6 +36,7 @@ export function WebhookTester({
   onSendTest,
   className,
 }: WebhookTesterProps) {
+  const t = createUiTranslator("ui.webhookTester");
   const [url, setUrl] = React.useState(defaultUrl);
   const [payload, setPayload] = React.useState(defaultPayload);
   const [result, setResult] = React.useState<WebhookTestResult | null>(null);
@@ -47,7 +52,7 @@ export function WebhookTester({
       const res = await onSendTest(url.trim(), payload);
       setResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed");
+      setError(formatUiError(err, t("requestFailed")));
     } finally {
       setSending(false);
     }
@@ -65,18 +70,18 @@ export function WebhookTester({
       <div className="space-y-3">
         <div>
           <label className="text-xs tracking-wide text-ui-muted">
-            Webhook URL
+            {t("urlLabel")}
           </label>
           <Input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://example.com/webhook"
+            placeholder={WEBHOOK_URL_EXAMPLE}
             disabled={sending}
           />
         </div>
         <div>
           <label className="text-xs tracking-wide text-ui-muted">
-            Payload (JSON)
+            {t("payloadLabel")}
           </label>
           <Textarea
             value={payload}
@@ -87,7 +92,7 @@ export function WebhookTester({
           />
         </div>
         <Button onClick={handleSend} disabled={!url.trim() || sending} loading={sending}>
-          Send test webhook
+          {t("send")}
         </Button>
       </div>
 
@@ -103,7 +108,7 @@ export function WebhookTester({
             <Badge tone={statusTone} size="sm" dot>
               {result.status} {result.statusText}
             </Badge>
-            <span className="text-xs text-ui-muted">{result.durationMs}ms</span>
+            <span className="text-xs text-ui-muted">{t("durationMs", { ms: result.durationMs })}</span>
           </div>
           {result.body ? (
             <pre className="max-h-48 overflow-auto rounded-lg bg-ui-highlight/50 p-3 text-xs text-ui-ink">

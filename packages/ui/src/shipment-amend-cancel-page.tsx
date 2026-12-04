@@ -13,6 +13,7 @@ import {
   ShipmentCurrentValues,
 } from "./shipment-amend-cancel-form";
 import { Button } from "./button";
+import { createUiTranslator } from "./i18n";
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
 import { formatUiError } from "./utils";
 import { getShipmentModifyAllowedFields } from "./shipment-amend-cancel-policy";
@@ -147,21 +148,21 @@ function createShipmentAmendCancelClient() {
   return createServerClient({ allowCookieSet: false }).schema("api");
 }
 
-function messageForOperation(operation: string, payload: Record<string, unknown> | null) {
+type Translator = ReturnType<typeof createUiTranslator>;
+
+const COMPLETED_OPERATIONS = new Set(["modify", "reschedule", "address", "cancel", "return"]);
+
+function messageForOperation(operation: string, payload: Record<string, unknown> | null, t: Translator) {
   const workflowStatus = stringValue(payload?.workflow_status);
-  if (payload?.already_processed === true && workflowStatus === "completed") return "Shipment change was already processed.";
+  if (payload?.already_processed === true && workflowStatus === "completed") return t("changeAlreadyProcessed");
   const workflowRunId = stringValue(payload?.workflow_run_id);
-  if (workflowStatus === "completed") {
-    if (operation === "modify") return "Shipment modify completed.";
-    if (operation === "reschedule") return "Shipment reschedule completed.";
-    if (operation === "address") return "Shipment address update completed.";
-    if (operation === "cancel") return "Shipment soft-cancel completed.";
-    if (operation === "return") return "Shipment return request completed.";
+  if (workflowStatus === "completed" && COMPLETED_OPERATIONS.has(operation)) {
+    return t(`operationCompleted.${operation}`);
   }
   if (workflowRunId) {
-    return `Shipment change queued in workflow run ${workflowRunId}.`;
+    return t("changeQueued", { runId: workflowRunId });
   }
-  return "Shipment change submitted.";
+  return t("changeSubmitted");
 }
 
 export async function ShipmentAmendCancelPage({
@@ -173,18 +174,23 @@ export async function ShipmentAmendCancelPage({
 }: ShipmentAmendCancelPageProps) {
   const shipmentId = firstValue(searchParams.shipment_id)?.trim() ?? "";
   const shipmentsHref = resolveSafeHref(appBasePath, "/resources/shipments");
+  const t = createUiTranslator("ui.shipmentAmendCancel");
+  // Shared shipment wording lives in its existing keys.
+  const ui = createUiTranslator("ui");
 
   async function submitShipmentChange(
     _prevState: ShipmentAmendCancelState,
     formData: FormData,
   ): Promise<ShipmentAmendCancelState> {
     "use server";
+    // Server actions cannot capture the render-time translator, so they build their own.
+    const t = createUiTranslator("ui.shipmentAmendCancel");
 
     const actionShipmentId = String(formData.get("shipment_id") ?? "").trim();
     const operation = String(formData.get("operation") ?? "").trim().toLowerCase();
 
     if (!uuidRegex.test(actionShipmentId)) {
-      return { status: "error", message: "Choose a valid shipment." };
+      return { status: "error", message: t("chooseValidShipment") };
     }
 
     let requestStarted = false;
@@ -193,13 +199,15 @@ export async function ShipmentAmendCancelPage({
       const { data: optionsData, error: optionsError } = await client.rpc("shipment_amend_cancel_options_v1", {
         p_shipment_id: actionShipmentId,
       });
-      if (optionsError) return { status: "error", message: formatUiError(optionsError, "Shipment operation policy is unavailable.") };
+      if (optionsError) return { status: "error", message: formatUiError(optionsError, t("policyUnavailable")) };
       const actionOptions = normalizeOptions(recordValue(optionsData));
       const operationState = actionOptions.operations?.[operation as keyof NonNullable<ShipmentAmendCancelOptions["operations"]>];
       if (operationState?.allowed !== true) {
         return {
           status: "error",
-          message: `Blocked by shipment_operation_policy: ${operationState?.reason ?? `${operation} availability was not returned as allowed by the backend.`}`,
+          message: t("blockedDetail", {
+            detail: operationState?.reason ?? t("notReturnedAsAllowed", { operation }),
+          }),
         };
       }
       const input: Record<string, unknown> = {
@@ -211,18 +219,18 @@ export async function ShipmentAmendCancelPage({
       if (operation === "modify") {
         const changes = buildChanges(formData);
         if (Object.keys(changes).length === 0) {
-          return { status: "error", message: "Enter at least one field to modify." };
+          return { status: "error", message: t("enterFieldToModify") };
         }
         const allowedFields = getShipmentModifyAllowedFields(actionOptions);
         const forbidden = Object.keys(changes).filter((field) => !allowedFields.has(field));
         if (forbidden.length) {
-          return { status: "error", message: `Blocked by shipment_operation_policy: modify fields not allowed: ${forbidden.join(", ")}.` };
+          return { status: "error", message: t("modifyFieldsNotAllowed", { fields: forbidden.join(", ") }) };
         }
         input.changes = changes;
       } else if (operation === "reschedule") {
         const slotDate = trimOrNull(formData.get("slot_date"));
         if (!slotDate) {
-          return { status: "error", message: "Choose a promised delivery date." };
+          return { status: "error", message: t("choosePromisedDeliveryDate") };
         }
         input.slot_date = slotDate;
       } else if (operation === "address") {
@@ -230,7 +238,7 @@ export async function ShipmentAmendCancelPage({
         if (!stringValue(address.line1) || !stringValue(address.city) || !stringValue(address.country)) {
           return {
             status: "error",
-            message: "Address line 1, city, and country are required.",
+            message: t("addressRequired"),
           };
         }
         input.address = address;
@@ -239,7 +247,7 @@ export async function ShipmentAmendCancelPage({
       } else if (operation === "return") {
         input.reason = trimOrNull(formData.get("return_reason"));
       } else {
-        return { status: "error", message: "Choose a valid shipment operation." };
+        return { status: "error", message: t("chooseValidOperation") };
       }
 
       requestStarted = true;
@@ -251,7 +259,7 @@ export async function ShipmentAmendCancelPage({
       if (error) {
         return {
           status: "error",
-          message: formatUiError(error, "Shipment amend/cancel failed."),
+          message: formatUiError(error, t("amendCancelFailedMessage")),
           locked: true,
         };
       }
@@ -261,17 +269,14 @@ export async function ShipmentAmendCancelPage({
       if (payload?.ok === false || responseError) {
         return {
           status: "error",
-          message:
-            stringValue(responseError?.message) ||
-            stringValue(responseError?.code) ||
-            "Shipment amend/cancel failed.",
+          message: formatUiError(responseError, t("amendCancelFailedMessage")),
         };
       }
 
       const workflowStatus = stringValue(payload?.workflow_status)?.toLowerCase() ?? "";
       const resultStatus = stringValue(payload?.status)?.toLowerCase() ?? "";
       if ([workflowStatus, resultStatus].some((status) => ["failed", "error", "blocked", "cancelled", "canceled"].includes(status))) {
-        return { status: "error", message: "Shipment change did not complete successfully.", locked: true };
+        return { status: "error", message: t("changeNotCompleted"), locked: true };
       }
       if (operation === "address" && workflowStatus === "completed") {
         assertShipmentAddressCapture(
@@ -285,20 +290,20 @@ export async function ShipmentAmendCancelPage({
       }
       const completed = workflowStatus === "completed";
       if (!completed && !stringValue(payload?.workflow_run_id)) {
-        return { status: "error", locked: true, message: "Shipment outcome is unknown. Check the shipment before trying again." };
+        return { status: "error", locked: true, message: t("outcomeUnknown") };
       }
       revalidatePath(baseHref);
       return {
         status: "success",
-        message: messageForOperation(operation, payload),
+        message: messageForOperation(operation, payload, t),
         ...(!completed ? { locked: true } : {}),
       };
     } catch (error) {
       return {
         status: "error",
         message: requestStarted
-          ? `${formatUiError(error, "Shipment amend/cancel failed.")} Check the shipment before trying again; do not resubmit.`
-          : formatUiError(error, "Shipment amend/cancel failed."),
+          ? t("failedDoNotResubmit", { error: formatUiError(error, t("amendCancelFailedMessage")) })
+          : formatUiError(error, t("amendCancelFailedMessage")),
         ...(requestStarted ? { locked: true } : {}),
       };
     }
@@ -311,16 +316,16 @@ export async function ShipmentAmendCancelPage({
         data-testid={`${testIdPrefix}-blocked`}
       >
         <PageHeader
-          title="Shipment amend / cancel"
-          description="Select a shipment first, then run one authenticated amend or soft-cancel operation through the workflow engine."
+          title={t("pageTitle")}
+          description={t("pageDescriptionMissingShipment")}
         />
         <ContextNotice
-          title="Shipment id is required."
-          action="Open a shipment and pass its `shipment_id` to this workspace."
-          detail="This workflow-backed page only runs against a single shipment at a time."
+          title={t("shipmentIdRequired")}
+          action={t("shipmentIdRequiredAction")}
+          detail={t("shipmentIdRequiredDetail")}
           links={
             shipmentsHref
-              ? [{ href: shipmentsHref, label: "Open shipments" }]
+              ? [{ href: shipmentsHref, label: t("openShipments") }]
               : null
           }
           testId={`${testIdPrefix}-missing-shipment`}
@@ -338,16 +343,16 @@ export async function ShipmentAmendCancelPage({
     return (
       <PageContainer className="space-y-6">
         <PageHeader
-          title="Shipment amend / cancel"
-          description="Authenticated shipment change operations for console and portal."
+          title={t("pageTitle")}
+          description={t("pageDescriptionLoadError")}
         />
         <ContextNotice
-          title="Unable to load shipment amend/cancel options."
-          action="Check shipment access and retry."
-          detail={formatUiError(error, "Shipment amend/cancel options are unavailable.")}
+          title={t("loadOptionsFailed")}
+          action={t("loadOptionsAction")}
+          detail={formatUiError(error, t("optionsUnavailable"))}
           links={
             shipmentsHref
-              ? [{ href: shipmentsHref, label: "Back to shipments" }]
+              ? [{ href: shipmentsHref, label: ui("shipmentCreate.backToShipments") }]
               : null
           }
           testId={`${testIdPrefix}-load-error`}
@@ -360,25 +365,25 @@ export async function ShipmentAmendCancelPage({
   const options = normalizeOptions(payload);
   const currentValues = normalizeCurrentValues(recordValue(payload?.current_values));
   const trackingNumber = String(currentValues.trackingNumber ?? "").trim();
-  const shipmentIdentifier = trackingNumber || buildLookupFriendlyLabel("Shipment", shipmentId);
+  const shipmentIdentifier = trackingNumber || buildLookupFriendlyLabel(ui("pickupOperations.kinds.shipment"), shipmentId);
 
   return (
     <PageContainer className="space-y-6">
       <PageHeader
-        title="Shipment amend / cancel"
-        description="Submit one authenticated shipment mutation. The engine stays canonical and the temporary lock comes only from shipment_operation_policy."
+        title={t("pageTitle")}
+        description={t("pageDescription")}
         eyebrow={shipmentIdentifier}
         actions={
           shipmentsHref ? (
             <Button asChild variant="soft" size="sm">
-              <a href={shipmentsHref}>Back to shipments</a>
+              <a href={shipmentsHref}>{ui("shipmentCreate.backToShipments")}</a>
             </Button>
           ) : null
         }
       />
       <Section
-        title="Execution"
-        description="Each action starts a real workflow run and attempts a bounded inline kick for immediate feedback."
+        title={t("executionTitle")}
+        description={t("executionDescription")}
         collapsible
         collapseKey="shipment-amend-cancel.execution"
       >

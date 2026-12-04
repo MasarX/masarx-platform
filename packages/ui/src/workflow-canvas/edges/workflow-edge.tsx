@@ -8,6 +8,7 @@ import {
   type EdgeProps,
 } from "@xyflow/react";
 import { useWorkflowCanvasCallbacks } from "./workflow-canvas-context";
+import { createUiTranslator } from "../../i18n";
 
 /* ---------------------------------------------------------------------------
  * Custom workflow edge with:
@@ -30,6 +31,7 @@ export function WorkflowEdge({
   data,
   selected,
 }: EdgeProps) {
+  const t = createUiTranslator("ui.workflowStudio.steps.flow");
   const { onInsertStep } = useWorkflowCanvasCallbacks();
   const [hovered, setHovered] = React.useState(false);
 
@@ -95,10 +97,8 @@ export function WorkflowEdge({
             className={[
               "nodrag nopan",
               "flex h-6 w-6 items-center justify-center rounded-full",
-              "border border-gray-200 bg-white text-gray-400 shadow-sm",
-              "hover:border-blue-400 hover:text-blue-500 hover:shadow-md",
-              "dark:border-gray-700 dark:bg-gray-800 dark:text-gray-500",
-              "dark:hover:border-blue-500 dark:hover:text-blue-400",
+              "border border-ui-border bg-ui-surface text-ui-muted shadow-sm",
+              "hover:border-ui-accent hover:text-ui-accent hover:shadow-md",
               "transition-all duration-150",
               hovered || selected
                 ? "scale-100 opacity-100"
@@ -109,7 +109,7 @@ export function WorkflowEdge({
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
             onClick={handleInsertClick}
-            aria-label="Insert step"
+            aria-label={t("canvas.nodes.insertStep")}
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"

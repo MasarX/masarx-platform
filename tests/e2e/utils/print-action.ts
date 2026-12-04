@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, type Response } from "@playwright/test";
+import { expect, type Frame, type Locator, type Page, type Response } from "@playwright/test";
 import * as en from "../../../packages/config/messages/en.json";
 import * as ar from "../../../packages/config/messages/ar.json";
 
@@ -125,6 +125,7 @@ export async function waitForPrintProgressWidgetSurfaceState(params: {
         return "expanded-terminal";
       }
     }
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the print progress surface.
     await page.waitForTimeout(pollIntervalMs);
   }
 
@@ -167,6 +168,7 @@ export async function clickPrintProgressControl(params: {
       if (!isRetriablePrintProgressControlError(error)) {
         throw error;
       }
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for a successful print control action.
       await page.waitForTimeout(pollIntervalMs);
     }
   }
@@ -184,6 +186,7 @@ export async function runPrintLabelsAction(params: {
   actionButton: Locator;
   bulkActionsTestIdPrefix: string;
   expectedSelectionCount: number;
+  expectedTitles: readonly [string, string];
   expectedSelectionId?: string | null;
   contextLabel: string;
   actionKey?: string;
@@ -193,6 +196,7 @@ export async function runPrintLabelsAction(params: {
     actionButton,
     bulkActionsTestIdPrefix,
     expectedSelectionCount,
+    expectedTitles,
     expectedSelectionId,
     contextLabel,
     actionKey = SHIPMENTS_PRINT_ACTION_KEY,
@@ -258,9 +262,7 @@ export async function runPrintLabelsAction(params: {
   );
   await expect(progressWidget).toBeVisible({ timeout: 60_000 });
   await expect(progressWidget).toContainText(
-    messagePattern(progressMessages.map((messages) => expectedSelectionCount === 1
-      ? messages.titleSingle
-      : messages.titleMulti.replace("{count}", String(expectedSelectionCount))))
+    messagePattern([...expectedTitles])
   );
   const activityReference = messagePattern(progressMessages.map((messages) => messages.diagnostics.runId.replace("{workflowRunId}", workflowRunId)));
   await expect(progressWidget).not.toContainText(activityReference);
@@ -308,7 +310,8 @@ export async function runPrintLabelsAction(params: {
     minimizedWidget,
     timeoutMs: 20_000,
   });
-  const fallbackObserved = false;
+  const fallbackPath = `/workflows/runs/${workflowRunId}#outputs`;
+  let fallbackObserved = false;
   let progressObserved = false;
   let downloadObserved = false;
   let evidencePage = page;
@@ -317,38 +320,51 @@ export async function runPrintLabelsAction(params: {
   } else if (postHideSurfaceState === "missing") {
     progressSurfaceLost = true;
   }
-  const firstEvent = await Promise.race([
-    maybeNewPagePromise.then((nextPage) =>
-      nextPage ? ({ kind: "page" as const, page: nextPage }) : null
-    ),
-    downloadObservedPromise.then((observed) =>
-      observed ? ({ kind: "download" as const }) : null
-    ),
-    page.waitForTimeout(eventTimeoutMs).then(() => null),
-  ]);
-  const maybeNewPage = firstEvent?.kind === "page" ? firstEvent.page : null;
-  if (firstEvent?.kind === "download") {
-    downloadObserved = true;
-  }
-  if (await progressWidget.isVisible().catch(() => false)) {
-    progressObserved = true;
-  }
-  if (maybeNewPage) {
-    await maybeNewPage
-      .waitForLoadState("domcontentloaded", { timeout: 60_000 })
-      .catch(() => null);
-    const targetUrl = maybeNewPage.url();
-    if (targetUrl.includes(`/workflows/runs/${workflowRunId}`) && targetUrl.includes("#outputs")) {
+  const observeFallback = (frame: Frame) => {
+    if (frame === page.mainFrame() && frame.url().includes(fallbackPath)) {
+      fallbackObserved = true;
+    }
+  };
+  page.on("framenavigated", observeFallback);
+  try {
+    const firstEvent = await Promise.race([
+      maybeNewPagePromise.then((nextPage) =>
+        nextPage ? ({ kind: "page" as const, page: nextPage }) : null
+      ),
+      downloadObservedPromise.then((observed) =>
+        observed ? ({ kind: "download" as const }) : null
+      ),
+      // eslint-disable-next-line no-restricted-syntax -- Bound the download and new-page event race.
+      page.waitForTimeout(eventTimeoutMs).then(() => null),
+    ]);
+    const maybeNewPage = firstEvent?.kind === "page" ? firstEvent.page : null;
+    if (firstEvent?.kind === "download") {
+      downloadObserved = true;
+    }
+    if (await progressWidget.isVisible().catch(() => false)) {
+      progressObserved = true;
+    }
+    if (maybeNewPage) {
+      await maybeNewPage
+        .waitForLoadState("domcontentloaded", { timeout: 60_000 })
+        .catch(() => null);
+      const targetUrl = maybeNewPage.url();
+      if (targetUrl.includes(`/workflows/runs/${workflowRunId}`) && targetUrl.includes("#outputs")) {
+        throw new Error(`Unexpected print fallback redirect observed for ${contextLabel}.`);
+      }
+      if (/^(https?:\/\/|about:blank)/i.test(targetUrl)) {
+        downloadObserved = true;
+        evidencePage = page;
+        await maybeNewPage.close().catch(() => null);
+      }
+    }
+    if (fallbackObserved) {
       throw new Error(`Unexpected print fallback redirect observed for ${contextLabel}.`);
     }
-    if (/^(https?:\/\/|about:blank)/i.test(targetUrl)) {
-      downloadObserved = true;
-      evidencePage = page;
-      await maybeNewPage.close().catch(() => null);
-    }
+    expect(page.url()).not.toContain(fallbackPath);
+  } finally {
+    page.off("framenavigated", observeFallback);
   }
-  await page.waitForTimeout(250);
-  expect(page.url()).not.toContain(`/workflows/runs/${workflowRunId}#outputs`);
   if (progressSurfaceLost && !(progressObserved || downloadObserved)) {
     throw new Error(`Print progress widget disappeared before completion evidence for ${contextLabel}.`);
   }

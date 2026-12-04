@@ -5,7 +5,8 @@
 // dual-button action footer (Report incident / I have arrived).
 
 import * as React from "react";
-import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -17,6 +18,9 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { formatMobileV2Eta } from "./mobile-v2-ops-helpers";
+import { getStrings, resolveLocaleCode } from "./i18n";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2TripNavTrip {
   readonly id: string;
@@ -37,6 +41,8 @@ export interface MobileV2TripNavScreenProps {
   readonly onReportIncident?: () => void;
   readonly onArrived?: () => void;
   readonly isArriving?: boolean;
+  /** Display locale; defaults to English. */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -44,6 +50,8 @@ export function MobileV2TripNavScreen(
   props: MobileV2TripNavScreenProps,
 ): React.ReactElement {
   const { theme, trip } = props;
+  const strings = getStrings(resolveLocaleCode(props.locale));
+  const s = strings.tripNav;
   return (
     <View style={[{ flex: 1, backgroundColor: theme.surfaceAlt }, props.style]}>
       {/* Map placeholder full-bleed */}
@@ -67,7 +75,7 @@ export function MobileV2TripNavScreen(
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
           }}
         >
-          Map · {trip.destName}
+          {s.mapTitle.replace("{destination}", trip.destName)}
         </Text>
       </View>
 
@@ -94,7 +102,7 @@ export function MobileV2TripNavScreen(
                 }}
                 numberOfLines={1}
               >
-                ETA · {trip.destName}
+                {s.etaTitle.replace("{destination}", trip.destName)}
               </Text>
               <Text
                 style={{
@@ -104,7 +112,7 @@ export function MobileV2TripNavScreen(
                   color: theme.onChrome,
                 }}
               >
-                {formatMobileV2Eta(trip.etaMin)}
+                {formatMobileV2Eta(trip.etaMin, props.locale)}
               </Text>
               <Text
                 style={{
@@ -114,7 +122,7 @@ export function MobileV2TripNavScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {trip.distanceKm} km · arrive ~{trip.plannedArrive}
+                {s.distanceArrive.replace("{distance}", String(trip.distanceKm)).replace("{time}", trip.plannedArrive)}
               </Text>
             </FxCol>
             <View
@@ -178,9 +186,9 @@ export function MobileV2TripNavScreen(
               size="sm"
               icon="phone"
               onPress={props.onCallHub}
-              accessibilityLabel="Call hub"
+              accessibilityLabel={s.callHub}
             >
-              Hub
+              {s.hub}
             </FxButton>
           </FxRow>
         </FxCard>
@@ -197,9 +205,9 @@ export function MobileV2TripNavScreen(
               icon="alert"
               full
               onPress={props.onReportIncident}
-              accessibilityLabel="Report incident"
+              accessibilityLabel={s.reportIncident}
             >
-              Report incident
+              {s.reportIncident}
             </FxButton>
           </View>
           <View style={{ flex: 2 }}>
@@ -211,9 +219,9 @@ export function MobileV2TripNavScreen(
               full
               onPress={props.onArrived}
               disabled={props.isArriving === true}
-              accessibilityLabel="I have arrived"
+              accessibilityLabel={s.arrived}
             >
-              I have arrived
+              {s.arrived}
             </FxButton>
           </View>
         </FxRow>

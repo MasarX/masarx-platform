@@ -64,13 +64,13 @@ function httpOrigin(value) {
   return "";
 }
 
-function validateDevIntakeEndpoints(supabaseUrl, endpoints) {
+function validateIntakeEndpoints(supabaseUrl, endpoints) {
   const origin = httpOrigin(supabaseUrl);
-  if (!origin) throw new Error("NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTP(S) URL for dev landing builds.");
+  if (!origin) throw new Error("NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTP(S) URL for Landing intake.");
 
   for (const [name, value] of Object.entries(endpoints)) {
     if (value?.trim() && httpOrigin(value) !== origin) {
-      throw new Error(`${name} must use the NEXT_PUBLIC_SUPABASE_URL origin for dev landing builds.`);
+      throw new Error(`${name} must use the NEXT_PUBLIC_SUPABASE_URL origin.`);
     }
   }
 }
@@ -94,10 +94,6 @@ function isMarketingLeadIntakeEndpoint(value) {
 
 function isTenantSignupIntakeEndpoint(value) {
   return /(^|\/)tenant-signup-intake$/.test(endpointPathname(value));
-}
-
-function isMarketingLeadClientsEndpoint(value) {
-  return /(^|\/)marketing-lead-intake\/clients$/.test(endpointPathname(value));
 }
 
 function isLocalSiteUrl(value) {
@@ -167,35 +163,6 @@ function validateLandingRuntimeEndpoints({
       "LANDING_TENANT_SIGNUP_ENDPOINT must point to tenant-signup-intake and must not reuse LANDING_CONTACT_ENDPOINT."
     );
   }
-}
-
-function appendEndpointPath(value, segment) {
-  const trimmed = String(value ?? "").trim();
-  const leaf = String(segment || "").replace(/^\/+/, "");
-  if (!trimmed || !leaf) return "";
-  if (trimmed.startsWith("/")) {
-    return `${trimmed.split(/[?#]/)[0].replace(/\/+$/g, "")}/${leaf}`;
-  }
-  const parsed = new URL(trimmed);
-  parsed.pathname = `${parsed.pathname.replace(/\/+$/g, "")}/${leaf}`;
-  parsed.search = "";
-  parsed.hash = "";
-  return parsed.toString();
-}
-
-function resolveLandingClientsEndpoint(rawClientsEndpoint, contactEndpoint) {
-  const explicit = normalizePathOrAbsoluteUrl(rawClientsEndpoint);
-  if (explicit) {
-    if (!isMarketingLeadClientsEndpoint(explicit)) {
-      throw new Error(
-        "LANDING_CLIENTS_ENDPOINT must point to the marketing-lead-intake clients feed (.../marketing-lead-intake/clients)."
-      );
-    }
-    return explicit;
-  }
-
-  if (!isMarketingLeadIntakeEndpoint(contactEndpoint)) return "";
-  return appendEndpointPath(contactEndpoint, "clients");
 }
 
 function normalizeBasePath(value) {
@@ -473,7 +440,6 @@ function buildHeaders({
   driverSignupEndpoint,
   driverApplicationStatusEndpoint,
   driverApplicationDocumentsEndpoint,
-  clientsEndpoint,
   trackingEndpoint,
   cspReportUri,
   mapTileUrl,
@@ -485,7 +451,6 @@ function buildHeaders({
     driverSignupEndpoint,
     driverApplicationStatusEndpoint,
     driverApplicationDocumentsEndpoint,
-    clientsEndpoint,
     trackingEndpoint,
   ];
   connectCandidates.forEach((candidate) => {
@@ -665,11 +630,11 @@ function main() {
       process.env.LANDING_DRIVER_STATUS_ENDPOINT,
     LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: process.env.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT,
     LANDING_TRACKING_ENDPOINT: process.env.LANDING_TRACKING_ENDPOINT,
-    LANDING_CLIENTS_ENDPOINT: process.env.LANDING_CLIENTS_ENDPOINT,
   };
   const formsDisabled = isDev && !Object.values(intakeEndpoints).some((value) => value?.trim());
-  if (isDev && !formsDisabled) {
-    validateDevIntakeEndpoints(process.env.NEXT_PUBLIC_SUPABASE_URL, intakeEndpoints);
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!formsDisabled && (isDev || supabaseUrl?.trim())) {
+    validateIntakeEndpoints(supabaseUrl, intakeEndpoints);
   }
 
   const siteUrl = normalizeAbsoluteUrl(process.env.LANDING_SITE_URL);
@@ -691,10 +656,6 @@ function main() {
     intakeEndpoints.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT
   );
   const trackingEndpoint = normalizeContactEndpoint(intakeEndpoints.LANDING_TRACKING_ENDPOINT);
-  const clientsEndpoint = resolveLandingClientsEndpoint(
-    intakeEndpoints.LANDING_CLIENTS_ENDPOINT,
-    contactEndpoint
-  );
   if (!formsDisabled) {
     validateLandingRuntimeEndpoints({
       siteUrl,
@@ -759,7 +720,6 @@ function main() {
       driverApplicationDocumentsEndpoint,
       trackingEndpoint,
       trackingEndpoint,
-      clientsEndpoint,
       turnstileSiteKey,
       supabaseAnonKey,
       mapTileUrl,
@@ -897,7 +857,6 @@ function main() {
       driverApplicationStatusEndpoint,
       driverApplicationDocumentsEndpoint,
       trackingEndpoint,
-      clientsEndpoint,
       cspReportUri,
       mapTileUrl,
       mapTileUrl,

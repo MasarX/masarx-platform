@@ -127,7 +127,7 @@ describe("CustomerShipmentChangesPage", () => {
       expect.objectContaining({
         supportCaseId: "550e8400-e29b-41d4-a716-446655440000",
         disabled: true,
-        disabledMessage: "Your account is missing manual_review.resolve capability.",
+        disabledMessage: "You don't have permission to review shipment changes.",
         decisionOptions: [
           { value: "approved", label: "Approve and apply change" },
           { value: "rejected", label: "Reject customer change" },

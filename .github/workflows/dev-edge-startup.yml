@@ -6,6 +6,11 @@ name: Verify DEV Edge startup
 permissions:
   contents: read
 
+concurrency:
+  group: dev-release
+  queue: max
+  cancel-in-progress: false
+
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
@@ -38,15 +43,16 @@ jobs:
           set -euo pipefail
           actions="repos/$GITHUB_REPOSITORY/actions"
           current_deploy() {
-            gh api "$actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=1" |
+            # A newer push can enter the queue while this probe holds the lock.
+            gh api "$actions/workflows/deploy.yml/runs?branch=main&event=push&status=completed&per_page=1" |
               jq -er --arg sha "$GITHUB_SHA" '.workflow_runs[0]
                 | select(.head_sha == $sha and .conclusion == "success") | [.id, .run_attempt] | @tsv'
           }
-          deploy=$(current_deploy) || { echo 'The latest main push deploy must have succeeded at this SHA.'; exit 1; }
+          deploy=$(current_deploy) || { echo 'The latest completed main push deploy must have succeeded at this SHA.'; exit 1; }
           read -r run attempt <<< "$deploy"
           job=$(gh api "$actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
             jq -er '.jobs[] | select(.name == "database" and .conclusion == "success")
-              | select(any(.steps[]; .name == "Verify Edge frozen lock" and .conclusion == "success"))
+              | select(any(.steps[]; (.name == "Build Edge bundles for upload" or .name == "Verify Edge frozen lock") and .conclusion == "success"))
               | select(any(.steps[]; .name == "Apply migrations and deploy registered edge functions" and .conclusion == "success"))
               | .id') || { echo 'The deployment has no successful frozen build and upload.'; exit 1; }
           printf 'DEV frozen Edge deploy run=%s attempt=%s job=%s sha=%s\n' "$run" "$attempt" "$job" "$GITHUB_SHA"

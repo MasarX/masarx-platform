@@ -38,10 +38,90 @@ export const MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS = Object.freeze({
   requiredAccuracy: 100,
 });
 
+// #1171: every driver-facing message of the save-location flow. The screen
+// passes its display catalog, so this has no English default.
+const MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS = [
+  "deviceMissing",
+  "routeMissing",
+  "stopMissing",
+  "saving",
+  "saved",
+  "permissionRequired",
+  "invalidCoordinates",
+  "currentLocationUnavailable",
+] as const;
+
+export type MobileV2SaveLocationMessageKind = (typeof MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS)[number];
+
+export function formatMobileV2SaveLocationMessage(
+  kind: MobileV2SaveLocationMessageKind,
+  strings: FieldOpsStrings,
+): string {
+  const routeMap = strings.routeMap;
+  switch (kind) {
+    case "deviceMissing":
+      return strings.actionAccessibility.deviceMissing;
+    case "routeMissing":
+      return routeMap.saveNeedsRoute;
+    case "stopMissing":
+      return routeMap.saveNeedsStop;
+    case "saving":
+      return routeMap.savingLocation;
+    case "saved":
+      // The map status line. The driver needs the result only, never the saved record id.
+      return routeMap.locationSaved;
+    case "permissionRequired":
+      return routeMap.locationPermissionRequired;
+    case "invalidCoordinates":
+      return routeMap.invalidCoordinates;
+    case "currentLocationUnavailable":
+      return routeMap.currentLocationUnavailable;
+  }
+}
+
+// #1182: the success toast names the saved stop, so it never repeats the map's
+// "Location saved" status line. No record id here either.
+export function formatMobileV2SaveLocationToast(
+  stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  strings: FieldOpsStrings,
+): string {
+  if (stop === null) return strings.routeMap.routeLocationSaved;
+  // shortcut: the stop label has no bidi isolation because FieldOps has no isolation helper yet; add one when a second caller needs it.
+  const label = formatMobileV2SavedStopLabel(stop, strings);
+  return strings.routeMap.locationSavedForStop.replace("{stop}", () => label);
+}
+
+interface MobileV2SaveLocationError extends Error {
+  readonly saveLocationKind: MobileV2SaveLocationMessageKind;
+}
+
+// A known save failure. Its message stays English for logs; the screen shows
+// the catalog text through formatMobileV2RouteMapLocationError.
+export function createMobileV2SaveLocationError(kind: MobileV2SaveLocationMessageKind): Error {
+  const error: MobileV2SaveLocationError = Object.assign(
+    new Error(formatMobileV2SaveLocationMessage(kind, EN_STRINGS)),
+    { saveLocationKind: kind },
+  );
+  return error;
+}
+
+function isMobileV2SaveLocationMessageKind(value: unknown): value is MobileV2SaveLocationMessageKind {
+  return (MOBILE_V2_SAVE_LOCATION_MESSAGE_KINDS as ReadonlyArray<unknown>).includes(value);
+}
+
+// #1202: the catalog is required, so a caller that drops it fails the type
+// check instead of silently showing English.
 export function formatMobileV2RouteMapLocationError(
   error: unknown,
-  strings: FieldOpsStrings = EN_STRINGS,
+  strings: FieldOpsStrings,
 ): string {
+  if (error instanceof Error && "saveLocationKind" in error) {
+    const kind: unknown = error.saveLocationKind;
+    // #1205: an unrecognised kind gets the generic failure, never no text or the English log message.
+    return isMobileV2SaveLocationMessageKind(kind)
+      ? formatMobileV2SaveLocationMessage(kind, strings)
+      : strings.routeMap.unableToSaveLocation;
+  }
   return redactDisplayErrorText(
     error instanceof Error && error.message.trim() !== "" ? error.message : undefined,
     strings.routeMap.unableToSaveLocation,
@@ -57,11 +137,12 @@ export function buildMobileV2RouteStopStoredLabel(
 }
 
 // #1153: routeStopLabel is the stored value; the map shows routeStop
-// through the display catalog instead.
+// through the display catalog instead. #1202: the catalog is required.
 export function buildMobileV2RouteMapReadback(
   readback: MobileV2LocationPingReadback,
   routeStopLabel: string | null,
-  routeStop?: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  routeStop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
+  strings: FieldOpsStrings,
 ): MobileV2MapLocationReadback {
   return Object.freeze({
     status: "saved",
@@ -72,7 +153,7 @@ export function buildMobileV2RouteMapReadback(
     accuracyM: readback.accuracyM,
     routeStopLabel,
     ...(routeStop ? { routeStop: { seq: routeStop.seq, customer: routeStop.customer } } : {}),
-    message: "Location saved",
+    message: formatMobileV2SaveLocationMessage("saved", strings),
   });
 }
 
@@ -243,7 +324,7 @@ export async function resolveMobileV2RouteMapPosition(input: {
   try {
     const currentTimeoutPromise = new Promise<never>((_, reject) => {
       currentTimeout = setTimeout(() => {
-        reject(new Error("Current location is unavailable. Make sure that location services are enabled"));
+        reject(createMobileV2SaveLocationError("currentLocationUnavailable"));
       }, timeoutMs);
     });
     return await Promise.race([
@@ -337,17 +418,22 @@ export function formatMobileV2MapLocationChipLabel(
   return strings.routeMap.locationSaved;
 }
 
+function formatMobileV2SavedStopLabel(
+  stop: Pick<MobileV2MapStop, "seq" | "customer">,
+  strings: FieldOpsStrings,
+): string {
+  return strings.routeMap.savedStop
+    .replace("{seq}", () => String(stop.seq))
+    .replace("{name}", () => stop.customer);
+}
+
 export function formatMobileV2MapLocationIdentityLine(
   location: MobileV2MapLocationReadback,
   fallbackStopSeq: number,
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
   const stop = location.routeStop;
-  if (stop) {
-    return strings.routeMap.savedStop
-      .replace("{seq}", () => String(stop.seq))
-      .replace("{name}", () => stop.customer);
-  }
+  if (stop) return formatMobileV2SavedStopLabel(stop, strings);
   return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
 }
 

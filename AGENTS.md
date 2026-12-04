@@ -6,18 +6,18 @@ Where this file and the code or configuration disagree, the code wins; fix this 
 
 - Repository: https://github.com/MasarX/masarx-platform · main branch: main
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Project brief: the board README
-- Environments: `ci` and `dev` are active; `stg`, `prod` and the deploy target: [DELIVERY.md](DELIVERY.md#environments).
+- Environments: `ci` and `dev` are active. See [delivery environments](DELIVERY.md#environments) and the [staging deploy procedure](DELIVERY.md#staging-deploys).
 - Release plan: [repository milestones](https://github.com/MasarX/masarx-platform/milestones).
 - Leads (thread titles): "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - UI project: yes
 - Other repos: none
-- Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md), the portfolio engineering standard and the portfolio orchestration skill.
+- Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md), the portfolio engineering standard and orchestration skill.
 
 ## Product, vision and current goal
 
 MasarX is a last-mile delivery platform. Delivery operators, third-party logistics providers and last-mile platforms connect their client systems to it, then run shipments, warehouse activity, field execution and customer communication in one place.
 
-**Vision (one to three years).** Any last-mile delivery business runs its whole operation on MasarX. Each [milestone](https://github.com/MasarX/masarx-platform/milestones) names the step it advances:
+**Vision (one to three years).** Any last-mile delivery business runs its whole operation on MasarX. Each milestone names the step it advances:
 
 1. **Connect:** any client system sends deliveries through configuration, with no code.
 2. **Run:** operators, warehouses, drivers and customers work from one shared shipment record in Arabic and English, and every decision can be traced.
@@ -31,7 +31,7 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 - **State, reason and next action.** Operators see the current state, the decision that produced it and the actions their role allows. Integration staff see the mapping, the workflow run and its retries. Customers see only their own shipment's status and delivery options.
 - **Arabic and English everywhere.** Every screen, message and document supports both, including right-to-left layouts.
 
-**Current goal.** Prove the core jobs end to end on DEV, then ship the first staging release ([v0.2.0](https://github.com/MasarX/masarx-platform/milestone/1)) once the owner is satisfied with DEV:
+**Current goal.** Prove the core jobs end to end on DEV and staging, and ship v0.2.0 (first staging release, due 2 Dec) and v0.3.0 (production readiness proven on staging, due 4 Dec):
 
 - operators create and dispatch shipments;
 - drivers run an attested shift in FieldOps;
@@ -41,7 +41,7 @@ MasarX is a last-mile delivery platform. Delivery operators, third-party logisti
 
 - Schema, functions, grants and row-level security: the ordered history in `supabase/migrations/`.
 - Edge Function deployment inventory: `config/edge/functions.json`.
-- Critical paths for the CI verdict check: `config/ci/critical-paths.json`; test impact: `config/ci/test-impact-map.json`.
+- Test impact: `config/ci/test-impact-map.json`; critical paths: [Critical changes](#critical-changes-the-only-changes-that-get-a-review).
 
 ## Commands
 
@@ -59,13 +59,13 @@ On the shared workstation, push and let hosted CI run tests, lint, typecheck and
 4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) to catch risks to data and release controls. `ci-gate` checks the verdict. Use the standard queue checks for other changes.
 5. Keep credentials and private information in approved storage to prevent exposure. Use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
 
-Before adding anything, search the repo, accessible portfolio sources and the board; prefer removal, existing code, built-ins and installed tools. Add an extension point only when it has a second real consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite current primary documentation for additions, without exposing private sources.
+Before adding anything, search the repo, accessible portfolio sources and the board; prefer removal, existing code, built-ins and installed tools. Add an extension point only for a second real consumer. File duplication as a bug and consolidate it in its own PR. Summarize the search and cite current primary documentation for additions, without exposing private sources.
 
-Read affected code and callers first. Give each PR one purpose and update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for temporary workarounds. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks).
+Read affected code and callers first. Give each PR one purpose; update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for temporary workarounds. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks).
 
 Keep each rule or value in one source. See [configuration, contracts and runtime](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime) and [UI design rules](DESIGN.md#9-rules).
 
-The owner's approval is required only for production deploys, spending money or using paid services, access only the owner can grant, destructive operations on real data, and making private things public.
+The owner's approval is required only for production deploys, moving a release date later, spending money or using paid services, access only the owner can grant, destructive operations on real data, making private things public, and closing the project.
 
 ## Critical changes (the only changes that get a review)
 
@@ -81,11 +81,11 @@ The owner's approval is required only for production deploys, spending money or 
 
 Documentation changes that alter a manual or automated merge or deploy gate, or who must review or approve a change, are critical.
 
-**Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests that preserve existing checks. Spending money still requires the owner's approval.
+**Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests that preserve existing checks.
 
 ## Data safety
 
-See the [personal data inventory and handling rules](docs/guides/DATA_SAFETY.md), [retention schedule](docs/product/standards/privacy/retention-schedule.md) and [production backup requirement](DELIVERY.md#deploys).
+See the [personal data inventory and retention rules](docs/guides/DATA_SAFETY.md), the [production backup requirement](DELIVERY.md#deploys) and the [migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules).
 
 ## Privacy
 

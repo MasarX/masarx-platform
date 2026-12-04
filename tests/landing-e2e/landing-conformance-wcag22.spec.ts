@@ -140,7 +140,19 @@ type Stop = { path: string; order: number; tabIndex: number; indicator: boolean;
 
 // Presses Tab from the top until focus wraps to the first stop or leaves the document.
 async function tabWalk(page: Page, limit = 300): Promise<Stop[]> {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const start = await page.evaluateHandle(() => {
+    // Blurring can leave Tab anchored at the last focused control.
+    const anchor = document.createElement("span");
+    anchor.tabIndex = -1;
+    anchor.style.position = "fixed";
+    document.body.prepend(anchor);
+    anchor.focus({ preventScroll: true });
+    if (document.activeElement !== anchor) {
+      anchor.remove();
+      throw new Error("Could not focus the Tab walk start at the top of the document");
+    }
+    return anchor;
+  });
   const stops: Stop[] = [];
   for (let i = 0; i < limit; i += 1) {
     await page.keyboard.press("Tab");
@@ -171,6 +183,8 @@ async function tabWalk(page: Page, limit = 300): Promise<Stop[]> {
     if (!stop || (stops.length > 0 && stop.order === stops[0].order)) break;
     stops.push(stop);
   }
+  await start.evaluate((anchor) => anchor.remove());
+  await start.dispose();
   return stops;
 }
 
@@ -335,7 +349,6 @@ async function longMotion(page: Page) {
 for (const screenId of Object.keys(PAGES) as ScreenId[]) {
   test.describe(screenId, () => {
     test.beforeEach(async ({ page }) => {
-      test.setTimeout(240_000);
       await page.setViewportSize(DESKTOP);
       await page.emulateMedia({ reducedMotion: "reduce" });
       if (screenId === "public-tracking") await mockTracking(page);
@@ -356,6 +369,13 @@ for (const screenId of Object.keys(PAGES) as ScreenId[]) {
           const stops = await tabWalk(page);
           evidence[where] = { stops: stops.length, expected: expected.length, first: stops[0]?.path };
           failures.push(...keyboardFailures(where, stops, expected, skipOrder));
+          if (screenId === "public-tracking") {
+            expect.soft(skipOrder >= 0 && stops[0]?.order === skipOrder, `${where}: first Tab reaches the skip link`).toBe(true);
+            expect.soft(
+              stops.map(({ path, order }) => ({ path, order })),
+              `${where}: all ${expected.length} expected controls in DOM order`,
+            ).toEqual(expected);
+          }
           if (stage === "results") failures.push(...(await mapDialogFailures(page, where)));
         }
       }
@@ -369,9 +389,9 @@ for (const screenId of Object.keys(PAGES) as ScreenId[]) {
         await page.setViewportSize(size);
         for (const target of PAGES[screenId]) {
           for (const stage of STAGES[screenId]) {
-            await open(page, target, stage);
             const where = at(target, stage, `@${size.width}`);
-            const stops = await tabWalk(page);
+            await test.step(`Open ${where}`, () => open(page, target, stage));
+            const stops = await test.step(`Tab through ${where}`, () => tabWalk(page));
             evidence[where] = stops.length;
             stops.filter((s) => s.hidden).forEach((s) => failures.push(`${where}: focused ${s.path} is entirely hidden`));
           }

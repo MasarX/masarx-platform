@@ -17,8 +17,9 @@ import {
 import { FxButton, FxCard, FxCol, FxMetric, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { resolveFormattedNumber } from "./mobile-rtl-numerals";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -39,6 +40,12 @@ export interface MobileV2EorSummary {
   readonly failed: number;
 }
 
+export interface MobileV2EorCash {
+  readonly currency: string;
+  readonly declared: number;
+  readonly counted: number | null;
+}
+
 export interface MobileV2EorLastReconView {
   readonly decisionLogId: string;
   readonly state: string;
@@ -47,6 +54,8 @@ export interface MobileV2EorLastReconView {
   readonly cashDeclared: number;
   readonly cashCounted: number;
   readonly cashVariance: number;
+  readonly legacyCashCounted?: number;
+  readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null;
   readonly walletStatus: string;
   readonly submittedAt: string | null;
 }
@@ -55,6 +64,8 @@ export interface MobileV2EorScreenProps {
   readonly theme: MobileV2Theme;
   readonly summary: MobileV2EorSummary;
   readonly checklist: ReadonlyArray<MobileV2EorChecklistItem>;
+  readonly cashByCurrency?: ReadonlyArray<MobileV2EorCash> | null | undefined;
+  readonly legacyCashCounted?: number | undefined;
   readonly checked: ReadonlySet<string>;
   readonly lastRecon?: MobileV2EorLastReconView | null;
   readonly currency?: string;
@@ -63,32 +74,47 @@ export interface MobileV2EorScreenProps {
   readonly onToggle: (id: string) => void;
   readonly onComplete?: () => void;
   readonly locale?: string;
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function humanizeEorReconState(value: string): string {
-  return value
-    .split(/[_-]+/u)
-    .filter(Boolean)
-    .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function formatReconSubmittedAt(value: string | null, justNow: string): string {
-  if (value === null) return justNow;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return justNow;
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
 export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactElement {
-  const { theme, summary, checklist, checked } = props;
-  const copy = getStrings(resolveLocaleCode(props.locale)).eor;
+  const { theme, summary, checklist, checked, cashByCurrency } = props;
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
+  const copy = strings.eor;
+  const number = (value: number) => resolveFormattedNumber(value, locale);
+  const reconState = (state: string) =>
+    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : strings.codLedgerCard.savedState;
+  const direction = resolveDirectionForLocale(locale);
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
   const onTimePct = Math.round((summary.delivered / denom) * 100);
   const lastRecon = props.lastRecon ?? null;
-  const currency = props.currency ?? "SAR";
+  const currency = props.currency ?? "";
+  const lastCash = lastRecon?.cashByCurrency;
+  const showLegacyCash = lastCash === undefined;
+  const cashCountIncomplete = props.legacyCashCounted === undefined &&
+    cashByCurrency?.some(({ counted }) => counted === null);
+  const cashRecovery = cashByCurrency === null ? copy.cashCurrencyRecovery
+    : cashCountIncomplete ? copy.cashCountRecovery
+      : undefined;
+  const walletStatus = lastRecon?.walletStatus;
+  const walletLabel = walletStatus === "synced" ? copy.walletSynced
+    : walletStatus === "stale" ? copy.walletStale
+      : walletStatus === "offline" ? copy.walletOffline
+        : copy.cashUnavailable;
+  const formatCash = (amount: number, code: string) =>
+    `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency: code, currencyDisplay: "code" }).format(amount)}\u2069`;
+  const formatLegacyCount = (amount: number) =>
+    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + formatMobileV2Amount(amount, locale, { exact: true }) + "\u2069");
+  const cashSubtitle = cashByCurrency === null
+    ? copy.cashCurrencyUnavailable
+    : cashByCurrency?.length === 0
+      ? copy.noCashCollected
+      : cashByCurrency?.map(({ currency, declared }) =>
+          copy.cashCollected.replace("{amount}", () => formatCash(declared, currency)),
+        ).join("\n");
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -106,8 +132,8 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               <FxMetric
                 theme={theme}
                 label={copy.delivered}
-                value={String(summary.delivered)}
-                unit={`/${summary.total}`}
+                value={number(summary.delivered)}
+                unit={`/${number(summary.total)}`}
                 tone="success"
               />
             </View>
@@ -117,7 +143,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               <FxMetric
                 theme={theme}
                 label={copy.failed}
-                value={String(summary.failed)}
+                value={number(summary.failed)}
                 tone="danger"
               />
             </View>
@@ -127,7 +153,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               <FxMetric
                 theme={theme}
                 label={copy.onTime}
-                value={String(onTimePct)}
+                value={number(onTimePct)}
                 unit="%"
                 tone="accent"
               />
@@ -147,12 +173,22 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
         >
           {checklist.map((item) => {
             const on = checked.has(item.id);
+            const cash = item.id === "cash";
+            const label = cash ? copy.cashHandover : item.label;
+            const subtitle = cash
+              ? [
+                  cashSubtitle ?? item.sub,
+                  props.legacyCashCounted === undefined ? undefined : formatLegacyCount(props.legacyCashCounted),
+                  cashRecovery,
+                ].filter(Boolean).join("\n")
+              : item.sub;
             return (
               <Pressable
                 key={item.id}
                 onPress={() => props.onToggle(item.id)}
                 accessibilityRole="checkbox"
-                accessibilityLabel={item.label}
+                accessibilityLabel={label}
+                accessibilityHint={cash ? subtitle : undefined}
                 accessibilityState={{ checked: on }}
                 style={{
                   backgroundColor: theme.surface,
@@ -198,16 +234,17 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {item.label}
+                    {label}
                   </Text>
                   <Text
                     style={{
                       fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection: cash ? direction : undefined,
                     }}
                   >
-                    {item.sub}
+                    {subtitle}
                   </Text>
                 </FxCol>
               </Pressable>
@@ -249,7 +286,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {`${humanizeEorReconState(lastRecon.state)} · ${formatReconSubmittedAt(lastRecon.submittedAt, copy.justNow)}`}
+                    {`${reconState(lastRecon.state)} · ${formatFieldOpsSubmittedTime(lastRecon.submittedAt, locale, props.timeZone)}`}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -259,22 +296,22 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                   <FxMetric
                     theme={theme}
                     label={copy.parcels}
-                    value={String(lastRecon.parcelsCount)}
-                    unit={lastRecon.mismatchCount > 0 ? copy.mismatchUnit.replace("{count}", () => String(lastRecon.mismatchCount)) : ""}
+                    value={number(lastRecon.parcelsCount)}
+                    unit={lastRecon.mismatchCount > 0 ? copy.mismatchUnit.replace("{count}", () => number(lastRecon.mismatchCount)) : ""}
                     tone={lastRecon.mismatchCount > 0 ? "warning" : "success"}
                   />
                 </FxCard>
-                <FxCard theme={theme} soft padding={10} style={{ flex: 1 }}>
+                {showLegacyCash ? <FxCard theme={theme} soft padding={10} style={{ flex: 1 }}>
                   <FxMetric
                     theme={theme}
                     label={copy.cashVariance}
-                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency)}
+                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency, { locale, exact: true })}
                     tone={lastRecon.cashVariance === 0 ? "success" : "warning"}
                   />
-                </FxCard>
+                </FxCard> : null}
               </FxRow>
 
-              <Text
+              {showLegacyCash ? <Text
                 style={{
                   fontSize: 11,
                   color: theme.muted,
@@ -282,10 +319,32 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 }}
               >
                 {copy.cashLine
-                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency))
-                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency))
-                  .replace("{wallet}", () => lastRecon.walletStatus)}
-              </Text>
+                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale, exact: true }))
+                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale, exact: true }))
+                  .replace("{wallet}", () => walletLabel)}
+              </Text> : (
+                <FxCol gap={MOBILE_V2_SPACING.xs}>
+                  {lastCash?.map(({ currency, declared, counted }) => (
+                    <Text key={currency} style={{ color: theme.ink, writingDirection: direction }}>
+                      {copy.cashCurrencyLine
+                        .replace("{declared}", () => formatCash(declared, currency))
+                        .replace("{counted}", () => counted !== null ? formatCash(counted, currency)
+                          : lastRecon.legacyCashCounted === undefined ? copy.cashUnavailable : copy.cashUnassigned)
+                        .replace("{variance}", () => counted === null ? copy.cashUnavailable : formatCash(counted - declared, currency))}
+                    </Text>
+                  ))}
+                  {lastRecon.legacyCashCounted === undefined ? null : (
+                    <Text style={{ color: theme.ink, writingDirection: direction }}>
+                      {formatLegacyCount(lastRecon.legacyCashCounted)}
+                    </Text>
+                  )}
+                  <Text style={{ color: theme.ink, writingDirection: direction }}>
+                    {lastCash === undefined || lastCash === null ? copy.cashCurrencyUnavailable : lastCash.length === 0 ? copy.noCashCollected : null}
+                    {lastCash?.length === 0 || lastCash == null ? "\n" : null}
+                    {copy.walletLine.replace("{wallet}", () => walletLabel)}
+                  </Text>
+                </FxCol>
+              )}
             </FxCol>
           </FxCard>
         ) : null}
@@ -328,7 +387,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
           size="lg"
           icon={allDone ? "check-double" : "alert"}
           onPress={props.onComplete}
-          disabled={props.isCompleting === true}
+          disabled={props.isCompleting === true || cashRecovery !== undefined}
           accessibilityLabel={allDone ? copy.handBackLabel : copy.completeChecklist}
           style={{ marginTop: MOBILE_V2_SPACING.md }}
         >

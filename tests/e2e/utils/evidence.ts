@@ -112,6 +112,17 @@ export async function focusWithTab(page: Page, locator: Locator, maxTabs = 60) {
 }
 
 const sweepRoles = new Set(Object.keys(require("../../../config/dev/sweep-roles.json")));
+const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
+const buildSha = /^[a-f0-9]{40}$/;
+
+export function readServedAppSha(app: "console" | "portal") {
+  const sha = app === "console" ? process.env.E2E_CONSOLE_SERVED_SHA : process.env.E2E_PORTAL_SERVED_SHA;
+  if (sha !== undefined && buildSha.test(sha)) return sha;
+  const baseUrl = app === "console" ? process.env.CONSOLE_BASE_URL : process.env.PORTAL_BASE_URL;
+  if (sha === undefined && process.env.SWEEP_CONSOLE_JOURNEYS === "1" &&
+      baseUrl === origin(ports[app])) return undefined;
+  throw new Error("FIXTURE_UNAVAILABLE");
+}
 
 const routeKeys = new Map([
   ["/", "dashboard"],
@@ -125,6 +136,7 @@ type RouteEvidenceOptions = {
   role: string;
   route: string;
   ledgerState?: "rows" | "empty";
+  servedSha?: string;
 };
 
 type ViewportMeasurement = {
@@ -155,25 +167,27 @@ export function validateRouteEvidenceOptions(options: unknown): RouteEvidenceOpt
   if (typeof options !== "object" || options === null) {
     throw new EvidenceError("BAD_ARGUMENT");
   }
-  const { role, route, ledgerState } = options as Partial<Record<keyof RouteEvidenceOptions, unknown>>;
+  const { role, route, ledgerState, servedSha } = options as Partial<Record<keyof RouteEvidenceOptions, unknown>>;
   const routeKey = typeof route === "string" ? routeKeys.get(route) : undefined;
-  if (typeof role !== "string" || !sweepRoles.has(role) || !routeKey) {
+  if (typeof role !== "string" || !sweepRoles.has(role) || !routeKey ||
+      (servedSha !== undefined && (typeof servedSha !== "string" || !buildSha.test(servedSha)))) {
     throw new EvidenceError("BAD_ARGUMENT");
   }
+  const args = { role, route: routeKey, ...(servedSha === undefined ? {} : { servedSha }) };
   if (routeKey === "pickup-waves" || routeKey === "pickup-requests" || routeKey === "portal-shipments") {
     if (ledgerState !== "rows" && ledgerState !== "empty") {
       throw new EvidenceError("BAD_ARGUMENT");
     }
-    return { role, route: routeKey, ledgerState };
+    return { ...args, ledgerState };
   }
   if ("ledgerState" in options) {
     throw new EvidenceError("BAD_ARGUMENT");
   }
-  return { role, route: routeKey };
+  return args;
 }
 
 export function buildRouteEvidenceEntry(
-  { role, route, ledgerState }: RouteEvidenceOptions,
+  { role, route, ledgerState, servedSha }: RouteEvidenceOptions,
   variant: string,
 ) {
   const fileVariant = encodeURIComponent(variant).replaceAll("*", "%2A");
@@ -182,6 +196,7 @@ export function buildRouteEvidenceEntry(
     route,
     variant,
     ...(ledgerState === undefined ? {} : { ledgerState }),
+    ...(servedSha === undefined ? {} : { servedSha }),
     outcome: "CAPTURED",
     image: [role, route, fileVariant].join("-") + ".png",
   };

@@ -1,113 +1,45 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
 
-const gates = ['database', 'typecheck', 'unit', 'ui', 'build_console', 'build_portal', 'build_landing', 'e2e'];
-const state = (value, journeys = { signed_in_browser: value, fieldops_android_detox: value }) => ({
-  ...Object.fromEntries(gates.map(gate => [gate, value])),
-  ...journeys,
-});
-const cdPaths = new Set([
-  '.github/workflows/deploy.yml',
-  '.github/workflows/release-on-tag.yml',
-  'tests/unit/ops/dev-db-dry-run-workflow.test.js',
-  'tests/unit/ops/release-tag-types.test.js',
-  'tests/unit/ops/release-workflow.test.js',
-]);
+const gates = ['typecheck', 'unit', 'ui'];
+const state = value => Object.fromEntries(gates.map(gate => [gate, value]));
 const sharedInputs = [
+  /^tests\/integration\//,
   /^(?:\.github|scripts\/ci-hosted|config|packages)\/|(?:^|\/)\.yarn\//,
   /(?:^|\/)(?:[^/]*manifest[^/]*\.(?:jsonc?|ya?ml|toml|xml)|(?:package|project|deno|composer)\.jsonc?|[^/]+\.webmanifest)$/i,
   /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,
   /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.[^/]+)?|\.pnpmfile\.[^/]+|\.gitattributes|cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|gemfile|go\.(?:mod|sum))$/i,
 ];
-const signedInBrowserInputs = [
-  '.github/actions/ci-workspace-dependencies/',
-  '.github/workflows/signed-in-browser.yml',
-  '.nvmrc',
-  'apps/fieldops/',
-  'config/ci/',
-  'package.json',
-  'package-lock.json',
-  'packages/',
-  'playwright.fieldops.config.ts',
-  'scripts/ci-hosted/',
-  'scripts/ci/nightly-local.cjs',
-  'scripts/frontend/',
-  'scripts/ops/ci/',
-  'scripts/ops/mobile/',
-  'scripts/ops/workspace/edge-db-jwt.js',
-  'supabase/config.toml',
-  'supabase/migrations/',
-  'tests/fieldops-e2e/',
-  'tests/integration/helpers/',
-  'tests/utils/',
-];
-const fieldopsAndroidDetoxInputs = [
-  '.github/workflows/fieldops-android-ci.yml',
-  '.github/workflows/fieldops-android-detox.yml',
-  '.github/workflows/public-ci.yml',
-  '.nvmrc',
-  'apps/fieldops/',
-  'config/ci/',
-  'package.json',
-  'package-lock.json',
-  'packages/',
-  'scripts/ci-hosted/',
-  'scripts/ci/nightly-local.cjs',
-  'scripts/ops/ci/',
-  'scripts/ops/mobile/',
-  'scripts/ops/workspace/edge-db-jwt.js',
-  'supabase/config.toml',
-  'supabase/migrations/',
-  'tests/e2e/fieldops-e2e-detox/',
-  'tests/integration/helpers/',
-  'tests/utils/',
-];
-
-const touches = (files, inputs) => files.some(file => inputs.some(input =>
-  input.endsWith('/') ? file.startsWith(input) : file === input));
-
 function select(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return state(true);
-  const journeys = {
-    signed_in_browser: touches(files, signedInBrowserInputs),
-    fieldops_android_detox: touches(files, fieldopsAndroidDetoxInputs),
-  };
-  const cdFiles = files.filter(file => cdPaths.has(file)).length;
-  const cdOnly = cdFiles > 0 && cdFiles === files.length;
-  const affected = state(false, journeys);
-  affected.database = cdFiles > 0 && !cdOnly;
+  const affected = state(false);
   for (const file of files) {
-    if (sharedInputs.some(pattern => pattern.test(file))) return { ...state(true, journeys), database: !cdOnly };
-    if (file.startsWith('supabase/')) affected.database = affected.unit = true;
-    else if (file.startsWith('apps/')) {
-      const [, app] = file.split('/');
-      affected.typecheck = affected.unit = affected.ui = true;
-      if (app === 'console' || app === 'portal') affected[`build_${app}`] = true;
-      else if (app === 'landing') affected.build_landing = affected.e2e = true;
-      else if (app === 'fieldops') {
-        // FieldOps has no hosted build target.
-        affected.build_console = affected.build_portal = affected.build_landing = true;
-      } else return state(true, journeys);
-    } else if (file === 'scripts/frontend/design-speed-budgets.cjs') {
-      affected.unit = affected.build_console = affected.build_portal = affected.e2e = true;
-    } else if (file.startsWith('tests/speed-e2e/')) {
-      affected.build_console = affected.build_portal = true;
-    } else if (/^docs\/marketing\/(?:landing-v2|brand)\/|^scripts\/frontend\/(?:build|serve)-landing\.js$/.test(file)) {
-      affected.unit = affected.build_landing = affected.e2e = true;
-    } else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file)) affected.unit = affected.ui = true;
-    else if (/^(?:tests\/unit|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)) affected.unit = true;
-    else if (file.startsWith('tests/ui/')) affected.unit = affected.ui = true;
-    else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
-    else if (/^tests\/landing-e2e\/|^playwright\.landing\.config\.ts$/.test(file)) affected.unit = affected.e2e = true;
-    else return state(true, journeys);
+    if (sharedInputs.some(pattern => pattern.test(file))) return state(true);
+    if (file.startsWith('apps/')) affected.typecheck = affected.unit = affected.ui = true;
+    else if (file.startsWith('tests/speed-e2e/')) continue;
+    else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file) || file.startsWith('tests/ui/')) {
+      affected.unit = affected.ui = true;
+    } else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
+    else if (/^(?:supabase|tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
+      || /^scripts\/frontend\/(?:design-speed-budgets\.cjs|(?:build|serve)-landing\.js)$/.test(file)
+      || /^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)
+      || file === 'playwright.landing.config.ts'
+      || file === 'playwright.fieldops.config.ts') affected.unit = true;
+    else return state(true);
   }
   return affected;
 }
 
-function selectPreviewSweep(files, event = 'pull_request') {
-  if (!files || event !== 'pull_request') return true;
-  return files.some(file => sharedInputs.some(pattern => pattern.test(file))
-    || (!/^(?:apps\/(?:fieldops|landing)|tests\/ui)\//.test(file) && select([file]).ui));
+function selectCodeql(files, event = 'pull_request') {
+  if (!files || event !== 'pull_request' || files.some(file =>
+    /^(?:\.github\/(?:codeql\/|workflows\/codeql\.yml$)|scripts\/ci-hosted\/changes\.cjs$)/.test(file))) {
+    return { codeql_javascript: true, codeql_actions: true };
+  }
+  const actionYaml = /^(?:\.github\/workflows\/[^/]+\.ya?ml)$|(?:^|\/)action\.ya?ml$/i;
+  const javascript = files.some(file => !actionYaml.test(file) && !/\.(?:md|txt|sql)$/i.test(file));
+  const actions = files.some(file => file.startsWith('.github/') || actionYaml.test(file));
+  // Code scanning merge protection expects a real CodeQL result even on a non-code PR.
+  return { codeql_javascript: javascript, codeql_actions: actions || !javascript };
 }
 
 function changedPaths(base, read = execFileSync) {
@@ -123,10 +55,11 @@ function changedPaths(base, read = execFileSync) {
 if (require.main === module) {
   let files;
   try { files = changedPaths(process.argv[2]); }
-  catch { console.error('Changed paths unavailable; running every job.'); }
-  for (const [gate, enabled] of Object.entries(select(files, process.env.GITHUB_EVENT_NAME))) {
+  catch { console.error('Changed paths unavailable; running all light checks.'); }
+  const event = process.env.GITHUB_EVENT_NAME;
+  const selected = { ...select(files, event), ...selectCodeql(files, event) };
+  for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
-  console.log('preview_sweep=' + selectPreviewSweep(files, process.env.GITHUB_EVENT_NAME));
 }
-module.exports = { changedPaths, select, selectPreviewSweep };
+module.exports = { changedPaths, select, selectCodeql };

@@ -40,13 +40,16 @@ function readPublication(surface, receipt, token, env) {
   return JSON.parse(Buffer.concat([decipher.update(data.subarray(ciphertextOffset)), decipher.final()]));
 }
 
-async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait) {
+class HealthCheckFailure extends Error {}
+
+async function checkHealth({ origin, path = '/', apiKey, protectionBypass }, request = fetch, wait) {
   const start = URL.canParse(origin) && new URL(origin);
   if (!start || start.protocol !== 'https:' || start.origin !== origin || start.port ||
       !['/', '/healthz', '/auth/v1/health'].includes(path)) {
-    throw new Error('Invalid health check origin');
+    throw new HealthCheckFailure('invalid-target');
   }
   const headers = apiKey ? { apikey: apiKey } : {};
+  if (protectionBypass) headers['x-vercel-protection-bypass'] = protectionBypass;
   if (path === '/') headers.Accept = 'text/html';
   return retry('dev health check', async () => {
     let url = new URL(path, start);
@@ -60,20 +63,23 @@ async function checkHealth({ origin, path = '/', apiKey }, request = fetch, wait
           signal,
           headers,
         });
-      } catch {
-        throw new Error('Health request failed');
+      } catch (error) {
+        throw new HealthCheckFailure(signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'request-failed');
       }
       const { status } = response;
       await response.body?.cancel().catch(() => {});
       if (path === '/' ? response.ok : status === 200) return;
-      const location = response.headers.get('location');
-      if (path !== '/' || ![301, 302, 303, 307, 308].includes(status) || !location || !URL.canParse(location, url)) {
-        throw new Error(`Unexpected HTTP status ${status}`);
+      if (path !== '/' || ![301, 302, 303, 307, 308].includes(status)) {
+        throw new HealthCheckFailure(Number.isInteger(status) && status >= 100 && status <= 599
+          ? `http-${status}` : 'invalid-http-status');
       }
+      const location = response.headers.get('location');
+      if (!location || !URL.canParse(location, url)) throw new HealthCheckFailure('invalid-redirect');
       url = new URL(location, url);
-      if (url.origin !== start.origin || url.username || url.password) break;
+      if (url.username || url.password) throw new HealthCheckFailure('credentialed-redirect');
+      if (url.origin !== start.origin) throw new HealthCheckFailure('cross-origin-redirect');
     }
-    throw new Error('Unexpected health redirect');
+    throw new HealthCheckFailure('redirect-limit');
   }, wait, { attempts: 3, quiet: true });
 }
 
@@ -81,10 +87,10 @@ function workerApi(name, account, token, request = fetch) {
   if (!/^[a-z0-9-]+$/.test(name) || !/^[a-f0-9]{32}$/.test(account) || !token) {
     throw new Error('Invalid Worker deployment configuration');
   }
-  return async (path, payload) => {
+  return async (path, payload, method = payload === undefined ? 'GET' : 'POST') => {
     try {
       const response = await request(`${cloudflareApi}/accounts/${account}/workers/scripts/${name}${path}`, {
-        method: payload ? 'POST' : 'GET',
+        method,
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -111,28 +117,90 @@ async function activeWorkerVersion(cf) {
   throw new Error('Expected one active Worker version');
 }
 
-async function restoreWorker({ previous, candidate, tag }, cf) {
+function isWorkerId(value) {
+  return typeof value === 'string' && workerVersion.test(value);
+}
+
+async function readWorkerDeploymentVersion(cf, deploymentId) {
+  if (!isWorkerId(deploymentId)) return null;
+  const deployment = await cf('/deployments/' + deploymentId);
+  const versions = deployment?.versions;
+  const version = versions?.[0];
+  if (deployment?.id !== deploymentId || !Array.isArray(versions) || versions.length !== 1 ||
+      version?.percentage !== 100 || !isWorkerId(version.version_id)) return null;
+  return version.version_id;
+}
+
+async function workerCrons(cf) {
+  const { schedules } = await cf('/schedules');
+  if (!Array.isArray(schedules) || schedules.some(schedule => typeof schedule?.cron !== 'string' || !schedule.cron.trim())) {
+    throw new Error('Invalid Worker cron schedules');
+  }
+  return schedules.map(({ cron }) => cron).sort();
+}
+
+async function checkIngressSchedules({ candidate, expectedCrons }, cf) {
+  if (!workerVersion.test(candidate) || !expectedCrons?.length) {
+    throw new HealthCheckFailure('missing-ingress-schedule-evidence');
+  }
+  let active;
+  let crons;
+  try {
+    active = await activeWorkerVersion(cf);
+    crons = await workerCrons(cf);
+  } catch {
+    throw new HealthCheckFailure('ingress-schedule-readback-failed');
+  }
+  if (active !== candidate) throw new HealthCheckFailure('ingress-version-mismatch');
+  if (JSON.stringify(crons) !== JSON.stringify(expectedCrons)) {
+    throw new HealthCheckFailure('ingress-schedule-mismatch');
+  }
+}
+
+async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
   const active = await activeWorkerVersion(cf);
-  if (active === previous) return 'unchanged';
-  const matches = active && (candidate
-    ? active === candidate
-    : tag && (await cf(`/versions/${active}`)).annotations?.['workers/tag'] === tag);
-  if (!matches) throw new Error('Active Worker version changed or was not recorded');
+  if (active !== previous) {
+    const matches = active && (candidate
+      ? active === candidate
+      : tag && (await cf(`/versions/${active}`)).annotations?.['workers/tag'] === tag);
+    if (!matches) throw new Error('Active Worker version changed or was not recorded');
+  }
+
+  // Cron schedules belong to the script and do not follow version rollbacks.
+  let schedulesRestored = false;
+  if (active && previousCrons && JSON.stringify(await workerCrons(cf)) !== JSON.stringify(previousCrons)) {
+    await cf('/schedules', previousCrons.map(cron => ({ cron })), 'PUT');
+    if (JSON.stringify(await workerCrons(cf)) !== JSON.stringify(previousCrons)) {
+      throw new Error('Could not confirm the restored Worker cron schedules');
+    }
+    schedulesRestored = true;
+  }
+  if (active === previous) return schedulesRestored ? 'restored' : 'unchanged';
   if (!workerVersion.test(previous)) throw new Error('No previous Worker version to restore');
-  await cf('/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] });
-  if (await activeWorkerVersion(cf) !== previous) throw new Error('Could not confirm the restored Worker version');
+  const deployment = await cf('/deployments', {
+    strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }],
+  });
+  if (await readWorkerDeploymentVersion(cf, deployment?.id) !== previous) {
+    throw new Error('Could not confirm the restored Worker version');
+  }
   return 'restored';
 }
 
 async function publishIngress(env) {
   const config = 'tooling/apps/api-ingress-worker/deploy.json';
-  const { name } = JSON.parse(readFileSync(config, 'utf8'));
+  const { name, triggers } = JSON.parse(readFileSync(config, 'utf8'));
+  const expectedCrons = [...triggers.crons].sort();
   if (!name.endsWith('-dev')) throw new Error('Expected dev ingress Worker');
   const token = env.CLOUDFLARE_API_TOKEN;
-  const previous = await activeWorkerVersion(workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token));
-  recordPublication('ingress', { name, previous }, token);
+  const cf = workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token);
+  const previous = await activeWorkerVersion(cf);
+  const previousCrons = previous ? await workerCrons(cf) : [];
+  // Wrangler emits the deploy record after attaching triggers. The tag covers a partial publish.
+  const tag = `dev-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
+  const publication = { name, previous, previousCrons, tag };
+  recordPublication('ingress', publication, token, env);
   const output = join(env.RUNNER_TEMP, 'ingress-deploy.ndjson');
-  const deploy = spawnSync('tooling/apps/deploy/node_modules/.bin/wrangler', ['deploy', '--config', config], {
+  const deploy = spawnSync('tooling/apps/deploy/node_modules/.bin/wrangler', ['deploy', '--config', config, '--tag', tag], {
     env: { ...env, WRANGLER_OUTPUT_FILE_PATH: output },
     stdio: 'ignore',
     timeout: 45_000,
@@ -142,7 +210,9 @@ async function publishIngress(env) {
     .map(line => JSON.parse(line)).find(entry => entry.type === 'deploy' && entry.worker_name === name);
   const origin = record?.targets?.find(target => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(target));
   if (workerVersion.test(record?.version_id)) {
-    recordPublication('ingress', { name, previous, candidate: record.version_id, origin, path: '/healthz' }, token);
+    recordPublication('ingress', {
+      ...publication, candidate: record.version_id, origin, path: '/healthz', expectedCrons,
+    }, token, env);
   }
   if (deploy.status !== 0 || !origin || !workerVersion.test(record?.version_id)) {
     throw new Error('Dev ingress publication failed');
@@ -182,11 +252,16 @@ async function runHealth(env = process.env, log = console) {
     rollback.push({ surface, publication, restore });
     if (deployFailed) return;
     try {
+      if (surface === 'ingress') {
+        await checkIngressSchedules(publication, workerApi(publication.name, workers.ingress[1], token));
+        log.log('ingress cron-schedules=verified');
+      }
       await checkHealth(publication);
       log.log(`${surface} health=passed`);
-    } catch {
+    } catch (error) {
       failed = true;
-      log.error(`${surface} health=failed`);
+      const reason = error instanceof HealthCheckFailure ? error.message : 'unexpected-error';
+      log.error(`${surface} health=failed reason=${reason}`);
     }
   }));
   if (!failed) return true;
@@ -230,4 +305,7 @@ if (require.main === module) main().catch(() => {
   process.exitCode = 1;
 });
 
-module.exports = { activeWorkerVersion, checkHealth, readPublication, recordPublication, restoreWorker, runHealth };
+module.exports = {
+  activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
+  recordPublication, restoreWorker, runHealth,
+};

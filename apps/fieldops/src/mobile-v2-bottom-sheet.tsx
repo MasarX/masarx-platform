@@ -20,6 +20,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -29,6 +30,7 @@ import {
 } from "react-native";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { useReducedMotion } from "./mobile-reduced-motion";
 import { FxIcon } from "./mobile-v2-icon";
 import {
   MOBILE_V2_BOTTOM_SHEET_BACKDROP_ELEVATION,
@@ -84,7 +86,8 @@ export interface MobileV2BottomSheetProps {
 
 /**
  * Bottom sheet primitive. Slides up from the bottom of its parent
- * container, dims the parent, exposes a drag-handle bar + close
+ * container (or appears at once when the OS asks for reduced
+ * motion), dims the parent, exposes a drag-handle bar + close
  * button. The sheet content scrolls inside the rounded container;
  * callers provide their own ScrollView when needed.
  */
@@ -103,10 +106,20 @@ export function MobileV2BottomSheet(
   // Keep the overlay mounted briefly after `visible: false` so the
   // exit animation can play before unmount.
   const [mounted, setMounted] = React.useState<boolean>(props.visible);
+  const reduceMotion = useReducedMotion();
 
   React.useEffect(() => {
     if (props.visible) {
       setMounted(true);
+    }
+    if (reduceMotion) {
+      // #970, DESIGN.md section 9: with reduced motion the sheet shows and
+      // hides at once, and still unmounts after closing.
+      slide.setValue(props.visible ? 1 : 0);
+      if (!props.visible) {
+        setMounted(false);
+      }
+      return;
     }
     Animated.timing(slide, {
       toValue: props.visible ? 1 : 0,
@@ -118,7 +131,7 @@ export function MobileV2BottomSheet(
         setMounted(false);
       }
     });
-  }, [props.visible, slide]);
+  }, [props.visible, reduceMotion, slide]);
 
   // Android hardware-back support (replaces Modal.onRequestClose).
   React.useEffect(() => {
@@ -129,6 +142,49 @@ export function MobileV2BottomSheet(
     });
     return () => sub.remove();
   }, [props.visible, props.onClose]);
+
+  // #1364, DESIGN.md section 9: on web the open sheet is a modal overlay.
+  // Escape closes it through the same path as Android Back, Tab and
+  // Shift+Tab stay inside it, focus moves in on open and returns to the
+  // opening control on close.
+  const panelRef = React.useRef<React.ComponentRef<typeof Animated.View>>(null);
+  const closeFromKeyboard = React.useEffectEvent(() => props.onClose());
+  React.useEffect(() => {
+    if (Platform.OS !== "web" || !props.visible || !mounted) return undefined;
+    const panel = panelRef.current as unknown as HTMLElement | null;
+    if (panel === null) return undefined;
+    const opener = document.activeElement as HTMLElement | null;
+    const focusables = (): HTMLElement[] =>
+      Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.tabIndex >= 0 && !el.hasAttribute("disabled"),
+      );
+    OPEN_WEB_SHEETS.push(panel);
+    (focusables()[0] ?? panel).focus();
+    const onKeyDown = (event: KeyboardEvent): void => {
+      // Only the most recently opened sheet answers the keyboard.
+      if (event.defaultPrevented || OPEN_WEB_SHEETS[OPEN_WEB_SHEETS.length - 1] !== panel) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeFromKeyboard();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      const active = document.activeElement;
+      const inside = active !== panel && active !== null && panel.contains(active);
+      const edge = event.shiftKey ? items[0] : items[items.length - 1];
+      if (items.length === 0 || !inside || active === edge) {
+        event.preventDefault();
+        ((event.shiftKey ? items[items.length - 1] : items[0]) ?? panel).focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      OPEN_WEB_SHEETS.splice(OPEN_WEB_SHEETS.indexOf(panel), 1);
+      if (opener?.isConnected === true) opener.focus();
+    };
+  }, [props.visible, mounted]);
 
   if (!mounted) {
     return null;
@@ -198,6 +254,9 @@ export function MobileV2BottomSheet(
             props.style,
           ]}
           pointerEvents={props.visible ? "auto" : "none"}
+          ref={panelRef}
+          // Not a tab stop; on web this lets focus land on the panel when it holds no control.
+          focusable={false}
         >
           {/* Drag handle — design FxSheet uses the stronger border token
               and a 10px-top / 4px-bottom margin (app-shell.jsx:291). */}
@@ -328,6 +387,10 @@ export function MobileV2BottomSheet(
     </View>
   );
 }
+
+const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
+// Web sheets open now, oldest first.
+const OPEN_WEB_SHEETS: HTMLElement[] = [];
 
 const ABSOLUTE_FILL = {
   position: "absolute" as const,

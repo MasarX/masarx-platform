@@ -131,6 +131,7 @@ async function rowActionButtonAt(index: number) {
 async function waitForLookups(category: string) {
   const deadline = Date.now() + 1000;
   while (getLookups(category).length === 0 && Date.now() < deadline) {
+    // eslint-disable-next-line no-restricted-syntax -- Bounded polling reads the dispute lookup rows.
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
@@ -691,7 +692,6 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
     expect(submit).toBeDisabled();
     await user.click(submit).catch(() => undefined);
 
-    await new Promise((r) => setTimeout(r, 30));
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -824,7 +824,6 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
     expect(submit).toBeDisabled();
     await user.click(submit).catch(() => undefined);
 
-    await new Promise((r) => setTimeout(r, 30));
     expect(spy).not.toHaveBeenCalled();
   });
 

@@ -1,12 +1,16 @@
-import { test as browserTest, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { writeFileSync } from "fs";
+import { expect as browserExpect, test as browserTest, type Locator, type Page, type TestInfo } from "@playwright/test";
 import {
   buildRouteEvidenceEntry,
   captureRouteEvidence,
   isFullyInView,
+  readServedAppSha,
   validateRouteEvidenceOptions,
 } from "../../e2e/utils/evidence";
 
-jest.mock("@playwright/test", () => ({ test: { info: jest.fn() } }));
+jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
+jest.mock("fs", () => ({ writeFileSync: jest.fn() }));
 
 const dashboard = { role: "finance_viewer", route: "/" };
 const viewport = { viewportWidth: 390, viewportHeight: 844, x: 8, y: 16, width: 374, height: 192, ratio: 1 };
@@ -33,6 +37,28 @@ test.each([
   expect(validateRouteEvidenceOptions(options)).toStrictEqual({ role: "dispatcher", route: key });
   for (const ledgerState of ["rows", "empty", undefined]) {
     expect(() => validateRouteEvidenceOptions({ ...options, ledgerState })).toThrow(badArgument);
+  }
+});
+
+test.each(["console", "portal"] as const)("requires a served SHA outside the %s synthetic fixture", (app) => {
+  const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
+  const baseKey = app === "console" ? "CONSOLE_BASE_URL" : "PORTAL_BASE_URL";
+  const shaKey = app === "console" ? "E2E_CONSOLE_SERVED_SHA" : "E2E_PORTAL_SERVED_SHA";
+  const env = jest.replaceProperty(process, "env", {
+    SWEEP_CONSOLE_JOURNEYS: "1",
+    [baseKey]: origin(ports[app]),
+  });
+  try {
+    expect(readServedAppSha(app)).toBeUndefined();
+    process.env[shaKey] = "invalid";
+    expect(() => readServedAppSha(app)).toThrow("FIXTURE_UNAVAILABLE");
+    delete process.env[shaKey];
+    process.env[baseKey] = "https://example.invalid";
+    expect(() => readServedAppSha(app)).toThrow("FIXTURE_UNAVAILABLE");
+    process.env[shaKey] = "a".repeat(40);
+    expect(readServedAppSha(app)).toBe("a".repeat(40));
+  } finally {
+    env.restore();
   }
 });
 
@@ -68,6 +94,83 @@ test("requires a nonempty box fully inside the viewport and free of ancestor cli
   expect(isFullyInView({ ...viewport, y: -1 })).toBe(false);
   expect(isFullyInView({ ...viewport, width: viewport.viewportWidth })).toBe(false);
   expect(isFullyInView({ ...viewport, height: 0 })).toBe(false);
+});
+
+test("captures allowlisted Portal shipment evidence and masks its reference", async () => {
+  const outputPath = (name: string) => name;
+  const attach = jest.fn();
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "phone-dark", use: { colorScheme: "dark" } },
+    outputPath,
+    attach,
+  } as unknown as TestInfo);
+  jest.mocked(browserExpect).mockReturnValue({
+    toHaveAttribute: jest.fn(),
+    toHaveCount: jest.fn(),
+    toBeAttached: jest.fn(),
+  } as unknown as ReturnType<typeof browserExpect>);
+  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValue(viewport) };
+  const sidebar = {
+    locator: jest.fn(),
+    getByTestId: () => ({ getByRole: () => ({ first: () => ({}) }) }),
+  };
+  const identityMask = { count: async () => 1 };
+  const mask = {};
+  const page = {
+    locator: jest.fn((selector: string) => selector === "[data-evidence-mask]" ? mask : identityMask),
+    getByTestId: jest.fn((id: string) => id === "portal-app-shell-sidebar" ? sidebar : {
+      isVisible: async () => true,
+    }),
+    screenshot: jest.fn(),
+  };
+  const checkoutSha = "a".repeat(40);
+  const env = jest.replaceProperty(process, "env", {
+    ...process.env, GITHUB_SHA: checkoutSha, GITHUB_RUN_ID: "123", GITHUB_JOB: "ui",
+  });
+  const options = {
+    role: "sender_user",
+    route: "/resources/shipments",
+    ledgerState: "rows" as const,
+    senderId: randomUUID(),
+    trackingReference: randomUUID(),
+  };
+
+  try {
+    await captureRouteEvidence(page as unknown as Page, assertedLocator as unknown as Locator, options);
+  } finally {
+    env.restore();
+  }
+
+  const image = "sender_user-portal-shipments-phone-dark.png";
+  const record = "sender_user-portal-shipments-phone-dark.json";
+  expect(page.getByTestId.mock.calls).toStrictEqual([
+    ["portal-app-shell-sidebar"], ["portal-app-shell-mobile-open"],
+  ]);
+  expect(page.locator.mock.calls).toStrictEqual([
+    ['[data-evidence-mask="context-identity"]'], ["html"], ["[data-evidence-mask]"],
+  ]);
+  expect(page.screenshot).toHaveBeenCalledWith(expect.objectContaining({
+    path: image, mask: [mask, assertedLocator],
+  }));
+  expect(attach.mock.calls).toStrictEqual([
+    ["route-evidence-image", { path: image, contentType: "image/png" }],
+    ["route-evidence-record", { path: record, contentType: "application/json" }],
+  ]);
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[recordPath, recordJson]] = jest.mocked(writeFileSync).mock.calls;
+  expect(recordPath).toBe(record);
+  expect(JSON.parse(String(recordJson))).toStrictEqual({
+    role: "sender_user",
+    route: "portal-shipments",
+    routePath: "/resources/shipments",
+    variant: "phone-dark",
+    ledgerState: "rows",
+    outcome: "CAPTURED",
+    image,
+    checkoutSha,
+    runId: "123",
+    job: "ui",
+  });
 });
 
 test("fails before taking an image if a required mask is missing", async () => {

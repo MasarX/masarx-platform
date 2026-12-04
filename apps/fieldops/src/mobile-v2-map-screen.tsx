@@ -13,11 +13,12 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -46,6 +47,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2MapAlert {
   readonly id: string;
@@ -436,7 +439,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       {/* Design ScrMap (flow-route.jsx:267) renders the
                           active-stop COD chip as the raw value + ﷼
                           (`{active.cod} ﷼`) — no thousands separator. */}
-                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false })}
+                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}
                   <FxChip theme={theme} dense mono>

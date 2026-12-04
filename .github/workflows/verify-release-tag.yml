@@ -1,0 +1,53 @@
+name: Verify release tag
+
+'on':
+  workflow_call:
+    inputs:
+      candidate_only:
+        description: Require a release-candidate tag for staging
+        type: boolean
+        default: false
+    outputs:
+      sha:
+        value: ${{ jobs.verify.outputs.sha }}
+      kind:
+        value: ${{ jobs.verify.outputs.kind }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      kind: ${{ steps.verify.outputs.kind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            scripts/deploy/require-ci-gate.sh
+            scripts/deploy/verify-release-tag.sh
+          sparse-checkout-cone-mode: false
+      - name: Verify the release tag and required CI check
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ONLY: ${{ inputs.candidate_only }}
+        run: bash scripts/deploy/verify-release-tag.sh

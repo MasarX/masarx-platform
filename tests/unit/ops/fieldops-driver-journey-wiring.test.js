@@ -2,7 +2,6 @@ const { existsSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { parse } = require('yaml');
-const { select } = require('../../../scripts/ci-hosted/changes.cjs');
 
 jest.mock('../../../scripts/utils/load-env.js', () => ({ loadEnv: jest.fn() }));
 
@@ -12,8 +11,11 @@ const read = (file) => readFileSync(path.join(root, file), 'utf8');
 test('the signed-in workflow selects the disposable driver spec', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  const backend = workflow.jobs.fieldops.steps.find((step) => step.id === 'backend');
+  expect(backend.run).toContain('disposable-backend.cjs start --download-signer');
   const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
+  expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
   expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
 
   const env = jest.replaceProperty(process, 'env', { ...journey.env, RUNNER_TEMP: tmpdir() });
@@ -39,40 +41,17 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   }
 });
 
-test('selects the signed-in journey for affected PRs and every merge group', () => {
-  expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
-  expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);
-  expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(false);
-  expect(select(['scripts/ops/workspace/edge-db-jwt.js.bak']).signed_in_browser).toBe(false);
-  expect(select([], 'merge_group').signed_in_browser).toBe(true);
-  expect(select().signed_in_browser).toBe(true);
-});
-
-test('pins every signed-in journey selection path', () => {
-  const changes = read('scripts/ci-hosted/changes.cjs').replace(/\r\n/g, '\n');
-  const inputs = changes.match(/^const signedInBrowserInputs = \[[\s\S]*?^\];$/m)?.[0];
-  expect(inputs).toBe(`const signedInBrowserInputs = [
-  '.github/actions/ci-workspace-dependencies/',
-  '.github/workflows/signed-in-browser.yml',
-  '.nvmrc',
-  'apps/fieldops/',
-  'config/ci/',
-  'package.json',
-  'package-lock.json',
-  'packages/',
-  'playwright.fieldops.config.ts',
-  'scripts/ci-hosted/',
-  'scripts/ci/nightly-local.cjs',
-  'scripts/frontend/',
-  'scripts/ops/ci/',
-  'scripts/ops/mobile/',
-  'scripts/ops/workspace/edge-db-jwt.js',
-  'supabase/config.toml',
-  'supabase/migrations/',
-  'tests/fieldops-e2e/',
-  'tests/integration/helpers/',
-  'tests/utils/',
-];`);
+test('includes the signed-in journey and both Android lanes in the full CI gate', () => {
+  const { jobs } = parse(read('.github/workflows/public-ci.yml'));
+  const signedIn = jobs['signed-in-browser'];
+  const android = jobs['fieldops-android-detox'];
+  expect(signedIn.uses).toBe('./.github/workflows/signed-in-browser.yml');
+  expect(android.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
+  expect(android.with).toEqual({ run_smoke: true, run_writes: true });
+  for (const name of ['signed-in-browser', 'fieldops-android-detox']) {
+    expect(jobs[name].if).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
+    expect(jobs['ci-gate'].needs).toContain(name);
+  }
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {

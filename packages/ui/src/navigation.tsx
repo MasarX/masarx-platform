@@ -6,6 +6,7 @@ import { normalizePath } from "./navigation-paths";
 import { PinIcon, SectionIcon } from "./icons";
 import { resolveNavigationDisabledReason } from "./navigation-disabled-reason";
 import { resolveSafeAppBasePath } from "./url-guard";
+import { focusRingClasses } from "./form-classes";
 
 export type NavigationItem = {
   id: string;
@@ -129,7 +130,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
   const favoriteButton = canToggleFavorite ? (
     <button
       type="button"
-      className="min-h-[32px] min-w-[32px] rounded-md px-2 text-ui-muted opacity-100 transition hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ui-paper lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+      className={`min-h-[32px] min-w-[32px] rounded-md px-2 text-ui-muted opacity-100 transition hover:text-ui-ink ${focusRingClasses} lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100`}
       aria-pressed={isFavorite}
       aria-label={favoriteActionAria}
       title={favoriteActionLabel}
@@ -147,7 +148,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       {labelNode}
       {disabledReason ? (
-        <span className="text-[10px] text-ui-muted">{disabledReason}</span>
+        <span className="text-xs text-ui-muted">{disabledReason}</span>
       ) : null}
     </div>
   );
@@ -230,7 +231,7 @@ export function Navigation({
         data-testid="navigation-pending"
       >
         <div className="space-y-2">
-          <p className="text-[11px] font-medium text-ui-muted">
+          <p className="text-xs font-medium text-ui-muted">
             {t("pendingLabel")}
           </p>
           <p className="text-sm text-ui-muted">
@@ -271,7 +272,7 @@ export function Navigation({
   );
 
   return (
-    <nav className="space-y-6" aria-label={t.has?.("mainLabel") ? t("mainLabel") : "Navigation"} data-testid="navigation-list">
+    <nav className="space-y-6" aria-label={t("mainLabel")} data-testid="navigation-list">
       {sections.map((section) => {
         const isCollapsed = Boolean(
           collapsedSections?.includes(section.id)
@@ -296,7 +297,7 @@ export function Navigation({
               {onToggleSection ? (
                 <button
                   type="button"
-                  className="rounded px-2 py-1 text-[11px] font-medium text-ui-muted transition hover:text-ui-ink"
+                  className="rounded px-2 py-1 text-xs font-medium text-ui-muted transition hover:text-ui-ink"
                   aria-expanded={!isCollapsed}
                   aria-controls={contentId}
                   aria-label={toggleAria}

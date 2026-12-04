@@ -1,15 +1,28 @@
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence } from "./utils/evidence";
+import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const route = "/resources/shipments";
 
-for (const state of ["rows", "empty"] as const) {
+for (const state of ["rows", "other-rows", "empty"] as const) {
   test(`Portal sender sees the loaded shipment list (${state})`, async ({ context }) => {
-    const { page, scopeId, reference } = await strictPortalSenderSignIn(context, state);
-    const scope = page.getByTestId("ui-context-strip-scope").getByText(`sender ${scopeId}`, { exact: true });
+    const servedSha = readServedAppSha("portal");
+    const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
+    const assertSenderScope = async () => {
+      const details = page.getByTestId("ui-context-strip-details-modal");
+      const valueFor = (label: string) => details.locator("dl > div").filter({
+        has: page.locator("dt").and(page.getByText(label, { exact: true })),
+      }).locator("dd");
+
+      await page.getByTestId("ui-context-strip-details-trigger").click();
+      await expect(details).toBeVisible();
+      await expect(valueFor("Scope type")).toHaveText("sender");
+      expect((await valueFor("Scope id").getAttribute("title")) === scopeId).toBe(true);
+      await details.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(details).toHaveCount(0);
+    };
     const ready = page.getByRole("main").getByTestId("portal-resource-ready");
     const references = ready.locator('[data-column-key="tracking_number"]');
     const content = reference
@@ -17,21 +30,27 @@ for (const state of ["rows", "empty"] as const) {
       : ready.getByRole("status").getByText("No records returned for this resource.", { exact: true });
 
     try {
-      await expect(scope).toBeVisible();
+      await assertSenderScope();
       const target = new URL(route, page.url()).href;
       await page.goto(target, { waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(target);
-      await expect(scope).toBeVisible();
+      await assertSenderScope();
       await expect(ready).toBeVisible();
       await expect(content).toBeVisible();
       await expect(references).toHaveCount(reference ? 1 : 0);
+      if (excludedReference) {
+        await expect(references.getByText(excludedReference, { exact: true })).toHaveCount(0);
+      }
       const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
       await expect(blocker.filter({ visible: true })).toHaveCount(0);
       await expect(page.getByTestId("portal-resource-create-action")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
     } catch {
       throw new Error("ROUTE_ASSERTION_FAILED/portal-shipments-" + state);
     }
 
-    await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state });
+    if (state !== "other-rows") {
+      await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state, servedSha });
+    }
   });
 }

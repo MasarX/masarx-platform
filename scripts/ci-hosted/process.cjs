@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { sanitize, environmentSecrets, failureDetails } = require('./diagnostics.cjs');
+const TERMINATE_GRACE_MS = 5000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function retry(label, action, wait = sleep, { attempts = 3, retryable = () => true, quiet = false } = {}) {
@@ -43,7 +44,7 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
         try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal); } catch {}
       };
       kill('SIGTERM');
-      killTimer = setTimeout(() => kill('SIGKILL'), 5000);
+      killTimer = setTimeout(() => kill('SIGKILL'), TERMINATE_GRACE_MS);
     };
     const touch = () => {
       if (!idleMs || stopped) return;
@@ -102,8 +103,11 @@ function writeReport(file, report) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     const table = report.stages.map(s => `| ${s.name} | ${s.startedAt} | ${s.endedAt} | ${(s.durationMs / 1000).toFixed(3)} | ${s.status} |`).join('\n');
     const { stages, failure, ...counts } = report;
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${report.shard ? `pgTAP ${report.shard}` : 'Database build'}\n\n| Stage | Start UTC | End UTC | Seconds | Result |\n|---|---|---|---:|---|\n${table}\n\n<pre>${sanitize(JSON.stringify(counts, null, 2)).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>\n${failure ? '\nFailure: see the complete sanitized log and diagnostic artifact.\n' : ''}`);
+    const html = value => sanitize(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const failureText = failure?.integrationSuite === undefined
+      ? 'see the complete sanitized log and diagnostic artifact.' : failure.message;
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${report.shard ? `pgTAP ${report.shard}` : 'Database build'}\n\n| Stage | Start UTC | End UTC | Seconds | Result |\n|---|---|---|---:|---|\n${table}\n\n<pre>${html(JSON.stringify(counts, null, 2))}</pre>\n${failure ? `\nFailure: ${html(failureText)}\n` : ''}`);
   }
 }
 
-module.exports = { run, retry, stage, writeReport, lines };
+module.exports = { run, retry, stage, writeReport, lines, TERMINATE_GRACE_MS };

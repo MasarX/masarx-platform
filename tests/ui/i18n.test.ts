@@ -24,21 +24,18 @@ describe("createUiTranslator", () => {
       }
     }
   });
-  it("preserves English fallback copy with valid RTL prefixes in repaired shared messages", () => {
+  it("renders approved Arabic with valid RTL prefixes in repaired shared messages", () => {
     const t = createUiTranslator("ui", { locale: "ar", messages: arMessages });
-    for (const [namespace, keys] of [
-      ["contextStrip", ["copyAria"]],
-      ["resourcePage.blocked", ["title", "action"]],
-      ["resourceTable.paging", ["title"]],
+    const en = createUiTranslator("ui", { locale: "en", messages: enMessages });
+    const values = { label: "User", count: 3, total: 5 };
+    for (const [path, expected] of [
+      ["contextStrip.copyAria", "نسخ User"],
+      ["resourcePage.blocked.title", "عرض المورد غير متاح لدورك."],
+      ["resourcePage.blocked.action", "اطلب الوصول من مسؤول مؤسستك، ثم حدّث الصفحة."],
+      ["resourceTable.paging.title", "ترقيم الصفحات"],
     ] as const) {
-      for (const key of keys) {
-        const path = `${namespace}.${key}`;
-        const english = path.split(".").reduce<unknown>((value, segment) =>
-          (value as Record<string, unknown>)[segment], enMessages.ui) as string;
-        const values = { label: "User", count: 3, total: 5 };
-        expect(t(path, values)).toBe(`\u200F${english.replace(/\{(label|count|total)\}/g,
-          (_, name: keyof typeof values) => String(values[name]))}`);
-      }
+      expect(t(path, values)).toBe(expected);
+      expect(t(path, values).replace(/^\u200F/, "")).not.toBe(en(path, values));
     }
   });
 
@@ -76,7 +73,7 @@ describe("createUiTranslator", () => {
       ["commandCatalog.filters.accessMissing", "صلاحية مفقودة"],
       ["commandCatalog.filters.accessNone", "لا تتطلب صلاحية"],
       ["commandCatalog.summary.available", "الأوامر المتاحة: 3"],
-      ["commandCatalog.summary.filtered", "عرض 3 من أصل 5 أمرًا"],
+      ["commandCatalog.summary.filtered", "عرض 3 من أصل 5 أوامر"],
       ["commandCatalog.summary.filteredEmpty", "لا تطابق أي أوامر المرشحات الحالية."],
       ["commandCatalog.summary.capabilityBlocked", "تتطلب جميع الأوامر صلاحيات غير متاحة في هذا النطاق."],
       ["commandCatalog.fields.requiredCapability", "الصلاحية المطلوبة"],
@@ -156,7 +153,7 @@ describe("createUiTranslator", () => {
       expect(t(key)).toBe(expected);
       expect(t(key)).not.toMatch(/\uFFFD|\?{2,}/);
     }
-    expect(t("searchResultsLabel", { count: 3 })).toBe("3 نتيجة");
+    expect(t("searchResultsLabel", { count: 3 })).toBe("3 نتائج");
     expect(t("collapseSectionAria", { section: "الإعدادات" })).toBe("طي قسم الإعدادات");
     expect(t("expandSectionAria", { section: "الإعدادات" })).toBe("توسيع قسم الإعدادات");
   });
@@ -178,7 +175,8 @@ describe("createUiTranslator", () => {
       messages: arMessages,
     });
 
-    expect(t("workflowFirst")).toBe("\u200FWorkflow-first");
+    expect(t("workflowFirst")).toBe("قائم على سير العمل");
+    expect(t("workflowFirst").replace(/^\u200F/, "")).not.toBe(enMessages.ui.common.workflowFirst);
   });
 
   it("localizes plain-language shipment search while retaining activity-reference access wording", () => {

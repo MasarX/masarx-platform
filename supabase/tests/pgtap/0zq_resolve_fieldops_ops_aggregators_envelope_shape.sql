@@ -25,7 +25,7 @@
 --     so ladder tables remain untouched on rollback.
 
 BEGIN;
-SELECT plan(42);
+SELECT plan(65);
 
 -- ===========================================================================
 -- Synthetic auth session: bind a deterministic user uuid and authenticated
@@ -272,8 +272,8 @@ SELECT is(
 
 SELECT bag_eq(
   $$ SELECT k FROM jsonb_object_keys(api.resolve_fieldops_cash_drop_v1()) k $$,
-  $$ VALUES ('expected_sar'),('safe_location'),('latest_drop') $$,
-  'cash_drop envelope keys: expected_sar, safe_location, latest_drop'
+  $$ VALUES ('expected_sar'),('safe_location'),('latest_drop'),('route_cash_totals') $$,
+  'cash_drop envelope keys include legacy fields and the route cash totals'
 );
 
 -- ===========================================================================
@@ -530,9 +530,211 @@ BEGIN
     'eod recon submit rejects a route not assigned to the Mobile V2 caller'
   );
 
+  INSERT INTO public.shipment_actions (
+    id, shipment_id, organization_id, client_id, action_type, action_category,
+    canonical_status, action_data, timestamp, performed_by_system
+  )
+  VALUES (
+    gen_random_uuid(), v_ship_open, v_org, v_client, 'delivery_completed', 'delivery',
+    'delivered', jsonb_build_object(
+      'route_stop_id', v_stop_open::text,
+      'delivery_completion', jsonb_build_object(
+        'payment_collection', jsonb_build_object('collected_amount', 40.25, 'currency', 'AED')
+      )
+    ), now(), 'fieldops_mobile_v2_pgtap'
+  );
+  PERFORM set_config(
+    'pgtap.eor_mixed_recon',
+    (api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run))->'recon')::text,
+    true
+  );
+  PERFORM set_config('pgtap.eor_mixed_driver', v_driver::text, true);
+  PERFORM set_config('pgtap.eor_mixed_other_route', v_foreign_run::text, true);
+
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
 END $$;
+
+-- The writer timestamps decisions by statement, so submit the new snapshot
+-- in a separate statement from the existing legacy reconciliation.
+DO $$
+DECLARE
+  v_run UUID := (current_setting('pgtap.eor_mixed_recon')::jsonb->>'route_run_id')::uuid;
+  v_foreign_run UUID := current_setting('pgtap.eor_mixed_other_route')::uuid;
+  v_mixed_cash JSONB;
+  v_mixed_submit JSONB;
+  v_mixed_key UUID := gen_random_uuid();
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', current_setting('pgtap.eor_mixed_driver'), true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  v_mixed_cash := jsonb_set(
+    jsonb_set(current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency', '{0,counted}', '35.25'),
+    '{1,counted}', '130.50'
+  );
+  v_mixed_submit := api.submit_fieldops_eod_recon_v2(3, 0, v_mixed_cash, 'synced', v_mixed_key, v_run);
+  PERFORM set_config('pgtap.eor_mixed_submit', v_mixed_submit::text, true);
+  PERFORM set_config(
+    'pgtap.eor_mixed_saved',
+    (api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run))->'last_recon')::text,
+    true
+  );
+  PERFORM set_config(
+    'pgtap.eor_mixed_replay',
+    api.submit_fieldops_eod_recon_v2(3, 0, v_mixed_cash, 'synced', v_mixed_key, v_run)::text,
+    true
+  );
+
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           v_mixed_cash, 'synced', gen_random_uuid(), v_foreign_run),
+    '42501', NULL, 'currency reconciliation rejects another driver route'
+  );
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           v_mixed_cash || v_mixed_cash, 'synced', gen_random_uuid(), v_run),
+    '22023', NULL, 'currency reconciliation rejects duplicate currency entries'
+  );
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           '[]', 'synced', v_mixed_key, v_run),
+    '22023', NULL, 'currency reconciliation rejects a replay with altered cash amounts'
+  );
+
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+END $$;
+
+SELECT is(
+  current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency',
+  '[{"currency":"AED","declared":40.25,"counted":40.25},{"currency":"SAR","declared":125.50,"counted":125.50}]'::jsonb,
+  'EOR reconciliation keeps collected amounts separate by currency'
+);
+
+SELECT is(
+  (current_setting('pgtap.eor_mixed_recon')::jsonb->>'cash_declared')::numeric,
+  165.75::numeric,
+  'EOR legacy scalar remains compatible with the previous FieldOps release'
+);
+SELECT is(
+  current_setting('pgtap.eor_mixed_submit')::jsonb->>'state',
+  'with_variances',
+  'opposite variances in different currencies do not cancel'
+);
+SELECT is(
+  current_setting('pgtap.eor_mixed_saved')::jsonb->'cash_by_currency',
+  '[{"currency":"AED","declared":40.25,"counted":35.25},{"currency":"SAR","declared":125.50,"counted":130.50}]'::jsonb,
+  'EOR saved reconciliation reads back both currencies with their counted amounts'
+);
+SELECT is(
+  current_setting('pgtap.eor_mixed_replay')::jsonb->>'decision_log_id',
+  current_setting('pgtap.eor_mixed_submit')::jsonb->>'decision_log_id',
+  'currency reconciliation replays the same decision id'
+);
+
+-- Read only the scalar fields that the previous FieldOps release consumes.
+SELECT is(
+  (SELECT jsonb_agg(saved->field ORDER BY ordinal)
+     FROM (SELECT current_setting('pgtap.eor_mixed_saved')::jsonb AS saved) AS recon
+     CROSS JOIN unnest(ARRAY['cash_declared', 'cash_counted', 'cash_variance']) WITH ORDINALITY AS legacy(field, ordinal)),
+  '[165.75, 165.75, 0]'::jsonb,
+  'previous FieldOps reads the v1 amounts from a saved mixed-currency reconciliation'
+);
+
+DO $$
+DECLARE
+  v_run UUID := (current_setting('pgtap.eor_mixed_recon')::jsonb->>'route_run_id')::uuid;
+  v_mixed_cash JSONB := current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency';
+  v_driver UUID := current_setting('pgtap.eor_mixed_driver')::uuid;
+  v_org UUID;
+  v_ship UUID;
+  v_eor JSONB;
+  v_submit JSONB;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  SELECT rs.organization_id, rs.shipment_id INTO STRICT v_org, v_ship
+    FROM public.route_stops rs
+   WHERE rs.route_run_id = v_run AND rs.sequence_order = 2;
+
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           jsonb_set(v_mixed_cash, '{0,counted}', 'null'), 'synced', gen_random_uuid(), v_run),
+    '22023', 'submit_fieldops_eod_recon_v2: counted cash is missing',
+    'unknown counted cash without a stored handover is refused'
+  );
+
+  UPDATE public.shipments SET cod_currency = 'AED' WHERE id = v_ship AND organization_id = v_org;
+  UPDATE public.shipment_actions
+     SET action_data = action_data #- '{delivery_completion,payment_collection,currency}'
+   WHERE shipment_id = v_ship AND organization_id = v_org;
+  v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
+  PERFORM is(v_eor #> '{recon,cash_by_currency}', v_mixed_cash, 'EOR uses the COD view shipment currency fallback');
+
+  UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship AND organization_id = v_org;
+  v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
+  PERFORM is(v_eor #> '{recon,cash_by_currency}', 'null'::jsonb, 'currency-less collections have no attributed breakdown');
+  PERFORM is(v_eor #>> '{checklist,1,sub}', '165.75 collected', 'previous FieldOps still sees the collected amount when currency is missing');
+  PERFORM throws_ok(
+    format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
+           '[]', 'synced', gen_random_uuid(), v_run),
+    '22023', 'submit_fieldops_eod_recon_v2: route cash currency is missing',
+    'v2 refuses reconciliation while a collection currency is missing'
+  );
+
+  UPDATE public.shipments SET cod_currency = 'AED' WHERE id = v_ship AND organization_id = v_org;
+  PERFORM api.sign_fieldops_cash_drop_v1(120, 120, NULL, NULL, gen_random_uuid());
+  v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
+  PERFORM is(v_eor #> '{recon,cash_by_currency}',
+    '[{"currency":"AED","declared":40.25,"counted":null},{"currency":"SAR","declared":125.50,"counted":null}]'::jsonb,
+    'a legacy count is left unattributed on a mixed-currency route');
+  PERFORM is((v_eor #>> '{recon,legacy_cash_counted}')::numeric, 120::numeric,
+    'the stored legacy count is still available to display');
+
+  v_submit := api.submit_fieldops_eod_recon_v2(3, 0, v_eor #> '{recon,cash_by_currency}', 'synced', gen_random_uuid(), v_run);
+  v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
+  PERFORM is(
+    jsonb_build_array(
+      v_eor #> '{last_recon,cash_declared}', v_eor #> '{last_recon,cash_counted}',
+      v_eor #> '{last_recon,cash_variance}', v_eor #> '{last_recon,legacy_cash_counted}'
+    ),
+    '[165.75, 120, -45.75, 120]'::jsonb,
+    'v2 preserves the previous-release figures and the stored count when per-currency counts are unknown'
+  );
+  PERFORM is(v_submit->>'state', 'with_variances', 'an unattributed handover never saves as clean');
+
+  UPDATE public.shipment_actions
+     SET action_data = action_data #- '{delivery_completion,payment_collection,collected_amount}'
+   WHERE shipment_id = v_ship AND organization_id = v_org;
+  v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
+  PERFORM is(v_eor #> '{recon,cash_by_currency}',
+    '[{"currency":"SAR","declared":125.50,"counted":120}]'::jsonb,
+    'a single-currency route retains the historical counted cash in its only bucket');
+
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+END $$;
+
+SET LOCAL ROLE anon;
+SELECT throws_ok(
+  'SELECT api.submit_fieldops_eod_recon_v2(0, 0, ''[]'', ''synced'', NULL, NULL)',
+  '42501', 'permission denied for function submit_fieldops_eod_recon_v2',
+  'anon cannot execute the api v2 reconciliation wrapper'
+);
+SELECT throws_ok(
+  'SELECT public.submit_fieldops_eod_recon_v2(0, 0, ''[]'', ''synced'', NULL, NULL)',
+  '42501', 'permission denied for schema public',
+  'anon cannot execute the public v2 reconciliation RPC'
+);
+RESET ROLE;
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'api.submit_fieldops_eod_recon_v2(integer,integer,jsonb,text,uuid,uuid)', 'EXECUTE'),
+  'anon lacks EXECUTE on the api v2 reconciliation wrapper'
+);
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.submit_fieldops_eod_recon_v2(integer,integer,jsonb,text,uuid,uuid)', 'EXECUTE'),
+  'anon lacks EXECUTE on the public v2 reconciliation RPC'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

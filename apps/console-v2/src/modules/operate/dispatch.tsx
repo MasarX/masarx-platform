@@ -81,7 +81,7 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -95,7 +95,7 @@ import {
   type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -216,23 +216,23 @@ interface DispatchRefreshSnapshot {
 export function routeStopLoadScanStatus(
   stop: Pick<RouteStopRow, 'load_scan_count' | 'load_scan_status' | 'last_load_scanned_at'>,
   t: Translate = englishT,
-): { label: string; tone: ChipKind; detail: string | null } {
+  tCount: ReturnType<typeof useI18n>['tCount'] = (path, count) => fill(t(`${path}.other`), { count }),
+): { label: string; tone: ChipKind; scannedAt: string | null } {
   const count = Number(stop.load_scan_count ?? 0);
   const rawStatus = String(stop.load_scan_status ?? '').trim().toLowerCase();
-  const last = stop.last_load_scanned_at
-    ? new Date(stop.last_load_scanned_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : null;
+  // The caller formats the instant in the app locale.
+  const last = stop.last_load_scanned_at ?? null;
 
   if (rawStatus.includes('duplicate')) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.duplicateCount'), { n: count }) : t('dispatch.loadScan.duplicate'), tone: 'warn', detail: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
   }
   if (rawStatus.includes('scanned') || rawStatus.includes('clear') || count > 0) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.scannedCount'), { n: count }) : t('dispatch.loadScan.scanned'), tone: 'good', detail: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
   }
   if (rawStatus.includes('unexpected')) {
-    return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', detail: last };
+    return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', scannedAt: last };
   }
-  return { label: t('dispatch.loadScan.missing'), tone: 'neutral', detail: null };
+  return { label: t('dispatch.loadScan.missing'), tone: 'neutral', scannedAt: null };
 }
 
 export function routeStopDeliveryOption(
@@ -1313,7 +1313,7 @@ const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
-  const { t } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
   const { scope, user } = useIdentity();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
@@ -1680,15 +1680,17 @@ export function DispatchModule() {
     [assignmentByRunId],
   );
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('route_stop') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
     const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
     setSelectedStops(new Set([stop.id]));
-  }, [stops]);
+  }, [focusParam, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
@@ -1996,7 +1998,7 @@ export function DispatchModule() {
   const departureGateHint =
     departureGateStatus === 'confirmed'
       ? fill(t('dispatch.gate.confirmedAt'), {
-        time: new Date(activeDepartureConfirmedAt ?? '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        time: fmtTime(activeDepartureConfirmedAt ?? '', HOUR_MINUTE),
       })
       : departureGateStatus === 'clear'
       ? fill(t('dispatch.gate.matched'), { scanned: activeScanOutGate?.scanned ?? 0, expected: activeScanOutGate?.expected ?? 0 })
@@ -2270,7 +2272,7 @@ export function DispatchModule() {
       pushToast(
         fill(t('dispatch.toast.departureConfirmed'), {
           run: routeRunLabel(activeRun.id),
-          time: new Date(res.departure_confirmed_at).toLocaleTimeString(),
+          time: fmtTime(res.departure_confirmed_at, { hour: 'numeric', minute: '2-digit', second: '2-digit' }),
         }),
         'good',
       );
@@ -2684,7 +2686,7 @@ export function DispatchModule() {
   function formatContextDate(value: unknown): string {
     if (!value) return '—';
     const date = new Date(String(value));
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? String(value) : fmtDateTime(date, NUMERIC_DATE_TIME);
   }
 
   function linkedShipmentButtons(linkedStops: RouteStopRow[], emptyLabel: string): ReactNode {
@@ -2698,7 +2700,7 @@ export function DispatchModule() {
           .sort((a, b) => a.sequence_order - b.sequence_order)
           .map((stop) => {
             const shipment = activeShipmentCodById.get(stop.shipment_id);
-            const scan = routeStopLoadScanStatus(stop, t);
+            const scan = routeStopLoadScanStatus(stop, t, tCount);
             return (
               <div
                 key={stop.id}
@@ -3880,7 +3882,7 @@ export function DispatchModule() {
                       {r.planned_start_at ? (
                         <span className="mono">
                           {fill(t('dispatch.runs.start'), {
-                            time: new Date(r.planned_start_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                            time: fmtTime(r.planned_start_at, HOUR_MINUTE),
                           })}
                         </span>
                       ) : null}
@@ -4088,13 +4090,13 @@ export function DispatchModule() {
                             departureConfirmedAt: activeDepartureConfirmedAt,
                             pending: transitionTaskMutation.isPending,
                           }, t);
-                          const loadScan = routeStopLoadScanStatus(s, t);
+                          const loadScan = routeStopLoadScanStatus(s, t, tCount);
                           const deliveryOption = routeStopDeliveryOption(s, t);
                           const start = s.planned_window_start_at
-                            ? new Date(s.planned_window_start_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                            ? fmtTime(s.planned_window_start_at, HOUR_MINUTE)
                             : '—';
                           const end = s.planned_window_end_at
-                            ? new Date(s.planned_window_end_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                            ? fmtTime(s.planned_window_end_at, HOUR_MINUTE)
                             : '—';
                           return (
                             <tr
@@ -4155,11 +4157,11 @@ export function DispatchModule() {
                                 ) : null}
                               </td>
                               <td className="mono">{`${start}–${end}`}</td>
-                              <td className="cell-num mono">{stopCod != null ? String(stopCod) : '—'}</td>
+                              <td className="cell-num mono">{stopCod != null ? fmtCurrency(stopCod) : '—'}</td>
                               <td>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                   <Chip size="xs" kind={loadScan.tone} label={loadScan.label} />
-                                  {loadScan.detail ? <span className="mono state__hint">{loadScan.detail}</span> : null}
+                                  {loadScan.scannedAt ? <span className="mono state__hint">{fmtTime(loadScan.scannedAt, HOUR_MINUTE)}</span> : null}
                                   <Button
                                     label={t('dispatch.stops.scanLoad')}
                                     iconName="scan"
@@ -4246,7 +4248,7 @@ export function DispatchModule() {
                     meta={
                       activeRun.planned_start_at
                         ? fill(t('dispatch.runs.start'), {
-                          time: new Date(activeRun.planned_start_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                          time: fmtTime(activeRun.planned_start_at, HOUR_MINUTE),
                         })
                         : undefined
                     }
@@ -4426,7 +4428,7 @@ function RouteAssignmentInsight({
   isResponding?: boolean;
   onRespond?: (action: RouteAssignmentResponseAction) => void;
 }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const match = rows.find((r) => r.route_run_id === runId);
   if (!match) {
     return (
@@ -4450,10 +4452,10 @@ function RouteAssignmentInsight({
   const actions = routeAssignmentResponseActions(match.assignment_status);
   const responseRows = [
     match.acknowledged_at
-      ? fill(t('dispatch.assignment.acknowledged'), { time: new Date(match.acknowledged_at).toLocaleString() })
+      ? fill(t('dispatch.assignment.acknowledged'), { time: fmtDateTime(match.acknowledged_at, NUMERIC_DATE_TIME) })
       : null,
-    match.accepted_at ? fill(t('dispatch.assignment.accepted'), { time: new Date(match.accepted_at).toLocaleString() }) : null,
-    match.refused_at ? fill(t('dispatch.assignment.refused'), { time: new Date(match.refused_at).toLocaleString() }) : null,
+    match.accepted_at ? fill(t('dispatch.assignment.accepted'), { time: fmtDateTime(match.accepted_at, NUMERIC_DATE_TIME) }) : null,
+    match.refused_at ? fill(t('dispatch.assignment.refused'), { time: fmtDateTime(match.refused_at, NUMERIC_DATE_TIME) }) : null,
     match.refusal_reason ? fill(t('dispatch.assignment.reason'), { reason: match.refusal_reason }) : null,
     match.response_notes ? fill(t('dispatch.assignment.notes'), { notes: match.response_notes }) : null,
   ].filter((row): row is string => Boolean(row));
