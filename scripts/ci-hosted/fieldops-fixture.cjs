@@ -76,7 +76,21 @@ async function seed(db, values, stage) {
   await createUser(db, organizationId, drivers[1].email, {
     id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
   });
+  stage('seed generated warehouse operator');
+  const loader = await createFieldOpsAccount(service, 'Synthetic Loader');
+  loader.bay = 'CI-BAY-' + randomUUID().slice(0, 8).toUpperCase();
+  await createUser(db, organizationId, loader.email, {
+    id: loader.id, userType: 'driver', rbacTemplateKey: 'warehouse_operator', fullName: loader.fullName,
+  });
   await setServiceContext(db, operatorUserId, organizationId);
+  const { rows: loaderRoles } = await db.query(
+    `SELECT r.key, r.metadata->>'mobile_v2_role' AS persona
+       FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r
+         ON r.id = a.role_id AND r.organization_id = a.organization_id
+      WHERE a.user_id = $1 AND a.organization_id = $2 AND a.revoked_at IS NULL AND r.is_active`,
+    [loader.id, organizationId],
+  );
+  assert.deepEqual(loaderRoles, [{ key: 'warehouse_operator', persona: 'loader' }]);
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
@@ -106,8 +120,11 @@ async function seed(db, values, stage) {
     const defaults = policyDefaults.filter(row => row.category === category);
     assert.equal(defaults.length, 1);
     const [{ cached_value: value, schema_version: version }] = defaults;
+    const policy = category === 'mobile_loader_policy'
+      ? { ...value, session_context: { bay: loader.bay } }
+      : value;
     stage('seed generated tenant policy ' + category);
-    policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, value, version);
+    policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, policy, version);
   }
 
   stage('seed generated proof handover mode');
@@ -199,7 +216,7 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode, rider };
+  return { organizationId, branchId, operatorUserId, drivers, loader, policies, handoverMode, rider };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
