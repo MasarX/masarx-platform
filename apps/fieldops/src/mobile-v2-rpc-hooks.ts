@@ -2556,6 +2556,7 @@ export function parseHubPickupList(raw: unknown): ReadonlyArray<MobileV2HubPicku
         parcels: typeof row.parcels === "number" && Number.isFinite(row.parcels) ? Math.max(0, Math.round(row.parcels)) : 0,
         codSar: typeof row.codSar === "number" && Number.isFinite(row.codSar) ? Math.max(0, row.codSar) : 0,
         codCurrency: typeof row.codCurrency === "string" ? row.codCurrency : undefined,
+        hasReleasePermission: row.hasReleasePermission === true || row.canRelease === true,
         canRelease: row.canRelease === true,
         codeIssue: typeof row.codeIssue === "string" && Object.hasOwn(getStrings("en").hubPickup.codeIssues, row.codeIssue)
           ? row.codeIssue as MobileV2HubPickupQueueItem["codeIssue"]

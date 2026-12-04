@@ -5365,13 +5365,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   setHubPickupOtp("");
                 }}
                 onOtpChange={setHubPickupOtp}
-                onScanId={() => {
-                  // B1 fix: open the REAL scan surface for the customer
-                  // ID scan instead of a fabricated "ID scanned" success
-                  // (which previously also falsely flipped the release
-                  // path to "OTP not required").
-                  setActiveTabId("mobile-scan");
-                }}
                 onRefreshQueue={() => { void hubPickupRpc.refetch(); }}
                 retryingCode={retryHubPickupCodeMutation.isPending}
                 releasing={releaseHubPickupMutation.isPending}
@@ -5400,8 +5393,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   // B1: COD collection at the desk is settled by the
                   // release flow below (release_fieldops_hub_pickup_v1);
                   // there is no separate collect-COD RPC, so this no
-                  // longer shows a standalone fabricated "COD collected"
-                  // toast — the driver collects, then releases.
+                  // longer shows a standalone "COD collected" toast.
                   setToast({
                     id: `hp-cod-${Date.now()}`,
                     message: strings.hubPickup.collectBeforeRelease,
@@ -5455,17 +5447,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       },
                     },
                   );
-                }}
-                onNotPresent={() => {
-                  if (activeId === null) return;
-                  setHubPickupResolved((prev) => {
-                    const next = new Set(prev);
-                    next.add(activeId);
-                    return next;
-                  });
-                  setHubPickupActiveId(null);
-                  setHubPickupOtp("");
-                  setToast({ id: `hp-np-${Date.now()}`, message: strings.hubPickup.rescheduled, kind: "info" });
                 }}
               />
               </MobileV2ListStateView>

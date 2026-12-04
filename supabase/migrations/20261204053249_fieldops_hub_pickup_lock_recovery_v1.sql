@@ -70,6 +70,7 @@ BEGIN
       jsonb_build_object('id', h.id, 'customer', COALESCE(r.name, s.tracking_number),
         'phone', public.public_tracking_mask_phone_v1(r.phone_number, 4), 'parcels', s.box_count,
         'codSar', COALESCE(s.cod_amount, 0), 'codCurrency', s.cod_currency,
+        'hasReleasePermission', release_branch.id IS NOT NULL,
         'canRelease', COALESCE(release_branch.id IS NOT NULL AND code.issue IS NULL AND oc.status = 'completed'
           AND h.recipient_id = r.id, false),
         'codeIssue', code.issue,

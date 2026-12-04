@@ -2,8 +2,8 @@
 // flow-network-extras.jsx ScrHubPickup. Counter-staff workflow for
 // self-collect: horizontal customer queue strip at top, selected item
 // detail card (self-collect badge, parcels/COD stat strip), verify
-// recipient card (scan ID + OTP entry + resend), and stacked actions
-// (collect COD if any, release parcels, customer-not-present).
+// recipient card (code entry and delivery or recovery), then COD
+// collection and parcel release for authorized counter staff.
 //
 // The desktop source uses a two-pane grid; mobile parity uses a
 // horizontal queue strip + vertical detail stack so single-handed
@@ -45,6 +45,7 @@ export interface MobileV2HubPickupQueueItem {
   readonly parcels: number;
   readonly codSar: number;
   readonly codCurrency?: string;
+  readonly hasReleasePermission?: boolean;
   readonly canRelease?: boolean;
   readonly codeIssue?: keyof StringsSchema["hubPickup"]["codeIssues"];
   readonly canRetryCode?: boolean;
@@ -65,14 +66,12 @@ export interface MobileV2HubPickupScreenProps {
   readonly currency?: string;
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
-  readonly onScanId?: () => void;
   readonly onRetryCode?: (item: MobileV2HubPickupQueueItem) => void;
   readonly retryingCode?: boolean;
   readonly releasing?: boolean;
   readonly onRefreshQueue?: () => void;
   readonly onCollectCod?: () => void;
   readonly onRelease?: () => void;
-  readonly onNotPresent?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -100,9 +99,24 @@ export function MobileV2HubPickupScreen(
     [locale, parcelCount],
   );
   const collectLabel = strings.collectAmount.replace("{amount}", codAmount);
-  const codeActionLabel = active?.codeRecoveryChallengeId ? strings.recoverCode
-    : active?.codeReissueDispatchId ? strings.reissueCode
-    : active?.codeIssue === "intake_actor_not_authorized" ? strings.sendCode : strings.retryCode;
+  const hasReleasePermission = active?.hasReleasePermission === true;
+  const actionInProgress = props.releasing === true || props.retryingCode === true;
+  const releaseDisabled = active?.canRelease !== true || actionInProgress;
+  const codeIssue = active?.codeIssue;
+  const canSendCode = props.onRetryCode !== undefined &&
+    Boolean(active?.canRetryCode || active?.codeReissueDispatchId || active?.codeRecoveryChallengeId);
+  const canRecoverCode = canSendCode && Boolean(active?.codeRecoveryChallengeId);
+  const codeActionLabel = canRecoverCode ? strings.recoverCode
+    : active?.codeReissueDispatchId || codeIssue === "code_reissue_required" ? strings.reissueCode
+    : codeIssue === "intake_actor_not_authorized" ? strings.sendCode : strings.retryCode;
+  const codeStatus = canRecoverCode ? strings.verifyRecipientBeforeRecovery
+    : codeIssue ? strings.codeIssues[codeIssue]
+    : active?.codePending ? strings.codePending
+    : canSendCode && active?.codeReissueDispatchId ? strings.codeNotReceived
+    : !hasReleasePermission ? strings.askDeskToRelease : null;
+  const askDeskToSendCode = !hasReleasePermission && !canSendCode &&
+    (codeIssue === "intake_actor_not_authorized" || codeIssue === "code_expired" ||
+      codeIssue === "code_reissue_required" || codeIssue === "recipient_phone_invalid" || codeIssue === "dispatch_failed");
 
   return (
     <KeyboardAvoidingView
@@ -301,61 +315,55 @@ export function MobileV2HubPickupScreen(
 
               {/* Verify recipient */}
               <FxCard theme={theme} padding={14}>
-                <Text
-                  style={[
-                    SECTION_HEAD_STYLE,
-                    { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
-                  ]}
-                >
-                  {strings.verifyRecipient}
-                </Text>
-                <FxButton
-                  theme={theme}
-                  variant="soft"
-                  full
-                  icon="scan"
-                  onPress={props.onScanId}
-                  accessibilityLabel={strings.scanId}
-                  style={{ marginBottom: MOBILE_V2_SPACING.md }}
-                >
-                  {strings.scanId}
-                </FxButton>
-                <TextInput
-                  value={otp}
-                  onChangeText={props.onOtpChange}
-                  placeholder={strings.enterCode}
-                  placeholderTextColor={theme.muted}
-                  inputMode="numeric"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  returnKeyType="done"
-                  accessibilityLabel={strings.enterCode}
-                  autoComplete="one-time-code"
-                  textContentType="oneTimeCode"
-                  style={{
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderColor: theme.border,
-                    borderWidth: 1,
-                    borderRadius: 10,
-                    fontSize: 14,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    letterSpacing: 4,
-                    textAlign: "center",
-                    color: theme.ink,
-                    backgroundColor: theme.surface,
-                  }}
-                />
-                {active.codeIssue || active.codePending || active.codeReissueDispatchId ? (
-                  <FxCol gap={MOBILE_V2_SPACING.sm} style={{ marginTop: MOBILE_V2_SPACING.sm }}>
-                    <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
-                      {active.codeRecoveryChallengeId ? strings.verifyRecipientBeforeRecovery
-                        : active.codeIssue ? strings.codeIssues[active.codeIssue]
-                        : active.codePending ? strings.codePending : strings.codeNotReceived}
-                    </Text>
-                    {(active.canRetryCode || active.codeReissueDispatchId || active.codeRecoveryChallengeId) && props.onRetryCode ? (
+                {hasReleasePermission || canRecoverCode ? (
+                  <Text
+                    style={[
+                      SECTION_HEAD_STYLE,
+                      { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
+                    ]}
+                  >
+                    {strings.verifyRecipient}
+                  </Text>
+                ) : null}
+                {hasReleasePermission ? (
+                  <TextInput
+                    value={otp}
+                    editable={!releaseDisabled}
+                    accessibilityState={{ disabled: releaseDisabled }}
+                    onChangeText={props.onOtpChange}
+                    placeholder={strings.enterCode}
+                    placeholderTextColor={theme.muted}
+                    inputMode="numeric"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    returnKeyType="done"
+                    accessibilityLabel={strings.enterCode}
+                    autoComplete="one-time-code"
+                    textContentType="oneTimeCode"
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      borderColor: theme.border,
+                      borderWidth: 1,
+                      borderRadius: 10,
+                      fontSize: 14,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      letterSpacing: 4,
+                      textAlign: "center",
+                      color: theme.ink,
+                      backgroundColor: theme.surface,
+                    }}
+                  />
+                ) : null}
+                {codeStatus || canSendCode ? (
+                  <FxCol gap={MOBILE_V2_SPACING.sm} style={hasReleasePermission ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}>
+                    {codeStatus ? (
+                      <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>{codeStatus}</Text>
+                    ) : null}
+                    {askDeskToSendCode ? <Text style={{ color: theme.ink }}>{strings.askDeskToSendCode}</Text> : null}
+                    {canSendCode ? (
                       <FxButton theme={theme} variant="soft" full onPress={() => props.onRetryCode?.(active)}
-                        disabled={props.retryingCode || props.releasing} accessibilityLabel={codeActionLabel}>
+                        disabled={actionInProgress} accessibilityLabel={codeActionLabel}>
                         {codeActionLabel}
                       </FxButton>
                     ) : active.codePending && props.onRefreshQueue ? (
@@ -368,46 +376,36 @@ export function MobileV2HubPickupScreen(
                 ) : null}
               </FxCard>
 
-              {/* Stacked actions */}
-              <FxCol gap={MOBILE_V2_SPACING.sm}>
-                {active.codSar > 0 ? (
+              {hasReleasePermission ? (
+                <FxCol gap={MOBILE_V2_SPACING.sm}>
+                  {active.codSar > 0 ? (
+                    <FxButton
+                      theme={theme}
+                      variant="primary"
+                      full
+                      size="lg"
+                      icon="cash"
+                      onPress={props.onCollectCod}
+                      disabled={releaseDisabled}
+                      accessibilityLabel={collectLabel}
+                    >
+                      {collectLabel}
+                    </FxButton>
+                  ) : null}
                   <FxButton
                     theme={theme}
-                    variant="primary"
+                    variant="success"
                     full
                     size="lg"
-                    icon="cash"
-                    onPress={props.onCollectCod}
-                    accessibilityLabel={collectLabel}
+                    icon="check"
+                    onPress={props.onRelease}
+                    disabled={releaseDisabled}
+                    accessibilityLabel={releaseLabel}
                   >
-                    {collectLabel}
+                    {releaseLabel}
                   </FxButton>
-                ) : null}
-                <FxButton
-                  theme={theme}
-                  variant="success"
-                  full
-                  size="lg"
-                  icon="check"
-                  onPress={props.onRelease}
-                  disabled={active.canRelease === false || props.releasing || props.retryingCode}
-                  accessibilityLabel={releaseLabel}
-                >
-                  {releaseLabel}
-                </FxButton>
-                {active.codeIssue === undefined && !active.codePending ? (
-                  <FxButton
-                    theme={theme}
-                    variant="ghost"
-                    full
-                    icon="x"
-                    onPress={props.onNotPresent}
-                    accessibilityLabel={strings.notPresent}
-                  >
-                    {strings.notPresent}
-                  </FxButton>
-                ) : null}
-              </FxCol>
+                </FxCol>
+              ) : null}
             </>
           ) : (
             <FxCard theme={theme} padding={24}>

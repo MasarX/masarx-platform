@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(173);
+SELECT plan(175);
 
 CREATE FUNCTION pg_temp.hub_actor(p_actor uuid)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -173,6 +173,8 @@ BEGIN
   END LOOP;
   v_queue := api.resolve_fieldops_hub_pickup_v1('loader');
   RETURN NEXT is(jsonb_array_length(v_queue), 4, 'Counter staff see their real branch queue');
+  RETURN NEXT ok(v_queue->0 @> '{"hasReleasePermission":true,"canRelease":false}'::jsonb,
+    'Counter staff have the branch release grant while code delivery is pending');
   RETURN NEXT is(jsonb_array_length(api.resolve_fieldops_hub_pickup_v1('loader','{"limit":2,"offset":2}')), 2, 'Queue slices support stable pagination');
   RETURN NEXT is(v_queue #>> '{0,customer}', 'Hub fixture recipient', 'Queue returns the shipment recipient');
   RETURN NEXT ok(v_queue #>> '{0,phone}' IS DISTINCT FROM v_phone, 'Queue masks the recipient phone');
@@ -316,10 +318,12 @@ BEGIN
     'The console and desk prefer lockout to an intake issue on the locked pickup');
 
   PERFORM pg_temp.hub_actor(v_supervisor);
-  SELECT (item->>'codeRecoveryChallengeId')::uuid INTO v_recovery_challenge
-  FROM jsonb_array_elements(api.resolve_fieldops_hub_pickup_v1()) AS q(item)
+  SELECT item INTO v_queue FROM jsonb_array_elements(api.resolve_fieldops_hub_pickup_v1()) AS q(item)
   WHERE item->>'id' = v_ids[2]::text;
+  v_recovery_challenge := (v_queue->>'codeRecoveryChallengeId')::uuid;
   RETURN NEXT ok(v_recovery_challenge IS NOT NULL, 'The assigned supervisor sees the recovery action');
+  RETURN NEXT ok(v_queue @> '{"hasReleasePermission":false,"canRelease":false,"canRetryCode":false,"codeReissueDispatchId":null}'::jsonb,
+    'The recovery-only supervisor gets no counter actions');
   RETURN NEXT is(api.recover_fieldops_hub_pickup_code_v1(v_ids[3], v_other_challenge), false,
     'An assigned supervisor cannot reset a pickup that is still unlocked');
   RETURN NEXT throws_ok(format('SELECT api.release_fieldops_hub_pickup_v1(%L,%L,%L)', v_ids[3], v_codes[3], gen_random_uuid()),
@@ -608,7 +612,8 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM pg_temp.hub_actor(v_counter);
   RETURN NEXT ok(EXISTS (SELECT 1 FROM jsonb_array_elements(api.resolve_fieldops_hub_pickup_v1()) x
-    WHERE x->>'id' = v_ids[3]::text AND x->'canRelease' = 'false'::jsonb), 'Removing the release grant keeps read-only queue access');
+    WHERE x->>'id' = v_ids[3]::text AND x @> '{"hasReleasePermission":false,"canRelease":false,"canRetryCode":false,"codeRecoveryChallengeId":null}'::jsonb),
+    'Removing the release grant keeps read-only queue access without counter or recovery actions');
   RETURN NEXT ok(EXISTS (SELECT 1 FROM jsonb_array_elements(api.resolve_fieldops_hub_pickup_v1()) x
     WHERE x->>'id' = v_ids[3]::text AND x->'codeReissueDispatchId' = 'null'::jsonb), 'Read-only staff see no reissue action');
   RETURN NEXT throws_ok(format('SELECT api.reissue_fieldops_hub_pickup_code_v1(%L,%L)', v_retry_id, v_replacement_dispatch),

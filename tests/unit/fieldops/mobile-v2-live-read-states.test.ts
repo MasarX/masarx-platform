@@ -253,7 +253,7 @@ test("hub pickup exposes recovery only for a locked challenge offered by the ser
     { ...pickup, codeIssue: "code_locked", codeRecoveryChallengeId: null },
     { ...pickup, codeIssue: "code_expired", codeRecoveryChallengeId: "challenge" },
   ]);
-  expect(authorized?.codeRecoveryChallengeId).toBe("challenge");
+  expect(authorized).toMatchObject({ codeRecoveryChallengeId: "challenge", hasReleasePermission: false, canRelease: false });
   expect(counter?.codeRecoveryChallengeId).toBeUndefined();
   expect(stale?.codeRecoveryChallengeId).toBeUndefined();
 });
@@ -282,7 +282,7 @@ test("hub pickup displays a localized reason for send limits and verification lo
 
 test("hub pickup preserves an intake refusal and its first-code action", () => {
   const [item] = parseHubPickupList([{
-    id: "pickup", customer: "Fixture recipient", codeIssue: "intake_actor_not_authorized", canRetryCode: true,
+    id: "pickup", customer: "Fixture recipient", codeIssue: "intake_actor_not_authorized", canRetryCode: true, hasReleasePermission: true,
   }]);
-  expect(item).toMatchObject({ codeIssue: "intake_actor_not_authorized", canRetryCode: true, canRelease: false });
+  expect(item).toMatchObject({ codeIssue: "intake_actor_not_authorized", canRetryCode: true, hasReleasePermission: true, canRelease: false });
 });
