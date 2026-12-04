@@ -765,6 +765,15 @@ unzip() { printf 'unpacked\n'; }
       const validate = workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base');
       const rerun = pin => run(validate, { GITHUB_RUN_ATTEMPT: '2', PR_PIN_ATTEMPT: '1', VERDICT_BASE: pin });
       expect(rerun(base).status).toBe(0);
+      const unavailableTarget = run(validate, {
+        GITHUB_RUN_ATTEMPT: '2', PR_PIN_ATTEMPT: '1', VERDICT_BASE: base, PR_TARGET: 'missing-target',
+      });
+      expect(unavailableTarget.status).toBe(1);
+      expect(unavailableTarget.stderr).toContain(
+        'Could not verify the target of the re-run. ' +
+        'If the target is unchanged and the failure was temporary, use Re-run all jobs. ' +
+        'If the target moved, update the PR branch from the current target and push.',
+      );
       commit('apps/example/other.js', 'export const value = 2;\n');
       expect(rerun(base).status).toBe(0);
       let pin = commit('eslint.config.mjs', 'export default [{ rules: { "no-debugger": "error" } }];\n');
@@ -783,20 +792,21 @@ unzip() { printf 'unpacked\n'; }
         const target = commit(filename, source);
         const unsupported = rerun(pin);
         expect(unsupported.status).toBe(1);
-        expect(unsupported.stderr).toContain('The target workflows or PR gate inputs changed.');
-        expect(unsupported.stderr).toContain('push or use Re-run all jobs');
+        expect(unsupported.stderr).toContain(
+          'The target workflows or PR gate inputs changed. Update the PR branch from the current target and push.',
+        );
         pin = target;
       }
 
-      git(['switch', '-qc', 'refreshed-event']);
-      git(['merge', '--no-ff', '-qm', 'Refreshed event merge', pr]);
-      const refreshed = git(['rev-parse', 'HEAD']);
-      git(['checkout', '--quiet', '--detach', refreshed], checked);
-      const refreshedRun = { GITHUB_RUN_ATTEMPT: '2', GITHUB_WORKFLOW_SHA: refreshed };
-      expect(run(checkTree, refreshedRun).status).toBe(0);
-      expect(run(select, refreshedRun).status).toBe(0);
-      expect(fs.readFileSync(output, 'utf8')).toBe('base=' + pin + '\nattempt=2\n');
-      expect(run(validate, { ...refreshedRun, PR_PIN_ATTEMPT: '2', VERDICT_BASE: pin }).status).toBe(0);
+      git(['switch', '-qc', 'fresh-event']);
+      git(['merge', '--no-ff', '-qm', 'Fresh event merge', pr]);
+      const fresh = git(['rev-parse', 'HEAD']);
+      git(['checkout', '--quiet', '--detach', fresh], checked);
+      const freshRun = { GITHUB_RUN_ATTEMPT: '1', GITHUB_WORKFLOW_SHA: fresh };
+      expect(run(checkTree, freshRun).status).toBe(0);
+      expect(run(select, freshRun).status).toBe(0);
+      expect(fs.readFileSync(output, 'utf8')).toBe('base=' + pin + '\nattempt=1\n');
+      expect(run(validate, { ...freshRun, PR_PIN_ATTEMPT: '1', VERDICT_BASE: pin }).status).toBe(0);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
