@@ -1129,7 +1129,6 @@ export function AlertsModule() {
               id={`${fieldId}-channel`}
               className="dt-inline-input"
               defaultValue={rule.channel}
-              aria-label={t('platformAlerts.alertsModule.channel')}
               disabled={!canWrite}
               onChange={(e) => {
                 const nextChannel = e.target.value;
@@ -1365,7 +1364,6 @@ export function AlertsModule() {
               onChange={(e) => {
                 severity = e.target.value as AlertRule['severity'];
               }}
-              aria-label={t('platformAlerts.alertsModule.severity')}
             >
               {severityOptions().map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
@@ -1379,7 +1377,6 @@ export function AlertsModule() {
               onChange={(e) => {
                 channel = e.target.value as AlertRule['channel'];
               }}
-              aria-label={t('platformAlerts.alertsModule.channel')}
             >
               {channelOptions().map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>

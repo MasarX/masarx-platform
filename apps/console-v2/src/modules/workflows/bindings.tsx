@@ -1562,7 +1562,6 @@ export function BindingsModule() {
               onChange={(e) => {
                 event = e.target.value;
               }}
-              aria-label={t('workflowBindings.bindingsModule.event')}
             >
               {eventOptions.map((e) => (
                 <option key={e} value={e}>
@@ -1589,7 +1588,6 @@ export function BindingsModule() {
               onChange={(e) => {
                 template_id = e.target.value;
               }}
-              aria-label={t('workflowBindings.bindingsModule.template')}
             >
               {templates.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -1606,7 +1604,6 @@ export function BindingsModule() {
               onChange={(e) => {
                 priority = e.target.value;
               }}
-              aria-label={t('workflowBindings.bindingsModule.priority')}
             />
           </div>
           <div className="state__hint" style={{ padding: '8px 4px 0' }}>

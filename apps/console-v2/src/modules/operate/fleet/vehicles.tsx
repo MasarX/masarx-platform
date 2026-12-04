@@ -1246,7 +1246,6 @@ function MarkVehicleOosBody({
         <label htmlFor={`${fieldId}-reason-label`} className="field__label">{t('fleetVehicles.oos.reasonLabel')}</label>
         <textarea
           id={`${fieldId}-reason-label`}
-          aria-label={t('fleetVehicles.oos.reasonLabel')}
           value={reason}
           onChange={(event) => setReason(event.target.value)}
           rows={4}

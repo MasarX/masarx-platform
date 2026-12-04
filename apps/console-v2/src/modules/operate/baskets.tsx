@@ -1077,7 +1077,6 @@ export function BasketsModule() {
             <select
               id={`${fieldId}-next-state`}
               className="dt-inline-input"
-              aria-label={t('baskets.fields.nextState')}
               defaultValue={nextState}
               disabled={nextStates.length === 0}
               onChange={(event) => {

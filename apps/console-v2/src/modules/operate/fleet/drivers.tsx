@@ -1595,7 +1595,6 @@ function CreateDriverBody({
             <label htmlFor={`${fieldId}-tenant-user`} className="field__label">{t('fleetDrivers.create.tenantUser')}</label>
             <select
               id={`${fieldId}-tenant-user`}
-              aria-label={t('fleetDrivers.create.tenantUser')}
               value={userId}
               onChange={(event) => setUserId(event.target.value)}
             >
@@ -1610,7 +1609,6 @@ function CreateDriverBody({
             <label htmlFor={`${fieldId}-driver-code`} className="field__label">{t('fleetDrivers.create.driverCode')}</label>
             <input
               id={`${fieldId}-driver-code`}
-              aria-label={t('fleetDrivers.create.driverCode')}
               type="text"
               value={driverCode}
               onChange={(event) => setDriverCode(event.target.value)}
@@ -1637,7 +1635,6 @@ function CreateDriverBody({
             <label htmlFor={`${fieldId}-hired-date`} className="field__label">{t('fleetDrivers.create.hiredDate')}</label>
             <input
               id={`${fieldId}-hired-date`}
-              aria-label={t('fleetDrivers.create.hiredDate')}
               type="date"
               value={hiredAt}
               onChange={(event) => setHiredAt(event.target.value)}

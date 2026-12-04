@@ -750,7 +750,6 @@ export function LabelDesignComposer({
         <label htmlFor={`${fieldId}-change-reason`} className="field__label">{t('changeReason')}</label>
         <input
           id={`${fieldId}-change-reason`}
-          aria-label={t('changeReason')}
           type="text"
           value={changeReason}
           disabled={!canWrite || isBusy}
@@ -873,7 +872,6 @@ export function LabelDesignComposer({
               <label htmlFor={`${fieldId}-pasted-file-name`} className="field__label">{t('pastedFileName')}</label>
               <input
                 id={`${fieldId}-pasted-file-name`}
-                aria-label={t('pastedFileName')}
                 type="text"
                 value={pastedAssetName}
                 onChange={(event) => setPastedAssetName(event.target.value)}
@@ -884,7 +882,6 @@ export function LabelDesignComposer({
               <label htmlFor={`${fieldId}-pasted-data-url`} className="field__label">{t('pastedDataUrl')}</label>
               <textarea
                 id={`${fieldId}-pasted-data-url`}
-                aria-label={t('pastedDataUrl')}
                 rows={3}
                 value={pastedAssetDataUrl}
                 onChange={(event) => setPastedAssetDataUrl(event.target.value)}
@@ -1017,7 +1014,6 @@ export function LabelDesignComposer({
                 <label htmlFor={`${fieldId}-effective-design`} className="field__label">{t('effectiveDesign')}</label>
                 <textarea
                   id={`${fieldId}-effective-design`}
-                  aria-label={t('effectiveDesign')}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1028,7 +1024,6 @@ export function LabelDesignComposer({
                 <label htmlFor={`${fieldId}-effective-render-policy`} className="field__label">{t('effectiveRenderPolicy')}</label>
                 <textarea
                   id={`${fieldId}-effective-render-policy`}
-                  aria-label={t('effectiveRenderPolicy')}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1039,7 +1034,6 @@ export function LabelDesignComposer({
                 <label htmlFor={`${fieldId}-effective-print-profile`} className="field__label">{t('effectivePrintProfile')}</label>
                 <textarea
                   id={`${fieldId}-effective-print-profile`}
-                  aria-label={t('effectivePrintProfile')}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1050,7 +1044,6 @@ export function LabelDesignComposer({
                 <label htmlFor={`${fieldId}-effective-media-catalog`} className="field__label">{t('effectiveMediaCatalog')}</label>
                 <textarea
                   id={`${fieldId}-effective-media-catalog`}
-                  aria-label={t('effectiveMediaCatalog')}
                   className="mono"
                   rows={8}
                   readOnly

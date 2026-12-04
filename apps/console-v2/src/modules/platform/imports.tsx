@@ -1587,7 +1587,6 @@ function ImportSubmitPanel({
           id={`${fieldId}-profile-action`}
           className="dt-inline-input"
           value={profileMode}
-          aria-label={t('platformImports.importSubmitPanel.profileAction')}
           data-testid="resource-import-studio-profile-action"
           disabled={!prepared}
           onChange={(e) => {
@@ -1612,7 +1611,6 @@ function ImportSubmitPanel({
           id={`${fieldId}-profile-name`}
           className="dt-inline-input"
           value={saveProfileName}
-          aria-label={t('platformImports.importSubmitPanel.profileName')}
           data-testid="resource-import-studio-profile-name"
           disabled={!prepared || profileMode === 'none'}
           placeholder={t('platformImports.importSubmitPanel.requiredWhenSavingOr')}
@@ -2307,7 +2305,6 @@ export function ImportsModule() {
               id={`${fieldId}-kind`}
               className="dt-inline-input"
               defaultValue={kind}
-              aria-label={t('platformImports.importsModule.kind')}
               onChange={(e) => {
                 kind = e.target.value;
               }}
@@ -2323,7 +2320,6 @@ export function ImportsModule() {
               id={`${fieldId}-source`}
               className="dt-inline-input"
               defaultValue={source}
-              aria-label={t('platformImports.importsModule.source')}
               onChange={(e) => {
                 source = e.target.value;
               }}
@@ -2341,7 +2337,6 @@ export function ImportsModule() {
               type="number"
               min={0}
               placeholder={t('platformImports.importsModule.optional')}
-              aria-label={t('platformImports.importsModule.rowCount')}
               onChange={(e) => {
                 rowCountRaw = e.target.value;
               }}
