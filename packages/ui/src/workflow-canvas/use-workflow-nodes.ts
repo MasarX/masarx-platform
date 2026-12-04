@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { createUiTranslator } from "../i18n";
 import type { WorkflowStepNode, WorkflowTriggerNode, WorkflowNode } from "./workflow-canvas-types";
 
 /* ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ export function useWorkflowNodes({
         data: {
           triggerId: normalizeText(first.webhook_source_id ?? first.id) ?? "__trigger__",
           kind: "webhook",
-          label: `${triggerItems.length} trigger${triggerItems.length === 1 ? "" : "s"}`,
+          label: createUiTranslator("ui.workflowStudio.steps.flow")("canvas.nodes.triggerCount", { count: triggerItems.length }),
           enabled: true,
         },
         draggable: false,

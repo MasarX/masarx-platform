@@ -7,4 +7,7 @@ graph TD
   C -->|fallback defaults| AE[renderer_defaults<br/>settings]
   C -->|download asset| SA[label-render-assets<br/>bucket]
   C -->|upload pdf| SB[labels<br/>bucket]
-  C -->|complete| O[complete_label_job<br/>fn] --> Y[labels<br/>tbl]
+  C -->|complete| B[complete_label_jobs<br/>fn]
+  B -->|lock owning runs in ID order| W[workflow_runs<br/>tbl]
+  B -->|complete after run locks| O[complete_label_job<br/>fn] --> Y[labels<br/>tbl]
+  B -->|nudge owning step after completion| P[progress_workflow_run_step_result_v1<br/>fn]

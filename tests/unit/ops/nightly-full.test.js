@@ -246,6 +246,12 @@ test('nightly shell preserves later suite results after a test failure and recor
   ]));
 });
 
+test('nightly stages shared Edge modules before Supabase starts', () => {
+  const run = runNightlyShell(':', 'test -f supabase/functions/example/_shared/mod.mjs');
+  expect(run.error).toBeUndefined();
+  expect(run.stdout).toContain('[nightly] green Start local Supabase');
+});
+
 test('nightly prints only a bounded, sanitized tail of a failed Supabase start', () => {
   const secret = Buffer.from('synthetic local fixture').toString('base64');
   const start = [
@@ -301,8 +307,14 @@ function runNightlyShell(signal, supabase = 'exit 1') {
       '../../bin/bash.exe')
     : 'bash';
   fs.mkdirSync(path.join(root, 'bin'));
+  const functions = path.join(root, 'supabase', 'functions');
+  const shared = path.join(functions, '_shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.mkdirSync(path.join(functions, 'example'));
+  fs.writeFileSync(path.join(shared, 'mod.mjs'), 'export {};\n');
   for (const file of ['config/ci/nightly-out-of-scope.json', 'scripts/ci/nightly-full.sh',
-    'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs']) {
+    'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs',
+    'scripts/edge/sync-shared.js']) {
     const destination = path.join(root, file);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.resolve(__dirname, '../../..', file), destination);
@@ -325,6 +337,7 @@ function runNightlyShell(signal, supabase = 'exit 1') {
     '  "scripts/ci/nightly-result.cjs record "*)',
     '    printf \'{"name":"%s","status":"%s","failed_tests":[],"skipped":0}\\n\' "$4" "$5" >> "$3"; echo "$5" ;;',
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
+    '  "scripts/ci/nightly-local.cjs env") echo SUPABASE_URL=http://127.0.0.1:54321 ;;',
     '  "-p require("*) echo 2 ;;',
     '  "scripts/ci-hosted/backend.cjs")',
     '    if [ -n "$PGTAP_SHARD" ]; then echo "[]" > ci-reports/pgtap-files.json',
@@ -334,8 +347,9 @@ function runNightlyShell(signal, supabase = 'exit 1') {
   ].join('\n'));
   command('npm', '[ -z "${NIGHTLY_PRIVATE_FIXTURE+x}" ] && [ "$HOME" = "$NIGHTLY_JOB/home" ] || exit 1\n' +
     'case "$*" in\n' +
+    '  "run edge:sync-shared") exec ' + realNode + ' scripts/edge/sync-shared.js ;;\n' +
     '  *test:ui:fieldops*) ' + signal + ' ;;\n' +
-    '  *"playwright.landing.config.cjs --forbid-only --retries=0 --reporter=list,json") : ;;\n' +
+    '  *"playwright.landing.config.cjs --forbid-only --retries=0") [ "$PLAYWRIGHT_JSON_OUTPUT_NAME" = "$PWD/ci-reports/landing.json" ] || exit 2 ;;\n' +
     '  *playwright.landing.config.cjs*) exit 2 ;;\n' +
     'esac\nexit 0');
   command('docker', 'case "$1" in info) echo name=rootless ;; esac');

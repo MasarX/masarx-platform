@@ -376,11 +376,11 @@ describe("U4 · Route fragile + re-attempt filters", () => {
 });
 
 describe("U4 · Route time-window grouping", () => {
-  test("mobileV2RouteWindowBucket bands an HH:MM SLA", () => {
-    expect(mobileV2RouteWindowBucket("09:30")).toMatch(/Morning/);
-    expect(mobileV2RouteWindowBucket("12:00")).toMatch(/Midday/);
-    expect(mobileV2RouteWindowBucket("16:45")).toMatch(/Afternoon/);
-    expect(mobileV2RouteWindowBucket("")).toBe("No window");
+  test("mobileV2RouteWindowBucket bands a display-zone hour", () => {
+    expect(mobileV2RouteWindowBucket(9)).toMatch(/Morning/);
+    expect(mobileV2RouteWindowBucket(12)).toMatch(/Midday/);
+    expect(mobileV2RouteWindowBucket(16)).toMatch(/Afternoon/);
+    expect(mobileV2RouteWindowBucket(null)).toBe("No window");
   });
 
   test("window group is in the route group options", () => {
@@ -390,9 +390,9 @@ describe("U4 · Route time-window grouping", () => {
 
   test("group='window' splits rows into time-window sections", () => {
     const stops = [
-      makeStop({ id: "s1", sla: "09:00" }),
-      makeStop({ id: "s2", sla: "12:30" }),
-      makeStop({ id: "s3", sla: "10:15" }),
+      makeStop({ id: "s1", etaLocalHour: 9 }),
+      makeStop({ id: "s2", etaLocalHour: 12 }),
+      makeStop({ id: "s3", etaLocalHour: 10 }),
     ];
     const r = applyMobileV2RouteView(
       stops,

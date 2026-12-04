@@ -11,6 +11,7 @@ import type { TranslateFn } from "./table/types";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveRowDisplayText } from "./i18n";
 import { resolveSafeHref } from "./url-guard";
+import { isolateForLocale } from "./utils";
 
 const uiDefaults = getUiDefaults();
 
@@ -132,7 +133,7 @@ export const resolveResourceBulkActions = ({
     const downloadDisabledReason = downloadAllowed
       ? null
       : t("disabled.requiresCapability", {
-          capability: downloadCapability ?? "",
+          capability: isolateForLocale(downloadCapability ?? "", locale),
         });
     output.push({
       key: `${resourceKey}.download.labels`,
@@ -182,7 +183,7 @@ export const resolveResourceBulkActions = ({
             : null;
     const disabledReason = capabilityMissing
       ? t("disabled.requiresCapability", {
-          capability: capability ?? "",
+          capability: isolateForLocale(capability ?? "", locale),
         })
       : baseDisabledReason;
     const label = resolveLabel(command, locale);
@@ -225,7 +226,7 @@ export const resolveResourceBulkActions = ({
     const cloneAllowed = hasCapability(capabilitySet, writeCapability);
     const cloneDisabledReason = cloneAllowed
       ? null
-      : t("disabled.requiresCapability", { capability: writeCapability });
+      : t("disabled.requiresCapability", { capability: isolateForLocale(writeCapability, locale) });
     output.push({
       key: cloneKey,
       label: t("clone"),

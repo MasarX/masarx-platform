@@ -126,7 +126,9 @@ describe("MarketplaceRequestCreatePage private pool", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Publish immediately after create" }));
     fireEvent.submit(form);
 
-    expect((await screen.findByTestId(`${prefix}-error`)).textContent).toBe("Fixture request rejected.");
+    expect((await screen.findByTestId(`${prefix}-error`)).textContent).toBe("Request creation failed.");
+    expect(document.body.innerHTML).not.toMatch(/Fixture request rejected|fixture_rejection/);
+    expect(screen.getByTestId(`${prefix}-submit`)).toBeEnabled();
     expect(rpc.mock.calls).toEqual([
       ["marketplace_request_create_v1", { ...draftArgs, p_private_pool: ["fixture-id"] }],
     ]);

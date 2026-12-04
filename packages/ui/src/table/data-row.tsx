@@ -255,7 +255,7 @@ function TableDataRowContent({
         </td>
       ) : null}
       {showRowNumbers ? (
-        <td className={cn(cellPadding, "border-e border-ui-border/15 text-center text-[10px] text-ui-muted tabular-nums w-10", rowHighlightClass)}>
+        <td className={cn(cellPadding, "border-e border-ui-border/15 text-center text-xs text-ui-muted tabular-nums w-10", rowHighlightClass)}>
           {rowIndex + 1}
         </td>
       ) : null}

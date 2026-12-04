@@ -340,7 +340,9 @@ test('wires the screen before any linked pre-apply writes and leaves the failure
   expect(run.match(/verify-frozen-manifest\.sh/g)).toHaveLength(1);
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
   expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(workflow('dev-deploy-bug').jobs.report.if).toContain("github.event.workflow_run.conclusion == 'failure'");
+  expect(workflow('dev-deploy-bug').jobs.report.if).toContain(
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
+  );
 });
 
 test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {
@@ -384,5 +386,7 @@ test('production still has its dedicated tagged preflight and backup gate', () =
   expect(runbook).toContain('node scripts/deploy/require-production-preflight.cjs');
   expect(runbook).toContain('node scripts/deploy/check-supabase-backup.cjs');
   expect(workflow('release-on-tag').jobs.verify.uses).toBe('./.github/workflows/verify-release-tag.yml');
-  expect(workflow('verify-release-tag').jobs.verify.steps.some(step => step.run?.includes('require-ci-gate.sh'))).toBe(true);
+  const verifier = workflow('verify-release-tag').jobs.verify.steps.find(step => step.id === 'verify');
+  expect(verifier.run).toBe('bash scripts/deploy/verify-release-tag.sh');
+  expect(source('scripts/deploy/verify-release-tag.sh')).toContain('bash scripts/deploy/require-ci-gate.sh');
 });

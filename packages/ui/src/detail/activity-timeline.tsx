@@ -108,7 +108,7 @@ export function ActivityTimeline({
                 <p className="mt-0.5 text-xs text-ui-muted">{entry.description}</p>
               ) : null}
 
-              <div className="mt-1 flex items-center gap-3 text-[11px] text-ui-muted">
+              <div className="mt-1 flex items-center gap-3 text-xs text-ui-muted">
                 <time dateTime={entry.timestamp} title={new Date(entry.timestamp).toLocaleString()}>
                   {formatRelativeTime(entry.timestamp)}
                 </time>
