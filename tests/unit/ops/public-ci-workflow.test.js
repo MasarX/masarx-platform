@@ -230,19 +230,35 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('runs six independent from-zero pgTAP shards in the full suite', () => {
+  test('runs one from-zero build and six isolated restore shards in the full suite', () => {
     const build = workflow.jobs['database-build'];
     const shards = workflow.jobs['database-pgtap'];
     expect(PGTAP_SHARD_COUNT).toBe(6);
     expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1));
     expect(shards.strategy['fail-fast']).toBe(false);
     expect(shards.env.PGTAP_SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}');
+    expect(shards.needs).toBe('database-build');
     for (const job of [build, shards]) {
       expect(job.if).toBe(fullEvent);
       expect(job['timeout-minutes']).toBe(20);
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');
       expect(job.steps.find(step => step.run === 'node scripts/ci-hosted/backend.cjs').if).toBe("steps.subject.outputs.present == 'true'");
     }
+    const upload = build.steps.find(step => step.id === 'replay-upload');
+    expect(build.steps.indexOf(upload)).toBeGreaterThan(build.steps.findIndex(step => step.id === 'qualification'));
+    expect(upload.with).toMatchObject({
+      path: '${{ runner.temp }}/database-replay',
+      'if-no-files-found': 'error',
+    });
+    expect(build.outputs['replay-artifact-id']).toBe('${{ steps.replay-upload.outputs.artifact-id }}');
+    expect(build.outputs['replay-sha256']).toBe('${{ steps.qualification.outputs.replay_sha256 }}');
+    const download = shards.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+    expect(download.with).toEqual({
+      'artifact-ids': '${{ needs.database-build.outputs.replay-artifact-id }}',
+      path: '${{ runner.temp }}/database-replay',
+      'digest-mismatch': 'error',
+    });
+    expect(shards.steps.indexOf(download)).toBeLessThan(shards.steps.findIndex(step => step.id === 'qualification'));
   });
 
   test('keeps pgTAP summary upload failures separate from shard test failures', () => {
@@ -272,6 +288,7 @@ unzip() { printf 'unpacked\n'; }
     expect(steps.indexOf(setup)).toBeLessThan(steps.indexOf(restore));
     expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(qualify));
     expect(qualify.env).toEqual({
+      DATABASE_REPLAY_SHA256: '${{ needs.database-build.outputs.replay-sha256 }}',
       NPM_CONFIG_CACHE: '${{ runner.temp }}/npm-cache',
       WORKSPACE_CACHE_HIT: '${{ steps.install.outputs.workspace-cache-hit }}',
     });

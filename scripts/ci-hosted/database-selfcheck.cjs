@@ -20,9 +20,36 @@ const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConf
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
 const { rollbackBatches, rollbackChecks, runRollbackSuite } = require('./rollback.cjs');
+const { migrationDigest, writeManifest, verifyReplayArtifact } = require('./database-replay.cjs');
 
 const shardIndices = Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1);
 const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
+
+async function checkReplayArtifact(temp) {
+  const directory = path.join(temp, 'database-replay');
+  fs.mkdirSync(directory);
+  const files = ['01_first.sql', '02_second.sql'];
+  for (const file of files) fs.writeFileSync(path.join(directory, file), 'select 1;\n');
+  const binding = { commit: 'a'.repeat(40), runId: '42', migrations: migrationDigest(directory, files),
+    image: 'sha256:' + 'b'.repeat(64) };
+  const archive = path.join(directory, 'postgres.tar.gz');
+  fs.writeFileSync(archive, 'synthetic archive');
+  const digest = await writeManifest(directory, binding);
+  await verifyReplayArtifact(directory, binding, digest);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, commit: 'c'.repeat(40) }, digest), /commit mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, runId: '43' }, digest), /runId mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, image: 'sha256:' + 'd'.repeat(64) }, digest), /image mismatch/);
+  assert.notEqual(migrationDigest(directory, [...files].reverse()), binding.migrations);
+  fs.appendFileSync(path.join(directory, files[0]), 'select 2;\n');
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, migrations: migrationDigest(directory, files) }, digest),
+    /migrations mismatch/);
+  fs.appendFileSync(archive, 'tampered');
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
+  fs.unlinkSync(path.join(directory, 'manifest.json'));
+  await writeManifest(directory, binding);
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
+  console.log('PASS: database replay rejects mismatched commit, run, image, migrations and archive bytes');
+}
 
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
@@ -63,8 +90,11 @@ async function checkDatabaseLog(temp) {
     /if\s*\(useDatabaseInit\)\s*\{\s*summary\.databasePid1\s*=\s*await timed\('database-init',\s*\(\)\s*=>\s*verifyHostedDatabaseInit\(checked,\s*env,\s*databaseContainer\)\);\s*\}/,
     'the classifier controls the database PID 1 verification');
   assert(loadLaneConfig().exclude.includes('postgrest'), 'PostgREST is excluded during migration replay');
+  assert.match(qualify, /if \(!disposableShard\) await timed\('migrations'/, 'only fresh databases replay migrations');
   let previousIndex = -1;
   for (const step of [
+    "await timed('database-replay-verify'",
+    "await timed('database-replay-restore'",
     "await startStack('stack-start', lane.exclude)",
     "await timed('migrations'",
     "throw new Error('Applied migration stamps do not match the complete source inventory')",
@@ -393,6 +423,7 @@ async function main() {
   const originalSummary = process.env.GITHUB_STEP_SUMMARY;
   try {
     await checkDatabaseLog(temp);
+    await checkReplayArtifact(temp);
     const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:synthetic-password@127.0.0.1:${dbPort}/postgres`,
       SYNTHETIC_TOKEN: 'synthetic-hidden', PATH: process.env.PATH };
     const command = invocation(lintEnv);
