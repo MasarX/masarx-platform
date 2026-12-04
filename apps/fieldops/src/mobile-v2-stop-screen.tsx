@@ -15,6 +15,7 @@ import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "reac
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
+import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -145,6 +146,7 @@ export interface MobileV2StopScreenProps {
   readonly onCopyAddress?: () => void;
   readonly onShareAddress?: () => void;
   readonly onScanParcel?: () => void;
+  readonly scanPolicyNotice?: MobileV2ScanPolicyNotice;
   /** Tap a parcel to select it for parcel actions such as Damage hold; the caller passes it back as `selectedParcelId`. Parcel status renders only from the stop read-back. */
   readonly onParcelPress?: (parcelId: string) => void;
   /** Persisted id of the parcel the driver tapped; its row renders as selected and parcel actions such as Damage hold act on it. */
@@ -376,6 +378,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const locationReadback = props.locationReadback ?? null;
   const terminalState = props.terminalState ?? null;
   const isTerminal = terminalState !== null;
+  const scanDisabled = isTerminal || props.scanPolicyNotice !== undefined;
   const backendCustomerPhone =
     typeof stop.customerPhone === "string" && stop.customerPhone.trim().length > 0
       ? stop.customerPhone.trim()
@@ -808,18 +811,21 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   {stop.parcelsTotalLabel ?? `${parcelDoneCount}/${stop.parcels.length}`}
                 </Text>
                 <Pressable
-                  onPress={isTerminal ? undefined : props.onScanParcel}
+                  onPress={scanDisabled ? undefined : props.onScanParcel}
                   accessibilityRole="button"
                   accessibilityLabel={strings.detail.scanParcel}
-                  accessibilityState={{ disabled: isTerminal }}
+                  accessibilityState={{ disabled: scanDisabled }}
                   testID="mobile-v2-stop-scan-parcel"
-                  disabled={isTerminal}
+                  disabled={scanDisabled}
                 >
-                  <FxIcon name="scan" size={18} color={theme.accent} />
+                  <FxIcon name="scan" size={18} color={scanDisabled ? theme.muted : theme.accent} />
                 </Pressable>
               </FxRow>
             }
           />
+          {!isTerminal && props.scanPolicyNotice !== undefined ? (
+            <MobileV2ScanPolicyFeedback theme={theme} locale={props.locale} notice={props.scanPolicyNotice} />
+          ) : null}
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {stop.parcels.map((p) => (
               <Pressable

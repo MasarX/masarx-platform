@@ -6,6 +6,8 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
+const { performance } = require('node:perf_hooks');
+const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const { expiryUnboundExitCode } = require('./console-v2-auth-qa-fixture.cjs');
 
@@ -16,7 +18,7 @@ const {
   imageGuard, installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
-const { run } = require('./process.cjs');
+const { run, TERMINATE_GRACE_MS } = require('./process.cjs');
 const { assertLoopbackOnly, loadLaneConfig, readSupabaseConfig } = candidate('./scripts/ops/ci/cloud-pool-db-local.js');
 const { readSpeedBudgets } = candidate('./scripts/frontend/design-speed-budgets.cjs');
 const checks = ['liveStartup', 'demoStartup', 'signIn', 'restore', 'refresh', 'signOut', 'mfa', 'startupP75'];
@@ -35,10 +37,30 @@ const baseEnv = {
 };
 const quiet = (command, args, env = baseEnv, timeout, options) =>
   run(command, args, { ...options, env, timeout, quiet: true, printQuietFailure: false });
-const npm = (args, env) => quiet('npm', args, env);
+const npm = (args, env, checked = quiet) => checked('npm', args, env);
 const writeJson = (file, value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 
 const imagePolicyDenied = 'DOCKER_IMAGE_POLICY_DENIED';
+const budgetExceeded = () => new DOMException('Proof stage exceeded its time budget', 'TimeoutError');
+
+function stackProofBudget(stackOnly, name) {
+  if (!stackOnly) return { checked: quiet, remaining: limit => limit };
+  const duration = Number(process.env[name]);
+  assert(Number.isSafeInteger(duration) && duration > TERMINATE_GRACE_MS, `Invalid ${name}`);
+  const deadline = performance.now() + duration;
+  const remaining = (limit, reserve = 0) => {
+    const ms = Math.min(limit, Math.floor(deadline - performance.now()) - reserve);
+    if (ms <= 0) throw budgetExceeded();
+    return ms;
+  };
+  return {
+    signal: AbortSignal.timeout(duration),
+    remaining,
+    // Leave time for the process helper to escalate to SIGKILL before the stage deadline.
+    checked: (command, args, env, timeout = Infinity, options) =>
+      quiet(command, args, env, remaining(timeout, TERMINATE_GRACE_MS), options),
+  };
+}
 
 function failureCode(error, exitCode) {
   if (error.code === imagePolicyDenied) return imagePolicyDenied;
@@ -70,7 +92,7 @@ async function qualify(stackOnly) {
     workflow: process.env.GITHUB_WORKFLOW_REF, workflowCommit: process.env.GITHUB_SHA,
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
     candidateCommit: process.env.CANDIDATE_SHA, candidateTree: process.env.CANDIDATE_TREE,
-    stages: {}, failureReasons: {}, builds: {}, qa: Object.fromEntries(checks.map(name => [name, 'NOT_RUN'])),
+    stages: {}, stepDurationsMs: {}, failureReasons: {}, builds: {}, qa: Object.fromEntries(checks.map(name => [name, 'NOT_RUN'])),
   };
   const fail = (name, step, error) => {
     const status = error.failure?.exitCode ?? error.status;
@@ -82,14 +104,23 @@ async function qualify(stackOnly) {
   };
   const stage = async (name, work) => {
     let step = name;
+    let changedAt = performance.now();
+    const timings = report.stepDurationsMs[name] = {};
+    const finishStep = () => {
+      const now = performance.now();
+      timings[step] = Math.round(now - changedAt);
+      changedAt = now;
+    };
     try {
-      const result = await work(value => { step = value; });
+      const result = await work(value => { finishStep(); step = value; });
       report.stages[name] = 'PASS';
       console.log(`${name}: PASS`);
       return result;
     } catch (error) {
       fail(name, step, error);
       throw error;
+    } finally {
+      finishStep();
     }
   };
   const temp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'console-auth-'));
@@ -106,25 +137,27 @@ async function qualify(stackOnly) {
   const previews = [];
   let guard;
   let started = false;
-  let networkCreated = false;
+  let networkRequested = false;
   fs.mkdirSync(path.join(evidence, 'speed-evidence'), { recursive: true });
   fs.mkdirSync(speed);
 
   try {
     await stage('lockedDependencies', async mark => {
+      const { checked } = stackProofBudget(stackOnly, 'AUTH_PROOF_DEPENDENCY_MS');
       mark('lockfile');
       report.lockfileSha256 = fileHash('package-lock.json');
       const { packageManager } = candidate('./package.json');
       assert.match(packageManager, /^npm@\d+\.\d+\.\d+$/);
       mark('npmVersion');
-      await npm(['install', '--global', packageManager, '--ignore-scripts', '--no-audit', '--no-fund']);
-      assert.equal((await npm(['--version'])).trim(), packageManager.slice(4));
+      await npm(['install', '--global', packageManager, '--ignore-scripts', '--no-audit', '--no-fund'], baseEnv, checked);
+      assert.equal((await npm(['--version'], baseEnv, checked)).trim(), packageManager.slice(4));
       mark('npmCi');
-      await npm(['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
-      mark('lockfile');
+      await npm(['ci', '--ignore-scripts', '--no-audit', '--no-fund'], baseEnv, checked);
+      mark('lockfileVerification');
       assert.equal(fileHash('package-lock.json'), report.lockfileSha256);
     });
     const { status, apiUrl } = await stage('isolatedSupabase', async mark => {
+      const { checked, remaining, signal } = stackProofBudget(stackOnly, 'AUTH_PROOF_STACK_MS');
       mark('pinsAndVersions');
       const pins = candidate('./config/ci/hosted-supabase-images.json');
       assert(completePins(pins));
@@ -142,15 +175,17 @@ async function qualify(stackOnly) {
       assert.equal(String(major), String(psqlClientMajor));
       mark('cliInstall');
       fs.mkdirSync(path.dirname(cli));
-      report.supabaseCliSha256 = await installHostedCli(quiet, baseEnv, temp, path.dirname(cli));
+      report.supabaseCliSha256 = await installHostedCli(checked, baseEnv, temp, path.dirname(cli),
+        AbortSignal.timeout(remaining(120_000)));
       mark('dockerPreflight');
-      const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'], baseEnv, 30_000)).trim();
+      const dockerRoot = (await checked('docker', ['info', '--format', '{{.DockerRootDir}}'], baseEnv, 30_000)).trim();
       mark('imagePullOrVerification');
       // Fresh database setup uses the Realtime image even when the service is excluded.
-      await prepareImages(pins, { env: baseEnv, checked: quiet, timed: (_, action) => action(), summary: {}, dockerRoot, quiet: true });
+      const wait = signal && (ms => delay(remaining(ms, TERMINATE_GRACE_MS)));
+      await prepareImages(pins, { env: baseEnv, checked, timed: (_, action) => action(), summary: {}, wait, dockerRoot, quiet: true });
       report.imageDigests = Object.fromEntries(pins.map(pin => [pin.image, pin.digest]));
       mark('stackConfiguration');
-      const ports = await hostedStackPorts();
+      const ports = await hostedStackPorts(undefined, false, signal);
       const { apiPort, dbPort } = ports;
       const apiUrl = origin(apiPort);
       const supabaseDir = path.join(stack, 'supabase');
@@ -165,14 +200,14 @@ async function qualify(stackOnly) {
       report.stackBootstrapSha256 = sha256(bootstrap);
       report.jwtExpirySeconds = jwtExpirySeconds;
       mark('loopbackNetwork');
-      await quiet('docker', ['network', 'create', '--opt', 'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project]);
-      networkCreated = true;
+      networkRequested = true;
+      await checked('docker', ['network', 'create', '--opt', 'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project]);
       mark('imageGuard');
       guard = await imageGuard(pins, path.join(temp, 'image-pins.json'),
-        { ...baseEnv, SUPABASE_HOME: path.join(temp, 'supabase-home') }, database);
+        { ...baseEnv, SUPABASE_HOME: path.join(temp, 'supabase-home') }, database, remaining(10_000));
       started = true;
       mark('stackStart');
-      await quiet(cli, ['start', '--workdir', stack, '--network-id', project, '-x',
+      await checked(cli, ['start', '--workdir', stack, '--network-id', project, '-x',
         exclude.filter(service => service !== 'postgrest').join(',')], guard.env, 360_000).catch(error => {
         if (JSON.parse(fs.readFileSync(guard.policyFile, 'utf8')).denied > 0) {
           mark('imagePolicy');
@@ -181,12 +216,12 @@ async function qualify(stackOnly) {
         throw error;
       });
       mark('databaseInit');
-      await verifyHostedDatabaseInit(quiet, baseEnv, database);
+      await verifyHostedDatabaseInit(checked, baseEnv, database);
       mark('publishedPorts');
       const published = [];
-      const containers = (await quiet('docker', ['ps', '-q', '--filter', `network=${project}`])).trim().split(/\s+/);
+      const containers = (await checked('docker', ['ps', '-q', '--filter', `network=${project}`])).trim().split(/\s+/);
       for (const id of containers) {
-        const mappings = JSON.parse(await quiet('docker', ['inspect', '--format', '{{json .NetworkSettings.Ports}}', id]));
+        const mappings = JSON.parse(await checked('docker', ['inspect', '--format', '{{json .NetworkSettings.Ports}}', id]));
         for (const binding of Object.values(mappings ?? {}).flat().filter(Boolean)) {
           assert.equal(binding.HostIp, loopback);
           published.push(binding.HostPort);
@@ -194,20 +229,21 @@ async function qualify(stackOnly) {
       }
       assert.deepEqual(published.sort(), [String(apiPort), String(dbPort)].sort());
       mark('stackStatus');
-      const status = JSON.parse(await quiet(cli, ['status', '--workdir', stack, '-o', 'json'], guard.env));
+      const status = JSON.parse(await checked(cli, ['status', '--workdir', stack, '-o', 'json'], guard.env));
       assert.equal(new URL(status.API_URL).port, String(apiPort));
       assert.equal(new URL(status.DB_URL).port, String(dbPort));
       assertLoopbackOnly({ SUPABASE_URL: status.API_URL, DATABASE_URL: status.DB_URL }, 'auth qualification');
       assert(status.ANON_KEY && status.SERVICE_ROLE_KEY && status.ANON_KEY !== status.SERVICE_ROLE_KEY);
       mark('databaseConnect');
       const { Client } = candidate('pg');
-      const db = new Client({ connectionString: status.DB_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
-      const admin = (...sql) => quiet('docker', ['exec', database, 'sh', '-ec',
+      const client = new Client({ connectionString: status.DB_URL, connectionTimeoutMillis: remaining(15_000), query_timeout: 15_000 });
+      const db = { query: text => client.query({ text, query_timeout: remaining(15_000) }) };
+      const admin = (...sql) => checked('docker', ['exec', database, 'sh', '-ec',
         'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"', 'sh', '--host=127.0.0.1', '--username=supabase_admin',
         '--dbname=postgres', '--no-psqlrc', '--no-password', '--quiet', '--tuples-only', '--no-align',
         '--set=ON_ERROR_STOP=1', ...sql.flatMap(command => ['-c', command])]);
-      await db.connect();
       try {
+        await client.connect();
         mark('emptyMigrationHistory');
         const history = await db.query("SELECT to_regclass('supabase_migrations.schema_migrations') AS history");
         if (history.rows[0].history) {
@@ -220,17 +256,22 @@ async function qualify(stackOnly) {
         mark('migrationReplay');
         fs.rmdirSync(path.join(supabaseDir, 'migrations'));
         fs.symlinkSync(path.join(root, 'supabase/migrations'), path.join(supabaseDir, 'migrations'), 'dir');
-        await quiet(cli, ['migration', 'up', '--local', '--workdir', stack], guard.env);
+        await checked(cli, ['migration', 'up', '--local', '--workdir', stack], guard.env);
         mark('migrationInventory');
         const applied = await db.query('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version');
         assert.deepEqual(applied.rows.map(row => row.version), migrationInventory(fs.readdirSync('supabase/migrations')));
         assert.equal((await db.query('SHOW cron.launch_active_jobs')).rows[0]['cron.launch_active_jobs'], 'off');
+      } catch (error) {
+        if (stackOnly && ['Query read timeout', 'timeout expired', 'Connection terminated due to connection timeout'].includes(error.message)) {
+          throw budgetExceeded();
+        }
+        throw error;
       } finally {
-        await db.end();
+        await client.end();
       }
       mark('authHealth');
       const health = await fetch(`${apiUrl}/auth/v1/health`, {
-        headers: { apikey: status.ANON_KEY }, redirect: 'error', signal: AbortSignal.timeout(5_000),
+        headers: { apikey: status.ANON_KEY }, redirect: 'error', signal: AbortSignal.timeout(remaining(5_000)),
       });
       assert(health.ok);
       mark('imagePolicy');
@@ -351,20 +392,26 @@ async function qualify(stackOnly) {
   } catch {
     process.exitCode = 1;
   } finally {
-    const cleanup = [
-      ...previews.map(server => server.close()),
-      ...(started ? [quiet(cli, ['stop', '--workdir', stack, '--no-backup'], guard.env, 90_000)] : []),
-    ];
-    const outcomes = await Promise.allSettled(cleanup);
-    const failedCleanup = outcomes.find(result => result.status === 'rejected');
-    if (failedCleanup) fail('teardown', 'stopServices', failedCleanup.reason);
-    guard?.child.kill();
-    // The CLI may remove the network itself.
+    const teardownStarted = performance.now();
+    let step = 'stopServices';
     try {
-      const remaining = networkCreated ? await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']) : '';
-      if (remaining.split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
+      const { checked } = stackProofBudget(stackOnly, 'AUTH_PROOF_TEARDOWN_MS');
+      const cleanup = [
+        ...previews.map(server => server.close()),
+        ...(started ? [Promise.resolve().then(() =>
+          checked(cli, ['stop', '--workdir', stack, '--no-backup'], guard.env, 90_000))] : []),
+      ];
+      const outcomes = await Promise.allSettled(cleanup);
+      const failedCleanup = outcomes.find(result => result.status === 'rejected');
+      if (failedCleanup) fail('teardown', step, failedCleanup.reason);
+      guard?.child.kill();
+      step = 'removeNetwork';
+      // The CLI may remove the network itself.
+      const networks = networkRequested ? await checked('docker', ['network', 'ls', '--format', '{{.Name}}']) : '';
+      if (networks.split('\n').includes(project)) await checked('docker', ['network', 'rm', project]);
     } catch (error) {
-      fail('teardown', 'removeNetwork', error);
+      if (report.stages.teardown !== 'FAIL') fail('teardown', step, error);
+      if (step === 'stopServices') guard?.child.kill();
     }
     try {
       fs.rmSync(temp, { recursive: true, force: true });
@@ -376,6 +423,7 @@ async function qualify(stackOnly) {
       report.stages.teardown = 'PASS';
       console.log('teardown: PASS');
     }
+    report.stepDurationsMs.teardown = { total: Math.round(performance.now() - teardownStarted) };
     writeJson(path.join(evidence, 'auth-qualification.json'), report);
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`);
   }

@@ -11,11 +11,7 @@ import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
-import {
-  extractCapabilityDeniedKey,
-  formatUiError,
-  isCapabilityDeniedMessage,
-} from "./utils";
+import { formatUiError, getCapabilityDenial, isolateForLocale } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 
 type AccessPolicyPageProps = {
@@ -68,20 +64,13 @@ export async function AccessPolicyPage({
   let policyResult: UiAccessPolicy | null = null;
   let errorMessage: string | null = null;
   let deniedMessage: string | null = null;
+  let capabilityDenial: ReturnType<typeof getCapabilityDenial> = null;
   let me: UiMe | null = null;
   let canRequest = true;
   const requestCapabilityKey = requestCapability?.trim() ?? "";
   const effectiveRequestLabel = requestLabel ?? t("request.label");
   const requestTestId = buildTestId(testIdPrefix, "request");
   const buildDetailTestId = (suffix: string) => `${testIdPrefix}-${suffix}`;
-  const resolveDeniedMessage = (message: string) => {
-    const capability = extractCapabilityDeniedKey(message);
-    if (capability) {
-      return t("request.requiresCapability", { capability });
-    }
-    return message;
-  };
-
   try {
     me = await ui.me();
   } catch (_error) {
@@ -100,6 +89,7 @@ export async function AccessPolicyPage({
     );
   } catch (error) {
     errorMessage = formatUiError(error, t("errors.load"));
+    capabilityDenial = getCapabilityDenial(error);
   }
 
   if (requestHref && requestCapabilityKey) {
@@ -122,7 +112,7 @@ export async function AccessPolicyPage({
         variant="ghost"
         disabled
         title={t("request.requiresCapability", {
-          capability: requestCapabilityKey,
+          capability: isolateForLocale(requestCapabilityKey),
         })}
         data-testid={requestTestId}
       >
@@ -136,8 +126,10 @@ export async function AccessPolicyPage({
     errorMessage = t("errors.missingPayload");
   }
 
-  if (errorMessage && isCapabilityDeniedMessage(errorMessage)) {
-    deniedMessage = resolveDeniedMessage(errorMessage);
+  if (errorMessage && capabilityDenial) {
+    deniedMessage = capabilityDenial.capability
+      ? t("request.requiresCapability", { capability: isolateForLocale(capabilityDenial.capability) })
+      : errorMessage;
     errorMessage = null;
   }
 

@@ -33,7 +33,7 @@ import { useIdentity, useCapability } from '@/lib/identity';
 import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, fill, useT, type Translate } from '@/lib/i18n';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
@@ -230,7 +230,8 @@ export function ClientsModule() {
   );
 
   const rows: ClientRow[] = data?.rows ?? [];
-  const focusParam = readUrlParam('focus');
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam ? rows.some((row) => row.id === focusParam) : false;
   const focusedClientQuery = useResource<ClientRow>(
     'clients',

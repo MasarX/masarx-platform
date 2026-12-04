@@ -22,9 +22,11 @@ module.exports = defineConfig({
     summaryPath: GITHUB_STEP_SUMMARY,
     rejectSkipped: true,
     describeCase,
+    environment: process.env.DEPLOY_ENV === 'stg' ? 'Staging' : 'DEV',
   }]],
   use: {
     browserName: 'chromium', serviceWorkers: 'block',
+    ...(process.env.E2E_PREVIEW_COOKIE_FILE && { storageState: process.env.E2E_PREVIEW_COOKIE_FILE }),
     trace: 'off', screenshot: 'off', video: 'off',
   },
 });
