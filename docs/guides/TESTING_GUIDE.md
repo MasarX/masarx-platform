@@ -139,6 +139,8 @@ npm run test:unit
 
 Use this when editing scripts, plan tooling, or small helpers.
 
+The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer and Node label tools use the same [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. An encoder exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
+
 ---
 
 ### 2) pgTAP (schema + RLS verification)
@@ -217,6 +219,8 @@ Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 ENV_FILE=path/to/cloud-config npm run test:edge-smoke
 ```
 
+Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact deployed Console V2 HTTPS origin. The webhook preflight check fails without it. Loopback runs use a placeholder origin.
+
 ---
 
 ### 5) Load Tests (k6)
@@ -290,6 +294,8 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
+Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
+
 #### Disposable backend for signed-in journeys
 
 On a Linux GitHub-hosted job, check out the tested commit, use Node from
@@ -360,6 +366,11 @@ desktop and phone widths in light and dark, in English and Arabic.
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
 to pass. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
+
+The return case marks a generated failed stop as returned, then checks the
+route stop, the driver-scoped returns list and the linked audit decision after
+reload. It captures the returned list in English and Arabic on desktop and
+phone in light and dark.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,

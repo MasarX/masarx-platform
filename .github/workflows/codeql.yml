@@ -4,6 +4,8 @@ name: CodeQL
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   schedule:
@@ -20,8 +22,37 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    name: Select CodeQL languages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      javascript: ${{ steps.changes.outputs.codeql_javascript }}
+      actions: ${{ steps.changes.outputs.codeql_actions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: scripts/ci-hosted/changes.cjs
+          sparse-checkout-cone-mode: false
+      - name: Select affected jobs with base code
+        id: changes
+        run: |
+          # A missing base helper leaves the full graph enabled during rollout.
+          if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
+             [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
+             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||
+             ! gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+            printf '%s\n' 'Affected selection unavailable; scanning both languages.'
+            exit 0
+          fi
+          printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+
   analyze:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -33,6 +64,9 @@ jobs:
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         language: [javascript-typescript, actions]
+        exclude:
+          - language: ${{ needs.changes.outputs.javascript == 'false' && 'javascript-typescript' || 'unused' }}
+          - language: ${{ needs.changes.outputs.actions == 'false' && 'actions' || 'unused' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:

@@ -336,6 +336,14 @@ jobs:
           git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"
           trap 'git worktree remove --force "$candidate"' EXIT
           (cd "$candidate" && node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request' && !cancelled() && steps.pr-base.outputs.base != ''
+        timeout-minutes: 1
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+        with:
+          fail-on-severity: high
+          base-ref: ${{ steps.pr-base.outputs.base }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
 
   lint:
     name: Lint
@@ -937,26 +945,9 @@ jobs:
           retention-days: 1
           include-hidden-files: false
 
-  dependency-review:
-    name: Dependency review
-    needs: append-only
-    if: github.event_name == 'pull_request' && !cancelled() && needs.append-only.outputs.pr_base != ''
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Review dependency changes
-        timeout-minutes: 1
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
-        with:
-          fail-on-severity: high
-          base-ref: ${{ needs.append-only.outputs.pr_base }}
-          head-ref: ${{ github.event.pull_request.head.sha }}
-
   ci-gate:
     name: ci-gate
-    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines, dependency-review]
+    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -973,7 +964,6 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines }}
-          DEPENDENCY_REVIEW_REQUESTED: ${{ github.event_name == 'pull_request' }}
         run: |
           python3 -I - <<'PY'
           import json, os, sys, time
@@ -981,7 +971,7 @@ jobs:
           needs = json.loads(os.environ['NEEDS_JSON'])
           full_jobs = {'database-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'append-only', 'lint', 'unit', 'ui', 'visual-baselines', 'dependency-review'}
+          expected = full_jobs | {'append-only', 'lint', 'unit', 'ui', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           if draft:
               print('Draft pull request. Checks run when the pull request is marked ready for review.')
@@ -998,8 +988,6 @@ jobs:
               if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
                   allowed = {'skipped'}
               elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
-                  allowed = {'skipped'}
-              elif name == 'dependency-review' and os.environ['DEPENDENCY_REVIEW_REQUESTED'] != 'true':
                   allowed = {'skipped'}
               elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
                       and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):
