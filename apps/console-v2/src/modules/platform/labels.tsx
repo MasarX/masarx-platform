@@ -2496,9 +2496,9 @@ export function LabelsModule() {
             <div className="dt-toolbar">
               <span className="eyebrow">{t('platformLabels.labelsModule.latestLabelFailure')}</span>
               <Chip label={fill(t('platformLabels.labelsModule.printRequest'), { id: String(latestFailedPrintJob.id) })} size="xs" kind="danger" />
-              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: labelTokenName(t, 'statuses', latestFailedPrintJob.status ?? 'unknown') })} size=xs />
+              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: labelTokenName(t, 'statuses', latestFailedPrintJob.status ?? 'unknown') })} size="xs" />
               {latestFailedPrintAttempts ? (
-                <Chip label={fill(t('platformLabels.labelsModule.attempts'), { value: latestFailedPrintAttempts })} size=xs kind=warn />
+                <Chip label={fill(t('platformLabels.labelsModule.attempts'), { value: latestFailedPrintAttempts })} size="xs" kind="warn" />
               ) : null}
               <Chip label={labelJobTargetSummary(latestFailedPrintJob, t)} size="xs" />
             </div>
