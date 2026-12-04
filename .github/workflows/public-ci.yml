@@ -52,7 +52,8 @@ jobs:
     name: Merge-group migration preflight
     if: &merge_group_ci ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    # Use the append-only completion-delay sample in .github/ci-timings.json.
+    timeout-minutes: &migration_job_timeout 6
     steps:
       - &migration_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -61,7 +62,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - name: Migrations are append-only
-        timeout-minutes: 1
+        timeout-minutes: &migration_step_timeout 1
         env:
           EVENT: ${{ github.event_name }}
         run: &migration_guard |
@@ -254,7 +255,7 @@ jobs:
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: *migration_job_timeout
     steps:
       - *migration_checkout
       - *timing_begin
@@ -274,7 +275,7 @@ jobs:
       - *timing_work
       - name: Migrations are append-only
         if: github.event_name != 'merge_group'
-        timeout-minutes: 1
+        timeout-minutes: *migration_step_timeout
         env:
           EVENT: ${{ github.event_name }}
         run: *migration_guard

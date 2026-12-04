@@ -208,7 +208,6 @@ unzip() { printf 'unpacked\n'; }
     const event = "${{ github.event_name == 'merge_group' }}";
     expect(preflight.if).toBe(event);
     expect(preflight.needs).toBeUndefined();
-    expect(preflight['timeout-minutes']).toBe(1);
     const [checkout, guard] = preflight.steps;
     const appendOnly = jobs['append-only'].steps.find(step => step.name === 'Migrations are append-only');
     expect(checkout.with.ref).toBe('${{ github.sha }}');
@@ -478,31 +477,33 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test.each([
-    'append-only',
-    'lint',
-    'unit',
-    'ui',
-    'build-console',
-    'build-portal-landing',
-    'e2e',
-    'dependency-review',
-  ])('sets %s job and step limits from the measured completion-delay sample', jobId => {
+    ['append-only'],
+    [migrationPreflight, 'append-only', ['Migrations are append-only']],
+    ['lint'],
+    ['unit'],
+    ['ui'],
+    ['build-console'],
+    ['build-portal-landing'],
+    ['e2e'],
+    ['dependency-review'],
+  ])('sets %s job and step limits from the measured completion-delay sample', (jobId, sampleId = jobId, stepNames) => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
-    const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[jobId];
+    const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[sampleId];
     const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
     const p95 = Math.max(
-      jobs[jobId].p95_minutes ?? 0,
-      jobs[jobId].completion_delay_sample?.p95_minutes ?? 0,
+      jobs[sampleId].p95_minutes ?? 0,
+      jobs[sampleId].completion_delay_sample?.p95_minutes ?? 0,
       (merge_group?.elapsed_p95_seconds ?? 0) / 60,
       pull_request.elapsed_p95_seconds / 60,
       (runtimeP95 + allowance.max_delay_seconds) / 60,
     );
     const job = workflow.jobs[jobId];
     expect(job['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
-    expect(Object.keys(step_p95_seconds).length).toBeGreaterThan(0);
-    for (const [name, stepP95] of Object.entries(step_p95_seconds)) {
+    const measuredSteps = stepNames ?? Object.keys(step_p95_seconds);
+    expect(measuredSteps.length).toBeGreaterThan(0);
+    for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      expect(step['timeout-minutes']).toBe(Math.ceil(stepP95 * 1.25 / 60));
+      expect(step['timeout-minutes']).toBe(Math.ceil(step_p95_seconds[name] * 1.25 / 60));
     }
   });
 
