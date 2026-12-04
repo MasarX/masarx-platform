@@ -215,7 +215,7 @@ export function Statusbar({
   onOpenEvidenceTrail,
 }: StatusbarProps) {
   const router = useRouter();
-  const { t, fmtTime } = useI18n();
+  const { t, fmtTime, fmtRelative } = useI18n();
   const { scope } = useIdentity();
   const canReadProviderHealth = useCapability(CAP.INTEGRATIONS_READ);
   const [state, setState] = useState<StatusState>(INITIAL_STATE);
@@ -279,9 +279,7 @@ export function Statusbar({
   // A live page's connection hook is the one clock for "synced" (#405).
   const liveStatus = useLiveStatus();
   const lastSync = liveStatus?.syncedAt || state.lastSync;
-  const secondsSinceSync = lastSync
-    ? Math.max(0, Math.floor((Date.now() - lastSync) / 1000))
-    : null;
+  const syncedAgo = lastSync ? fmtRelative(lastSync) : null;
 
   const navigateTo = (path: string) => {
     router.navigate({ to: path as never });
@@ -310,9 +308,7 @@ export function Statusbar({
       },
       t,
     );
-    const since = secondsSinceSync != null
-      ? fill(t('shell.status.secondsAgo'), { n: secondsSinceSync })
-      : t('shell.status.notReceived');
+    const since = syncedAgo ?? t('shell.status.notReceived');
     onToast?.(fill(t('shell.status.telemetryToast'), { state: latency, since }), 'info');
   };
 
@@ -424,7 +420,7 @@ export function Statusbar({
       >
         <span className="status-seg__icon" aria-hidden="true">↻</span>
         <span className="status-seg__value mono">
-          {fill(t('shell.status.outbox'), { queued: metrics.queuedComms, synced: secondsSinceSync != null ? fill(t('shell.status.seconds'), { n: secondsSinceSync }) : '—' })}
+          {fill(t('shell.status.outbox'), { queued: metrics.queuedComms, synced: syncedAgo ?? '—' })}
         </span>
       </button>
 

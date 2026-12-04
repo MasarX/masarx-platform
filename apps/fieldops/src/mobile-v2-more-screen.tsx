@@ -10,6 +10,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { formatFieldOpsDateTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatRelativeAge } from "./mobile-outbox-aging";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
@@ -67,7 +68,7 @@ export interface MobileV2LoaderSessionPanel {
 export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
-  /** Display zone from ui_me_v1; the shared formatter defaults to UTC. */
+  /** Organization time zone (`me.timezone` from ui_me_v1) for the shift start time and for dates from 7 days on; UTC when null. */
   readonly timeZone?: string | null;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
@@ -298,7 +299,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {t.outboxAge.replace("{minutes}", String(o.ageMin))}
+                    {formatRelativeAge(o.ageMin * 60_000, props.locale, props.timeZone)}
                   </Text>
                 </FxCol>
                 <FxChip

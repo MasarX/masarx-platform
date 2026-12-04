@@ -340,6 +340,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     appName: "العمليات الميدانية",
     activeRole: "الدور النشط",
     closeMenu: "إغلاق القائمة",
+    lastSync: "آخر مزامنة: {time}",
   },
   tasks: {
     title: "المهام",
@@ -722,7 +723,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     outboxInSync: "جميع التغييرات متزامنة مع السحابة.",
     outboxSyncing: "تجري مزامنة التغييرات الآن.",
     outboxWaiting: "ستُرسل التغييرات المنتظرة عند عودة الاتصال.",
-    outboxAge: "قبل {minutes} د",
     outboxStatus: { queued: "في الانتظار", inFlight: "قيد الإرسال", failed: "فشل" },
     shiftActiveSince: "الوردية نشطة منذ {time}",
     starting: "جارٍ البدء...",

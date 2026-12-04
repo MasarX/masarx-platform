@@ -443,12 +443,6 @@ const messages: CatalogShape<typeof English> = {
       typesMissingHint: 'أعدّ أنواع أحداث المركبات قبل تسجيل القياس عن بُعد.',
       hint: 'يسجّل قراءات عداد المسافة والوقود لهذه المركبة.',
     },
-    time: {
-      justNow: 'الآن',
-      minutesAgo: 'قبل {n} د',
-      hoursAgo: 'قبل {n} س',
-      daysAgo: 'قبل {n} يوم',
-    },
     duration: {
       underDay: 'أقل من يوم',
       days: '{n} يوم',

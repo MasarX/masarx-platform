@@ -59,7 +59,7 @@ import {
   type ResourceColumn,
 } from "./resource-page-utils";
 import { DEFAULT_LIMIT, resolvePaginationDisplay, resolvePaginationSettings } from "./pagination-utils";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
 import { buildTestId } from "./test-ids";
 import {
   cn,
@@ -1202,6 +1202,7 @@ export async function ResourcePage({
                       appBasePath={appBasePath}
                       emptyMessage={t("detail.related.empty")}
                       reorder={entry.reorder}
+                      timeZone={resolveUiTimeZone(me)}
                       capabilities={userCapabilities}
                       capabilityWrite={entry.capabilityWrite}
                       testIdPrefix={
@@ -1505,6 +1506,7 @@ export async function ResourcePage({
             table={
               <ResourceTableClient
                 key="resource-table"
+                timeZone={resolveUiTimeZone(me)}
                 columns={columns}
                 items={list?.items ?? []}
                 idKey={resource?.id_column ?? "id"}

@@ -4,6 +4,12 @@
       "trace": "Activity: {id}",
       "policy": "Policy resolution: {id}"
     },
+    "relativeTime": {
+      "now": "now",
+      "minute": "{count}m ago",
+      "hour": "{count}h ago",
+      "day": "{count, plural, one {yesterday} other {#d ago}}"
+    },
     "automationMarketplace": {
       "activationHint": "Automations that require secret placeholders cannot activate in this release. Keep them as drafts; secret connection setup will be available in a later release. Other automations can activate after local connection checks, which do not verify the remote provider.",
       "localCheckHint": "This local check verifies stored credentials, configuration and expiry only. It does not contact or verify the remote provider.",
@@ -2753,11 +2759,6 @@
         "pin": "Pin column",
         "unpin": "Unpin column",
         "autoWidth": "Auto width"
-      },
-      "cell": {
-        "today": "Today",
-        "yesterday": "Yesterday",
-        "daysAgo": "{days}d ago"
       },
       "conditionalFormatting": {
         "title": "Conditional formatting",

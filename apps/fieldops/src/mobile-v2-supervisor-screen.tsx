@@ -22,6 +22,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
+import { formatRelativeAge } from "./mobile-outbox-aging";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -70,6 +71,10 @@ export interface MobileV2SupervisorScreenProps {
    * explicitly to avoid relying on the runtime window.
    */
   readonly forceLayout?: "stack" | "split";
+  /** Display language for item ages; English when omitted. */
+  readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -105,17 +110,17 @@ function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string
   }
 }
 
-function formatAgeMin(atMs: number): string {
-  if (!Number.isFinite(atMs)) return "—";
-  const delta = Date.now() - atMs;
-  if (delta < 60_000) return "now";
-  return `${Math.floor(delta / 60_000)}m`;
+function formatAgeMin(atMs: number, locale: string | undefined, timeZone: string | null | undefined): string {
+  return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, locale, timeZone) : "—";
 }
 
 function QueueRow(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem;
   readonly selected: boolean;
+  readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly onPress?: () => void;
 }): React.ReactElement {
   const { theme: t, item, selected } = props;
@@ -179,7 +184,7 @@ function QueueRow(props: {
             fontFamily: MOBILE_V2_FONT_MONO,
           }}
         >
-          {formatAgeMin(item.atMs)}
+          {formatAgeMin(item.atMs, props.locale, props.timeZone)}
         </Text>
       </FxCol>
     </Pressable>
@@ -189,6 +194,9 @@ function QueueRow(props: {
 function DetailColumn(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem | null;
+  readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly onApprove?: (id: string) => void;
   readonly onClarify?: (id: string) => void;
   readonly onReject?: (id: string) => void;
@@ -249,7 +257,7 @@ function DetailColumn(props: {
             </Text>
           </FxCol>
           <FxChip theme={t} tone={meta.tone} dense>
-            {formatAgeMin(item.atMs)}
+            {formatAgeMin(item.atMs, props.locale, props.timeZone)}
           </FxChip>
         </FxRow>
         <Text
@@ -347,6 +355,8 @@ export function MobileV2SupervisorScreen(
                 key={q.id}
                 theme={theme}
                 item={q}
+                locale={props.locale}
+                timeZone={props.timeZone}
                 selected={activeItem !== null && activeItem.id === q.id}
                 onPress={() => props.onSelectItem?.(q.id)}
               />
@@ -359,6 +369,8 @@ export function MobileV2SupervisorScreen(
             <DetailColumn
               theme={theme}
               item={activeItem}
+              locale={props.locale}
+              timeZone={props.timeZone}
               onApprove={props.onApprove}
               onClarify={props.onClarify}
               onReject={props.onReject}
@@ -379,6 +391,8 @@ export function MobileV2SupervisorScreen(
                 key={q.id}
                 theme={theme}
                 item={q}
+                locale={props.locale}
+                timeZone={props.timeZone}
                 selected={activeItem !== null && activeItem.id === q.id}
                 onPress={() => props.onSelectItem?.(q.id)}
               />
@@ -389,6 +403,8 @@ export function MobileV2SupervisorScreen(
             <DetailColumn
               theme={theme}
               item={activeItem}
+              locale={props.locale}
+              timeZone={props.timeZone}
               onApprove={props.onApprove}
               onClarify={props.onClarify}
               onReject={props.onReject}

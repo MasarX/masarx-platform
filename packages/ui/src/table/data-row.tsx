@@ -65,6 +65,8 @@ type TableDataRowProps = {
   onSelectRow: (rowIndex: number, rowId: string, isRange: boolean) => void;
   onNavigate: (href: string) => void;
   onContextMenu?: (event: React.MouseEvent, rowId: string, rowData: Record<string, unknown>) => void;
+  /** Display time zone (IANA) for date cells. */
+  timeZone?: string;
 };
 
 function TableDataRowContent({
@@ -100,6 +102,7 @@ function TableDataRowContent({
   onNavigate,
   onContextMenu,
   showRowNumbers,
+  timeZone,
 }: TableDataRowProps) {
   const item = row.item;
   const idValue = idKey ? item[idKey] : undefined;
@@ -287,7 +290,7 @@ function TableDataRowContent({
           ...conditionalStyleToCss(conditionalStyles.cells[column.key]),
         };
         const cellBody = renderTypedCell(
-          column, rawValue, cellDisplay, isPrimaryColumn, conditionalStyle.color
+          column, rawValue, cellDisplay, isPrimaryColumn, conditionalStyle.color, timeZone
         );
         const linkBody =
           rowHref && isPrimaryColumn ? (
