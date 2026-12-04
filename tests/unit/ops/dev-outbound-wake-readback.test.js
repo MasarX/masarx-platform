@@ -1,0 +1,96 @@
+const { spawnSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const yaml = require('yaml');
+
+const root = path.resolve(__dirname, '../../..');
+const filter = 'scripts/deploy/dev-outbound-wake-readback.jq';
+const sqlPath = 'scripts/deploy/dev-outbound-wake-readback.sql';
+const read = file => readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+
+test('runs the DEV-only diagnostic in a bounded read-only transaction and validates before publishing', () => {
+  const workflow = yaml.parse(read('.github/workflows/dev-executor-plan-diagnostic.yml'));
+  const job = workflow.jobs['executor-plan'];
+  const step = job.steps.find(({ run }) => run?.includes(filter));
+  const mode = workflow.on.workflow_dispatch.inputs.mode;
+  expect(mode.options).toContain('outbound-wake-readback');
+  expect(mode.default).toBe('executor-plan');
+  expect(job.if).toBe("github.ref == 'refs/heads/main'");
+  expect(job.environment).toEqual({ name: 'dev', deployment: false });
+  expect(workflow.concurrency.group).toBe('dev-release');
+  expect(step.run).toContain([
+    '    -c "BEGIN READ ONLY; SET LOCAL statement_timeout = \'8s\'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE \'UTC\';" \\',
+    '    -f ' + sqlPath + ' \\',
+    '    -c \'ROLLBACK;\' -c \'\\echo :outbound_wake_readback_report\')" || unreadable catalog-query',
+    '  readout="$(jq -sce -f ' + filter + ' <<< "$readout" 2>/dev/null)" || unreadable evidence-format',
+    '  printf \'%s\\n\' "$readout" | tee -a "$GITHUB_STEP_SUMMARY"',
+  ].join('\n'));
+  const sql = read(sqlPath).replace(/^\s*--.*$/gm, '').replace(/\\gset\s*$/, '');
+  const statements = sql.replace(/'(?:''|[^'])*'/g, '').trim();
+  expect(statements).toMatch(/^WITH bounds AS\b/);
+  expect(statements).not.toMatch(/[;\\]|\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|GRANT|REVOKE|MERGE|TRUNCATE|COPY|CALL|DO|INTO|LOCK)\b|\bFOR\s+(?:KEY\s+)?SHARE\b/i);
+});
+
+const queuedAt = '2000-01-01T00:00:00+00:00';
+const admittedAt = '2000-01-01T00:01:00+00:00';
+const leasedAt = '2000-01-01T00:01:01.123456+00:00';
+const completedAt = '2000-01-01T00:01:02+00:00';
+const report = {
+  window_start: queuedAt,
+  observed_at: completedAt,
+  scheduler: { enabled: true, interval_seconds: 55, last_run_at: admittedAt },
+  matching_jobs: 1,
+  job: {
+    status: 'completed', created_at: queuedAt, scheduled_at: queuedAt,
+    completed_at: completedAt, lease_expires_at: null, has_lease: false,
+  },
+  transitions: [
+    {
+      created_at: leasedAt, prior_status: 'pending_edge', status: 'in_progress_edge',
+      prior_scheduled_at: queuedAt, had_lease: false, has_lease: true,
+    },
+    {
+      created_at: completedAt, prior_status: 'in_progress_edge', status: 'completed',
+      prior_scheduled_at: queuedAt, had_lease: true, has_lease: false,
+    },
+  ],
+};
+
+function validate(input) {
+  return spawnSync('jq', ['-sce', '-f', path.join(root, filter)], {
+    input, encoding: 'utf8', timeout: 5000, windowsHide: true,
+  });
+}
+
+test.each([
+  ['a lease through completion', report],
+  ['an unleased job awaiting admission', {
+    ...report,
+    scheduler: { ...report.scheduler, last_run_at: null },
+    job: { ...report.job, status: 'pending_edge', completed_at: null },
+    transitions: [],
+  }],
+  ['no match and no scheduler row', { ...report, matching_jobs: 0, job: null, scheduler: null, transitions: [] }],
+  ['an ambiguous match', { ...report, matching_jobs: 2, job: null, transitions: [] }],
+])('publishes the validated report for %s', (_name, data) => {
+  const result = validate(JSON.stringify(data));
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual(data);
+});
+
+test.each([
+  ['multiple reports', JSON.stringify(report) + '\n' + JSON.stringify(report)],
+  ['an extra scheduler field', JSON.stringify({ ...report, scheduler: { ...report.scheduler, notes: 'fixture' } })],
+  ['a missing job field', JSON.stringify({ ...report, job: { ...report.job, has_lease: undefined } })],
+  ['an unexpected job state', JSON.stringify({ ...report, job: { ...report.job, status: 'fixture' } })],
+  ['a timestamp with a trailing newline', JSON.stringify({ ...report, observed_at: completedAt + '\n' })],
+  ['a lease value in any transition', JSON.stringify({
+    ...report, transitions: [report.transitions[0], { ...report.transitions[1], has_lease: 'fixture' }],
+  })],
+  ['an ambiguous result with job evidence', JSON.stringify({ ...report, matching_jobs: 2 })],
+  ['too many transitions', JSON.stringify({ ...report, transitions: Array(51).fill(report.transitions[0]) })],
+])('rejects %s without publishing any report', (_name, input) => {
+  const result = validate(input);
+  expect(result.status).toBe(4);
+  expect(result.stdout).toBe('');
+});
