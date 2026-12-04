@@ -26,8 +26,9 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }
 
-/** Saved instants use the organization zone returned by ui_me_v1. */
-export function formatFieldOpsSubmittedTime(value: string | null | undefined, locale: LocaleCode, timeZone?: string | null): string {
+/** Saved instants use the organization zone returned by ui_me_v1; digits follow the full display locale. */
+export function formatFieldOpsSubmittedTime(value: string | null | undefined, displayLocale: string, timeZone?: string | null): string {
+  const locale = resolveLocaleCode(displayLocale);
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return getStrings(locale).eor.justNow;
   try {
@@ -35,7 +36,7 @@ export function formatFieldOpsSubmittedTime(value: string | null | undefined, lo
       // Mirrors the server default COALESCE(v_org.timezone, 'UTC') in
       // supabase/migrations/202608161610_b3_command_scope_identity_guard_v1.sql.
       hour: "2-digit", minute: "2-digit", timeZone: timeZone ?? "UTC",
-      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
+      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
     }).format(date);
   } catch {
     return getStrings(locale).shell.unavailable;

@@ -306,7 +306,8 @@ describe("pickup scan wiring", () => {
 
   test("the pickup write reads back through resolve_fieldops_pickups_v1 and shows its count", () => {
     expect(screen).toMatch(/submitMobileV2PickupParcelScan\(\{\s*args,\s*record: recordStopParcelScanMutation\.mutateAsync,\s*refetchPickups: pickupsRpc\.refetch,/);
-    expect(screen).toMatch(/strings\.pickupDetail\.scanPicked\s*\.replace\("\{picked\}", \(\) => String\(outcome\.picked\)\)/);
+    expect(screen).toMatch(/const picked = "picked" in outcome && typeof outcome\.picked === "number" \? outcome\.picked : null;/);
+    expect(screen).toMatch(/strings\.pickupDetail\.scanPicked\s*\.replace\("\{picked\}", \(\) => formatMobileV2Number\(picked, ctx\.locale\)\)/);
   });
 });
 
