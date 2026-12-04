@@ -21,10 +21,10 @@ const SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_KEY ||
   '';
 const STORAGE_ADMIN_KEY = resolveStorageAdminKey() || SERVICE_ROLE_KEY;
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by the renderer readiness retry budget.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('label renderer bundle scope/logging', () => {
     test.skip('skipped: missing env', () => {});
   });
@@ -102,6 +102,7 @@ if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) 
           break;
         }
 
+        // eslint-disable-next-line no-restricted-syntax -- Back off while waiting for the renderer to become ready.
         await sleep(500 * attempt);
       }
 
