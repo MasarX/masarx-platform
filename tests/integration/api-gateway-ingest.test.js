@@ -20,6 +20,7 @@ const pool = new Pool({ connectionString: DATABASE_URL });
 
 jest.setTimeout(150000);
 
+// eslint-disable-next-line no-restricted-syntax -- Implement polling and lock contention backoff for the exact inbox row.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const describeIfHttp = httpEnabled ? describe : describe.skip;
 
@@ -323,6 +324,7 @@ async function waitForGatewayRequest(fixture, clientReferenceNumber, timeoutMs =
       [fixture.sourceId, clientReferenceNumber, excludedRequestId],
     );
     if (rows[0]) return rows[0];
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the exact inbox row.
     await sleep(200);
   }
   return null;
@@ -436,6 +438,7 @@ async function completeGatewayDispatch(fixture, requestRow) {
         // The canonical worker uses FOR UPDATE SKIP LOCKED. One bounded retry
         // admits a concurrently owned exact run without hiding stable no-progress.
         contentionRetryUsed = true;
+        // eslint-disable-next-line no-restricted-syntax -- Let the current workflow lock owner finish after the worker reports no progress.
         await sleep(100);
         continue;
       }

@@ -88,7 +88,7 @@ describe('Communications reply intent workflow (Dialog360)', () => {
       }
       if (delayMs > 0) {
         // Allow async queue workers to persist workflow context updates between ticks.
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop, no-restricted-syntax -- Pace the bounded retry after a transient workflow reply error.
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     }

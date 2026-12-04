@@ -238,9 +238,9 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Verify UI changes in CI or from preview artifacts, never by local runs or renders. This covers tests, lint, type checks, builds, screenshots, accessibility scans, speed measurements and sweep captures.
 - Once a UI change reaches DEV, check it there through the [signed-in DEV sweep](DELIVERY.md#signed-in-dev-sweep) before calling it done. A CI pass with a failing DEV check is a Bug in the test.
 - When a check named in this file has no CI job yet, add the job to the workflow in the PR that relies on it.
-- The pull request UI job runs signed-in Next.js Console and Portal specs from `tests/e2e`. See [the delivery checks](DELIVERY.md#checks) for their routes and coverage.
+- The [full CI suite](DELIVERY.md#checks) runs signed-in Next.js Console and Portal specs from `tests/e2e`.
 - These checks named in this file have no CI job yet:
-  - The ESLint configs in section 8 (Lint). No CI task runs ESLint. [#431](https://github.com/MasarX/masarx-platform/issues/431)
+  - The application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of Console, Console V2 and portal screens: rendered contrast, tab order and 24 by 24 pixel targets. Landing E2E covers only landing and public tracking. [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
   - Daily signed-in captures, coverage of other screens, and captures against a preview using the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
@@ -250,7 +250,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Have the Design lead run one daily sweep across roles, viewports, themes and states.
 - File each finding as an issue and revert a change that breaks a critical user journey.
 - Delegate the hands-on checks to a worker that reads the CI and preview artifacts and returns only the findings.
-- On pull request runs selected for UI inputs, the [CI workflow](.github/workflows/public-ci.yml) captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
+- In the [full CI suite](DELIVERY.md#checks), the UI job captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
 - The same UI job captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
 - For a failed marker check, look for `SWEEP-FAIL` in the UI job log and read the `SWEEP-ERROR` lines beneath it for the Playwright assertion and any reported match count, timeout or browser error.
 - Sweep signed-in screens on dev only with the [synthetic sweep accounts](DELIVERY.md#signed-in-dev-sweep) and keep credentials out of logs, captures and issues.
