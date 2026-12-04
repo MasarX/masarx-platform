@@ -739,6 +739,29 @@ unzip() { printf 'unpacked\n'; }
       expect(result.stderr).toContain('fixture with spaces.ts');
       expect(result.stderr).toContain('Code style issues found');
       expect(result.stderr).not.toContain('base-only.ts');
+
+      const shallow = path.join(fixture, 'shallow');
+      git(['init', '--quiet', shallow]);
+      git(['-C', shallow, 'fetch', '--quiet', '--depth=2', fixture, 'HEAD']);
+      git(['-C', shallow, 'checkout', '--quiet', '--detach', 'FETCH_HEAD']);
+      const staleBase = spawnSync('git', ['cat-file', '-e', `${eventBase}^{commit}`], { cwd: shallow });
+      expect(staleBase.status).not.toBe(0);
+
+      const eventPath = path.join(fixture, 'event.json');
+      fs.writeFileSync(eventPath, JSON.stringify({ pull_request: { base: { sha: eventBase } } }));
+      const managedGrants = spawnSync(process.execPath,
+        [path.resolve(__dirname, '../../../scripts/ops/ci/lint-supabase-managed-grants.js')], {
+          cwd: shallow,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GITHUB_EVENT_PATH: eventPath,
+            LOCAL_GATE_BASE_SHA: lintBase,
+            MANAGED_GRANTS_LINT_MODE: 'changed',
+          },
+        });
+      expect({ status: managedGrants.status, stderr: managedGrants.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(managedGrants.stdout).toContain('OK: 0 changed migrations');
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
