@@ -16,6 +16,9 @@ DECLARE
   dispatcher UUID := gen_random_uuid();
   supervisor UUID := gen_random_uuid();
   loader UUID := gen_random_uuid();
+  read_dispatcher UUID := gen_random_uuid();
+  read_supervisor UUID := gen_random_uuid();
+  read_loader UUID := gen_random_uuid();
   inactive_dispatcher UUID := gen_random_uuid();
   run UUID := gen_random_uuid();
   skipped_run UUID := gen_random_uuid();
@@ -42,7 +45,8 @@ BEGIN
   SELECT id, tenant, id || '@example.test', 'Stop fixture', user_type, 'active', 'tenant'
   FROM (VALUES (driver, org, 'fieldops_money_driver'), (other_driver, org, 'driver'),
     (foreign_driver, other_org, 'driver'), (dispatcher, org, 'ops_admin'), (supervisor, org, 'driver'),
-    (loader, org, 'driver'), (inactive_dispatcher, org, 'driver')) a(id, tenant, user_type);
+    (loader, org, 'driver'), (read_dispatcher, org, 'driver'), (read_supervisor, org, 'driver'),
+    (read_loader, org, 'driver'), (inactive_dispatcher, org, 'driver')) a(id, tenant, user_type);
   INSERT INTO public.clients (id, organization_id, name, slug, status)
   VALUES (client, org, 'Fixture client', 'pgt-closeout-' || client, 'active');
   INSERT INTO public.branches (id, organization_id, name, code, timezone)
@@ -53,20 +57,26 @@ BEGIN
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
   SELECT org, a.id, r.id
   FROM (VALUES (driver, 'driver'), (other_driver, 'driver'), (dispatcher, 'dispatcher'),
-    (supervisor, 'supervisor'), (loader, 'loader'), (inactive_dispatcher, 'dispatcher')) a(id, role_key)
+    (supervisor, 'supervisor'), (loader, 'loader'), (read_dispatcher, 'dispatcher'),
+    (read_supervisor, 'supervisor'), (read_loader, 'loader'), (inactive_dispatcher, 'dispatcher')) a(id, role_key)
   JOIN public.rbac_roles r ON r.organization_id = org AND r.key = a.role_key;
   INSERT INTO public.mobile_v2_active_role (user_id, organization_id, role_key) VALUES
-    (dispatcher, org, 'dispatcher'), (supervisor, org, 'supervisor'), (loader, org, 'loader');
+    (dispatcher, org, 'dispatcher'), (supervisor, org, 'supervisor'), (loader, org, 'loader'),
+    (read_dispatcher, org, 'dispatcher'), (read_supervisor, org, 'supervisor'), (read_loader, org, 'loader');
   policy := public.resolve_settings_merged('access_control_policy', 'tenant', org);
   SELECT version INTO STRICT policy_schema FROM public.schema_registry
   WHERE category = 'access_control_policy' AND is_active ORDER BY version DESC LIMIT 1;
-  SELECT jsonb_set(jsonb_set(policy, '{roles}', policy->'roles' || jsonb_agg(jsonb_build_object(
-    'key', role_key, 'label', role_key, 'capability_keys', '["routes.read","routes.write","shipments.read"]'::jsonb || extras))),
+  SELECT jsonb_set(jsonb_set(policy, '{roles}', policy->'roles' || jsonb_agg(DISTINCT jsonb_build_object(
+    'key', role_key, 'label', role_key, 'capability_keys', '["routes.read"]'::jsonb || extras::jsonb))),
     '{assignments,user_id}', COALESCE(policy #> '{assignments,user_id}', '{}') ||
       jsonb_object_agg(id::text, jsonb_build_array(role_key))) INTO policy
-  FROM (VALUES (dispatcher, 'closeout_dispatcher', '["tasks.complete"]'::jsonb),
-    (supervisor, 'closeout_supervisor', '["tasks.read","tasks.complete"]'::jsonb),
-    (loader, 'closeout_loader', '["tasks.read","hold.write"]'::jsonb)) a(id, role_key, extras);
+  FROM (VALUES
+    (dispatcher, 'closeout_dispatcher', '["routes.write","shipments.read","tasks.complete"]'),
+    (supervisor, 'closeout_supervisor', '["routes.write","shipments.read","tasks.read","tasks.complete"]'),
+    (loader, 'closeout_loader', '["routes.write","shipments.read","tasks.read","hold.write"]'),
+    (read_dispatcher, 'closeout_route_reader', '[]'), (read_supervisor, 'closeout_route_reader', '[]'),
+    (read_loader, 'closeout_route_reader', '[]')
+  ) a(id, role_key, extras);
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', org, policy, policy_schema, 'Stop closeout fixture');
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, ended_at)
   VALUES (run, org, branch, driver, 'in_progress', scan_at::date, NULL),
@@ -74,7 +84,9 @@ BEGIN
     (skipped_run, org, branch, driver, 'completed', recorded_at::date, recorded_at);
 
   FOR fixture IN SELECT * FROM (VALUES
-    ('pending', 'open', NULL, NULL, NULL), ('done', 'delivered', 'delivered', NULL, NULL),
+    ('pending', 'open', NULL, NULL, NULL), ('open', 'open', NULL, NULL, NULL),
+    ('assigned', 'open', NULL, NULL, NULL), ('in_progress', 'open', NULL, NULL, NULL),
+    (NULL, 'open', NULL, NULL, NULL), ('done', 'delivered', 'delivered', NULL, NULL),
     ('failed', 'failed', 'failed', 'recipient_unavailable', NULL), ('partial', 'partial', 'partial', 'partial_delivery', NULL),
     ('held', 'held', NULL, NULL, NULL), ('rto', 'returned', NULL, NULL, NULL),
     ('pending', 'skipped', NULL, NULL, NULL), ('cancelled', 'cancelled', NULL, NULL, NULL),
@@ -135,35 +147,47 @@ BEGIN
     END IF;
     cases := cases || jsonb_build_array(jsonb_build_object(
       'id', stop, 'state', fixture.state, 'reason_code', fixture.reason_code,
-      'source', COALESCE(fixture.raw_state, 'console'),
+      'source', COALESCE(fixture.raw_state, CASE WHEN fixture.state = 'open' THEN 'no recorded status' ELSE 'console' END),
       'closed_at', CASE
-        WHEN fixture.outcome IS NOT NULL OR fixture.raw_state IS NULL OR fixture.state = 'skipped' THEN recorded_text
+        WHEN fixture.outcome IS NOT NULL OR fixture.state = 'skipped'
+          OR (fixture.raw_state IS NULL AND fixture.state <> 'open') THEN recorded_text
         WHEN fixture.state = 'returned' THEN to_jsonb(scan_at) #>> '{}'
       END,
       'box', box));
   END LOOP;
 
   FOR actor IN SELECT * FROM (VALUES
-    (driver, 'driver', 'authenticated', ARRAY['reschedule_stop', 'flag_damage_hold', 'mark_return_received']),
-    (dispatcher, 'dispatcher', 'authenticated', ARRAY[]::text[]),
-    (supervisor, 'supervisor', 'authenticated', ARRAY['reschedule_stop']),
-    (loader, 'loader', 'authenticated', ARRAY['flag_damage_hold']),
-    (inactive_dispatcher, 'dispatcher without active role', 'authenticated', NULL),
-    (other_driver, 'other route', 'authenticated', NULL), (foreign_driver, 'other tenant', 'authenticated', NULL),
-    (NULL::uuid, 'anonymous', 'anon', NULL)
-  ) a(id, label, db_role, capable_actions) LOOP
+    (driver, 'driver', 'authenticated', 'driver', ARRAY['reschedule_stop', 'flag_damage_hold', 'mark_return_received'], FALSE),
+    (dispatcher, 'dispatcher', 'authenticated', 'dispatcher', ARRAY[]::text[], TRUE),
+    (supervisor, 'supervisor', 'authenticated', 'supervisor', ARRAY['reschedule_stop'], TRUE),
+    (loader, 'loader', 'authenticated', 'loader', ARRAY['flag_damage_hold'], TRUE),
+    (read_dispatcher, 'read-only dispatcher', 'authenticated', 'dispatcher', ARRAY[]::text[], FALSE),
+    (read_supervisor, 'read-only supervisor', 'authenticated', 'supervisor', ARRAY[]::text[], FALSE),
+    (read_loader, 'read-only loader', 'authenticated', 'loader', ARRAY[]::text[], FALSE),
+    (inactive_dispatcher, 'dispatcher without active role', 'authenticated', 'dispatcher', NULL, FALSE),
+    (other_driver, 'other route', 'authenticated', 'driver', NULL, FALSE),
+    (foreign_driver, 'other tenant', 'authenticated', 'driver', NULL, FALSE),
+    (NULL::uuid, 'anonymous', 'anon', 'driver', NULL, FALSE)
+  ) a(id, label, db_role, active_role, capable_actions, can_read_manifest) LOOP
     PERFORM set_config('request.jwt.claim.sub', COALESCE(actor.id::text, ''), true);
     PERFORM set_config('request.jwt.claim.role', actor.db_role, true);
     PERFORM set_config('request.jwt.claims', jsonb_strip_nulls(jsonb_build_object(
       'sub', actor.id, 'role', actor.db_role,
       'organization_id', CASE WHEN actor.id = foreign_driver THEN other_org WHEN actor.id IS NOT NULL THEN org END,
       'access_scope_type', CASE WHEN actor.id IS NOT NULL THEN 'tenant' END))::text, true);
+    -- Call the internal read with the same JWT before the API can reject an actor.
+    IF actor.capable_actions IS NULL THEN
+      RETURN NEXT is(workflow_handlers.route_stop_state_readback_v1(stop, FALSE, actor.active_role),
+        NULL::jsonb, actor.label || ' is denied by the shared closeout read');
+    ELSIF actor.id IN (read_dispatcher, read_supervisor, read_loader) THEN
+      RETURN NEXT is(workflow_handlers.route_stop_state_readback_v1(stop, FALSE),
+        NULL::jsonb, actor.label || ' needs an active role for closeout');
+    END IF;
     EXECUTE format('SET LOCAL ROLE %I', actor.db_role);
     FOR fixture IN SELECT * FROM jsonb_to_recordset(cases)
       f(id UUID, state TEXT, reason_code TEXT, closed_at TEXT, box UUID, source TEXT) LOOP
       IF actor.capable_actions IS NULL THEN
-        RETURN NEXT throws_ok(format('SELECT api.resolve_fieldops_stop_detail_v1(%L, %L)', fixture.id,
-          CASE WHEN actor.id = inactive_dispatcher THEN 'dispatcher' ELSE 'driver' END),
+        RETURN NEXT throws_ok(format('SELECT api.resolve_fieldops_stop_detail_v1(%L, %L)', fixture.id, actor.active_role),
           '42501', CASE WHEN actor.id = inactive_dispatcher THEN 'FieldOps route read requires an authorized active role' END,
           actor.label || ' cannot read ' || fixture.state || ' stop or parcels');
         IF actor.db_role = 'authenticated' THEN
@@ -173,7 +197,7 @@ BEGIN
         END IF;
         CONTINUE;
       END IF;
-      detail := api.resolve_fieldops_stop_detail_v1(fixture.id, actor.label);
+      detail := api.resolve_fieldops_stop_detail_v1(fixture.id, actor.active_role);
       RETURN NEXT is(detail->'closeout', jsonb_build_object(
         'state', fixture.state, 'reason_code', fixture.reason_code, 'closed_at', fixture.closed_at,
         'allowed_actions', ARRAY(SELECT action FROM unnest(actor.capable_actions) WITH ORDINALITY a(action, position)
@@ -182,7 +206,7 @@ BEGIN
              OR (fixture.state = 'cancelled' AND action = 'mark_return_received')
           ORDER BY position)),
         actor.label || ' reads ' || fixture.source || ' as ' || fixture.state || ' with exact closeout details');
-      IF actor.label <> 'driver' THEN
+      IF actor.can_read_manifest THEN
         console_row := api.ui_get_resource_v1('route_stops', fixture.id);
         RETURN NEXT is(console_row #> '{metadata,closeout}', detail->'closeout',
           'Console shares the exact ' || actor.label || ' closeout for ' || fixture.state);
@@ -192,7 +216,7 @@ BEGIN
            WHERE p->>'id' = fixture.box::text),
           (SELECT p->>'state' FROM jsonb_array_elements(detail->'parcels') p WHERE p->>'id' = fixture.box::text),
           'Console shares the first parcel state for ' || fixture.state);
-      ELSE
+      ELSIF actor.id = driver THEN
         RETURN NEXT is((SELECT t.meta->'closeout' FROM api.resolve_fieldops_tasks_v1() t
            WHERE t.task_id = 'stop:' || fixture.id), CASE WHEN fixture.state <> 'skipped' THEN detail->'closeout' END,
           'Task and detail share the driver closeout for ' || fixture.state);
