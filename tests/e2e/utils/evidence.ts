@@ -111,6 +111,12 @@ export async function focusWithTab(page: Page, locator: Locator, maxTabs = 60) {
   return false;
 }
 
+export async function waitForDialogClose(dialog: Locator, trigger: Locator) {
+  await expect(dialog).toHaveCount(0);
+  // Radix restores focus after detaching the dialog, which can scroll the trigger into view.
+  await expect(trigger).toBeFocused();
+}
+
 const sweepRoles = new Set(Object.keys(require("../../../config/dev/sweep-roles.json")));
 const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
 const buildSha = /^[a-f0-9]{40}$/;
