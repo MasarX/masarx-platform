@@ -3018,7 +3018,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         );
         return;
       }
-      setDamageHoldReadbackError("Use the device camera to capture damage evidence.");
+      setDamageHoldReadbackError(strings.damageHold.cameraRequired);
       return;
     }
     setDamageHoldCaptureBusy(true);
@@ -3041,13 +3041,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setDamageHoldPhotoArtifact(artifact);
       setToast({
         id: `damage-hold-photo-${Date.now()}`,
-        message: "Damage photo registered",
+        message: strings.damageHold.photoRegistered,
         kind: "success",
       });
     } catch (error) {
-      setDamageHoldReadbackError(
-        formatMobileV2UserError(error, "Unable to register damage evidence."),
-      );
+      // Catalog copy only: server and storage errors are English and may name internals.
+      setDamageHoldReadbackError(strings.damageHold.photoRegisterFailed);
       throw error;
     } finally {
       setDamageHoldCaptureBusy(false);
@@ -3057,6 +3056,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     isShowcase,
     liveStop.trackingCode,
     registerPodArtifact,
+    strings.damageHold,
   ]);
 
   const handleSubmitDamageHold = React.useCallback((): void => {
@@ -3067,19 +3067,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     const note = damageHoldNote.trim();
     const photoPath = damageHoldPhotoArtifact?.storageKey ?? null;
     if (parcelId === null || (!isShowcase && !isMobileV2PersistedUuid(parcelId))) {
-      setDamageHoldReadbackError("Damage hold requires a parcel from the active stop.");
+      setDamageHoldReadbackError(strings.damageHold.parcelRequired);
       return;
     }
     if (severityId === null) {
-      setDamageHoldReadbackError("Select a damage category before submitting.");
+      setDamageHoldReadbackError(strings.damageHold.severityRequired);
       return;
     }
     if (note.length < 3) {
-      setDamageHoldReadbackError("Add a short damage note before submitting.");
+      setDamageHoldReadbackError(strings.damageHold.noteRequired);
       return;
     }
     if (!isShowcase && (photoPath === null || photoPath.trim() === "")) {
-      setDamageHoldReadbackError("Capture and register a damage photo before submitting.");
+      setDamageHoldReadbackError(strings.damageHold.photoRequired);
       return;
     }
     const submittedPhotoPath = photoPath ?? "preview/damage-hold.jpg";
@@ -3096,7 +3096,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
-            // The stop-detail refetch renders the parcel as damaged from the open hold.
+            // The stop-detail refetch reloads the stop, but parcel status comes only from
+            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1801).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
@@ -3114,10 +3115,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 submittedPhotoPath,
               )
             ) {
-              setDamageHoldReadbackError("Damage hold saved, but confirmation did not match yet.");
+              setDamageHoldReadbackError(strings.damageHold.readbackMismatch);
               setToast({
                 id: `damage-hold-readback-err-${Date.now()}`,
-                message: "Damage hold confirmation did not match",
+                message: strings.damageHold.readbackMismatchToast,
                 kind: "danger",
               });
               return;
@@ -3136,22 +3137,21 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             );
             setToast({
               id: `damage-hold-${Date.now()}`,
-              message: "Damage hold confirmed",
+              message: strings.damageHold.holdConfirmed,
               kind: "success",
             });
-          } catch (error) {
-            setDamageHoldReadbackError(
-              formatMobileV2UserError(error, "Saved, but the screen did not refresh yet. Try again."),
-            );
+          } catch {
+            setDamageHoldReadbackError(strings.damageHold.refreshFailed);
           } finally {
             setDamageHoldReadbackPending(false);
           }
         },
-        onError: (error) => {
-          setDamageHoldReadbackError(formatMobileV2UserError(error, "Damage hold failed"));
+        onError: () => {
+          // Catalog copy only, as for the photo: the refusal text is English server copy.
+          setDamageHoldReadbackError(strings.damageHold.holdFailed);
           setToast({
             id: `damage-hold-err-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Damage hold failed"),
+            message: strings.damageHold.holdFailed,
             kind: "danger",
           });
         },
@@ -3166,6 +3166,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     isShowcase,
     latestDamageHoldRpc,
     stopDetailRpc,
+    strings.damageHold,
     submitDamageHoldMutation,
   ]);
 

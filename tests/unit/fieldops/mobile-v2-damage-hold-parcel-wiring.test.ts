@@ -216,6 +216,7 @@ describe("FieldOps V2 Damage hold parcel pick wiring (#1718)", () => {
     act(() => holdSheet().onTogglePhoto());
     await act(async () => holdSheet().onConfirm());
     await waitFor(() => expect(holdSheet().latestDamageHold).toMatchObject({ parcelId: second.id }));
+    expect(latestShell().toast).toMatchObject({ message: EN_STRINGS.damageHold.holdConfirmed, kind: "success" });
     expect(stopScreen().selectedParcelId ?? null).toBeNull();
     view.unmount();
   });

@@ -35,7 +35,7 @@ type RpcResult = { name: string; driver: 'a' | 'b'; status: number | null; code?
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
 type CaseEvidence = {
-  drivers: [Driver, Driver];
+  drivers: [Driver, Driver, Driver];
   rpcs: RpcResult[];
   taskRows?: Partial<Record<LocaleCode, unknown[]>>;
   proof?: Record<string, unknown>;
@@ -74,7 +74,7 @@ const sessionFile = (driver: 'a' | 'b' | 'c') => join(fixtureDirectory(), `drive
 const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
-  drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
+  drivers: [Driver, Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
@@ -847,7 +847,7 @@ async function damageHolds(driver: Driver) {
 // #1718: driver C holds the second parcel of a two-parcel stop; the hold names that parcel only.
 test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] }, async ({ browser, baseURL }, info) => {
   const { drivers, organizationId } = fixture();
-  const driver = (drivers as Driver[])[2]!;
+  const driver = drivers[2];
   const evidence: CaseEvidence = { drivers, rpcs: [] };
   const { stop, damageHold: copy } = EN_STRINGS;
   const { viewport, hasTouch, colorScheme } = info.project.use;

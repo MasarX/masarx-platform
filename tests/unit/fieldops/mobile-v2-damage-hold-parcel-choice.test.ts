@@ -59,6 +59,50 @@ describe("FieldOps catalogs: Damage hold parcel prompts (#1718)", () => {
     expect(EN_STRINGS.stop.noParcelToHold).toBe("This stop has no parcel to hold");
     expect(AR_STRINGS.stop.noParcelToHold).toBe("لا يوجد طرد في هذه المحطة لحجزه");
   });
+
+  // The Damage hold handlers showed these as English literals or raw server text.
+  const HOLD_MESSAGES = {
+    cameraRequired: ["Use the device camera to capture damage evidence.", "استخدم كاميرا الجهاز لالتقاط دليل التلف."],
+    photoRegistered: ["Damage photo registered", "تم تسجيل صورة التلف"],
+    photoRegisterFailed: ["Unable to register damage evidence.", "تعذر تسجيل دليل التلف."],
+    parcelRequired: ["Damage hold requires a parcel from the active stop.", "يتطلب حجز التلف طردًا من المحطة الحالية."],
+    severityRequired: ["Select a damage category before submitting.", "اختر نوع التلف قبل الإرسال."],
+    noteRequired: ["Add a short damage note before submitting.", "أضف ملاحظة قصيرة عن التلف قبل الإرسال."],
+    photoRequired: ["Capture and register a damage photo before submitting.", "التقط صورة التلف وسجّلها قبل الإرسال."],
+    readbackMismatch: ["Damage hold saved, but confirmation did not match yet.", "تم حفظ حجز التلف، لكن التأكيد لم يتطابق بعد."],
+    readbackMismatchToast: ["Damage hold confirmation did not match", "لم يتطابق تأكيد حجز التلف"],
+    holdConfirmed: ["Damage hold confirmed", "تم تأكيد حجز التلف"],
+    refreshFailed: ["Saved, but the screen did not refresh yet. Try again.", "تم الحفظ، لكن الشاشة لم تتحدّث بعد. حاول مرة أخرى."],
+    holdFailed: ["Damage hold failed", "تعذر حفظ حجز التلف"],
+  } as const;
+
+  test("Damage hold status messages have English and hand-written Arabic copy", () => {
+    const { EN_STRINGS, AR_STRINGS } = require("../../../apps/fieldops/src/i18n") as typeof import("../../../apps/fieldops/src/i18n");
+    for (const [key, [en, ar]] of Object.entries(HOLD_MESSAGES)) {
+      expect({ key, en: (EN_STRINGS.damageHold as Record<string, unknown>)[key] }).toEqual({ key, en });
+      expect({ key, ar: (AR_STRINGS.damageHold as Record<string, unknown>)[key] }).toEqual({ key, ar });
+    }
+  });
+
+  test("the preview shows Damage hold messages from the catalog, never as literals or server text", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const { resolve } = require("node:path") as typeof import("node:path");
+    const source = readFileSync(resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-preview-screen.tsx"), "utf8")
+      .replace(/\r\n/g, "\n");
+    // Only the two Damage hold handlers: other flows still share some English copy (#1191).
+    const start = source.indexOf("const handleDamageHoldPhotoCapture");
+    const end = source.indexOf("submitDamageHoldMutation,\n", source.indexOf("const handleSubmitDamageHold"));
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const preview = source.slice(start, end);
+    expect(preview).not.toMatch(/formatMobileV2UserError/);
+    for (const [key, [en]] of Object.entries(HOLD_MESSAGES)) {
+      expect({ key, literal: preview.includes(JSON.stringify(en)) }).toEqual({ key, literal: false });
+      expect({ key, used: preview.includes(`strings.damageHold.${key}`) }).toEqual({ key, used: true });
+    }
+    const sheet = readFileSync(resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-sheet-damage-hold.tsx"), "utf8");
+    expect(sheet).not.toMatch(/redactDisplayErrorText/);
+  });
 });
 
 function createReactNativeMock() {
