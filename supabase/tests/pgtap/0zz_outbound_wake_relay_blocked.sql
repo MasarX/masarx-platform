@@ -61,10 +61,8 @@ DO $$ BEGIN
   PERFORM public.run_outbound_wake_sweep_v1();
 END $$;
 
-SELECT is(count(*), 1::bigint, 'matching policy queues one credential-free wake')
-FROM net.http_request_queue q CROSS JOIN wake_fixture f
-WHERE q.url = f.origin || '/functions/v1/outbound-wake' AND q.method = 'POST'
-  AND q.headers - 'Content-Type' - 'content-type' = '{}'::jsonb AND convert_from(q.body, 'UTF8')::jsonb = '{}'::jsonb;
+SELECT is(count(*), 0::bigint, 'matching policy queues no database recovery wake')
+FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 SELECT is(count(*), 0::bigint, 'matching policy emits no blocked signal')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked';
 SELECT ok(NOT EXISTS (
@@ -91,7 +89,7 @@ DO $$ BEGIN
 END $$;
 SELECT ok(endpoint IS NULL AND NOT endpoint_matches AND blocked_with_pending_work, 'missing policy is blocked as well')
 FROM public.outbound_wake_relay_state_v1();
-SELECT is(count(*), 1::bigint, 'blocked sweeps queue zero additional requests')
+SELECT is(count(*), 0::bigint, 'blocked sweeps queue no recovery requests')
 FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 SELECT is(count(*), 1::bigint, 'blocked sweeps emit one fixed-code signal for the minute')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked'
@@ -205,7 +203,7 @@ SELECT ok(EXISTS (
   JOIN wake_fixture f ON f.job = claim.job_id
   WHERE claim.lease_token IS NOT NULL
 ), 'the resulting claim leases the exact fixture job');
-SELECT is(count(*), 1::bigint, 'admission and claim add no extra HTTP wake to the legacy queue')
+SELECT is(count(*), 0::bigint, 'scheduled admission and claim queue no legacy HTTP wake')
 FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 
 SELECT * FROM finish();
