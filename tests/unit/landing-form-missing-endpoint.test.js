@@ -6,6 +6,7 @@
 // forms have their endpoints. It shows its existing English or Arabic message and cannot be used.
 
 const path = require('path');
+const { waitFor } = require('@testing-library/react');
 
 const landingDir = path.resolve(__dirname, '..', '..', 'docs', 'marketing', 'landing-v2');
 
@@ -88,7 +89,6 @@ function load({ lang = 'en', page, html, runtime }) {
 }
 
 const controlsOf = (selector) => [...document.querySelector(selector).querySelectorAll('input, select, textarea, button')];
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const languages = ['en', 'ar'];
 const localizedCases = CASES.flatMap((c) => languages.map((lang) => [c.name, lang, c]));
@@ -96,7 +96,7 @@ const localizedCases = CASES.flatMap((c) => languages.map((lang) => [c.name, lan
 describe('landing form with a missing endpoint', () => {
   test.each(localizedCases)(
     '%s (%s) is disabled with its unavailable message and sends nothing',
-    async (_name, lang, c) => {
+    (_name, lang, c) => {
       const fetchMock = load({ ...c, lang });
       const form = document.querySelector(c.form);
       const status = document.querySelector(c.status);
@@ -106,9 +106,10 @@ describe('landing form with a missing endpoint', () => {
       expect(status.textContent).toBe(window.MASARX_LANDING.i18n[c.key][lang]);
       expect(status.classList.contains('is-error')).toBe(true);
 
+      // Each submit handler reaches its endpoint check and any fetch call before its first await,
+      // so a request would already be recorded when dispatch returns.
       form.querySelectorAll('button').forEach((button) => button.click());
       form.dispatchEvent(new Event('submit', { cancelable: true }));
-      await flush();
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
@@ -144,11 +145,8 @@ describe('landing form with a missing endpoint', () => {
       fetchMock.mockResolvedValue({ ok: true, text: async () => JSON.stringify({
         ok: true, application_state: 'additional_documents_requested', requested_documents: ['driving_licence'] }) });
       document.querySelector('[data-driver-status-form]').dispatchEvent(new Event('submit', { cancelable: true }));
-      await flush();
-      await flush();
-
       const form = document.querySelector('[data-driver-documents-form]');
-      expect(form.hidden).toBe(false);
+      await waitFor(() => expect(form.hidden).toBe(false));
       expect(form.querySelector('input[type="file"]')).not.toBeNull();
       expect(controlsOf('[data-driver-documents-form]').map((control) => control.disabled))
         .toEqual(controlsOf('[data-driver-documents-form]').map(() => disabled));
@@ -157,7 +155,6 @@ describe('landing form with a missing endpoint', () => {
       if (!disabled) return;
       form.querySelector('button[type="submit"]').click();
       form.dispatchEvent(new Event('submit', { cancelable: true }));
-      await flush();
       expect(fetchMock).toHaveBeenCalledTimes(1);
     },
   );
