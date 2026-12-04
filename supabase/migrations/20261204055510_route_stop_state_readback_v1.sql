@@ -66,7 +66,8 @@ BEGIN
     WHEN 'skipped' THEN 'skipped'
     WHEN 'canceled' THEN 'cancelled'
     WHEN 'cancelled' THEN 'cancelled'
-    ELSE 'open'
+    ELSE CASE WHEN COALESCE(recorded_status, 'pending') IN ('open', 'pending', 'assigned', 'in_progress')
+      THEN 'open' ELSE 'unknown' END
   END;
 
   IF state = 'open' AND stop.run_status = 'completed'
@@ -129,15 +130,18 @@ BEGIN
     reason_code := NULL;
   END IF;
 
-  -- The reschedule write admits same-tenant stops in any state.
-  actions := '["reschedule_stop"]'::jsonb;
-  IF stop.shipment_id IS NOT NULL THEN
-    actions := actions || '["flag_damage_hold"]'::jsonb;
+  IF state IN ('open', 'held', 'failed', 'partial', 'skipped') THEN
+    IF public.user_has_capability_v1('tasks.read', 'tenant', stop.organization_id)
+       AND public.user_has_capability_v1('tasks.complete', 'tenant', stop.organization_id) THEN
+      actions := actions || '["reschedule_stop"]'::jsonb;
+    END IF;
+    IF stop.shipment_id IS NOT NULL
+       AND public.user_has_capability_v1('hold.write', 'tenant', stop.organization_id) THEN
+      actions := actions || '["flag_damage_hold"]'::jsonb;
+    END IF;
   END IF;
-  IF state <> 'returned' AND COALESCE(
-    (public.user_capability_eval_v1('returns.write', 'tenant', stop.organization_id)->>'allowed')::BOOLEAN,
-    FALSE
-  ) THEN
+  IF state IN ('failed', 'partial', 'skipped', 'cancelled')
+     AND public.user_has_capability_v1('returns.write', 'tenant', stop.organization_id) THEN
     actions := actions || '["mark_return_received"]'::jsonb;
   END IF;
 
@@ -448,20 +452,9 @@ CREATE FUNCTION public.resolve_fieldops_tasks_v1(
   p_context JSONB DEFAULT '{}'::jsonb
 )
 RETURNS TABLE (
-  task_id TEXT,
-  type TEXT,
-  title TEXT,
-  sub TEXT,
-  urgency TEXT,
-  cta TEXT,
-  route TEXT,
-  eta_iso TIMESTAMPTZ,
-  priority INT,
-  area TEXT,
-  code TEXT,
-  action TEXT,
-  tone TEXT,
-  meta JSONB
+  task_id TEXT, type TEXT, title TEXT, sub TEXT,
+  urgency TEXT, cta TEXT, route TEXT, eta_iso TIMESTAMPTZ,
+  priority INT, area TEXT, code TEXT, action TEXT, tone TEXT, meta JSONB
 )
 LANGUAGE sql
 STABLE
@@ -482,7 +475,12 @@ GRANT EXECUTE ON FUNCTION public.resolve_fieldops_tasks_v1(TEXT, JSONB) TO authe
 CREATE OR REPLACE VIEW public.route_stops_visible_v1
 WITH (security_invoker = true) AS
 SELECT
-  read_stop.*,
+  rs.id, rs.organization_id, rs.route_run_id, rs.client_id, rs.shipment_id,
+  rs.stop_kind, rs.sequence_order, rs.planned_window_start_at, rs.planned_window_end_at,
+  COALESCE((SELECT rs.metadata || jsonb_build_object('closeout', s.value - 'parcels', 'parcel_states', s.value->'parcels')
+    FROM workflow_handlers.route_stop_state_readback_v1(rs.id, TRUE) AS s(value)
+    WHERE s.value IS NOT NULL), rs.metadata) AS metadata,
+  rs.created_at, rs.updated_at,
   rr.status AS route_run_status,
   rr.driver_user_id,
   rr.vehicle_id,
@@ -573,18 +571,7 @@ LEFT JOIN LATERAL (
 ) AS latest_action
   ON TRUE
 LEFT JOIN LATERAL public.route_stop_load_scan_summary_v1(rs.id) load_scan ON TRUE
-CROSS JOIN LATERAL workflow_handlers.route_stop_state_readback_v1(rs.id, TRUE) AS stop_state(value)
-CROSS JOIN LATERAL jsonb_populate_record(rs,
-  CASE WHEN stop_state.value IS NULL THEN '{}'::jsonb
-    ELSE jsonb_build_object('metadata', COALESCE(rs.metadata, '{}'::jsonb) || jsonb_build_object(
-      'closeout', stop_state.value - 'parcels',
-      'parcel_states', stop_state.value->'parcels'))
-  END) AS read_stop
-WHERE public.route_run_actor_can_read_v1(
-  rs.organization_id,
-  rs.route_run_id,
-  rr.driver_user_id
-);
+WHERE public.route_run_actor_can_read_v1(rs.organization_id, rs.route_run_id, rr.driver_user_id);
 REVOKE ALL ON TABLE public.route_stops_visible_v1 FROM PUBLIC, anon, service_role;
 GRANT SELECT ON TABLE public.route_stops_visible_v1 TO authenticated, ui_rpc_executor;
 
