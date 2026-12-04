@@ -1,5 +1,4 @@
 (() => {
-  const CLIENT_FETCH_TIMEOUT_MS = 10_000;
   const DRIVER_STATUS_TOKEN_STORAGE_KEY = 'masarx_driver_status_token_v1';
 
   const cfg = window.MASARX_LANDING;
@@ -195,7 +194,6 @@
   const runtimeHrefEls = [...document.querySelectorAll('[data-runtime-href]')];
   const trackHrefEls = [...document.querySelectorAll('[data-track-href]')];
   const homeHrefEls = [...document.querySelectorAll('[data-home-href]')];
-  const clientsRow = document.querySelector('[data-clients-row]');
   const contactForm = document.querySelector('[data-contact-form]');
   const contactStatus = document.querySelector('[data-contact-status]');
   const tenantSignupStatus = document.querySelector('[data-tenant-signup-status]');
@@ -356,8 +354,6 @@
       driver: { widgetId: null, token: '' },
       tracking: { widgetId: null, token: '' },
     },
-    latestClients: [],
-    clientsStateKey: '',
     contactInFlight: false,
     driverSignupInFlight: false,
     driverStatusLookupInFlight: false,
@@ -658,187 +654,6 @@
     });
   }
 
-  // --- Client logos ---
-
-  function installClientLogoFallbacks(scope = document) {
-    const logoEls = [...scope.querySelectorAll('img.client-logo')];
-    if (!logoEls.length) return;
-
-    const lang = root.lang || 'en';
-    const logoSuffix = getText('logos_logo_suffix', lang) || 'logo';
-
-    logoEls.forEach((img) => {
-      if (img.dataset.fallbackBound === '1') return;
-      img.dataset.fallbackBound = '1';
-
-      img.addEventListener('error', () => {
-        const fallbackLabel = String(
-          img.dataset.fallback
-          || img.alt
-          || 'Client'
-        )
-          .replace(/\s+logo$/i, '')
-          .trim() || 'Client';
-
-        const fallback = document.createElement('div');
-        fallback.className = 'client-logo client-logo-fallback';
-        fallback.setAttribute('role', 'img');
-        fallback.setAttribute('aria-label', `${fallbackLabel} ${logoSuffix}`.trim());
-        fallback.textContent = fallbackLabel;
-
-        img.replaceWith(fallback);
-      }, { once: true });
-    });
-  }
-
-  function normalizeClientLogoUrl(value) {
-    const raw = typeof value === 'string' ? value.trim() : '';
-    if (!raw) return '';
-    if (raw.startsWith('/')) return raw;
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
-    } catch {
-      // ignore
-    }
-    return '';
-  }
-
-  function parseClientRecords(value) {
-    if (!Array.isArray(value)) return [];
-    const seen = new Set();
-    const out = [];
-
-    value.forEach((item) => {
-      if (!item || typeof item !== 'object') return;
-      const name = String(item.name || '').trim();
-      if (!name) return;
-      const key = name.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-
-      out.push({
-        name,
-        logoUrl: normalizeClientLogoUrl(item.logo_url || item.logoUrl),
-      });
-    });
-
-    return out;
-  }
-
-  function renderClientsState(key) {
-    if (!clientsRow) return;
-    state.clientsStateKey = key;
-    clientsRow.innerHTML = '';
-
-    const pill = document.createElement('div');
-    pill.className = 'logo-pill logos-state';
-    pill.textContent = getText(key, root.lang || 'en') || '';
-    clientsRow.appendChild(pill);
-  }
-
-  function buildClientCard(client, hidden = false) {
-    const card = document.createElement('article');
-    card.className = 'client-ref';
-    card.setAttribute('title', client.name);
-    if (hidden) card.setAttribute('aria-hidden', 'true');
-
-    if (client.logoUrl) {
-      const img = document.createElement('img');
-      img.className = 'client-logo';
-      img.src = client.logoUrl;
-      img.alt = `${client.name} logo`;
-      img.dataset.fallback = client.name;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      card.appendChild(img);
-    } else {
-      const fallback = document.createElement('div');
-      fallback.className = 'client-logo client-logo-fallback';
-      fallback.setAttribute('role', 'img');
-      fallback.setAttribute('aria-label', `${client.name} ${(getText('logos_logo_suffix', root.lang || 'en') || 'logo')}`.trim());
-      fallback.textContent = client.name;
-      card.appendChild(fallback);
-    }
-
-    return card;
-  }
-
-  function renderClientsRow(clients) {
-    if (!clientsRow) return;
-    clientsRow.innerHTML = '';
-
-    if (!Array.isArray(clients) || !clients.length) {
-      renderClientsState('logos_unavailable');
-      return;
-    }
-
-    // C6: Build as infinite marquee when enough clients
-    if (clients.length >= 3 && isMotionOn()) {
-      const marquee = document.createElement('div');
-      marquee.className = 'logos-marquee';
-      const track = document.createElement('div');
-      track.className = 'logos-track';
-      // Duration scales with number of items
-      const dur = Math.max(20, clients.length * 5);
-      track.style.setProperty('--marquee-dur', `${dur}s`);
-
-      // Duplicate cards for seamless loop
-      for (let copy = 0; copy < 2; copy++) {
-        clients.forEach((client) => track.appendChild(buildClientCard(client, copy > 0)));
-      }
-
-      marquee.appendChild(track);
-      clientsRow.appendChild(marquee);
-    } else {
-      const frag = document.createDocumentFragment();
-      clients.forEach((client) => frag.appendChild(buildClientCard(client)));
-      clientsRow.appendChild(frag);
-    }
-
-    installClientLogoFallbacks(clientsRow);
-  }
-
-  function refreshClientsUiForLang() {
-    if (!clientsRow) return;
-    if (state.latestClients.length) {
-      renderClientsRow(state.latestClients);
-      return;
-    }
-    if (state.clientsStateKey) renderClientsState(state.clientsStateKey);
-  }
-
-  function resolveClientsEndpoint() {
-    const explicit = typeof runtime.clientsEndpoint === 'string' ? runtime.clientsEndpoint.trim() : '';
-    if (explicit) return explicit;
-
-    const contactEndpoint = resolveContactEndpoint();
-    if (!contactEndpoint) return '';
-
-    if (contactEndpoint.startsWith('/')) {
-      const pathname = contactEndpoint.split(/[?#]/, 1)[0];
-      return `${pathname.replace(/\/+$/g, '')}/clients`;
-    }
-    try {
-      const url = new URL(contactEndpoint);
-      url.pathname = `${url.pathname.replace(/\/+$/g, '')}/clients`;
-      return url.toString();
-    } catch {
-      return '';
-    }
-  }
-
-  function resolveClientsRequestUrl(endpoint, lang) {
-    try {
-      const url = endpoint.startsWith('http') ? new URL(endpoint) : new URL(endpoint, window.location.origin);
-      if (!url.searchParams.has('locale')) url.searchParams.set('locale', lang);
-      if (!endpoint.startsWith('http') && endpoint.startsWith('/')) return `${url.pathname}${url.search}`;
-      return url.toString();
-    } catch {
-      return endpoint;
-    }
-  }
-
   async function readJsonSafe(res) {
     if (!res) return null;
     try {
@@ -864,51 +679,6 @@
     headers.apikey = apiKey;
     headers.authorization = `Bearer ${apiKey}`;
     return headers;
-  }
-
-  async function loadClients() {
-    if (!clientsRow) return;
-
-    const endpoint = resolveClientsEndpoint();
-    if (!endpoint) {
-      state.latestClients = [];
-      renderClientsState('logos_unavailable');
-      return;
-    }
-
-    renderClientsState('logos_loading');
-
-    const ctrl = new AbortController();
-    const timeoutId = window.setTimeout(() => ctrl.abort(), CLIENT_FETCH_TIMEOUT_MS);
-
-    try {
-      const lang = root.lang || 'en';
-      const response = await fetch(resolveClientsRequestUrl(endpoint, lang), {
-        method: 'GET',
-        mode: 'cors',
-        credentials: 'omit',
-        headers: withPublicEdgeHeaders({
-          accept: 'application/json',
-        }),
-        signal: ctrl.signal,
-      });
-
-      if (!response.ok) {
-        state.latestClients = [];
-        renderClientsState('logos_unavailable');
-        return;
-      }
-
-      const payload = await readJsonSafe(response);
-      const clients = parseClientRecords(payload?.clients);
-      state.latestClients = clients;
-      renderClientsRow(clients);
-    } catch {
-      state.latestClients = [];
-      renderClientsState('logos_unavailable');
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
   }
 
   // --- Contact form ---
@@ -1038,10 +808,15 @@
     driverDocumentsToken = token;
     driverDocumentsReview = review;
     driverDocumentsForm.hidden = false;
+    const lang = root.lang || 'en';
     const addFile = (type, index) => {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      title.textContent = type || getText('driver_documents_file', root.lang || 'en');
+      const labelType = type === 'license' ? 'driver_license' : type.trim();
+      title.textContent = type
+        ? getText(`driver_documents_label_${labelType}`, lang) || getText('driver_documents_file_numbered', lang)
+          .replace('{number}', new Intl.NumberFormat(lang).format(index + 1))
+        : getText('driver_documents_file', lang);
       const input = document.createElement('input');
       input.type = 'file'; input.name = 'document_file_' + index; input.id = 'driver-return-file-' + index;
       input.required = true; input.dataset.documentType = type;
@@ -1052,7 +827,7 @@
     if (!types.length) {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      title.textContent = getText('driver_documents_type', root.lang || 'en');
+      title.textContent = getText('driver_documents_type', lang);
       const input = document.createElement('input');
       input.name = 'document_type'; input.id = 'driver-return-type'; input.required = true; input.maxLength = 100;
       label.htmlFor = input.id; label.append(title, input); driverDocumentsFields.append(label);
@@ -3093,10 +2868,6 @@
     return maybeLeaflet && typeof maybeLeaflet.map === 'function' ? maybeLeaflet : null;
   }
 
-  function formatMapCoord(value) {
-    return asFiniteNumber(value, 0).toFixed(5);
-  }
-
   function setMapStatus(keyOrText = '', tone = 'neutral', options = {}) {
     if (!trackMapStatus) return;
     const lang = root.lang || 'en';
@@ -3170,7 +2941,12 @@
     }).addTo(map);
 
     // Leaflet corners are physical; keep zoom at inline-start so the map toggle (inline-end) never covers it in RTL.
-    L.control.zoom({ position: root.dir === 'rtl' ? 'topright' : 'topleft' }).addTo(map);
+    const lang = root.lang || 'en';
+    L.control.zoom({
+      position: root.dir === 'rtl' ? 'topright' : 'topleft',
+      zoomInTitle: getText('track_location_map_zoom_in', lang),
+      zoomOutTitle: getText('track_location_map_zoom_out', lang),
+    }).addTo(map);
     map.attributionControl.setPrefix(false);
     map.setView([mapRuntime.defaultLat, mapRuntime.defaultLng], mapRuntime.defaultZoom);
     map.on('click', (event) => {
@@ -3204,13 +2980,8 @@
     trackMapConfirmEls.forEach((btn) => {
       btn.hidden = !pin;
       btn.disabled = !pin;
+      // Command button: keeps its data-i18n name and no aria-pressed; the map status announces success (#1621).
       btn.classList.toggle('is-confirmed', Boolean(pin && state.mapPinConfirmed));
-      btn.setAttribute('aria-pressed', pin && state.mapPinConfirmed ? 'true' : 'false');
-      const lang = root.lang || 'en';
-      btn.textContent = getText(
-        pin && state.mapPinConfirmed ? 'track_location_map_confirmed_cta' : 'track_location_map_confirm',
-        lang
-      ) || '';
     });
     trackMapLocateEls.forEach((btn) => {
       btn.disabled = state.mapLocateInFlight;
@@ -3222,9 +2993,14 @@
         trackMapValue.textContent = getText('track_location_map_empty', lang) || '';
       } else {
         const template = getText('track_location_map_value', lang) || 'Pin: {lat}, {lng}';
-        trackMapValue.textContent = template
-          .replace('{lat}', formatMapCoord(pin.lat))
-          .replace('{lng}', formatMapCoord(pin.lng));
+        const formatter = new Intl.NumberFormat(lang, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+        const coordinates = { '{lat}': formatter.format(pin.lat), '{lng}': formatter.format(pin.lng) };
+        trackMapValue.replaceChildren(...template.split(/(\{lat\}|\{lng\})/).map((part) => {
+          if (!Object.hasOwn(coordinates, part)) return part;
+          const bdi = document.createElement('bdi');
+          bdi.textContent = coordinates[part];
+          return bdi;
+        }));
       }
     }
     Object.values(mapControllers).forEach((controller) => {
@@ -3779,7 +3555,6 @@
 
     applyTrackLinks();
     applyHomeLinks();
-    refreshClientsUiForLang();
     refreshTrackingUiForLang();
     refreshTrackingRequestsLinks();
     setDriverReviewNote(state.driverReviewNote);
@@ -3938,8 +3713,6 @@
     if (key === 'docsUrl' || key === 'appUrl') el.style.display = 'none';
   });
 
-  installClientLogoFallbacks(document);
-  loadClients();
   ensureTurnstile();
 
   if (contactForm) {
@@ -4225,6 +3998,11 @@
     const top = target.getBoundingClientRect().top + window.scrollY - offset;
     window.scrollTo({ top, behavior: isMotionOn() ? 'smooth' : 'auto' });
     history.pushState(null, '', `#${id}`);
+    // preventDefault drops the native move of the Tab starting point to the target, so focus the target and Tab continues from it (#1618).
+    // A target script already focused (a tracking stage heading or a form field) keeps that focus.
+    if (target.contains(document.activeElement)) return;
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   });
 
   // --- Active section indicator in nav ---

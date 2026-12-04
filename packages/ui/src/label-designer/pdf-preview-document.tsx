@@ -6,6 +6,7 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { Button } from "../button";
 import { createUiTranslator } from "../i18n";
+import { formatUiError } from "../utils";
 import workerUrl from "./pdf-worker-url.mjs";
 import type { PdfPreviewProps } from "./pdf-preview";
 
@@ -49,7 +50,7 @@ function PdfDocumentPreview({
   );
 
   const handleLoadError = React.useCallback((error: Error) => {
-    setLoadError(error.message || t("pdfLoadFailed"));
+    setLoadError(formatUiError(error, t("pdfLoadFailed")));
     setNumPages(0);
   }, [t]);
 

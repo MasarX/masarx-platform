@@ -23,7 +23,6 @@ test("the speed table names screens for this spec", () => {
 
 for (const budget of budgets) {
   test(`speed p75: ${budget.screen}`, async ({ page }) => {
-    test.setTimeout(120000);
     await page.setViewportSize({ width: 1440, height: 900 });
     // Every run is a cold load: no HTTP or memory cache between runs.
     const cdp = await page.context().newCDPSession(page);

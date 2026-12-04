@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 import { createUiClient } from "@masarx/api";
 import type { OperationMatch } from "./group-operation-matches";
 import { resolveTrustedOperationDocUrl } from "../../url-guard";
+import { createUiTranslator } from "../../i18n";
+import { formatUiError } from "../../utils";
 
 /* ---------------------------------------------------------------------------
  * State shape.
@@ -28,20 +30,6 @@ function normalizeUiText(value: unknown) {
 function sanitizeDocUrl(value: unknown) {
   if (typeof value !== "string") return null;
   return resolveTrustedOperationDocUrl(value);
-}
-
-function formatOperationMatchError(error: unknown) {
-  if (!error) return "Unknown error";
-  if (typeof error === "string") return error.trim() || "Unknown error";
-  if (typeof error === "object" && "message" in error) {
-    const message = String((error as { message?: unknown }).message ?? "").trim();
-    if (message) return message;
-  }
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -125,7 +113,7 @@ export function useOperationMatches(
               setState({
                 matches: [],
                 loading: false,
-                error: formatOperationMatchError(error),
+                error: formatUiError(error, createUiTranslator("ui.workflowStudio")("steps.builder.palette.unavailableDetail")),
               });
             }
           }

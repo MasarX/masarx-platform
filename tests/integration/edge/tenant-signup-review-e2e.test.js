@@ -23,6 +23,7 @@ const isAuthSignatureError = (message) =>
     String(message || ''),
   );
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded transport retries.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const isInvalidJwtGatewayResponse = (result) =>
@@ -63,6 +64,7 @@ async function postReviewWithJwtRetry(payload, token, options = {}) {
     last = await postReview(payload, token);
     if (!isInvalidJwtGatewayResponse(last)) return last;
     if (attempt < attempts) {
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded transient Edge request attempts.
       await sleep(baseDelayMs * attempt);
     }
   }

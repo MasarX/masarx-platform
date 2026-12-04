@@ -1,30 +1,40 @@
 // PREVIEW/DEV FIXTURE — DO NOT IMPORT IN PRODUCTION.
 // See ./README.md for the production cutover procedure.
 
-import type {
-  MobileV2TodayActiveStop,
-  MobileV2TodayPreShiftBlocker,
-} from "../mobile-v2-today-screen";
+import { createFieldOpsTimeFormatter, type LocaleCode } from "../i18n";
+import type { MobileV2TodayPreShiftBlocker } from "../mobile-v2-today-screen";
 
-export const MOBILE_V2_PREVIEW_TODAY = Object.freeze({
+const TODAY = Object.freeze({
   done: 28,
   total: 42,
   pending: 11,
   failed: 3,
   slaRisk: 3,
-  etaFinish: "15:42",
+  etaFinishIso: "2026-05-02T15:42:00Z",
   distanceKm: 42,
   codExpected: 4280,
   codCurrency: "SAR",
-  blockers: [] as ReadonlyArray<MobileV2TodayPreShiftBlocker>,
+  blockers: Object.freeze<MobileV2TodayPreShiftBlocker[]>([]),
   activeStop: Object.freeze({
     id: "stop-1",
     seq: 17,
     customer: "Khalid Al-Hashimi",
     address: "Khalid bin Walid Tower · Al Olaya · Riyadh",
-    sla: "14:00",
+    etaIso: "2026-05-02T14:00:00Z",
     cod: 250,
     fragile: false,
     parcels: 2,
-  }) as MobileV2TodayActiveStop,
+  }),
 });
+
+export function buildMobileV2PreviewToday(locale: LocaleCode, timeZone?: string | null) {
+  const clock = createFieldOpsTimeFormatter(locale, timeZone);
+  const { etaFinishIso, activeStop: { etaIso, ...stop }, ...summary } = TODAY;
+  return Object.freeze({
+    ...summary,
+    etaFinish: clock.format(new Date(etaFinishIso)),
+    activeStop: Object.freeze({ ...stop, sla: clock.format(new Date(etaIso)) }),
+  });
+}
+
+export const MOBILE_V2_PREVIEW_TODAY = buildMobileV2PreviewToday("en");

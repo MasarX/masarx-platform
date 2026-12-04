@@ -1,3 +1,4 @@
+import { createUiTranslator } from "@masarx/ui";
 import { CustomerShipmentChangesPage } from "../../_components/customer-shipment-changes-page";
 import { withConsoleConfig } from "../../app-context";
 
@@ -12,7 +13,7 @@ export default withConsoleConfig<PageProps>(({ appKey, appBasePath }, { searchPa
     appBasePath={appBasePath}
     baseHref={`${appBasePath}/operations/public-tracking-requests`}
     defaultOutcome="pending_review"
-    description="Review customer shipment changes that still need an operator decision."
+    description={createUiTranslator("ui.customerShipmentChanges")("pendingReviewDescription")}
     testIdPrefix="console-public-tracking-requests"
   />
 ));
