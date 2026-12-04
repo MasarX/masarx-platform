@@ -16,6 +16,32 @@ const readWorkflow = file => yaml.parse(workflowSource(file));
 const readWorkflows = () => new Map(fs.readdirSync(workflowDir).filter(file => /\.ya?ml$/.test(file))
   .map(file => [file, readWorkflow(file)]));
 const shellLines = source => source.replace(/[ \t]*\\\r?\n[ \t]*/g, ' ').split('\n').map(line => line.trim());
+// Inspect literal Git and GitHub CLI commands in workflow and composite-action run blocks.
+const treeTool = /(?:^|[\s(;|&'"`])(?<tool>(?:[\w./-]+\/)?(?:git|gh)|"(?:[^"]*\/)?(?:git|gh)"|'(?:[^']*\/)?(?:git|gh)')(?=$|[\s;&|()<>`])/g;
+const shellWord = String.raw`(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\;&|()<>])+`;
+const gitInvocation = new RegExp(
+  String.raw`^\s*(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))\s+${shellWord}\s+`
+  + String.raw`|(?:--(?:git-dir|work-tree|namespace|config-env)=${shellWord}|--no-pager)\s+)*(${shellWord})(?:\s+(${shellWord}))?`,
+);
+const unquote = word => word?.replace(/^(['"])(.*)\1$/, '$2');
+const readOnlyGit = new Set(['rev-parse', 'ls-tree']);
+
+function unapprovedTreeCommands(source) {
+  return shellLines(source).filter(line => {
+    if (line.startsWith('#')) return false;
+    for (const { 0: prefix, index, groups: { tool } } of line.matchAll(treeTool)) {
+      if (!/git['"]?$/.test(tool)) return true;
+      const [, name, option] = gitInvocation.exec(line.slice(index + prefix.length)) ?? [];
+      const command = unquote(name);
+      const firstArg = unquote(option);
+      if (!(readOnlyGit.has(command)
+            || (command === 'diff' && firstArg === '--quiet')
+            || (command === 'cat-file' && firstArg === '-e'))) return true;
+    }
+    return false;
+  });
+}
+
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
@@ -233,30 +259,60 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
+  test.each([
+    'git cherry-pick "$PR_HEAD"',
+    'git rebase FETCH_HEAD',
+    'git am',
+    'git stash pop',
+    'git checkout-index -a -f',
+    'git --work-tree=. checkout FETCH_HEAD -- scripts',
+    'git --no-pager show "$X:scripts/a.cjs" > a.cjs',
+    'gh pr checkout "$PR"',
+    'git unknown-subcommand',
+    'git fetch origin "$PR_HEAD" && git cherry-pick FETCH_HEAD',
+    'git rev-parse HEAD && git -C "other tree" -c key=value checkout FETCH_HEAD',
+  ])('requires an explicit exception for %s', command => {
+    expect(unapprovedTreeCommands(command)).toEqual([command]);
+  });
+
+  test('allows only the Git read forms used without exceptions', () => {
+    expect(unapprovedTreeCommands([
+      '[[ "$(git -C "dir with spaces" --git-dir=.git --work-tree=. rev-parse HEAD)" == "$GITHUB_SHA" ]]',
+      'git -c key=value --no-pager ls-tree HEAD -- scripts',
+      'git diff --quiet HEAD^1 HEAD -- scripts',
+      'git cat-file -e "HEAD^{commit}"',
+    ].join('\n'))).toEqual([]);
+  });
+
   test('uses the workflow tree for PR jobs except for explicit baseline and policy inputs', () => {
     const workflows = readWorkflows();
     const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
       .map(([file]) => file));
     const localActions = new Set();
-    const remoteRepoActions = [];
+    const externalActions = [
+      'actions/cache/restore', 'actions/cache/save', 'actions/checkout', 'actions/dependency-review-action',
+      'actions/download-artifact', 'actions/setup-java', 'actions/setup-node', 'actions/upload-artifact',
+      'github/codeql-action/analyze', 'github/codeql-action/init',
+    ];
     const otherCheckouts = {};
-    const otherGitReads = {};
-    const treeCommand = /\bgit(?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+))*\s+(?:checkout|switch|worktree|clone|archive|restore|show|reset|pull|merge|apply|read-tree|cat-file\s+(?:blob|-p))(?![\w-])/;
+    const otherTreeCommands = {};
     const inspectSteps = (scope, steps, jobCondition) => {
       for (const [index, step] of steps.entries()) {
         const { ref, repository, path: directory } = step.with ?? {};
         const location = `${scope}/${step.id ?? step.name ?? directory ?? index}`;
-        if (step.uses?.startsWith('./')) localActions.add(step.uses);
-        else if (/^masarx\/masarx-platform(?:[\/@]|$)/i.test(step.uses ?? '')) {
-          remoteRepoActions.push(`${location}: ${step.uses}`);
+        if (step.uses?.startsWith('./')) {
+          localActions.add(step.uses);
+        } else if (step.uses) {
+          const action = /^([\w./-]+)@[0-9a-f]{40}$/i.exec(step.uses)?.[1].toLowerCase();
+          expect(externalActions).toContain(action);
+          if (action === 'actions/checkout' &&
+              (repository !== undefined || ![undefined, '${{ github.sha }}', '${{ github.workflow_sha }}'].includes(ref))) {
+            expect(otherCheckouts[location]).toBeUndefined();
+            otherCheckouts[location] = { ref, repository, directory, if: jobCondition };
+          }
         }
-        if (step.uses?.startsWith('actions/checkout@') &&
-            (repository !== undefined || ![undefined, '${{ github.sha }}', '${{ github.workflow_sha }}'].includes(ref))) {
-          expect(otherCheckouts[location]).toBeUndefined();
-          otherCheckouts[location] = { ref, repository, directory, if: jobCondition };
-        }
-        const commands = shellLines(step.run ?? '').filter(line => treeCommand.test(line));
-        if (commands.length) otherGitReads[location] = [...(otherGitReads[location] ?? []), ...commands];
+        const commands = unapprovedTreeCommands(step.run ?? '');
+        if (commands.length) otherTreeCommands[location] = [...(otherTreeCommands[location] ?? []), ...commands];
       }
     };
     for (const file of prWorkflows) {
@@ -270,13 +326,12 @@ unzip() { printf 'unpacked\n'; }
       }
     }
     for (const use of localActions) {
-      expect(use).not.toMatch(/(?:^|\/)\.\.(?:\/|$)|\\/);
+      expect(use).toMatch(/^\.(?:\/\.?[\w-][\w.-]*)+$/);
       const directory = path.resolve(workflowDir, '../..', use);
       const yml = path.join(directory, 'action.yml');
       const action = yaml.parse(fs.readFileSync(fs.existsSync(yml) ? yml : path.join(directory, 'action.yaml'), 'utf8'));
       if (action.runs.using === 'composite') inspectSteps(use, action.runs.steps);
     }
-    expect(remoteRepoActions).toEqual([]);
     expect(otherCheckouts).toEqual({
       // This main checkout is for cache maintenance on push and schedule only.
       'codeql.yml/cache-maintenance/0': {
@@ -292,18 +347,35 @@ unzip() { printf 'unpacked\n'; }
       },
     });
     // Public CI base-guard.cjs also uses base migration, install and Jest policy by design.
-    expect(otherGitReads).toEqual({
+    const treeCommandExceptions = {
       // The base owns affected-job selection, so a PR cannot skip tests by editing its selector.
       'public-ci.yml/append-only/changes': [
         '! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||',
       ],
-      // The proposed head is the commit-range scanner's subject. Both executable files come from the base.
+      // The append-only check needs the merge-group base for its migration diff.
+      'public-ci.yml/append-only/Migrations are append-only': [
+        'git fetch --no-tags --depth=1 origin "$GROUP_BASE"',
+      ],
+      // Commit screening fetches history and reads the proposed range. Its code comes from the target base.
       'public-ci.yml/append-only/Check candidate commits and added content': [
-        'git show "$PRIVACY_BASE:scripts/ci-hosted/privacy-check.cjs" > "$scanner/privacy-check.cjs"',
-        'git show "$PRIVACY_BASE:scripts/ci-hosted/target-policy.cjs" > "$scanner/target-policy.cjs"',
+        'git config remote.origin.promisor true',
+        'git config remote.origin.partialclonefilter blob:none',
+        'git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"',
+        'git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"',
         'git checkout --quiet --detach "$PRIVACY_HEAD"',
       ],
-    });
+      // Lint resolves and fetches the comparison base for its diff.
+      'public-ci.yml/lint/Fetch lint base': [
+        `LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')`,
+        'git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"',
+      ],
+      // The full-suite Android rehearsal reads the signed build receipt and producer tree.
+      'fieldops-android-detox.yml/detox/build': [
+        `selected=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=1" --jq '.workflow_runs[0] | [.id, .run_attempt, .head_sha] | @tsv')`,
+        `tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$PRODUCER_COMMIT" --jq '.tree.sha')`,
+      ],
+    };
+    expect(otherTreeCommands).toEqual(treeCommandExceptions);
   });
 
   test('binds Auth stack proof scripts to the workflow commit', () => {
@@ -312,7 +384,9 @@ unzip() { printf 'unpacked\n'; }
     expect(steps.find(step => step.with?.path === 'workflow').with.ref).toBe('${{ github.workflow_sha }}');
     expect(steps.find(step => step.id === 'pin').run)
       .toContain('[[ "$(git -C workflow rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]');
-    expect(workflowSource(file)).not.toContain('github.event.pull_request.head');
+    const pullRequestFields = [...workflowSource(file).matchAll(/\bgithub\.event\.pull_request(?:\.(\w+)|\[['"](\w+)['"]\])/g)]
+      .map(([, dotted, indexed]) => dotted ?? indexed);
+    expect([...new Set(pullRequestFields)].sort()).toEqual(['draft', 'number']);
 
     const runProof = 'GITHUB_SHA="$GITHUB_WORKFLOW_SHA" node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only';
     for (const [id, command] of [
