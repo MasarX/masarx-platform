@@ -238,7 +238,10 @@ for (const [expected, files] of [
   ]],
   [['unit', 'ui'], ['tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx']],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
-  [[], ['tests/speed-e2e/synthetic.spec.ts']],
+  [[], [
+    'tests/speed-e2e/console-v2-speed-p75.spec.ts', 'tests/speed-e2e/portal-speed-p75.spec.ts',
+    'tests/speed-e2e/measure-speed.ts', 'tests/speed-e2e/synthetic.spec.ts',
+  ]],
 ]) {
   for (const file of files) {
     assert.deepEqual(affected([file]), expected, file);
