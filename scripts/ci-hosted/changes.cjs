@@ -16,6 +16,7 @@ function select(files, event = 'pull_request') {
   for (const file of files) {
     if (sharedInputs.some(pattern => pattern.test(file))) return state(true);
     if (file.startsWith('apps/')) affected.typecheck = affected.unit = affected.ui = true;
+    else if (file === 'tests/fixtures/builders/webhook.js') continue;
     else if (file.startsWith('tests/speed-e2e/')) continue;
     else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file) || file.startsWith('tests/ui/')) {
       affected.unit = affected.ui = true;

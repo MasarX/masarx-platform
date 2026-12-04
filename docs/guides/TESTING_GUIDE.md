@@ -193,6 +193,14 @@ against a pristine, isolated Supabase snapshot. Hosted CI uses
 with `test:integration`. The CI gate checks that every suite reports exactly once
 and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
 
+The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated.test.js)
+send synthetic signed deliveries to the disposable Edge URL and check the
+persisted intake, workflow and audit outcomes. They require the disposable
+stack because signature rejection evidence is append-only. The
+[provider queue suite](../../tests/integration/outbound-queue.test.js) checks
+that configuring a private destination leaves the operation and queue state
+intact. Vendor certification is tracked separately in [#134](https://github.com/MasarX/masarx-platform/issues/134).
+
 The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
 sign in through the disposable stack's loopback gateway. They check that Integration
 Plugin Studio parses a nested webhook sample without saving a draft and Resource

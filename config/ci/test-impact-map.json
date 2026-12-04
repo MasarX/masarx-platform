@@ -230,7 +230,8 @@
     {
       "id": "integration",
       "include_re": [
-        "^tests/integration/"
+        "^tests/integration/",
+        "^tests/fixtures/builders/webhook\\.js$"
       ],
       "exclude_re": [],
       "required_suites": [

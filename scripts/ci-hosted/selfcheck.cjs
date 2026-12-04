@@ -263,6 +263,10 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
+const webhookSigningFixture = 'tests/fixtures/builders/webhook.js';
+assert.deepEqual(affected([webhookSigningFixture]), []);
+assert.deepEqual(select([webhookSigningFixture], 'merge_group'), select());
+assert.ok(resolveImpactSelectionForPaths(impactRegistry, [webhookSigningFixture]).selectedSuites.includes('integration'));
 for (const file of [
   'tests/integration/edge/api-caller-native-jwt.test.js',
   'tests/integration/fieldops/fieldops-driver-go-live.test.js',
