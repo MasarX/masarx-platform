@@ -16,9 +16,10 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
     const matrix = job.strategy?.matrix;
     let legs = 1;
     if (matrix !== undefined) {
-      const axes = Object.entries(matrix ?? {});
+      // Exclusions only lower the number of legs, so count all static axes.
+      const axes = Object.entries(matrix ?? {}).filter(([axis]) => axis !== 'exclude');
       if (!axes.length || axes.some(([axis, values]) =>
-        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
+        axis === 'include' || !Array.isArray(values) || !values.length)) {
         throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
       }
       legs = axes.reduce((product, [, values]) => product * values.length, 1);
