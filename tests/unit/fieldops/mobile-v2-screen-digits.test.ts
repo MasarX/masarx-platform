@@ -4,7 +4,7 @@
 // `en` keep Latin. Today checks every number it shows; each other screen gets
 // 47 at one number site. The shell chips and tab badge, the map pins and
 // clusters, the proof-of-delivery scan gate after a locale switch and the
-// profile stats are checked too. Expected digits are literals (QA class rule
+// profile stats and document expiry chips are checked too. Expected digits are literals (QA class rule
 // https://github.com/MasarX/masarx-platform/issues/1758#issuecomment-7395138382).
 // On main bare `ar` shows Latin digits.
 import * as React from "react";
@@ -258,6 +258,20 @@ test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, _strings, 
   for (const expected of [d.parcels, d.n58, d.n99, `${d.pct}%`, `${d.km}d streak`, d === LATIN ? "8.0" : "٨٫٠"]) {
     expect(text).toContain(expected);
   }
+});
+
+// The document expiry chips on the same screen use the same digits: one expires in 12 days, one in 2 months.
+test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, _strings, d) => {
+  const seed = MOBILE_V2_PREVIEW_PROFILE;
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  renderIn(locale, React.createElement(MobileV2ProfileScreen, {
+    theme, role: seed.role, identity: seed.identity, stats: seed.stats, appStatus: seed.appStatus,
+    accountId: seed.accountId, appVersion: seed.appVersion, currency: seed.currency,
+    documents: [{ ...seed.documents[0]!, expiryIso: inDays(12) }, { ...seed.documents[1]!, expiryIso: inDays(60) }],
+  }));
+  const text = shown();
+  expect(text).toContain(`Expires in ${d.km}d`);
+  expect(text).toContain(`Expires in ${d.sla}mo`);
 });
 
 describe.each(SCREENS)("%s", (_name, screenFor) => {
