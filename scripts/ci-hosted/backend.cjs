@@ -16,7 +16,8 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
-const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume } =
+const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
+  verifyReplayServiceBootstrap } =
   require('./database-replay.cjs');
 
 const { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
@@ -580,7 +581,10 @@ async function qualify(diagnostic) {
   if (disposableShard && pinState.qualificationOnly) throw new Error('Hosted pgTAP database init requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && needsHostedDatabaseInit(process.env);
   const testRollbacks = useDatabaseInit && !shard;
-  const publishReplay = testRollbacks && process.env.GITHUB_JOB === 'database-build';
+  const replayRequested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+    && process.env.DATABASE_REPLAY_REQUESTED === 'true';
+  const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
+  const restoreReplay = replayRequested && disposableShard;
   if (disposableShard) pins = hostedPgtapPins(pins);
   const databasePin = pins.find(pin => pin.role === 'database');
   const workers = process.env.PGTAP_WORKERS || 'nproc';
@@ -602,7 +606,7 @@ async function qualify(diagnostic) {
   const files = fs.readdirSync(source).filter(name => name.endsWith('.sql')).sort();
   const versions = migrationInventory(files);
   let replay;
-  if (publishReplay || disposableShard) {
+  if (publishReplay || restoreReplay) {
     const { RUNNER_TEMP, GITHUB_SHA, GITHUB_RUN_ID } = process.env;
     if (!path.isAbsolute(RUNNER_TEMP || '') || !/^[a-f0-9]{40}$/.test(GITHUB_SHA || '')
       || git(['rev-parse', 'HEAD']).trim() !== GITHUB_SHA || !/^[1-9]\d*$/.test(GITHUB_RUN_ID || '')) {
@@ -706,7 +710,7 @@ async function qualify(diagnostic) {
       console.log(`Stack service exclusions: ${exclude}`);
       return timed(name, () => checked(cli, ['start', '--debug', '--workdir', temp, '-x', exclude], cliEnv, 6 * 60000));
     };
-    if (disposableShard) {
+    if (restoreReplay) {
       const restoreStartedAt = Date.now();
       await timed('database-replay-verify', () =>
         verifyReplayArtifact(replay.directory, replay.binding, env.DATABASE_REPLAY_SHA256));
@@ -754,7 +758,7 @@ async function qualify(diagnostic) {
       stackPsql(database, 'supabase_admin', timeout, commands.flatMap(command => ['-c', command]));
     const stackAdmin = (...commands) => stackAdminFor('postgres', 15000, ...commands);
     await withDatabase(async db => {
-      if (!disposableShard) {
+      if (!restoreReplay) {
         const history = await db.query("select to_regclass('supabase_migrations.schema_migrations') as history");
         if (history.rows[0].history) {
           const before = await db.query('select count(*)::int as n from supabase_migrations.schema_migrations');
@@ -771,7 +775,7 @@ async function qualify(diagnostic) {
     const batches = testRollbacks ? rollbackBatches(files) : [{ files }];
     if (testRollbacks) {
       await checked('docker', ['cp', rollbackDir, databaseContainer + ':' + containerDir], env, 15000);
-    } else if (!disposableShard) {
+    } else if (!restoreReplay) {
       fs.rmdirSync(target);
       fs.symlinkSync(source, target, 'dir');
     }
@@ -784,7 +788,7 @@ async function qualify(diagnostic) {
     let replayError;
     let replayMs = 0;
     try {
-      if (!disposableShard) await timed('migrations', async () => {
+      if (!restoreReplay) await timed('migrations', async () => {
         for (const batch of batches) {
           diagnostic.stage = 'migrations';
           if (testRollbacks) {
@@ -833,7 +837,7 @@ async function qualify(diagnostic) {
       if (applied) {
         summary.migrations = applied.length;
         summary.migrationTotal = versions.length;
-        if (!disposableShard) {
+        if (!restoreReplay) {
           console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
           summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
         }
@@ -844,7 +848,7 @@ async function qualify(diagnostic) {
         if (!replayError && JSON.stringify(applied) !== JSON.stringify(versions)) throw new Error('Applied migration stamps do not match the complete source inventory');
       }
     }
-    console.log(`${disposableShard ? 'Restored migration history' : 'Fresh migration replay'}: ${versions.length} files`);
+    console.log(`${restoreReplay ? 'Restored migration history' : 'Fresh migration replay'}: ${versions.length} files`);
     summary.currentMigration = null;
     diagnostic.stage = 'cron-pause-proof';
     summary.cron = JSON.parse(await stackAdmin(`SELECT json_build_object(
@@ -871,6 +875,8 @@ async function qualify(diagnostic) {
         stopIntegrationEdgeEvents = observeIntegrationEdgeLifecycle({ project, env, since: integrationStackStartedAt });
         await startStack('integration-stack-start', integrationExclude);
         await timed('integration-database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
+        if (restoreReplay) await timed('database-replay-service-bootstrap', () =>
+          verifyReplayServiceBootstrap(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY));
       }
       if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) {
         // Only the disposable stack administrator can persist custom database settings.

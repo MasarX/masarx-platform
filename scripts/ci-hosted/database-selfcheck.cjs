@@ -45,10 +45,14 @@ async function checkReplayArtifact(temp) {
     /migrations mismatch/);
   fs.appendFileSync(archive, 'tampered');
   await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
-  fs.unlinkSync(path.join(directory, 'manifest.json'));
-  await writeManifest(directory, binding);
+  const manifest = path.join(directory, 'manifest.json');
+  fs.unlinkSync(manifest);
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), { code: 'ENOENT', path: manifest });
+  const tamperedDigest = await writeManifest(directory, binding);
   await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
-  console.log('PASS: database replay rejects mismatched commit, run, image, migrations and archive bytes');
+  fs.unlinkSync(archive);
+  await assert.rejects(verifyReplayArtifact(directory, binding, tamperedDigest), { code: 'ENOENT', path: archive });
+  console.log('PASS: database replay rejects missing files and mismatched commit, run, image, migrations and archive bytes');
 }
 
 async function checkDatabaseLog(temp) {
@@ -61,7 +65,7 @@ async function checkDatabaseLog(temp) {
     const job = workflow.split(`\n  ${jobId}:\n`)[1]?.split(/\n  \S/)[0] || '';
     const jobTimeoutMinutes = Number(job.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
     assert.equal(pgtapDeadline(shardStartedAt, String(jobStartedAt)), jobStartedAtMs + jobTimeoutMinutes * 60000 - 120000, jobId);
-    assert.match(job, /steps:\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
+    assert.match(job, /steps:(?: &database_build_steps)?\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
     assert.match(job, /id: qualification\n +if: steps\.subject\.outputs\.present == 'true'\n +run: node scripts\/ci-hosted\/backend\.cjs\n/, jobId);
     if (!/^      PGTAP_SHARD:/m.test(job)) hostedBuilds.push(jobId);
     assert.match(job, /- name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n +uses: actions\/upload-artifact@[a-f0-9]{40}/, jobId);
@@ -90,7 +94,9 @@ async function checkDatabaseLog(temp) {
     /if\s*\(useDatabaseInit\)\s*\{\s*summary\.databasePid1\s*=\s*await timed\('database-init',\s*\(\)\s*=>\s*verifyHostedDatabaseInit\(checked,\s*env,\s*databaseContainer\)\);\s*\}/,
     'the classifier controls the database PID 1 verification');
   assert(loadLaneConfig().exclude.includes('postgrest'), 'PostgREST is excluded during migration replay');
-  assert.match(qualify, /if \(!disposableShard\) await timed\('migrations'/, 'only fresh databases replay migrations');
+  assert.match(qualify, /if \(!restoreReplay\) await timed\('migrations'/, 'only fresh databases replay migrations');
+  assert.match(qualify, /if \(restoreReplay\) await timed\('database-replay-service-bootstrap'/,
+    'restored shards verify the shard JWT against both services');
   let previousIndex = -1;
   for (const step of [
     "await timed('database-replay-verify'",
@@ -101,6 +107,7 @@ async function checkDatabaseLog(temp) {
     "await timed('integration-stack-stop'",
     'const integrationExclude = lane.exclude.filter(service => !Object.hasOwn(integrationImages, service))',
     "await startStack('integration-stack-start', integrationExclude)",
+    "await timed('database-replay-service-bootstrap'",
     'await timed(`pgtap:',
     'await timed(`integration:',
   ]) {

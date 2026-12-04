@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
+const http = require('node:http');
 
 const archiveName = 'postgres.tar.gz';
 const manifestName = 'manifest.json';
@@ -100,4 +101,33 @@ async function restoreReplayVolume({ checked, env, volume, image, directory }) {
     env, 120000, { quiet: true });
 }
 
-module.exports = { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume };
+async function verifyReplayServiceBootstrap(apiUrl, serviceRoleKey) {
+  // The pinned Realtime entrypoint reseeds its tenant from the shard's runtime configuration.
+  await new Promise((resolve, reject) => {
+    const request = http.get(new URL('/realtime/v1/websocket', apiUrl), {
+      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': randomBytes(16).toString('base64'), 'x-api-key': serviceRoleKey },
+      signal: AbortSignal.timeout(10000),
+    });
+    request.once('upgrade', (_response, socket) => {
+      socket.destroy();
+      resolve();
+    });
+    request.once('response', response => {
+      response.resume();
+      reject(new Error(`Replay shard Realtime rejected its service-role JWT (HTTP ${response.statusCode})`));
+    });
+    request.once('error', () => reject(new Error('Replay shard Realtime handshake failed')));
+  });
+
+  const auth = await fetch(new URL('/auth/v1/admin/users?page=1&per_page=1', apiUrl), {
+    headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!auth.ok) throw new Error('Replay shard Auth rejected its service-role JWT');
+  const { users } = await auth.json();
+  if (!Array.isArray(users) || users.length !== 0) throw new Error('Replay shard Auth inventory is not empty');
+}
+
+module.exports = { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
+  verifyReplayServiceBootstrap };

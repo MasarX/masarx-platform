@@ -10,7 +10,8 @@ const belongsToStack = (row, project) => String(row.Names || '').split(',').some
   || String(row.Labels || '').split(',').includes(`com.supabase.cli.project=${project}`);
 const isGitHubHosted = env => env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted';
 const isHostedPgtap = env => isGitHubHosted(env) && Boolean(env.PGTAP_SHARD);
-const needsHostedDatabaseInit = env => isGitHubHosted(env) && (Boolean(env.PGTAP_SHARD) || env.GITHUB_JOB === 'database-build');
+const needsHostedDatabaseInit = env => isGitHubHosted(env) &&
+  (Boolean(env.PGTAP_SHARD) || ['database-build', 'database-replay-build'].includes(env.GITHUB_JOB));
 
 async function captureDatabaseLog({ project, env, logFile, execute = run }) {
   const secrets = environmentSecrets(env);

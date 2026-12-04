@@ -18,6 +18,7 @@ const fullJobs = [
   'signed-in-browser', 'fieldops-android-detox',
 ];
 const fullEvent = "${{ github.event_name != 'pull_request' }}";
+const replayEvent = "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}";
 
 describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
@@ -176,7 +177,8 @@ unzip() { printf 'unpacked\n'; }
       .map(([file]) => file));
     for (const file of prWorkflows) {
       for (const { if: condition, uses, strategy } of Object.values(workflows.get(file).jobs)) {
-        const runsOnPr = condition !== fullEvent;
+        const fullOnly = /^\$\{\{ github\.event_name != 'pull_request' (?:&&|\}\})/.test(condition ?? '');
+        const runsOnPr = !fullOnly && condition !== replayEvent;
         if (runsOnPr && uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
         const limit = strategy?.['max-parallel'];
         if (!runsOnPr || !strategy?.matrix) {
@@ -194,7 +196,7 @@ unzip() { printf 'unpacked\n'; }
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
     expect(largestGraphs).toEqual({ pull_request: 7, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
-    for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
+    for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
@@ -230,21 +232,33 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('runs one from-zero build and six isolated restore shards in the full suite', () => {
-    const build = workflow.jobs['database-build'];
+  test('runs six independent from-zero shards by default and reuses the build only on opt-in dispatch', () => {
+    const coldBuild = workflow.jobs['database-build'];
+    const build = workflow.jobs['database-replay-build'];
     const shards = workflow.jobs['database-pgtap'];
+    expect(workflow.on.workflow_dispatch.inputs.reuse_database_replay).toMatchObject({ type: 'boolean', default: false });
+    expect(workflow.on.workflow_call?.inputs?.reuse_database_replay).toBeUndefined();
+    expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
+    expect(coldBuild.if).toBe("${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay }}");
+    expect(build.if).toBe(replayEvent);
+    expect(build.steps).toEqual(coldBuild.steps);
+    expect(shards.if).toBe(
+      "${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}",
+    );
     expect(PGTAP_SHARD_COUNT).toBe(6);
     expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1));
     expect(shards.strategy['fail-fast']).toBe(false);
     expect(shards.env.PGTAP_SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}');
-    expect(shards.needs).toBe('database-build');
-    for (const job of [build, shards]) {
-      expect(job.if).toBe(fullEvent);
+    expect(shards.needs).toBe('database-replay-build');
+    for (const job of [coldBuild, build, shards]) {
       expect(job['timeout-minutes']).toBe(20);
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');
       expect(job.steps.find(step => step.run === 'node scripts/ci-hosted/backend.cjs').if).toBe("steps.subject.outputs.present == 'true'");
     }
     const upload = build.steps.find(step => step.id === 'replay-upload');
+    expect(upload.if).toBe(
+      "env.DATABASE_REPLAY_REQUESTED == 'true' && steps.subject.outputs.present == 'true' && steps.image_preflight.outputs.pinned == 'true'",
+    );
     expect(build.steps.indexOf(upload)).toBeGreaterThan(build.steps.findIndex(step => step.id === 'qualification'));
     expect(upload.with).toMatchObject({
       path: '${{ runner.temp }}/database-replay',
@@ -253,12 +267,30 @@ unzip() { printf 'unpacked\n'; }
     expect(build.outputs['replay-artifact-id']).toBe('${{ steps.replay-upload.outputs.artifact-id }}');
     expect(build.outputs['replay-sha256']).toBe('${{ steps.qualification.outputs.replay_sha256 }}');
     const download = shards.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+    expect(download.if).toBe("env.DATABASE_REPLAY_REQUESTED == 'true' && steps.subject.outputs.present == 'true'");
     expect(download.with).toEqual({
-      'artifact-ids': '${{ needs.database-build.outputs.replay-artifact-id }}',
+      'artifact-ids': '${{ needs.database-replay-build.outputs.replay-artifact-id }}',
       path: '${{ runner.temp }}/database-replay',
       'digest-mismatch': 'error',
     });
     expect(shards.steps.indexOf(download)).toBeLessThan(shards.steps.findIndex(step => step.id === 'qualification'));
+  });
+
+  test('refuses a missing or malformed replay artifact ID before download', () => {
+    const { steps } = workflow.jobs['database-pgtap'];
+    const guard = steps.find(step => step.name === 'Require the database replay artifact ID');
+    const download = steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+    expect(steps.indexOf(guard)).toBe(steps.indexOf(download) - 1);
+    expect(guard.if).toBe(download.if);
+    expect(guard['continue-on-error']).toBeUndefined();
+    expect(guard.env).toEqual({ REPLAY_ARTIFACT_ID: download.with['artifact-ids'] });
+    for (const [id, expected] of [['', 1], ['0', 1], ['123,456', 1], ['123', 0]]) {
+      const result = spawnSync('bash', ['-c', guard.run], {
+        env: { ...process.env, REPLAY_ARTIFACT_ID: id }, encoding: 'utf8', windowsHide: true,
+      });
+      expect({ error: result.error, status: result.status }).toEqual({ error: undefined, status: expected });
+      if (expected) expect(result.stdout).toContain('The database build did not publish a replay artifact');
+    }
   });
 
   test('keeps pgTAP summary upload failures separate from shard test failures', () => {
@@ -288,7 +320,7 @@ unzip() { printf 'unpacked\n'; }
     expect(steps.indexOf(setup)).toBeLessThan(steps.indexOf(restore));
     expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(qualify));
     expect(qualify.env).toEqual({
-      DATABASE_REPLAY_SHA256: '${{ needs.database-build.outputs.replay-sha256 }}',
+      DATABASE_REPLAY_SHA256: '${{ needs.database-replay-build.outputs.replay-sha256 }}',
       NPM_CONFIG_CACHE: '${{ runner.temp }}/npm-cache',
       WORKSPACE_CACHE_HIT: '${{ steps.install.outputs.workspace-cache-hit }}',
     });
@@ -523,8 +555,9 @@ unzip() { printf 'unpacked\n'; }
   test('enforces the exact producer results required for draft, ready and full runs', () => {
     const gate = workflow.jobs['ci-gate'];
     const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
-    function check({ draft = false, full = false, overrides = {}, missing }, expected) {
-      const needs = { ...producers, 'visual-baselines': { result: 'skipped' } };
+    function check({ draft = false, full = false, replay = false, overrides = {}, missing }, expected) {
+      const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
+      const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (full) needs['dependency-review'] = { result: 'skipped' };
       else for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
@@ -537,6 +570,7 @@ unzip() { printf 'unpacked\n'; }
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
           DEPENDENCY_REVIEW_REQUESTED: String(!full),
           VISUAL_REQUESTED: 'false',
@@ -562,6 +596,11 @@ unzip() { printf 'unpacked\n'; }
     check({ full: true, overrides: { 'database-pgtap': { result: 'cancelled' } } }, 1);
     check({ full: true, overrides: { e2e: { result: 'failure' } } }, 1);
     check({ full: true, missing: 'database-build' }, 1);
+    check({ full: true, overrides: { 'database-replay-build': { result: 'success' } } }, 1);
+    check({ full: true, replay: true }, 0);
+    check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
+    check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
+    check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
   });
 
   test('requires full-suite database coverage inside ci-gate after the trusted review verdict', () => {
@@ -589,7 +628,11 @@ unzip() { printf 'unpacked\n'; }
     const setupNode = gate.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
     expect(setupNode.with['package-manager-cache']).toBe(false);
     expect(setupNode.with.cache).toBeUndefined();
+    expect(gate.env.DATABASE_PRESENT).toBe('${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}');
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
+    for (const step of downloads) {
+      expect(step.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
+    }
     expect(downloads.map(step => step.with.pattern)).toEqual([
       'backend-summary-${{ github.run_id }}-*',
       'pgtap-summary-*-${{ github.run_id }}-*',
@@ -599,8 +642,7 @@ unzip() { printf 'unpacked\n'; }
     expect(aggregate['continue-on-error']).toBeUndefined();
     expect(aggregate.env).toEqual({
       HOSTED_INTEGRATION_REQUIRED: 'true',
-      BUILD_RESULT: '${{ needs.database-build.result }}',
-      DATABASE_PRESENT: '${{ needs.database-build.outputs.present }}',
+      BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
