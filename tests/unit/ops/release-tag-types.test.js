@@ -8,7 +8,8 @@ const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflo
 const { publish } = workflow.jobs;
 const verifier = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/verify-release-tag.yml'), 'utf8'));
 const { verify } = verifier.jobs;
-const tagChecks = verify.steps.find(step => step.id === 'verify').run.split('\nif ! sha=')[0];
+const tagGate = readFileSync(resolve(__dirname, '../../../scripts/deploy/verify-release-tag.sh'), 'utf8');
+const tagChecks = tagGate.split('\nif ! sha=')[0];
 const stage = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy-stg.yml'), 'utf8'));
 const deploy = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
 const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
@@ -78,7 +79,7 @@ test('routes the attested candidate archive separately from version publication'
   expect(retained).toBeGreaterThan(readback);
   expect(attestation).toBeGreaterThan(qualification.steps.findIndex(step => step.name === 'Check the staged archive digest'));
   expect(verify.outputs.kind).toBe('${{ steps.verify.outputs.kind }}');
-  expect(verify.steps.find(step => step.id === 'verify').run).toContain(`printf 'kind=%s\\n' "$kind" >> "$GITHUB_OUTPUT"`);
+  expect(tagGate).toContain(`printf 'kind=%s\\n' "$kind" >> "$GITHUB_OUTPUT"`);
   expect(landing[retained]).toMatchObject({
     if: "steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'",
     with: {

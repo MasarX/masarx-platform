@@ -68,12 +68,14 @@ async function shotFrame(page: Page, name: string): Promise<void> {
 test("capture design canvas — full overview", async ({ page }) => {
   await page.goto(DESIGN_URL, { waitUntil: "networkidle", timeout: 60_000 });
   // The demo uses Babel-standalone; give it time to compile + render.
+  // eslint-disable-next-line no-restricted-syntax -- Keep the separate prototype's initial capture timing. See #1417.
   await page.waitForTimeout(4000);
   await shot(page, "design-canvas-fullpage");
 });
 
 test("capture design live-app — login starting screen", async ({ page }) => {
   await page.goto(DESIGN_LIVE_URL, { waitUntil: "networkidle", timeout: 60_000 });
+  // eslint-disable-next-line no-restricted-syntax -- Keep the separate prototype's selected-screen capture timing. See #1417.
   await page.waitForTimeout(4000);
   await shot(page, "design-live-login");
 });

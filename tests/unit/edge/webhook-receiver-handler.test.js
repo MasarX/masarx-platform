@@ -261,6 +261,7 @@ describe('webhook full entrypoint intake timeout', () => {
         expect(target.pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
         signal = options.signal;
         return new Promise((_resolve, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Fail if the expected intake timeout never settles the request.
           guard = setTimeout(() => reject(new Error('Intake timeout was not applied')), 1000);
           const abort = () => reject(Object.assign(new Error('fixture.db.jwt timeout'), { name: 'AbortError' }));
           if (signal.aborted) abort();
@@ -351,6 +352,7 @@ describe('webhook full entrypoint canonical identity', () => {
       const response = await Promise.race([
         app.handler(request()),
         new Promise((_resolve, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Fail if the acknowledgement waits for background dispatch.
           deadline = setTimeout(() => reject(new Error('ACK waited for background dispatch')), 1000);
         }),
       ]);

@@ -37,7 +37,7 @@ export const WithValidation: Story = {
                 id={fieldId}
                 aria-describedby={describedBy}
                 aria-invalid={invalid}
-                placeholder="iwjxpqiwyuyklntvxxkxvirv@example.invalid"
+                placeholder="account@example.com"
               />
             )}
           />
