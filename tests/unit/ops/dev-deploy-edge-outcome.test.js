@@ -138,7 +138,9 @@ describe.each(['dev', 'stg'])('%s ingress redaction publication gate', environme
     ['connection_failed', 'connection_failed'],
     ['lock_held', 'lock_held'],
     ['deadline', 'deadline'],
+    ['incomplete', 'incomplete'],
     ['synthetic detail outside the allowlist', 'batch_error'],
+    [undefined, 'batch_error'],
   ])('logs a fixed reason for a drain rejection (%s)', async (reason, expected) => {
     const error = Object.assign(new Error('synthetic connection detail'), { ingressRedactionReason: reason });
     drainIngressRedaction.mockRejectedValueOnce(error);
@@ -148,8 +150,8 @@ describe.each(['dev', 'stg'])('%s ingress redaction publication gate', environme
     expect(messages).toEqual([]);
   });
 
-  test('blocks publication on an incomplete drain', async () => {
-    drainIngressRedaction.mockResolvedValueOnce({ status: 'incomplete' });
+  test.each([[{ status: 'incomplete' }], [undefined]])('blocks publication for drain result %j', async result => {
+    drainIngressRedaction.mockResolvedValueOnce(result);
     const { code, errors, messages, reads } = await runGate(env, poolerUrl);
     expect(code).toBe(1);
     expect(errors).toEqual(['::error::Ingress redaction drain failed (reason=incomplete).']);
