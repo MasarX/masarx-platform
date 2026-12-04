@@ -680,16 +680,35 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('checks changed Console V2 files with the locked formatter', () => {
+  test('checks PR whitespace and Console V2 formatting against the checkout merge base', () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-format-'));
     const consoleDir = 'apps/console-v2';
     const changed = path.join(consoleDir, 'src', 'fixture with spaces.ts');
+    const baseOnly = path.join(consoleDir, 'src', 'base-only.ts');
+    const githubEnv = path.join(fixture, 'github-env');
     const git = args => execFileSync('git', args, { cwd: fixture });
-    const format = workflow.jobs.lint.steps.find(step => step.name === 'Check changed Console V2 formatting');
+    const { steps } = workflow.jobs.lint;
+    const run = (name, base) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', steps.find(step => step.name === name).run], {
+      cwd: fixture,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_ENV: githubEnv,
+        RUNNER_TEMP: fixture,
+        LOCAL_GATE_BASE_SHA: base,
+      },
+    });
     try {
+      const checkout = steps.find(step => step.uses?.startsWith('actions/checkout@'));
+      expect(checkout.with.ref).toBe('${{ github.sha }}');
+      expect(checkout.with['fetch-depth']).toBe("${{ github.event_name == 'pull_request' && 2 || 1 }}");
       git(['init', '--quiet']);
-      const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
+      const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
+      const commit = [...identity, 'commit', '--quiet'];
       git([...commit, '--allow-empty', '-m', 'base']);
+      const eventBase = git(['rev-parse', 'HEAD']).toString().trim();
+      git(['switch', '--quiet', '-c', 'candidate']);
       fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
       fs.copyFileSync(path.resolve(__dirname, '../../..', consoleDir, '.prettierrc.json'),
         path.join(fixture, consoleDir, '.prettierrc.json'));
@@ -697,14 +716,29 @@ unzip() { printf 'unpacked\n'; }
       fs.writeFileSync(path.join(fixture, changed), 'export const example = "format";\n');
       git(['add', '--', changed]);
       git([...commit, '-m', 'unformatted Console V2 change']);
-      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', format.run], {
-        cwd: fixture,
-        encoding: 'utf8',
-        env: { ...process.env, RUNNER_TEMP: fixture, LOCAL_GATE_BASE_SHA: git(['rev-parse', 'HEAD^']).toString().trim() },
-      });
+
+      git(['switch', '--quiet', '--detach', eventBase]);
+      fs.mkdirSync(path.join(fixture, path.dirname(baseOnly)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, baseOnly), 'export const base = "format"; \n');
+      git(['add', '--', baseOnly]);
+      git([...commit, '-m', 'unformatted change already on base']);
+      const mergeBase = git(['rev-parse', 'HEAD']).toString().trim();
+      git([...identity, 'merge', '--quiet', '--no-ff', '-m', 'PR merge', 'candidate']);
+
+      const resolved = run('Fetch lint base', eventBase);
+      expect({ status: resolved.status, stderr: resolved.stderr }).toEqual({ status: 0, stderr: '' });
+      const lintEnv = fs.readFileSync(githubEnv, 'utf8');
+      expect(lintEnv).toBe(`LOCAL_GATE_BASE_SHA=${mergeBase}\n`);
+      const lintBase = lintEnv.trim().split('=')[1];
+      const whitespace = run('Check changed-line whitespace', lintBase);
+      expect({ status: whitespace.status, stdout: whitespace.stdout, stderr: whitespace.stderr })
+        .toEqual({ status: 0, stdout: '', stderr: '' });
+
+      const result = run('Check changed Console V2 formatting', lintBase);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('fixture with spaces.ts');
       expect(result.stderr).toContain('Code style issues found');
+      expect(result.stderr).not.toContain('base-only.ts');
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }

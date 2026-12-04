@@ -320,13 +320,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      LOCAL_GATE_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - *timing_begin
       - name: Fetch lint base
         if: github.event_name != 'schedule'
@@ -334,11 +334,16 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            # The checkout can be merged against a newer base than the PR payload.
+            LOCAL_GATE_BASE_SHA=$(git rev-parse --verify 'HEAD^1^{commit}')
+          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
           fi
           [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
-          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
+          if [[ "$GITHUB_EVENT_NAME" != 'pull_request' ]]; then
+            git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
+          fi
           git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
           printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
