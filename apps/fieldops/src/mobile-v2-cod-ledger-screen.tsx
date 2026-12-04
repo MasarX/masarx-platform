@@ -340,6 +340,7 @@ export function MobileV2CodLedgerScreen(
         >
           {stops.map((s) => {
             const isPaid = s.state === "paid";
+            const stopCurrency = s.currency === undefined ? currency : s.currency;
             return (
               <View
                 key={s.id}
@@ -377,27 +378,29 @@ export function MobileV2CodLedgerScreen(
                       .replace("{seq}", () => formatMobileV2Amount(s.seq, locale, { useGrouping: false }))}
                   </Text>
                 </FxCol>
-                <Text
-                  // Pin the currency run LTR so the strong-RTL rial sign
-                  // ﷼ (U+FDFC) cannot flip the amount to symbol-first.
-                  // react-native-web forwards `dir` to the DOM node;
-                  // RN's TextProps omits it, hence the @ts-expect-error.
-                  // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                  dir="ltr"
-                  style={{
-                    fontSize: 14,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: isPaid ? theme.success : theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {/* Design ScrCOD (flow-pod.jsx:308) renders the per-stop
-                      amount as a grouped value + ﷼
-                      (`{s.cod.toLocaleString()} ﷼`). */}
-                  {s.currency === null || (s.currency === undefined && currency === null)
-                    ? strings.eor.cashUnassigned
-                    : money(s.amount, s.currency ?? currency, true)}
-                </Text>
+                <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
+                  <Text
+                    // Pin the currency run LTR so the strong-RTL rial sign
+                    // ﷼ (U+FDFC) cannot flip the amount to symbol-first.
+                    // react-native-web forwards `dir` to the DOM node;
+                    // RN's TextProps omits it, hence the @ts-expect-error.
+                    // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+                    dir="ltr"
+                    style={{
+                      fontSize: 14,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                      color: isPaid ? theme.success : theme.muted,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                    }}
+                  >
+                    {money(s.amount, stopCurrency, true)}
+                  </Text>
+                  {stopCurrency === null ? (
+                    <Text style={{ color: theme.muted, writingDirection: resolveDirectionForLocale(locale) }}>
+                      {strings.eor.cashUnassigned}
+                    </Text>
+                  ) : null}
+                </FxCol>
               </View>
             );
           })}
@@ -419,7 +422,9 @@ export function MobileV2CodLedgerScreen(
       >
         {unrecorded.length > 0 || unrecordedPaid ? (
           <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginBottom: MOBILE_V2_SPACING.md }}>
-            {strings.today.codExcluded} {strings.stop.collectionCurrencyRecovery}
+            {strings.today.codExcluded} {unrecordedPaid
+              ? strings.cashDrop.currencyRequiredToSign
+              : strings.stop.collectionCurrencyRecovery}
           </Text>
         ) : null}
         {mixed ? (

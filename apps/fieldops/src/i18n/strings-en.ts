@@ -1328,6 +1328,11 @@ export const EN_STRINGS = {
   cashDrop: {
     ledgerSubtitle: "{count} cash stops - {amount} expected",
     countedEmpty: "Count the cash and enter the amount to submit",
+    currencyRequiredToSign: "Ask dispatch to record the currency before signing the cash handover.",
+    captureEnvelopePhoto: "Capture envelope photo",
+    envelopePhotoRegistered: "Envelope photo registered",
+    captureFailed: "Unable to capture cash-drop evidence.",
+    registerFailed: "Unable to register cash-drop evidence.",
     expectedAmount: "{amount} expected",
     submitted: "Cash drop submitted · {amount}",
     handoffSaved: "COD handoff saved · {amount}",

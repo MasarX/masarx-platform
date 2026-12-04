@@ -1346,8 +1346,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // #600: live counted cash starts empty; only the showcase pre-fills it.
   const cashCountedEffective = cashCounted ?? (isShowcase ? liveCashDrop.expectedSar : null);
   const [cashSupervisor, setCashSupervisor] = React.useState("");
-  const [cashPhotoCaptured, setCashPhotoCaptured] = React.useState<boolean>(false);
-  const [cashPhotoArtifactId, setCashPhotoArtifactId] = React.useState<string | null>(null);
+  const [cashPhoto, setCashPhoto] = React.useState<{
+    artifactId: string;
+    routeRunId: string | null;
+    countedAmount: number | null;
+  } | null>(null);
+  const cashPhotoArtifactId = cashPhoto !== null && cashPhoto.routeRunId === activeRouteRunId &&
+    (cashPhoto.countedAmount === null || cashPhoto.countedAmount === cashCountedEffective)
+    ? cashPhoto.artifactId
+    : null;
   const [cashPhotoCaptureBusy, setCashPhotoCaptureBusy] = React.useState(false);
   const [cashPhotoCaptureError, setCashPhotoCaptureError] = React.useState<string | null>(null);
   const SAMPLE_COD_LEDGER = MOBILE_V2_PREVIEW_COD_LEDGER;
@@ -1365,8 +1372,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
   const routeCashTotals = liveCashDrop.routeCashTotals ?? [];
   const unrecordedCashAmount = routeCashTotals.find((total) => total.currency === null)?.collectedAmount;
-  const liveHasUnrecordedCash = unrecordedCashAmount !== undefined ||
-    liveCodLedgerStops.some((stop) => stop.state === "paid" && stop.currency === null);
+  const unrecordedCashStopIds = React.useMemo(() => liveCodLedgerStops
+    .filter((stop) => stop.state === "paid" && stop.currency === null)
+    .map((stop) => stop.id), [liveCodLedgerStops]);
+  const liveHasUnrecordedCash = unrecordedCashAmount !== undefined || unrecordedCashStopIds.length > 0;
   const liveCashDropMixed = liveCodLedgerMixed || routeCashTotals.filter((total) => total.currency !== null).length > 1;
   const ledgerHasOnlyUnrecordedStops = liveCodLedgerStops.length > 0 && liveCodLedgerTotals.length === 0;
   const liveCashDropCurrency = isShowcase
@@ -3392,24 +3401,28 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const registerCashDropArtifact = React.useCallback(async (
     capture?: MobileV2CashDropPhotoCapture,
   ): Promise<void> => {
-    const countedSar = cashCountedEffective;
-    if (countedSar === null || liveCashDropCurrency === null) return;
+    const collectingUnrecordedEvidence = liveCashDropCurrency === null && liveHasUnrecordedCash;
+    const countedSar = collectingUnrecordedEvidence ? null : cashCountedEffective;
+    if (!collectingUnrecordedEvidence && (countedSar === null || liveCashDropCurrency === null)) return;
     setCashPhotoCaptureBusy(true);
     setCashPhotoCaptureError(null);
     try {
       const capturedAt = capture?.capturedAt ?? new Date().toISOString();
       if (isShowcase || mobileRpc.supabase === null) {
-        setCashPhotoArtifactId(`preview-cash-drop-${newIdempotencyKey()}`);
-        setCashPhotoCaptured(true);
+        setCashPhoto({
+          artifactId: `preview-cash-drop-${newIdempotencyKey()}`,
+          routeRunId: activeRouteRunId,
+          countedAmount: countedSar,
+        });
         setToast({
           id: `cd-photo-${Date.now()}`,
-          message: "Envelope photo registered",
+          message: strings.cashDrop.envelopePhotoRegistered,
           kind: "success",
         });
         return;
       }
       if (capture === undefined || capture.base64.trim() === "") {
-        throw new Error("Capture an envelope photo before submitting a cash-drop variance.");
+        throw new Error(strings.cashDrop.captureFailed);
       }
       const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
       if (organizationId === null) {
@@ -3441,9 +3454,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             app: "fieldops",
             surface: "mobile_v2_cash_drop",
             active_role: activeRole,
-            expected_amount: liveCashDrop.expectedSar,
-            actual_amount: countedSar,
-            variance_amount: countedSar - liveCashDrop.expectedSar,
+            route_run_id: activeRouteRunId,
+            ...(collectingUnrecordedEvidence ? { route_stop_ids: unrecordedCashStopIds } : {}),
+            ...(countedSar === null ? {} : {
+              expected_amount: liveCashDrop.expectedSar,
+              actual_amount: countedSar,
+              variance_amount: countedSar - liveCashDrop.expectedSar,
+            }),
             currency: liveCashDropCurrency,
             proof_type: "cash_drop_envelope",
             artifact_kind: "cash_drop_envelope",
@@ -3456,17 +3473,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       if (artifactId === null) {
         throw new Error("Cash-drop artifact registration did not return an artifact id.");
       }
-      setCashPhotoArtifactId(artifactId);
-      setCashPhotoCaptured(true);
+      setCashPhoto({ artifactId, routeRunId: activeRouteRunId, countedAmount: countedSar });
       setToast({
         id: `cd-photo-${Date.now()}`,
-        message: "Envelope photo registered",
+        message: strings.cashDrop.envelopePhotoRegistered,
         kind: "success",
       });
     } catch (error) {
-      const message = formatMobileV2UserError(error, "Unable to register cash-drop evidence.");
-      setCashPhotoCaptured(false);
-      setCashPhotoArtifactId(null);
+      const message = formatMobileV2UserError(error, strings.cashDrop.registerFailed);
+      setCashPhoto(null);
       setCashPhotoCaptureError(message);
       setToast({
         id: `cd-photo-err-${Date.now()}`,
@@ -3478,12 +3493,16 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     }
   }, [
     activeRole,
+    activeRouteRunId,
     cashCountedEffective,
     isShowcase,
     liveCashDrop.expectedSar,
     liveCashDropCurrency,
+    liveHasUnrecordedCash,
     mobileRpc.policyContext,
     mobileRpc.supabase,
+    strings.cashDrop,
+    unrecordedCashStopIds,
   ]);
 
   const registerVehiclePhotoArtifact = React.useCallback(async (
@@ -5245,8 +5264,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             lastDrop={liveCashDrop.lastDrop ?? null}
             currency={liveCashDropCurrency}
             mixedCurrencies={liveCashDropMixed && !liveHasUnrecordedCash}
+            hasUnrecordedCash={liveHasUnrecordedCash}
             unrecordedAmount={unrecordedCashAmount}
-            photoCaptured={cashPhotoArtifactId !== null || cashPhotoCaptured}
+            photoCaptured={cashPhotoArtifactId !== null}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
             photoCaptureError={cashPhotoCaptureError}
@@ -5254,8 +5274,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onCountedChange={(next) => {
               setCashCounted(next);
               if (next !== cashCountedEffective) {
-                setCashPhotoCaptured(false);
-                setCashPhotoArtifactId(null);
+                setCashPhoto((photo) => photo?.countedAmount === null ? photo : null);
                 setCashPhotoCaptureError(null);
               }
             }}
@@ -5313,8 +5332,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       kind: "success",
                     });
                     setCashSupervisor("");
-                    setCashPhotoCaptured(false);
-                    setCashPhotoArtifactId(null);
+                    setCashPhoto(null);
                     setCashPhotoCaptureError(null);
                   },
                   onError: (err) => {

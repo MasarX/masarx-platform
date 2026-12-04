@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import * as React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
 import { MOBILE_V2_POD_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
@@ -26,10 +26,18 @@ jest.mock("react-native-svg", () => {
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
-jest.mock(require.resolve("expo-camera", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops/src")] }), () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, async () => null],
-}));
+jest.mock(require.resolve("expo-camera", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops/src")] }), () => {
+  const react = jest.requireActual<typeof React>("react");
+  return {
+    CameraView: react.forwardRef(function TestCamera(_props, ref) {
+      react.useImperativeHandle(ref, () => ({
+        takePictureAsync: async () => ({ base64: "dGVzdA==" }),
+      }));
+      return null;
+    }),
+    useCameraPermissions: () => [{ granted: true }],
+  };
+});
 
 const theme = MOBILE_V2_THEMES.hivis;
 const noop = () => undefined;
@@ -206,9 +214,17 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
 });
 
 test.each([
-  ["en-SA", "Currency not recorded", "Ask dispatch to resolve the missing collection currency.", "42.5"],
-  ["ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع معالجة غياب عملة التحصيل.", "٤٢٫٥"],
-] as const)("cash drop and ledger block handover when every collection is unrecorded in %s", (locale, status, recovery, amount) => {
+  [
+    "en-SA", "Currency not recorded", "Ask dispatch to record the currency before signing the cash handover.", "42.5",
+    "Capture envelope photo", "Capture evidence", "Envelope photo registered", "0",
+  ],
+  [
+    "ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل التوقيع على تسليم النقد.", "٤٢٫٥",
+    "التقط صورة للمظروف", "التقاط الدليل", "تم تسجيل صورة المظروف", "٠",
+  ],
+] as const)("allows evidence and blocks signing when every collection is unrecorded in %s", async (
+  locale, status, recovery, amount, captureEnvelope, captureEvidence, registered, zero,
+) => {
   const cashDrop = mapFieldopsCashDropEnvelope({
     expected_sar: 0,
     expected_currency: null,
@@ -217,26 +233,50 @@ test.each([
     latest_drop: null,
   });
   expect(cashDrop.expectedCurrency).toBeNull();
+  expect(cashDrop.expectedSar).toBe(0);
   expect(cashDrop.routeCashTotals).toEqual([{ currency: null, collectedAmount: 42.5 }]);
-  const cash = render(React.createElement(MobileV2CashDropScreen, {
+  const onSubmit = jest.fn();
+  const onCapturePhoto = jest.fn();
+  const cashProps = {
     theme, locale,
     expectedSar: cashDrop.expectedSar,
     currency: cashDrop.expectedCurrency ?? null,
+    hasUnrecordedCash: true,
     unrecordedAmount: cashDrop.routeCashTotals?.[0]?.collectedAmount,
     safeLocation: cashDrop.safeLocation,
-    countedSar: 42.5,
+    countedSar: null,
     supervisorName: "Test supervisor",
-    photoCaptured: true,
+    requireCameraCapture: true,
     onCountedChange: noop,
     onSupervisorChange: noop,
-    onSubmit: jest.fn(),
-    onCapturePhoto: jest.fn(),
-  }));
+    onSubmit,
+    onCapturePhoto,
+  };
+  const cash = render(React.createElement(MobileV2CashDropScreen, cashProps));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Submit cash drop|Capture envelope photo/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Submit cash drop/ })).toBeNull();
   expect(screen.queryByText(/SAR|﷼|variance/i)).toBeNull();
+
+  const photoButton = screen.getByRole("button", { name: captureEnvelope });
+  expect(photoButton.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.click(photoButton);
+  fireEvent.click(screen.getByRole("button", { name: captureEvidence }));
+  await waitFor(() => expect(onCapturePhoto).toHaveBeenCalledWith({
+    base64: "dGVzdA==",
+    mimeType: "image/jpeg",
+    extension: "jpg",
+    capturedAt: expect.any(String),
+  }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: captureEvidence })).toBeNull());
+
+  cash.rerender(React.createElement(MobileV2CashDropScreen, {
+    ...cashProps, countedSar: 42.5, photoCaptured: true,
+  }));
+  expect(screen.getByText(registered)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Submit cash drop/ })).toBeNull();
+  expect(onSubmit).not.toHaveBeenCalled();
   cash.unmount();
 
   const stops = [{ ...unrecorded, amount: unrecorded.cod, currency: null, state: "paid" as const }];
@@ -246,6 +286,8 @@ test.each([
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText((value) => value.includes(recovery))).toBeTruthy();
+  expect(screen.getAllByText(zero)).toHaveLength(3);
+  expect(screen.getByText(amount)).toBeTruthy();
   const handOver = getStrings(resolveLocaleCode(locale)).codLedgerCard.handOverLabel;
   expect(screen.getByRole("button", { name: handOver }).getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByText(/SAR|﷼/)).toBeNull();

@@ -75,6 +75,7 @@ export interface MobileV2CashDropScreenProps {
   /** The currency eligible for handover, or null while signing is blocked. */
   readonly currency: string | null;
   readonly mixedCurrencies?: boolean;
+  readonly hasUnrecordedCash?: boolean;
   readonly unrecordedAmount?: number;
   /** When true, an envelope photo has been captured (variance approval). */
   readonly photoCaptured?: boolean;
@@ -128,6 +129,8 @@ export function MobileV2CashDropScreen(
   const currency = props.currency;
   const notCounted = countedSar === null;
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
+  const showVariance = currency !== null && hasVariance;
+  const showEvidenceCapture = showVariance || props.hasUnrecordedCash === true;
   const lastDropCurrency = props.lastDrop?.currency;
   const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const [cameraOpen, setCameraOpen] = React.useState(false);
@@ -148,18 +151,18 @@ export function MobileV2CashDropScreen(
     if (cameraPermission?.granted !== true) {
       const nextPermission = await requestCameraPermission();
       if (nextPermission.granted !== true) {
-        setCameraError("Camera permission is required to capture cash-drop evidence.");
+        setCameraError(strings.composer.cameraPermissionNeeded);
         return;
       }
     }
     setCameraOpen(true);
-  }, [cameraPermission?.granted, captureBusy, props, requestCameraPermission]);
+  }, [cameraPermission?.granted, captureBusy, props, requestCameraPermission, strings.composer.cameraPermissionNeeded]);
 
   const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
     if (captureBusy || props.onCapturePhoto === undefined) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
-      setCameraError("Camera is not ready yet.");
+      setCameraError(strings.pod.cameraNotReady);
       return;
     }
     try {
@@ -170,7 +173,7 @@ export function MobileV2CashDropScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error("Camera capture did not return image data.");
+        throw new Error(strings.pod.cameraNoImage);
       }
       await props.onCapturePhoto({
         base64,
@@ -182,10 +185,10 @@ export function MobileV2CashDropScreen(
     } catch (error) {
       setCameraError(redactDisplayErrorText(
         error instanceof Error ? error.message : undefined,
-        "Unable to capture cash-drop evidence.",
+        copy.captureFailed,
       ));
     }
-  }, [captureBusy, props]);
+  }, [captureBusy, copy.captureFailed, props, strings.pod.cameraNoImage, strings.pod.cameraNotReady]);
 
   return (
     <KeyboardAvoidingView
@@ -212,7 +215,7 @@ export function MobileV2CashDropScreen(
                 </Text>
               )}
               <Text style={{ color: theme.ink, writingDirection: resolveDirectionForLocale(locale) }}>
-                {props.mixedCurrencies ? strings.liveReads.codMixedCurrencyHandover : strings.stop.collectionCurrencyRecovery}
+                {props.mixedCurrencies ? strings.liveReads.codMixedCurrencyHandover : copy.currencyRequiredToSign}
               </Text>
             </FxCol>
           </FxCard>
@@ -393,64 +396,67 @@ export function MobileV2CashDropScreen(
           </FxCard>
         ) : null}
 
-        {/* Variance card */}
-        {currency !== null && hasVariance ? (
+        {showEvidenceCapture ? (
           <View
             style={{
               borderRadius: 18,
-              borderColor: theme.warning,
+              borderColor: showVariance ? theme.warning : theme.border,
               borderWidth: 1,
-              backgroundColor: theme.warningSoft,
+              backgroundColor: showVariance ? theme.warningSoft : theme.surface,
               padding: 14,
             }}
           >
-            <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
-              <FxIcon name="alert" size={20} color={theme.warning} />
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
+            {showVariance ? (
+              <>
+                <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
+                  <FxIcon name="alert" size={20} color={theme.warning} />
+                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                        color: theme.warning,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                      }}
+                    >
+                      Variance · supervisor approval needed
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        color: theme.warning,
+                        opacity: 0.85,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                      }}
+                    >
+                      Capture supervisor name + photo of envelope. Goes to approval queue.
+                    </Text>
+                  </FxCol>
+                </FxRow>
+                <TextInput
+                  value={props.supervisorName}
+                  onChangeText={props.onSupervisorChange}
+                  placeholder="Supervisor name"
+                  placeholderTextColor={theme.muted}
+                  autoCapitalize="words"
+                  returnKeyType="done"
+                  maxLength={64}
+                  accessibilityLabel="Supervisor name"
                   style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderColor: theme.warning,
+                    borderWidth: 1,
+                    borderRadius: 10,
                     fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: theme.warning,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    marginTop: MOBILE_V2_SPACING.md,
+                    backgroundColor: theme.surface,
+                    color: theme.ink,
                   }}
-                >
-                  Variance · supervisor approval needed
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.warning,
-                    opacity: 0.85,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  Capture supervisor name + photo of envelope. Goes to approval queue.
-                </Text>
-              </FxCol>
-            </FxRow>
-            <TextInput
-              value={props.supervisorName}
-              onChangeText={props.onSupervisorChange}
-              placeholder="Supervisor name"
-              placeholderTextColor={theme.muted}
-              autoCapitalize="words"
-              returnKeyType="done"
-              maxLength={64}
-              accessibilityLabel="Supervisor name"
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-                borderColor: theme.warning,
-                borderWidth: 1,
-                borderRadius: 10,
-                fontSize: 13,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                marginTop: MOBILE_V2_SPACING.md,
-                backgroundColor: theme.surface,
-                color: theme.ink,
-              }}
-            />
+                />
+              </>
+            ) : null}
             <FxButton
               theme={theme}
               variant="soft"
@@ -459,10 +465,10 @@ export function MobileV2CashDropScreen(
               icon="camera"
               disabled={captureBusy || props.onCapturePhoto === undefined}
               onPress={() => { void handlePhotoPress(); }}
-              accessibilityLabel="Capture envelope photo"
-              style={{ marginTop: MOBILE_V2_SPACING.sm }}
+              accessibilityLabel={copy.captureEnvelopePhoto}
+              style={showVariance ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}
             >
-              {captureBusy ? "Registering envelope photo..." : "Capture envelope photo"}
+              {captureBusy ? strings.pod.registering : copy.captureEnvelopePhoto}
             </FxButton>
             {props.photoCaptured === true ? (
               <Text
@@ -473,7 +479,7 @@ export function MobileV2CashDropScreen(
                   marginTop: MOBILE_V2_SPACING.xs,
                 }}
               >
-                Envelope photo registered
+                {copy.envelopePhotoRegistered}
                 {photoStatusId !== null ? ` ${shortDecisionId(photoStatusId)}` : ""}
               </Text>
             ) : null}
@@ -495,7 +501,7 @@ export function MobileV2CashDropScreen(
                       disabled={captureBusy}
                       onPress={() => { void captureCameraPhoto(); }}
                     >
-                      {captureBusy ? "Registering..." : "Capture evidence"}
+                      {captureBusy ? strings.pod.registering : strings.pod.captureEvidence}
                     </FxButton>
                     <FxButton
                       theme={theme}
@@ -505,7 +511,7 @@ export function MobileV2CashDropScreen(
                       disabled={captureBusy}
                       onPress={() => setCameraOpen(false)}
                     >
-                      Cancel
+                      {strings.confirm.cancelButton}
                     </FxButton>
                     {captureBusy ? <ActivityIndicator color={theme.accent} /> : null}
                   </FxRow>

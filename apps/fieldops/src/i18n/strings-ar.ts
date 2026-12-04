@@ -1332,6 +1332,11 @@ export const AR_STRINGS: FieldOpsStrings = {
     expectedAmount: "المبلغ المتوقع: {amount}",
     submitted: "تم تسجيل إيداع النقد · {amount}",
     countedEmpty: "عُدّ النقد وأدخل المبلغ للإرسال",
+    currencyRequiredToSign: "اطلب من فريق التوزيع تسجيل العملة قبل التوقيع على تسليم النقد.",
+    captureEnvelopePhoto: "التقط صورة للمظروف",
+    envelopePhotoRegistered: "تم تسجيل صورة المظروف",
+    captureFailed: "تعذّر التقاط دليل إيداع النقد.",
+    registerFailed: "تعذّر تسجيل دليل إيداع النقد.",
     handoffSaved: "تم تسجيل تسليم مبالغ الدفع عند الاستلام · {amount}",
   },
   codLedger: {
