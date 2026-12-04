@@ -292,21 +292,51 @@ unzip() { printf 'unpacked\n'; }
   });
 
   function inlineTreeChanges(run) {
-    return shellLines(run ?? '').filter(line => !line.startsWith('#') &&
-      /\bgit(?:[ \t]+(?:-C|-c)[ \t]+(?:"[^"]*"|'[^']*'|\S+)|[ \t]+--[\w-]+(?:=\S+)?)*[ \t]+(?:checkout|switch|reset|restore|read-tree|worktree[ \t]+add)\b/.test(line));
+    const command = /[ \t]+(?:checkout|switch|reset|restore|read-tree|worktree[ \t]+add)\b/y;
+    const options = [
+      /[ \t]+-[Cc][ \t]+"[^"]*"/y,
+      /[ \t]+-[Cc][ \t]+'[^']*'/y,
+      /[ \t]+-[Cc][ \t]+\S+/y,
+      /[ \t]+--[\w-]+(?:=\S+)?/y,
+    ];
+    return shellLines(run ?? '').filter(line => {
+      if (line.startsWith('#')) return false;
+
+      // Quoted and bare options can reach the same position. Scan each position once.
+      const offsets = Array.from(line.matchAll(/\bgit(?=[ \t])/g), match => match.index + match[0].length);
+      const visited = new Set();
+      for (const offset of offsets) {
+        if (visited.has(offset)) continue;
+        visited.add(offset);
+        command.lastIndex = offset;
+        if (command.test(line)) return true;
+
+        for (const option of options) {
+          option.lastIndex = offset;
+          if (option.test(line)) offsets.push(option.lastIndex);
+        }
+      }
+      return false;
+    });
   }
 
   test('detects literal checkout changes inside PR workflow steps', () => {
     const commands = [
       'git checkout --quiet --detach "$candidate"',
       'git -C "$workspace" switch --detach "$candidate"',
+      "git -C 'workspace copy' -c core.quotePath=true --no-pager checkout --detach HEAD",
+      'git --git-dir=.git -C "workspace copy" reset --hard HEAD',
       'git reset --hard "$candidate"',
       'git restore --source="$candidate" .',
       'git read-tree --reset -u "$candidate"',
       'git worktree add "$candidate_dir" "$candidate"',
     ];
     expect(inlineTreeChanges(commands.join('\n'))).toEqual(commands);
-    expect(inlineTreeChanges('git rev-parse HEAD\ngit fetch origin "$target"')).toEqual([]);
+    expect(inlineTreeChanges([
+      'git rev-parse HEAD',
+      'git fetch origin "$target"',
+      'git -C "workspace copy" -c core.quotePath=true --no-pager status',
+    ].join('\n'))).toEqual([]);
   });
 
   test('keeps PR workflow scripts on the merge checkout and names trusted exceptions', () => {
@@ -452,10 +482,12 @@ unzip() { printf 'unpacked\n'; }
         'git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"',
       ],
     });
-    // These two inline verdict steps check job results and the base SHA without repository files.
+    // The verdict checks and database timestamps use inline commands without repository files.
     expect(beforeCheckout.sort()).toEqual([
       'public-ci.yml/ci-gate/Require the complete producer set',
       'public-ci.yml/ci-gate/verdict-base',
+      'public-ci.yml/database-build/Record database job start',
+      'public-ci.yml/database-pgtap/Record database job start',
     ]);
     // Both proof commands name the driver in the first checkout explicitly (asserted below).
     expect(nondefaultDirectories).toEqual([
