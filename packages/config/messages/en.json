@@ -489,7 +489,7 @@
         "description": "Authenticate to load your workflow context.",
         "methodLabel": "Sign-in method",
         "emailLabel": "Email",
-        "emailPlaceholder": "lhwmilsokgrmgptsihhuoljt@example.invalid",
+        "emailPlaceholder": "account@example.com",
         "passwordLabel": "Password",
         "submit": "Sign in",
         "submitting": "Signing in...",
@@ -3689,7 +3689,8 @@
         "dropPoint": "Drop-point details",
         "mapPin": "Map pin",
         "customerNotes": "Customer notes"
-      }
+      },
+      "pendingReviewDescription": "Review customer shipment changes that still need an operator decision."
     },
     "marketplace": {
       "requestCreate": {
@@ -4001,6 +4002,17 @@
         "saving": "Saving...",
         "failed": "Action failed.",
         "applied": "Action applied."
+      },
+      "indexPages": {
+        "consoleContracts": "Inspect marketplace contracts before opening the detailed contract room.",
+        "consoleDisputes": "Resolve marketplace commercial and execution disputes through the platform queue.",
+        "consoleParticipants": "Inspect approved marketplace participants, listing posture, and compliance state.",
+        "consoleSettlements": "Inspect contract-scoped marketplace settlement batches and posted finance records.",
+        "requests": "Track draft, published, awarded, and in-execution marketplace demand.",
+        "portalContracts": "Review awarded marketplace contracts, commercial modes, and execution state.",
+        "portalNetwork": "Manage the tenant network, freelancer profiles, and curated supply visibility.",
+        "portalSettlements": "Internal marketplace settlements stay attached to contract-scoped batches.",
+        "portalWorkPackages": "Monitor awarded marketplace work as contract-scoped work packages."
       }
     },
     "shipmentStepper": {
@@ -5037,6 +5049,21 @@
       "spreadsheetPreview": {
         "title": "Spreadsheet preview",
         "empty": "Upload a CSV/XLSX file to inspect headers and sample rows."
+      },
+      "portalEntry": {
+        "description": "Portal entrypoint for provider onboarding mapping drafts and persisted operation reports.",
+        "start": {
+          "title": "Start a new mapping draft",
+          "description": "Open the guided studio when you need to parse source contracts, infer mappings, and submit a governed draft.",
+          "body": "The studio supports runtime mappings, tabular imports, webhook inbound flows, API outbound flows, and integration plugin drafts.",
+          "action": "Start new mapping draft"
+        },
+        "reports": {
+          "title": "Review operation reports",
+          "description": "Reopen completed submits and inspect the persisted operation report that the studio exposes after save.",
+          "body": "Saved reports stay visible from the studio result panel and can also be reopened from the canonical report index.",
+          "action": "Open report index"
+        }
       }
     },
     "serviceCatalog": {
@@ -5174,6 +5201,18 @@
         "stages": "Stages",
         "stageCounts": "{total} total / {enabled} enabled",
         "owner": "Owner"
+      }
+    },
+    "integrationPlugins": {
+      "actions": {
+        "newPlugin": "New Plugin",
+        "providerHealth": "Provider Health",
+        "circuitBreakers": "Circuit Breakers",
+        "openWorkspace": "Open Plugin Workspace",
+        "openAllVersions": "Open All Versions",
+        "openActiveVersion": "Open Active Version",
+        "openValidationRuns": "Open Validation Runs",
+        "openApprovalEvents": "Open Approval Events"
       }
     }
   }

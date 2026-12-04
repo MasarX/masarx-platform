@@ -351,6 +351,25 @@ export function ResourceTableClient({
     () => serverFetch?.initialOffset ?? 0
   );
 
+  // A server render after an outside URL change (a tracking search, a link)
+  // brings new parameters and rows; the query follows them, not the mount values.
+  const serverParams = serverFetch ? {
+    filters: serverFetch.initialFilters,
+    sort: serverFetch.initialSort,
+    limit: serverFetch.initialLimit,
+    offset: serverFetch.initialOffset,
+  } : null;
+  const serverParamsKey = stableStringify(serverParams);
+  const serverList = serverFetch?.initialList ?? null;
+  const [syncedServer, setSyncedServer] = React.useState({ paramsKey: serverParamsKey, list: serverList });
+  if (serverParams && (syncedServer.paramsKey !== serverParamsKey || syncedServer.list !== serverList)) {
+    setSyncedServer({ paramsKey: serverParamsKey, list: serverList });
+    setQueryFilters(serverParams.filters);
+    setQuerySort(serverParams.sort);
+    setQueryLimit(serverParams.limit);
+    setQueryOffset(serverParams.offset);
+  }
+
   const resourceKey = serverFetch?.resourceKey ?? "";
 
   const { data: queryData, isFetching, isError, error, refetch } = useResourceQuery({
@@ -360,6 +379,7 @@ export function ResourceTableClient({
     limit: queryLimit,
     offset: queryOffset,
     initialData: serverFetch?.initialList ?? undefined,
+    initialParams: serverParams,
     enabled: hybridEnabled,
   });
 

@@ -90,14 +90,12 @@ test.describe("FieldOps mobile outbox", () => {
       /All actions synced|Outbox is empty|No queued actions|Loading outbox|Pending:\s*\d+/i,
     );
     const listItems = page.locator("[data-testid^='mobile-outbox-'] ");
-    const hasEmpty = await emptyMessage
-      .first()
-      .isVisible()
-      .catch(() => false);
-    const itemCount = await listItems.count();
-    expect(
-      hasEmpty || itemCount > 0,
-      "Outbox must render either an empty-state message or queued-entry cards",
-    ).toBe(true);
+    await expect.poll(async () => {
+      const hasEmpty = await emptyMessage.first().isVisible().catch(() => false);
+      const itemCount = await listItems.count();
+      return hasEmpty || itemCount > 0;
+    }, {
+      message: "Outbox must render either an empty-state message or queued-entry cards",
+    }).toBe(true);
   });
 });

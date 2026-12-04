@@ -489,7 +489,7 @@
         "description": "Authenticate to load your workflow context.",
         "methodLabel": "Sign-in method",
         "emailLabel": "Email",
-        "emailPlaceholder": "lhwmilsokgrmgptsihhuoljt@example.invalid",
+        "emailPlaceholder": "account@example.com",
         "passwordLabel": "Password",
         "submit": "Sign in",
         "submitting": "Signing in...",
@@ -3391,7 +3391,7 @@
         "template": "القالب {key}",
         "blocks": "العناصر {count}",
         "assets": "الأصول {count}",
-        "assetsAvailable": "عدد الأصول المتاحة في المصمم: {count}",
+        "assetsAvailable": "عدد الأصول المتاحة في المصمم: {count, number}",
         "deleteAsset": "حذف {name}",
         "assetCatalogStatus": "{confirmed, select, yes {تم تأكيد الدليل} other {جارٍ تحديث الدليل}}",
         "assetCatalogIncludes": "يتضمن دليل التخزين أصل المصمم هذا من {source}.",
@@ -3689,7 +3689,8 @@
         "dropPoint": "تفاصيل نقطة التسليم",
         "mapPin": "الموقع على الخريطة",
         "customerNotes": "ملاحظات العميل"
-      }
+      },
+      "pendingReviewDescription": "راجع تغييرات العملاء على الشحنات التي لا تزال تحتاج إلى قرار من المشغّل."
     },
     "marketplace": {
       "requestCreate": {
@@ -4001,6 +4002,17 @@
         "saving": "جارٍ الحفظ...",
         "failed": "تعذّر تنفيذ الإجراء.",
         "applied": "تم تطبيق الإجراء."
+      },
+      "indexPages": {
+        "consoleContracts": "افحص عقود السوق قبل فتح غرفة العقد التفصيلية.",
+        "consoleDisputes": "عالج نزاعات السوق التجارية ونزاعات التنفيذ عبر قائمة انتظار المنصة.",
+        "consoleParticipants": "افحص المشاركين المعتمدين في السوق ووضع إدراجهم وحالة امتثالهم.",
+        "consoleSettlements": "افحص دفعات تسوية السوق المرتبطة بالعقود والسجلات المالية المرحّلة.",
+        "requests": "تابع طلبات السوق المسودة والمنشورة والمُرساة وقيد التنفيذ.",
+        "portalContracts": "راجع عقود السوق المُرساة وأنماطها التجارية وحالة تنفيذها.",
+        "portalNetwork": "أدر شبكة المستأجر وملفات المستقلين وظهور الموردين المختارين.",
+        "portalSettlements": "تبقى تسويات السوق الداخلية مرتبطة بدفعات خاصة بالعقود.",
+        "portalWorkPackages": "راقب أعمال السوق المُرساة كحزم عمل مرتبطة بالعقود."
       }
     },
     "shipmentStepper": {
@@ -5037,6 +5049,21 @@
       "spreadsheetPreview": {
         "title": "معاينة جدول البيانات",
         "empty": "ارفع ملف CSV/XLSX لفحص العناوين وصفوف العيّنة."
+      },
+      "portalEntry": {
+        "description": "نقطة دخول البوابة لمسودات ربط تهيئة المزوّدين وتقارير العمليات المحفوظة.",
+        "start": {
+          "title": "ابدأ مسودة ربط جديدة",
+          "description": "افتح الاستوديو الموجّه عندما تحتاج إلى تحليل عقود المصدر واستنتاج الربط وإرسال مسودة خاضعة للحوكمة.",
+          "body": "يدعم الاستوديو ربط وقت التشغيل والاستيراد الجدولي وتدفقات Webhook الواردة وتدفقات API الصادرة ومسودات إضافات التكامل.",
+          "action": "بدء مسودة ربط جديدة"
+        },
+        "reports": {
+          "title": "مراجعة تقارير العمليات",
+          "description": "أعد فتح عمليات الإرسال المكتملة وافحص تقرير العملية المحفوظ الذي يعرضه الاستوديو بعد الحفظ.",
+          "body": "تبقى التقارير المحفوظة ظاهرة في لوحة نتائج الاستوديو ويمكن أيضًا إعادة فتحها من فهرس التقارير الرئيسي.",
+          "action": "فتح فهرس التقارير"
+        }
       }
     },
     "serviceCatalog": {
@@ -5174,6 +5201,18 @@
         "stages": "المراحل",
         "stageCounts": "الإجمالي {total} / المفعّل {enabled}",
         "owner": "المالك"
+      }
+    },
+    "integrationPlugins": {
+      "actions": {
+        "newPlugin": "إضافة جديدة",
+        "providerHealth": "سلامة المزوّدين",
+        "circuitBreakers": "قواطع الدوائر",
+        "openWorkspace": "فتح مساحة عمل الإضافة",
+        "openAllVersions": "فتح كل الإصدارات",
+        "openActiveVersion": "فتح الإصدار النشط",
+        "openValidationRuns": "فتح عمليات التحقق",
+        "openApprovalEvents": "فتح أحداث الاعتماد"
       }
     }
   }
