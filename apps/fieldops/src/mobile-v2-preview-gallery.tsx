@@ -1565,7 +1565,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   { id: "kyc-vehicle-photos", section: "Onboarding", label: "KYC · vehicle photos", title: "Vehicle photos", sub: "Step 3 of 4 · 4 angles", back: true, render: (t) => <KycVehiclePhotosDemo theme={t} /> },
   { id: "cleaning", section: "Onboarding", label: "Cleaning attestation", title: "Vehicle cleaning", sub: "Step 4 of 4 · Daily attestation", back: true, render: (t) => <CleaningDemo theme={t} /> },
   // Sub matches design canvas s-pre-shift-gate artboard: "Shift <id> · <n> stops".
-  { id: "pre-shift-gate", section: "Onboarding", label: "Pre-shift gate", title: "Before you start", sub: (locale) => formatFieldOpsCount(locale, "shiftStops", MOBILE_V2_PREVIEW_PRE_SHIFT.stopCount, { shift: MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId }), back: true, render: (t) => <PreShiftGateDemo theme={t} /> },
+  { id: "pre-shift-gate", section: "Onboarding", label: "Pre-shift gate", title: "Before you start", sub: (locale) => formatFieldOpsCount(locale, "galleryShiftStops", MOBILE_V2_PREVIEW_PRE_SHIFT.stopCount, { shift: MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId }), back: true, render: (t) => <PreShiftGateDemo theme={t} /> },
   // Driver tab-roots — hamburger menu + bottom tabs.
   // Design ScrTasks (flow-tasks.jsx:484-497): the app-bar title renders
   // the ACTIVE task-view (default `tv-smart` → "Smart inbox", emoji ⚡

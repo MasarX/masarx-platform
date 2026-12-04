@@ -299,7 +299,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
     online: props.online,
     syncing: props.syncing,
     queueCount: props.queueCount,
-  }, shellStrings);
+  }, ctx.locale);
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
@@ -402,7 +402,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityRole="tab"
             accessibilityLabel={
               badgeCount > 0
-                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", String(badgeCount))
+                ? formatFieldOpsMessage(resolveLocaleCode(ctx.locale), shellStrings.tabPending, { label: tab.label, count: badgeCount })
                 : tab.label
             }
             accessibilityState={{ selected: active }}

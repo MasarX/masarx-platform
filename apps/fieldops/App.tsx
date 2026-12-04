@@ -5403,7 +5403,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   } : null;
   const currentStopBannerStrings = {
     ...strings.currentStopBanner,
-    eta_minutes: (count: number) => strings.currentStopBanner.eta_minutes.replace("{n}", String(count)),
+    eta_minutes: (count: number) => formatFieldOpsMessage(selectedLocaleMode, strings.currentStopBanner.eta_minutes, { n: count }),
     sequence_prefix: (count: number) => strings.currentStopBanner.sequence_prefix.replace("{n}", String(count)),
   };
   const resourceHeaderTitle =

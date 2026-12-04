@@ -502,7 +502,7 @@ export function MobileV2PickupDetailScreen(
               onPress={props.onScanParcel}
               disabled={props.onScanParcel === undefined}
             >
-              {strings.pickupDetail.continueScanning.replace("{n}", () => String(remaining))}
+              {formatFieldOpsMessage(locale, strings.pickupDetail.continueScanning, { n: remaining })}
             </FxButton>
           ) : null}
 

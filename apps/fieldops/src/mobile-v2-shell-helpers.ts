@@ -6,7 +6,7 @@
 // matches the source's resolution rules (lead icon, drawer trigger, sync
 // banner, tab budget, etc.) so the port reproduces shell behaviour exactly.
 
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import {
   filterMobileV2Navigation,
   findMobileV2DefaultHome,
@@ -52,8 +52,10 @@ export function resolveSyncBannerState(
     readonly syncing: boolean;
     readonly queueCount: number;
   },
-  strings: FieldOpsStrings["shell"] = EN_STRINGS.shell,
+  locale?: unknown,
 ): SyncBannerState {
+  const code = resolveLocaleCode(locale);
+  const strings = getStrings(code).shell;
   const count = Math.max(0, Math.floor(input.queueCount));
   if (count === 0) {
     return { visible: false, kind: "offline", count: 0, label: "" };
@@ -63,7 +65,7 @@ export function resolveSyncBannerState(
       visible: true,
       kind: "syncing",
       count,
-      label: strings.syncingCount.replace("{count}", String(count)),
+      label: formatFieldOpsMessage(code, strings.syncingCount, { count }),
     };
   }
   if (!input.online) {
@@ -71,7 +73,7 @@ export function resolveSyncBannerState(
       visible: true,
       kind: "offline",
       count,
-      label: strings.pendingOffline.replace("{count}", String(count)),
+      label: formatFieldOpsMessage(code, strings.pendingOffline, { count }),
     };
   }
   // Online, queue exists, not actively syncing — show warning so the user
@@ -80,7 +82,7 @@ export function resolveSyncBannerState(
     visible: true,
     kind: "offline",
     count,
-    label: strings.pendingSync.replace("{count}", String(count)),
+    label: formatFieldOpsMessage(code, strings.pendingSync, { count }),
   };
 }
 

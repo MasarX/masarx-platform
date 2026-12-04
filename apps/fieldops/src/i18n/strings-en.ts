@@ -40,6 +40,7 @@ export const EN_STRINGS = {
     parcelsNeedDecision: "{count, plural, one {# parcel needs a decision} other {# parcels need a decision}}",
     settlementVariance: "{count, plural, one {# batch} other {# batches}} - {amount} {currency} variance",
     shiftStops: "Shift {shift} - {count, plural, one {# stop} other {# stops}}",
+    galleryShiftStops: "Shift {shift} · {count, plural, one {# stop} other {# stops}}",
     scanConfirmed: "{action} confirmed - {count, plural, one {# scan} other {# scans}}",
     settlementBatches: "{count, plural, one {Latest status includes # batch} other {Latest status includes # batches}}",
     transferParcels: "{count, plural, one {Transfer # parcel} other {Transfer # parcels}}",

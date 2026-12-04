@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { selectCardinalPlural } from "../../../packages/config/src/cardinal-plural";
 import { formatAuthErrorMessage } from "../../../apps/fieldops/src/mobile-auth-errors";
+import { resolveSyncBannerState } from "../../../apps/fieldops/src/mobile-v2-shell-helpers";
 import { formatFieldOpsMessage, getStrings, type FieldOpsStrings, type LocaleCode } from "../../../apps/fieldops/src/i18n";
 
 const arCounts = [0, 1, 2, 3, 11, 100];
@@ -71,23 +72,25 @@ const countCopy: Record<keyof FieldOpsStrings["countCopy"], Expected> = {
   outboxExpired: [["0 outbox items failed permanently; purge to clear.", "1 outbox item failed permanently; purge to clear.", "2 outbox items failed permanently; purge to clear."],
     ["٠ إدخالات منتهية مؤهلة للمسح.", "١ إدخال منتهٍ مؤهل للمسح.", "٢ إدخالان منتهيان مؤهلان للمسح.", "٣ إدخالات منتهية مؤهلة للمسح.", "١١ إدخالًا منتهيًا مؤهلًا للمسح.", "١٠٠ إدخال منتهٍ مؤهل للمسح."]],
   outboxOverdue: [["0 outbox items are overdue; sync when online.", "1 outbox item is overdue; sync when online.", "2 outbox items are overdue; sync when online."],
-    ["تأخر ٠ عناصر في صندوق الصادر؛ زامنها عند الاتصال.", "تأخر ١ عنصر في صندوق الصادر؛ زامنه عند الاتصال.", "تأخر ٢ عنصران في صندوق الصادر؛ زامنهما عند الاتصال.", "تأخر ٣ عناصر في صندوق الصادر؛ زامنها عند الاتصال.", "تأخر ١١ عنصرًا في صندوق الصادر؛ زامنها عند الاتصال.", "تأخر ١٠٠ عنصر في صندوق الصادر؛ زامنه عند الاتصال."]],
+    ["تأخر ٠ عناصر في صندوق الصادر؛ زامنها عند الاتصال.", "تأخر ١ عنصر في صندوق الصادر؛ زامنه عند الاتصال.", "تأخر ٢ عنصران في صندوق الصادر؛ زامنهما عند الاتصال.", "تأخر ٣ عناصر في صندوق الصادر؛ زامنها عند الاتصال.", "تأخر ١١ عنصرًا في صندوق الصادر؛ زامنه عند الاتصال.", "تأخر ١٠٠ عنصر في صندوق الصادر؛ زامنه عند الاتصال."]],
   releaseParcels: [["Release 0 parcels", "Release 1 parcel", "Release 2 parcels"],
     ["تسليم ٠ طرود", "تسليم ١ طرد", "تسليم ٢ طردين", "تسليم ٣ طرود", "تسليم ١١ طردًا", "تسليم ١٠٠ طرد"]],
   todayArrivals: [["Today · 0 arrivals", "Today · 1 arrival", "Today · 2 arrivals"],
-    ["اليوم · ٠ وصول", "اليوم · ١ وصول", "اليوم · ٢ وصولان", "اليوم · ٣ حالات وصول", "اليوم · ١١ حالة وصول", "اليوم · ١٠٠ حالة وصول"]],
+    ["اليوم · ٠ حالات وصول", "اليوم · حالة وصول", "اليوم · حالتا وصول", "اليوم · ٣ حالات وصول", "اليوم · ١١ حالة وصول", "اليوم · ١٠٠ حالة وصول"]],
   matches: [["0 matches", "1 match", "2 matches"],
     ["٠ نتائج مطابقة", "١ نتيجة مطابقة", "٢ نتيجتان مطابقتان", "٣ نتائج مطابقة", "١١ نتيجة مطابقة", "١٠٠ نتيجة مطابقة"]],
   remainingSteps: [["0 steps remaining", "1 step remaining", "2 steps remaining"],
     ["٠ خطوات متبقية", "١ خطوة متبقية", "٢ خطوتان متبقيتان", "٣ خطوات متبقية", "١١ خطوة متبقية", "١٠٠ خطوة متبقية"]],
   waitingCustomers: [["0 customers waiting", "1 customer waiting", "2 customers waiting"],
-    ["٠ عملاء ينتظرون", "١ عميل ينتظر", "٢ عميلان ينتظران", "٣ عملاء ينتظرون", "١١ عميلًا ينتظرون", "١٠٠ عميل ينتظر"]],
+    ["٠ عملاء ينتظرون", "١ عميل ينتظر", "٢ عميلان ينتظران", "٣ عملاء ينتظرون", "١١ عميلًا ينتظر", "١٠٠ عميل ينتظر"]],
   parcelsNeedDecision: [["0 parcels need a decision", "1 parcel needs a decision", "2 parcels need a decision"],
     ["٠ طرود تحتاج إلى قرار", "١ طرد يحتاج إلى قرار", "٢ طردان يحتاجان إلى قرار", "٣ طرود تحتاج إلى قرار", "١١ طردًا يحتاج إلى قرار", "١٠٠ طرد يحتاج إلى قرار"]],
   settlementVariance: [["0 batches - cash SAR variance", "1 batch - cash SAR variance", "2 batches - cash SAR variance"],
     ["٠ دفعات - الفرق cash SAR", "١ دفعة - الفرق cash SAR", "٢ دفعتان - الفرق cash SAR", "٣ دفعات - الفرق cash SAR", "١١ دفعة - الفرق cash SAR", "١٠٠ دفعة - الفرق cash SAR"]],
   shiftStops: [["Shift open - 0 stops", "Shift open - 1 stop", "Shift open - 2 stops"],
     ["الوردية open - ٠ محطات", "الوردية open - ١ محطة", "الوردية open - ٢ محطتان", "الوردية open - ٣ محطات", "الوردية open - ١١ محطة", "الوردية open - ١٠٠ محطة"]],
+  galleryShiftStops: [["Shift open · 0 stops", "Shift open · 1 stop", "Shift open · 2 stops"],
+    ["الوردية open · ٠ محطات", "الوردية open · ١ محطة", "الوردية open · ٢ محطتان", "الوردية open · ٣ محطات", "الوردية open · ١١ محطة", "الوردية open · ١٠٠ محطة"]],
   scanConfirmed: [["Load confirmed - 0 scans", "Load confirmed - 1 scan", "Load confirmed - 2 scans"],
     ["تم تأكيد Load - ٠ عمليات مسح", "تم تأكيد Load - ١ عملية مسح", "تم تأكيد Load - ٢ عمليتا مسح", "تم تأكيد Load - ٣ عمليات مسح", "تم تأكيد Load - ١١ عملية مسح", "تم تأكيد Load - ١٠٠ عملية مسح"]],
   settlementBatches: [["Latest status includes 0 batches", "Latest status includes 1 batch", "Latest status includes 2 batches"],
@@ -147,7 +150,7 @@ const catalog: Record<string, CatalogCase> = {
     ["٠ مناطق · ٠ مهام", "١ منطقة · ١ مهمة", "٢ منطقتان · ٢ مهمتان", "٣ مناطق · ٣ مهام", "١١ منطقة · ١١ مهمة", "١٠٠ منطقة · ١٠٠ مهمة"]]],
   "loaderScan.stickySub": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.loaderScan.stickySub, { mode: "scan", pending: count, actions: count }), [
     ["scan · 0 pending · 0 actions enabled", "scan · 1 pending · 1 action enabled", "scan · 2 pending · 2 actions enabled"],
-    ["scan · ٠ معلّقة · ٠ إجراءات مفعّلة", "scan · ١ معلّقة · ١ إجراء مفعّل", "scan · ٢ معلّقة · ٢ إجراءان مفعّلان", "scan · ٣ معلّقة · ٣ إجراءات مفعّلة", "scan · ١١ معلّقة · ١١ إجراءً مفعّلًا", "scan · ١٠٠ معلّقة · ١٠٠ إجراء مفعّل"]]],
+    ["scan · ٠ معلّقة · ٠ إجراءات مفعّلة", "scan · ١ معلّقة · ١ إجراء مفعّل", "scan · ٢ معلّقتان · ٢ إجراءان مفعّلان", "scan · ٣ معلّقة · ٣ إجراءات مفعّلة", "scan · ١١ معلّقة · ١١ إجراءً مفعّلًا", "scan · ١٠٠ معلّقة · ١٠٠ إجراء مفعّل"]]],
   "tasks.itemsCount": [(copy, _locale, count) => copy.tasks.itemsCount(count), [
     ["0 items", "1 item", "2 items"],
     ["٠ عناصر", "١ عنصر", "٢ عنصران", "٣ عناصر", "١١ عنصرًا", "١٠٠ عنصر"]]],
@@ -225,7 +228,7 @@ const catalog: Record<string, CatalogCase> = {
     ["/٠ غير مطابقة", "/١ غير مطابق", "/٢ غير مطابقين", "/٣ غير مطابقة", "/١١ غير مطابق", "/١٠٠ غير مطابق"]]],
   "shell.queuedRequests": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.shell.queuedRequests, { count }), [
     ["0 POSTs queued", "1 POST queued", "2 POSTs queued"],
-    ["طلبات في الانتظار: ٠", "طلب في الانتظار: ١", "طلبان في الانتظار: ٢", "طلبات في الانتظار: ٣", "طلبًا في الانتظار: ١١", "طلب في الانتظار: ١٠٠"]]],
+    ["٠ طلبات في الانتظار", "١ طلب في الانتظار", "٢ طلبان في الانتظار", "٣ طلبات في الانتظار", "١١ طلبًا في الانتظار", "١٠٠ طلب في الانتظار"]]],
   "riderToday.trips": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.riderToday.trips, { count }), [
     ["0 trips", "1 trip", "2 trips"],
     ["٠ رحلات", "١ رحلة", "٢ رحلتان", "٣ رحلات", "١١ رحلة", "١٠٠ رحلة"]]],
@@ -235,10 +238,47 @@ const catalog: Record<string, CatalogCase> = {
   "cashDrop.ledgerSubtitle": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.cashDrop.ledgerSubtitle, { count, amount: "cash" }), [
     ["0 cash stops - cash expected", "1 cash stop - cash expected", "2 cash stops - cash expected"],
     ["٠ محطات تحصيل نقدي - المتوقع cash", "١ محطة تحصيل نقدي - المتوقع cash", "٢ محطتان للتحصيل النقدي - المتوقع cash", "٣ محطات تحصيل نقدي - المتوقع cash", "١١ محطة تحصيل نقدي - المتوقع cash", "١٠٠ محطة تحصيل نقدي - المتوقع cash"]]],
+  "currentStopBanner.eta_minutes": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.currentStopBanner.eta_minutes, { n: count }), [
+    ["0 min", "1 min", "2 min"],
+    ["٠ دقائق", "١ دقيقة", "٢ دقيقتان", "٣ دقائق", "١١ دقيقة", "١٠٠ دقيقة"]]],
+  "pickupDetail.continueScanning": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.pickupDetail.continueScanning, { n: count }), [
+    ["Continue scanning · 0 left", "Continue scanning · 1 left", "Continue scanning · 2 left"],
+    ["متابعة المسح · ٠ متبقية", "متابعة المسح · ١ متبقٍ", "متابعة المسح · ٢ متبقيان", "متابعة المسح · ٣ متبقية", "متابعة المسح · ١١ متبقيًا", "متابعة المسح · ١٠٠ متبقٍ"]]],
+  "shell.syncingCount": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.shell.syncingCount, { count }), [
+    ["Syncing 0…", "Syncing 1…", "Syncing 2…"],
+    ["جارٍ مزامنة ٠ إجراءات…", "جارٍ مزامنة ١ إجراء…", "جارٍ مزامنة ٢ إجراءين…", "جارٍ مزامنة ٣ إجراءات…", "جارٍ مزامنة ١١ إجراءً…", "جارٍ مزامنة ١٠٠ إجراء…"]]],
+  "shell.pendingOffline": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.shell.pendingOffline, { count }), [
+    ["0 pending · offline", "1 pending · offline", "2 pending · offline"],
+    ["٠ معلّقة · غير متصل", "١ معلّق · غير متصل", "٢ معلّقان · غير متصل", "٣ معلّقة · غير متصل", "١١ معلّقًا · غير متصل", "١٠٠ معلّق · غير متصل"]]],
+  "shell.pendingSync": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.shell.pendingSync, { count }), [
+    ["0 pending · sync", "1 pending · sync", "2 pending · sync"],
+    ["٠ معلّقة · مزامنة", "١ معلّق · مزامنة", "٢ معلّقان · مزامنة", "٣ معلّقة · مزامنة", "١١ معلّقًا · مزامنة", "١٠٠ معلّق · مزامنة"]]],
+  "shell.tabPending": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.shell.tabPending, { label: "Tab", count }), [
+    ["Tab, 0 pending", "Tab, 1 pending", "Tab, 2 pending"],
+    ["Tab، ٠ معلّقة", "Tab، ١ معلّق", "Tab، ٢ معلّقان", "Tab، ٣ معلّقة", "Tab، ١١ معلّقًا", "Tab، ١٠٠ معلّق"]]],
+  "more.outboxQueued": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.more.outboxQueued, { count }), [
+    ["0 queued", "1 queued", "2 queued"],
+    ["٠ إجراءات في الانتظار", "١ إجراء في الانتظار", "٢ إجراءان في الانتظار", "٣ إجراءات في الانتظار", "١١ إجراءً في الانتظار", "١٠٠ إجراء في الانتظار"]]],
+  "more.outboxInFlight": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.more.outboxInFlight, { count }), [
+    ["0 in-flight", "1 in-flight", "2 in-flight"],
+    ["٠ إجراءات قيد الإرسال", "١ إجراء قيد الإرسال", "٢ إجراءان قيد الإرسال", "٣ إجراءات قيد الإرسال", "١١ إجراءً قيد الإرسال", "١٠٠ إجراء قيد الإرسال"]]],
+  "more.outboxFailed": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.more.outboxFailed, { count }), [
+    ["0 failed", "1 failed", "2 failed"],
+    ["٠ حالات فشل", "١ حالة فشل", "٢ حالتا فشل", "٣ حالات فشل", "١١ حالة فشل", "١٠٠ حالة فشل"]]],
+  "today.pendingFailed": [(copy, locale, count) => formatFieldOpsMessage(locale, copy.today.pendingFailed, { pending: count, failed: count }), [
+    ["0 pending · 0 failed", "1 pending · 1 failed", "2 pending · 2 failed"],
+    ["٠ معلّقة · ٠ حالات فشل", "١ معلّق · ١ حالة فشل", "٢ معلّقان · ٢ حالتا فشل", "٣ معلّقة · ٣ حالات فشل", "١١ معلّقًا · ١١ حالة فشل", "١٠٠ معلّق · ١٠٠ حالة فشل"]]],
 };
 
 test.each(Object.entries(catalog))("renders the cardinal categories for FieldOps %s", (_key, [format, expected]) => {
   checkCounts((locale, count) => format(getStrings(locale), locale, count), expected);
+});
+
+test("the sync banner takes its locale from the caller", () => {
+  expect(resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, "ar").label).toBe("٣ معلّقة · غير متصل");
+  expect(resolveSyncBannerState({ online: true, syncing: true, queueCount: 11 }, "ar").label).toBe("جارٍ مزامنة ١١ إجراءً…");
+  expect(resolveSyncBannerState({ online: true, syncing: false, queueCount: 2 }, "ar-SA").label).toBe("٢ معلّقان · مزامنة");
+  expect(resolveSyncBannerState({ online: false, syncing: false, queueCount: 1 }).label).toBe("1 pending · offline");
 });
 
 test("shows the localized singular password limit from the auth error", () => {
