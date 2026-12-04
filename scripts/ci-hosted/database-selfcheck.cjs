@@ -15,7 +15,7 @@ const { prepareImages } = require('./images.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
 const { captureDatabaseLog, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
-const { migrationIssues, invocation, lintResult } = require('./db-lint.cjs');
+const { migrationIssues, discardedTapResults, invocation, lintResult } = require('./db-lint.cjs');
 const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConfig, writePsqlWrapper } = require('../ops/ci/cloud-pool-db-local.js');
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
@@ -179,6 +179,26 @@ function checkDatabaseInputs() {
     'config/ci/pgtap-accepted-failures.json', 'config/ci/hosted-supabase-images.json', 'config/lint/db-lint-exceptions.json', 'supabase/config.toml']) assert.equal(fs.existsSync(file), true, file);
   console.log(`PASS: configured database commands and ${seen.size} transitive module inputs exist`);
 }
+
+const tapNames = new Set(['ok', 'extensions.ok', 'is']);
+assert.deepEqual(discardedTapResults(`DO $fixture$
+BEGIN
+  PERFORM /* check */ "extensions".
+    "ok"(true, 'sample');
+  PERFORM (SELECT is('a', 'a', 'sample'));
+  PERFORM set_config('test.setting', 'PERFORM ok(false)', true);
+  -- PERFORM ok(false, 'comment');
+END;
+$fixture$;`, tapNames), [{ line: 3, name: 'extensions.ok' }, { line: 5, name: 'is' }]);
+assert.deepEqual(discardedTapResults(`
+CREATE FUNCTION pg_temp.check_one() RETURNS SETOF text AS $fixture$
+BEGIN
+  RETURN NEXT ok(true, 'sample');
+END;
+$fixture$ LANGUAGE plpgsql;
+SELECT * FROM pg_temp.check_one();
+DO $$ BEGIN PERFORM * FROM pg_temp.check_one(); END; $$;
+`, tapNames), [{ line: 8, name: 'pg_temp.check_one' }]);
 
 function checkExceptions(temp) {
   const settings = { file: 'synthetic.sql', assertions: ['first assertion', 'second assertion'],
