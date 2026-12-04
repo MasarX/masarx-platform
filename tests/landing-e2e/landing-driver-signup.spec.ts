@@ -278,8 +278,8 @@ test.describe("landing driver signup", () => {
     await expect(page.locator('[data-driver-status-form] input[name="status_token"]')).toHaveValue("token-docs");
     await expect(readback).toHaveText("Additional documents requested");
     const documents = page.locator("[data-driver-documents-form]");
-    await expect(documents.getByLabel("driver_license")).toBeVisible();
-    await expect(documents.getByLabel("vehicle_registration")).toBeVisible();
+    await expect(documents.getByLabel("Driver's license", { exact: true })).toBeVisible();
+    await expect(documents.getByLabel("Vehicle registration", { exact: true })).toBeVisible();
     await expect(page.locator("[data-driver-review-note]")).toHaveText("Reviewer note: Upload clear front and back photos.");
   });
 });

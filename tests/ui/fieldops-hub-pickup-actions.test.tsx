@@ -52,7 +52,7 @@ describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
     const onSend = jest.fn();
     const ready = { ...pickup, hasReleasePermission: true, canRelease: true, codeReissueDispatchId: "dispatch" };
     const { rerender } = render(desk([ready], onSend));
-    expect(screen.getByRole("textbox", { name: strings.enterCode })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("textbox", { name: strings.enterCode })).toHaveProperty("readOnly", false);
     expect(button(collectLabel)).not.toHaveAttribute("aria-disabled", "true");
     expect(button(releaseLabel)).not.toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText(strings.codeNotReceived)).toBeInTheDocument();
@@ -61,7 +61,7 @@ describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
 
     const failed = { ...pickup, hasReleasePermission: true, canRetryCode: true, codeIssue: "dispatch_failed" } as const;
     rerender(desk([failed], onSend));
-    expect(screen.getByRole("textbox", { name: strings.enterCode })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("textbox", { name: strings.enterCode })).toHaveProperty("readOnly", true);
     expect(screen.queryByText(strings.askDeskToSendCode)).not.toBeInTheDocument();
     fireEvent.click(button(strings.retryCode));
     expect(onSend).toHaveBeenLastCalledWith(failed);

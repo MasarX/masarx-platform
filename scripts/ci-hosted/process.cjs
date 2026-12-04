@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { sanitize, environmentSecrets, failureDetails } = require('./diagnostics.cjs');
+const TERMINATE_GRACE_MS = 5000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function retry(label, action, wait = sleep, { attempts = 3, retryable = () => true, quiet = false } = {}) {
@@ -43,7 +44,7 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
         try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal); } catch {}
       };
       kill('SIGTERM');
-      killTimer = setTimeout(() => kill('SIGKILL'), 5000);
+      killTimer = setTimeout(() => kill('SIGKILL'), TERMINATE_GRACE_MS);
     };
     const touch = () => {
       if (!idleMs || stopped) return;
@@ -109,4 +110,4 @@ function writeReport(file, report) {
   }
 }
 
-module.exports = { run, retry, stage, writeReport, lines };
+module.exports = { run, retry, stage, writeReport, lines, TERMINATE_GRACE_MS };
