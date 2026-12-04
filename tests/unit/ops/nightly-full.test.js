@@ -326,7 +326,7 @@ function runNightlyShell(signal, supabase = 'exit 1') {
   command('npm', '[ -z "${NIGHTLY_PRIVATE_FIXTURE+x}" ] && [ "$HOME" = "$NIGHTLY_JOB/home" ] || exit 1\n' +
     'case "$*" in\n' +
     '  *test:ui:fieldops*) ' + signal + ' ;;\n' +
-    '  *"playwright.landing.config.cjs --forbid-only --retries=0 --reporter=list,json") : ;;\n' +
+    '  *"playwright.landing.config.cjs --forbid-only --retries=0") [ "$PLAYWRIGHT_JSON_OUTPUT_NAME" = "$PWD/ci-reports/landing.json" ] || exit 2 ;;\n' +
     '  *playwright.landing.config.cjs*) exit 2 ;;\n' +
     'esac\nexit 0');
   command('docker', 'case "$1" in info) echo name=rootless ;; esac');

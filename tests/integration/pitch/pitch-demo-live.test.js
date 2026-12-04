@@ -80,6 +80,7 @@ function runProvisionScript({ secretsOut, rotateTokens = false, timeoutMs = 4 * 
     let stdout = '';
     let stderr = '';
 
+    // eslint-disable-next-line no-restricted-syntax -- Keep the bench fixture's request deadline.
     const timer = setTimeout(() => {
       try {
         child.kill('SIGKILL');
@@ -172,6 +173,7 @@ function runDemoScript(args, { env = {}, timeoutMs = 12 * 60 * 1000 } = {}) {
     let stdout = '';
     let stderr = '';
 
+    // eslint-disable-next-line no-restricted-syntax -- Keep the bench fixture's request deadline.
     const timer = setTimeout(() => {
       try {
         child.kill('SIGKILL');

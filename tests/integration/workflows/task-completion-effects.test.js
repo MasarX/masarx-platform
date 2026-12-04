@@ -274,6 +274,7 @@ describe('Task completion effects pipeline', () => {
       }
 
       if (attempt < 4) {
+        // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the expected shipment action row.
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
     }
