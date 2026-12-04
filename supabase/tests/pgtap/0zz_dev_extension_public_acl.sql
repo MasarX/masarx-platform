@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(10);
+SELECT plan(13);
 
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
@@ -85,6 +85,27 @@ SELECT bag_eq(
 -- Exercise the report with synthetic ACLs without changing extension privileges.
 -- PostgreSQL rejects regrole constants in view definitions.
 SET LOCAL ROLE postgres;
+CREATE ROLE acl_report_reader NOLOGIN;
+CREATE ROLE acl_report_unrelated NOLOGIN;
+CREATE ROLE acl_report_member_only NOLOGIN;
+CREATE ROLE acl_report_set_only NOLOGIN;
+GRANT acl_report_member_only TO acl_report_reader WITH INHERIT TRUE, SET FALSE;
+GRANT acl_report_set_only TO acl_report_reader WITH INHERIT FALSE, SET TRUE;
+-- The report resolves qualified catalog targets even when their rows are shadowed.
+GRANT pg_read_all_data TO acl_report_reader WITH INHERIT TRUE, SET FALSE;
+
+CREATE SCHEMA acl_report_net AUTHORIZATION acl_report_reader;
+CREATE SCHEMA acl_report_cron AUTHORIZATION acl_report_unrelated;
+SET LOCAL ROLE acl_report_reader;
+CREATE FUNCTION acl_report_net.fixture_definer() RETURNS integer
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS 'SELECT 1';
+CREATE FUNCTION acl_report_net.fixture_invoker() RETURNS integer
+LANGUAGE sql SECURITY INVOKER AS 'SELECT 1';
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA acl_report_net FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION acl_report_net.fixture_definer() TO anon;
+GRANT EXECUTE ON FUNCTION acl_report_net.fixture_invoker() TO authenticated;
+SET LOCAL ROLE postgres;
+
 CREATE TEMP VIEW pg_class AS
 SELECT oid, relnamespace, ARRAY[
   '=a/postgres'::aclitem,
@@ -95,14 +116,20 @@ SELECT oid, relnamespace, ARRAY[
 FROM pg_catalog.pg_class WHERE oid = 'net._http_response'::regclass;
 
 CREATE TEMP VIEW pg_namespace AS
-SELECT oid, nspname, nspowner, ARRAY[
+SELECT oid, 'net'::name AS nspname, nspowner, ARRAY[
+  '=U/acl_report_unrelated'::aclitem,
   '=U/postgres'::aclitem,
+  'anon=U/acl_report_member_only'::aclitem,
+  'authenticated=U/acl_report_set_only'::aclitem,
   'anon=U*/supabase_admin'::aclitem,
   'authenticated=U/service_role'::aclitem,
   'service_role=U/postgres'::aclitem,
   'postgres=CU/postgres'::aclitem
 ] AS nspacl
-FROM pg_catalog.pg_namespace WHERE nspname = 'net';
+FROM pg_catalog.pg_namespace WHERE nspname = 'acl_report_net'
+UNION ALL
+SELECT oid, 'cron'::name, nspowner, NULL::aclitem[]
+FROM pg_catalog.pg_namespace WHERE nspname = 'acl_report_cron';
 
 SET LOCAL search_path TO pg_temp, pg_catalog, public, extensions;
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
@@ -118,13 +145,16 @@ SELECT is((
 
 SELECT is((
   SELECT jsonb_agg(grant_row - 'migration_role_is_grantor_member' - 'migration_role_can_set_grantor'
-    ORDER BY (grant_row->>'grantee') COLLATE "C")
+    ORDER BY (grant_row->>'grantee') COLLATE "C", (grant_row->>'grantor') COLLATE "C")
   FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
   CROSS JOIN LATERAL jsonb_array_elements(entry->'usage_grants') AS grants(grant_row)
   WHERE entry->>'schema_name' = 'net'
 ), '[
+  {"grantee":"PUBLIC","grantor":"other","is_grantable":false},
   {"grantee":"PUBLIC","grantor":"postgres","is_grantable":false},
+  {"grantee":"anon","grantor":"other","is_grantable":false},
   {"grantee":"anon","grantor":"supabase_admin","is_grantable":true},
+  {"grantee":"authenticated","grantor":"other","is_grantable":false},
   {"grantee":"authenticated","grantor":"service_role","is_grantable":false},
   {"grantee":"other","grantor":"postgres","is_grantable":false},
   {"grantee":"service_role","grantor":"postgres","is_grantable":false}
@@ -138,6 +168,41 @@ SELECT is((
   WHERE entry->>'schema_name' = 'net'
     AND grant_row->>'grantee' = 'other' AND grant_row->>'grantor' = 'postgres'
 ), '[true,true]'::jsonb, 'catalog report identifies the fixture session role as its own grantor');
+
+SET LOCAL ROLE acl_report_reader;
+\ir ../../../scripts/deploy/dev-extension-public-acl.sql
+SET LOCAL ROLE postgres;
+
+SELECT is((
+  SELECT jsonb_agg(jsonb_build_array(grant_row->'grantee', grant_row->'grantor',
+    grant_row->'migration_role_is_grantor_member', grant_row->'migration_role_can_set_grantor')
+    ORDER BY (grant_row->>'grantee') COLLATE "C", (grant_row->>'grantor') COLLATE "C")
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
+  CROSS JOIN LATERAL jsonb_array_elements(entry->'usage_grants') AS grants(grant_row)
+  WHERE entry->>'schema_name' = 'net'
+), '[
+  ["PUBLIC","other",false,false],
+  ["PUBLIC","postgres",false,false],
+  ["anon","other",true,false],
+  ["anon","supabase_admin",false,false],
+  ["authenticated","other",true,true],
+  ["authenticated","service_role",false,false],
+  ["other","postgres",false,false],
+  ["service_role","postgres",false,false]
+]'::jsonb, 'catalog report distinguishes membership and role selection for every fixture grantor');
+
+SELECT is((
+  SELECT jsonb_agg(jsonb_build_array(entry->'schema_name', entry->'migration_role_is_owner',
+    entry->'migration_role_is_owner_member', entry->'migration_role_usage_grant_option')
+    ORDER BY entry->>'schema_name')
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
+), '[["cron",false,false,false],["net",true,true,true]]'::jsonb,
+  'catalog report pins migration role flags for both fixture schemas');
+
+SELECT is(:'extension_public_acl_report'::jsonb->'net_routines', '[
+  {"routine_name":"fixture_definer","prosecdef":true,"anon_execute":true,"authenticated_execute":false},
+  {"routine_name":"fixture_invoker","prosecdef":false,"anon_execute":false,"authenticated_execute":true}
+]'::jsonb, 'catalog report pins security mode and execution flags for both fixture routines');
 
 SELECT * FROM finish();
 ROLLBACK;
