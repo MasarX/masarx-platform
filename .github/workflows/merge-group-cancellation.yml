@@ -1,0 +1,25 @@
+name: Cancel superseded merge-group CI
+
+'on':
+  merge_group:
+    types: [destroyed]
+
+permissions: {}
+
+concurrency:
+  # Use the same key as public-ci only when the queue discarded this exact combined tree.
+  group: >-
+    public-ci-${{ github.event_name }}-${{
+      (github.event.reason == 'invalidated' || github.event.reason == 'dequeued') &&
+      github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
+      format('{0}-{1}', github.event.merge_group.head_ref, github.event.merge_group.head_sha) ||
+      github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  cancellation-signal:
+    # Workflow-level concurrency does the cancellation without a runner or required check.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1

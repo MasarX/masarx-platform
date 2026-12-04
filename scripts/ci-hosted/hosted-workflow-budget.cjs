@@ -105,6 +105,12 @@ function workflowEvents(on) {
   return typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
 }
 
+function matchesAdmissionEvent(workflow, event) {
+  if (!workflowEvents(workflow.on).includes(event)) return false;
+  const types = workflow.on.merge_group?.types;
+  return event !== 'merge_group' || !types || types.includes('checks_requested');
+}
+
 const workflowPath = name => `./.github/workflows/${name}.yml`;
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
@@ -125,7 +131,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   ]));
   reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
   const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
-    .filter(([, workflow]) => workflowEvents(workflow.on).includes('merge_group'))
+    .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
     .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
   const mergeGroupWidths = Object.values(mergeGroupWorkflows);
   if (!mergeGroupWidths.length) throw new Error('No workflow matches the merge_group event');
@@ -136,7 +142,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
 
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
-    .filter(([, workflow]) => workflowEvents(workflow.on).includes(event));
+    .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));
   if (!selected.length) throw new Error('No workflow matches the requested event');
 
   const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
