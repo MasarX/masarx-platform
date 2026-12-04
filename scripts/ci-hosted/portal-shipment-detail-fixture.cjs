@@ -80,7 +80,7 @@ async function seed(db, admin) {
     ...accounts,
     detail: {
       ownId: owned.id, otherId: accounts.sender_user_other.shipment.id, timeline,
-      proof: { id: artifact.id, fileName, mimeType, size: contents.length, sha256 },
+      proof: { id: artifact.id, bucket, storageKey, fileName, mimeType, size: contents.length, sha256 },
     },
   };
 }

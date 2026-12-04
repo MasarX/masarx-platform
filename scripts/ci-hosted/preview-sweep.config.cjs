@@ -63,7 +63,7 @@ if (consoleJourneys) {
 module.exports = defineConfig({
   testDir: join(root, consoleJourneys || portalDetail ? 'tests/e2e' : 'tests/preview-sweep'),
   ...(consoleJourneys && { testMatch, projects }),
-  ...(portalDetail && { testMatch: '**/sender-shipment-detail.spec.ts', projects }),
+  ...(portalDetail && { testMatch: /(^|[\\\/])sender-shipment-detail\.spec\.ts$/, projects }),
   forbidOnly: true,
   retries: 0,
   workers: 1,

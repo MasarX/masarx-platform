@@ -8,7 +8,15 @@ type ShipmentDetailFixture = {
   ownId: string;
   otherId: string;
   timeline: string[];
-  proof: { id: string; fileName: string; mimeType: string; size: number; sha256: string };
+  proof: {
+    id: string;
+    bucket: string;
+    storageKey: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+    sha256: string;
+  };
 };
 
 const route = "/resources/shipments";
@@ -17,7 +25,8 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
   const { detail: fixture } = JSON.parse(readFileSync(process.env.E2E_SWEEP_CREDENTIALS_FILE!, "utf8")) as {
     detail: ShipmentDetailFixture;
   };
-  const { page, reference } = await strictPortalSenderSignIn(context, "rows");
+  const { page, reference, excludedReference } = await strictPortalSenderSignIn(context, "rows");
+  if (!reference || !excludedReference) throw new Error("FIXTURE_UNAVAILABLE");
   const target = new URL(route, page.url());
   target.searchParams.set("id", fixture.ownId);
   target.searchParams.set("detail_layout", "full");
@@ -30,7 +39,7 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     const detail = page.getByTestId("portal-resource-detail");
     await expect(detail.getByTestId("resource-detail-primary-identifier")
-      .getByText(reference!, { exact: true })).toBeVisible();
+      .getByText(reference, { exact: true })).toBeVisible();
 
     checkpoint = "timeline";
     const timeline = page.getByTestId("portal-resource-shipment-timeline");
@@ -67,7 +76,9 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
     expect(redirect.status()).toBe(302);
     const location = new URL((await redirect.headerValue("location")) ?? "", target);
     expect(location.origin).toBe(new URL(process.env.SUPABASE_URL!).origin);
-    expect(location.pathname).toMatch(/^\/storage\/v1\/object\/sign\//);
+    expect(location.pathname).toBe(
+      `/storage/v1/object/sign/${fixture.proof.bucket}/${fixture.proof.storageKey}`,
+    );
     expect(location.searchParams.has("token")).toBe(true);
     expect(proof.url()).toBe(location.href);
 
@@ -87,6 +98,7 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
     await expect(detail).toHaveCount(0);
     await expect(timeline).toHaveCount(0);
     await expect(asset).toHaveCount(0);
+    expect(await page.content()).not.toContain(excludedReference);
   } catch {
     throw new Error("ROUTE_ASSERTION_FAILED/portal-detail-" + checkpoint);
   }
