@@ -35,7 +35,7 @@ import {
 import { Select } from "./select";
 import { Textarea } from "./textarea";
 import { moveItem } from "./table/list-utils";
-import { cn, formatUiError, normalizeLower, stableStringify } from "./utils";
+import { cn, formatUiError, isolateForLocale, normalizeLower, stableStringify } from "./utils";
 import { useToast } from "./use-toast";
 import { formatIdValue } from "./resource-utils";
 import { labelFromKey } from "./resource-query";
@@ -3965,7 +3965,7 @@ export function WorkflowTemplateStepsBuilder({
 
             {webhookTriggersDeniedReason ? (
               <p className="mt-4 text-sm text-ui-muted">
-                {t("triggers.webhooks.denied", { capability: webhookTriggersDeniedReason })}
+                {t("triggers.webhooks.denied", { capability: isolateForLocale(webhookTriggersDeniedReason) })}
               </p>
             ) : webhookTriggersError ? (
               <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
@@ -5301,7 +5301,7 @@ export function WorkflowTemplateStepsBuilder({
                               tone="warning"
                               className="px-2 py-0.5 text-xs"
                             >
-                              {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                              {t("overlaps.badge", { count: resolvedOverlapCount })}
                             </Badge>
                           </a>
                         ) : (
@@ -5309,7 +5309,7 @@ export function WorkflowTemplateStepsBuilder({
                             tone="warning"
                             className="px-2 py-0.5 text-xs"
                           >
-                            {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                            {t("overlaps.badge", { count: resolvedOverlapCount })}
                           </Badge>
                         )
                       ) : null}

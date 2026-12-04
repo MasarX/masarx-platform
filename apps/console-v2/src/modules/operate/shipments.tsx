@@ -77,7 +77,7 @@ import { CAP } from '@/lib/capabilities';
 import { humanizeToken } from '@/lib/display-text';
 import { normalizeShipmentTimelineRows } from '@/lib/shipment-timeline';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
 import { todayDateInputValue } from '@/lib/date-input';
@@ -1414,9 +1414,10 @@ export function ShipmentsModule() {
   const modal = useModal();
 
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
-  const clientParam = readUrlParam('client');
-  const senderParam = readUrlParam('sender');
-  const recipientParam = readUrlParam('recipient');
+  const urlSource = useUrlSource();
+  const clientParam = readUrlParam('client', urlSource);
+  const senderParam = readUrlParam('sender', urlSource);
+  const recipientParam = readUrlParam('recipient', urlSource);
   const shipmentListOpts = useMemo(() => {
     const filter: Record<string, string> = {};
     if (tenantId) filter.organization_id = tenantId;
@@ -1487,12 +1488,8 @@ export function ShipmentsModule() {
     }
     return map;
   }, [shipmentLabelsReadbackQuery.data]);
-  const focusParam = typeof window === 'undefined'
-    ? null
-    : resolveShipmentFocus(window.location.search, window.location.hash);
-  const focusTabParam = typeof window === 'undefined'
-    ? 'timeline'
-    : new URLSearchParams(window.location.search).get('tab') ?? 'timeline';
+  const focusParam = resolveShipmentFocus(urlSource.search ?? '', urlSource.hash ?? '');
+  const focusTabParam = new URLSearchParams(urlSource.search ?? '').get('tab') ?? 'timeline';
   const focusedShipmentFromList = focusParam
     ? shipments.find((shipment) => shipment.id === focusParam || shipment.tracking_number === focusParam)
     : undefined;

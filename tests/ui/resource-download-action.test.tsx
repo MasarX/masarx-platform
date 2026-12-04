@@ -39,7 +39,24 @@ test("downloads wait for file activation and count only successful files", async
     await act(async () => { finish(true); });
     await waitFor(() => expect(button).toBeEnabled());
     expect(document.querySelector('[data-tone="warning"]')).toBeInTheDocument();
-    expect(document.querySelector('span.sr-only[role="status"]')).toHaveTextContent("Opened 1 label downloads. 1 failed.");
+    expect(document.querySelector('span.sr-only[role="status"]')).toHaveTextContent("Opened 1 label download. 1 failed.");
+    expect(downloadTrustedFile).toHaveBeenCalledTimes(2);
+  } finally { global.fetch = originalFetch; }
+});
+
+test.each([
+  [[], "Opened 2 label downloads.", "success"],
+  [[{ error: "Unavailable" }], "Opened 2 label downloads. 1 failed.", "warning"],
+] as const)("announces two completed downloads with errors %j", async (errors, expected, tone) => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, headers: { get: () => null },
+    json: async () => ({ urls: ["/one.pdf", "/two.pdf"], errors }) });
+  try {
+    renderWithToast(<ResourceDownloadAction resourceKey="shipments" downloadBasePath="/api/resource-download"
+      selectedIds={["1", "2"]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Download selected labels" }));
+    await waitFor(() => expect(document.querySelector('span.sr-only[role="status"]')).toHaveTextContent(expected));
+    expect(document.querySelector(`[data-tone="${tone}"]`)).toBeInTheDocument();
     expect(downloadTrustedFile).toHaveBeenCalledTimes(2);
   } finally { global.fetch = originalFetch; }
 });
@@ -480,7 +497,7 @@ test("safe download url list strips unsafe entries", () => {
 
 test.each([
   ["single", { urls: ["/download/1"] }, "Label download opened.", "status"],
-  ["partial", { urls: ["/download/1"], errors: [{ error: "Unavailable" }] }, "Opened 1 label downloads. 1 failed.", "status"],
+  ["partial", { urls: ["/download/1"], errors: [{ error: "Unavailable" }] }, "Opened 1 label download. 1 failed.", "status"],
   ["unsafe", { urls: ["javascript:alert(1)"] }, "Blocked unsafe download URL returned by API.", "alert"],
 ] as Array<[string, Record<string, unknown>, string, "status" | "alert"]>)("retains assistive %s readback after pending state", async (_name, payload, expected, role) => {
   const originalFetch = global.fetch;

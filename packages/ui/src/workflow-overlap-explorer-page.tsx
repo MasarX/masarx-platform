@@ -215,7 +215,7 @@ export async function WorkflowOverlapExplorerPage({
                         </div>
                         <Badge tone="warning" className="px-2 py-0.5 text-xs">
                           {t("overlapExplorer.results.templates", {
-                            count: String(uniqueTemplates),
+                            count: uniqueTemplates,
                           })}
                         </Badge>
                       </div>

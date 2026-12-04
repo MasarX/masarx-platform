@@ -67,7 +67,7 @@ import { getLookups, lookupRow } from '@/lib/api';
 import type { UserSecurityActionRow } from '@/lib/api';
 import { hostedInviteRedirect } from '@/lib/hosted-redirect';
 import { readAuthorizedTenantOrganizationOverride } from '@/lib/scope-url';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 
 // Canonical user projection — mirrors public.users column shape (only the
@@ -1536,7 +1536,8 @@ export function UsersModule() {
   const { scope } = identity;
   const tenantId = scope.tenant?.id;
   const requestedOrganizationId = readAuthorizedTenantOrganizationOverride(identity);
-  const requestedFocus = readUrlParam('focus')?.trim() || null;
+  const urlSource = useUrlSource();
+  const requestedFocus = readUrlParam('focus', urlSource)?.trim() || null;
   const homeTenantOrganizationId =
     identity.currentScopeType() === 'tenant' ? identity.currentTenantId() : null;
   const activeOrganizationId = requestedOrganizationId ?? tenantId ?? homeTenantOrganizationId ?? null;

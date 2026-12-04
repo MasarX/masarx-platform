@@ -34,7 +34,7 @@ import {
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow, open_ops_session_v1, progress_workflow_run_until_wait_v1 } from '@/lib/api';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import type { ChipKind } from '@/components/Chip';
 import {
   listSavedViews,
@@ -838,8 +838,10 @@ export function ReviewQueueModule() {
     }
   }, [filteredTasks, activeTaskId]);
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource) ?? readUrlParam('task', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('focus') ?? readUrlParam('task');
+    const focus = focusParam;
     if (!focus) return;
     if (focusedTaskParamRef.current === focus) return;
     const match = allTasks.find((task) => task.id === focus || task.task_id === focus);
@@ -849,7 +851,7 @@ export function ReviewQueueModule() {
     setSearch('');
     setActiveFilter('all');
     setActiveTaskId(match.id);
-  }, [allTasks, activeTaskId]);
+  }, [focusParam, allTasks, activeTaskId]);
 
   const activeTask = useMemo(
     () => filteredTasks.find((taskRow) => taskRow.id === activeTaskId) || null,

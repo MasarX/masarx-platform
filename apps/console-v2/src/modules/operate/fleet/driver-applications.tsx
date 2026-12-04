@@ -53,7 +53,7 @@ import {
 } from '@/lib/queries';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, fill, useFmtList, useT, type Translate } from '@/lib/i18n';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
@@ -605,9 +605,11 @@ export function DriverApplicationsModule() {
   }
 
   const openedFocusRef = useRef<string | null>(null);
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
     if (applicationsQ.isLoading) return;
-    const focus = readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || openedFocusRef.current === focus) return;
     const match = applications.find(
       (app) =>
@@ -620,7 +622,7 @@ export function DriverApplicationsModule() {
     if (!match) return;
     openedFocusRef.current = focus;
     openApplicationDrawer(match);
-  }, [applications, applicationsQ.isLoading]);
+  }, [focusParam, applications, applicationsQ.isLoading]);
 
   function openRequestDocsModal({ application }: { application: DriverApplicationRow }) {
     modal.open({

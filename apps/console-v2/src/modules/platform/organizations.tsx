@@ -34,7 +34,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { pushToast } from '@/components/toastStore';
 import { getLookups, getSettingsCategories, lookupRow } from '@/lib/api';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 
@@ -1905,8 +1905,10 @@ export function OrganizationsModule() {
     });
   }
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('task', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('task') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || requestsQuery.isLoading || openedFocusRef.current === focus) return;
     const rows = requestsQuery.data?.rows ?? [];
     const match = rows.find(
@@ -1919,7 +1921,7 @@ export function OrganizationsModule() {
     if (!match) return;
     openedFocusRef.current = focus;
     openSignupDrawer(match);
-  }, [signupRows, requestsQuery.isLoading]);
+  }, [focusParam, signupRows, requestsQuery.isLoading]);
 
   function openTenantConsoleRequest() {
     function RequestBody() {

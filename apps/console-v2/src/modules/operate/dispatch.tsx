@@ -81,7 +81,7 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -95,7 +95,7 @@ import {
   type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -1313,8 +1313,9 @@ const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
-  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtList } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
   const { scope, user } = useIdentity();
+  const fmtList = useFmtList();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
   const canWriteRoutes = useCapability(CAP.ROUTES_WRITE);
@@ -1680,15 +1681,17 @@ export function DispatchModule() {
     [assignmentByRunId],
   );
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('route_stop') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
     const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
     setSelectedStops(new Set([stop.id]));
-  }, [stops]);
+  }, [focusParam, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
