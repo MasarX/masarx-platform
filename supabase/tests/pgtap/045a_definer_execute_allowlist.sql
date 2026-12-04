@@ -160,6 +160,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.resolve_vision_pod_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_voice_pod_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_weekend_calendar_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
+  ('api.recover_fieldops_hub_pickup_code_v1(uuid,uuid)', '{authenticated}', 'recovers a locked code for an assigned hub supervisor', 'postgres'),
   ('api.reissue_fieldops_hub_pickup_code_v1(uuid,uuid)', '{authenticated}', 'reissues the current code for the caller branch and release grant', 'postgres'),
   ('api.retry_fieldops_hub_pickup_code_v1(uuid)', '{authenticated}', 'retries delivery for the caller branch and release grant', 'postgres'),
   ('api.respond_route_run_assignment_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),

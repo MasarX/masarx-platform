@@ -246,6 +246,18 @@ test.each([
   expect(item).toMatchObject({ codeIssue: codeIssue ?? undefined, codeReissueDispatchId: codeReissueDispatchId ?? undefined, canRelease });
 });
 
+test("hub pickup exposes recovery only for a locked challenge offered by the server", () => {
+  const pickup = { id: "pickup", customer: "Fixture recipient" };
+  const [authorized, counter, stale] = parseHubPickupList([
+    { ...pickup, codeIssue: "code_locked", codeRecoveryChallengeId: "challenge" },
+    { ...pickup, codeIssue: "code_locked", codeRecoveryChallengeId: null },
+    { ...pickup, codeIssue: "code_expired", codeRecoveryChallengeId: "challenge" },
+  ]);
+  expect(authorized?.codeRecoveryChallengeId).toBe("challenge");
+  expect(counter?.codeRecoveryChallengeId).toBeUndefined();
+  expect(stale?.codeRecoveryChallengeId).toBeUndefined();
+});
+
 test("hub pickup release labels use localized plural forms without Intl.PluralRules", () => {
   const descriptor = Object.getOwnPropertyDescriptor(Intl, "PluralRules")!;
   Object.defineProperty(Intl, "PluralRules", { ...descriptor, value: undefined });

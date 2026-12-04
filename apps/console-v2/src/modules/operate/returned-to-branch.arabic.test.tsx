@@ -56,6 +56,12 @@ describe('ReturnedToBranchModule in Arabic', () => {
     ['ar', 'intake_actor_not_authorized'],
     ['en', 'provider_unavailable'],
     ['ar', 'provider_unavailable'],
+    ['en', 'code_locked'],
+    ['ar', 'code_locked'],
+    ['en', 'code_expired'],
+    ['ar', 'code_expired'],
+    ['en', 'dispatch_failed'],
+    ['ar', 'dispatch_failed'],
   ] as const)('shows the current pickup code issue in %s (%s)', async (locale, issue) => {
     vi.spyOn(ds.return_to_branch_shipments_v1, 'list').mockResolvedValue(
       returnedToBranchRows.map((row) => ({ ...row, hub_pickup_intake_issue: issue })),

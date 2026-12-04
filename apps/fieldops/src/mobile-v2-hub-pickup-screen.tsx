@@ -49,6 +49,7 @@ export interface MobileV2HubPickupQueueItem {
   readonly codeIssue?: keyof StringsSchema["hubPickup"]["codeIssues"];
   readonly canRetryCode?: boolean;
   readonly codeReissueDispatchId?: string;
+  readonly codeRecoveryChallengeId?: string;
   readonly codePending?: boolean;
   readonly heldDays: number;
   readonly priority: MobileV2HubPickupPriority;
@@ -99,7 +100,8 @@ export function MobileV2HubPickupScreen(
     [locale, parcelCount],
   );
   const collectLabel = strings.collectAmount.replace("{amount}", codAmount);
-  const codeActionLabel = active?.codeReissueDispatchId ? strings.reissueCode
+  const codeActionLabel = active?.codeRecoveryChallengeId ? strings.recoverCode
+    : active?.codeReissueDispatchId ? strings.reissueCode
     : active?.codeIssue === "intake_actor_not_authorized" ? strings.sendCode : strings.retryCode;
 
   return (
@@ -347,9 +349,11 @@ export function MobileV2HubPickupScreen(
                 {active.codeIssue || active.codePending || active.codeReissueDispatchId ? (
                   <FxCol gap={MOBILE_V2_SPACING.sm} style={{ marginTop: MOBILE_V2_SPACING.sm }}>
                     <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
-                      {active.codeIssue ? strings.codeIssues[active.codeIssue] : active.codePending ? strings.codePending : strings.codeNotReceived}
+                      {active.codeRecoveryChallengeId ? strings.verifyRecipientBeforeRecovery
+                        : active.codeIssue ? strings.codeIssues[active.codeIssue]
+                        : active.codePending ? strings.codePending : strings.codeNotReceived}
                     </Text>
-                    {(active.canRetryCode || active.codeReissueDispatchId) && props.onRetryCode ? (
+                    {(active.canRetryCode || active.codeReissueDispatchId || active.codeRecoveryChallengeId) && props.onRetryCode ? (
                       <FxButton theme={theme} variant="soft" full onPress={() => props.onRetryCode?.(active)}
                         disabled={props.retryingCode || props.releasing} accessibilityLabel={codeActionLabel}>
                         {codeActionLabel}

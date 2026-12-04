@@ -155,6 +155,8 @@ export const EN_STRINGS = {
     retryCode: "Retry code delivery",
     sendCode: "Send pickup code",
     reissueCode: "Send a new code",
+    recoverCode: "Confirm identity and send a new code",
+    verifyRecipientBeforeRecovery: "Too many attempts locked this pickup. Check the recipient’s ID before sending a new code.",
     codeNotReceived: "If the recipient didn’t receive the SMS, send a new code. The previous code will stop working.",
     connectToRetry: "Connect to the internet to retry code delivery.",
     codeQueued: "Code delivery queued.",
@@ -165,7 +167,7 @@ export const EN_STRINGS = {
     codeIssues: {
       intake_actor_not_authorized: "Intake was recorded by staff without permission to issue a code. Send the code from this desk.",
       code_expired: "The pickup code expired.",
-      code_locked: "Too many verification attempts locked this pickup. Ask your supervisor for help.",
+      code_locked: "Too many verification attempts locked this pickup. Ask the assigned hub supervisor to recover it in FieldOps.",
       code_reissue_required: "The pickup details changed. Send a new code.",
       recipient_phone_invalid: "Add a valid recipient phone number before retrying.",
       policy_unavailable: "The pickup code policy is unavailable. Ask your administrator to check it.",

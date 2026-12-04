@@ -2562,6 +2562,8 @@ export function parseHubPickupList(raw: unknown): ReadonlyArray<MobileV2HubPicku
           : undefined,
         canRetryCode: row.canRetryCode === true,
         codeReissueDispatchId: asNonEmpty(row.codeReissueDispatchId) ?? undefined,
+        codeRecoveryChallengeId: row.codeIssue === "code_locked"
+          ? asNonEmpty(row.codeRecoveryChallengeId) ?? undefined : undefined,
         codePending: row.codePending === true,
         heldDays: typeof row.heldDays === "number" && Number.isFinite(row.heldDays) ? Math.max(0, Math.round(row.heldDays)) : 0,
         priority: row.priority === "high" ? "high" : "normal",
@@ -4712,15 +4714,17 @@ export function useFieldopsRetryHubPickupCodeMutation(): UseMutationResult<boole
     networkMode: "always",
     retry: false,
     gcTime: 0,
-    mutationFn: async ({ id, codeReissueDispatchId }) => {
-      const name = codeReissueDispatchId ? "reissue_fieldops_hub_pickup_code_v1" : "retry_fieldops_hub_pickup_code_v1";
+    mutationFn: async ({ id, codeReissueDispatchId, codeRecoveryChallengeId }) => {
+      const [name, params] = codeRecoveryChallengeId
+        ? ["recover_fieldops_hub_pickup_code_v1", { p_queue_id: id, p_challenge_id: codeRecoveryChallengeId }] as const
+        : codeReissueDispatchId
+          ? ["reissue_fieldops_hub_pickup_code_v1", { p_queue_id: id, p_dispatch_id: codeReissueDispatchId }] as const
+          : ["retry_fieldops_hub_pickup_code_v1", { p_queue_id: id }] as const;
       const result = await callRpc({
         supabase: ctx.supabase,
         schema: "api",
         name,
-        params: codeReissueDispatchId
-          ? { p_queue_id: id, p_dispatch_id: codeReissueDispatchId }
-          : { p_queue_id: id },
+        params,
         attestRpc: ctx.attestRpc,
       });
       if (typeof result !== "boolean") throw mobileV2MalformedPayload(name);
