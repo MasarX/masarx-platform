@@ -6,13 +6,14 @@
 // src/lib/__tests__/workflow-progress-steps-read.test.ts; here the api seam
 // returns that shape, the same spy pattern templates.test.tsx uses.
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { TemplatesModule } from '@/modules/workflows/templates';
 import * as apiMod from '@/lib/api';
 import { typedSpy } from '@/test/helpers/typed-spy';
+import { clearToasts, getToasts } from '@/components/toastStore';
 
 const RUN_ID = 'wfr-steps-read-01';
 const STEP_LABEL = 'Synthetic step read';
@@ -116,7 +117,7 @@ describe('Template Studio test run: failed step read after a successful run', ()
       expect(mocks.stepsSpy).toHaveBeenCalledTimes(2);
       expect(screen.queryByText(hint)).toBeNull();
       expect(screen.queryByText('Duration unknown')).toBeNull();
-      expect(screen.getByText('1 steps')).toBeInTheDocument();
+      expect(screen.getByText('1 step')).toBeInTheDocument();
       expect(screen.getAllByText('42ms').length).toBeGreaterThan(0);
     } finally {
       mocks.restore();
@@ -142,6 +143,112 @@ describe('Template Studio test run: failed step read after a successful run', ()
       expect(screen.queryByText('المدة غير معروفة')).toBeNull();
     } finally {
       mocks.restore();
+    }
+  });
+});
+
+// Count, duration and status text of a finished test run: plural catalog forms, numbers through
+// the locale formatter, and the run-status lookup label in the toast, never the raw status token.
+// Expected text is literal. Console V2 formats numbers in the bare `ar` locale; the ICU data CI
+// runs gives that locale Latin digits.
+const FORMAT_RUN_ID = 'wfr-fmt-01';
+
+function mockFinishedRun(workflowStatus: 'completed' | 'failed' | 'paused', stepCount: number | null) {
+  const startSpy = typedSpy(apiMod, 'start_workflow_run').mockImplementation(async (templateId) => ({
+    ok: true,
+    workflow_run_id: FORMAT_RUN_ID,
+    workflow_template_id: templateId,
+    workflow_status: 'running',
+    dry_run: true,
+    idempotency_key: 'idem_format',
+    correlation_id: 'cor_format',
+    started_at: '2026-05-25T10:00:00.000Z',
+    canonical_entrypoint: 'progress_workflow_run',
+  }));
+  const progressSpy = typedSpy(apiMod, 'progress_workflow_run').mockResolvedValue({
+    ok: true,
+    workflow_run_id: FORMAT_RUN_ID,
+    workflow_status: workflowStatus,
+    duration_ms: stepCount === null ? null : 1234,
+    // Step durations of 0 render as a dash, so the only duration text is the run's own.
+    steps: stepCount === null ? null : Array.from({ length: stepCount }, (_, i) => ({
+      id: `wfrs-fmt-${i}`,
+      step_id: `step_fmt_${i}`,
+      label: `Synthetic format step ${i}`,
+      kind: 'action',
+      status: 'completed' as const,
+      duration_ms: 0,
+    })),
+  });
+  return () => {
+    progressSpy.mockRestore();
+    startSpy.mockRestore();
+  };
+}
+
+async function toastMessages(): Promise<string[]> {
+  await waitFor(() => expect(getToasts().length).toBeGreaterThan(0));
+  return getToasts().map((toast) => toast.message);
+}
+
+const RUN = {
+  en: { testRun: /Test run/, run: /^Run$/ as string | RegExp },
+  ar: { testRun: /تشغيل تجريبي/, run: 'تشغيل' as string | RegExp },
+};
+
+describe.each([
+  ['en', 0, '0 steps', '1,234ms'],
+  ['en', 1, '1 step', '1,234ms'],
+  ['en', 2, '2 steps', '1,234ms'],
+  ['en', 11, '11 steps', '1,234ms'],
+  ['ar', 0, 'لا خطوات', '1,234 مللي ثانية'],
+  ['ar', 1, 'خطوة واحدة', '1,234 مللي ثانية'],
+  ['ar', 2, 'خطوتان', '1,234 مللي ثانية'],
+  ['ar', 11, '11 خطوة', '1,234 مللي ثانية'],
+] as const)('Template Studio test run summary (%s, %i steps)', (locale, stepCount, stepsText, durationText) => {
+  it(`reads "${stepsText}" and "${durationText}"`, async () => {
+    const restore = mockFinishedRun('completed', stepCount);
+    try {
+      await runTemplateTest(locale, RUN[locale].testRun, RUN[locale].run);
+      expect(await screen.findByText(stepsText)).toBeInTheDocument();
+      expect(screen.getByText(durationText)).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('Template Studio test run toast', () => {
+  beforeEach(() => clearToasts());
+  afterEach(() => clearToasts());
+
+  it.each([
+    ['en', 'Test run wfr-fmt-01 · Failed · 1,234ms'],
+    ['ar', 'تشغيل تجريبي wfr-fmt-01 · Failed · 1,234 مللي ثانية'],
+  ] as const)('shows the run-status lookup label and a formatted duration (%s)', async (locale, expected) => {
+    const restore = mockFinishedRun('failed', 2);
+    try {
+      await runTemplateTest(locale, RUN[locale].testRun, RUN[locale].run);
+      const messages = await toastMessages();
+      expect(messages).toContain(expected);
+      expect(messages.join('\n')).not.toMatch(/\bfailed\b/);
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    ['en', 'Test run wfr-fmt-01 · Run status setup missing'],
+    ['ar', 'تشغيل تجريبي wfr-fmt-01 · إعداد حالة التشغيل غير مكتمل'],
+  ] as const)('shows the missing-setup text for a status with no lookup row, never the raw value (%s)', async (locale, expected) => {
+    const restore = mockFinishedRun('paused', null);
+    try {
+      await runTemplateTest(locale, RUN[locale].testRun, RUN[locale].run);
+      const messages = await toastMessages();
+      expect(messages).toContain(expected);
+      expect(messages.join('\n')).not.toMatch(/paused/i);
+    } finally {
+      restore();
     }
   });
 });
