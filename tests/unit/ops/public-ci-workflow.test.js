@@ -293,7 +293,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
@@ -302,6 +302,17 @@ unzip() { printf 'unpacked\n'; }
       );
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+  });
+
+  test('skips Console V2 Vitest only on a successful light selection with an explicit false output', () => {
+    const { jobs } = workflow;
+    const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
+    expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
+    expect(step.if).toBe(
+      "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
+      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
+      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
+    );
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
