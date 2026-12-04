@@ -292,7 +292,9 @@ Configure the `play-internal` GitHub environment to allow deployments only from 
 
 ## Deploys
 
-- DEV and staging require the [ingress redaction drain](scripts/deploy/prove-ingress-redaction.cjs) to complete after database apply and before Edge or application publication.
+- DEV and staging require the [ingress redaction drain](scripts/deploy/prove-ingress-redaction.cjs) to complete
+  after database apply and before Edge or application publication. A failed drain reports a reason code without
+  database connection details. Deploy scripts share the [regional session pooler rules](scripts/utils/supabase-pooler.js).
 
 The [dev and staging deploy workflow](.github/workflows/deploy.yml) screens only migration files newer than the linked database's latest applied revision, before the first database write. With no applied revision, the workflow allows bootstrap only after the linked database confirms that no application schema exists. Missing history on an existing schema or a failed probe holds the deploy. The run summary records holds, and Delivery records the fix time within one hour. Build provenance admission is tracked by [#285](https://github.com/MasarX/masarx-platform/issues/285). Production verifies backups.
 

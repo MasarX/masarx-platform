@@ -1,39 +1,40 @@
 'use strict';
 
-const fs = require('node:fs');
-const { join } = require('node:path');
 const { drainIngressRedaction } = require('../ops/backfill-ingress-persisted-redaction');
-const { isCanonicalSupabasePoolerHost } = require('../ops/workspace/supabase-api');
+const { readLinkedSessionPoolerHost, sessionPoolerUrl } = require('../utils/supabase-pooler');
 
-async function proveIngressRedaction(env = process.env) {
+const DRAIN_FAILURES = new Set(['connection_failed', 'lock_held', 'deadline', 'incomplete']);
+
+async function runIngressRedactionGate(env = process.env, logger = console) {
   const { DEPLOY_ENV: environment, SUPABASE_PROJECT_REF: projectRef, SUPABASE_DB_PASSWORD: password } = env;
-  if (!['dev', 'stg'].includes(environment) || !/^[a-z]{20}$/.test(projectRef ?? '') || !password) {
-    throw new Error('Ingress redaction target configuration is invalid');
+  const fail = reason => {
+    logger.error('::error::Ingress redaction drain failed (reason=' + reason + ').');
+    return 1;
+  };
+  if (!['dev', 'stg'].includes(environment) || !password) return fail('invalid_target');
+
+  let connectionString;
+  try {
+    connectionString = sessionPoolerUrl(readLinkedSessionPoolerHost(projectRef), projectRef, password);
+  } catch {
+    return fail('invalid_target');
   }
 
-  const pooler = URL.parse(fs.readFileSync('supabase/.temp/pooler-url', 'utf8').trim());
-  if (pooler?.protocol !== 'postgresql:' || pooler.username !== 'postgres.' + projectRef
-      || pooler.port !== '5432' || pooler.pathname !== '/postgres' || !isCanonicalSupabasePoolerHost(pooler.hostname)) {
-    throw new Error('Ingress redaction target does not match the linked session pooler');
+  let result;
+  try {
+    result = await drainIngressRedaction({ connectionString, logger });
+  } catch (error) {
+    const reason = error?.ingressRedactionReason;
+    return fail(DRAIN_FAILURES.has(reason) ? reason : 'batch_error');
   }
+  if (result?.status !== 'complete') return fail('incomplete');
 
-  const database = new URL('postgresql://' + pooler.host + '/postgres');
-  database.username = pooler.username;
-  database.password = encodeURIComponent(password);
-  database.searchParams.set('sslmode', 'verify-full');
-  database.searchParams.set('sslrootcert', join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt'));
-
-  const result = await drainIngressRedaction({ connectionString: database.href });
-  if (result?.status !== 'complete') throw new Error('Ingress redaction drain did not complete');
+  logger.log('ingress_redaction_backfill=complete');
+  return 0;
 }
 
 if (require.main === module) {
-  proveIngressRedaction()
-    .then(() => console.log('ingress_redaction_backfill=complete'))
-    .catch(() => {
-      console.error('::error::Ingress redaction drain did not complete on the linked database.');
-      process.exitCode = 1;
-    });
+  runIngressRedactionGate().then(code => { process.exitCode = code; });
 }
 
-module.exports = { proveIngressRedaction };
+module.exports = { runIngressRedactionGate };

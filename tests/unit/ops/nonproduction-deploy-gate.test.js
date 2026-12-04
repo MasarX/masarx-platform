@@ -270,7 +270,7 @@ test.each([
     writeFileSync(summary, '');
     const result = spawnSync('bash', ['-c', `
       node() {
-        if (( $# == 0 )); then cat >/dev/null; echo fixture; else command node "$@"; fi
+        if [[ $1 == scripts/utils/supabase-pooler.js && $2 == linked ]]; then echo fixture; else command node "$@"; fi
       }
       psql() {
         [[ $1 == --version ]] || return 2

@@ -39,7 +39,7 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
       ({ name: role, api_key: token({ role, ref: projectRef }) })));
     if (path.endsWith('/config/database/pooler')) {
-      return Response.json([{ database_type: 'PRIMARY', db_host: ['synthetic', 'pooler', 'supabase', 'com'].join('.') }]);
+      return Response.json([{ database_type: 'PRIMARY', db_host: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') }]);
     }
     if (path.endsWith('/admin/users') && request.method === 'POST') {
       const { email, app_metadata } = JSON.parse(request.body);
