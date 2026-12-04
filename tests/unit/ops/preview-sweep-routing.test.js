@@ -71,7 +71,7 @@ test('requires full CI and an installed workspace for preview capture', () => {
   const { env, steps } = jobs.ui;
   expect(env.FULL_CI).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
   expect(steps.find(step => step.id === 'chromium').if)
-    .toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+    .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   expect(steps.find(step => step.id === 'preview-sweep').if)
     .toBe("${{ !cancelled() && steps.chromium.outcome == 'success' }}");
 });
