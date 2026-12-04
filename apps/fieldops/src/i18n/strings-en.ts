@@ -142,6 +142,7 @@ export const EN_STRINGS = {
     resolveFirst: "Resolve or remove pending evidence before queueing this action.",
   },
   taskControls: {
+    codAmount: "{amount} COD",
     query: "Find tasks", search: "Search", clear: "Clear refinements", view: "View", group: "Group", sort: "Sort",
     filter: "Filter field", filterValue: "Filter value", previous: "Previous", next: "Next",
     loading: "Loading tasks", summaryError: "Task summary unavailable", totalUnavailable: "Total unavailable",
@@ -766,6 +767,7 @@ export const EN_STRINGS = {
     title: "Today's route",
     pendingFailed: "{pending} pending · {failed} failed",
     etaFinish: "ETA finish",
+    codExcluded: "Stops with unrecorded currency are excluded from totals.",
     codDue: "COD due",
     slaRiskOne: "{count} stop at SLA risk",
     slaRiskOther: "{count} stops at SLA risk",

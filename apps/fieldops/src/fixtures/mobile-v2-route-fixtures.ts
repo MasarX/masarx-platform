@@ -33,6 +33,7 @@ const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: s
     etaIso: "2026-05-02T10:00:00Z",
     status: "done" as const,
     cod: 1840,
+    codCurrency: "SAR",
     fragile: false,
     attempts: 1,
   }),
@@ -44,6 +45,7 @@ const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: s
     etaIso: "2026-05-02T11:30:00Z",
     status: "current" as const,
     cod: 320,
+    codCurrency: "SAR",
     fragile: false,
     attempts: 1,
   }),
@@ -66,6 +68,7 @@ const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: s
     etaIso: "2026-05-02T11:45:00Z",
     status: "pending" as const,
     cod: 210,
+    codCurrency: "SAR",
     fragile: false,
     attempts: 1,
   }),
@@ -141,8 +144,8 @@ export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone?: string 
   // The map artboard shows three stops, with the third stop active.
   const mapDistances = [-1.5, -2.4, 0];
   const mapUpcoming = Object.freeze(mapDistances.map((distanceKm, index) => {
-    const { id, seq, customer, address, sla, cod } = rows[index]!;
-    return Object.freeze({ id, seq, customer, address, sla, cod, etaMin: 0, distanceKm });
+    const { id, seq, customer, address, sla, cod, codCurrency } = rows[index]!;
+    return Object.freeze({ id, seq, customer, address, sla, cod, codCurrency, etaMin: 0, distanceKm });
   }));
   return Object.freeze({
     ...ROUTE,

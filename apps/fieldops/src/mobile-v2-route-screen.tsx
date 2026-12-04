@@ -55,8 +55,8 @@ export interface MobileV2RouteStop {
   readonly etaLocalHour?: number | null;
   readonly status: MobileV2RouteStopStatus;
   readonly cod: number;
-  /** #600: the stop's COD currency (live `meta.cod_currency`); fixtures omit it and use the route currency. */
-  readonly codCurrency?: string;
+  /** The server-resolved stop currency. Null means unrecorded. */
+  readonly codCurrency?: string | null;
   readonly fragile: boolean;
   readonly attempts: number;
   readonly latitude?: number | null;
@@ -118,8 +118,6 @@ export interface MobileV2RouteScreenProps {
   readonly filterCount: number;
   readonly dirty: boolean;
   readonly manifestSummary?: MobileV2RouteManifestSummary | null;
-  /** ISO currency code, defaults to "SAR". */
-  readonly currency?: string;
   readonly onSearchChange?: (next: string) => void;
   readonly onOpenViews?: () => void;
   readonly onOpenFilters?: () => void;
@@ -157,12 +155,12 @@ function StopRow(props: {
   readonly theme: MobileV2Theme;
   readonly stop: MobileV2RouteStop;
   readonly compact: boolean;
-  readonly currency: string;
   readonly locale?: string;
   readonly strings: FieldOpsStrings;
   readonly onPress?: () => void;
 }): React.ReactElement {
-  const { theme: t, stop, compact, currency, strings } = props;
+  const { theme: t, stop, compact, strings } = props;
+  const codCurrency = stop.codCurrency ?? null;
   const isCurrent = stop.status === "current";
   const isDone = stop.status === "done";
   const statusMeta = STATUS_META[stop.status];
@@ -245,11 +243,9 @@ function StopRow(props: {
                 {strings.taskViews[statusMeta.labelKey]}
               </FxChip>
               {stop.cod > 0 ? (
-                <FxChip theme={t} tone="accent" icon="cash" dense mono>
-                  {/* Design ScrRoute StopRow (flow-route.jsx:107) renders
-                      the COD chip as the raw value + ﷼ (`{s.cod} ﷼`) —
-                      no thousands separator. */}
-                  {formatMobileV2CurrencyCompact(stop.cod, stop.codCurrency ?? currency, { grouped: false, locale: props.locale, exact: true })}
+                <FxChip theme={t} tone={codCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
+                  {codCurrency === null ? strings.eor.cashUnassigned
+                    : formatMobileV2CurrencyCompact(stop.cod, codCurrency, { grouped: false, locale: props.locale, exact: true })}
                 </FxChip>
               ) : null}
               {stop.fragile ? (
@@ -264,6 +260,12 @@ function StopRow(props: {
               ) : null}
             </FxRow>
           ) : null}
+          {stop.cod > 0 && codCurrency === null ? (
+            <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.sm }}>
+              {compact ? strings.eor.cashUnassigned + " · " : null}
+              {strings.pod.currencyRecovery}
+            </Text>
+          ) : null}
         </View>
         <FxIcon name="chevron-right" size={18} color={t.muted} />
       </FxRow>
@@ -276,7 +278,6 @@ function StopRows(props: {
   readonly theme: MobileV2Theme;
   readonly stops: ReadonlyArray<MobileV2RouteStop>;
   readonly compact: boolean;
-  readonly currency: string;
   readonly locale?: string;
   readonly strings: FieldOpsStrings;
   readonly onSelectStop?: (id: string) => void;
@@ -289,7 +290,6 @@ function StopRows(props: {
           theme={props.theme}
           stop={s}
           compact={props.compact}
-          currency={props.currency}
           locale={props.locale}
           strings={props.strings}
           onPress={() => props.onSelectStop?.(s.id)}
@@ -395,7 +395,6 @@ export function MobileV2RouteScreen(
   props: MobileV2RouteScreenProps,
 ): React.ReactElement {
   const { theme, rows, groups, density, filterCount, dirty } = props;
-  const currency = props.currency ?? "SAR";
   const compact = density === "compact";
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
@@ -640,7 +639,6 @@ export function MobileV2RouteScreen(
                   theme={theme}
                   stops={group.rows}
                   compact={compact}
-                  currency={currency}
                   locale={locale}
                   strings={strings}
                   onSelectStop={props.onSelectStop}
@@ -653,7 +651,6 @@ export function MobileV2RouteScreen(
             theme={theme}
             stops={rows}
             compact={compact}
-            currency={currency}
             locale={locale}
             strings={strings}
             onSelectStop={props.onSelectStop}

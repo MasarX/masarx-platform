@@ -4,6 +4,14 @@ import { render, screen } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
 import { MOBILE_V2_POD_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
+import { MobileV2CodLedgerScreen, projectMobileV2CodLedgerTotals } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
+import { MobileV2MapScreen } from "../../../apps/fieldops/src/mobile-v2-map-screen";
+import { MobileV2RouteScreen, type MobileV2RouteStop } from "../../../apps/fieldops/src/mobile-v2-route-screen";
+import { projectMobileV2TodaySummary } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { getStrings, resolveLocaleCode } from "../../../apps/fieldops/src/i18n";
+import { MobileV2TasksScreen } from "../../../apps/fieldops/src/mobile-v2-tasks-screen";
+import { parseMobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
+import { MobileV2TodayScreen } from "../../../apps/fieldops/src/mobile-v2-today-screen";
 import { MobileV2PodScreen } from "../../../apps/fieldops/src/mobile-v2-pod-screen";
 import { MobileV2StopScreen } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
@@ -47,17 +55,23 @@ test.each([
     /Currency not recorded/,
     "Ask dispatch to record the currency before collecting cash.",
     "Ask dispatch to resolve the missing collection currency.",
+    "Tendered 42.5",
+    "42.5",
   ],
   [
     "ar-SA",
     /لم تُسجَّل العملة/,
     "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.",
     "اطلب من فريق التوزيع معالجة غياب عملة التحصيل.",
+    "المبلغ المدفوع ٤٢٫٥",
+    "٤٢٫٥",
   ],
-] as const)("shows dispatch recovery in the COD step and saved stop in %s", (locale, status, podRecovery, stopRecovery) => {
+] as const)("shows dispatch recovery in the COD step and saved stop in %s", (locale, status, podRecovery, stopRecovery, tendered, amount) => {
   const pod = renderCodStep(locale, null);
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(podRecovery)).toBeTruthy();
+  expect(screen.getAllByText(amount)).toHaveLength(2);
+  expect(screen.getByRole("button", { name: tendered })).toBeTruthy();
   pod.unmount();
 
   render(React.createElement(MobileV2StopScreen, {
@@ -66,6 +80,8 @@ test.each([
     terminalState: "done",
     stop: {
       ...MOBILE_V2_PREVIEW_STOP,
+      hazards: [{ label: "Collect 42.50 SAR", icon: "shield", tone: "accent" }],
+      proofChecklist: [{ key: "cod", label: "Collect COD 42.50 SAR", status: "done" }],
       cod: { amount: 42.5, currency: null },
       paymentCollection: {
         outcome: "collected",
@@ -81,11 +97,123 @@ test.each([
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(stopRecovery)).toBeTruthy();
+  expect(screen.getAllByText(amount)).toHaveLength(2);
+  expect(screen.queryByText(/42\.50 SAR/)).toBeNull();
 });
 
-test("uses the recorded stop currency for tendering when it differs from policy (#1726)", () => {
-  renderCodStep("en-SA", "USD");
+test.each([
+  ["en-SA", "Tendered 42.5 $"],
+  ["ar-SA", "المبلغ المدفوع ٤٢٫٥ $"],
+])("uses the recorded stop currency for tendering when it differs from policy in %s (#1726)", (locale, label) => {
+  renderCodStep(locale, "USD");
 
-  expect(screen.getByRole("button", { name: "Tendered 42.5 $" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: label })).toBeTruthy();
   expect(screen.queryByText(/Currency not recorded/)).toBeNull();
+});
+
+const unrecorded: MobileV2RouteStop = {
+  id: "stop:1",
+  seq: 1,
+  customer: "Test stop A",
+  address: "Test address A",
+  sla: "10:00",
+  status: "current",
+  cod: 42.5,
+  codCurrency: null,
+  fragile: false,
+  attempts: 1,
+};
+const recorded: MobileV2RouteStop = {
+  ...unrecorded,
+  id: "stop:2",
+  seq: 2,
+  customer: "Test stop B",
+  status: "pending",
+  cod: 70,
+  codCurrency: "BHD",
+};
+const rows = [unrecorded, recorded];
+
+const localeCases = [
+  ["en-SA", "Currency not recorded", "Ask dispatch to record the currency before collecting cash.", "70 د.ب"],
+  ["ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.", "٧٠ د.ب"],
+] as const;
+
+test.each(localeCases)("Route shows the resolved currency and unrecorded recovery in %s", (locale, status, recovery, amount) => {
+  const view = { id: "route", name: "Test view", emoji: "", builtin: true };
+  render(React.createElement(MobileV2RouteScreen, {
+    theme, locale, activeView: view, views: [view], rows, totalStops: rows.length,
+    searchValue: "", density: "comfy", sortLabel: "Route", groupLabel: "", filterCount: 0, dirty: false,
+  }));
+
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(recovery)).toBeTruthy();
+  expect(screen.getByText(amount)).toBeTruthy();
+  expect(screen.queryByText(/﷼/)).toBeNull();
+});
+
+test.each(localeCases)("Today excludes unrecorded COD from totals and shows the reason in %s", (locale, status, recovery, amount) => {
+  const summary = projectMobileV2TodaySummary(rows);
+  expect(summary).toMatchObject({ codExpected: 70, codCurrency: "BHD", codUnrecordedCount: 1 });
+  render(React.createElement(MobileV2TodayScreen, { theme, locale, blockers: [], ...summary }));
+
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(recovery)).toBeTruthy();
+  expect(screen.getByText(locale.startsWith("ar")
+    ? "التوقفات التي لم تُسجَّل عملتها مستبعدة من الإجماليات."
+    : "Stops with unrecorded currency are excluded from totals.")).toBeTruthy();
+  expect(screen.getByText(amount)).toBeTruthy();
+  expect(screen.queryByText(/﷼|112\.5|١١٢٫٥/)).toBeNull();
+});
+
+test.each(localeCases)("Map shows the active stop's resolved currency or unrecorded recovery in %s", (locale, status, recovery, amount) => {
+  const base = { theme, locale, routeId: "TEST-ROUTE", pendingCount: 2, distanceLeftKm: 0,
+    alerts: [], upcoming: [], followEnabled: false, trafficEnabled: false };
+  const tree = render(React.createElement(MobileV2MapScreen, {
+    ...base, active: { ...unrecorded, etaMin: 0, distanceKm: 0 },
+  }));
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(recovery)).toBeTruthy();
+  expect(screen.queryByText(/﷼/)).toBeNull();
+
+  tree.rerender(React.createElement(MobileV2MapScreen, {
+    ...base, active: { ...recorded, etaMin: 0, distanceKm: 0 },
+  }));
+  expect(screen.getByText(amount)).toBeTruthy();
+  expect(screen.queryByText(status)).toBeNull();
+});
+
+test.each(localeCases)("COD ledger excludes an unrecorded collection from handover in %s", (locale, status, _recovery, amount) => {
+  const stops = [
+    { ...unrecorded, amount: unrecorded.cod, currency: null, state: "paid" as const },
+    { ...recorded, amount: recorded.cod, currency: recorded.codCurrency, state: "pending" as const },
+  ];
+  expect(projectMobileV2CodLedgerTotals(stops, "SAR")).toEqual([
+    { currency: "BHD", collected: 0, expected: 70, armedExpected: 0 },
+  ]);
+  const onHandOver = jest.fn();
+  render(React.createElement(MobileV2CodLedgerScreen, {
+    theme, locale, stops, collected: 0, expected: 70, currency: "BHD", onHandOver,
+  }));
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(amount)).toBeTruthy();
+  const handOver = getStrings(resolveLocaleCode(locale)).codLedgerCard.handOverLabel;
+  expect(screen.getByRole("button", { name: handOver }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText(/﷼/)).toBeNull();
+});
+
+test.each(localeCases)("Tasks use the app language for unrecorded COD and resolved amounts in %s", (locale, status, _recovery, amount) => {
+  const tasks = rows.map((row) => parseMobileV2Task({
+    task_id: row.id, type: "delivery", title: row.customer, urgency: "today",
+    route: "/mobile/stop/test", cta: "Open", tone: "neutral", priority: 10,
+    meta: { cod_amount: row.cod, cod_currency: row.codCurrency },
+  })!);
+  render(React.createElement(MobileV2TasksScreen, {
+    theme, locale, state: { kind: "ready", tasks }, query: "", onQueryChange: noop,
+    viewMode: "list", onViewModeChange: noop, onTaskPress: noop,
+  }));
+  const label = locale.startsWith("ar") ? amount + " دفع عند الاستلام" : amount + " COD";
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(screen.queryByText(/﷼/)).toBeNull();
 });

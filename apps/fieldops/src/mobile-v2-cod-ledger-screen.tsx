@@ -35,8 +35,8 @@ export interface MobileV2CodLedgerStop {
   readonly customer: string;
   /** Amount due in `currency`. */
   readonly amount: number;
-  /** #600: the stop's own COD currency; when absent the screen currency applies. */
-  readonly currency?: string;
+  /** Null is an unrecorded currency. Showcase rows may use the fixture currency. */
+  readonly currency?: string | null;
   readonly state: MobileV2CodStopState;
 }
 
@@ -49,15 +49,17 @@ export interface MobileV2CodLedgerCurrencyTotals {
 }
 
 /**
- * #600: ledger totals per currency from the stops (a stop without its own
- * currency uses `currency`). Collected and armed expected are the paid
+ * #600: ledger totals per recorded currency. Collected and armed expected are the paid
  * stops. Different currencies are never added together.
  */
 export function projectMobileV2CodLedgerTotals(
   stops: ReadonlyArray<MobileV2CodLedgerStop>,
   currency: string,
 ): ReadonlyArray<MobileV2CodLedgerCurrencyTotals> {
-  const entry = (s: MobileV2CodLedgerStop) => ({ currency: s.currency ?? currency, amount: s.amount });
+  const entry = (s: MobileV2CodLedgerStop) => ({
+    currency: s.currency === undefined ? currency : s.currency,
+    amount: s.amount,
+  });
   const paid = totalMobileV2CodByCurrency(stops.filter((s) => s.state === "paid").map(entry));
   return Object.freeze(
     totalMobileV2CodByCurrency(stops.map(entry)).map((t) => {
@@ -112,7 +114,9 @@ export function MobileV2CodLedgerScreen(
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
   const lastHandoffCurrency = lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
-  const currency = props.currency ?? "SAR";
+  const currency = props.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const unrecorded = props.stops.filter((stop) => stop.amount > 0 && stop.currency === null);
+  const unrecordedPaid = unrecorded.some((stop) => stop.state === "paid");
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const amount = (value: number) => formatMobileV2Amount(value, locale);
@@ -389,7 +393,7 @@ export function MobileV2CodLedgerScreen(
                   {/* Design ScrCOD (flow-pod.jsx:308) renders the per-stop
                       amount as a grouped value + ﷼
                       (`{s.cod.toLocaleString()} ﷼`). */}
-                  {money(s.amount, s.currency ?? currency, true)}
+                  {s.currency === null ? strings.eor.cashUnassigned : money(s.amount, s.currency ?? currency, true)}
                 </Text>
               </View>
             );
@@ -410,6 +414,11 @@ export function MobileV2CodLedgerScreen(
           backgroundColor: theme.bg,
         }}
       >
+        {unrecorded.length > 0 ? (
+          <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginBottom: MOBILE_V2_SPACING.md }}>
+            {strings.today.codExcluded} {strings.stop.collectionCurrencyRecovery}
+          </Text>
+        ) : null}
         {mixed ? (
           <FxCard
             theme={theme}
@@ -447,6 +456,7 @@ export function MobileV2CodLedgerScreen(
           size="lg"
           icon="check-double"
           onPress={props.onHandOver}
+          disabled={unrecordedPaid}
           accessibilityLabel={copy.handOverLabel}
         >
           {copy.handOver}

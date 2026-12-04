@@ -34,7 +34,7 @@ import Svg, { Path } from "react-native-svg";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
   buildMobileV2SignatureArtifactCaptureInput,
   listMissingMobileV2PodArtifactMethods,
@@ -638,6 +638,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             step={activeStep}
             theme={theme}
             strings={strings}
+            locale={props.locale ?? "en"}
             ctx={wizardCtx}
             artifacts={artifacts}
             captureError={captureError}
@@ -995,6 +996,7 @@ function PodStepBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly ctx: PodWizardContext;
+  readonly locale: string;
   readonly artifacts: ReadonlyArray<MobileV2PodCapturedArtifact>;
   readonly captureError: string | null;
   readonly capturingKind: MobileV2PodArtifactKind | null;
@@ -1085,6 +1087,7 @@ function PodStepBody(props: {
         <PodCodBody
           theme={props.theme}
           strings={props.strings}
+          locale={props.locale}
           amount={props.ctx.codAmount}
           currency={props.ctx.codCurrency}
           tendered={props.codTenderedAmount}
@@ -1760,6 +1763,7 @@ function PodCodBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly amount: number;
+  readonly locale: string;
   readonly currency: string | null;
   readonly tendered: number;
   readonly onTenderedChange: (amount: number) => void;
@@ -1769,12 +1773,9 @@ function PodCodBody(props: {
   const tendered = props.tendered;
   const change = tendered - amount;
   const presets: ReadonlyArray<number> = [amount, amount + 10, amount + 50, amount + 100, amount + 500];
-  // Design PodCod (flow-pod.jsx:175-187) renders cash values as
-  // `<value>.toLocaleString() ﷼` — the resolved currency symbol (SAR → ﷼)
-  // sits after a grouped amount. No hardcoded symbol literal.
   const money = (n: number): string => props.currency === null
-    ? n.toLocaleString()
-    : formatMobileV2CurrencyCompact(n, props.currency);
+    ? formatMobileV2Amount(n, props.locale)
+    : formatMobileV2CurrencyCompact(n, props.currency, { locale: props.locale });
   const labelStyle = {
     fontSize: 11,
     color: t.muted,

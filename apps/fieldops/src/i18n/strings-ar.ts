@@ -143,6 +143,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     resolveFirst: "أكمل الأدلة المعلّقة أو أزلها قبل إدراج الإجراء في قائمة الانتظار.",
   },
   taskControls: {
+    codAmount: "{amount} دفع عند الاستلام",
     query: "البحث في المهام", search: "بحث", clear: "مسح التصفية الإضافية", view: "العرض", group: "التجميع", sort: "الترتيب",
     filter: "حقل التصفية", filterValue: "قيمة التصفية", previous: "السابق", next: "التالي",
     loading: "جارٍ تحميل المهام", summaryError: "ملخص المهام غير متاح", totalUnavailable: "الإجمالي غير متاح",
@@ -768,6 +769,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     title: "مسار اليوم",
     pendingFailed: "{pending} معلّق · {failed} فشل",
     etaFinish: "الانتهاء المتوقع",
+    codExcluded: "التوقفات التي لم تُسجَّل عملتها مستبعدة من الإجماليات.",
     codDue: "الدفع عند الاستلام المستحق",
     slaRiskOne: "{count} محطة معرّضة لخطر تجاوز مهلة الخدمة",
     slaRiskOther: "محطات معرّضة لخطر تجاوز مهلة الخدمة: {count}",

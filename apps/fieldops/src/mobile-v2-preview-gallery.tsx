@@ -824,7 +824,6 @@ function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly 
       groupLabel={seed.groupLabel}
       filterCount={seed.filterCount}
       dirty={seed.dirty}
-      currency={seed.currency}
       onSearchChange={setSearch}
       onOpenViews={() => {
         /* no-op */
@@ -878,7 +877,6 @@ function MapDemo({
       active={seed.mapActive}
       followEnabled={follow}
       trafficEnabled={traffic}
-      currency={seed.currency}
       locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical

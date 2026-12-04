@@ -21,7 +21,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(140);
+SELECT plan(145);
 
 WITH named_first_tenant AS (
   SELECT o.id
@@ -903,6 +903,12 @@ BEGIN
     public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, 'KWD')->>'currency',
     'BHD', 'closeout preserves the active payment policy override'
   );
+  UPDATE public.shipments SET cod_currency = 'KWD' WHERE id = v_ship_cod AND client_id = v_client;
+  PERFORM is(
+    (SELECT t.meta->>'cod_currency' FROM public.resolve_fieldops_tasks_v1('driver') t
+     WHERE t.task_id = 'stop:' || v_stop_cod::text),
+    'BHD', 'route task currency uses the active payment policy ahead of the recorded shipment value'
+  );
   PERFORM public.upsert_settings_value_v1(
     'cod_policy', 'tenant', v_org,
     (SELECT cached_value || '{"enabled":false,"currency":"SAR"}'::jsonb FROM public.settings
@@ -920,12 +926,33 @@ BEGIN
     public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, 'KWD')->>'currency',
     'KWD', 'closeout keeps the recorded shipment currency ahead of the global default'
   );
+  PERFORM is(
+    (SELECT t.meta->>'cod_currency' FROM public.resolve_fieldops_tasks_v1('driver') t
+     WHERE t.task_id = 'stop:' || v_stop_cod::text),
+    'KWD', 'route task currency uses the recorded shipment ahead of the global default'
+  );
+  UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship_cod AND client_id = v_client;
+  PERFORM is(
+    (SELECT t.meta->>'cod_currency' FROM public.resolve_fieldops_tasks_v1('driver') t
+     WHERE t.task_id = 'stop:' || v_stop_cod::text),
+    'AED', 'route task currency uses the shared global default for an unrecorded shipment'
+  );
   DELETE FROM public.settings
    WHERE category = 'tenant_currency' AND scope_type = 'global' AND scope_id IS NULL;
   UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship_cod AND client_id = v_client;
   PERFORM is(
     public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, NULL)->>'currency',
     NULL::text, 'payment terms leave currency unrecorded when configuration is absent'
+  );
+  PERFORM ok(
+    EXISTS (
+      SELECT 1 FROM public.resolve_fieldops_tasks_v1('driver') t
+      WHERE t.task_id = 'stop:' || v_stop_cod::text
+        AND (t.meta->>'cod_amount')::numeric = 42.50
+        AND t.meta->>'cod_currency' IS NULL
+        AND t.sub NOT LIKE '%SAR%'
+    ),
+    'route task keeps the COD amount without projecting a guessed currency'
   );
 
   PERFORM throws_ok(
@@ -1067,6 +1094,20 @@ BEGIN
     ),
     'resolve_fieldops_stop_detail_v1 exposes committed COD proof for same-context readback'
   );
+  PERFORM public.upsert_settings_value_v1(
+    'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP later default after recorded proof'
+  );
+  PERFORM ok(
+    EXISTS (
+      SELECT 1 FROM public.resolve_fieldops_tasks_v1('driver') t
+      WHERE t.task_id = 'stop:' || v_stop_cod::text
+        AND t.meta->>'route_stop_status' = 'done'
+        AND t.meta->>'cod_currency' IS NULL
+    ),
+    'route task keeps the saved collection currency unrecorded after configuration changes'
+  );
+  DELETE FROM public.settings
+   WHERE category = 'tenant_currency' AND scope_type = 'global' AND scope_id IS NULL;
   PERFORM ok(
     v_stop_detail #>> '{paymentCollection,outcome}' = 'collected'
     AND (v_stop_detail #>> '{paymentCollection,expectedAmount}')::numeric = 42.50

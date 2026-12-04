@@ -8,6 +8,7 @@
 // MobileV2StopDetail). No hardcoded customer / address / chip text in
 // the renderer; it's a pure function of theme + stop.
 
+import { formatMobileV2Amount } from "./mobile-v2-ops-helpers";
 import * as React from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
@@ -394,6 +395,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const parcelDoneCount = countMobileV2ResolvedScannedParcels(stop.parcels, stop.proofChecklist);
   const paymentCollection = stop.paymentCollection ?? null;
   const paymentCurrency = paymentCollection?.currency ? ` ${paymentCollection.currency}` : "";
+  const formatCashAmount = (amount: number) => formatMobileV2Amount(amount, props.locale ?? "en");
   const terminalCopy =
     terminalState === "done"
       ? { label: strings.stop.deliveryCompleted, icon: "check" as const, tone: "success" as const }
@@ -559,7 +561,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                           letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
                         }}
                       >
-                        {h.label}
+                        {h.tone === "accent" && h.label.startsWith("Collect ") ? strings.stop.codCollection : h.label}
                       </Text>
                     </View>
                   );
@@ -981,14 +983,14 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   <StopStat
                     theme={theme}
                     label={strings.stop.expected}
-                    value={`${paymentCollection.expectedAmount.toLocaleString()}${paymentCurrency}`}
+                    value={`${formatCashAmount(paymentCollection.expectedAmount)}${paymentCurrency}`}
                     icon="calendar"
                     tone="muted"
                   />
                   <StopStat
                     theme={theme}
                     label={strings.stop.collected}
-                    value={`${(paymentCollection.collectedAmount ?? 0).toLocaleString()}${paymentCurrency}`}
+                    value={`${formatCashAmount(paymentCollection.collectedAmount ?? 0)}${paymentCurrency}`}
                     icon="clock"
                     tone={paymentCollection.outcome === "collected" ? "success" : "warning"}
                   />
@@ -1002,11 +1004,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     }}
                   >
                     {strings.stop.tendered
-                      .replace("{amount}", () => (paymentCollection.tenderedAmount ?? paymentCollection.collectedAmount ?? 0).toLocaleString())
+                      .replace("{amount}", () => formatCashAmount(paymentCollection.tenderedAmount ?? paymentCollection.collectedAmount ?? 0))
                       .replace("{currency}", () => paymentCollection.currency ?? "").trim()}
                     {" · "}
                     {strings.stop.change
-                      .replace("{amount}", () => (paymentCollection.changeDueAmount ?? 0).toLocaleString())
+                      .replace("{amount}", () => formatCashAmount(paymentCollection.changeDueAmount ?? 0))
                       .replace("{currency}", () => paymentCollection.currency ?? "").trim()}
                   </Text>
                 ) : null}
@@ -1041,6 +1043,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               // id→id, cod→cash`); `scan` is the impl's parcel-scan
               // checkpoint. A done row swaps to `check`.
               const proofIcon = done ? "check" : resolveProofIcon(c.key);
+              const proofLabel = c.key === "cod" ? strings.stop.codCollection : c.label;
               return (
                 <FxCard theme={theme} padding={12} key={c.key}>
                   <Pressable
@@ -1050,7 +1053,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                         : undefined
                     }
                     accessibilityRole="button"
-                    accessibilityLabel={`${c.label}, ${done ? strings.home.counter_done : strings.home.counter_pending}`}
+                    accessibilityLabel={`${proofLabel}, ${done ? strings.home.counter_done : strings.home.counter_pending}`}
                     accessibilityState={{ disabled: isTerminal }}
                     disabled={isTerminal}
                     style={{
@@ -1087,7 +1090,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                         textDecorationLine: done ? "line-through" : "none",
                       }}
                     >
-                      {c.label}
+                      {proofLabel}
                     </Text>
                     {/* Trailing status chip — `required` until captured,
                         then a `success`-toned `captured`. Design

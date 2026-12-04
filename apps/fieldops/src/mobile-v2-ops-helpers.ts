@@ -102,14 +102,14 @@ export interface MobileV2CodTotal {
 
 /**
  * #600: total COD per currency, in first-seen order. Amounts in different
- * currencies are never added together; non-positive amounts are skipped.
+ * currencies are never added together. Unrecorded currencies and non-positive amounts are skipped.
  */
 export function totalMobileV2CodByCurrency(
-  entries: ReadonlyArray<MobileV2CodTotal>,
+  entries: ReadonlyArray<{ readonly currency: string | null; readonly amount: number }>,
 ): ReadonlyArray<MobileV2CodTotal> {
   const byCurrency = new Map<string, number>();
   for (const e of entries) {
-    if (e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
+    if (e.currency !== null && e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
   }
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }

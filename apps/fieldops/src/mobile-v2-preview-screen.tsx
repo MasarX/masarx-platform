@@ -690,7 +690,7 @@ function buildMobileV2CodLedgerStops(
         seq: row.seq,
         customer: row.customer,
         amount: row.cod,
-        currency: row.codCurrency,
+        currency: row.codCurrency ?? null,
         state: row.status === "done" ? "paid" : "pending",
       } satisfies MobileV2CodLedgerStop),
     );
@@ -972,7 +972,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       routeId: route.mapRouteId,
       routeRunId: null,
       manifestSummary: null,
-      currency: route.currency,
       today: buildMobileV2PreviewToday(routeLocale, props.timeZone),
     };
   }, [routeLocale, props.timeZone]);
@@ -1364,7 +1363,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // route data there are no stops, so the empty fallback currency is unused.
   const liveCodLedgerTotals = projectMobileV2CodLedgerTotals(
     liveCodLedgerStops,
-    isShowcase ? SAMPLE_COD_LEDGER.currency : (routeRpc.data?.currency ?? ""),
+    SAMPLE_COD_LEDGER.currency,
   );
   const liveCodLedgerMixed = liveCodLedgerTotals.length > 1;
   const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
@@ -6845,7 +6844,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               filterCount={routeFilterCount}
               dirty={false}
               manifestSummary={routeManifestSummary}
-              currency={routeRpc.data?.currency}
               onConfirmDeparture={handleConfirmRouteDeparture}
               isConfirmingDeparture={confirmRouteDepartureMutation.isPending || routeDepartureReadbackPending}
               onSearchChange={setRouteSearch}
@@ -6916,7 +6914,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             followEnabled={mapFollow}
             trafficEnabled={mapTraffic}
             locationReadback={mapLocationReadback}
-            currency={routeRpc.data?.currency}
             locale={ctx.locale}
             onToggleFollow={() => setMapFollow((f) => !f)}
             onToggleTraffic={() => setMapTraffic((t) => !t)}
