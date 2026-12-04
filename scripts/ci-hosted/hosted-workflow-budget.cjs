@@ -6,10 +6,12 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
     const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+    // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
+    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && (?:(?:[^|()]|\(\))+|\([^()]+\)))?$/.exec(condition);
+    if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
     // A reusable call inherits the event but can only read its declared inputs.
-    const eventGuard = /^github\.event_name == '([a-z_]+)'(?: && inputs\.([a-z_]+)(?: == '[a-z_-]+')?)?$/.exec(condition);
-    if (eventGuard && (eventGuard[1] !== event ||
-      (eventGuard[2] && callInputs && !Object.hasOwn(callInputs, eventGuard[2])))) continue;
+    const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
+    if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
 
     const matrix = job.strategy?.matrix;
     let legs = 1;

@@ -10,6 +10,11 @@ if (( log_status != 0 )); then
   exit "$log_status"
 fi
 
+if [[ ${DEPLOY_ENV:-} == stg ]]; then
+  echo '::error::Staging database apply failed. This candidate will be wiped.' >&2
+  exit "$push_status"
+fi
+
 # The CLI prints the error header, optional detail, then a statement index and SQL.
 failure=$(awk '
   { sub(/\r$/, "") }
