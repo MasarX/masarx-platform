@@ -126,6 +126,7 @@ test("Route and Today ETAs keep Latin digits and a separate cache key in ar-AE",
       today: projectMobileV2TodaySummary([], "SAR"),
     },
   };
+  // This covers the query key and its ETA projection for the locale it receives.
   const uaeArabic = fieldopsRouteQuery(ctx, { ...options, locale: "ar-AE" });
   const bareArabic = fieldopsRouteQuery(ctx, { ...options, locale: "ar" });
   const result = await uaeArabic.queryFn();
