@@ -48,15 +48,10 @@ const allowMatchers = {
   appContextImport: (config.allow?.appContextImport || []).map((pattern) => new RegExp(pattern)),
 };
 
-function resolveScanRoots(argv) {
-  const args = (argv || []).slice(2).filter((arg) => arg && !arg.startsWith('-'));
-  const roots = args.length ? args : ['apps', 'packages'];
-  return roots
-    .map((dir) => (path.isAbsolute(dir) ? dir : path.join(repoRoot, dir)))
-    .filter((dir) => fs.existsSync(dir));
-}
-
-const scanRoots = resolveScanRoots(process.argv);
+const scanArgs = process.argv.slice(2).filter((arg) => arg && !arg.startsWith('-'));
+const scanRoots = (scanArgs.length ? scanArgs : ['apps', 'packages'])
+  .map((dir) => (path.isAbsolute(dir) ? dir : path.join(repoRoot, dir)))
+  .filter((dir) => fs.existsSync(dir));
 
 const allowedExtensions = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']);
 const ignoredDirs = new Set([
@@ -303,5 +298,36 @@ if (violations.length) {
   process.exit(1);
 }
 
-console.log('[lint:frontend] OK');
-process.exit(0);
+async function finish() {
+  if (scanArgs.length === 0) {
+    const { ESLint } = require('eslint');
+    const { requireTimingReasons } = await import('../../config/lint/eslint-test-timing.mjs');
+    const extension = '{js,jsx,cjs,mjs,ts,tsx,cts,mts}';
+    const eslint = new ESLint({
+      cwd: repoRoot,
+      overrideConfigFile: 'config/lint/eslint-test-timing.mjs',
+      errorOnUnmatchedPattern: false,
+    });
+    const results = requireTimingReasons(await eslint.lintFiles([
+      `tests/**/*.${extension}`,
+      `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
+      `**/*.{test,spec,e2e}.${extension}`,
+      'config/tooling/jest*.{js,cjs,mjs,ts}',
+    ]));
+    const formatter = await eslint.loadFormatter('stylish');
+    const output = await formatter.format(results);
+    if (output) process.stdout.write(output);
+    if (results.some(({ errorCount }) => errorCount > 0)) {
+      process.exitCode = 1;
+      return;
+    }
+    console.log('[lint:frontend] Test timing OK');
+  }
+
+  console.log('[lint:frontend] OK');
+}
+
+finish().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

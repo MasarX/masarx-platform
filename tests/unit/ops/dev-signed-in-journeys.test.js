@@ -3,12 +3,12 @@ jest.mock('node:child_process', () => ({ spawnSync: jest.fn() }));
 const { spawnSync } = require('node:child_process');
 const { spawnSync: spawnActual } = jest.requireActual('node:child_process');
 const { randomBytes } = require('node:crypto');
-const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { journeyAccounts, sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
-const { readServedSha, run, main } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
+const { readServedSha, run, main, runPublishedJourneys } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
 
 test('DEV journeys require both verified publications and use only the protected sweep secret', () => {
   const readWorkflow = name => parse(readFileSync(resolve(__dirname, '../../../.github/workflows', name), 'utf8'));
@@ -150,6 +150,44 @@ test.each([
     error.mockRestore();
     log.mockRestore();
     request.mockRestore();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('the shared runner uses the staging preview session for markers before and after the browser', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'stg-journey-test-'));
+  const origins = ['https://console.example.test', 'https://portal.example.test'];
+  const env = {
+    DEPLOY_ENV: 'stg',
+    RUNNER_TEMP: temp,
+    GITHUB_OUTPUT: join(temp, 'output'),
+    GITHUB_RUN_ID: '41',
+    GITHUB_SHA: 'a'.repeat(40),
+    CONSOLE_BUILD_MARKER: '_next/static/dev-build-41-1.txt',
+    PORTAL_BUILD_MARKER: '_next/static/dev-build-41-1.txt',
+  };
+  const previewStorage = join(temp, 'preview-state.json');
+  const markerRequest = jest.fn(async () => new Response(env.GITHUB_SHA + '\n'));
+  const fallback = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('unexpected direct fetch'));
+  spawnSync.mockImplementation((_command, _args, options) => {
+    expect(markerRequest).toHaveBeenCalledTimes(2);
+    expect(options.env).toMatchObject({
+      E2E_PREVIEW_COOKIE_FILE: previewStorage,
+      E2E_CONSOLE_SERVED_SHA: env.GITHUB_SHA,
+      E2E_PORTAL_SERVED_SHA: env.GITHUB_SHA,
+    });
+    writeFileSync(join(temp, 'dev-journey-report.json'), '{}');
+    return { status: 0 };
+  });
+
+  try {
+    await expect(runPublishedJourneys(env, origins, {}, { markerRequest, previewStorage })).resolves.toBe(true);
+    expect(markerRequest.mock.calls.map(([url]) => url.origin)).toEqual([...origins, ...origins]);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('evidence_ready=true\n');
+  } finally {
+    fallback.mockRestore();
+    spawnSync.mockReset();
     rmSync(temp, { recursive: true, force: true });
   }
 });

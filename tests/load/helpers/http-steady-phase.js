@@ -83,6 +83,7 @@ export function checkWithPhase(value, checks) {
 
 export function sleepDuringSteady(ms) {
   if (phaseName() === 'steady' && ms > 0) {
+    // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated steady-state load workload.
     sleep(ms / 1000);
   }
 }

@@ -97,6 +97,7 @@ import {
 import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
 import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
+import { boundedMobileRead } from "./src/mobile-request-timeout";
 import {
   POD_POLICY_UNAVAILABLE_MESSAGE,
   resolveComposerIdentityRequired,
@@ -2072,14 +2073,47 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   );
   const devicePolicyQuery = useQuery({
     queryKey: ["policy", "device_policy", stableStringify(mobileShellPolicyContext)],
-    queryFn: () => resolvePolicyRow(client, "resolve_device_policy", mobileShellPolicyContext),
+    queryFn: ({ signal }) => boundedMobileRead(
+      requestSignal => resolvePolicyRow(client, "resolve_device_policy", mobileShellPolicyContext, requestSignal),
+      publicConfig.devicePolicyTimeoutMs,
+      new Error("Device policy read timed out."),
+      signal,
+    ),
     enabled: authorizedThemeScope,
     staleTime: 5 * 60_000,
+    // Let the first attempt reach its deadline even when the device is offline.
+    networkMode: "always",
+    refetchOnWindowFocus: query => Platform.OS === "web" && query.state.status === "error" && query.state.data === undefined,
+    refetchOnReconnect: Platform.OS === "web",
   });
+  const { refetch: refetchDevicePolicy } = devicePolicyQuery;
+  const recoverDevicePolicy = authorizedThemeScope && devicePolicyQuery.isError && devicePolicyQuery.data === undefined;
+  React.useEffect(() => {
+    if (Platform.OS === "web" || !recoverDevicePolicy) return;
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active" && previousState !== "active") void refetchDevicePolicy({ cancelRefetch: false });
+      previousState = state;
+    });
+    return () => subscription.remove();
+  }, [recoverDevicePolicy, refetchDevicePolicy]);
+
+  const previousOnline = React.useRef<boolean | undefined>(undefined);
+  const devicePolicyOnline = network.state ? network.online : undefined;
+  React.useEffect(() => {
+    if (Platform.OS === "web" || devicePolicyOnline === undefined) return;
+    const reconnected = previousOnline.current === false && devicePolicyOnline;
+    previousOnline.current = devicePolicyOnline;
+    if (reconnected && recoverDevicePolicy) void refetchDevicePolicy({ cancelRefetch: false });
+  }, [devicePolicyOnline, recoverDevicePolicy, refetchDevicePolicy]);
+
   const displayPolicy = React.useMemo(
-    () => authorizedThemeScope
-      ? normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null)
-      : normalizeMobileDisplayPolicy(null),
+    () => !authorizedThemeScope
+      ? normalizeMobileDisplayPolicy(null)
+      // #1471: with no policy yet (pending, or failed after its retries) the tenant may force any theme, so only the default shows.
+      : devicePolicyQuery.data === undefined
+        ? { ...normalizeMobileDisplayPolicy(null), allowThemeSelect: false }
+        : normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null),
     [authorizedThemeScope, devicePolicyQuery.data]
   );
 
@@ -2155,7 +2189,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (mobileShellPolicyQuery.isLoading) {
+      // #1471: hold only for the first attempt. Recovery keeps the locked default mounted.
+      if (mobileShellPolicyQuery.isLoading || (authorizedThemeScope && devicePolicyQuery.isPending &&
+          !devicePolicyQuery.isFetched && devicePolicyQuery.failureCount === 0)) {
         return (
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
