@@ -114,6 +114,7 @@ test('Story 02 @live-readiness · Create shipment — capability gate + dry-run 
   const initialRows = page.locator('.dt__table tbody tr[tabindex="0"]');
   await expect(initialRows.first()).toBeVisible();
   const initialRowCount = await initialRows.count();
+  // eslint-disable-next-line no-restricted-syntax -- The retrying visibility check already proved that the same shipment row collection is populated.
   expect(initialRowCount, 'Expected shipments table to be populated').toBeGreaterThan(0);
 
   // Capability gate — "Create shipment" is gated on shipments.write.
@@ -475,6 +476,7 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
     page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Ack', exact: true }).first(),
   ).toBeVisible();
   const ruleCount = await ruleRows.count();
+  // eslint-disable-next-line no-restricted-syntax -- The retrying visibility check already proved that the same rule row collection is populated.
   expect(ruleCount, 'Expected at least one alert rule row').toBeGreaterThan(0);
 
   let ackBtn = page

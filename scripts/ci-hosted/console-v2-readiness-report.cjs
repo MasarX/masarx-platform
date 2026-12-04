@@ -9,7 +9,7 @@ const failureLines = [
   /^(?:TimeoutError: )?page\.(?:goto|waitForResponse|waitForSelector): Timeout \d+ms exceeded\.?$/,
   /^(?:Error: )?locator\.(?:click|fill|setInputFiles): (?:Timeout \d+ms exceeded\.?|Target page, context or browser has been closed)$/,
   /^Failed to load resource: (?:net::ERR_[A-Z_]+|the server responded with a status of [45]\d{2}(?: \((?:Unauthorized|Forbidden|Not Found|Bad Request|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable)?\))?)$/,
-  /^(?:Error: )?permission denied for function resolve_settings_row_from_policy_context_v1$/i,
+  /^(?:Error: )?permission denied for function (?:resolve_console_settings_v1|resolve_settings_row_from_policy_context_v1)$/i,
   /^(?:TypeError|ReferenceError|SyntaxError|RangeError): (?:Failed to fetch|Cannot read properties of (?:undefined|null)|Unexpected token)\b/,
   /^(?:Error: )?Expected (?:sidebar link|a toast with text containing|shipment|production Console login module)\b/,
   assertionLine,

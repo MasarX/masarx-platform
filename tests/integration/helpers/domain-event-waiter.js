@@ -280,6 +280,7 @@ async function waitForDomainEventWorkflowRun(queryable, domainEventId, options =
       break;
     }
 
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the domain event.
     await delay(Math.min(pollIntervalMs, remainingMs), undefined, { ref: false });
   }
 
@@ -324,6 +325,7 @@ async function waitForDomainEvent(queryable, criteria, options = {}) {
       break;
     }
 
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the domain event status.
     await delay(Math.min(pollIntervalMs, remainingMs), undefined, { ref: false });
   }
 

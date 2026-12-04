@@ -4,7 +4,10 @@ const { appendFileSync, writeFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
 module.exports = class DevE2EReporter {
-  constructor({ specs, reportPath, summaryPath, rejectSkipped = false, describeCase, casePrefix, title = 'DEV browser report' }) {
+  constructor({
+    specs, reportPath, summaryPath, rejectSkipped = false, describeCase, casePrefix,
+    environment = 'DEV', title = `${environment} browser report`,
+  }) {
     this.specs = new Map(specs.map(spec => [spec, { spec, passed: 0, failed: 0, skipped: 0, incomplete: 0 }]));
     this.reportPath = reportPath;
     this.summaryPath = summaryPath;

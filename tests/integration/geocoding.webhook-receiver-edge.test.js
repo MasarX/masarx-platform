@@ -29,6 +29,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 jest.setTimeout(150000);
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded Edge request retries.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function clearSettingsCacheByCategory(client, category) {
@@ -46,6 +47,7 @@ async function executeWebhookEdgeWithRetry(payload, retries = 8, token) {
     if (last.response.status !== 503) {
       return last;
     }
+    // eslint-disable-next-line no-restricted-syntax -- Back off between bounded geocoding webhook attempts.
     await sleep(750 * (i + 1));
   }
   return last;

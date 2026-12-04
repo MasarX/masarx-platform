@@ -83,7 +83,7 @@ test('Lifecycle edge @live-readiness - Release proof and onboarding readiness ex
     route.fulfill({ contentType: 'text/css', body: '' }),
   );
   const errors: string[] = [];
-  const settingsRpc = 'resolve_settings_row_from_policy_context_v1';
+  const settingsRpc = 'resolve_console_settings_v1';
   const settingsFailures = new Set<number>();
   page.on('pageerror', (error) => errors.push(`pageerror: ${readinessReport.safeDiagnosticLine(error.toString())}`));
   page.on('console', (message) => {

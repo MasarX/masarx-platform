@@ -1051,6 +1051,11 @@
   gap: 8px;
 }
 
+/* ---------- Keyboard shortcuts dialog ---------- */
+.shortcuts { display: grid; gap: 10px; margin: 0; }
+.shortcuts__row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: 12px; }
+.shortcuts__row dd { margin: 0; }
+
 /* ---------- Command palette ---------- */
 .palette-root {
   position: fixed;
