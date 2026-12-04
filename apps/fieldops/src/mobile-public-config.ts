@@ -6,6 +6,7 @@ import { getPublicConfigFromEnv } from "@masarx/config";
 export type ExpoExtra = Record<string, unknown>;
 
 type PublicConfigEnvKey =
+  | "EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS"
   | "NEXT_PUBLIC_APP_NAME"
   | "NEXT_PUBLIC_SUPABASE_URL"
   | "NEXT_PUBLIC_SUPABASE_ANON_KEY"
@@ -16,6 +17,7 @@ type PublicConfigEnvKey =
   | "NEXT_PUBLIC_LOCALE";
 
 const PUBLIC_CONFIG_ENV_KEYS: readonly PublicConfigEnvKey[] = [
+  "EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS",
   "NEXT_PUBLIC_APP_NAME",
   "NEXT_PUBLIC_SUPABASE_URL",
   "NEXT_PUBLIC_SUPABASE_ANON_KEY",
@@ -43,6 +45,7 @@ function readPublicEnvFallback(): ExpoExtra {
   // references. Keep these explicit so web/native bundles receive the same public
   // configuration even when Constants.expoConfig.extra is unavailable.
   const source: Record<PublicConfigEnvKey, unknown> = {
+    EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS: process.env.EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS,
     NEXT_PUBLIC_APP_NAME:
       process.env.EXPO_PUBLIC_APP_NAME ?? process.env.NEXT_PUBLIC_APP_NAME,
     NEXT_PUBLIC_SUPABASE_URL:
@@ -94,13 +97,20 @@ export function resolveExpoExtra(extra?: ExpoExtra): ExpoExtra {
 
 export function getPublicConfigFromExpo(extra: ExpoExtra = {}) {
   const resolvedExtra = resolveExpoExtra(extra);
-  return { ...getPublicConfigFromEnv({
-    NEXT_PUBLIC_APP_NAME: readExtraString(resolvedExtra, "NEXT_PUBLIC_APP_NAME"),
-    NEXT_PUBLIC_SUPABASE_URL: readExtraString(resolvedExtra, "NEXT_PUBLIC_SUPABASE_URL"),
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: readExtraString(resolvedExtra, "NEXT_PUBLIC_SUPABASE_ANON_KEY"),
-    NEXT_PUBLIC_SENTRY_DSN: readExtraString(resolvedExtra, "NEXT_PUBLIC_SENTRY_DSN"),
-    NEXT_PUBLIC_SENTRY_ENVIRONMENT: readExtraString(resolvedExtra, "NEXT_PUBLIC_SENTRY_ENVIRONMENT"),
-    NEXT_PUBLIC_AUTH_METHODS: readExtraString(resolvedExtra, "NEXT_PUBLIC_AUTH_METHODS"),
-    NEXT_PUBLIC_LOCALE: readExtraString(resolvedExtra, "NEXT_PUBLIC_LOCALE"),
-  }), driverSignupUrl: resolveDriverSignupUrl(readExtraString(resolvedExtra, "NEXT_PUBLIC_DRIVER_SIGNUP_URL")) };
+  const devicePolicyTimeoutMs = Number(readExtraString(resolvedExtra, "EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS"));
+  return {
+    ...getPublicConfigFromEnv({
+      NEXT_PUBLIC_APP_NAME: readExtraString(resolvedExtra, "NEXT_PUBLIC_APP_NAME"),
+      NEXT_PUBLIC_SUPABASE_URL: readExtraString(resolvedExtra, "NEXT_PUBLIC_SUPABASE_URL"),
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: readExtraString(resolvedExtra, "NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+      NEXT_PUBLIC_SENTRY_DSN: readExtraString(resolvedExtra, "NEXT_PUBLIC_SENTRY_DSN"),
+      NEXT_PUBLIC_SENTRY_ENVIRONMENT: readExtraString(resolvedExtra, "NEXT_PUBLIC_SENTRY_ENVIRONMENT"),
+      NEXT_PUBLIC_AUTH_METHODS: readExtraString(resolvedExtra, "NEXT_PUBLIC_AUTH_METHODS"),
+      NEXT_PUBLIC_LOCALE: readExtraString(resolvedExtra, "NEXT_PUBLIC_LOCALE"),
+    }),
+    driverSignupUrl: resolveDriverSignupUrl(readExtraString(resolvedExtra, "NEXT_PUBLIC_DRIVER_SIGNUP_URL")),
+    devicePolicyTimeoutMs: Number.isSafeInteger(devicePolicyTimeoutMs) && devicePolicyTimeoutMs > 0 && devicePolicyTimeoutMs <= 10_000
+      ? devicePolicyTimeoutMs
+      : 4_000,
+  };
 }

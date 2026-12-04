@@ -95,7 +95,7 @@ describe("V2 stop scan manual-entry gate", () => {
   test("opens the scan sheet for manual entry alone", () => {
     const modes = resolveMobileV2StopScanModes({ ...manual, scan_input_modes: [] }, "android");
     expect(modes).toEqual(["manual_entry"]);
-    expect(mobileV2StopScanTapTarget(modes)).toBe("scan_sheet");
+    expect(mobileV2StopScanTapTarget(modes, "loaded")).toBe("scan_sheet");
   });
 
   test.each([

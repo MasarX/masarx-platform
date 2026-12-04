@@ -4,9 +4,9 @@ const messages = {
   dispatch: {
     listSeparator: ', ',
     loadScan: {
-      duplicateCount: 'Duplicate x{n}',
+      duplicateCount: { other: 'Duplicate x{count}' },
       duplicate: 'Duplicate',
-      scannedCount: 'Scanned x{n}',
+      scannedCount: { other: 'Scanned x{count}' },
       scanned: 'Scanned',
       unexpected: 'Unexpected',
       missing: 'Missing',

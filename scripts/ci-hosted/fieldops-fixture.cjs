@@ -44,6 +44,14 @@ async function upsertPolicy(db, category, scope, id, value, version) {
   return rows[0];
 }
 
+async function createFieldOpsAccount(service, fullName) {
+  const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
+  const password = randomBytes(24).toString('base64url') + 'A1!';
+  const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
+  assert(!error && data.user?.id);
+  return { id: data.user.id, fullName, email, password };
+}
+
 async function seed(db, values, stage, browser) {
   const { createClient } = require('@supabase/supabase-js');
   const {
@@ -59,11 +67,7 @@ async function seed(db, values, stage, browser) {
   stage('create generated Auth accounts');
   const drivers = [];
   for (const label of browser ? ['A', 'B', 'Failed Delivery'] : ['A', 'B']) {
-    const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
-    const password = randomBytes(24).toString('base64url') + 'A1!';
-    const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
-    assert(!error && data.user?.id);
-    drivers.push({ id: data.user.id, fullName: 'Synthetic Driver ' + label, email, password });
+    drivers.push(await createFieldOpsAccount(service, 'Synthetic Driver ' + label));
   }
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
@@ -118,7 +122,28 @@ async function seed(db, values, stage, browser) {
   );
   assert.equal(modeCount, 1);
 
-  for (const [index, driver] of drivers.entries()) {
+  let rider;
+  if (browser) {
+    stage('seed generated rider role');
+    rider = await createFieldOpsAccount(service, 'Synthetic Rider');
+    await createUser(db, organizationId, rider.email, {
+      id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
+    });
+    const { rowCount: riderAssignments } = await db.query(
+      `WITH role AS (
+         INSERT INTO public.rbac_roles (organization_id, key, name)
+         VALUES ($1, 'rider', 'Rider')
+         RETURNING id
+       )
+       INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+       SELECT $1, $2, id, $3 FROM role`,
+      [organizationId, rider.id, operatorUserId],
+    );
+    assert.equal(riderAssignments, 1);
+  }
+
+  const assignedDrivers = rider ? [...drivers, rider] : drivers;
+  for (const [index, driver] of assignedDrivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
@@ -181,7 +206,7 @@ async function seed(db, values, stage, browser) {
     assert.deepEqual(resolved.value, scanPolicy);
   }
   const [driverA, driverB, failedDeliveryDriver] = drivers;
-  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode, failedDeliveryDriver };
+  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode, failedDeliveryDriver, rider };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {

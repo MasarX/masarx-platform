@@ -6692,6 +6692,7 @@ export const compute_bank_account_balance_v1 = /* @__PURE__ */ lazyAdapter(loadI
 // ----------- Settings + ladder -----------
 export interface SettingsResolutionResult {
   value: unknown;
+  value_redacted?: boolean;
   resolved_from: string;
   ladder_path: Array<{
     rank: number;

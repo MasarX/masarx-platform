@@ -232,6 +232,7 @@ export function routePayloadWithDelay(
   delayMs = 250,
 ) {
   return async (route: Route): Promise<void> => {
+    // eslint-disable-next-line no-restricted-syntax -- Simulate an in-flight response so tests can interact before it completes.
     await new Promise((resolve) => setTimeout(resolve, delayMs));
     await routePayload(data, status)(route);
   };

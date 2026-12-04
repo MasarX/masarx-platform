@@ -2738,7 +2738,7 @@ describe('data-source live backend substrate', () => {
         reason: 'readiness unbind proof',
       },
     });
-    expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'resolve_settings_row_from_policy_context_v1', {
+    expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'resolve_console_settings_v1', {
       p_category: 'logestechs_v2_account',
       p_context: expect.objectContaining({
         organization_id: '00000000-0000-4000-8000-000000000120',
@@ -12699,6 +12699,7 @@ describe('data-source live backend substrate', () => {
           scope_type: 'tenant',
           scope_id: '00000000-0000-4000-8000-000000000063',
           value: { enabled: true },
+          value_redacted: true,
           version: 3,
           scope_path: [
             { scope_type: 'tenant', scope_id: '00000000-0000-4000-8000-000000000063' },
@@ -12723,7 +12724,7 @@ describe('data-source live backend substrate', () => {
       { justification: 'tenant launch policy' },
     );
 
-    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'resolve_settings_row_from_policy_context_v1', {
+    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'resolve_console_settings_v1', {
       p_category: 'delivery_slot_policy',
       p_context: expect.objectContaining({
         organization_id: '00000000-0000-4000-8000-000000000063',
@@ -12738,6 +12739,7 @@ describe('data-source live backend substrate', () => {
       p_effective_from: null,
     });
     expect(resolved.value).toEqual({ enabled: true });
+    expect(resolved.value_redacted).toBe(true);
     expect(requested.settings_resolution_id).toBe('00000000-0000-4000-8000-000000000064');
   });
 
