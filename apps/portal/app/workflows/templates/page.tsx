@@ -10,6 +10,7 @@ type PageProps = {
 export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { searchParams }) => (
   (() => {
     const uiT = createUiTranslator("ui.workflowStudio");
+    const pageT = createUiTranslator("ui");
     return (
       <ResourcePage
         appKey={appKey}
@@ -22,7 +23,7 @@ export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { searchPar
           <div className="flex items-center gap-2">
             <Button asChild size="sm" variant="ghost">
               <a href={`${appBasePath}/workflows/bindings`}>
-                Workflow bindings
+                {pageT("workflowBindings.header.title")}
               </a>
             </Button>
             <Button asChild size="sm" variant="ghost">

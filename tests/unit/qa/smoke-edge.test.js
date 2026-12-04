@@ -32,6 +32,72 @@ describe('edge smoke local execution control', () => {
     }
   });
 
+  describe('hosted webhook smoke preflight', () => {
+    const origin = 'https://console.example.test';
+    const url = 'https://edge.example.test/functions/v1/webhook-receiver';
+    const requestedHeaders = 'authorization, content-type, x-webhook-token, idempotency-key, x-signature, apikey, x-client-info, x-correlation-id';
+    const allowed = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': requestedHeaders,
+      'access-control-allow-methods': 'POST, OPTIONS',
+    };
+
+    function probe(fetchWithRetries) {
+      const ts = require('typescript');
+      const file = path.resolve(process.cwd(), 'scripts/qa/smoke-edge.js');
+      const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+      const names = ['assertStatus', 'toJson', 'checkWebhookPreflight'];
+      const source = ast.statements.filter(node => names.includes(node.name?.text)
+        || (ts.isVariableStatement(node) && names.includes(node.declarationList.declarations[0].name.getText(ast))));
+      expect(source).toHaveLength(names.length);
+      return new Function('fetchWithRetries', source.map(node => node.getText(ast)).join('\n')
+        + '\nreturn checkWebhookPreflight;')(fetchWithRetries);
+    }
+
+    test('checks both browser OPTIONS requests through the same hosted gateway', async () => {
+      const fetch = jest.fn()
+        .mockResolvedValueOnce(new Response(null, { status: 204, headers: allowed }))
+        .mockResolvedValueOnce(Response.json({ code: 'cors_request_denied' }, { status: 403 }));
+
+      await expect(probe(fetch)(url, origin, false)).resolves.toEqual({ allowed: 204, denied: 403 });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      for (const [index, requestOrigin] of [origin, 'https://unlisted.example.invalid'].entries()) {
+        expect(fetch).toHaveBeenNthCalledWith(index + 1, url, {
+          method: 'OPTIONS',
+          redirect: 'error',
+          headers: {
+            origin: requestOrigin,
+            'access-control-request-method': 'POST',
+            'access-control-request-headers': requestedHeaders,
+          },
+        });
+      }
+    });
+
+    test.each([
+      ['access-control-allow-origin', '*', 'configured Console V2 origin'],
+      ['access-control-allow-headers', requestedHeaders.replace('x-client-info', 'x-client-info-other'), 'allow-header x-client-info'],
+      ['access-control-allow-methods', 'NOTPOST, OPTIONS', 'allow-method POST'],
+      ['access-control-allow-methods', 'POST, *', 'wildcard permission'],
+    ])('rejects an invalid gateway response header %s (%s)', async (name, value, reason) => {
+      const fetch = jest.fn().mockResolvedValue(new Response(null, {
+        status: 204, headers: { ...allowed, [name]: value },
+      }));
+
+      await expect(probe(fetch)(url, origin, false)).rejects.toThrow(reason);
+    });
+
+    test('rejects a denied-origin response that grants CORS permission', async () => {
+      const fetch = jest.fn()
+        .mockResolvedValueOnce(new Response(null, { status: 204, headers: allowed }))
+        .mockResolvedValueOnce(Response.json({ code: 'cors_request_denied' }, {
+          status: 403, headers: { 'access-control-allow-origin': '*' },
+        }));
+
+      await expect(probe(fetch)(url, origin, false)).rejects.toThrow('without CORS permissions');
+    });
+  });
+
   test('requires native JWT admission and an exact nonclaimable probe envelope', () => {
     const source = fs.readFileSync(
       path.resolve(process.cwd(), 'scripts/qa/smoke-edge.js'),

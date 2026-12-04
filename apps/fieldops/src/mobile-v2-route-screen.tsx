@@ -51,6 +51,8 @@ export interface MobileV2RouteStop {
   readonly customer: string;
   readonly address: string;
   readonly sla: string;
+  readonly etaTimestamp?: number | null;
+  readonly etaLocalHour?: number | null;
   readonly status: MobileV2RouteStopStatus;
   readonly cod: number;
   /** #600: the stop's COD currency (live `meta.cod_currency`); fixtures omit it and use the route currency. */
@@ -156,6 +158,7 @@ function StopRow(props: {
   readonly stop: MobileV2RouteStop;
   readonly compact: boolean;
   readonly currency: string;
+  readonly locale?: string;
   readonly strings: FieldOpsStrings;
   readonly onPress?: () => void;
 }): React.ReactElement {
@@ -246,7 +249,7 @@ function StopRow(props: {
                   {/* Design ScrRoute StopRow (flow-route.jsx:107) renders
                       the COD chip as the raw value + ﷼ (`{s.cod} ﷼`) —
                       no thousands separator. */}
-                  {formatMobileV2CurrencyCompact(stop.cod, stop.codCurrency ?? currency, { grouped: false })}
+                  {formatMobileV2CurrencyCompact(stop.cod, stop.codCurrency ?? currency, { grouped: false, locale: props.locale, exact: true })}
                 </FxChip>
               ) : null}
               {stop.fragile ? (
@@ -274,6 +277,7 @@ function StopRows(props: {
   readonly stops: ReadonlyArray<MobileV2RouteStop>;
   readonly compact: boolean;
   readonly currency: string;
+  readonly locale?: string;
   readonly strings: FieldOpsStrings;
   readonly onSelectStop?: (id: string) => void;
 }): React.ReactElement {
@@ -286,6 +290,7 @@ function StopRows(props: {
           stop={s}
           compact={props.compact}
           currency={props.currency}
+          locale={props.locale}
           strings={props.strings}
           onPress={() => props.onSelectStop?.(s.id)}
         />
@@ -392,7 +397,8 @@ export function MobileV2RouteScreen(
   const { theme, rows, groups, density, filterCount, dirty } = props;
   const currency = props.currency ?? "SAR";
   const compact = density === "compact";
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
   const s = strings.route;
 
   return (
@@ -635,6 +641,7 @@ export function MobileV2RouteScreen(
                   stops={group.rows}
                   compact={compact}
                   currency={currency}
+                  locale={locale}
                   strings={strings}
                   onSelectStop={props.onSelectStop}
                 />
@@ -647,6 +654,7 @@ export function MobileV2RouteScreen(
             stops={rows}
             compact={compact}
             currency={currency}
+            locale={locale}
             strings={strings}
             onSelectStop={props.onSelectStop}
           />

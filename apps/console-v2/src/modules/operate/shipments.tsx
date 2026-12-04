@@ -45,6 +45,7 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { RelatedRail, type RelatedTab } from '@/components/RelatedRail';
 import { StateView } from '@/components/StateView';
+import { DeferredView } from '@/components/DeferredView';
 import { useDrawer, useModal, type UseDrawerHandle } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import {
@@ -76,7 +77,7 @@ import { CAP } from '@/lib/capabilities';
 import { humanizeToken } from '@/lib/display-text';
 import { normalizeShipmentTimelineRows } from '@/lib/shipment-timeline';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
 import { todayDateInputValue } from '@/lib/date-input';
@@ -90,6 +91,8 @@ export { compactReferenceToken } from './shipment-display';
 const AddressTabLazy = lazy(() =>
   import('./shipments-address-tab').then((module) => ({ default: module.AddressTab })),
 );
+
+const loadShipmentHistory = () => import('./shipment-history');
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 1):
 // - `risk_flag` REMOVED — fictional column on `public.shipments`. Risk is
@@ -1404,9 +1407,10 @@ export function ShipmentsModule() {
   const modal = useModal();
 
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
-  const clientParam = readUrlParam('client');
-  const senderParam = readUrlParam('sender');
-  const recipientParam = readUrlParam('recipient');
+  const urlSource = useUrlSource();
+  const clientParam = readUrlParam('client', urlSource);
+  const senderParam = readUrlParam('sender', urlSource);
+  const recipientParam = readUrlParam('recipient', urlSource);
   const shipmentListOpts = useMemo(() => {
     const filter: Record<string, string> = {};
     if (tenantId) filter.organization_id = tenantId;
@@ -1477,12 +1481,8 @@ export function ShipmentsModule() {
     }
     return map;
   }, [shipmentLabelsReadbackQuery.data]);
-  const focusParam = typeof window === 'undefined'
-    ? null
-    : resolveShipmentFocus(window.location.search, window.location.hash);
-  const focusTabParam = typeof window === 'undefined'
-    ? 'timeline'
-    : new URLSearchParams(window.location.search).get('tab') ?? 'timeline';
+  const focusParam = resolveShipmentFocus(urlSource.search ?? '', urlSource.hash ?? '');
+  const focusTabParam = new URLSearchParams(urlSource.search ?? '').get('tab') ?? 'timeline';
   const focusedShipmentFromList = focusParam
     ? shipments.find((shipment) => shipment.id === focusParam || shipment.tracking_number === focusParam)
     : undefined;
@@ -3766,19 +3766,30 @@ export function ShipmentContextPanel({
       id: 'scans',
       label: t('shipments.drawer.scans'),
       count: directory?.scan_event_count,
-      render: async () => {
-        const { ScansTab } = await import('./shipment-history');
-        return <ScansTab shipment={shipment} />;
-      },
+      render: () => (
+        <DeferredView load={loadShipmentHistory}>
+          {({ ScansTab }) => <ScansTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
-    { id: 'decisions', label: t('shipments.drawer.decisions'), render: async () => {
-        const { DecisionsTab } = await import('./shipment-history');
-        return <DecisionsTab shipment={shipment} />;
-      } },
-    { id: 'audit', label: t('shipments.drawer.audit'), render: async () => {
-        const { AuditTab } = await import('./shipment-history');
-        return <AuditTab shipment={shipment} />;
-      } },
+    {
+      id: 'decisions',
+      label: t('shipments.drawer.decisions'),
+      render: () => (
+        <DeferredView load={loadShipmentHistory}>
+          {({ DecisionsTab }) => <DecisionsTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'audit',
+      label: t('shipments.drawer.audit'),
+      render: () => (
+        <DeferredView load={loadShipmentHistory}>
+          {({ AuditTab }) => <AuditTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
   ];
 
   const summary: ReactNode = (

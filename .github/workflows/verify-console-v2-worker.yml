@@ -2,6 +2,7 @@ name: Verify Console V2 Worker
 
 'on':
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/deploy.yml
       - .github/workflows/verify-console-v2-worker.yml
@@ -12,6 +13,7 @@ name: Verify Console V2 Worker
       - config/dev/console-v2-readout.json
       - config/dev/sweep-roles.json
       - scripts/deploy/console-v2-dev.mjs
+      - scripts/deploy/dev-journey-accounts.cjs
       - scripts/deploy/dev-sweep-role.cjs
       - scripts/deploy/dev-synthetic-fixture.cjs
       - scripts/ops/vercel/validate-build.js
@@ -34,8 +36,9 @@ env:
 
 jobs:
   console-v2-worker:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 3
     env:
       CONSOLE_V2_DEV_ORIGIN: https://console.example.invalid
       CORS_ALLOW_ORIGIN: https://console.example.invalid

@@ -114,6 +114,155 @@
       "reason": "The old limit predates database report aggregation. The two cancellations occurred despite successful gate steps. Both reruns downloaded six shard reports. The shard download took 181 seconds in attempt 2 and 2 seconds in attempt 3. In attempt 3, GitHub recorded completion 93 seconds after the final step. Apply the standard 25% margin to the rerun p95."
     }
   },
+  "completion_delay_allowance": {
+    "measured_at": "2026-12-01",
+    "max_delay_seconds": 233,
+    "delay_observation": {
+      "run": 46700615379,
+      "job": 142832774916
+    },
+    "basis": "Use first attempts and nearest-rank p95. Runtime is job start through the last completed, non-skipped step. Elapsed time is job completion minus start. Use the slowest timed matrix leg per run for each measure. For the completion-delay allowance, add the largest observed final-step-to-completion delay to the greater PR or merge-group runtime p95, then apply the standard margin. This is a projection, separate from observed elapsed time. Step p95 uses successful steps by cohort and the larger result. Run lint also considers the 19-second observation from run 46696421113.",
+    "samples": {
+      "merge_group": {
+        "runs": 25,
+        "first_run": 46718356527,
+        "last_run": 46735549240,
+        "basis": "Latest 25 successful first-attempt merge groups created by 21:00 UTC."
+      },
+      "pull_request": {
+        "runs": 16,
+        "first_run": 46722002392,
+        "last_run": 46738423845,
+        "basis": "First attempts of completed PR runs created from 19:00 through 21:00 UTC, including failures. Skip jobs without completed step timing."
+      }
+    },
+    "jobs": {
+      "append-only": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 25,
+          "elapsed_p95_seconds": 29
+        },
+        "pull_request": {
+          "runs": 16,
+          "runtime_p95_seconds": 24,
+          "elapsed_p95_seconds": 27
+        },
+        "step_p95_seconds": {
+          "Migrations are append-only": 6,
+          "Check proposed helper behavior": 7,
+          "Check candidate commits and added content": 5
+        }
+      },
+      "lint": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 82,
+          "elapsed_p95_seconds": 85
+        },
+        "pull_request": {
+          "runs": 16,
+          "runtime_p95_seconds": 118,
+          "elapsed_p95_seconds": 123
+        },
+        "step_p95_seconds": {
+          "Run lint": 19
+        }
+      },
+      "unit": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 256,
+          "elapsed_p95_seconds": 259
+        },
+        "pull_request": {
+          "runs": 16,
+          "runtime_p95_seconds": 260,
+          "elapsed_p95_seconds": 265
+        },
+        "step_p95_seconds": {
+          "Run subject": 226
+        }
+      },
+      "ui": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 629,
+          "elapsed_p95_seconds": 633
+        },
+        "pull_request": {
+          "runs": 12,
+          "runtime_p95_seconds": 1023,
+          "elapsed_p95_seconds": 1026
+        },
+        "step_p95_seconds": {
+          "Run subject": 153,
+          "Run Console v2 Vitest": 378,
+          "Run Next.js Console and Portal signed-in journeys": 129
+        }
+      },
+      "build-console": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 238,
+          "elapsed_p95_seconds": 240
+        },
+        "pull_request": {
+          "runs": 12,
+          "runtime_p95_seconds": 249,
+          "elapsed_p95_seconds": 253
+        },
+        "step_p95_seconds": {
+          "Build and measure Console V2": 91,
+          "Build present console": 43,
+          "Build Console V2 in live mode": 74
+        }
+      },
+      "build-portal-landing": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 75,
+          "elapsed_p95_seconds": 80
+        },
+        "pull_request": {
+          "runs": 12,
+          "runtime_p95_seconds": 104,
+          "elapsed_p95_seconds": 108
+        },
+        "step_p95_seconds": {
+          "Build present portal": 44,
+          "Build present landing": 1
+        }
+      },
+      "e2e": {
+        "merge_group": {
+          "runs": 25,
+          "runtime_p95_seconds": 303,
+          "elapsed_p95_seconds": 306
+        },
+        "pull_request": {
+          "runs": 12,
+          "runtime_p95_seconds": 336,
+          "elapsed_p95_seconds": 338
+        },
+        "step_p95_seconds": {
+          "Run browser tests: synthetic local landing suite": 97,
+          "Run browser tests: Console V2 seed-mode axe suite": 131,
+          "Run browser tests: Console V2 seed-mode E2E": 53
+        }
+      },
+      "dependency-review": {
+        "pull_request": {
+          "runs": 16,
+          "runtime_p95_seconds": 5,
+          "elapsed_p95_seconds": 7
+        },
+        "step_p95_seconds": {
+          "Review dependency changes": 3
+        }
+      }
+    }
+  },
   "exceptions": [
     {
       "jobs": [
@@ -124,6 +273,20 @@
     },
     {
       "jobs": [
+        "append-only",
+        "lint",
+        "unit",
+        "ui",
+        "build-console",
+        "build-portal-landing",
+        "e2e",
+        "dependency-review"
+      ],
+      "source": "https://github.com/MasarX/masarx-platform/issues/1483",
+      "reason": "The normal samples miss the largest observed completion delay. Use the larger of the observed p95 and the recorded runtime p95 plus that delay. Step limits bound the work independently."
+    },
+    {
+      "jobs": [
         "database-build",
         "database-pgtap"
       ],
@@ -131,6 +294,43 @@
       "current_decision": "https://github.com/MasarX/masarx-platform/issues/297#issuecomment-7228169275"
     }
   ],
+  "console_v2_auth_stack": {
+    "measured_at": "2026-12-03",
+    "workflow": ".github/workflows/console-v2-auth-stack.yml",
+    "runs": 19,
+    "first_run": 46537068407,
+    "last_run": 47096104396,
+    "basis": "Successful first-attempt pull request jobs after superseded-run cancellation was added. Use nearest-rank p95 of job completion minus start.",
+    "jobs": {
+      "stack": {
+        "p95_minutes": 5.55,
+        "max_minutes": 5.55,
+        "p95_job": 142593963001,
+        "stage_max_seconds": {
+          "setup": 16,
+          "lockedDependencies": 44.531,
+          "isolatedSupabase": 265.730,
+          "teardown": 11.085,
+          "after_proof": 6
+        }
+      }
+    }
+  },
+  "verify_console_v2_worker": {
+    "measured_at": "2026-12-03",
+    "workflow": ".github/workflows/verify-console-v2-worker.yml",
+    "runs": 19,
+    "first_run": 47084400077,
+    "last_run": 47131440945,
+    "basis": "Successful first-attempt pull request jobs after the dispatcher reuse change. Use nearest-rank p95 of job completion minus start.",
+    "jobs": {
+      "console-v2-worker": {
+        "p95_minutes": 1.966667,
+        "max_minutes": 1.966667,
+        "p95_job": 144222440513
+      }
+    }
+  },
   "nightly": {
     "workflow": ".github/workflows/nightly.yml",
     "jobs": {

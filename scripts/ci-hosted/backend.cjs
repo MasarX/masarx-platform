@@ -15,8 +15,9 @@ const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
+const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
 
-const { prepareImages } = require('./images.cjs');
+const { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
 const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
@@ -37,10 +38,11 @@ function canBindPort(port) {
     server.listen(port, '0.0.0.0', () => server.close(error => error ? reject(error) : resolve(true)));
   });
 }
-async function hostedStackPorts(probe = canBindPort, withMail = false) {
+async function hostedStackPorts(probe = canBindPort, withMail = false, signal) {
   // Keep Docker's published ports away from the default Linux ephemeral range.
   const ports = [];
   for (let port = HOSTED_PORT_MIN; port <= HOSTED_PORT_MAX; port++) {
+    signal?.throwIfAborted();
     if (await probe(port)) ports.push(port);
     if (ports.length === (withMail ? 4 : 3)) {
       const [shadowPort, apiPort, dbPort, mailPort] = ports;
@@ -52,10 +54,9 @@ async function hostedStackPorts(probe = canBindPort, withMail = false) {
     'port exhaustion',
   );
 }
-async function installHostedCli(checked, env, temp, bin) {
+async function installHostedCli(checked, env, temp, bin, signal = AbortSignal.timeout(120000)) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
-  const signal = AbortSignal.timeout(120000);
   let archive;
   try {
     const response = await fetch(asset.download_url, { signal });
@@ -308,14 +309,18 @@ async function withHostedCloneServices({ checked, env, project, summary, remaini
 
 const integrationSnapshot = 'integration_pristine';
 
-async function snapshotIntegrationDatabase({ checked, env, admin, dockerRoot, project, summary }) {
+async function snapshotHostedDatabase({ checked, env, admin, dockerRoot, project, summary }, database) {
   const size = Number((await admin("SELECT pg_database_size('postgres')")).trim());
-  if (!Number.isSafeInteger(size) || size < 1) throw new Error('Could not measure the pristine integration database');
+  if (!Number.isSafeInteger(size) || size < 1) throw new Error('Could not measure the hosted template database');
   diskFloor(dockerRoot, size);
   await withHostedCloneServices({ checked, env, project, summary }, () =>
     withHostedCloneIsolation(admin, admin, restore =>
-      cloneHostedDatabases(admin, [integrationSnapshot], [], restore)));
-  return (await admin(`SELECT oid FROM pg_database WHERE datname = '${integrationSnapshot}'`)).trim();
+      cloneHostedDatabases(admin, [database], [], restore)));
+}
+
+async function snapshotIntegrationDatabase(options) {
+  await snapshotHostedDatabase(options, integrationSnapshot);
+  return (await options.admin(`SELECT oid FROM pg_database WHERE datname = '${integrationSnapshot}'`)).trim();
 }
 
 async function activateIntegrationDatabase(admin, expectedOid) {
@@ -514,7 +519,7 @@ function imagePreflight(text, event, now = new Date(), ref = process.env.GITHUB_
   console.log('::warning title=Unpinned qualification only::Protected main permits temporary tag pulls; this is not digest-pinned acceptance.');
   return { qualificationOnly: true };
 }
-async function imageGuard(pins, file, env, initContainer) {
+async function imageGuard(pins, file, env, initContainer, timeout = 10000) {
   const policyFile = `${file}.policy.json`;
   const host = env.DOCKER_HOST || 'unix:///var/run/docker.sock';
   if (!host.startsWith('unix://')) throw new Error('Digest guard requires the hosted Unix Docker socket');
@@ -522,16 +527,18 @@ async function imageGuard(pins, file, env, initContainer) {
   const args = [file, host.slice(7), policyFile];
   if (initContainer) args.push(initContainer);
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  let timer;
   try {
     const port = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new ClassifiedFailure('Digest guard startup timed out', 'timeout')), 10000);
+      timer = setTimeout(() => reject(new DOMException('Digest guard startup timed out', 'TimeoutError')), timeout);
       child.once('error', reject); child.once('exit', () => reject(new Error('Digest guard exited')));
-      child.once('message', message => { clearTimeout(timer); resolve(message.port); });
+      child.once('message', message => resolve(message.port));
     });
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid image guard port');
     return { child, policyFile, env: { ...env, DOCKER_HOST: `tcp://127.0.0.1:${port}`, DOCKER_TLS_VERIFY: '', DOCKER_CERT_PATH: '',
       SUPABASE_INTERNAL_IMAGE_REGISTRY: 'public.ecr.aws' } };
   } catch (error) { child.kill(); throw error; }
+  finally { clearTimeout(timer); }
 }
 async function verifyHostedDatabaseInit(checked, env, container) {
   const pid1 = (await checked('docker', ['exec', container, 'cat', '/proc/1/comm'], env, 10000, { quiet: true })).trim();
@@ -559,20 +566,32 @@ async function backendLint(summary, commands, execute, file = 'ci-reports/db-lin
     });
   } catch (error) { lint.ok = false; lint.failure ||= sanitize(error.message); console.error(sanitize(error.message)); }
 }
+function hostedServicePins() {
+  return JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
+}
+function hostedPgtapPins(pins) {
+  const all = [...pins, ...JSON.parse(fs.readFileSync('config/ci/hosted-integration-images.json', 'utf8'))];
+  if (!completePins(all, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
+  return all;
+}
+function hostedImageCacheInventory() {
+  return { prefix: imageCachePrefix, keys: hostedPgtapPins(hostedServicePins()).map(imageCacheKey) };
+}
 async function qualify(diagnostic) {
-  const pins = JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
+  let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
   diagnostic.imagePolicy = { mode: pinState.qualificationOnly ? 'qualification-only' : 'digest-pinned', decision: 'not_started', allowed: 0, denied: 0, denials: [] };
-  if (process.argv[2] === 'preflight') return;
+  if (process.argv[2] === 'preflight') {
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `pinned=${!pinState.qualificationOnly}\n`);
+    return;
+  }
   const shard = process.env.PGTAP_SHARD;
   const nightlyNetwork = process.env.NIGHTLY_DOCKER_NETWORK;
   const disposableShard = isHostedPgtap(process.env);
   if (disposableShard && pinState.qualificationOnly) throw new Error('Hosted pgTAP database init requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && needsHostedDatabaseInit(process.env);
-  if (disposableShard) {
-    pins.push(...JSON.parse(fs.readFileSync('config/ci/hosted-integration-images.json', 'utf8')));
-    if (!completePins(pins, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
-  }
+  const testRollbacks = useDatabaseInit && !shard;
+  if (disposableShard) pins = hostedPgtapPins(pins);
   const workers = process.env.PGTAP_WORKERS || 'nproc';
   if (disposableShard) hostedWorkerLimit(workers, PGTAP_WORKER_CAP);
   const selected = shard ? shardFiles(fs.readdirSync('supabase/tests/pgtap'), shard, { hosted: disposableShard }) : undefined;
@@ -630,6 +649,7 @@ async function qualify(diagnostic) {
           disposableShard && env.WORKSPACE_CACHE_HIT === 'true')),
       pinState.qualificationOnly ? undefined : stage(summary, 'image-pulls', () => prepareImages(pins, {
         env, checked, timed: (name, action) => stage(summary, name, action), summary, dockerRoot, logFile, checkDisk: () => diskFloor(dockerRoot),
+        cacheRoot: useDatabaseInit ? env.RUNNER_TEMP : undefined,
       })),
     ]);
     if (images.status === 'rejected') {
@@ -707,14 +727,19 @@ async function qualify(diagnostic) {
     }
     diagnostic.stage = 'database-connect';
     const { Client } = require('pg');
-    const db = new Client({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
-    const stackAdminFor = (database, timeout, ...commands) => checked('docker', ['exec', databaseContainer, 'sh', '-ec',
-      'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"', 'sh', '--host=127.0.0.1', '--username=supabase_admin',
+    const withDatabase = async action => {
+      const db = new Client({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
+      await db.connect();
+      try { return await action(db); } finally { await db.end(); }
+    };
+    const stackPsql = (database, user, timeout, args, options) => checked('docker', ['exec', databaseContainer, 'sh', '-ec',
+      'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"', 'sh', '--host=127.0.0.1', `--username=${user}`,
       `--dbname=${database}`, '--no-psqlrc', '--no-password', '--quiet', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1',
-      ...commands.flatMap(command => ['-c', command])], env, timeout, { quiet: true });
+      ...args], env, timeout, { quiet: true, ...options });
+    const stackAdminFor = (database, timeout, ...commands) =>
+      stackPsql(database, 'supabase_admin', timeout, commands.flatMap(command => ['-c', command]));
     const stackAdmin = (...commands) => stackAdminFor('postgres', 15000, ...commands);
-    await db.connect();
-    try {
+    await withDatabase(async db => {
       const history = await db.query("select to_regclass('supabase_migrations.schema_migrations') as history");
       if (history.rows[0].history) {
         const before = await db.query('select count(*)::int as n from supabase_migrations.schema_migrations');
@@ -725,61 +750,99 @@ async function qualify(diagnostic) {
       // The disposable fixture uses the registered schedules without launching background jobs.
       if (disposableShard) await disableHostedWalInitZero(stackAdmin);
       await timed('cron-pause', () => configureHostedDatabase(stackAdmin, db, disposableShard));
-      const versions = migrationInventory(fs.readdirSync('supabase/migrations'));
-      fs.rmdirSync(path.join(sb, 'migrations'));
-      fs.symlinkSync(path.join(root, 'supabase/migrations'), path.join(sb, 'migrations'), 'dir');
-      diskFloor(dockerRoot);
-      // The pinned CLI reuses one connection and batches statements per file, retaining migration history.
-      const files = fs.readdirSync('supabase/migrations').filter(name => name.endsWith('.sql')).sort();
-      const progress = migrationProgress(files, summary);
-      let migrationError;
+    });
+    const source = path.join(root, 'supabase/migrations');
+    const target = path.join(sb, 'migrations');
+    const files = fs.readdirSync(source).filter(name => name.endsWith('.sql')).sort();
+    const versions = migrationInventory(files);
+    const batches = testRollbacks ? rollbackBatches(files) : [{ files }];
+    if (testRollbacks) {
+      await checked('docker', ['cp', rollbackDir, databaseContainer + ':' + containerDir], env, 15000);
+    } else {
+      fs.rmdirSync(target);
+      fs.symlinkSync(source, target, 'dir');
+    }
+    diskFloor(dockerRoot);
+
+    // Keep one verified forward history while testing committed inverses on disposable copies.
+    const progress = migrationProgress(files, summary);
+    const cloneAdmin = hostedTemplateAdmin(summary, (timeout, ...commands) => stackAdminFor('template1', timeout, ...commands));
+    let migrationError;
+    let replayError;
+    let replayMs = 0;
+    try {
+      await timed('migrations', async () => {
+        for (const batch of batches) {
+          diagnostic.stage = 'migrations';
+          if (testRollbacks) {
+            for (const file of batch.files) fs.copyFileSync(path.join(source, file), path.join(target, file));
+          }
+          const replayStartedAt = Date.now();
+          try {
+            await checked(cli, ['migration', 'up', '--local', '--workdir', temp], cliEnv, 150 * 60000, {
+              onLine: progress.line, idleMs: 10 * 60000,
+              idleMessage: () => `No migration completed for 10 minutes; in progress: ${summary.currentMigration || '(connecting)'}`,
+            });
+          } catch (error) {
+            migrationError = error;
+            await recordMigrationDeadlock(error, { query: (...args) => withDatabase(db => db.query(...args)) },
+              () => checked('docker', ['logs', '--tail', '300', databaseContainer], env, 10000,
+                { quiet: true, includeStderr: true }), diagnostic);
+            throw error;
+          } finally {
+            replayMs += Date.now() - replayStartedAt;
+          }
+          if (batch.suite) {
+            const scratch = 'rollback_checkpoint';
+            await timed('rollback-snapshot:' + versions[batch.end - 1], () =>
+              snapshotHostedDatabase({ checked, env, admin: cloneAdmin, dockerRoot, project, summary }, scratch));
+            diagnostic.stage = 'rollback-boundary:' + versions[batch.end - 1];
+            await runRollbackSuite(batch.suite, versions.slice(0, batch.end),
+              (...args) => stackPsql(scratch, 'postgres', 15000, ['-v', 'VERBOSITY=verbose', ...args],
+                { printQuietFailure: false }), timed);
+            await dropHostedDatabases(summary, cloneAdmin, [scratch]);
+          }
+        }
+      });
+    } catch (error) {
+      replayError = error;
+      throw error;
+    } finally {
+      let applied;
       try {
-        await timed('migrations', () => checked(cli, ['migration', 'up', '--local', '--workdir', temp], cliEnv, 150 * 60000, {
-          onLine: progress.line, idleMs: 10 * 60000,
-          idleMessage: () => `No migration completed for 10 minutes; in progress: ${summary.currentMigration || '(connecting)'}`,
-        }));
+        applied = (await stackAdmin('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version'))
+          .trim().split(/\s+/).filter(Boolean);
       } catch (error) {
-        migrationError = error;
-        await recordMigrationDeadlock(error, db, () => checked('docker', ['logs', '--tail', '300', databaseContainer], env, 10000,
-          { quiet: true, includeStderr: true }), diagnostic);
-        throw error;
+        summary.migrations = 'UNKNOWN';
+        summary.firstFailingMigration = summary.currentMigration || null;
+        if (!replayError) throw error;
       }
-      finally {
-        let applied;
-        try { applied = await db.query('select version from supabase_migrations.schema_migrations order by version'); }
-        catch (error) {
-          summary.migrations = 'UNKNOWN';
-          summary.firstFailingMigration = summary.currentMigration || null;
-          if (!migrationError) throw error;
-        }
-        if (applied) {
-          summary.migrations = applied.rows.length;
-          summary.migrationTotal = versions.length;
-          const replayMs = summary.stages.find(s => s.name === 'migrations').durationMs;
-          console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
-          summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
-          summary.migrationFailed = migrationError && summary.currentMigration && summary.migrations < versions.length ? 1 : 0;
-          summary.migrationNotRun = versions.length - summary.migrations - summary.migrationFailed;
-          summary.firstFailingMigration = summary.migrationFailed ? files[summary.migrations] : null;
-          if (summary.migrationFailed) console.error(`First failing migration: ${summary.firstFailingMigration}`);
-          if (!migrationError && JSON.stringify(applied.rows.map(row => row.version)) !== JSON.stringify(versions)) throw new Error('Applied migration stamps do not match the complete source inventory');
-        }
+      if (applied) {
+        summary.migrations = applied.length;
+        summary.migrationTotal = versions.length;
+        console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
+        summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
+        summary.migrationFailed = migrationError && summary.currentMigration && summary.migrations < versions.length ? 1 : 0;
+        summary.migrationNotRun = versions.length - summary.migrations - summary.migrationFailed;
+        summary.firstFailingMigration = summary.migrationFailed ? files[summary.migrations] : null;
+        if (summary.firstFailingMigration) console.error(`First failing migration: ${summary.firstFailingMigration}`);
+        if (!replayError && JSON.stringify(applied) !== JSON.stringify(versions)) throw new Error('Applied migration stamps do not match the complete source inventory');
       }
-      console.log(`Fresh migration replay: ${versions.length} files`);
-      summary.currentMigration = null;
-      diagnostic.stage = 'cron-pause-proof';
-      summary.cron = JSON.parse(await stackAdmin(`SELECT json_build_object(
-        'launch', current_setting('cron.launch_active_jobs'), 'logRun', current_setting('cron.log_run'),
-        'active', (SELECT count(*) FROM cron.job WHERE active AND database = current_database()),
-        'runs', (SELECT count(*) FROM cron.job_run_details WHERE database = current_database()))`));
-      if (summary.cron.launch !== 'off' || summary.cron.logRun !== 'on' || summary.cron.runs !== 0) {
-        throw new Error('pg_cron launch isolation failed during migration replay');
-      }
-      console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
-      // Use the migration login so new leaves have the same owner as the RLS helper.
-      if (shard) await timed('partition-lookback', () =>
-        db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8')));
-    } finally { await db.end(); }
+    }
+    console.log(`Fresh migration replay: ${versions.length} files`);
+    summary.currentMigration = null;
+    diagnostic.stage = 'cron-pause-proof';
+    summary.cron = JSON.parse(await stackAdmin(`SELECT json_build_object(
+      'launch', current_setting('cron.launch_active_jobs'), 'logRun', current_setting('cron.log_run'),
+      'active', (SELECT count(*) FROM cron.job WHERE active AND database = current_database()),
+      'runs', (SELECT count(*) FROM cron.job_run_details WHERE database = current_database()))`));
+    if (summary.cron.launch !== 'off' || summary.cron.logRun !== 'on' || summary.cron.runs !== 0) {
+      throw new Error('pg_cron launch isolation failed during migration replay');
+    }
+    console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
+    // Use the migration login so new leaves have the same owner as the RLS helper.
+    if (shard) await timed('partition-lookback', () =>
+      withDatabase(db => db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8'))));
     if (shard) {
       const templateAdmin = hostedTemplateAdmin(summary,
         (timeout, ...commands) => stackAdminFor('template1', timeout, ...commands));
@@ -920,6 +983,16 @@ function saveFailure(diagnostic, error, secrets) {
   fs.writeFileSync(`ci-reports/${process.env.PGTAP_SHARD ? 'pgtap' : 'backend'}-diagnostic.json`, `${JSON.stringify(diagnostic, null, 2)}\n`);
 }
 async function main() {
+  const [command, role] = process.argv.slice(2);
+  if (command === 'image-cache-key' || command === 'image-cache-warm') {
+    const pins = hostedServicePins();
+    if (!completePins(pins)) throw new Error('PIN_NEEDED: hosted service image digest set incomplete');
+    const pin = pins.find(row => row.role === role) ?? hostedPgtapPins(pins).find(row => row.role === role);
+    if (!pin) throw new Error('Unrecognized hosted database service image role');
+    if (command === 'image-cache-key') console.log(imageCacheKey(pin));
+    else await warmImageArchive(pin, process.env.RUNNER_TEMP);
+    return;
+  }
   const diagnostic = { sha: process.env.GITHUB_SHA || 'unknown', stage: 'image-preflight', imagePolicy: { decision: 'not_evaluated' } };
   try { await qualify(diagnostic); }
   catch (error) {
@@ -928,4 +1001,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };

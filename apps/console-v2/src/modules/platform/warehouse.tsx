@@ -29,7 +29,7 @@ import {
 } from '@/lib/api';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 
 // W11-3 schema-drift remediation (PLATFORM §10) — TransferRow is now backed
@@ -1907,8 +1907,10 @@ export function WarehouseModule() {
     });
   };
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('task', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('task') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || transfersQuery.isLoading || openedFocusRef.current === focus) return;
     const hold = seed?.warehouse_exception_hold.find(
       (row) => row.supervisor_approval_task_id === focus || row.id === focus,
@@ -1923,7 +1925,7 @@ export function WarehouseModule() {
     if (!transfer) return;
     openedFocusRef.current = focus;
     openTransferDrawer(transfer);
-  }, [seed, transfers, transfersQuery.isLoading]);
+  }, [focusParam, seed, transfers, transfersQuery.isLoading]);
 
   useEffect(() => {
     if (!openTransferId || !drawer.isOpen) return;

@@ -7,7 +7,8 @@ import supabase from '../ops/workspace/supabase-api.js';
 import preview from '../ops/workspace/preview-project.js';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import { insertSyntheticShipment } from './dev-synthetic-fixture.cjs';
-import { journeyAccounts, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
+import { accountKeys, journeyAccounts, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
+import { stagingTarget } from './stg-database.cjs';
 
 const config = new URL('../../config/dev/', import.meta.url);
 const recipientPins = [
@@ -344,6 +345,87 @@ function encrypt(credentials, recipients) {
   return encrypted.stdout;
 }
 
+async function sweepContext(env, projectUrl) {
+  const projectRef = env.SUPABASE_PROJECT_REF;
+  const token = env.SUPABASE_ACCESS_TOKEN;
+  mask(token);
+  mask(projectRef);
+  const management = `${supabase.getSupabaseMgmtUrl()}/v1/projects/${projectRef}`;
+  const managementHeaders = { authorization: `Bearer ${token}` };
+  const authConfig = await request(`${management}/config/auth`, managementHeaders, 'auth_config');
+  const emailEnabled = authConfig?.external_email_enabled;
+  console.log(`password_sign_in=${emailEnabled === true ? 'enabled' : emailEnabled === false ? 'disabled' : 'unknown'}`);
+  requireSweep(emailEnabled === true, 'password_sign_in');
+
+  const keys = await request(`${management}/api-keys?reveal=true`, managementHeaders, 'service_key_read');
+  const serviceKeys = keys.filter(row => row.name === 'service_role');
+  requireSweep(serviceKeys.length === 1, 'service_key_read');
+  const serviceKey = serviceKeys[0].api_key;
+  mask(serviceKey);
+  const claims = JSON.parse(Buffer.from(serviceKey.split('.')[1], 'base64url'));
+  requireSweep(claims.role === 'service_role' && claims.ref === projectRef, 'service_key_binding');
+
+  const authHeaders = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
+  const authUsers = `${projectUrl}/auth/v1/admin/users`;
+  const query = (sql, parameters, reason, readOnly = false) => request(
+    `${management}/database/query`, managementHeaders, reason, 'POST',
+    { query: sql, parameters, read_only: readOnly },
+  );
+  return { authUsers, authHeaders, query, projectRef };
+}
+
+async function seedJourneyFixtures(projectRef, query, protectedAccounts) {
+  const { suffix, organizationKey, senderKey, shipmentKey } = sweepFixtureKeys(projectRef);
+  const recipientKey = createHash('sha256').update(`dev-design-sweep-recipient:${shipmentKey}`).digest('hex').slice(0, 32);
+  // NANPA reserves 555-0100 through 555-0199 as fictitious, non-working numbers.
+  const lineNumber = 100 + Number.parseInt(recipientKey.slice(0, 8), 16) % 100;
+  // Assembled from parts so no phone-shaped literal sits in the source.
+  const fictitiousPrefix = ['+1', '202', '555', '0'].join('');
+  const { organizationId, senderId } = await provisionFixture(query, {
+    namespace: 'design-sweep', name: 'Design sweep', suffix, organizationKey, senderKey, shipmentKeys: [shipmentKey],
+    recipient: { key: recipientKey, phone: `${fictitiousPrefix}${lineNumber}` },
+  });
+  if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
+  return { organizationId, senderId, reference: shipmentKey.toUpperCase(), phoneLast3: String(lineNumber) };
+}
+
+async function provisionJourneyIdentities(context, { organizationId, senderId }, accountKeys, protectedAccounts, createdOwners) {
+  const { query } = context;
+  const { suffix } = sweepFixtureKeys(context.projectRef);
+  const credentials = {};
+  for (const accountKey of accountKeys) {
+    const key = Object.hasOwn(roles, accountKey) ? accountKey : 'sender_user';
+    const role = roles[key];
+    const account = protectedAccounts?.[accountKey];
+    if (role.provisionTenantRole) {
+      // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
+      const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
+      await ensureTenantRole(query, organizationId, key, role.required, previous);
+    }
+    const provisioned = await provisionIdentity(context, {
+      ...role, key, accountKey, organizationId, scopeId: role.scope === 'sender' ? account?.scopeId ?? senderId : null,
+      email: account?.email ?? sweepEmail(accountKey, suffix), password: account?.password,
+      fullName: `Design sweep ${key}`, marker: sweepMarker, rotatePassword: true,
+    }, createdOwners);
+    credentials[accountKey] = account ?? provisioned;
+  }
+  return credentials;
+}
+
+export async function provisionStagingJourneys(env) {
+  requireSweep(env.DEPLOY_ENV === 'stg' && env.RUNNER_ENVIRONMENT === 'github-hosted' && !env.SUPABASE_MGMT_URL,
+    'staging_journey_context');
+  await stagingTarget(env);
+  const projectRef = env.SUPABASE_PROJECT_REF;
+  const projectUrl = preview.buildSupabaseProjectUrl(projectRef);
+  const context = await sweepContext(env, projectUrl);
+  const passwords = Object.fromEntries(accountKeys.map(key => [key, randomBytes(32).toString('base64url') + 'aA0!']));
+  const accounts = journeyAccounts(projectRef, JSON.stringify(passwords));
+  const fixture = await seedJourneyFixtures(projectRef, context.query, accounts);
+  await provisionJourneyIdentities(context, fixture, accountKeys, accounts, []);
+  return { accounts, reference: fixture.reference, phoneLast3: fixture.phoneLast3 };
+}
+
 export async function provisionSweep(env, recipientDirectory = fileURLToPath(config)) {
   requireSweep(env.GITHUB_ACTIONS === 'true' && env.DEPLOY_ENV === 'dev' &&
     env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main' &&
@@ -372,51 +454,16 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
   const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
     ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)
     : null;
-  const token = env.SUPABASE_ACCESS_TOKEN;
-  mask(token);
-  mask(projectRef);
-  const management = `${supabase.getSupabaseMgmtUrl()}/v1/projects/${projectRef}`;
-  const managementHeaders = { authorization: `Bearer ${token}` };
-  const authConfig = await request(`${management}/config/auth`, managementHeaders, 'auth_config');
-  const emailEnabled = authConfig?.external_email_enabled;
-  console.log(`password_sign_in=${emailEnabled === true ? 'enabled' : emailEnabled === false ? 'disabled' : 'unknown'}`);
-  requireSweep(emailEnabled === true, 'password_sign_in');
-
-  const keys = await request(`${management}/api-keys?reveal=true`, managementHeaders, 'service_key_read');
-  const serviceKeys = keys.filter(row => row.name === 'service_role');
-  requireSweep(serviceKeys.length === 1, 'service_key_read');
-  const serviceKey = serviceKeys[0].api_key;
-  mask(serviceKey);
-  const claims = JSON.parse(Buffer.from(serviceKey.split('.')[1], 'base64url'));
-  requireSweep(claims.role === 'service_role' && claims.ref === projectRef, 'service_key_binding');
-
-  const authHeaders = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
-  const authUsers = `${projectUrl}/auth/v1/admin/users`;
-  const query = (sql, parameters, reason, readOnly = false) => request(
-    `${management}/database/query`, managementHeaders, reason, 'POST',
-    { query: sql, parameters, read_only: readOnly },
-  );
-  const { suffix, organizationKey, senderKey, shipmentKey } = sweepFixtureKeys(projectRef);
-  const recipientKey = createHash('sha256').update(`dev-design-sweep-recipient:${shipmentKey}`).digest('hex').slice(0, 32);
-  // NANPA reserves 555-0100 through 555-0199 as fictitious, non-working numbers.
-  const lineNumber = 100 + Number.parseInt(recipientKey.slice(0, 8), 16) % 100;
-  // Assembled from parts so no phone-shaped literal sits in the source.
-  const fictitiousPrefix = ['+1', '202', '555', '0'].join('');
-  const { organizationId, senderId } = await provisionFixture(query, {
-    namespace: 'design-sweep', name: 'Design sweep', suffix, organizationKey, senderKey, shipmentKeys: [shipmentKey],
-    recipient: { key: recipientKey, phone: `${fictitiousPrefix}${lineNumber}` },
-  });
-  if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
-
-  const accountKeys = protectedAccounts ? Object.keys(protectedAccounts) : roleKeys;
-  const context = { authUsers, authHeaders, query };
+  const context = await sweepContext(env, projectUrl);
+  const fixture = await seedJourneyFixtures(projectRef, context.query, protectedAccounts);
+  const provisionedKeys = protectedAccounts ? Object.keys(protectedAccounts) : roleKeys;
   const credentials = {};
   const createdOwners = [];
   let ownerEnvelope;
   try {
     if (env.SWEEP_OWNER_ACCOUNTS === 'true') {
       const fixture = ownerFixture(projectRef);
-      const owner = await provisionFixture(query, fixture);
+      const owner = await provisionFixture(context.query, fixture);
       const ownerCredentials = {};
       for (const [label, role] of Object.entries(ownerRoles)) {
         const account = await provisionIdentity(context, {
@@ -431,22 +478,7 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
         ownerEnvelope = encrypt(ownerCredentials, [recipients[0]]).toString('base64');
       }
     }
-    for (const accountKey of accountKeys) {
-      const key = Object.hasOwn(roles, accountKey) ? accountKey : 'sender_user';
-      const role = roles[key];
-      const account = protectedAccounts?.[accountKey];
-      if (role.provisionTenantRole) {
-        // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
-        const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
-        await ensureTenantRole(query, organizationId, key, role.required, previous);
-      }
-      const provisioned = await provisionIdentity(context, {
-        ...role, key, accountKey, organizationId, scopeId: role.scope === 'sender' ? account?.scopeId ?? senderId : null,
-        email: account?.email ?? sweepEmail(accountKey, suffix), password: account?.password,
-        fullName: `Design sweep ${key}`, marker: sweepMarker, rotatePassword: true,
-      }, createdOwners);
-      credentials[accountKey] = account ?? provisioned;
-    }
+    Object.assign(credentials, await provisionJourneyIdentities(context, fixture, provisionedKeys, protectedAccounts, createdOwners));
     if (ownerEnvelope) credentials.owner_accounts_cms = ownerEnvelope;
     const encrypted = encrypt(credentials, recipients);
     writeFileSync(join(env.RUNNER_TEMP, 'dev-sweep-credentials.cms'), encrypted, { flag: 'wx', mode: 0o600 });
@@ -454,8 +486,8 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     await cleanNewOwners(context, createdOwners);
     throw error;
   }
-  console.log(`users_ready=${accountKeys.length}`);
-  console.log(`roles=${accountKeys.join(',')}`);
+  console.log(`users_ready=${provisionedKeys.length}`);
+  console.log(`roles=${provisionedKeys.join(',')}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -111,7 +111,7 @@ export function DraftDiff({
         <span className="text-xs text-ui-muted">
           {t("changes", { count: changeCount })}
         </span>
-        <label className="flex items-center gap-1 text-[10px] text-ui-muted">
+        <label className="flex items-center gap-1 text-xs text-ui-muted">
           <input
             type="checkbox"
             checked={showEqual}
@@ -133,13 +133,13 @@ export function DraftDiff({
           <tbody>
             {filtered.map((line) => (
               <tr key={line.key} className={STATUS_BG[line.status]}>
-                <td className="max-w-[160px] truncate px-2 py-0.5 font-mono text-[10px] text-ui-muted">
+                <td className="max-w-[160px] truncate px-2 py-0.5 font-mono text-xs text-ui-muted">
                   {line.key}
                 </td>
-                <td className="max-w-[120px] truncate px-2 py-0.5 font-mono text-[10px]">
+                <td className="max-w-[120px] truncate px-2 py-0.5 font-mono text-xs">
                   {line.left}
                 </td>
-                <td className="max-w-[120px] truncate px-2 py-0.5 font-mono text-[10px]">
+                <td className="max-w-[120px] truncate px-2 py-0.5 font-mono text-xs">
                   {line.right}
                 </td>
               </tr>
