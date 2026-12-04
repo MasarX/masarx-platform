@@ -8,6 +8,7 @@ const { parse } = require('yaml');
 const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile } = require('./integration.cjs');
+const { rollbackFiles } = require('./rollback.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -166,9 +167,9 @@ function ciCoverage(files, quarantine) {
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
   step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  // Both locales list the same files, so these values only satisfy the pull request guard for listing.
+  // The locales share a file inventory, so list once using the merge-group context.
   const sweepEnv = {
-    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', RUNNER_ENVIRONMENT: 'github-hosted',
+    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'merge_group', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
   addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
@@ -207,6 +208,8 @@ function ciCoverage(files, quarantine) {
   }));
   covered.add(devConfig);
 
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  addFiles(covered, rollbackFiles);
   step('database-pgtap', 'node scripts/ci-hosted/backend.cjs');
   const tapDir = 'supabase/tests/pgtap';
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;

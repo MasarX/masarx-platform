@@ -597,6 +597,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     session_expired_action: "تسجيل الدخول مجددًا",
   },
   auth: {
+    signupEmailLabel: "بريد العمل",
+    signupEmailPlaceholder: "account@example.com",
     signupBrowser: "تقدّم للعمل كسائق في المتصفح",
     signupPending: "إرسال الطلب لا يعني الموافقة. عُد إلى هنا لتسجيل الدخول بعد الموافقة على حسابك.",
     signupUnavailable: "طلبات الانضمام كسائق غير متاحة حاليًا.",

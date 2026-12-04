@@ -14,6 +14,7 @@ if (!DATABASE_URL) {
 
 const pool = new Pool({ connectionString: DATABASE_URL });
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by the bounded event and decision polls.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const fetchOne = async (sql, params = []) => {
@@ -31,6 +32,7 @@ const waitForDomainEvent = async (domainEventId, timeoutMs = 10000) => {
       [domainEventId]
     );
     if (row) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the exact event row.
     await sleep(200);
   }
   return null;
@@ -46,6 +48,7 @@ const waitForDomainEventTerminal = async (domainEventId, timeoutMs = 20000) => {
       [domainEventId]
     );
     if (row && ['completed', 'failed', 'skipped'].includes(row.status)) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the event's terminal status.
     await sleep(250);
   }
   return fetchOne(
@@ -69,6 +72,7 @@ const waitForDecision = async (domainEventId, timeoutMs = 5000) => {
       [domainEventId]
     );
     if (row) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the event decision.
     await sleep(200);
   }
   return null;

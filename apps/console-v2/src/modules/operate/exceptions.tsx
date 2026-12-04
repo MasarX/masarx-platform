@@ -42,7 +42,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 // W54-C — strict canonical lookup resolver for chip tone (NO inline ternaries).
 import { lookupRow } from '@/lib/api';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
 
@@ -372,8 +372,10 @@ export function ExceptionsModule() {
     });
   }
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('task', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('task') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || isLoading || openedFocusRef.current === focus) return;
     const match = tasks.find(
       (task) =>
@@ -385,7 +387,7 @@ export function ExceptionsModule() {
     if (!match) return;
     openedFocusRef.current = focus;
     openExceptionDrawer(match);
-  }, [isLoading, tasks]);
+  }, [focusParam, isLoading, tasks]);
 
   // Resolution controls are rendered in the drawer body so Browser/IAB clicks
   // exercise the same visible workflow without competing with the status rail.
@@ -606,7 +608,7 @@ export function ExceptionsModule() {
   }
 
   function ExceptionDetail({ task }: { task: TaskRow }) {
-    const t = useT();
+    const { t, fmtNumber } = useI18n();
     const openLinkedShipment = () => {
       if (!task.shipment_id) {
         pushToast(t('exceptions.errors.noShipment'), 'warn');
@@ -618,7 +620,7 @@ export function ExceptionsModule() {
       { key: 'task_id', label: t('exceptions.detail.taskId'), value: task.task_id, mono: true, editable: false },
       { key: 'task_type', label: t('exceptions.detail.type'), value: task.task_type, lookup: 'task_type' },
       { key: 'shipment_id', label: t('exceptions.detail.shipment'), value: task.shipment_id ?? '—', mono: true },
-      { key: 'attempt_count', label: t('exceptions.detail.attempt'), value: String(task.attempt_count ?? 0), mono: true },
+      { key: 'attempt_count', label: t('exceptions.detail.attempt'), value: fmtNumber(task.attempt_count ?? 0), mono: true },
       { key: 'sla_due_at', label: t('exceptions.detail.slaDue'), value: fmtDateTime(task.sla_due_at, NUMERIC_DATE_TIME) },
       { key: 'status', label: t('exceptions.detail.status'), value: task.status, lookup: 'task_status' },
     ];

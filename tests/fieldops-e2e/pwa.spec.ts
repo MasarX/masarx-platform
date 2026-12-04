@@ -16,7 +16,7 @@ test("FieldOps web shell is installable and fits a mobile viewport", async ({ pa
   for (const icon of manifest.icons) {
     expect((await page.request.get(new URL(icon.src, page.url()).href)).ok()).toBe(true);
   }
-  expect(await page.locator('link[rel="apple-touch-icon"]').count()).toBe(1);
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveCount(1);
   await expect.poll(() => page.evaluate(() =>
     document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope)).toBe(baseURL);

@@ -51,6 +51,7 @@ export async function readInviteFromLocalMailbox(params: {
     } else if (response.status !== 404) {
       throw new Error(`invite test mailbox returned HTTP ${response.status}`);
     }
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for invite-specific mail.
     await new Promise((resolve) => setTimeout(resolve, 500));
   } while (Date.now() < deadline);
   throw new Error("fresh invite-bound acceptance mail was not delivered within 30 seconds");

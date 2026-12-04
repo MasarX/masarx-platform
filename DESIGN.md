@@ -6,9 +6,9 @@ This file is the look-and-feel contract. Sections 1–8 describe the shipped imp
 
 | Surface | Shipped entry points |
 | --- | --- |
-| Console V2 | The newer operator workbench. Its router maps supported legacy locations to V2 modules. The root script `dev:console:v2` selects it. `apps/console-v2/src/App.tsx`, `apps/console-v2/src/lib/legacy-routes.ts`, `package.json` |
-| Next.js console and portal | Both remain runnable. `dev:console` and `dev:console:legacy` select the Next.js console. Console and portal both use `createRootLayout` and the same shared UI package. The console requires authentication by default and the portal layout uses optional authentication. `package.json`, `apps/console/app/layout.tsx`, `apps/portal/app/layout.tsx`, `apps/shared/app-layout.tsx` |
-| Landing and public tracking | Standalone HTML, CSS and JavaScript with their own components and tokens. `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/track.html`, `docs/marketing/landing-v2/app.css`, `docs/marketing/landing-v2/app.js` |
+| Console V2 | The single operator console. Its router maps supported legacy locations to V2 modules. The root script `dev:console:v2` selects it. `apps/console-v2/src/App.tsx`, `apps/console-v2/src/lib/legacy-routes.ts`, `package.json` |
+| Next.js console and portal | Both remain runnable. The Next.js console retires once Console V2 covers its core jobs on DEV. `dev:console` and `dev:console:legacy` select the Next.js console. Console and portal both use `createRootLayout` and the same shared UI package. The console requires authentication by default and the portal layout uses optional authentication. `package.json`, `apps/console/app/layout.tsx`, `apps/portal/app/layout.tsx`, `apps/shared/app-layout.tsx`, [#404](https://github.com/MasarX/masarx-platform/issues/404), [#1692](https://github.com/MasarX/masarx-platform/issues/1692) |
+| Landing and public tracking | Standalone HTML, CSS and JavaScript. Both pages use Landing components and token overrides today. [#1692](https://github.com/MasarX/masarx-platform/issues/1692) tracks the remaining visual differences from Console V2. `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/track.html`, `docs/marketing/landing-v2/app.css`, `docs/marketing/landing-v2/app.js` |
 
 FieldOps theme files define light and dark semantic colors, radii and platform font stacks, with a system-mode resolver. The V2 theme files define light, dark and high-visibility (`hivis`, the default) palettes, typography, spacing, radii, dimensions and shadows. `apps/fieldops/src/mobile-theme.ts`, `apps/fieldops/src/mobile-theme-stylesheet.ts`, `apps/fieldops/src/mobile-v2-themes.ts`
 
@@ -70,7 +70,7 @@ Both `globals.css` files import the shared stylesheet, which imports the `--ui-*
 
 ### Console V2 to shared token mapping
 
-Console V2 keeps its own palette, type, radii and motion as a deliberate per-surface design, so the values below differ by design. Its label designer keeps the shared `--ui-*` tokens. A change to either side updates this table. Values use each file's own notation: OKLCH channels for Console V2 and RGB channels for the shared tokens. `apps/console-v2/src/styles/tokens.css`, `packages/ui/src/tokens.css` ([#162](https://github.com/MasarX/masarx-platform/issues/162))
+Console V2's tokens define the reference look. The shared UI, Landing and public tracking tokens converge to them. Each difference in the table is a known gap tracked in [#1692](https://github.com/MasarX/masarx-platform/issues/1692). The label designer currently uses the shared `--ui-*` tokens. A change to either side updates this table. Values use each file's own notation: OKLCH channels for Console V2 and RGB channels for the shared tokens. `apps/console-v2/src/styles/tokens.css`, `packages/ui/src/tokens.css` ([#162](https://github.com/MasarX/masarx-platform/issues/162))
 
 | Console V2 token | Shared counterpart | Console V2 light / dark (OKLCH) | Shared light / dark (RGB) |
 | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 | Area | Shipped behavior |
 | --- | --- |
-| Focus and landmarks | Shared UI controls use one keyboard focus ring, `focusRingClasses`: full-opacity accent with a 2px paper offset, at least 3:1 on paper and surface in both themes (`tests/unit/shared-focus-ring.test.ts`). The base input, select and textarea rule in `packages/ui/src/styles.css` and the combobox's `focus-within` ring repeat it as literals for Tailwind. `tests/unit/shared-focus-ring-usage.test.ts` rejects a focus ring in shared UI or the web apps that uses another colour or an opacity suffix, or falls below 3:1. The shared shell provides a skip link. V2 uses `:focus-visible` with `--focus-ring` and one translated skip link to main, rendered by the shell; `index.html` has none. Landing has a skip link and visible button/map focus outlines. `packages/ui/src/button.tsx`, `packages/ui/src/form-classes.ts`, `packages/ui/src/app-shell.tsx`, `apps/console-v2/src/styles/base.css`, `apps/console-v2/src/shell/AppShell.tsx`, `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/app.css` |
+| Focus and landmarks | Shared UI controls use one keyboard focus ring, `focusRingClasses`: full-opacity accent with a 2px paper offset, at least 3:1 on paper and surface in both themes (`tests/unit/shared-focus-ring.test.ts`). The base input, select and textarea rule in `packages/ui/src/styles.css` and the combobox's `focus-within` ring repeat it as literals for Tailwind. `tests/unit/shared-focus-ring-usage.test.ts` rejects a focus ring in shared UI or the web apps that uses another colour or an opacity suffix, or falls below 3:1. The shared shell provides a skip link. V2 uses `:focus-visible` with `--focus-ring` and one translated skip link to main, rendered by the shell; `index.html` has none. Landing has a skip link and visible button/map focus outlines. Its skip link and other in-page links move keyboard focus to their target, so the next Tab continues there (`tests/landing-e2e/landing-in-page-link-focus.spec.ts`). `packages/ui/src/button.tsx`, `packages/ui/src/form-classes.ts`, `packages/ui/src/app-shell.tsx`, `apps/console-v2/src/styles/base.css`, `apps/console-v2/src/shell/AppShell.tsx`, `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/app.css` |
 | Labels and announcements | Shared fields wire invalid/error descriptions and the combobox exposes expanded and active-option state. Shared loading and empty views use polite status. V2 labels table selection/actions, announces toasts, and announces `StateView` loading through polite status and errors through an alert. Landing uses labels, navigation `aria-expanded` and polite form status. `packages/ui/src/input.tsx`, `packages/ui/src/combobox.tsx`, `packages/ui/src/loading-state.tsx`, `packages/ui/src/empty-state.tsx`, `apps/console-v2/src/components/DataTable.tsx`, `apps/console-v2/src/components/Toast.tsx`, `apps/console-v2/src/components/StateView.tsx`, `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/app.js` |
 | Keyboard | Radix-backed dialogs/drawers provide keyboard dismissal and focus management. Shared shortcuts ignore editable targets and IME composition. V2 uses keyboard navigation in the command palette. Landing's expanded tracking map handles Escape, sets initial focus and restores focus on close. A tracking stage change that hides the focused control moves focus to the new stage's `tabindex="-1"` heading. `packages/ui/src/modal.tsx`, `packages/ui/src/drawer.tsx`, `packages/ui/src/hooks/use-keyboard-shortcuts.ts`, `apps/console-v2/src/components/Palette.tsx`, `docs/marketing/landing-v2/app.js` |
 | Target size | V2 compact icon buttons (table row actions, table group menu, dashboard widget edit actions) are 24 by 24 CSS px, the WCAG 2.2 AA 2.5.8 minimum. `apps/console-v2/tests/a11y/target-size.a11y.spec.ts` measures the rendered row and widget actions. |
@@ -174,7 +174,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ### Tokens and components
 
-- Use each surface's existing semantic tokens and shared components, and keep equivalent controls, states and interactions consistent across console, portal and landing.
+- Use Console V2 reference tokens or shared tokens mapped to them for new and changed web UI. Do not add token values specific to one web app. Use shared components and keep equivalent controls, states and interactions consistent across console, portal and landing as described in [section 2](#2-tokens)
 - Keep hard-coded design colors, sizes and fonts in the surface's token files. Reference tokens or existing scale utilities from component code. Use the FieldOps token lint rules as precedent. `config/tooling/eslint.fieldops.js`
 - Document every new token or shared component in `DESIGN.md` in the same PR.
 
@@ -197,7 +197,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Format every date, time and number with the app's i18n formatter. Never use `toLocale*([])` or the browser default.
 - Keep identifiers in Latin characters.
 - In RTL, mirror forward and back arrows and chevrons in the shared icon component, never in callers. Never mirror vertical or non-directional icons. FieldOps V2 lists them in `MOBILE_V2_ICON_MIRRORS_RTL` in `apps/fieldops/src/mobile-v2-icon-specs.ts`.
-- Never track Arabic text: Arabic letters join, and letter spacing pulls them apart. FieldOps renders text through the `Text` that `createFieldOpsText` in `apps/fieldops/src/mobile-v2-text.tsx` builds from each file's own React Native `Text`; it sets zero letter spacing on any run that contains Arabic letters. Latin text and digits keep their tracking.
+- Never track Arabic text: Arabic letters join, and letter spacing pulls them apart. FieldOps renders text through the `Text` that `createFieldOpsText` in `apps/fieldops/src/mobile-v2-text.tsx` builds from each file's own React Native `Text`; it sets zero letter spacing on any run that contains Arabic letters. Landing and public tracking reset letter spacing on every `:lang(ar)` element with one rule in `docs/marketing/landing-v2/app.css`. Latin text and digits keep their tracking.
 - In RTL text, wrap every Latin, masked or mixed-direction value, such as IDs, masked names, times and amounts, in a plain `<bdi>`. Never force `direction: ltr`.
 
 ### Accessibility
@@ -238,9 +238,9 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Verify UI changes in CI or from preview artifacts, never by local runs or renders. This covers tests, lint, type checks, builds, screenshots, accessibility scans, speed measurements and sweep captures.
 - Once a UI change reaches DEV, check it there through the [signed-in DEV sweep](DELIVERY.md#signed-in-dev-sweep) before calling it done. A CI pass with a failing DEV check is a Bug in the test.
 - When a check named in this file has no CI job yet, add the job to the workflow in the PR that relies on it.
-- The pull request Ui Jest shard for signed-in captures runs the Next.js Console and Portal specs from `tests/e2e`. See [the delivery checks](DELIVERY.md#checks) for their routes and coverage.
+- The [full CI suite](DELIVERY.md#checks) runs Ui Jest shard 2 for the signed-in Next.js Console and Portal specs from `tests/e2e`.
 - These checks named in this file have no CI job yet:
-  - The ESLint configs in section 8 (Lint). No CI task runs ESLint. [#431](https://github.com/MasarX/masarx-platform/issues/431)
+  - The application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of Console, Console V2 and portal screens: rendered contrast, tab order and 24 by 24 pixel targets. Landing E2E covers only landing and public tracking. [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
   - Daily signed-in captures, coverage of other screens, and captures against a preview using the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
@@ -250,7 +250,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Have the Design lead run one daily sweep across roles, viewports, themes and states.
 - File each finding as an issue and revert a change that breaks a critical user journey.
 - Delegate the hands-on checks to a worker that reads the CI and preview artifacts and returns only the findings.
-- On pull request runs selected for UI inputs, the [CI workflow](.github/workflows/public-ci.yml) captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
+- In the [full CI suite](DELIVERY.md#checks), Ui Jest shard 2 captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
 - That shard captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
 - For a failed marker check, look for `SWEEP-FAIL` in the UI job log and read the `SWEEP-ERROR` lines beneath it for the Playwright assertion and any reported match count, timeout or browser error.
 - Sweep signed-in screens on dev only with the [synthetic sweep accounts](DELIVERY.md#signed-in-dev-sweep) and keep credentials out of logs, captures and issues.
@@ -262,8 +262,9 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ## 10. Known gaps
 
-2. Whether the landing follows a live OS theme change during a visit is not yet checked. The per-surface palettes are a design choice mapped in section 2. `docs/marketing/landing-v2/app.js` [#162](https://github.com/MasarX/masarx-platform/issues/162)
+2. Whether the landing follows a live OS theme change during a visit is not yet checked. `docs/marketing/landing-v2/app.js` [#162](https://github.com/MasarX/masarx-platform/issues/162)
 7. Shared reduced-motion handling is selective. The table shimmer, motion-safe overlays and the shared button's loading spinner respect it, while the print progress widget's spinner uses an unconditional spin utility. `packages/ui/src/styles.css`, `packages/ui/src/modal.tsx`, `packages/ui/src/button.tsx`, `packages/ui/src/print-progress-widget.tsx`. See also `docs/product/ux/i18n-rtl-a11y-requirements.md`.
 8. Console V2 disabled buttons use `var(--muted)`, which Console V2 never defines, so they keep the normal text colour instead of `--ink-3`. `apps/console-v2/src/styles/components.css`. [#508](https://github.com/MasarX/masarx-platform/issues/508)
+9. Portal, Landing, public tracking and the Next.js console still differ from the Console V2 look. [#1692](https://github.com/MasarX/masarx-platform/issues/1692)
 
 See also `docs/product/ux/console-portal-ia-ux-spec.md`, `docs/product/ux/console-portal-page-matrix.md` and `docs/frontend/ARCHITECTURE.md`.
