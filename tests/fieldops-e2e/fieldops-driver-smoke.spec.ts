@@ -410,24 +410,26 @@ test('counter staff release a queued pickup and read back the saved release', { 
     };
     await openQueue();
     await expect(page.getByRole('button', { name: `Select ${pickup.customer}` })).toBeVisible();
-    await page.getByRole('textbox', { name: 'Enter SMS OTP' }).fill(pickup.code);
+    const localizedCode = pickup.code.replace(/[0-9]/g, (digit: string) => '٠١٢٣٤٥٦٧٨٩'.charAt(Number(digit)));
+    await page.getByRole('textbox', { name: 'Enter SMS OTP' }).fill(localizedCode);
     const [response] = await Promise.all([
       page.waitForResponse(rpc('release_fieldops_hub_pickup_v1')),
-      page.getByRole('button', { name: 'Release 1 parcels' }).click(),
+      page.getByRole('button', { name: 'Release parcels (1)' }).click(),
     ]);
     expect(response.ok(), 'Release request succeeded').toBe(true);
     expect(await response.json()).toMatchObject({ ok: true, state: 'released', queue_id: pickup.queueId });
 
     await page.goto('/');
     await openQueue();
-    await expect(page.getByText('Queue empty', { exact: true })).toBeVisible();
+    await expect(page.getByText('No pickups waiting', { exact: true })).toBeVisible();
     await db.connect();
     const { rows: [saved] } = await db.query(`SELECT h.released_by = $2 AS correct_actor,
-      h.released_at IS NOT NULL AS released, d.decision_outcome AS outcome
+      h.released_at IS NOT NULL AS released, d.decision_outcome AS outcome, s.status AS shipment_status
       FROM public.fieldops_hub_pickups h JOIN public.decision_log d
         ON d.id = h.decision_log_id AND d.organization_id = h.organization_id
+      JOIN public.shipments s ON (s.id, s.client_id, s.organization_id) = (h.shipment_id, h.client_id, h.organization_id)
       WHERE h.id = $1`, [pickup.queueId, pickup.actor]);
-    expect(saved).toEqual({ correct_actor: true, released: true, outcome: 'released' });
+    expect(saved).toEqual({ correct_actor: true, released: true, outcome: 'released', shipment_status: 'delivered' });
     writeCase(artifactDir(), info.project.name, name, 'PASS', undefined, undefined, 'counter');
   } catch (error) {
     writeCase(artifactDir(), info.project.name, name, 'FAIL', undefined,

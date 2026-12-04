@@ -284,6 +284,7 @@ import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  normalizeHubPickupCode,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
@@ -421,6 +422,7 @@ import {
   useFieldopsPickupsRpc,
   useFieldopsConfirmRouteDepartureMutation,
   useFieldopsReleaseHubPickupMutation,
+  useFieldopsRetryHubPickupCodeMutation,
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
@@ -1678,6 +1680,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const requestWithdrawMutation = useFieldopsRequestWalletWithdrawMutation();
   const submitHoldDecisionMutation = useFieldopsSubmitHoldDecisionMutation();
   const releaseHubPickupMutation = useFieldopsReleaseHubPickupMutation();
+  const retryHubPickupCodeMutation = useFieldopsRetryHubPickupCodeMutation();
   const markReturnReceivedMutation = useFieldopsMarkReturnReceivedMutation();
   const [pickupReadbackPending, setPickupReadbackPending] = React.useState(false);
   const submitKycDocMutation = useFieldopsSubmitKycDocMutation();
@@ -4287,7 +4290,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                 : activeTabId === "mobile-returns"
                                   ? "Returns to hub"
                                   : activeTabId === "mobile-hub-pickup"
-                                    ? "Hub pickup desk"
+                                    ? strings.hubPickup.title
                                     : activeTabId === "mobile-hold"
                                       ? "Hold queue"
                                       : activeTabId === "mobile-cash-drop"
@@ -4380,7 +4383,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
                         const remaining = liveHubPickup.filter((q) => !hubPickupResolved.has(q.id)).length;
-                        return `${remaining} customer${remaining === 1 ? "" : "s"} waiting`;
+                        return strings.hubPickup.waiting.replace("{count}", formatMobileV2Amount(remaining, localeCode));
                       })()
                     : activeTabId === "mobile-hold"
                       ? (() => {
@@ -4586,7 +4589,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             )
           ) : activeTabId === "mobile-hub-pickup" ? (
             <FxChip theme={ctx.theme} tone="info" icon="user" dense>
-              Counter
+              {strings.hubPickup.counter}
             </FxChip>
           ) : activeTabId === "mobile-hold" ? (
             <FxChip theme={ctx.theme} tone="warning" icon="flag" dense>
@@ -5348,11 +5351,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(hubPickupRpc)}
                 isError={hubPickupRpc.isError}
-                errorMessage={formatMobileV2UserError(hubPickupRpc.error, "Unable to load pickup queue")}
+                errorMessage={formatMobileV2UserError(hubPickupRpc.error, strings.hubPickup.loadFailed)}
                 onRetry={() => { void hubPickupRpc.refetch(); }}
               >
               <MobileV2HubPickupScreen
                 theme={ctx.theme}
+                locale={localeCode}
                 queue={remainingQueue}
                 activeId={activeId}
                 otp={hubPickupOtp}
@@ -5368,13 +5372,28 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   // path to "OTP not required").
                   setActiveTabId("mobile-scan");
                 }}
-                onResendOtp={isShowcase ? () =>
-                  setToast({
-                    id: `hp-otp-${Date.now()}`,
-                    message: "Ask the customer to use the OTP already sent",
-                    kind: "info",
-                  }) : undefined
-                }
+                onRefreshQueue={() => { void hubPickupRpc.refetch(); }}
+                retryingCode={retryHubPickupCodeMutation.isPending}
+                releasing={releaseHubPickupMutation.isPending}
+                onRetryCode={() => {
+                  if (activeId === null || retryHubPickupCodeMutation.isPending) return;
+                  if (!online) {
+                    setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRetry, kind: "danger" });
+                    return;
+                  }
+                  setHubPickupOtp("");
+                  retryHubPickupCodeMutation.mutate(activeId, {
+                    onSuccess: (queued) => setToast({
+                      id: `hp-retry-${Date.now()}`,
+                      message: queued ? strings.hubPickup.codeQueued : strings.hubPickup.retryFailed,
+                      kind: queued ? "info" : "danger",
+                    }),
+                    onError: () => setToast({
+                      id: `hp-retry-${Date.now()}`, message: strings.hubPickup.retryFailed, kind: "danger",
+                    }),
+                    onSettled: () => { void hubPickupRpc.refetch(); },
+                  });
+                }}
                 onCollectCod={() =>
                   // B1: COD collection at the desk is settled by the
                   // release flow below (release_fieldops_hub_pickup_v1);
@@ -5383,7 +5402,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   // toast — the driver collects, then releases.
                   setToast({
                     id: `hp-cod-${Date.now()}`,
-                    message: "Collect COD, then release with the OTP",
+                    message: strings.hubPickup.collectBeforeRelease,
                     kind: "info",
                   })
                 }
@@ -5393,7 +5412,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRelease, kind: "danger" });
                     return;
                   }
-                  if (!/^[0-9]{6}$/.test(hubPickupOtp)) {
+                  const code = normalizeHubPickupCode(hubPickupOtp);
+                  if (!/^[0-9]{6}$/.test(code)) {
                     setToast({
                       id: `hp-err-${Date.now()}`,
                       message: strings.hubPickup.codeRequired,
@@ -5402,7 +5422,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     return;
                   }
                   releaseHubPickupMutation.mutate(
-                    { p_queue_id: activeId, p_otp: hubPickupOtp },
+                    { p_queue_id: activeId, p_otp: code },
                     {
                       onSuccess: () => {
                         setHubPickupResolved((prev) => {
@@ -5443,7 +5463,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   });
                   setHubPickupActiveId(null);
                   setHubPickupOtp("");
-                  setToast({ id: `hp-np-${Date.now()}`, message: "Customer rescheduled", kind: "info" });
+                  setToast({ id: `hp-np-${Date.now()}`, message: strings.hubPickup.rescheduled, kind: "info" });
                 }}
               />
               </MobileV2ListStateView>

@@ -24,7 +24,8 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { getStrings, type LocaleCode, type StringsSchema } from "./i18n";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -45,12 +46,16 @@ export interface MobileV2HubPickupQueueItem {
   readonly codSar: number;
   readonly codCurrency?: string;
   readonly canRelease?: boolean;
+  readonly codeIssue?: keyof StringsSchema["hubPickup"]["codeIssues"];
+  readonly canRetryCode?: boolean;
+  readonly codePending?: boolean;
   readonly heldDays: number;
   readonly priority: MobileV2HubPickupPriority;
 }
 
 export interface MobileV2HubPickupScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: LocaleCode;
   readonly queue: ReadonlyArray<MobileV2HubPickupQueueItem>;
   readonly activeId: string | null;
   readonly otp: string;
@@ -59,7 +64,10 @@ export interface MobileV2HubPickupScreenProps {
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
   readonly onScanId?: () => void;
-  readonly onResendOtp?: () => void;
+  readonly onRetryCode?: () => void;
+  readonly retryingCode?: boolean;
+  readonly releasing?: boolean;
+  readonly onRefreshQueue?: () => void;
   readonly onCollectCod?: () => void;
   readonly onRelease?: () => void;
   readonly onNotPresent?: () => void;
@@ -77,10 +85,14 @@ const SECTION_HEAD_STYLE = {
 export function MobileV2HubPickupScreen(
   props: MobileV2HubPickupScreenProps,
 ): React.ReactElement {
-  const { theme, queue, otp } = props;
+  const { theme, queue, otp, locale = "en" } = props;
+  const strings = getStrings(locale).hubPickup;
+  const countLabel = (label: string, count: number) => label.replace("{count}", formatMobileV2Amount(count, locale));
   const active =
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
   const currency = active?.codCurrency ?? props.currency ?? "SAR";
+  const codAmount = active === null ? "" : formatMobileV2CurrencyCompact(active.codSar, currency, { locale });
+  const releaseLabel = active === null ? "" : countLabel(strings.releaseParcels, active.parcels);
 
   return (
     <KeyboardAvoidingView
@@ -112,7 +124,8 @@ export function MobileV2HubPickupScreen(
                   key={q.id}
                   onPress={() => props.onSelect(q.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Select ${q.customer}`}
+                  accessibilityLabel={strings.selectCustomer.replace("{customer}", () => q.customer)}
+                  accessibilityState={{ selected: on }}
                   style={{
                     backgroundColor: on ? theme.accentSoft : theme.surface,
                     borderColor: on ? theme.accent : theme.border,
@@ -143,7 +156,7 @@ export function MobileV2HubPickupScreen(
                           fontFamily: MOBILE_V2_FONT_SANS,
                         }}
                       >
-                        {q.heldDays}d
+                        {countLabel(strings.heldShort, q.heldDays)}
                       </Text>
                     </View>
                     <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
@@ -176,11 +189,12 @@ export function MobileV2HubPickupScreen(
                         }}
                         numberOfLines={1}
                       >
-                        {q.parcels} parcel{q.parcels === 1 ? "" : "s"}
+                        {countLabel(strings.parcelCount, q.parcels)}
                         {q.codSar > 0 ? (
                           <Text style={{ color: theme.warning, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
                             {" · "}
-                            {formatMobileV2CurrencyCompact(q.codSar, q.codCurrency ?? props.currency ?? "SAR")} COD
+                            {strings.codAmount.replace("{amount}",
+                              formatMobileV2CurrencyCompact(q.codSar, q.codCurrency ?? props.currency ?? "SAR", { locale }))}
                           </Text>
                         ) : null}
                       </Text>
@@ -209,7 +223,7 @@ export function MobileV2HubPickupScreen(
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Self-collect
+                      {strings.selfCollect}
                     </Text>
                     <Text
                       style={{
@@ -238,13 +252,13 @@ export function MobileV2HubPickupScreen(
                     dense
                     tone={active.priority === "high" ? "warning" : "neutral"}
                   >
-                    {active.heldDays}d held
+                    {countLabel(strings.heldDays, active.heldDays)}
                   </FxChip>
                 </FxRow>
                 <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 10 }} />
                 <FxRow gap={MOBILE_V2_SPACING["2xl"]}>
                   <FxCol gap={2}>
-                    <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Parcels</Text>
+                    <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{strings.parcels}</Text>
                     <Text
                       style={{
                         fontSize: 14,
@@ -253,12 +267,12 @@ export function MobileV2HubPickupScreen(
                         fontFamily: MOBILE_V2_FONT_MONO,
                       }}
                     >
-                      {active.parcels}
+                      {formatMobileV2Amount(active.parcels, locale)}
                     </Text>
                   </FxCol>
                   {active.codSar > 0 ? (
                     <FxCol gap={2}>
-                      <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>COD</Text>
+                      <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{strings.cod}</Text>
                       <Text
                         style={{
                           fontSize: 14,
@@ -267,7 +281,7 @@ export function MobileV2HubPickupScreen(
                           fontFamily: MOBILE_V2_FONT_MONO,
                         }}
                       >
-                        {formatMobileV2CurrencyCompact(active.codSar, currency)}
+                        {codAmount}
                       </Text>
                     </FxCol>
                   ) : null}
@@ -282,7 +296,7 @@ export function MobileV2HubPickupScreen(
                     { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
                   ]}
                 >
-                  Verify recipient
+                  {strings.verifyRecipient}
                 </Text>
                 <FxButton
                   theme={theme}
@@ -290,21 +304,21 @@ export function MobileV2HubPickupScreen(
                   full
                   icon="scan"
                   onPress={props.onScanId}
-                  accessibilityLabel="Scan ID or IQAMA"
+                  accessibilityLabel={strings.scanId}
                   style={{ marginBottom: MOBILE_V2_SPACING.md }}
                 >
-                  Scan ID card · IQAMA
+                  {strings.scanId}
                 </FxButton>
                 <TextInput
                   value={otp}
                   onChangeText={props.onOtpChange}
-                  placeholder="Or enter SMS OTP"
+                  placeholder={strings.enterCode}
                   placeholderTextColor={theme.muted}
                   inputMode="numeric"
                   keyboardType="number-pad"
                   maxLength={6}
                   returnKeyType="done"
-                  accessibilityLabel="Enter SMS OTP"
+                  accessibilityLabel={strings.enterCode}
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
                   style={{
@@ -321,18 +335,24 @@ export function MobileV2HubPickupScreen(
                     backgroundColor: theme.surface,
                   }}
                 />
-                {props.onResendOtp ? <FxButton
-                  theme={theme}
-                  variant="ghost"
-                  size="sm"
-                  icon="message"
-                  full
-                  onPress={props.onResendOtp}
-                  accessibilityLabel="Resend OTP"
-                  style={{ marginTop: 6 }}
-                >
-                  Resend OTP to {active.phone.slice(-4)}
-                </FxButton> : null}
+                {active.codeIssue || active.codePending ? (
+                  <FxCol gap={MOBILE_V2_SPACING.sm} style={{ marginTop: MOBILE_V2_SPACING.sm }}>
+                    <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
+                      {active.codeIssue ? strings.codeIssues[active.codeIssue] : strings.codePending}
+                    </Text>
+                    {active.canRetryCode && props.onRetryCode ? (
+                      <FxButton theme={theme} variant="soft" full onPress={props.onRetryCode}
+                        disabled={props.retryingCode} accessibilityLabel={strings.retryCode}>
+                        {strings.retryCode}
+                      </FxButton>
+                    ) : active.codePending && props.onRefreshQueue ? (
+                      <FxButton theme={theme} variant="soft" full onPress={props.onRefreshQueue}
+                        accessibilityLabel={strings.refreshQueue}>
+                        {strings.refreshQueue}
+                      </FxButton>
+                    ) : null}
+                  </FxCol>
+                ) : null}
               </FxCard>
 
               {/* Stacked actions */}
@@ -345,7 +365,7 @@ export function MobileV2HubPickupScreen(
                     size="lg"
                     icon="cash"
                     onPress={props.onCollectCod}
-                    accessibilityLabel={`Collect ${formatMobileV2CurrencyCompact(active.codSar, currency)}`}
+                    accessibilityLabel={strings.collectAmount.replace("{amount}", codAmount)}
                   >
                     Collect {formatMobileV2CurrencyCompact(active.codSar, currency)} · cash or card
                   </FxButton>
@@ -357,21 +377,23 @@ export function MobileV2HubPickupScreen(
                   size="lg"
                   icon="check"
                   onPress={props.onRelease}
-                  disabled={active.canRelease === false}
-                  accessibilityLabel={`Release ${active.parcels} parcels`}
+                  disabled={active.canRelease === false || props.releasing}
+                  accessibilityLabel={releaseLabel}
                 >
                   Release {active.parcels} parcel{active.parcels === 1 ? "" : "s"}
                 </FxButton>
-                <FxButton
-                  theme={theme}
-                  variant="ghost"
-                  full
-                  icon="x"
-                  onPress={props.onNotPresent}
-                  accessibilityLabel="Customer not present"
-                >
-                  Customer not present
-                </FxButton>
+                {active.codeIssue === undefined && !active.codePending ? (
+                  <FxButton
+                    theme={theme}
+                    variant="ghost"
+                    full
+                    icon="x"
+                    onPress={props.onNotPresent}
+                    accessibilityLabel={strings.notPresent}
+                  >
+                    {strings.notPresent}
+                  </FxButton>
+                ) : null}
               </FxCol>
             </>
           ) : (
@@ -385,17 +407,7 @@ export function MobileV2HubPickupScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Queue empty
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    textAlign: "center",
-                  }}
-                >
-                  All customers served.
+                  {strings.queueEmpty}
                 </Text>
               </FxCol>
             </FxCard>

@@ -2555,7 +2555,12 @@ export function parseHubPickupList(raw: unknown): ReadonlyArray<MobileV2HubPicku
         parcels: typeof row.parcels === "number" && Number.isFinite(row.parcels) ? Math.max(0, Math.round(row.parcels)) : 0,
         codSar: typeof row.codSar === "number" && Number.isFinite(row.codSar) ? Math.max(0, row.codSar) : 0,
         codCurrency: typeof row.codCurrency === "string" ? row.codCurrency : undefined,
-        canRelease: row.canRelease !== false,
+        canRelease: row.canRelease === true,
+        codeIssue: row.codeIssue === "recipient_phone_invalid" || row.codeIssue === "policy_unavailable"
+          || row.codeIssue === "provider_unavailable" || row.codeIssue === "message_unavailable"
+          || row.codeIssue === "dispatch_failed" ? row.codeIssue : undefined,
+        canRetryCode: row.canRetryCode === true,
+        codePending: row.codePending === true,
         heldDays: typeof row.heldDays === "number" && Number.isFinite(row.heldDays) ? Math.max(0, Math.round(row.heldDays)) : 0,
         priority: row.priority === "high" ? "high" : "normal",
       }) as MobileV2HubPickupQueueItem,
@@ -4697,6 +4702,27 @@ export function parseHubPickupRelease(raw: unknown): MobileV2WriteEnvelope {
     throw Object.assign(new Error("Pickup verification denied"), { code: result.code });
   }
   return parseWriteEnvelope(raw, "released");
+}
+
+export function useFieldopsRetryHubPickupCodeMutation(): UseMutationResult<boolean, Error, string> {
+  const ctx = useMobileV2Rpc();
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (queueId: string) => {
+      const name = "retry_fieldops_hub_pickup_code_v1";
+      const result = await callRpc({
+        supabase: ctx.supabase,
+        schema: "api",
+        name,
+        params: { p_queue_id: queueId },
+        attestRpc: ctx.attestRpc,
+      });
+      if (typeof result !== "boolean") throw mobileV2MalformedPayload(name);
+      return result;
+    },
+  });
 }
 
 export function useFieldopsReleaseHubPickupMutation(
