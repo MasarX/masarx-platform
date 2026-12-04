@@ -764,6 +764,7 @@ unzip() { printf 'unpacked\n'; }
 
       const validate = workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base');
       const rerun = pin => run(validate, { GITHUB_RUN_ATTEMPT: '2', PR_PIN_ATTEMPT: '1', VERDICT_BASE: pin });
+      const refresh = 'refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).';
       expect(rerun(base).status).toBe(0);
       const unavailableTarget = run(validate, {
         GITHUB_RUN_ATTEMPT: '2', PR_PIN_ATTEMPT: '1', VERDICT_BASE: base, PR_TARGET: 'missing-target',
@@ -772,15 +773,14 @@ unzip() { printf 'unpacked\n'; }
       expect(unavailableTarget.stderr).toContain(
         'Could not verify the target of the re-run. ' +
         'If the target is unchanged and the failure was temporary, use Re-run all jobs. ' +
-        'If the target moved, update the PR branch from the current target and push.',
+        'If the target moved, ask Delivery to ' + refresh,
       );
       commit('apps/example/other.js', 'export const value = 2;\n');
       expect(rerun(base).status).toBe(0);
       let pin = commit('eslint.config.mjs', 'export default [{ rules: { "no-debugger": "error" } }];\n');
       const stale = run(select, { GITHUB_RUN_ATTEMPT: '2' });
       expect(stale.status).toBe(1);
-      expect(stale.stderr).toContain('The GitHub merge checkout is behind the current target.');
-      expect(stale.stderr).toContain('Update the PR branch from the current target and push.');
+      expect(stale.stderr).toContain('The GitHub merge checkout is behind the current target. Ask Delivery to ' + refresh);
       expect(fs.existsSync(output)).toBe(false);
       expect(git(['rev-parse', 'HEAD'], checked)).toBe(event);
 
@@ -793,14 +793,16 @@ unzip() { printf 'unpacked\n'; }
         const unsupported = rerun(pin);
         expect(unsupported.status).toBe(1);
         expect(unsupported.stderr).toContain(
-          'The target workflows or PR gate inputs changed. Update the PR branch from the current target and push.',
+          'The target workflows or PR gate inputs changed. Ask Delivery to ' + refresh,
         );
         pin = target;
       }
 
+      // Delivery verifies the new merge's parents before requesting a ready-for-review run on the same PR head.
       git(['switch', '-qc', 'fresh-event']);
       git(['merge', '--no-ff', '-qm', 'Fresh event merge', pr]);
       const fresh = git(['rev-parse', 'HEAD']);
+      expect(git(['rev-parse', 'HEAD^1', 'HEAD^2']).split('\n')).toEqual([pin, pr]);
       git(['checkout', '--quiet', '--detach', fresh], checked);
       const freshRun = { GITHUB_RUN_ATTEMPT: '1', GITHUB_WORKFLOW_SHA: fresh };
       expect(run(checkTree, freshRun).status).toBe(0);

@@ -247,7 +247,7 @@ jobs:
           target=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
             fail 'Could not verify the current pull request target.'
           [[ "$target" == "$base"$'\t'"$target_ref" ]] ||
-            fail 'The GitHub merge checkout is behind the current target. Update the PR branch from the current target and push.'
+            fail 'The GitHub merge checkout is behind the current target. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
           printf 'base=%s\nattempt=%s\n' "$base" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - *timing_begin
       - name: Select affected jobs with base code
@@ -1024,7 +1024,7 @@ jobs:
               target_ref="refs/heads/$PR_TARGET"
               git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
               repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-              refresh_error='Could not verify the target of the re-run. If the target is unchanged and the failure was temporary, use Re-run all jobs. If the target moved, update the PR branch from the current target and push.'
+              refresh_error='Could not verify the target of the re-run. If the target is unchanged and the failure was temporary, use Re-run all jobs. If the target moved, ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
               target=$(git ls-remote --exit-code --refs "$repo_url" "$target_ref") || fail "$refresh_error"
               read -r target_sha _ <<< "$target"
               [[ "$target_sha" =~ ^[a-f0-9]{40}$ && "$target" == "$target_sha"$'\t'"$target_ref" ]] ||
@@ -1039,7 +1039,7 @@ jobs:
                 git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
                   .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs || status=$?
                 if [[ "$status" == '1' ]]; then
-                  fail 'The target workflows or PR gate inputs changed. Update the PR branch from the current target and push.'
+                  fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
                 fi
                 [[ "$status" == '0' ]] || fail "$refresh_error"
               fi
