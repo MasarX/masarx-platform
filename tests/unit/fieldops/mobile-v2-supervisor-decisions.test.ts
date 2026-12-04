@@ -1,8 +1,14 @@
 /** @jest-environment jsdom */
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 
-import { mapFieldopsSupervisorQueueEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import {
+  mapFieldopsSupervisorQueueEnvelope,
+  MobileV2RpcProvider,
+  type MobileV2RpcContext,
+  useFieldopsSupervisorQueueRpc,
+} from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import {
   MobileV2SupervisorScreen,
   type MobileV2SupervisorItem,
@@ -163,4 +169,82 @@ test("formats the queue age with Arabic-Indic digits", () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+test.each([
+  ["en", "Route run pending review", /^Route run pending review · Nov 17, 2026$/, "Vehicle breakdown", "Severity: Medium"],
+  ["ar-SA", "جولة المسار بانتظار المراجعة", /^جولة المسار بانتظار المراجعة · ١٧ .+ ٢٠٢٦$/, "عطل في المركبة", "درجة الخطورة: متوسطة"],
+] as const)("localizes route and incident details after a fresh queue read in %s", async (locale, routeStatus, routeDetail, incidentLabel, severityLabel) => {
+  const route = {
+    id: "run:fixture",
+    kind: "route_change",
+    driver: "Fixture driver",
+    ref: "RUN-1234",
+    atMs: now,
+    detail: "Route run awaiting review · pending_review · 2026-11-17",
+    routeStatus: "pending_review",
+    plannedDate: "2026-11-17",
+  };
+  const statement = "  Parcel 123 at gate 4\nالطرد عند البوابة  ";
+  const incident = {
+    ...item,
+    detail: "breakdown · severity med · legacy statement",
+    incidentType: "breakdown",
+    severity: "med",
+    statement,
+  };
+  const rpc = jest.fn().mockResolvedValue({
+    data: { queue: [route, incident], active_id: route.id },
+    error: null,
+  });
+  const supabase = { rpc, schema: () => ({ rpc }) } as unknown as MobileV2RpcContext["supabase"];
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    React.createElement(QueryClientProvider, { client: queryClient },
+      React.createElement(MobileV2RpcProvider, { value: { supabase, activeRole: "supervisor" }, children }),
+    );
+
+  const { result, unmount } = renderHook(
+    () => useFieldopsSupervisorQueueRpc({ fallback: mapFieldopsSupervisorQueueEnvelope({ queue: [] }) }),
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(rpc.mock.calls).toEqual([["resolve_fieldops_supervisor_queue_v1", {
+    p_active_role: "supervisor",
+    p_context: {},
+  }]]);
+  const props = { ...fixture, locale, ...result.current.data! };
+  unmount();
+  queryClient.clear();
+
+  const { rerender } = render(React.createElement(MobileV2SupervisorScreen, props));
+  expect(screen.getByText(routeDetail)).toBeTruthy();
+  expect(screen.getByText(route.ref)).toBeTruthy();
+  expect(screen.queryByText(route.detail)).toBeNull();
+
+  const dateFormat = jest.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+    throw new RangeError("Unsupported Intl options");
+  });
+  try {
+    rerender(React.createElement(MobileV2SupervisorScreen, props));
+    expect(screen.getByText(routeStatus)).toBeTruthy();
+    expect(screen.queryByText(routeDetail)).toBeNull();
+  } finally {
+    dateFormat.mockRestore();
+  }
+
+  rerender(React.createElement(MobileV2SupervisorScreen, { ...props, activeId: incident.id }));
+  expect(screen.getByText(incidentLabel + " · " + severityLabel + " · " + statement, {
+    normalizer: (text) => text,
+  })).toBeTruthy();
+  expect(screen.queryByText(incident.detail)).toBeNull();
+
+  const customType = "custom_policy_type";
+  rerender(React.createElement(MobileV2SupervisorScreen, {
+    ...props,
+    activeId: incident.id,
+    queue: [route, { ...incident, incidentType: customType }],
+  }));
+  expect(screen.getByText(severityLabel + " · " + statement, { normalizer: (text) => text })).toBeTruthy();
+  expect(screen.queryByText(new RegExp(customType))).toBeNull();
 });

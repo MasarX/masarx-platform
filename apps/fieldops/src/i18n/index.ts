@@ -30,15 +30,30 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
 export function formatFieldOpsSubmittedTime(value: string | null | undefined, locale: LocaleCode, timeZone?: string | null): string {
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return getStrings(locale).eor.justNow;
+  return formatDateTime(date, locale, {
+    // Mirrors the server default COALESCE(v_org.timezone, 'UTC') in
+    // supabase/migrations/202608161610_b3_command_scope_identity_guard_v1.sql.
+    hour: "2-digit", minute: "2-digit", timeZone: timeZone ?? "UTC",
+  }) ?? getStrings(locale).shell.unavailable;
+}
+
+/** Planned dates are calendar days. UTC prevents a day shift on the device. */
+export function formatFieldOpsPlannedDate(value: string | null | undefined, locale: LocaleCode): string | null {
+  const date = value ? new Date(value + "T00:00:00Z") : null;
+  if (!date || Number.isNaN(date.getTime())) return null;
+  return formatDateTime(date, locale, {
+    calendar: "gregory", timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
+  });
+}
+
+function formatDateTime(date: Date, locale: LocaleCode, options: Intl.DateTimeFormatOptions): string | null {
   try {
     return new Intl.DateTimeFormat(locale, {
-      // Mirrors the server default COALESCE(v_org.timezone, 'UTC') in
-      // supabase/migrations/202608161610_b3_command_scope_identity_guard_v1.sql.
-      hour: "2-digit", minute: "2-digit", timeZone: timeZone ?? "UTC",
+      ...options,
       numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
     }).format(date);
   } catch {
-    return getStrings(locale).shell.unavailable;
+    return null;
   }
 }
 
