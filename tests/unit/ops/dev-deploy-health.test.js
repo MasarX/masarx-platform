@@ -340,6 +340,122 @@ test('restores the replaced Worker version only while the failed candidate is st
   expect(different).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  { failure: null },
+  { failure: 'ingress-schedule-mismatch', publishedCrons: [] },
+  { failure: 'ingress-version-mismatch', otherVersionActive: true },
+  { failure: 'ingress-schedule-readback-failed', schedulesUnavailable: true },
+  { failure: 'missing-ingress-schedule-evidence', missingEvidence: true },
+])('checks the active ingress version and its published cron schedules ($failure)', async ({
+  failure, publishedCrons = ['* * * * *'], otherVersionActive, schedulesUnavailable, missingEvidence,
+}) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const active = otherVersionActive ? previous.replaceAll('a', 'c') : candidate;
+  const key = 'fixture-key';
+  const account = 'a'.repeat(32);
+  const { env, receipt } = publicationFixture('ingress', {
+    name: 'ingress-dev', previous, candidate, origin, path: '/healthz',
+    previousCrons: publishedCrons,
+    expectedCrons: missingEvidence ? undefined : ['* * * * *'],
+  }, key);
+  const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
+  const response = result => Response.json({ success: true, result });
+  const schedules = { schedules: publishedCrons.map(cron => ({ cron })) };
+  const { cloudflareApi } = require('../../../config/ci/managed-hosting.json');
+  const script = `${cloudflareApi}/accounts/${account}/workers/scripts/ingress-dev`;
+  const verified = failure === null;
+  const requests = missingEvidence ? [] : [
+    [`${script}/deployments`, 'GET', response(version(active))],
+    [`${script}/schedules`, 'GET', schedulesUnavailable ? new Response(responseBody, { status: 503 }) : response(schedules)],
+  ];
+  if (verified) {
+    requests.push([`${origin}/healthz`, 'GET', new Response('healthy')]);
+  } else {
+    requests.push([`${script}/deployments`, 'GET', response(version(active))]);
+    if (!otherVersionActive) {
+      requests.push(
+        [`${script}/schedules`, 'GET', response(schedules)],
+        [`${script}/deployments`, 'POST', response({})],
+        [`${script}/deployments`, 'GET', response(version(previous))],
+      );
+    }
+  }
+  const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+  for (const [, , result] of requests) request.mockResolvedValueOnce(result);
+
+  const log = { log: jest.fn(), error: jest.fn() };
+  await expect(runHealth({
+    ...env, INGRESS_PUBLICATION: receipt,
+    CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: key,
+  }, log)).resolves.toBe(verified);
+  expect(request.mock.calls.map(([url, { method = 'GET' }]) => [String(url), method]))
+    .toEqual(requests.map(([url, method]) => [url, method]));
+  expect(log.log.mock.calls.flat()).toEqual(verified
+    ? ['ingress cron-schedules=verified', 'ingress health=passed']
+    : otherVersionActive ? [] : ['ingress rollback=restored']);
+  expect(log.error.mock.calls.flat()).toEqual([
+    ...(verified ? [] : [`ingress health=failed reason=${failure}`]),
+    ...(otherVersionActive ? ['ingress rollback=failed'] : []),
+  ]);
+});
+
+test.each([
+  { previousCrons: [] },
+  { previousCrons: ['0 * * * *', '15 * * * *'] },
+])('restores ingress schedules before rolling back a tagged partial publication ($previousCrons)', async ({ previousCrons }) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const tag = 'dev-17-2';
+  const key = 'fixture-key';
+  const { env, receipt } = publicationFixture('ingress', { name: 'ingress-dev', previous, previousCrons, tag }, key);
+  const schedules = previousCrons.map(cron => ({ cron }));
+  const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
+  const response = result => Response.json({ success: true, result });
+  const request = jest.spyOn(global, 'fetch')
+    .mockResolvedValueOnce(response(version(candidate)))
+    .mockResolvedValueOnce(response({ annotations: { 'workers/tag': tag } }))
+    .mockResolvedValueOnce(response({ schedules: [{ cron: '* * * * *' }] }))
+    .mockResolvedValueOnce(response({ schedules }))
+    .mockResolvedValueOnce(response({ schedules: [...schedules].reverse() }))
+    .mockResolvedValueOnce(response({}))
+    .mockResolvedValueOnce(response(version(previous)));
+  const log = { log: jest.fn(), error: jest.fn() };
+  await expect(runHealth({
+    ...env, INGRESS_PUBLICATION: receipt, DEPLOY_FAILED: 'true',
+    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_API_TOKEN: key,
+  }, log)).resolves.toBe(false);
+  const prefix = '/client/v4/accounts/' + 'a'.repeat(32) + '/workers/scripts/ingress-dev';
+  expect(request.mock.calls.map(([url, options]) => [new URL(url).pathname, options.method])).toEqual([
+    [prefix + '/deployments', 'GET'],
+    [prefix + '/versions/' + candidate, 'GET'],
+    [prefix + '/schedules', 'GET'],
+    [prefix + '/schedules', 'PUT'],
+    [prefix + '/schedules', 'GET'],
+    [prefix + '/deployments', 'POST'],
+    [prefix + '/deployments', 'GET'],
+  ]);
+  expect(JSON.parse(request.mock.calls[3][1].body)).toEqual(schedules);
+  expect(log.log).toHaveBeenCalledWith('ingress rollback=restored');
+  expect(log.error).not.toHaveBeenCalled();
+});
+
+test('keeps the scheduled handler deployed if ingress schedule restoration cannot be confirmed', async () => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const pending = { schedules: [{ cron: '* * * * *' }] };
+  const cf = jest.fn()
+    .mockResolvedValueOnce({ deployments: [{ versions: [{ version_id: candidate, percentage: 100 }] }] })
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce(pending);
+  await expect(restoreWorker({ previous, candidate, previousCrons: [] }, cf))
+    .rejects.toThrow('Could not confirm the restored Worker cron schedules');
+  expect(cf.mock.calls).toEqual([
+    ['/deployments'], ['/schedules'], ['/schedules', [], 'PUT'], ['/schedules'],
+  ]);
+});
+
 test('reassigns the dev alias only to an earlier preview in the configured project', async () => {
   const projectId = 'fixture-project';
   const alias = new URL(origin).hostname;
