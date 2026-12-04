@@ -82,6 +82,7 @@ export async function waitForUiEvent(
     const match = findMatch();
     if (match) return match;
     await new Promise<void>((resolve) => {
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the matching UI event.
       setTimeout(resolve, 100);
     });
   }

@@ -149,19 +149,21 @@ def reserved_workflow(run, cap_repository, default_branch):
     if run["repository"] != cap_repository:
         return None
     if run["event"] == "merge_group":
-        return run["workflow"]
+        return "merge_group", run["workflow"]
     if run["branch"] == default_branch and run["event"] in ("push", "workflow_run"):
-        return run["workflow"]
+        return "main_push_wave", run["workflow"]
     return None
 
 
 def projected_load(snapshot, reserve, merge_group, cap_repository, default_branch, outstanding, planned):
     runs = snapshot["runs"]
     running = sum(run["running"] for run in runs)
-    widths = {**reserve, merge_group["workflow"]: snapshot["merge_builds"] * merge_group["perBuild"]}
+    widths = {("main_push_wave", path): width for path, width in reserve.items()}
+    widths.update({("merge_group", path): snapshot["merge_builds"] * width
+                   for path, width in merge_group["workflows"].items()})
     unused = sum(max(0, width - sum(
-        run["running"] for run in runs if reserved_workflow(run, cap_repository, default_branch) == path
-    )) for path, width in widths.items())
+        run["running"] for run in runs if reserved_workflow(run, cap_repository, default_branch) == key
+    )) for key, width in widths.items())
     return running + unused + outstanding + planned
 
 

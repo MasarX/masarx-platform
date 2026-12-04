@@ -83,7 +83,7 @@ test('the DEV Edge startup probe binds to the completed deploy while new pushes 
   expect(probe.run).toContain('runs?branch=main&event=push&status=completed&per_page=1');
 });
 
-test('grants issue writes only to the reporter for a failed or cancelled main push of the deploy workflow', () => {
+test('grants issue writes only to the reporter for a failed, timed-out or cancelled main push of the deploy workflow', () => {
   expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
@@ -92,7 +92,7 @@ test('grants issue writes only to the reporter for a failed or cancelled main pu
     "github.event.workflow_run.head_branch == 'main'",
     'github.event.workflow_run.head_repository.full_name == github.repository',
     "github.event.workflow_run.path == '.github/workflows/deploy.yml'",
-    "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
   ].join(' && '));
   expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', checks: 'read', issues: 'write' });
   expect(deploy.permissions).toEqual({ contents: 'read' });
@@ -164,6 +164,18 @@ test.each([
     details: 'Failure details unavailable in Actions',
   },
   {
+    name: 'a failed run when the jobs API returns HTTP 502',
+    conclusion: 'failure',
+    jobsReadFails: true,
+    details: 'Failure details unavailable in Actions',
+  },
+  {
+    name: 'a timed-out run when the jobs API is unavailable',
+    conclusion: 'timed_out',
+    jobsReadFails: true,
+    details: 'Failure details unavailable in Actions',
+  },
+  {
     name: 'a cancelled run with a timed-out job conclusion',
     conclusion: 'cancelled',
     jobs: [{ name: 'portal', conclusion: 'timed_out' }],
@@ -209,6 +221,38 @@ test.each([
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('repos/owner/repository/issues\n');
   expect(result.stdout).toContain(details);
+});
+
+test('reports failed anonymous and signed-in DEV journeys', () => {
+  const result = runReporter({ conclusion: 'failure', jobs: [
+    { name: 'e2e-report', conclusion: 'failure',
+      steps: [{ name: 'Require scoped DEV preview access', number: 2, conclusion: 'failure' }] },
+    { name: 'signed-in-journeys', conclusion: 'timed_out' },
+  ] });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('- `e2e-report` / step 2 (Require scoped DEV preview access)');
+  expect(result.stdout).toContain('- `signed-in-journeys` / step unavailable');
+});
+
+test('posts the DEV run and attempt when job formatting fails', () => {
+  const result = runReporter({ conclusion: 'failure', jobs: [
+    { name: 'database', conclusion: 'failure', steps: ['invalid-step'] },
+  ] });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues\n');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
+  expect(result.stdout).not.toContain('invalid-step');
+});
+
+test('updates the existing deploy Bug when a failed run has no job metadata', () => {
+  const issues = [{ user: { login: 'github-actions[bot]' }, body: '<!-- masarx-dev-deploy-failure -->', number: 1565 }];
+  const result = runReporter({ conclusion: 'failure', jobsReadFails: true, issues });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues/1565/comments\n');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
 });
 
 test('files nothing when a newer deploy only superseded the cancelled run', () => {
@@ -323,21 +367,157 @@ test.each([
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 
+const rollbackId = '10000000-0000-4000-8000-000000000003';
+const rollbackTraffic = versionId => [{ version_id: versionId, percentage: 100 }];
+
 test('restores the replaced Worker version only while the failed candidate is still active', async () => {
   const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
   const candidate = previous.replaceAll('a', 'b');
   const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
-  const cf = jest.fn().mockResolvedValueOnce(version(candidate)).mockResolvedValueOnce({})
-    .mockResolvedValueOnce(version(previous));
+  const cf = jest.fn().mockResolvedValueOnce(version(candidate)).mockResolvedValueOnce({ id: rollbackId })
+    .mockResolvedValueOnce({ id: rollbackId, versions: rollbackTraffic(previous) });
   await expect(restoreWorker({ previous, candidate }, cf)).resolves.toBe('restored');
   expect(cf.mock.calls).toEqual([
     ['/deployments'],
-    ['/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] }],
-    ['/deployments'],
+    ['/deployments', { strategy: 'percentage', versions: rollbackTraffic(previous) }],
+    ['/deployments/' + rollbackId],
   ]);
   const different = jest.fn().mockResolvedValue(version(previous.replaceAll('a', 'c')));
   await expect(restoreWorker({ previous, candidate }, different)).rejects.toThrow('Active Worker version changed');
   expect(different).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['no deployment ID', null, false],
+  ['different deployment ID', '10000000-0000-4000-8000-000000000004', false],
+  ['different Worker version', rollbackId, true],
+])('fails closed when rollback returns %s', async (_case, readbackId, wrongVersion) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const cf = jest.fn()
+    .mockResolvedValueOnce({ deployments: [{ versions: rollbackTraffic(candidate) }] })
+    .mockResolvedValueOnce(readbackId ? { id: rollbackId } : {})
+    .mockResolvedValueOnce({ id: readbackId, versions: rollbackTraffic(wrongVersion ? candidate : previous) });
+  await expect(restoreWorker({ previous, candidate }, cf)).rejects.toThrow('Could not confirm the restored Worker version');
+  const paths = ['/deployments', '/deployments'];
+  if (readbackId) paths.push('/deployments/' + rollbackId);
+  expect(cf.mock.calls.map(([path]) => path)).toEqual(paths);
+});
+
+test.each([
+  { failure: null },
+  { failure: 'ingress-schedule-mismatch', publishedCrons: [] },
+  { failure: 'ingress-version-mismatch', otherVersionActive: true },
+  { failure: 'ingress-schedule-readback-failed', schedulesUnavailable: true },
+  { failure: 'missing-ingress-schedule-evidence', missingEvidence: true },
+])('checks the active ingress version and its published cron schedules ($failure)', async ({
+  failure, publishedCrons = ['* * * * *'], otherVersionActive, schedulesUnavailable, missingEvidence,
+}) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const active = otherVersionActive ? previous.replaceAll('a', 'c') : candidate;
+  const key = 'fixture-key';
+  const account = 'a'.repeat(32);
+  const { env, receipt } = publicationFixture('ingress', {
+    name: 'ingress-dev', previous, candidate, origin, path: '/healthz',
+    previousCrons: publishedCrons,
+    expectedCrons: missingEvidence ? undefined : ['* * * * *'],
+  }, key);
+  const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
+  const response = result => Response.json({ success: true, result });
+  const schedules = { schedules: publishedCrons.map(cron => ({ cron })) };
+  const { cloudflareApi } = require('../../../config/ci/managed-hosting.json');
+  const script = `${cloudflareApi}/accounts/${account}/workers/scripts/ingress-dev`;
+  const verified = failure === null;
+  const requests = missingEvidence ? [] : [
+    [`${script}/deployments`, 'GET', response(version(active))],
+    [`${script}/schedules`, 'GET', schedulesUnavailable ? new Response(responseBody, { status: 503 }) : response(schedules)],
+  ];
+  if (verified) {
+    requests.push([`${origin}/healthz`, 'GET', new Response('healthy')]);
+  } else {
+    requests.push([`${script}/deployments`, 'GET', response(version(active))]);
+    if (!otherVersionActive) {
+      requests.push(
+        [`${script}/schedules`, 'GET', response(schedules)],
+        [`${script}/deployments`, 'POST', response({ id: rollbackId })],
+        [`${script}/deployments/${rollbackId}`, 'GET', response({ id: rollbackId, versions: rollbackTraffic(previous) })],
+      );
+    }
+  }
+  const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+  for (const [, , result] of requests) request.mockResolvedValueOnce(result);
+
+  const log = { log: jest.fn(), error: jest.fn() };
+  await expect(runHealth({
+    ...env, INGRESS_PUBLICATION: receipt,
+    CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: key,
+  }, log)).resolves.toBe(verified);
+  expect(request.mock.calls.map(([url, { method = 'GET' }]) => [String(url), method]))
+    .toEqual(requests.map(([url, method]) => [url, method]));
+  expect(log.log.mock.calls.flat()).toEqual(verified
+    ? ['ingress cron-schedules=verified', 'ingress health=passed']
+    : otherVersionActive ? [] : ['ingress rollback=restored']);
+  expect(log.error.mock.calls.flat()).toEqual([
+    ...(verified ? [] : [`ingress health=failed reason=${failure}`]),
+    ...(otherVersionActive ? ['ingress rollback=failed'] : []),
+  ]);
+});
+
+test.each([
+  { previousCrons: [] },
+  { previousCrons: ['0 * * * *', '15 * * * *'] },
+])('restores ingress schedules before rolling back a tagged partial publication ($previousCrons)', async ({ previousCrons }) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const tag = 'dev-17-2';
+  const key = 'fixture-key';
+  const { env, receipt } = publicationFixture('ingress', { name: 'ingress-dev', previous, previousCrons, tag }, key);
+  const schedules = previousCrons.map(cron => ({ cron }));
+  const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
+  const response = result => Response.json({ success: true, result });
+  const request = jest.spyOn(global, 'fetch')
+    .mockResolvedValueOnce(response(version(candidate)))
+    .mockResolvedValueOnce(response({ annotations: { 'workers/tag': tag } }))
+    .mockResolvedValueOnce(response({ schedules: [{ cron: '* * * * *' }] }))
+    .mockResolvedValueOnce(response({ schedules }))
+    .mockResolvedValueOnce(response({ schedules: [...schedules].reverse() }))
+    .mockResolvedValueOnce(response({ id: rollbackId }))
+    .mockResolvedValueOnce(response({ id: rollbackId, versions: rollbackTraffic(previous) }));
+  const log = { log: jest.fn(), error: jest.fn() };
+  await expect(runHealth({
+    ...env, INGRESS_PUBLICATION: receipt, DEPLOY_FAILED: 'true',
+    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_API_TOKEN: key,
+  }, log)).resolves.toBe(false);
+  const prefix = '/client/v4/accounts/' + 'a'.repeat(32) + '/workers/scripts/ingress-dev';
+  expect(request.mock.calls.map(([url, options]) => [new URL(url).pathname, options.method])).toEqual([
+    [prefix + '/deployments', 'GET'],
+    [prefix + '/versions/' + candidate, 'GET'],
+    [prefix + '/schedules', 'GET'],
+    [prefix + '/schedules', 'PUT'],
+    [prefix + '/schedules', 'GET'],
+    [prefix + '/deployments', 'POST'],
+    [prefix + '/deployments/' + rollbackId, 'GET'],
+  ]);
+  expect(JSON.parse(request.mock.calls[3][1].body)).toEqual(schedules);
+  expect(log.log).toHaveBeenCalledWith('ingress rollback=restored');
+  expect(log.error).not.toHaveBeenCalled();
+});
+
+test('keeps the scheduled handler deployed if ingress schedule restoration cannot be confirmed', async () => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const pending = { schedules: [{ cron: '* * * * *' }] };
+  const cf = jest.fn()
+    .mockResolvedValueOnce({ deployments: [{ versions: [{ version_id: candidate, percentage: 100 }] }] })
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce(pending);
+  await expect(restoreWorker({ previous, candidate, previousCrons: [] }, cf))
+    .rejects.toThrow('Could not confirm the restored Worker cron schedules');
+  expect(cf.mock.calls).toEqual([
+    ['/deployments'], ['/schedules'], ['/schedules', [], 'PUT'], ['/schedules'],
+  ]);
 });
 
 test('reassigns the dev alias only to an earlier preview in the configured project', async () => {

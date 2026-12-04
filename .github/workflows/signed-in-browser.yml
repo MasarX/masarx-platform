@@ -35,7 +35,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
-          node scripts/ci-hosted/disposable-backend.cjs start
+          node scripts/ci-hosted/disposable-backend.cjs start --download-signer
       - name: Seed and onboard generated drivers with verified attestation policy
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
@@ -87,7 +87,7 @@ jobs:
         if: steps.chromium.outcome == 'success'
         env:
           FIELDOPS_HOSTED_JOURNEY: '1'
-          FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
             sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'

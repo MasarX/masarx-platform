@@ -40,6 +40,7 @@ function isRetryablePasswordGrantError(error) {
 }
 
 function sleep(ms) {
+  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded password-auth retries.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -92,6 +93,7 @@ async function signInWithPasswordWithRetry({
     } catch {
       // Best-effort cleanup only.
     }
+    // eslint-disable-next-line no-restricted-syntax -- Back off within the password-auth deadline.
     await sleep(Math.min(retryDelayMs, remainingMs));
   }
 }
