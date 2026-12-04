@@ -11,7 +11,7 @@ const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select, selectCodeql } = require('./changes.cjs');
+const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -233,12 +233,15 @@ for (const [expected, files] of [
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
-    'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
+    '.gitattributes', '.nvmrc', '.npmrc', 'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
   ]],
   [['unit', 'ui'], ['tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx']],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
-  [[], ['tests/speed-e2e/synthetic.spec.ts']],
+  [[], [
+    'tests/speed-e2e/console-v2-speed-p75.spec.ts', 'tests/speed-e2e/portal-speed-p75.spec.ts',
+    'tests/speed-e2e/measure-speed.ts', 'tests/speed-e2e/synthetic.spec.ts',
+  ]],
 ]) {
   for (const file of files) {
     assert.deepEqual(affected([file]), expected, file);
@@ -253,24 +256,6 @@ assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.t
 assert.deepEqual(affected(['README.md', 'unknown/path.ts']), allLightChecks);
 assert.deepEqual(affected(['.github/workflows/deploy.yml', 'supabase/migrations/synthetic.sql']), allLightChecks);
 assert.deepEqual(select([], 'merge_group'), select());
-
-for (const [files, javascript, actions] of [
-  [undefined, true, true],
-  [[], false, true],
-  [['DELIVERY.md', 'supabase/migrations/schema.sql'], false, true],
-  [['apps/fieldops/src/view.tsx'], true, false],
-  [['.github/workflows/deploy.yml'], false, true],
-  [['action.yml', 'scripts/ci/deploy.mjs'], true, true],
-  [['.github/workflows/codeql.yml'], true, true],
-  [['.github/codeql/config.yml'], true, true],
-  [['scripts/ci-hosted/changes.cjs'], true, true],
-  [['package-lock.json'], true, false],
-]) {
-  assert.deepEqual(selectCodeql(files), { codeql_javascript: javascript, codeql_actions: actions }, String(files));
-  for (const event of ['merge_group', 'push', 'schedule']) {
-    assert.deepEqual(selectCodeql(files, event), selectCodeql(), event);
-  }
-}
 
 const edgeVerifierPaths = [
   'scripts/qa/verify-dev-edge-startup.cjs',
@@ -325,8 +310,8 @@ assert.equal(prAdmission.planned, 10);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
-  './.github/workflows/public-ci.yml': 17,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
+  './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {
@@ -338,8 +323,26 @@ assert.deepEqual(prAdmission.mergeGroup, {
   perBuild: 19,
 });
 
+for (const [file, { on }] of Object.entries(hostedWorkflows)) {
+  if (!workflowEvents(on).includes('push')) continue;
+  const push = on.push ?? {};
+  // Reserve capacity when a GitHub branch filter uses syntax that path.matchesGlob cannot evaluate.
+  const matchesMain = (pattern, mayMatch) => /[+?\\]/.test(pattern)
+    ? mayMatch : path.posix.matchesGlob('main', pattern);
+  const mainPush = push.branches
+    ? push.branches.reduce((included, pattern) => {
+      const excluded = pattern.startsWith('!');
+      const glob = excluded ? pattern.slice(1) : pattern;
+      return matchesMain(glob, !excluded) ? !excluded : included;
+    }, false)
+    : push['branches-ignore']
+      ? !push['branches-ignore'].some(pattern => matchesMain(pattern, false))
+      : !push.tags && !push['tags-ignore'];
+  if (mainPush) assert.ok(Object.hasOwn(prAdmission.reserve, file), 'Main push workflow missing from the runner reserve: ' + file);
+}
+
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, push: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
@@ -378,6 +381,34 @@ assert.deepEqual(changedPaths(base, (command, args) => {
 assert.throws(() => changedPaths('HEAD'));
 assert.throws(() => changedPaths(base, () => Buffer.from('truncated')), /Incomplete/);
 assert.throws(() => changedPaths(base, () => Buffer.from([255, 0])));
+
+const fieldopsSource = 'apps/fieldops/src/mobile-v2-route-screen.tsx';
+const consoleV2Source = 'apps/console-v2/src/synthetic.tsx';
+const fieldopsOnly = [fieldopsSource, 'tests/unit/fieldops/mobile-v2-screen-digits.test.ts', 'DESIGN.md'];
+assert.equal(selectConsoleV2Vitest(fieldopsOnly), false, 'isolated FieldOps diff');
+assert.equal(selectConsoleV2Vitest(), true, 'unavailable diff');
+for (const event of ['merge_group', 'push', 'schedule', 'workflow_dispatch']) {
+  assert.equal(selectConsoleV2Vitest(fieldopsOnly, event), true, event);
+}
+for (const [change, paths] of [
+  ['change Console V2', [consoleV2Source]],
+  ['delete Console V2', ['apps/console-v2/public/removed.svg']],
+  ['rename into Console V2', [fieldopsSource, consoleV2Source]],
+  ['rename out of Console V2', [consoleV2Source, fieldopsSource]],
+]) {
+  const files = changedPaths(base, () => Buffer.from(`${paths.join('\0')}\0`));
+  assert.equal(selectConsoleV2Vitest(files), true, change);
+}
+for (const file of [
+  'apps/console-v2/src/test/setup.ts', 'apps/console-v2/vitest.config.ts',
+  'packages/api/src/synthetic.ts', 'packages/auth/src/synthetic.ts',
+  'packages/config/src/synthetic.ts', 'packages/ui/src/synthetic.ts',
+  'tests/fixtures/carrier/vendor-account.synthetic.json', 'config/tooling/tsconfig.base.json',
+  'scripts/ci-hosted/changes.cjs', 'apps/fieldops/package.json', 'package-lock.json', 'unknown/path.ts',
+]) {
+  assert.equal(selectConsoleV2Vitest([...fieldopsOnly, file]), true, file);
+}
+
 const workflow = "name: synthetic\nenv:\n  NPM_CONFIG_IGNORE_SCRIPTS: 'true'\njobs: {}\n";
 const workflowPath = '.github/workflows/synthetic.yml';
 const publicWorkflow = ['.github/workflows/public-ci.yml', workflow];

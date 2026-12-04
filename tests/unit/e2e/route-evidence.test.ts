@@ -173,6 +173,35 @@ test("captures allowlisted Portal shipment evidence and masks its reference", as
   });
 });
 
+test("writes the failed Portal case and measured box in the test output directory", async () => {
+  const outputPath = (name: string) => `/evidence/${name}`;
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "desktop-dark" },
+    outputPath,
+  } as unknown as TestInfo);
+  jest.mocked(writeFileSync).mockClear();
+  const box = { viewportWidth: 1440, viewportHeight: 900, x: 725.25, y: 840.5, width: 268.75, height: 20, ratio: 0.999 };
+  const locator = { evaluateAll: jest.fn().mockResolvedValue(box) };
+  const page = { screenshot: jest.fn() };
+
+  await expect(captureRouteEvidence(page as unknown as Page, locator as unknown as Locator, {
+    role: "sender_user", route: "/resources/shipments", ledgerState: "empty",
+  })).rejects.toHaveProperty("message", "EVIDENCE_FAILED/NOT_IN_VIEW");
+
+  expect(page.screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[recordPath, recordJson]] = jest.mocked(writeFileSync).mock.calls;
+  expect(recordPath).toBe("/evidence/sender_user-portal-shipments-desktop-dark-not-in-view.json");
+  expect(JSON.parse(String(recordJson))).toStrictEqual({
+    role: "sender_user",
+    route: "portal-shipments",
+    ledgerState: "empty",
+    variant: "desktop-dark",
+    outcome: "NOT_IN_VIEW",
+    box,
+  });
+});
+
 test("fails before taking an image if a required mask is missing", async () => {
   jest.mocked(browserTest.info).mockReturnValue({ project: { name: "phone-dark" } } as TestInfo);
   const evaluateAll = jest.fn().mockResolvedValue(viewport);
