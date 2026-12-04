@@ -161,7 +161,7 @@ SELECT is(pg_temp.inline_wake_dispatch(lane),
   'a transport failure preserves the inline handoff envelope') FROM inline_wake_jobs WHERE lane = 'failure';
 SELECT ok(is_called, 'the failing inline wake was attempted') FROM pg_temp.inline_wake_failure_attempt;
 SELECT ok(o.status = 'pending_edge' AND o.lease_expires_at IS NULL AND o.edge_lease_token IS NULL,
-  'wake failure leaves a claimable handoff for the minute sweep')
+  'wake failure leaves a claimable handoff for the scheduled ingress wake')
 FROM public.outbound_calls o JOIN inline_wake_jobs j ON j.job = o.id WHERE j.lane = 'failure';
 SELECT is(pg_temp.inline_wake_queue_count(), 3::bigint, 'the failed inline wake adds no queued request');
 SELECT ok(pg_temp.inline_wake_reply_handed_off('reply-failure'), 'wake failure preserves the edge-mode reply result and handoff');
