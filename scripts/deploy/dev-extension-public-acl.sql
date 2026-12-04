@@ -10,11 +10,14 @@ WITH targets (relation_name) AS (
     COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
         'privilege', a.privilege_type,
-        'grantor', COALESCE(r.rolname::text, 'other')
+        'grantor', CASE r.rolname
+          WHEN 'postgres' THEN 'postgres'
+          WHEN 'supabase_admin' THEN 'supabase_admin'
+          ELSE 'other'
+        END
       ) ORDER BY a.privilege_type, a.grantor)
       FROM aclexplode(c.relacl) AS a
       LEFT JOIN pg_roles AS r ON r.oid = a.grantor
-        AND r.rolname IN ('postgres', 'supabase_admin')
       WHERE a.grantee = 0
     ), '[]'::jsonb) AS public_grants
   FROM targets AS t

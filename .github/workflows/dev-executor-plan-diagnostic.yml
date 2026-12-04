@@ -89,8 +89,7 @@ jobs:
               -c "BEGIN READ ONLY; SET LOCAL statement_timeout = '8s'; SET LOCAL search_path = pg_catalog;" \
               -f scripts/deploy/dev-extension-public-acl.sql \
               -c 'ROLLBACK;' -c '\echo :extension_public_acl_report')" || unreadable catalog-query
-            acl="$(jq -sce 'select(length == 1) | .[0] |
-              select(type == "array" and length == 4)' <<< "$acl" 2>/dev/null)" || unreadable evidence-format
+            acl="$(jq -sce -f scripts/deploy/dev-extension-public-acl.jq <<< "$acl" 2>/dev/null)" || exit 1
             printf '%s\n' "$acl" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
