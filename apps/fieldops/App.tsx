@@ -225,6 +225,7 @@ import {
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
+import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
 import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
@@ -2282,7 +2283,10 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
   return (
     <FieldOpsStylesContext.Provider value={styles}>
       <ThemeProvider value={themeContextValue}>
-        {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        {/* #1440: the one web theme-color writer: the app theme, or the V2 theme while the V2 status bar reports it. */}
+        <MobileWebThemeColorHost appThemeColor={themeContextValue.tokens.color.pageBg}>
+          {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        </MobileWebThemeColorHost>
       </ThemeProvider>
     </FieldOpsStylesContext.Provider>
   );
@@ -6930,6 +6934,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               displayPolicy={displayPolicy}
               strings={strings}
               activeDriverShift={activeDriverShift}
+              timeZone={me.timezone}
               canStartShift={Boolean(deviceId && effectiveOnline)}
               isMutatingDriverShift={isMutatingDriverShift}
               onSetDiagnostics={async (next) => {
@@ -8738,6 +8743,7 @@ function MoreScreen({
   displayPolicy,
   strings,
   activeDriverShift,
+  timeZone,
   canStartShift,
   isMutatingDriverShift,
   onSetDiagnostics,
@@ -8801,6 +8807,7 @@ function MoreScreen({
     openedAt: string | null;
     branchId: string | null;
   } | null;
+  timeZone: string | null | undefined;
   canStartShift: boolean;
   isMutatingDriverShift: boolean;
   onSetDiagnostics: (next: boolean) => Promise<void>;
@@ -8945,7 +8952,7 @@ function MoreScreen({
 
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{strings.more.driverShift}</Text>
-        <ShiftSummaryScreen shift={activeDriverShift}
+        <ShiftSummaryScreen shift={activeDriverShift} locale={selectedLocaleMode} timeZone={timeZone}
           activeLabel={strings.more.activeShift} inactiveLabel={strings.more.noActiveShift}
           openedLabel={strings.more.shiftOpenedAt} textStyle={styles.noticeSubtext} />
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>

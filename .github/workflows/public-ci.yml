@@ -274,7 +274,7 @@ jobs:
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
-          node --test scripts/ci-hosted/integration.test.cjs
+          node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
@@ -382,7 +382,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
             .github/workflows/deploy.yml .github/workflows/public-ci.yml \
-            .github/actions/label-renderer-runtime .github/actions/pinned-deno \
+            .github/actions/label-renderer-runtime .github/actions/pinned-deno .github/actions/ci-verified-cache \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
             supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then

@@ -1223,7 +1223,7 @@ jobs:
         run: node scripts/deploy/console-v2-dev.mjs build
       - &console-v2-chromium
         name: Install lockfile-selected Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+        uses: ./.github/actions/ci-chromium-dependencies
       - &console-v2-deploy
         name: Deploy and confirm the exact Worker version
         id: deploy
@@ -1435,7 +1435,7 @@ jobs:
       - name: Install locked dependencies
         run: node scripts/ci-hosted/tasks.cjs install
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium-dependencies
       - name: Verify and open the two DEV preview sessions
         id: previews
         env:
@@ -1875,7 +1875,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium-dependencies
       - name: Run signed-in Console and Portal specs
         id: journeys
         env:
@@ -1912,8 +1912,7 @@ jobs:
       - *console-v2-node
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - *console-v2-chromium
       - name: Verify signed-in staging journeys and the published tracking result
         id: verify-journeys
         env:

@@ -80,22 +80,35 @@ describe('public CI workflow contract', () => {
     const use = workflow.jobs.unit.steps.find(step => step.name === 'Install pinned Deno').uses;
     expect(use).toBe('./.github/actions/pinned-deno');
     const action = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', use, 'action.yml'), 'utf8'));
-    const [pin, restore, verify, save] = action.runs.steps;
+    const [pin, verified] = action.runs.steps;
     expect(pin.run).toContain('bash scripts/edge/install-pinned-deno.sh --print-sha256');
-    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
-    expect(restore.with).toEqual({
+    expect(verified.uses).toBe('./.github/actions/ci-verified-cache');
+    expect(verified.with).toEqual({
       path: '${{ runner.temp }}/deno.zip',
       key: 'deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}',
+      run: 'bash scripts/edge/install-pinned-deno.sh',
+      warm: '${{ inputs.save }}',
     });
-    expect(verify.run).toBe('bash scripts/edge/install-pinned-deno.sh');
-    expect(verify.if).toBeUndefined();
     expect(action.inputs.save.default).toBe('false');
+
+    const helper = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', verified.uses, 'action.yml'), 'utf8'));
+    const [policy, restore, verify, save] = helper.runs.steps;
+    expect(policy.env.WARM).toBe("${{ inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}");
+    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    expect(restore.with).toEqual({
+      path: '${{ inputs.path }}',
+      key: '${{ inputs.key }}',
+      'lookup-only': "${{ inputs.lookup-only == 'true' && steps.policy.outputs.warm == 'true' }}",
+    });
+    expect(verify.env.VERIFIED_CACHE_COMMAND).toBe('${{ inputs.run }}');
+    expect(verify.run).toBe('bash -euo pipefail -c "$VERIFIED_CACHE_COMMAND"');
+    expect(verify.if).toBeUndefined();
     expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
     expect(save.with).toEqual({
       path: restore.with.path,
       key: '${{ steps.archive.outputs.cache-primary-key }}',
     });
-    expect(save.if).toBe("inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'");
+    expect(save.if).toBe("steps.policy.outputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true' && steps.archive.outputs.cache-primary-key != ''");
   });
 
   test.each([
@@ -250,7 +263,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
     const draftGuards = {
-      'codeql.yml': ['changes', 'analyze'],
+      'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
       'public-ci.yml': ['append-only', 'lint'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
@@ -438,7 +451,10 @@ unzip() { printf 'unpacked\n'; }
 
     const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
     expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
-    expect(warmer.steps.at(-1)).toMatchObject({ uses: setup, with: { warm: 'true' } });
+    const browserWarm = warmer.steps.find(step => step.uses === setup);
+    expect(browserWarm).toMatchObject({ uses: setup, with: { warm: 'true' } });
+    expect(warmer.steps.indexOf(browserWarm)).toBeLessThan(warmer.steps.findIndex(step =>
+      step.uses === './.github/actions/ci-chromium-dependencies'));
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {
@@ -698,28 +714,23 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['ci-gate'].needs).toContain('append-only');
   });
 
-  test('uses the base diff for PR language exclusions and scans both languages on full events', () => {
+  test('scans both required CodeQL categories on pull requests and full events', () => {
     const codeql = readWorkflow('codeql.yml');
-    const { changes, analyze } = codeql.jobs;
+    const { analyze } = codeql.jobs;
+    expect(codeql.on.pull_request).toEqual({
+      branches: ['main'],
+      types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+    });
     expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
     expect(codeql.concurrency.group).toBe('codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
     expect(codeql.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
-    expect(changes.if).toBe("github.event_name == 'pull_request' && !github.event.pull_request.draft");
-    expect(changes.steps[1].run).toContain('git show "$base:scripts/ci-hosted/changes.cjs"');
-    expect(changes.outputs).toEqual({
-      javascript: "${{ steps.changes.outputs.codeql_javascript }}",
-      actions: "${{ steps.changes.outputs.codeql_actions }}",
-    });
-    expect(analyze.needs).toBe('changes');
-    expect(analyze.if).toContain("!cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)");
+    expect(codeql.jobs.changes).toBeUndefined();
+    expect(analyze.needs).toBeUndefined();
+    expect(analyze.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
     expect(analyze.strategy.matrix).toEqual({
       language: ['javascript-typescript', 'actions'],
-      exclude: [
-        { language: "${{ needs.changes.outputs.javascript == 'false' && 'javascript-typescript' || 'unused' }}" },
-        { language: "${{ needs.changes.outputs.actions == 'false' && 'actions' || 'unused' }}" },
-      ],
     });
     expect(analyze.strategy['max-parallel']).toBe("${{ github.event_name == 'pull_request' && 1 || 2 }}");
     expect(analyze.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
