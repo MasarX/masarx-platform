@@ -1,4 +1,5 @@
 'use strict';
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
@@ -7,6 +8,8 @@ const http = require('node:http');
 const archiveName = 'postgres.tar.gz';
 const manifestName = 'manifest.json';
 const digestPattern = /^[a-f0-9]{64}$/;
+// The Vault migration seals this public placeholder from 202510200025_label_provider_settings_update.sql.
+const rendererPlaceholder = 'EXAMPLE_PASSWORD';
 
 // Hash each basename and the digest of its exact bytes in replay order.
 function migrationDigest(source, files) {
@@ -62,6 +65,53 @@ function replayVolumeCommand({ volume, image, directory }, exportData, script, a
     image, '-ec', script, 'database-replay', ...args];
 }
 
+async function requireSafeReplayInventory(admin) {
+  // Compare only referenced renderer entries inside Postgres and return presence flags only.
+  const inventory = JSON.parse(await admin(`WITH renderer_settings(value) AS (
+      SELECT value FROM public.settings_versions WHERE category = 'label_provider'
+      UNION ALL
+      SELECT cached_value FROM public.settings WHERE category = 'label_provider'
+    ), renderer_refs AS (
+      SELECT ref->>'id' AS id FROM renderer_settings
+      CROSS JOIN LATERAL jsonb_path_query(value, '$.providers[*].invoke_secret_ref') AS refs(ref)
+      WHERE ref->>'type' = 'SecretRef'
+    )
+    SELECT json_build_object(
+      'auth.users', EXISTS (SELECT FROM auth.users),
+      'storage.objects', EXISTS (SELECT FROM storage.objects),
+      'vault.secrets', EXISTS (
+        SELECT FROM vault.secrets s
+        WHERE CASE WHEN starts_with(s.name, 'label_provider/')
+          AND EXISTS (SELECT FROM renderer_refs r WHERE r.id = s.id::text)
+        THEN (SELECT d.decrypted_secret COLLATE "C" = '${rendererPlaceholder}'
+              FROM vault.decrypted_secrets d WHERE d.id = s.id) IS DISTINCT FROM TRUE
+        ELSE TRUE END
+      ))`));
+  const unsafe = ['auth.users', 'storage.objects', 'vault.secrets'].filter(table => inventory?.[table] !== false);
+  if (unsafe.length) throw new Error(`Replay artifact has unsafe inventory: ${unsafe.join(', ')}`);
+}
+
+async function verifyReplayInventoryGuard(admin) {
+  await requireSafeReplayInventory(admin);
+  const rejectsFixture = (table, fixture) => assert.rejects(
+    requireSafeReplayInventory(query => admin('BEGIN', fixture, query, 'ROLLBACK')),
+    { message: `Replay artifact has unsafe inventory: ${table}` });
+
+  await rejectsFixture('auth.users', `INSERT INTO auth.users (id, email, aud, role)
+    VALUES (gen_random_uuid(), gen_random_uuid() || '@example.test', 'authenticated', 'authenticated')`);
+  await rejectsFixture('vault.secrets', `DO $$ BEGIN
+    PERFORM vault.create_secret(gen_random_uuid()::text);
+  END $$`);
+  await rejectsFixture('vault.secrets', `DO $$ BEGIN
+    PERFORM vault.create_secret('${rendererPlaceholder}', 'label_provider/' || gen_random_uuid());
+  END $$`);
+  await rejectsFixture('vault.secrets', `DO $$ BEGIN
+    PERFORM vault.update_secret(id, gen_random_uuid()::text)
+    FROM vault.secrets WHERE starts_with(name, 'label_provider/') LIMIT 1;
+  END $$`);
+  await requireSafeReplayInventory(admin);
+}
+
 async function exportReplayVolume({ checked, env, volume, image, directory, admin }) {
   const mount = (await checked('docker', ['inspect', '--format',
     `{{range .Mounts}}{{if eq .Destination "${dataMount}"}}{{.Type}}:{{.Name}}{{end}}{{end}}`, volume],
@@ -73,9 +123,7 @@ async function exportReplayVolume({ checked, env, volume, image, directory, admi
   }
   const relativeData = dataDirectory.slice(dataMount.length);
   if (!/^(\/[a-zA-Z0-9_-]+)*$/.test(relativeData)) throw new Error('Unexpected PostgreSQL data directory');
-  const synthetic = await admin(`SELECT NOT EXISTS (SELECT FROM auth.users)
-    AND NOT EXISTS (SELECT FROM storage.objects) AND NOT EXISTS (SELECT FROM vault.secrets)`);
-  if (synthetic.trim() !== 't') throw new Error('Replay artifact requires an empty user and Vault inventory');
+  await requireSafeReplayInventory(admin);
 
   await checked('docker', ['stop', '--signal=SIGINT', '--timeout=60', volume], env, 70000, { quiet: true });
   const script = `
@@ -130,4 +178,4 @@ async function verifyReplayServiceBootstrap(apiUrl, serviceRoleKey) {
 }
 
 module.exports = { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
-  verifyReplayServiceBootstrap };
+  verifyReplayInventoryGuard, verifyReplayServiceBootstrap };

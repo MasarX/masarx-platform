@@ -17,7 +17,7 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
 const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
-  verifyReplayServiceBootstrap } =
+  verifyReplayInventoryGuard, verifyReplayServiceBootstrap } =
   require('./database-replay.cjs');
 
 const { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
@@ -849,6 +849,10 @@ async function qualify(diagnostic) {
       }
     }
     console.log(`${restoreReplay ? 'Restored migration history' : 'Fresh migration replay'}: ${versions.length} files`);
+    if (restoreReplay && shard.startsWith('1/')) {
+      // The rolled-back fixtures run on a restored copy after the producer has exported it.
+      await timed('database-replay-inventory', () => verifyReplayInventoryGuard(stackAdmin));
+    }
     summary.currentMigration = null;
     diagnostic.stage = 'cron-pause-proof';
     summary.cron = JSON.parse(await stackAdmin(`SELECT json_build_object(

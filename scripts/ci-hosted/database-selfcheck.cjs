@@ -95,6 +95,8 @@ async function checkDatabaseLog(temp) {
     'the classifier controls the database PID 1 verification');
   assert(loadLaneConfig().exclude.includes('postgrest'), 'PostgREST is excluded during migration replay');
   assert.match(qualify, /if \(!restoreReplay\) await timed\('migrations'/, 'only fresh databases replay migrations');
+  assert.match(qualify, /if \(restoreReplay && shard\.startsWith\('1\/'\)\) \{[\s\S]*?await timed\('database-replay-inventory', \(\) => verifyReplayInventoryGuard\(stackAdmin\)\);/,
+    'inventory fixtures run on one restored shard');
   assert.match(qualify, /if \(restoreReplay\) await timed\('database-replay-service-bootstrap'/,
     'restored shards verify the shard JWT against both services');
   let previousIndex = -1;
@@ -104,6 +106,7 @@ async function checkDatabaseLog(temp) {
     "await startStack('stack-start', lane.exclude)",
     "await timed('migrations'",
     "throw new Error('Applied migration stamps do not match the complete source inventory')",
+    "await timed('database-replay-inventory'",
     "await timed('integration-stack-stop'",
     'const integrationExclude = lane.exclude.filter(service => !Object.hasOwn(integrationImages, service))',
     "await startStack('integration-stack-start', integrationExclude)",
