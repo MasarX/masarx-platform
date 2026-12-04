@@ -12,6 +12,7 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL must be defined for webhook rep
 const WEBHOOK_DB_JWT = String(process.env.WEBHOOK_DB_JWT || '').trim();
 const pool = new Pool({ connectionString: DATABASE_URL });
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded replay readback.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REQUEST_TIMEOUT_MS = 15000;
 const WARMUP_REQUEST_TIMEOUT_MS = 60000;
@@ -147,6 +148,7 @@ async function postWebhook(
   const url = `${SUPABASE_URL}/functions/v1/webhook-receiver`;
   const controller = new AbortController();
   const startedAt = Date.now();
+  // eslint-disable-next-line no-restricted-syntax -- Abort the webhook request at its existing deadline.
   const timeout = setTimeout(() => {
     controller.abort(new Error(`request ${requestIndex} exceeded ${timeoutMs}ms`));
   }, timeoutMs);
@@ -259,6 +261,7 @@ describe('Webhook replay stress (basic source)', () => {
       );
       rows = res.rows;
       if (rows.length > 0) break;
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the inbox row.
       await sleep(100);
     }
     expect(rows).toHaveLength(1);
@@ -284,6 +287,7 @@ describe('Webhook replay stress (basic source)', () => {
       ) {
         break;
       }
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the reply history.
       await sleep(100);
     }
     expect(history.length).toBeGreaterThan(0);

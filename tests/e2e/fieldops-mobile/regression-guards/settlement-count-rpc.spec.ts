@@ -193,6 +193,7 @@ test.describe("Settlement count submission RPC regression guard", () => {
     const waitMs = 8_000;
     const startedAt = Date.now();
     while (!rpcHit.seen && Date.now() - startedAt < waitMs) {
+      // eslint-disable-next-line no-restricted-syntax -- Pace the bounded wait for the matching settlement RPC response.
       await page.waitForTimeout(250);
     }
 

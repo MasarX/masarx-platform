@@ -11,6 +11,7 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL must be defined for manual revi
 const maxPool = Number(process.env.TEST_DB_POOL_MAX || '4');
 const pool = new Pool({ connectionString: DATABASE_URL, max: maxPool });
 
+// eslint-disable-next-line no-restricted-syntax -- Implement deadline-bounded task progress polling.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const fetchOne = async (sql, params = []) => {
@@ -28,11 +29,13 @@ const progressRun = async (runId, payload = {}) => {
 
 const sleepUntilNextRun = async (result, fallbackMs = 200) => {
   if (!result?.next_run_at) {
+    // eslint-disable-next-line no-restricted-syntax -- Pace the next progress check when no scheduled run time is available.
     await sleep(fallbackMs);
     return;
   }
 
   const delayMs = Math.max(50, new Date(result.next_run_at).getTime() - Date.now());
+  // eslint-disable-next-line no-restricted-syntax -- Pace the next poll by the scheduled workflow run time.
   await sleep(Math.min(delayMs, 1000));
 };
 
@@ -132,6 +135,7 @@ describe('Manual Review Lifecycle via Engine', () => {
       }
 
       const progress = await progressRun(runId, {});
+      // eslint-disable-next-line no-restricted-syntax -- Pace the bounded wait for manual review task creation.
       await sleepUntilNextRun(progress);
     }
     expect(manualReviewTaskId).toBeTruthy();
@@ -151,6 +155,7 @@ describe('Manual Review Lifecycle via Engine', () => {
         break;
       }
 
+      // eslint-disable-next-line no-restricted-syntax -- Pace the bounded wait for manual review assignment.
       await sleepUntilNextRun(progress);
     }
 
@@ -169,6 +174,7 @@ describe('Manual Review Lifecycle via Engine', () => {
         break;
       }
 
+      // eslint-disable-next-line no-restricted-syntax -- Pace the bounded wait for manual review resolution.
       await sleepUntilNextRun(progress);
     }
 
