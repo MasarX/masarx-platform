@@ -88,6 +88,7 @@ Native tool routes (mobile `href`)
 - A request does not move a stop. An operator uses canonical UC078 reassignment. Its exact event may close only matching linked tasks through a private owner-privilege trigger and canonical task transition, without changing JWT claims.
 
 ## Auth UX (mobile)
+- For the V2 shell, the first device display-policy read can delay startup until it answers or fails. Set `EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS` to a whole number of milliseconds from 1 to 10,000. The default is 4,000 ms. After a failure or timeout, drivers can continue with Hi-Vis and theme selection locked. The read has one retry with backoff. If the policy is still unavailable, returning to the foreground or reconnecting can load it and apply its theme without restarting.
 - Sign-in is controlled by `NEXT_PUBLIC_AUTH_METHODS` (`password` and/or `magic_link`).
 - `magic_link` uses an OTP code verification flow (`verifyOtp`) to avoid deep-link coupling.
 - After sign-in, the app resolves `mobile_shell_policy`. When `v2_enabled` is true, the driver lands in the V2 driver shell (Today, Route, stop, scan and More views) from the normal entry point. Otherwise the app shows the translated "FieldOps V2 is not enabled for this workspace" message.

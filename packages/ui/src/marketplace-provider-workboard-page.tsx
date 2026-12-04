@@ -40,7 +40,8 @@ export async function MarketplaceProviderWorkboardPage({
   // Strings shared with other marketplace pages are kept once under ui.marketplace.
   const tMarketplace = createUiTranslator("ui.marketplace");
   const ui = createUiServerClient();
-  const workboard = await ui.marketplaceProviderWorkboard().catch(() => null);
+  // A failed read throws to the route error boundary (shared error state with retry), never empty lists (#1526).
+  const workboard = await ui.marketplaceProviderWorkboard();
   const workboardRecord = normalizeObject(workboard);
   const provider = normalizeObject(workboardRecord?.participant_profile);
   const requests = normalizeArray(workboardRecord?.visible_requests);
@@ -49,7 +50,7 @@ export async function MarketplaceProviderWorkboardPage({
   const workPackages = normalizeArray(workboardRecord?.work_packages);
   const availabilityWindows = normalizeArray(workboardRecord?.availability_windows);
   const lookupValues = async (category: string) =>
-    (await ui.listLookupValues?.(category).catch(() => [])) ?? [];
+    (await ui.listLookupValues?.(category)) ?? [];
   const [currencies, serviceLevels, rateBases] = await Promise.all([
     lookupValues("currency"),
     lookupValues("service_level"),
@@ -85,7 +86,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.availabilityFailed"),
+          message: formatUiError(error, t("errors.availabilityFailed")),
         };
       }
     } catch (error) {
@@ -142,7 +143,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.offerFailed"),
+          message: formatUiError(error, t("errors.offerFailed")),
         };
       }
     } catch (error) {
@@ -167,7 +168,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.awardResponseFailed"),
+          message: formatUiError(error, t("errors.awardResponseFailed")),
         };
       }
     } catch (error) {
@@ -214,7 +215,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.completionFailed"),
+          message: formatUiError(error, t("errors.completionFailed")),
         };
       }
     } catch (error) {

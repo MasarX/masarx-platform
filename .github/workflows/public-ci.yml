@@ -2,7 +2,9 @@ name: ci
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
   merge_group:
     types: [checks_requested]
   workflow_call:
@@ -48,8 +50,7 @@ env:
 jobs:
   database-build:
     name: From-zero database build
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.database != 'false') }}
+    if: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -132,8 +133,7 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.database != 'false') }}
+    if: *full_ci
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -212,19 +212,11 @@ jobs:
 
   append-only:
     name: Append-only migrations
+    if: &ready_ci github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
-      database: ${{ steps.changes.outputs.database }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
-      build_console: ${{ steps.changes.outputs.build_console }}
-      build_portal: ${{ steps.changes.outputs.build_portal }}
-      build_landing: ${{ steps.changes.outputs.build_landing }}
-      e2e: ${{ steps.changes.outputs.e2e }}
-      signed_in_browser: ${{ steps.changes.outputs.signed_in_browser }}
-      fieldops_android_detox: ${{ steps.changes.outputs.fieldops_android_detox }}
-      fieldops_android_detox_writes: ${{ steps.changes.outputs.fieldops_android_detox_writes }}
-      preview_sweep: ${{ steps.changes.outputs.preview_sweep }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -243,7 +235,7 @@ jobs:
              [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
              ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||
              ! gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
-            printf '%s\n' 'Affected selection unavailable; running every job.'
+            printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
           printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
@@ -314,6 +306,7 @@ jobs:
 
   lint:
     name: Lint
+    if: *ready_ci
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -344,6 +337,7 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect lint
       - *timing_node
       - &setup_npm
+        id: setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
@@ -435,7 +429,7 @@ jobs:
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 11
     steps:
@@ -499,6 +493,7 @@ jobs:
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         shard: [1, 2]
     env:
@@ -508,7 +503,7 @@ jobs:
   ui:
     name: Ui Jest
     needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 27
     steps:
@@ -548,7 +543,7 @@ jobs:
         run: npm run test:ui:fieldops -- --runInBand
       - name: Install lockfile-selected Chromium
         id: chromium
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && github.event_name == 'pull_request' && (needs.append-only.result != 'success' || needs.append-only.outputs.preview_sweep != 'false') }}
+        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
         uses: ./.github/actions/ci-chromium
       - &chromium_install_failure
         name: Report Chromium install failure
@@ -648,12 +643,12 @@ jobs:
           exit "$result"
     env:
       HOSTED_JEST_LANE: ui
+      FULL_CI: *full_ci
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
 
   build-console:
     name: Build (console)
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_console != 'false') }}
+    if: *full_ci
     runs-on: ubuntu-24.04
     timeout-minutes: 11
     steps:
@@ -712,13 +707,9 @@ jobs:
 
   build-portal-landing:
     name: Build (portal and landing)
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.build_portal != 'false' || needs.append-only.outputs.build_landing != 'false') }}
+    if: *full_ci
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    env:
-      BUILD_PORTAL: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_portal || '' }}
-      BUILD_LANDING: ${{ needs.append-only.result == 'success' && needs.append-only.outputs.build_landing || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -726,19 +717,22 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
-      - name: Detect affected build subjects
+      - name: Detect build subjects
         id: subject
         run: |
-          if [[ "$BUILD_PORTAL" != false && -f apps/portal/package.json ]]; then
+          if [[ -f apps/portal/package.json ]]; then
             printf '%s\n' 'portal=true' 'present=true' >> "$GITHUB_OUTPUT"
           fi
-          if [[ "$BUILD_LANDING" != false && -f scripts/frontend/build-landing.js ]]; then
+          if [[ -f scripts/frontend/build-landing.js ]]; then
             printf '%s\n' 'landing=true' 'present=true' >> "$GITHUB_OUTPUT"
           fi
       - *timing_node
       - *setup_npm
       - *timing_install
-      - *install_locked
+      - name: Locked dependency installation
+        id: install
+        if: steps.subject.outputs.portal == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
       - *timing_work
       - name: Install lockfile-selected Chromium
         id: chromium
@@ -751,17 +745,22 @@ jobs:
         env:
           CI_PORTAL_SPEED: '1'
         run: node scripts/ci-hosted/tasks.cjs build apps/portal
+      - name: Install locked Landing dependencies
+        id: landing_install
+        if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.setup_node.outcome == 'success' }}
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+        run: npm run ci:install:landing
       - name: Build present landing
         timeout-minutes: 1
-        if: ${{ !cancelled() && steps.subject.outputs.landing == 'true' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.landing_install.outcome == 'success' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
         run: node scripts/ci-hosted/tasks.cjs build landing
 
   e2e:
     name: Landing and Console V2 browser tests
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.e2e != 'false') }}
+    if: *full_ci
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -853,21 +852,19 @@ jobs:
 
   signed-in-browser:
     name: Signed-in browser journeys
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.signed_in_browser != 'false') }}
+    if: *full_ci
     uses: ./.github/workflows/signed-in-browser.yml
 
   fieldops-android-detox:
     name: FieldOps Android Detox
-    needs: append-only
-    if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false' || needs.append-only.outputs.fieldops_android_detox_writes != 'false') }}
+    if: *full_ci
     permissions:
       actions: read
       contents: read
     uses: ./.github/workflows/fieldops-android-detox.yml
     with:
-      run_smoke: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox != 'false' }}
-      run_writes: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.fieldops_android_detox_writes != 'false' }}
+      run_smoke: true
+      run_writes: true
 
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
@@ -912,7 +909,8 @@ jobs:
 
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request'
+    needs: append-only
+    if: github.event_name == 'pull_request' && !cancelled() && needs.append-only.result != 'skipped'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -934,7 +932,8 @@ jobs:
       contents: read
       pull-requests: read
     env:
-      DATABASE_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.database != 'false' }}
+      DATABASE_REQUESTED: *full_ci
+      DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
     steps:
       - name: Require the complete producer set
         env:
@@ -947,29 +946,29 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          expected = {'database-build', 'database-pgtap', 'append-only', 'lint', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'visual-baselines', 'dependency-review'}
+          full_jobs = {'database-build', 'database-pgtap', 'build-console', 'build-portal-landing',
+                       'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          expected = full_jobs | {'append-only', 'lint', 'unit', 'ui', 'visual-baselines', 'dependency-review'}
+          draft = os.environ['DRAFT_REQUEST'] == 'true'
+          if draft:
+              print('Draft pull request. Checks run when the pull request is marked ready for review.')
           good = set(needs) == expected
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           affected_jobs = {
-              'database-build': ('database',),
-              'database-pgtap': ('database',),
               'unit': ('unit',),
               'ui': ('ui', 'typecheck'),
-              'build-console': ('build_console',),
-              'build-portal-landing': ('build_portal', 'build_landing'),
-              'e2e': ('e2e',),
-              'signed-in-browser': ('signed_in_browser',),
-              'fieldops-android-detox': ('fieldops_android_detox', 'fieldops_android_detox_writes'),
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
-              if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
+              if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
                   allowed = {'skipped'}
-              if name == 'dependency-review' and os.environ['DEPENDENCY_REVIEW_REQUESTED'] != 'true':
+              elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
                   allowed = {'skipped'}
-              if (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
+              elif name == 'dependency-review' and os.environ['DEPENDENCY_REVIEW_REQUESTED'] != 'true':
+                  allowed = {'skipped'}
+              elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
                       and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):
                   allowed = {'success', 'skipped'}
               passed = result in allowed
@@ -990,7 +989,7 @@ jobs:
           PY
       - name: Validate the review verdict base
         id: verdict-base
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:
           VERDICT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
@@ -1000,7 +999,7 @@ jobs:
           fi
       - name: Check out the base review verdict policy and helper
         id: verdict-checkout
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.verdict-base.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.verdict-base.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
