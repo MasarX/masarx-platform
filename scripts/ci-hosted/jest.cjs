@@ -101,8 +101,8 @@ function resultDetails(report, verdict, result, root) {
       uncheckedKeysByFile: (snapshot.uncheckedKeysByFile || []).map(row => ({ file: relativeFile(row.filePath, root), keys: (row.keys || []).map(key => sanitize(key)) })) },
     duplicateIdentities: [...(verdict?.duplicates || [])],
     suites: suites.map(suite => {
-      const start = milliseconds(suite.perfStats?.start ?? suite.startTime);
-      const end = milliseconds(suite.perfStats?.end ?? suite.endTime);
+      const start = milliseconds(suite.startTime);
+      const end = milliseconds(suite.endTime);
       const failedWithoutFailedTests = suite.status === 'failed' && !suite.assertionResults?.some(test => test.status === 'failed');
       // Jest 29 JSON omits runtime and gives skipped or load-error suites placeholder timestamps.
       const hasMeasuredTimes = !suite.testExecError && !failedWithoutFailedTests && suite.status !== 'skipped'
@@ -112,8 +112,9 @@ function resultDetails(report, verdict, result, root) {
         failureMessage: sanitize(suite.message || suite.failureMessage || ''),
         suiteLoadError: suite.testExecError ? sanitize(suite.testExecError.stack || suite.testExecError.message || String(suite.testExecError))
           : failedWithoutFailedTests ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
-        runtime: milliseconds(suite.perfStats?.runtime) ?? (hasMeasuredTimes ? end - start : null),
-        start, end,
+        runtime: hasMeasuredTimes ? end - start : null,
+        start: hasMeasuredTimes ? start : null,
+        end: hasMeasuredTimes ? end : null,
         tests: (suite.assertionResults || []).map(test => ({
           id: identity(path.relative(root, suite.name).split(path.sep).join('/'), test.fullName),
           fullName: sanitize(test.fullName), status: test.status,

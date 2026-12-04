@@ -14,8 +14,8 @@ const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/p
 test('the hosted Jest result preserves measured timings and uses null when unavailable', () => {
   const report = { testResults: [
     {
-      name: path.join(root, 'tests/unit/raw.test.js'), status: 'passed',
-      perfStats: { start: 1000, end: 1042, runtime: 42 }, assertionResults: [
+      name: path.join(root, 'tests/unit/focused.test.js'), status: 'focused',
+      startTime: 1000, endTime: 1042, assertionResults: [
         { fullName: 'timed test', status: 'passed', duration: 12 },
         { fullName: 'instant test', status: 'passed', duration: 0 },
         { fullName: 'skipped test', status: 'pending' },
@@ -28,16 +28,18 @@ test('the hosted Jest result preserves measured timings and uses null when unava
         { fullName: 'failed test', status: 'failed', duration: 15 },
       ],
     },
-    { name: path.join(root, 'tests/unit/untimed.test.js'), status: 'passed' },
-    { name: path.join(root, 'tests/unit/load-error.test.js'), status: 'failed', startTime: 3000, endTime: 3000 },
-    { name: path.join(root, 'tests/unit/skipped.test.js'), status: 'skipped', startTime: 4000, endTime: 4000 },
+    { name: path.join(root, 'tests/unit/untimed.test.js'), status: 'passed', assertionResults: [] },
+    { name: path.join(root, 'tests/unit/partial.test.js'), status: 'passed', startTime: 2500, assertionResults: [] },
+    { name: path.join(root, 'tests/unit/load-error.test.js'), status: 'failed', startTime: 3000, endTime: 3000, assertionResults: [] },
+    { name: path.join(root, 'tests/unit/skipped.test.js'), status: 'skipped', startTime: 4000, endTime: 4000, assertionResults: [] },
   ] };
   expect(resultDetails(report, null, null, root).suites).toMatchObject([
     { runtime: 42, start: 1000, end: 1042, tests: [{ duration: 12 }, { duration: 0 }, { duration: null }, { duration: null }] },
     { runtime: 106, start: 2000, end: 2106, tests: [{ duration: 15 }] },
     { runtime: null, start: null, end: null, tests: [] },
-    { runtime: null, start: 3000, end: 3000, tests: [] },
-    { runtime: null, start: 4000, end: 4000, tests: [] },
+    { runtime: null, start: null, end: null, tests: [] },
+    { runtime: null, start: null, end: null, tests: [] },
+    { runtime: null, start: null, end: null, tests: [] },
   ]);
 });
 
