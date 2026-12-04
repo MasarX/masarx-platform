@@ -46,8 +46,8 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   await expect(page.locator('main .state--loading')).toHaveCount(0, { timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   // Content keeps arriving after that, so wait for both end states: the status bar's seed evidence replay
-  // shows its newest decision, and main is no longer busy with a read (secondary queries such as the map
-  // labels render when theirs finish).
+  // shows its newest decision, and main is no longer busy with a first load (each page load starts with an
+  // empty cache, so secondary queries such as the map labels are first loads and render when theirs finish).
   await expect(page.locator('.status-evidence time')).toHaveAttribute('datetime', newestDecision.timestamp);
   await expect(page.locator('main#main')).toHaveAttribute('aria-busy', 'false');
 }

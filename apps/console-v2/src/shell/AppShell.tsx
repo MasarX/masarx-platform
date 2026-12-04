@@ -422,7 +422,8 @@ export function AppShell({
   );
   const hasUnreadNotifs = notifications.some((n) => n.unread);
 
-  const fetchingQueries = useIsFetching();
+  // Only reads with nothing to show yet count: a background refetch or poll of shown data never makes main busy.
+  const firstLoads = useIsFetching({ predicate: (query) => query.state.data === undefined });
 
   if (isConsoleAuthRoute(location.pathname)) {
     return <Outlet />;
@@ -468,8 +469,8 @@ export function AppShell({
           />
         ) : null}
 
-        {/* Busy while any read is in flight, so assistive tech waits for the loaded screen. */}
-        <main id="main" className="main" tabIndex={-1} aria-live="polite" aria-busy={fetchingQueries > 0}>
+        {/* Busy while a read with no data yet is in flight, so assistive tech waits for the loaded screen. */}
+        <main id="main" className="main" tabIndex={-1} aria-live="polite" aria-busy={firstLoads > 0}>
           <div className="main__inner">
             <Outlet />
           </div>
