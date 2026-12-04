@@ -54,6 +54,12 @@ For a suite that needs unavailable infrastructure, record its scope, owning lead
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
 
+The hosted database shards copy the synthetic provider into their disposable
+Edge stack. The outbound queue tests configure an exact reserved HTTPS URL
+through the ordinary provider workflow. Only the hosted CI identity can route
+it to the fixture. Outbound dispatch still enforces tenant policy and applies
+the ordinary timeout, retry and finalization rules.
+
 ### Provider certification
 
 Use [Provider certification](../../.github/workflows/provider-certification.yml) on the default

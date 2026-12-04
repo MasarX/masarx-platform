@@ -237,7 +237,12 @@ jobs:
             printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
-          node "$RUNNER_TEMP/changes.cjs" "$base" >> "$GITHUB_OUTPUT"
+          if gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+            printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          else
+            printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - *timing_work
       - name: Migrations are append-only
         timeout-minutes: 1

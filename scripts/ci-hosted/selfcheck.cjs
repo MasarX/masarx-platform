@@ -218,7 +218,7 @@ const allLightChecks = ['typecheck', 'unit', 'ui'];
 for (const [expected, files] of [
   [['unit'], [
     'AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md',
-    'docs/guides/synthetic.md', 'docs/api/openapi.json',
+    'docs/guides/synthetic.md', 'docs/api/openapi.json', 'docs/product/ux/console-portal-page-matrix.md',
     'docs/marketing/landing-v2/index.html', 'scripts/frontend/serve-landing.js',
     'scripts/frontend/build-landing.js', 'scripts/frontend/design-speed-budgets.cjs',
     'tests/landing-e2e/synthetic.spec.ts', 'playwright.landing.config.ts',
@@ -235,12 +235,14 @@ for (const [expected, files] of [
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
-    'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
+    'package-lock.json', 'config/synthetic.json', 'config/edge/functions.json', 'docs/synthetic/manifest.yaml',
+    'packages/config/messages/ar.json', 'tests/fixtures/loopback-hostname-contract.json',
+    'tests/fixtures/tabular-import/eocd-differential.zip',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
   ]],
   [['unit', 'ui'], [
     'tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx', 'supabase/migrations/synthetic.sql',
-    'supabase/config.toml',
+    'supabase/config.toml', 'docs/product/ux/wcag22-conformance.json', 'docs/marketing/landing-v2/app.css',
   ]],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
   [[], ['tests/speed-e2e/synthetic.spec.ts']],

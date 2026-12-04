@@ -340,7 +340,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
-    expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base" >> "$GITHUB_OUTPUT"');
+    expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
     const whitespace = jobs.lint.steps.find(step => step.name === 'Check changed-line whitespace');
     expect(whitespace.if).toBe("github.event_name == 'pull_request'");
     expect(whitespace.run).toBe('git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
@@ -587,6 +587,7 @@ unzip() { printf 'unpacked\n'; }
     check({}, 0);
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);
+    check({ overrides: { ui: { result: 'skipped' } } }, 1);
     check({ overrides: {
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
@@ -646,6 +647,38 @@ unzip() { printf 'unpacked\n'; }
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   }, 15000);
+
+  test('reports a trusted selector crash and leaves all light checks enabled', () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-crash-'));
+    const selector = 'scripts/ci-hosted/changes.cjs';
+    const git = args => execFileSync('git', args, { cwd: fixture });
+    const output = path.join(fixture, 'github-output');
+    const summary = path.join(fixture, 'github-summary');
+    try {
+      git(['init', '--quiet']);
+      const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
+      fs.mkdirSync(path.join(fixture, path.dirname(selector)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, selector),
+        "console.log('unit=false'); throw new Error('synthetic selector crash');\n");
+      git(['add', '--', selector]);
+      git([...commit, '-m', 'crashing trusted selector']);
+      git([...commit, '--allow-empty', '-m', 'candidate']);
+      fs.writeFileSync(output, '');
+      const selection = workflow.jobs['append-only'].steps.find(step => step.id === 'changes');
+      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', selection.run], {
+        cwd: fixture,
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', RUNNER_TEMP: fixture,
+          GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain('synthetic selector crash');
+      expect(fs.readFileSync(output, 'utf8')).toBe('');
+      expect(fs.readFileSync(summary, 'utf8')).toContain('Affected selector failed (exit 1); running all light checks.');
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 
   test('checks changed Console V2 files with the locked formatter', () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-format-'));
