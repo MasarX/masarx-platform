@@ -1,4 +1,4 @@
-// Issue #1453 (R1592 finding 1): the date-cell title. A past instant shows the time since it through
+// Issue #1453 (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7375591661, finding 1): the date-cell title. A past instant shows the time since it through
 // the shared rule; a future instant shows its date and time, never "now"; a date-only value shows
 // "today" or its date, never hours. Expected text is written out by hand from a CI run on the .nvmrc Node.
 import * as React from 'react';

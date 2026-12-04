@@ -1,4 +1,4 @@
-// Issue #1453 (R1592b findings 2 and 5, web): relative times and their dates use the display time zone the
+// Issue #1453 (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7388857930, findings 2 and 5, web): relative times and their dates use the display time zone the
 // caller passes, never the runner's or the browser's. Each case sits near midnight, so the date shows which
 // zone was used. Expected text is written out by hand; it is never built from Intl, the helpers or a catalog.
 import * as React from 'react';
@@ -91,7 +91,7 @@ describe.each([
     expect(cell('2026-04-22')?.getAttribute('title')).toBe(cellToday[zone]);
     const older = cell(TEN_DAYS_AGO);
     expect(older?.getAttribute('title')).toBe(date[zone]);
-    // The visible date uses the UI locale and the display zone's day, as the title does (R1592d finding 3).
+    // The visible date uses the UI locale and the display zone's day, as the title does (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7402126085, finding 3).
     expect(older?.textContent).toBe(date[zone]);
   });
 });

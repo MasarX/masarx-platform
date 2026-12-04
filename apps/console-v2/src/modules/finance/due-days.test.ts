@@ -1,4 +1,4 @@
-// due-days.test.ts — #1453 (R1592 finding 7): the billing due date is the one exception to the
+// due-days.test.ts — #1453 (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7375591661, finding 7): the billing due date is the one exception to the
 // past-only relative-time rule. It keeps its sign by whole day, with no clamp and no date fallback.
 // Expected text is written out by hand from a CI run on the .nvmrc Node.
 import { describe, expect, it } from 'vitest';

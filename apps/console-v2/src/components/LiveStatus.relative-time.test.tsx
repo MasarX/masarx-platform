@@ -1,4 +1,4 @@
-// LiveStatus.relative-time.test.tsx — #1453 (R1592 finding 3): the live chip's time since the last
+// LiveStatus.relative-time.test.tsx — #1453 (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7375591661, finding 3): the live chip's time since the last
 // sync goes through the shared relative-time rule (fmtRelative), in EN and AR. Expected text is
 // written out by hand from a CI run on the .nvmrc Node.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,4 +1,4 @@
-// #1453 (R1592b findings 1, 2 and 4): FieldOps relative times take the FieldOps numeral policy's digits, the
+// #1453 (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7388857930, findings 1, 2 and 4): FieldOps relative times take the FieldOps numeral policy's digits, the
 // organization time zone for the 7-day date, and the web's wording. Expected text is written out by hand from the
 // .nvmrc Node's output; it is never built from Intl, the helpers or a catalog. Every case passes its language,
 // time zone and "now".
@@ -68,7 +68,7 @@ describe("a language tag Intl rejects reads its FieldOps language instead of thr
   });
 });
 
-// The inbox chat time (R1592e finding 3): display language, FieldOps digits and the organization zone, never the
+// The inbox chat time (https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7402710753, finding 3): display language, FieldOps digits and the organization zone, never the
 // device's locale or zone. 06:05 UTC is 09:05 in Riyadh.
 describe("FieldOps clock time", () => {
   const AT = Date.parse("2026-04-21T06:05:00.000Z");

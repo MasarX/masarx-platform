@@ -74,7 +74,7 @@ describe.each([
 ])("relative time in $locale", ({ locale, web, catalog, date }) => {
   // The template renderer reads the shared catalog's templates for this language.
   const templates = (locale === "ar" ? ar : en).ui.relativeTime;
-  // Both renderers take the display time zone as a required argument (#1453 finding 2; R1592d finding 5).
+  // Both renderers take the display time zone as a required argument (#1453 finding 2; https://github.com/MasarX/masarx-platform/pull/1592#issuecomment-7402126085, finding 5).
   const webInZone = (then: number, now: number) => formatRelativeTime(then, now, locale, ZONE);
   const fromTemplates = (then: number, now: number) => formatRelativeTimeFromTemplates(then, now, locale, templates, ZONE);
   test.each([
