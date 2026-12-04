@@ -2,7 +2,7 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard v1.29.47.
+Follows engineering standard v1.29.49.
 
 ## Branching and merging
 
@@ -397,6 +397,7 @@ The engineering standard allows no deviation from its one runtime way, managed h
 
 | Engineering standard rule | Reason for the deviation | Review date |
 | --- | --- | --- |
+| Branches, merging and releases / CI/CD · Protected merge and DEV promotion | During the [three-tier rollout (#1844)](https://github.com/MasarX/masarx-platform/issues/1844), MasarX keeps the merge queue, runs the full suite on each queue entry, and deploys to DEV after each green commit pushed to `main`. Verify all three tiers before retiring the queue and switching DEV promotion to the last known good SHA. | 2026-12-08 |
 | Environments · A failed DEV deploy keeps the last good build running | Landing aliases and the database, Edge secrets and Edge Functions steps have the recovery limits described under [Deploys](#deploys). | 2026-12-15 |
 | Environments / Security and privacy · Staging rollback rehearsal | GitHub lists zero `stg` deploy runs. The staging deploy audit uses the workflow run summary. [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the staging rollback rehearsal. The deviation applies while production stays paused. Rehearse staging rollback and qualify the production rollback command before the first production deploy. | 2026-12-16 |
 | Environments / Security and privacy · Production deployment and rollback | GitHub lists zero `prod` deploy runs. The production deploy gate and audit recording still need implementation, and [#200](https://github.com/MasarX/masarx-platform/issues/200) remains open for the production rollback command. The deviation applies while production stays paused. Qualify the production rollback command and rehearse staging rollback before the first production deploy. | 2026-12-16 |
