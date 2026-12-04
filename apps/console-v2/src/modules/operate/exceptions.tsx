@@ -606,7 +606,7 @@ export function ExceptionsModule() {
   }
 
   function ExceptionDetail({ task }: { task: TaskRow }) {
-    const t = useT();
+    const { t, fmtNumber } = useI18n();
     const openLinkedShipment = () => {
       if (!task.shipment_id) {
         pushToast(t('exceptions.errors.noShipment'), 'warn');
@@ -618,7 +618,7 @@ export function ExceptionsModule() {
       { key: 'task_id', label: t('exceptions.detail.taskId'), value: task.task_id, mono: true, editable: false },
       { key: 'task_type', label: t('exceptions.detail.type'), value: task.task_type, lookup: 'task_type' },
       { key: 'shipment_id', label: t('exceptions.detail.shipment'), value: task.shipment_id ?? '—', mono: true },
-      { key: 'attempt_count', label: t('exceptions.detail.attempt'), value: String(task.attempt_count ?? 0), mono: true },
+      { key: 'attempt_count', label: t('exceptions.detail.attempt'), value: fmtNumber(task.attempt_count ?? 0), mono: true },
       { key: 'sla_due_at', label: t('exceptions.detail.slaDue'), value: fmtDateTime(task.sla_due_at, NUMERIC_DATE_TIME) },
       { key: 'status', label: t('exceptions.detail.status'), value: task.status, lookup: 'task_status' },
     ];

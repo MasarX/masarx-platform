@@ -19,7 +19,20 @@ DECLARE
   v_foreign UUID := gen_random_uuid(); v_target UUID := gen_random_uuid(); v_partial_user UUID := gen_random_uuid();
   v_role UUID := gen_random_uuid(); v_escalating_role UUID := gen_random_uuid(); v_platform_role UUID := gen_random_uuid();
   v_other_role UUID := gen_random_uuid(); v_client UUID := gen_random_uuid(); v_foreign_client UUID := gen_random_uuid();
+  v_peer_client UUID := gen_random_uuid();
+  v_sender UUID := gen_random_uuid(); v_peer_sender UUID := gen_random_uuid(); v_other_sender UUID := gen_random_uuid();
+  v_client_actor UUID := gen_random_uuid(); v_sender_actor UUID := gen_random_uuid();
   v_permission UUID; v_write_permission UUID; v_request UUID := gen_random_uuid();
+  v_review_role UUID := gen_random_uuid();
+  v_template UUID := gen_random_uuid();
+  v_template_key TEXT := 'invite-template-' || v_org::text;
+  v_platform_role_key TEXT := 'invite-scoped-role-' || v_org::text;
+  v_platform_template_key TEXT := 'invite-scoped-template-' || v_org::text;
+  v_apply_target UUID := gen_random_uuid();
+  v_apply_args JSONB; v_guard_args JSONB;
+  v_guard_case RECORD; v_preflight BOOLEAN;
+  v_invitee RECORD;
+  v_role_case RECORD;
   v_partial UUID := gen_random_uuid(); v_resend UUID := gen_random_uuid();
   v_identity RECORD; v_identity_request UUID; v_provider_state TEXT;
   v_token_hash TEXT := encode(extensions.digest('synthetic-mailbox-proof', 'sha256'), 'hex');
@@ -34,9 +47,16 @@ BEGIN
     (v_org, 'Synthetic invite tenant', 'invite-' || replace(v_org::text, '-', '')),
     (v_other_org, 'Synthetic other tenant', 'invite-' || replace(v_other_org::text, '-', ''));
   INSERT INTO public.clients(id, organization_id, name, slug) VALUES
-    (v_client, v_org, 'Synthetic client', 'invite-client'), (v_foreign_client, v_other_org, 'Other client', 'invite-client');
+    (v_client, v_org, 'Synthetic client', 'invite-client'), (v_foreign_client, v_other_org, 'Other client', 'invite-client'),
+    (v_peer_client, v_org, 'Peer client', 'invite-peer-client');
+  INSERT INTO public.senders(id, client_id, name, brand_name, auto_provisioned, status) VALUES
+    (v_sender, v_client, 'Scoped sender', 'Scoped sender', TRUE, 'active'),
+    (v_peer_sender, v_client, 'Peer sender', 'Peer sender', TRUE, 'active'),
+    (v_other_sender, v_peer_client, 'Other sender', 'Other sender', TRUE, 'active');
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id) VALUES
     (v_actor, v_org, v_actor || '@example.test', 'Manager', 'ops_admin', 'active', 'tenant', NULL),
+    (v_client_actor, v_org, v_client_actor || '@example.test', 'Client manager', 'ops_admin', 'active', 'client', v_client),
+    (v_sender_actor, v_org, v_sender_actor || '@example.test', 'Sender manager', 'ops_admin', 'active', 'sender', v_sender),
     (v_without_cap, v_org, v_without_cap || '@example.test', 'Reader', 'account_manager', 'active', 'tenant', NULL),
     (v_platform, v_org, v_platform || '@example.test', 'Platform', 'super_admin', 'active', 'platform', NULL),
     (v_foreign, v_other_org, v_foreign || '@example.test', 'Other tenant', 'account_manager', 'active', 'tenant', NULL);
@@ -50,7 +70,8 @@ BEGIN
     WHERE ld.category = 'rbac_permission' AND lv.value = 'shipments.write';
   INSERT INTO public.rbac_role_permissions(organization_id, role_id, permission_id) VALUES
     (v_org, v_role, v_permission), (v_org, v_escalating_role, v_write_permission);
-  INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id) VALUES(v_org, v_actor, v_role);
+  INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id) VALUES
+    (v_org, v_actor, v_role), (v_org, v_client_actor, v_role), (v_org, v_sender_actor, v_role);
   SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1('global', NULL, FALSE) LIMIT 1;
   v_policy := jsonb_set(v_policy, '{roles}', (SELECT jsonb_agg(CASE
     WHEN r->>'key' = 'ops_admin' THEN jsonb_set(r, '{capability_keys}', '["users.manage","shipments.read"]')
@@ -58,6 +79,108 @@ BEGIN
     ELSE r END) FROM jsonb_array_elements(v_policy->'roles') r));
   v_policy := jsonb_set(v_policy, '{denies}', '[]');
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_policy, 1, 'Synthetic invite subset fixture');
+
+  INSERT INTO public.rbac_roles(id, organization_id, key, name)
+    VALUES(v_review_role, v_org, 'invite-review', 'Invite Review');
+  INSERT INTO public.rbac_role_templates(id, key, name) VALUES(v_template, v_template_key, 'Invite Template');
+  INSERT INTO public.rbac_role_template_permissions(role_template_id, permission_id)
+    VALUES(v_template, v_write_permission);
+  INSERT INTO public.rbac_roles(organization_id, key, name, metadata)
+    VALUES(v_org, v_platform_role_key, 'Scoped role', '{"scope_type":"platform"}');
+  INSERT INTO public.rbac_role_templates(key, name, metadata) VALUES
+    (v_platform_role_key, 'Same-key template', '{"scope_type":"tenant"}'),
+    (v_platform_template_key, 'Scoped template', '{"scope_type":"global"}');
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org,
+    jsonb_set(v_policy, '{roles}', (v_policy->'roles')
+      || '[{"key":"invite-review","label":"Invite Review","capability_keys":["shipments.write"]}]'::jsonb),
+    1, 'Synthetic invitation roles');
+
+  PERFORM pg_temp.invite_actor(NULL, 'service_role');
+  EXECUTE 'SET LOCAL ROLE service_role';
+  v_apply_args := jsonb_build_object('actor_user_id', v_actor, 'organization_id', v_org,
+    'user_type', 'account_manager', 'role_key', 'invite-reader', 'access_scope_type', 'tenant',
+    'auth_user_id', v_apply_target, 'email', v_apply_target || '@example.test');
+  RETURN NEXT is(public.tenant_user_invite_apply_v1(v_apply_args || '{"preflight_only":true}')->>'ok',
+    'true', 'invite preflight accepts an eligible role');
+  RETURN NEXT ok(public.tenant_user_invite_apply_v1(v_apply_args) ? 'rbac_user_role_assignment_id',
+    'invite apply assigns an eligible role');
+  v_guard_args := v_apply_args || jsonb_build_object('auth_user_id', gen_random_uuid(),
+    'email', gen_random_uuid() || '@example.test');
+
+  FOR v_role_case IN SELECT * FROM (VALUES
+    ('invite-review', 'tenant_user_invite:capability_escalation', 'role capability'),
+    ('invite-writer', 'tenant_user_invite:permission_escalation', 'role permission'),
+    (v_template_key, 'tenant_user_invite:permission_escalation', 'template permission')
+  ) cases(role_key, error_message, label) LOOP
+    FOR v_invitee IN SELECT * FROM (VALUES
+      (gen_random_uuid(), 'new user'), (v_without_cap, 'existing user')
+    ) invitees(id, label) LOOP
+      v_apply_args := v_apply_args || jsonb_build_object('role_key', v_role_case.role_key,
+        'auth_user_id', v_invitee.id, 'email', v_invitee.id || '@example.test');
+      RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)',
+        v_apply_args || '{"preflight_only":true}'), '42501', v_role_case.error_message,
+        format('preflight validates %s for %s', v_role_case.label, v_invitee.label));
+      RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)',
+        v_apply_args), '42501', v_role_case.error_message,
+        format('apply validates %s for %s', v_role_case.label, v_invitee.label));
+    END LOOP;
+  END LOOP;
+
+  FOR v_guard_case IN SELECT * FROM (VALUES
+    (jsonb_build_object('actor_user_id', v_without_cap), 'inviter_not_authorized', 'inviter without users.manage'),
+    (jsonb_build_object('organization_id', v_other_org), 'inviter_not_authorized', 'other tenant'),
+    ('{"access_scope_type":"platform"}'::jsonb, 'role_outside_tenant', 'platform scope'),
+    (jsonb_build_object('email', v_platform || '@example.test'), 'role_outside_tenant', 'stored platform scope'),
+    ('{"user_type":"super_admin"}'::jsonb, 'role_outside_tenant', 'platform user type'),
+    (jsonb_build_object('role_key', v_platform_role_key), 'role_outside_tenant', 'platform role with same-key tenant template'),
+    (jsonb_build_object('role_key', v_platform_template_key), 'role_outside_tenant', 'global role template'),
+    (jsonb_build_object('access_scope_type', 'client', 'access_scope_id', v_foreign_client),
+      'scope_outside_tenant', 'client outside the target tenant'),
+    (jsonb_build_object('actor_user_id', v_client_actor), 'scope_outside_tenant', 'tenant scope for client inviter'),
+    (jsonb_build_object('actor_user_id', v_client_actor, 'email', v_without_cap || '@example.test',
+      'access_scope_type', 'client', 'access_scope_id', v_client), 'scope_outside_tenant', 'stored wider scope'),
+    (jsonb_build_object('actor_user_id', v_client_actor, 'access_scope_type', 'client', 'access_scope_id', v_peer_client),
+      'scope_outside_tenant', 'peer client'),
+    (jsonb_build_object('actor_user_id', v_client_actor, 'access_scope_type', 'sender', 'access_scope_id', v_other_sender),
+      'scope_outside_tenant', 'sender of another client'),
+    (jsonb_build_object('actor_user_id', v_sender_actor, 'access_scope_type', 'client', 'access_scope_id', v_client),
+      'scope_outside_tenant', 'parent client for sender inviter'),
+    (jsonb_build_object('actor_user_id', v_sender_actor, 'access_scope_type', 'sender', 'access_scope_id', v_peer_sender),
+      'scope_outside_tenant', 'peer sender')
+  ) cases(args, reason, label) LOOP
+    FOREACH v_preflight IN ARRAY ARRAY[TRUE, FALSE] LOOP
+      RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)',
+        v_guard_args || v_guard_case.args || jsonb_build_object('preflight_only', v_preflight)),
+        '42501', 'tenant_user_invite:' || v_guard_case.reason,
+        format('%s rejects %s', CASE WHEN v_preflight THEN 'preflight' ELSE 'apply' END, v_guard_case.label));
+    END LOOP;
+  END LOOP;
+  FOR v_guard_case IN SELECT * FROM (VALUES
+    (v_client_actor, 'client', v_client, 'own client'),
+    (v_client_actor, 'sender', v_sender, 'sender of own client'),
+    (v_sender_actor, 'sender', v_sender, 'own sender')
+  ) cases(actor_id, scope_type, scope_id, label) LOOP
+    RETURN NEXT is(public.tenant_user_invite_apply_v1(v_guard_args || jsonb_build_object(
+      'preflight_only', TRUE, 'actor_user_id', v_guard_case.actor_id,
+      'access_scope_type', v_guard_case.scope_type, 'access_scope_id', v_guard_case.scope_id))->>'ok',
+      'true', format('preflight accepts %s', v_guard_case.label));
+  END LOOP;
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.users SET status = 'suspended' WHERE id = v_actor;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)', v_guard_args),
+    '42501', 'tenant_user_invite:inviter_not_authorized', 'apply rejects inactive inviter');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.users SET status = 'active' WHERE id = v_actor;
+  UPDATE public.organizations SET billing_status = 'suspended' WHERE id = v_org;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L::jsonb)', v_guard_args),
+    '42501', 'tenant_user_invite:inviter_not_authorized', 'apply rejects suspended tenant');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.organizations SET billing_status = 'active' WHERE id = v_org;
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_policy,
+    1, 'Restore synthetic invite subset fixture');
 
   RETURN NEXT is((SELECT count(*)::INT FROM pg_constraint c
     WHERE c.conrelid = 'public.tenant_user_invite_requests'::regclass AND c.contype = 'c'

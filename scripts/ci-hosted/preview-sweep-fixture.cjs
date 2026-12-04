@@ -62,7 +62,8 @@ async function startFixture(credentials = {}) {
         credentials[key].email === email && credentials[key].password === password);
       if (!accountKey) return reply(400, { message: 'Synthetic credentials required' });
       const role = senderAccounts.includes(accountKey) ? 'sender_user' : accountKey;
-      const account = session(role, 'journey', email, credentials[accountKey].scopeId);
+      const scopeLabel = accountKey === 'sender_user_other' ? 'Preview Sender B' : undefined;
+      const account = session(role, 'journey', email, credentials[accountKey].scopeId, scopeLabel);
       account.release();
       return reply(200, account.session);
     }
@@ -136,7 +137,7 @@ async function startFixture(credentials = {}) {
   await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
 
   // A generated example email unless the caller passes one, or null for an account with no email.
-  function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId) {
+  function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId, scopeLabel) {
     const { required, optional, scope } = roles[role];
     const user = { id: randomUUID(), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {},
       ...(email && { email }) };
@@ -154,7 +155,11 @@ async function startFixture(credentials = {}) {
     const identity = {
       user: { id: user.id, ...(email && { email }), user_type: role, status: 'active' },
       org: { id: tenantId },
-      access_scope: { scope_type: scope, scope_id: scope === 'sender' ? accountScopeId : null },
+      access_scope: {
+        scope_type: scope,
+        scope_id: scope === 'sender' ? accountScopeId : null,
+        ...(scopeLabel && { scope_label: scopeLabel }),
+      },
       capabilities: [...required, ...optional],
     };
     const pending = Promise.withResolvers();

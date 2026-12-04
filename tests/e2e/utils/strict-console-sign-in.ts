@@ -89,6 +89,13 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
     const countGrants = (request: Request) => {
       if (isPasswordGrant(request)) passwordRequests += 1;
     };
+    const expectedAuthOrigin = process.env.E2E_EXPECTED_AUTH_ORIGIN;
+    if (expectedAuthOrigin) {
+      await page.route(
+        (candidate) => candidate.pathname === "/auth/v1/token" && candidate.searchParams.get("grant_type") === "password",
+        (attempt) => new URL(attempt.request().url()).origin === expectedAuthOrigin ? attempt.continue() : attempt.abort(),
+      );
+    }
     page.on("request", countGrants);
     try {
       await page.goto(url.href, { waitUntil: "domcontentloaded", timeout });

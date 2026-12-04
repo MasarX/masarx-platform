@@ -19,7 +19,7 @@ PLAYWRIGHT_JSON_OUTPUT_FILE="$PWD/test-results/console-v2.json" \
 
 ### Console and Portal
 
-Run in the GitHub-hosted PR job, with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
+Run in the GitHub-hosted UI job of the [full suite](../../DELIVERY.md#checks), with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
 
 ```bash
 SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
