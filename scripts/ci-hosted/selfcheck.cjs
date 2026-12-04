@@ -311,12 +311,15 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
-assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
+assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 16 });
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, push: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 18, push: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
+
+const unsupportedAxis = { job: { strategy: { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } } } };
+assert.throws(() => countHostedJobs(unsupportedAxis, 'merge_group'), /expected literal or event-selected axes/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };

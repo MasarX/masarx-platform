@@ -2,6 +2,14 @@
 
 const { execFileSync } = require('node:child_process');
 
+function matrixAxisValues(axis, event) {
+  if (typeof axis !== 'string') return axis;
+  const choice = /^\$\{\{ fromJSON\(github\.event_name == '([a-z_]+)' && '(\[[^']*\])' \|\| '(\[[^']*\])'\) \}\}$/.exec(axis);
+  if (!choice) return undefined;
+  const [, matchingEvent, matching, defaultValues] = choice;
+  return JSON.parse(event === matchingEvent ? matching : defaultValues);
+}
+
 function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
@@ -16,10 +24,10 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
     const matrix = job.strategy?.matrix;
     let legs = 1;
     if (matrix !== undefined) {
-      const axes = Object.entries(matrix ?? {});
+      const axes = Object.entries(matrix ?? {}).map(([axis, values]) => [axis, matrixAxisValues(values, event)]);
       if (!axes.length || axes.some(([axis, values]) =>
         axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
-        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
+        throw new Error(`Cannot count hosted CI matrix for ${id}: expected literal or event-selected axes`);
       }
       legs = axes.reduce((product, [, values]) => product * values.length, 1);
     }

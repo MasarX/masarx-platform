@@ -451,7 +451,7 @@ jobs:
         uses: ./.github/actions/pinned-deno
       - *timing_work
       - name: Run subject
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.event_name == 'merge_group' && 8 || 5 }}
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - *timing_report
@@ -495,7 +495,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
