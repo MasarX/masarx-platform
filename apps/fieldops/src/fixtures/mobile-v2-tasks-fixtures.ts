@@ -35,7 +35,6 @@ export const MOBILE_V2_PREVIEW_TASKS: ReadonlyArray<MobileV2Task> = parseMobileV
       customer: "Khalid Al-Hashimi",
       cod_amount: 250,
       cod_currency: "SAR",
-      cod_currency: "SAR",
     },
   },
   {
