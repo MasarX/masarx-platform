@@ -212,15 +212,80 @@ jobs:
 
   append-only:
     name: Append-only migrations
-    if: &ready_ci github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
+      pr_base: ${{ steps.pr-checkout.outputs.base }}
+      pr_commit: ${{ steps.pr-checkout.outputs.commit }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
+      - &pr_checkout
+        name: Check out the run's pull request tree
+        id: pr-checkout
+        if: github.event_name == 'pull_request'
+        env:
+          PR_EVENT_MERGE: ${{ github.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
+          PR_RUN_BASE: ${{ needs.append-only.outputs.pr_base }}
+          PR_RUN_COMMIT: ${{ needs.append-only.outputs.pr_commit }}
+        run: |
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+
+          [[ "$PR_EVENT_MERGE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]] ||
+            fail 'The pull request event is missing its merge or head SHA.'
+          if [[ "$GITHUB_JOB" == 'append-only' ]]; then
+            base_source="refs/heads/$PR_TARGET"
+            git check-ref-format "$base_source" || fail 'Invalid pull request target branch.'
+          else
+            [[ "$PR_RUN_BASE" =~ ^[a-f0-9]{40}$ && "$PR_RUN_COMMIT" =~ ^[a-f0-9]{40}$ ]] ||
+              fail 'The pull request checkout was not selected by Append-only migrations.'
+            base_source="$PR_RUN_BASE"
+          fi
+
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --no-tags --depth=2 origin "$PR_EVENT_MERGE" "$base_source:refs/ci/pr-base" ||
+            fail 'Could not fetch the pull request merge commit and its target base.'
+          base=$(git rev-parse refs/ci/pr-base)
+          event_base=$(git rev-parse "$PR_EVENT_MERGE^1") || fail 'The event merge has no first parent.'
+          [[ "$(git rev-parse "$PR_EVENT_MERGE^2")" == "$PR_HEAD" ]] ||
+            fail 'The event merge commit does not match the pull request head.'
+
+          candidate="$PR_EVENT_MERGE"
+          if [[ "$event_base" != "$base" ]]; then
+            # An already-started run cannot reload its workflow definition.
+            git diff --quiet "$event_base" "$base" -- .github/workflows/public-ci.yml ||
+              fail 'The target branch changed the CI workflow after the event merge was built. Update the PR to run the current workflow.'
+            if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
+              git config remote.origin.promisor true
+              git config remote.origin.partialclonefilter blob:none
+              git fetch --no-tags --filter=blob:none --unshallow origin "$base" "$PR_HEAD" ||
+                fail 'Could not resolve merge history for the recorded pull request base.'
+            fi
+            status=0
+            tree=$(git merge-tree --write-tree "$base" "$PR_HEAD") || status=$?
+            if [[ "$status" == '1' ]]; then
+              fail "Pull request head $PR_HEAD conflicts with recorded base $base."
+            fi
+            [[ "$status" == '0' ]] || fail "Could not merge pull request head $PR_HEAD onto recorded base $base."
+            # Reconstruct the same commit in every job using the immutable event timestamp.
+            stamp=$(git show -s --format=%ct "$PR_EVENT_MERGE")
+            candidate=$(GIT_AUTHOR_DATE="$stamp +0000" GIT_COMMITTER_DATE="$stamp +0000" \
+              git -c user.name='GitHub Actions' -c user.email=ci \
+              commit-tree "$tree" -p "$base" -p "$PR_HEAD" -m 'Pull request CI merge')
+          fi
+
+          [[ -z "$PR_RUN_COMMIT" || "$candidate" == "$PR_RUN_COMMIT" ]] ||
+            fail 'The reconstructed pull request commit differs from the run checkout.'
+          git checkout --quiet --detach "$candidate"
+          printf 'base=%s\ncommit=%s\n' "$base" "$candidate" >> "$GITHUB_OUTPUT"
+          printf 'Pull request CI checkout: commit %s, base %s\n' "$candidate" "$base"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        if: github.event_name != 'pull_request'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -290,7 +355,7 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Last step: it fetches the full commit history without file contents and checks out the candidate head.
+      # The scanner needs the history and head ref, while the job keeps its selected checkout.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -300,19 +365,25 @@ jobs:
         run: |
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
-          git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
-          git checkout --quiet --detach "$PRIVACY_HEAD"
-          node scripts/ci-hosted/privacy-check.cjs "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
+            git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          fi
+          range="$RUNNER_TEMP/privacy-range"
+          git worktree add --quiet --detach --no-checkout "$range" "$PRIVACY_HEAD"
+          (cd "$range" && node "$GITHUB_WORKSPACE/scripts/ci-hosted/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
 
   lint:
     name: Lint
-    if: *ready_ci
+    needs: append-only
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_commit != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      LOCAL_GATE_BASE_SHA: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha || github.event.before }}
     steps:
+      - *pr_checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        if: github.event_name != 'pull_request'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -328,7 +399,9 @@ jobs:
             LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
           fi
           [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
-          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
+          if [[ "$GITHUB_EVENT_NAME" != 'pull_request' ]]; then
+            git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
+          fi
           git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
           printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
@@ -429,11 +502,13 @@ jobs:
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_commit != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 11
     steps:
+      - *pr_checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        if: github.event_name != 'pull_request'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -503,11 +578,13 @@ jobs:
   ui:
     name: Ui Jest
     needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_commit != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 27
     steps:
+      - *pr_checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        if: github.event_name != 'pull_request'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -910,7 +987,7 @@ jobs:
   dependency-review:
     name: Dependency review
     needs: append-only
-    if: github.event_name == 'pull_request' && !cancelled() && needs.append-only.result != 'skipped'
+    if: github.event_name == 'pull_request' && !cancelled() && needs.append-only.outputs.pr_base != ''
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -921,6 +998,8 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
         with:
           fail-on-severity: high
+          base-ref: ${{ needs.append-only.outputs.pr_base }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
 
   ci-gate:
     name: ci-gate

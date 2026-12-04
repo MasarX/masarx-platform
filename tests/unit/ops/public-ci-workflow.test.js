@@ -1,9 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 const { runInNewContext } = require('node:vm');
+const { pathToFileURL } = require('node:url');
+const { ESLint } = require('eslint');
 const yaml = require('yaml');
 const { countHostedJobs, workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
@@ -217,10 +219,9 @@ unzip() { printf 'unpacked\n'; }
       expect(definition.on.pull_request.types).toEqual(readyTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
-    expect(workflow.jobs.lint.if).toBe(workflow.jobs['append-only'].if);
     for (const id of ['unit', 'ui', 'dependency-review']) {
       expect(workflow.jobs[id].needs).toBe('append-only');
-      expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
+      expect(workflow.jobs[id].if).toContain('needs.append-only.outputs.pr_');
     }
     expect(readWorkflow('codeql.yml').jobs['cache-maintenance'].if)
       .toBe("always() && (github.event_name == 'schedule' || github.event_name == 'push')");
@@ -293,14 +294,136 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['pr_base', 'pr_commit', 'typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
       expect(jobs[name].if).toBe(
-        `\${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || ${outputs}) }}`,
+        `\${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_commit != '') && (needs.append-only.result != 'success' || ${outputs}) }}`,
       );
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
+    }
+  });
+
+  test('uses one checkout step for every PR job that runs the candidate tree', () => {
+    const { jobs } = workflow;
+    const checkout = jobs['append-only'].steps[0];
+    expect(checkout).toMatchObject({ id: 'pr-checkout', if: "github.event_name == 'pull_request'" });
+    for (const [name, job] of Object.entries(jobs)) {
+      if (fullJobs.includes(name) || ['visual-baselines', 'dependency-review', 'ci-gate'].includes(name)) continue;
+      expect(job.steps[0]).toEqual(checkout);
+      const otherCheckouts = job.steps.filter(step => step.uses?.startsWith('actions/checkout@'));
+      expect(otherCheckouts).toHaveLength(1);
+      expect(otherCheckouts[0].if).toBe("github.event_name != 'pull_request'");
+      if (name !== 'append-only') expect(job.needs).toBe('append-only');
+    }
+    expect(jobs['append-only'].outputs).toMatchObject({
+      pr_base: '${{ steps.pr-checkout.outputs.base }}',
+      pr_commit: '${{ steps.pr-checkout.outputs.commit }}',
+    });
+    expect(checkout.env).toMatchObject({
+      PR_RUN_BASE: '${{ needs.append-only.outputs.pr_base }}',
+      PR_RUN_COMMIT: '${{ needs.append-only.outputs.pr_commit }}',
+    });
+    expect(jobs.lint.env.LOCAL_GATE_BASE_SHA).toContain('needs.append-only.outputs.pr_base');
+  });
+
+  test.each(['current', 'stale', 'conflict', 'workflow changed'])('selects a %s PR checkout', async scenario => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ci-checkout-'));
+    try {
+      const repo = path.join(root, 'repo');
+      fs.mkdirSync(repo);
+      const git = (args, cwd = repo) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      const commit = message => {
+        git(['add', '.']);
+        git(['commit', '-qm', message]);
+        return git(['rev-parse', 'HEAD']);
+      };
+      git(['init', '-q', '-b', 'main']);
+      git(['config', 'user.name', 'CI fixture']);
+      git(['config', 'user.email', 'fixture@example.invalid']);
+      git(['config', 'uploadpack.allowFilter', 'true']);
+      git(['config', 'uploadpack.allowReachableSHA1InWant', 'true']);
+      fs.mkdirSync(path.join(repo, '.github/workflows'), { recursive: true });
+      const definition = path.join(repo, '.github/workflows/public-ci.yml');
+      const rules = path.join(repo, 'rules.json');
+      const change = path.join(repo, 'change.js');
+      fs.writeFileSync(definition, 'name: ci\n');
+      fs.writeFileSync(rules, '{}\n');
+      commit('Set up fixture');
+      fs.writeFileSync(change, 'const value = 1;\n');
+      const oldBase = commit('Set up lint input');
+      git(['switch', '-qc', 'pr']);
+      fs.writeFileSync(change, 'debugger;\n');
+      const pr = commit('PR changes lint input');
+      git(['switch', '-qc', 'event-merge', oldBase]);
+      git(['merge', '--no-ff', '-qm', 'Event merge', pr]);
+      const event = git(['rev-parse', 'HEAD']);
+      git(['switch', '-q', 'main']);
+      if (scenario === 'stale') fs.writeFileSync(rules, '{"no-debugger":"error"}\n');
+      if (scenario === 'conflict') fs.writeFileSync(change, 'const value = 2;\n');
+      if (scenario === 'workflow changed') fs.writeFileSync(definition, 'name: ci v2\n');
+      const main = scenario === 'current' ? oldBase : commit('Main advances');
+
+      const checkout = (job, pin) => {
+        const cwd = path.join(root, job);
+        fs.mkdirSync(cwd);
+        const output = path.join(root, `${job}.out`);
+        const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', workflow.jobs['append-only'].steps[0].run], {
+          cwd,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GITHUB_JOB: job,
+            GITHUB_OUTPUT: output,
+            GITHUB_SERVER_URL: pathToFileURL(root).href,
+            GITHUB_REPOSITORY: 'repo',
+            PR_EVENT_MERGE: event,
+            PR_HEAD: pr,
+            PR_TARGET: 'main',
+            PR_RUN_BASE: pin ? main : '',
+            PR_RUN_COMMIT: pin ?? '',
+          },
+        });
+        return { cwd, result, output };
+      };
+      const selected = checkout('append-only');
+      if (scenario === 'conflict' || scenario === 'workflow changed') {
+        expect(selected.result.status).toBe(1);
+        expect(selected.result.stderr).toContain(scenario === 'conflict'
+          ? 'conflicts with recorded base' : 'changed the CI workflow');
+        expect(fs.existsSync(selected.output)).toBe(false);
+        expect(fs.existsSync(path.join(selected.cwd, 'change.js'))).toBe(false);
+        return;
+      }
+      expect({ status: selected.result.status, stderr: selected.result.status ? selected.result.stderr : '' })
+        .toEqual({ status: 0, stderr: '' });
+      const chosen = git(['rev-parse', 'HEAD'], selected.cwd);
+      expect(git(['rev-parse', 'HEAD^1'], selected.cwd)).toBe(main);
+      expect(git(['rev-parse', 'HEAD^2'], selected.cwd)).toBe(pr);
+      expect(fs.readFileSync(selected.output, 'utf8')).toBe(`base=${main}\ncommit=${chosen}\n`);
+      if (scenario === 'current') {
+        expect(chosen).toBe(event);
+        return;
+      }
+
+      const lint = async (source, lintRules) => {
+        const eslint = new ESLint({ overrideConfigFile: true, overrideConfig: { rules: JSON.parse(lintRules) } });
+        const [result] = await eslint.lintText(source);
+        return result.messages.map(message => message.ruleId);
+      };
+      expect(await lint(git(['show', `${event}:change.js`]), git(['show', `${event}:rules.json`]))).toEqual([]);
+      expect(await lint(fs.readFileSync(path.join(selected.cwd, 'change.js'), 'utf8'),
+        fs.readFileSync(path.join(selected.cwd, 'rules.json'), 'utf8'))).toEqual(['no-debugger']);
+
+      fs.writeFileSync(path.join(repo, 'later.txt'), 'Main moves again\n');
+      commit('Main advances during run');
+      const consumer = checkout('lint', chosen);
+      expect({ status: consumer.result.status, stderr: consumer.result.status ? consumer.result.stderr : '' })
+        .toEqual({ status: 0, stderr: '' });
+      expect(git(['rev-parse', 'HEAD'], consumer.cwd)).toBe(chosen);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -641,13 +764,17 @@ unzip() { printf 'unpacked\n'; }
   test('reviews pull request dependencies at high severity with a read-only token', () => {
     const review = workflow.jobs['dependency-review'];
     expect(review.needs).toBe('append-only');
-    expect(review.if).toBe("github.event_name == 'pull_request' && !cancelled() && needs.append-only.result != 'skipped'");
+    expect(review.if).toBe("github.event_name == 'pull_request' && !cancelled() && needs.append-only.outputs.pr_base != ''");
     expect(review.permissions).toEqual({ contents: 'read' });
     expect(review.steps).toEqual([{
       name: 'Review dependency changes',
       'timeout-minutes': 1,
       uses: expect.stringMatching(/^actions\/dependency-review-action@[a-f0-9]{40}$/),
-      with: { 'fail-on-severity': 'high' },
+      with: {
+        'fail-on-severity': 'high',
+        'base-ref': '${{ needs.append-only.outputs.pr_base }}',
+        'head-ref': '${{ github.event.pull_request.head.sha }}',
+      },
     }]);
     expect(workflow.jobs['ci-gate'].steps[0].env.DEPENDENCY_REVIEW_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
   });
