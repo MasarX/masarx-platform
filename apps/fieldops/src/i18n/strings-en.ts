@@ -7,11 +7,11 @@ export const EN_STRINGS = {
     now: "Now",
     minutes: "{count}m",
     rowLabel: "{kind} from {driver}",
-      rowStatusLabel: "{item}. {status}",
-      reviewStates: {
-        clarify: "Clarification requested",
-        answer: "Clarification received",
-      },
+    rowStatusLabel: "{item}. {status}",
+    reviewStates: {
+      clarify: "Clarification requested",
+      answer: "Clarification received",
+    },
     kinds: {
       cod_variance: "COD variance",
       route_change: "Route change",
@@ -23,7 +23,7 @@ export const EN_STRINGS = {
     actions: {
       approve: "Approve",
       clarify: "Ask for clarification",
-        answer: "Record received answer",
+      answer: "Record received answer",
       reject: "Reject",
     },
     save: "Save decision",
@@ -31,17 +31,17 @@ export const EN_STRINGS = {
     outcomes: {
       approve: "Approval saved.",
       clarify: "Clarification decision saved.",
-        answer: "Clarification answer saved.",
+      answer: "Clarification answer saved.",
       reject: "Rejection saved.",
     },
     reason: "Reason (required)",
     reasonPlaceholder: "Enter a reason for this decision",
     reasonRequired: "Enter a reason to save the decision.",
-      answer: {
-        prompt: "Answer (required)",
-        placeholder: "Enter the answer you received",
-        required: "Enter the answer to save it.",
-      },
+    answer: {
+      prompt: "Answer (required)",
+      placeholder: "Enter the answer you received",
+      required: "Enter the answer to save it.",
+    },
     saving: "Saving decision…",
     saveFailed: "Unable to confirm the decision. Check your connection or reload the queue and try again.",
     refreshFailed: "The queue could not be refreshed.",
