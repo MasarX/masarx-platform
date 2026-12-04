@@ -107,6 +107,7 @@ const mainPushWorkflows = {
   [workflowPath('codeql')]: [],
   [workflowPath('public-ci')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
+  [workflowPath('main-fast-guard')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const mainCiWorkflow = workflowPath('public-ci');

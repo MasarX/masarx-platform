@@ -12,15 +12,30 @@ describe('main fast guard', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
   });
 
-  test('runs only the three guard checks and names failed checks in the job summary', () => {
+  test('runs only the three independent guard checks', () => {
     expect(Object.keys(workflow.jobs)).toEqual(['build', 'typecheck', 'fast-integration']);
     for (const job of Object.values(workflow.jobs)) {
       expect(job.needs).toBeUndefined();
-      expect(job.steps.at(-1)).toMatchObject({
-        if: 'failure()',
+      expect(job.steps.find(step => step.id === 'install')).toMatchObject({
+        uses: './.github/actions/ci-workspace-dependencies',
+      });
+      expect(job.steps.find(step => step.id === 'install').with).toBeUndefined();
+    }
+  });
+
+  test('names failed or cancelled checks and caps work steps below the job deadline', () => {
+    for (const job of Object.values(workflow.jobs)) {
+      const summary = job.steps.at(-1);
+      expect(summary).toMatchObject({
+        if: '${{ failure() || cancelled() }}',
+        env: { STATUS: '${{ job.status }}' },
         run: expect.stringContaining('"$GITHUB_STEP_SUMMARY"'),
       });
-      expect(job.steps.at(-1).run).toContain('"$GITHUB_JOB"');
+      expect(summary.run).toContain('"$STATUS" "$GITHUB_JOB"');
+      for (const step of job.steps.slice(0, -1).filter(step => step.id === 'install' || step.run)) {
+        expect(step['timeout-minutes']).toBeGreaterThan(0);
+        expect(step['timeout-minutes']).toBeLessThan(job['timeout-minutes']);
+      }
     }
   });
 });

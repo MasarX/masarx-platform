@@ -309,9 +309,28 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/public-ci.yml': 17,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
+  './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
+
+for (const [file, { on }] of Object.entries(hostedWorkflows)) {
+  if (!workflowEvents(on).includes('push')) continue;
+  const push = on.push ?? {};
+  // Reserve capacity when a GitHub branch filter uses syntax that path.matchesGlob cannot evaluate.
+  const matchesMain = (pattern, mayMatch) => /[+?\\]/.test(pattern)
+    ? mayMatch : path.posix.matchesGlob('main', pattern);
+  const mainPush = push.branches
+    ? push.branches.reduce((included, pattern) => {
+      const excluded = pattern.startsWith('!');
+      const glob = excluded ? pattern.slice(1) : pattern;
+      return matchesMain(glob, !excluded) ? !excluded : included;
+    }, false)
+    : push['branches-ignore']
+      ? !push['branches-ignore'].some(pattern => matchesMain(pattern, false))
+      : !push.tags && !push['tags-ignore'];
+  if (mainPush) assert.ok(Object.hasOwn(prAdmission.reserve, file), 'Main push workflow missing from the runner reserve: ' + file);
+}
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
 for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, push: 19, schedule: 19 })) {
