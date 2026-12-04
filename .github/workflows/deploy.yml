@@ -1409,10 +1409,15 @@ jobs:
           package-manager-cache: false
       - name: Require scoped DEV preview access
         env:
-          CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' && secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
+          DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' }}
+          DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: ${{ secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
         run: |
-          if [[ "$CONFIGURED" != true ]]; then
-            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' >> "$GITHUB_STEP_SUMMARY"
+          missing=()
+          if [[ "$DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED" != true ]]; then missing+=(DEV_CONSOLE_HEALTH_BYPASS); fi
+          if [[ "$DEV_PORTAL_HEALTH_BYPASS_CONFIGURED" != true ]]; then missing+=(DEV_PORTAL_HEALTH_BYPASS); fi
+          if (( ${#missing[@]} )); then
+            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' \
+              'Missing DEV environment secrets:' "${missing[@]}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
       - name: Install locked dependencies

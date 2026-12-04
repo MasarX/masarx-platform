@@ -83,7 +83,7 @@ test('the DEV Edge startup probe binds to the completed deploy while new pushes 
   expect(probe.run).toContain('runs?branch=main&event=push&status=completed&per_page=1');
 });
 
-test('grants issue writes only to the reporter for a failed or cancelled main push of the deploy workflow', () => {
+test('grants issue writes only to the reporter for a failed, timed-out or cancelled main push of the deploy workflow', () => {
   expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
@@ -92,7 +92,7 @@ test('grants issue writes only to the reporter for a failed or cancelled main pu
     "github.event.workflow_run.head_branch == 'main'",
     'github.event.workflow_run.head_repository.full_name == github.repository',
     "github.event.workflow_run.path == '.github/workflows/deploy.yml'",
-    "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
   ].join(' && '));
   expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', checks: 'read', issues: 'write' });
   expect(deploy.permissions).toEqual({ contents: 'read' });
@@ -164,6 +164,18 @@ test.each([
     details: 'Failure details unavailable in Actions',
   },
   {
+    name: 'a failed run when the jobs API returns HTTP 502',
+    conclusion: 'failure',
+    jobsReadFails: true,
+    details: 'Failure details unavailable in Actions',
+  },
+  {
+    name: 'a timed-out run when the jobs API is unavailable',
+    conclusion: 'timed_out',
+    jobsReadFails: true,
+    details: 'Failure details unavailable in Actions',
+  },
+  {
     name: 'a cancelled run with a timed-out job conclusion',
     conclusion: 'cancelled',
     jobs: [{ name: 'portal', conclusion: 'timed_out' }],
@@ -209,6 +221,15 @@ test.each([
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('repos/owner/repository/issues\n');
   expect(result.stdout).toContain(details);
+});
+
+test('updates the existing deploy Bug when a failed run has no job metadata', () => {
+  const issues = [{ user: { login: 'github-actions[bot]' }, body: '<!-- masarx-dev-deploy-failure -->', number: 1565 }];
+  const result = runReporter({ conclusion: 'failure', jobsReadFails: true, issues });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues/1565/comments\n');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
 });
 
 test('files nothing when a newer deploy only superseded the cancelled run', () => {

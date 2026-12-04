@@ -21,7 +21,7 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
   let tenantCreated = false;
   let authDeleted = false;
   const db = {
-    connect: jest.fn(), end: jest.fn(), on: jest.fn(),
+    connect: jest.fn().mockResolvedValue(undefined), end: jest.fn(), on: jest.fn(),
     query: jest.fn(async (sql) => {
       if (sql.startsWith('INSERT INTO public.organizations')) tenantCreated = true;
       if (sql.includes('FOR UPDATE')) return { rowCount: tenantCreated ? 1 : 0 };
@@ -62,6 +62,28 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
 afterEach(() => {
   jest.restoreAllMocks();
   Client.mockReset();
+});
+
+test.each([
+  ['pooler-api', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
+    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))],
+  ['pooler-config', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
+    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
+    .mockResolvedValueOnce(Response.json([]))],
+  ['pooler-connect', ({ db }) => db.connect.mockRejectedValueOnce(new Error(randomUUID()))],
+])('reports a database setup failure at %s before creating a fixture', async (stage, fail) => {
+  const fixture = provider();
+  fail(fixture);
+  const use = jest.fn();
+  const result = withDevFixture(env, fixture.options, use);
+  if (stage === 'pooler-connect') {
+    await expect(result).resolves.toMatchObject({ error: { stage, code: EXIT.database }, cleaned: false });
+  } else {
+    await expect(result).rejects.toMatchObject({ stage, code: EXIT.database });
+  }
+  expect(fixture.options.seedUser).not.toHaveBeenCalled();
+  expect(use).not.toHaveBeenCalled();
 });
 
 test('creates a masked, confirmed synthetic account and verifies cleanup after successful use', async () => {

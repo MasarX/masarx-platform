@@ -67,6 +67,58 @@ async function mainTip(get) {
   return tip;
 }
 
+async function* databaseJobs(get, env, run, isTag, latestCompletedAt) {
+  const { id, run_attempt: currentAttempt } = run;
+  const ownRun = String(id) === env.GITHUB_RUN_ID;
+  const attemptLimit = ownRun ? Number(env.GITHUB_RUN_ATTEMPT) - 1 : currentAttempt;
+  if (attemptLimit === 0) return;
+
+  if (isTag) {
+    for (let attempt = attemptLimit; attempt >= 1; attempt--) {
+      yield* pages(get, `/actions/runs/${id}/attempts/${attempt}/jobs?`, 'jobs');
+    }
+    return;
+  }
+
+  const { check_suite_id: suite, head_sha: sha } = run;
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(suite) || suite < 1
+      || !shaPattern.test(sha ?? '') || !Number.isSafeInteger(currentAttempt)
+      || !Number.isSafeInteger(attemptLimit) || attemptLimit < 1 || attemptLimit > currentAttempt) {
+    throw new Error('Invalid DEV deploy run identity');
+  }
+  // A workflow can fail after a successful database apply. Read the database check across every attempt.
+  const checks = await get(`/check-suites/${suite}/check-runs?check_name=database&filter=all&per_page=100`, 1);
+  if (!Array.isArray(checks?.check_runs) || checks.total_count !== checks.check_runs.length
+      || (checks.total_count === 0 && ['success', 'failure'].includes(run.conclusion))) {
+    throw new Error('Incomplete DEV database check history');
+  }
+  for (const check of checks.check_runs) {
+    if (check?.name !== 'database' || check.app?.slug !== 'github-actions' || check.head_sha !== sha
+        || check.check_suite?.id !== suite || !Number.isSafeInteger(check.id) || check.id < 1) {
+      throw new Error('Invalid DEV database check identity');
+    }
+    if (run.status !== 'completed' && ['queued', 'in_progress', 'waiting', 'pending', 'requested'].includes(check.status)) {
+      continue;
+    }
+    if (check.status !== 'completed' || typeof check.conclusion !== 'string') {
+      throw new Error('Unknown DEV database check result');
+    }
+    if (check.conclusion === 'skipped') continue;
+    const completedAt = Date.parse(check.completed_at);
+    if (!Number.isFinite(completedAt)) throw new Error('Invalid database completion time');
+    if (completedAt < latestCompletedAt) continue;
+
+    const job = await get(`/actions/jobs/${check.id}`, 1);
+    if (job?.id !== check.id || job.run_id !== id || job.head_sha !== sha || job.name !== check.name
+        || job.status !== check.status || job.conclusion !== check.conclusion
+        || Date.parse(job.completed_at) !== completedAt || !Number.isSafeInteger(job.run_attempt)
+        || job.run_attempt < 1 || job.run_attempt > currentAttempt) {
+      throw new Error('DEV database job does not match its check');
+    }
+    if (job.run_attempt <= attemptLimit) yield job;
+  }
+}
+
 async function evaluate(get, env, record) {
   const workflowRef = env.GITHUB_WORKFLOW_REF;
   const workflowFile = workflowRef
@@ -122,32 +174,29 @@ async function evaluate(get, env, record) {
   for (const branch of isTag ? [''] : deploymentBranches) {
     const branchFilter = branch ? 'branch=' + branch + '&' : '';
     for await (const run of pages(get, `${workflow}?${branchFilter}created=${created}`, 'workflow_runs')) {
-      for (let attempt = run.run_attempt; attempt >= 1; attempt--) {
-        if (String(run.id) === env.GITHUB_RUN_ID && attempt >= Number(env.GITHUB_RUN_ATTEMPT)) continue;
-        const path = `/actions/runs/${run.id}/attempts/${attempt}/jobs?`;
-        for await (const job of pages(get, path, 'jobs')) {
-          const isDatabase = job.name === 'database'
-            || (isTag && typeof job.name === 'string' && job.name.endsWith(' / database'));
-          if (!isDatabase || job.status !== 'completed') continue;
-          // Missing step data cannot rule out an apply attempt.
-          const steps = Array.isArray(job.steps) ? job.steps : undefined;
-          const marker = steps?.find(step => step.name === attemptMarker);
-          const completion = steps?.find(step => step.name === completionMarker);
-          const legacy = steps?.find(step => step.name === legacyDeploy);
-          // Cancellation can prevent the marker from running after the combined step starts.
-          const attempted = !steps || ['success', 'cancelled', 'timed_out'].includes(legacy?.conclusion)
-            || marker?.conclusion === 'success' || (!marker && legacy?.conclusion === 'failure');
-          const completed = completion?.conclusion === 'success';
-          if (!attempted && !completed) continue;
+      for await (const job of databaseJobs(get, env, run, isTag, latest?.completedAt)) {
+        const isDatabase = job.name === 'database'
+          || (isTag && typeof job.name === 'string' && job.name.endsWith(' / database'));
+        if (!isDatabase || job.status !== 'completed') continue;
+        // Missing step data cannot rule out an apply attempt or confirm that it finished.
+        const steps = Array.isArray(job.steps) && (isTag || job.steps.length) ? job.steps : undefined;
+        const marker = steps?.find(step => step.name === attemptMarker);
+        const completion = steps?.find(step => step.name === completionMarker);
+        const legacy = steps?.find(step => step.name === legacyDeploy);
+        // Cancellation can prevent the marker from running after the combined step starts.
+        const attempted = !steps || ['success', 'cancelled', 'timed_out'].includes(legacy?.conclusion)
+          || marker?.conclusion === 'success' || (!marker && legacy?.conclusion === 'failure');
+        const completed = completion?.conclusion === 'success';
+        if (!attempted && !completed) continue;
 
-          // Older runs have only the combined job conclusion as evidence.
-          const conclusion = completed ? 'success' : (completion ? 'incomplete' : job.conclusion);
-          const completedAt = Date.parse(job.completed_at);
-          if (!Number.isFinite(completedAt)) throw new Error('Invalid database completion time');
-          if (!latest || completedAt > latest.completedAt ||
-              (completedAt === latest.completedAt && conclusion !== 'success')) {
-            latest = { id: run.id, conclusion, completedAt };
-          }
+        // Older runs with identified apply steps have only the combined job conclusion as evidence.
+        const incomplete = completion || (!isTag && !steps);
+        const conclusion = completed ? 'success' : (incomplete ? 'incomplete' : job.conclusion);
+        const completedAt = Date.parse(job.completed_at);
+        if (!Number.isFinite(completedAt)) throw new Error('Invalid database completion time');
+        if (!latest || completedAt > latest.completedAt ||
+            (completedAt === latest.completedAt && conclusion !== 'success')) {
+          latest = { id: run.id, conclusion, completedAt };
         }
       }
     }
@@ -225,10 +274,9 @@ function summarize(log, status, elapsed, env) {
 }
 
 async function guard(env, fetchRequest = fetch, releaseRefOnly = false) {
-  const get = async path => {
+  const get = async (path, maxAttempts = 3) => {
     const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}${path}`;
     const endpoint = path.split('?')[0];
-    const maxAttempts = 3;
     for (let attempt = 1; ; attempt++) {
       let response;
       let reason;

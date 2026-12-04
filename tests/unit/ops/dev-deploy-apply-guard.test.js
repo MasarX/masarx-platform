@@ -13,11 +13,34 @@ const latest = '2026-01-01T00:00:02Z';
 const marker = 'Record database push attempt';
 const legacyStep = 'Apply migrations and deploy registered edge functions';
 const inProgress = { id: 43, run_number: 10, status: 'in_progress' };
+const withCheckSuite = run => ({ ...run, check_suite_id: run.id + 100, head_sha: tip });
+const jobRecord = (id, data = {}) => ({
+  id, run_id: Math.floor(id / 10), run_attempt: id % 10, head_sha: tip,
+  name: 'database', status: 'completed', conclusion: 'success', completed_at: failedAt,
+  steps: [{ name: marker, conclusion: 'success' }], ...data,
+});
+const checkHistory = (...jobs) => ({
+  total_count: jobs.length,
+  check_runs: jobs.map(job => ({
+    id: job.id, head_sha: job.head_sha, name: job.name, status: job.status,
+    conclusion: job.conclusion, completed_at: job.completed_at,
+    app: { slug: 'github-actions' }, check_suite: { id: job.run_id + 100 },
+  })),
+});
 
 async function fixture({
-  env, newer, previous, rerun, markerConclusion = 'success', deployConclusion, history,
+  env, newer, previous, rerun, markerConclusion = 'success', deployConclusion, history, checkOverride, jobOverride,
 } = {}) {
   const decisions = [];
+  const jobs = history?.jobs ?? (previous ? {
+    421: {
+      conclusion: previous,
+      steps: [
+        ...(markerConclusion ? [{ name: marker, conclusion: markerConclusion }] : []),
+        ...(deployConclusion ? [{ name: legacyStep, conclusion: deployConclusion }] : []),
+      ],
+    },
+  } : {});
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
     if (url.pathname === '/git/ref/heads/main') return { object: { sha: tip } };
@@ -32,22 +55,23 @@ async function fixture({
       }
       const [start, end] = url.searchParams.get('created').split('..');
       expect(Date.parse(end) - Date.parse(start)).toBe(30 * 24 * 60 * 60 * 1000);
-      if (history) return { workflow_runs: history.runs[branch] };
+      if (history) return { workflow_runs: history.runs[branch].map(withCheckSuite) };
       if (branch === 'dev') return { workflow_runs: [] };
-      return { workflow_runs: previous ? [{ id: 42, run_attempt: rerun ? 2 : 1 }] : [] };
+      return { workflow_runs: previous ? [withCheckSuite({
+        id: 42, run_attempt: rerun ? 2 : 1, status: 'completed', conclusion: 'failure',
+      })] : [] };
     }
-    if (history && url.pathname in history.jobs) {
-      return { jobs: [{ name: 'database', status: 'completed',
-        steps: [{ name: marker, conclusion: 'success' }], ...history.jobs[url.pathname] }] };
+    const suite = /^\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname);
+    if (suite) {
+      expect(url.searchParams.get('filter')).toBe('all');
+      expect(url.searchParams.get('check_name')).toBe('database');
+      const matching = Object.entries(jobs).map(([id, data]) => jobRecord(Number(id), data))
+        .filter(job => job.run_id + 100 === Number(suite[1]));
+      return { ...checkHistory(...matching), ...checkOverride };
     }
-    if (url.pathname === '/actions/runs/42/attempts/1/jobs') {
-      return { jobs: [{
-        name: 'database', status: 'completed', conclusion: previous, completed_at: failedAt,
-        steps: [
-          ...(markerConclusion ? [{ name: marker, conclusion: markerConclusion }] : []),
-          ...(deployConclusion ? [{ name: legacyStep, conclusion: deployConclusion }] : []),
-        ],
-      }] };
+    const job = /^\/actions\/jobs\/(\d+)$/.exec(url.pathname);
+    if (job && job[1] in jobs) {
+      return jobRecord(Number(job[1]), { ...jobs[job[1]], ...jobOverride });
     }
     throw new Error('Unexpected endpoint');
   });
@@ -115,6 +139,26 @@ test.each([
   }
 });
 
+test('keeps earlier failed applies from the same run while excluding its current attempt', async () => {
+  const { result, decisions } = await fixture({
+    rerun: true,
+    history: {
+      runs: { main: [{ id: 42, run_attempt: 2 }], dev: [] },
+      jobs: { 421: { conclusion: 'failure' }, 422: { completed_at: later } },
+    },
+  });
+  expect(result).toBe('refused');
+  expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
+});
+
+test.each([
+  [{ checkOverride: { total_count: 2 } }, 'Incomplete DEV database check history'],
+  [{ checkOverride: { total_count: 0, check_runs: [] } }, 'Incomplete DEV database check history'],
+  [{ jobOverride: { run_id: 43 } }, 'DEV database job does not match its check'],
+])('refuses unverifiable DEV database history %j', async (options, message) => {
+  await expect(fixture({ previous: 'failure', ...options })).rejects.toThrow(message);
+});
+
 test.each(['main', 'dev'])('a later failed rerun on %s takes precedence over a newer successful dispatch', async branch => {
   const dispatch = { id: 43, run_attempt: 1 };
   const push = { id: 42, run_attempt: 2 };
@@ -122,15 +166,15 @@ test.each(['main', 'dev'])('a later failed rerun on %s takes precedence over a n
   const { result, decisions, get } = await fixture({
     env: { GITHUB_RUN_ID: '44', DEV_DB_REARMED_AT: '2026-01-01T00:01:00Z' },
     history: { runs, jobs: {
-      '/actions/runs/43/attempts/1/jobs': { conclusion: 'success', completed_at: '2026-01-01T00:02:00Z' },
-      '/actions/runs/42/attempts/2/jobs': { conclusion: 'failure', completed_at: '2026-01-01T00:03:00Z' },
-      '/actions/runs/42/attempts/1/jobs': { conclusion: 'failure', completed_at: failedAt },
+      431: { conclusion: 'success', completed_at: '2026-01-01T00:02:00Z' },
+      422: { conclusion: 'failure', completed_at: '2026-01-01T00:03:00Z' },
+      421: { conclusion: 'failure', completed_at: failedAt },
     } },
   });
   expect(result).toBe('refused');
   expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
-  expect(get).toHaveBeenCalledWith(expect.stringContaining('/actions/runs/43/attempts/1/jobs'));
-  expect(get).toHaveBeenCalledWith(expect.stringContaining('/actions/runs/42/attempts/1/jobs'));
+  expect(get).toHaveBeenCalledWith('/actions/jobs/431', 1);
+  expect(get).toHaveBeenCalledWith('/actions/jobs/422', 1);
 });
 
 test.each([
@@ -142,18 +186,18 @@ test.each([
     'G2: previous apply failed at run 42; re-arm required'],
   ['steps is not an array', { conclusion: 'failure', completed_at: latest, steps: {} }, 'refused',
     'G2: previous apply failed at run 42; re-arm required'],
-  ['malformed steps on a successful job', { conclusion: 'success', completed_at: latest, steps: {} }, 'allow',
-    'G2: previous apply at run 42 concluded success'],
-  ['empty steps on a failed job', { conclusion: 'failure', completed_at: latest, steps: [] }, 'allow',
-    'G2: previous apply at run 41 concluded success'],
+  ['malformed steps on a successful job', { conclusion: 'success', completed_at: latest, steps: {} }, 'refused',
+    'G2: previous apply failed at run 42; re-arm required'],
+  ['empty steps on a failed job', { conclusion: 'failure', completed_at: latest, steps: [] }, 'refused',
+    'G2: previous apply failed at run 42; re-arm required'],
   ['malformed steps on a failed job after re-arm', { conclusion: 'failure', completed_at: latest, steps: {} }, 'allow',
     'G2: re-armed after run 42', { DEV_DB_REARMED_AT: '2026-01-01T00:00:03Z' }],
 ])('%s', async (_label, job, expected, decision, env = {}) => {
   const { result, decisions } = await fixture({ env, history: {
     runs: { main: [{ id: 41, run_attempt: 1 }, { id: 42, run_attempt: 1 }], dev: [] },
     jobs: {
-      '/actions/runs/42/attempts/1/jobs': job,
-      '/actions/runs/41/attempts/1/jobs': { conclusion: 'success', completed_at: later },
+      421: job,
+      411: { conclusion: 'success', completed_at: later },
     },
   } });
   expect(result).toBe(expected);
@@ -202,21 +246,19 @@ test.each([
     if (pathname.endsWith('/git/ref/heads/dev')) return Response.json({ object: { sha: devTip } });
     if (pathname.endsWith('/actions/workflows/deploy.yml/runs')) {
       if (searchParams.get('branch') === 'dev') {
-        const runs = [newerDev];
-        if (searchParams.has('created')) runs.push({ id: 42, run_attempt: 1 });
+        const runs = [withCheckSuite(newerDev)];
+        if (searchParams.has('created')) runs.push(withCheckSuite({ id: 42, run_attempt: 1 }));
         return Response.json({ workflow_runs: runs });
       }
       return Response.json({ workflow_runs: searchParams.has('event') ? replacements : [] });
     }
-    if (pathname.endsWith('/actions/runs/44/attempts/1/jobs')) {
-      return Response.json({ jobs: [{ name: 'database', status: 'in_progress' }] });
+    if (pathname.endsWith('/check-suites/144/check-runs')) {
+      return Response.json(checkHistory(jobRecord(441, { status: 'in_progress', conclusion: null })));
     }
-    if (pathname.endsWith('/actions/runs/42/attempts/1/jobs')) {
-      return Response.json({ jobs: [{
-        name: 'database', status: 'completed', conclusion: 'success', completed_at: failedAt,
-        steps: [{ name: marker, conclusion: 'success' }],
-      }] });
+    if (pathname.endsWith('/check-suites/142/check-runs')) {
+      return Response.json(checkHistory(jobRecord(421)));
     }
+    if (pathname.endsWith('/actions/jobs/421')) return Response.json(jobRecord(421));
     throw new Error('Unexpected endpoint');
   });
   const reportDecision = jest.spyOn(console, 'log').mockImplementation(() => {});

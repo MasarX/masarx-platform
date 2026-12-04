@@ -175,23 +175,28 @@ async function run(env) {
     return rendered.pdfBytes;
   });
   const errors = error ? [error instanceof ProbeError ? error.code : EXIT.renderNetwork] : [];
-  return { pdfBytes: result, renderDiagnostic, cleaned, errors: [...errors, ...cleanupErrors] };
+  return { pdfBytes: result, renderDiagnostic, cleaned, errors: [...errors, ...cleanupErrors], fixtureError: error };
 }
 
 async function main() {
   const summary = process.env.GITHUB_STEP_SUMMARY;
   const evidence = [];
   let errors = [];
+  let fixtureError;
   let renderDiagnostic;
   try {
     const result = await run(process.env);
-    ({ errors, renderDiagnostic } = result);
+    ({ errors, renderDiagnostic, fixtureError } = result);
     if (result.pdfBytes) evidence.push(`LABEL_PROBE status=200 pdf_bytes=${result.pdfBytes} sha=${process.env.GITHUB_SHA}`);
     if (result.cleaned) evidence.push('LABEL_PROBE_CLEANUP rows=0');
   } catch (error) {
+    fixtureError = error;
     errors.push(error instanceof ProbeError ? error.code : EXIT.unexpected);
   }
   const failures = errors.map(code => `LABEL_PROBE_ERROR code=${code}`);
+  if (fixtureError instanceof ProbeError && fixtureError.code === EXIT.database && fixtureError.stage) {
+    failures.push(`LABEL_PROBE_DATABASE stage=${fixtureError.stage}`);
+  }
   if (renderDiagnostic) failures.push(renderDiagnostic);
   for (const line of evidence) console.log(line);
   for (const line of failures) console.error(line);

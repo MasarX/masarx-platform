@@ -19,6 +19,29 @@ const consoleOrigin = 'https://fixture-console-a1b2c3d4e-example-team.vercel.app
 const portalOrigin = 'https://fixture-portal-f5g6h7i8j-example-team.vercel.app';
 const previews = [consoleOrigin, portalOrigin];
 
+test.each([
+  [true, true, []],
+  [true, false, ['DEV_PORTAL_HEALTH_BYPASS']],
+  [false, true, ['DEV_CONSOLE_HEALTH_BYPASS']],
+  [false, false, ['DEV_CONSOLE_HEALTH_BYPASS', 'DEV_PORTAL_HEALTH_BYPASS']],
+])('requires both preview credentials (Console %s, Portal %s)', (console, portal, missing) => {
+  const step = job.steps.find(step => step.name === 'Require scoped DEV preview access');
+  expect(step.env).toEqual({
+    DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: "${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' }}",
+    DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: "${{ secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}",
+  });
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-c', step.run], {
+    encoding: 'utf8',
+    env: {
+      ...process.env, GITHUB_STEP_SUMMARY: '/dev/stdout',
+      DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: String(console),
+      DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: String(portal),
+    },
+  });
+  expect(result.status).toBe(missing.length ? 1 : 0);
+  expect(result.stdout.match(/^DEV_\w+_HEALTH_BYPASS$/gm) ?? []).toEqual(missing);
+});
+
 test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
   expect(workflow.on.push).toEqual({ branches: ['main'] });
   expect(job.needs).toEqual(['console', 'portal']);

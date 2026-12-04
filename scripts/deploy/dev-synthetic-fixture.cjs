@@ -13,14 +13,15 @@ const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 class FixtureError extends Error {
-  constructor(code) {
+  constructor(code, stage) {
     super('DEV synthetic fixture failed');
     this.code = code;
+    this.stage = stage;
   }
 }
 
-function requireFixture(condition, code) {
-  if (!condition) throw new FixtureError(code);
+function requireFixture(condition, code, stage) {
+  if (!condition) throw new FixtureError(code, stage);
 }
 
 function mask(value, code) {
@@ -201,10 +202,12 @@ async function withDevFixture(env, options, use) {
   };
   const anonKey = keyFor('anon');
   const serviceKey = keyFor('service_role');
-  const poolers = await jsonRequest(`${management}/config/database/pooler`, managementHeaders, exit.database);
-  requireFixture(Array.isArray(poolers), exit.database);
+  const poolers = await jsonRequest(`${management}/config/database/pooler`, managementHeaders, exit.database)
+    .catch(() => { throw new FixtureError(exit.database, 'pooler-api'); });
+  requireFixture(Array.isArray(poolers), exit.database, 'pooler-config');
   const primary = poolers.filter((pooler) => pooler?.database_type === 'PRIMARY');
-  requireFixture(primary.length === 1 && supabase.isCanonicalSupabasePoolerHost(primary[0].db_host), exit.database);
+  requireFixture(primary.length === 1 && supabase.isCanonicalSupabasePoolerHost(primary[0].db_host),
+    exit.database, 'pooler-config');
   const { Client } = require('pg');
   const db = new Client({
     host: primary[0].db_host, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
@@ -235,7 +238,7 @@ async function withDevFixture(env, options, use) {
   let error;
   let cleanupErrors = [];
   try {
-    await db.connect();
+    await db.connect().catch(() => { throw new FixtureError(exit.database, 'pooler-connect'); });
     stage = exit.authCreate;
     createAttempted = true;
     const created = await jsonRequest(authUsers, authHeaders, stage, 'POST', {
