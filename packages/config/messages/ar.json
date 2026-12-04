@@ -449,6 +449,8 @@
     },
     "common": {
       "errorReference": "المرجع: {id}",
+      "capabilityDenied": "الصلاحية مرفوضة",
+      "capabilityDeniedWithKey": "الصلاحية مرفوضة: {capability}",
       "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
       "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى.",
@@ -497,6 +499,15 @@
         "magicLinkHint": "We will email a secure sign-in link.",
         "messages": {
           "linkSent": "Check your inbox for the sign-in link."
+        },
+        "submitReason": {
+          "email": "أدخل بريدك الإلكتروني لتسجيل الدخول.",
+          "password": "أدخل كلمة المرور لتسجيل الدخول."
+        },
+        "failure": {
+          "invalidCredentials": "تعذّر تسجيل الدخول. تحقّق من البريد الإلكتروني وكلمة المرور، ثم حاول مرة أخرى.",
+          "rateLimited": "محاولات تسجيل دخول كثيرة جداً. انتظر بضع دقائق، ثم حاول مرة أخرى.",
+          "network": "تعذّر الوصول إلى الخادم. تحقّق من اتصالك، ثم حاول مرة أخرى."
         },
         "errors": {
           "email": "Enter a valid email.",
@@ -4407,8 +4418,7 @@
       "blocked": {
         "title": "إنشاء دفعات الاستلام محظور",
         "action": "لا يزال بإمكانك مراجعة سجل دفعات الاستلام أدناه.",
-        "sessionUnavailable": "تعذّر تحميل جلستك.",
-        "capabilityDenied": "الصلاحية مرفوضة: {capability}"
+        "sessionUnavailable": "تعذّر تحميل جلستك."
       },
       "fields": {
         "organizationId": "معرّف المؤسسة",
@@ -4480,8 +4490,7 @@
       },
       "blocked": {
         "title": "لا يمكن إنشاء طلبات الاستلام",
-        "action": "لا يزال بإمكانك مراجعة سجل طلبات الاستلام أدناه.",
-        "capabilityDenied": "الصلاحية مرفوضة: {capability}"
+        "action": "لا يزال بإمكانك مراجعة سجل طلبات الاستلام أدناه."
       },
       "errors": {
         "senderNoClient": "لا يرتبط المرسل الخاص بك بعميل ظاهر. أعد التحميل للمحاولة مجددًا.",

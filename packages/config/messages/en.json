@@ -449,6 +449,8 @@
     },
     "common": {
       "errorReference": "Reference: {id}",
+      "capabilityDenied": "Capability denied",
+      "capabilityDeniedWithKey": "Capability denied: {capability}",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again.",
@@ -497,6 +499,15 @@
         "magicLinkHint": "We will email a secure sign-in link.",
         "messages": {
           "linkSent": "Check your inbox for the sign-in link."
+        },
+        "submitReason": {
+          "email": "Enter your email address to sign in.",
+          "password": "Enter your password to sign in."
+        },
+        "failure": {
+          "invalidCredentials": "Sign-in failed. Check your email and password, then try again.",
+          "rateLimited": "Too many sign-in attempts. Wait a few minutes, then try again.",
+          "network": "Could not reach the server. Check your connection, then try again."
         },
         "errors": {
           "email": "Enter a valid email.",
@@ -4407,8 +4418,7 @@
       "blocked": {
         "title": "Pickup wave creation is blocked",
         "action": "You can still review the pickup wave ledger below.",
-        "sessionUnavailable": "Your session could not be loaded.",
-        "capabilityDenied": "Capability denied: {capability}"
+        "sessionUnavailable": "Your session could not be loaded."
       },
       "fields": {
         "organizationId": "Organization ID",
@@ -4480,8 +4490,7 @@
       },
       "blocked": {
         "title": "Pickup request creation is blocked",
-        "action": "You can still review the pickup request ledger below.",
-        "capabilityDenied": "Capability denied: {capability}"
+        "action": "You can still review the pickup request ledger below."
       },
       "errors": {
         "senderNoClient": "Your sender has no visible client binding. Reload to retry.",
