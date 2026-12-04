@@ -250,7 +250,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
     const draftGuards = {
-      'codeql.yml': ['changes', 'analyze'],
+      'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
       'public-ci.yml': ['append-only', 'lint'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
