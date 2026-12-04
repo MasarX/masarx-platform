@@ -1,16 +1,16 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(4);
+SELECT plan(9);
 
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
   SELECT array_agg(entry->>'relation_name' ORDER BY (entry->>'relation_name') COLLATE "C")
-  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb) AS report(entry)
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'relations') AS report(entry)
 ), ARRAY['cron.job_run_details', 'net._http_response', 'net.http_request_queue',
   'net.http_request_queue_id_seq'], 'catalog report names all four target relations');
 
 SELECT ok(NOT EXISTS (
-  SELECT FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb) AS report(entry)
+  SELECT FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'relations') AS report(entry)
   WHERE ARRAY(
     SELECT grant_row->>'privilege'
     FROM jsonb_array_elements(entry->'public_grants') AS grants(grant_row)
@@ -25,7 +25,7 @@ SELECT ok(NOT EXISTS (
 ), 'catalog report includes every PUBLIC privilege and excludes other grantees');
 
 SELECT ok(NOT EXISTS (
-  SELECT FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb) AS report(entry)
+  SELECT FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'relations') AS report(entry)
   WHERE ARRAY(SELECT jsonb_object_keys(entry) ORDER BY 1) <>
     ARRAY['anon_schema_usage', 'authenticated_schema_usage', 'present', 'public_grants', 'relation_name']
     OR EXISTS (
@@ -35,7 +35,54 @@ SELECT ok(NOT EXISTS (
     )
 ), 'catalog report exposes only declared fields and grantor labels');
 
--- Exercise the report with a synthetic ACL without changing extension privileges.
+SELECT is((
+  SELECT array_agg(entry->>'schema_name' ORDER BY entry->>'schema_name')
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
+), ARRAY['cron', 'net'], 'catalog report names both target schemas');
+
+SELECT ok(NOT EXISTS (
+  SELECT FROM jsonb_to_recordset(:'extension_public_acl_report'::jsonb->'schemas') AS s(
+    schema_name text, owner text, migration_role_is_owner boolean,
+    migration_role_is_owner_member boolean, migration_role_usage_grant_option boolean,
+    usage_grants jsonb
+  )
+  LEFT JOIN pg_namespace AS n ON n.nspname = s.schema_name
+  LEFT JOIN pg_roles AS r ON r.oid = n.nspowner
+  WHERE s.owner IS DISTINCT FROM CASE
+    WHEN n.oid IS NULL THEN NULL
+    WHEN r.rolname IN ('postgres', 'supabase_admin', 'anon', 'authenticated', 'service_role') THEN r.rolname::text
+    ELSE 'other'
+  END
+    OR s.migration_role_is_owner IS DISTINCT FROM (r.rolname = current_user)
+    OR s.migration_role_is_owner_member IS DISTINCT FROM pg_has_role(current_user, n.nspowner, 'MEMBER')
+    OR s.migration_role_usage_grant_option IS DISTINCT FROM has_schema_privilege(current_user, n.oid, 'USAGE WITH GRANT OPTION')
+    OR jsonb_array_length(s.usage_grants) IS DISTINCT FROM (
+      SELECT count(*) FROM aclexplode(n.nspacl) AS a WHERE a.privilege_type = 'USAGE'
+    )
+), 'catalog report matches schema owners, migration role flags and USAGE grant counts');
+
+SELECT is(:'extension_public_acl_report'::jsonb->'extensions', (
+  SELECT jsonb_agg(jsonb_build_object('extension_name', target, 'version', extversion) ORDER BY target)
+  FROM (VALUES ('pg_cron'), ('pg_net')) AS targets(target)
+  LEFT JOIN pg_extension ON extname = target
+), 'catalog report matches both installed extension versions or their absence');
+
+SELECT bag_eq(
+  format($query$
+    SELECT routine_name, prosecdef, anon_execute, authenticated_execute
+    FROM jsonb_to_recordset(%L::jsonb) AS routines(
+      routine_name name, prosecdef boolean, anon_execute boolean, authenticated_execute boolean
+    )
+  $query$, :'extension_public_acl_report'::jsonb->'net_routines'),
+  $query$
+    SELECT proname, prosecdef, has_function_privilege('anon', oid, 'EXECUTE'),
+      has_function_privilege('authenticated', oid, 'EXECUTE')
+    FROM pg_proc WHERE pronamespace = 'net'::regnamespace
+  $query$,
+  'catalog report matches every net routine and its execution flags'
+);
+
+-- Exercise the report with synthetic ACLs without changing extension privileges.
 -- PostgreSQL rejects regrole constants in view definitions.
 CREATE TEMP VIEW pg_class AS
 SELECT oid, relnamespace, ARRAY[
@@ -46,17 +93,40 @@ SELECT oid, relnamespace, ARRAY[
 ] AS relacl
 FROM pg_catalog.pg_class WHERE oid = 'net._http_response'::regclass;
 
+CREATE TEMP VIEW pg_namespace AS
+SELECT oid, nspname, nspowner, ARRAY[
+  '=U/postgres'::aclitem,
+  'anon=U*/supabase_admin'::aclitem,
+  'authenticated=U/service_role'::aclitem,
+  'service_role=U/postgres'::aclitem,
+  'postgres=CU/postgres'::aclitem
+] AS nspacl
+FROM pg_catalog.pg_namespace WHERE nspname = 'net';
+
 SET LOCAL search_path TO pg_temp, pg_catalog, public, extensions;
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
   SELECT entry->'public_grants'
-  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb) AS report(entry)
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'relations') AS report(entry)
   WHERE entry->>'relation_name' = 'net._http_response'
 ), '[
   {"privilege":"INSERT","grantor":"postgres"},
   {"privilege":"SELECT","grantor":"other"},
   {"privilege":"UPDATE","grantor":"supabase_admin"}
 ]'::jsonb, 'catalog report labels each PUBLIC grantor and excludes named grantees');
+
+SELECT is((
+  SELECT jsonb_agg(grant_row ORDER BY (grant_row->>'grantee') COLLATE "C")
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
+  CROSS JOIN LATERAL jsonb_array_elements(entry->'usage_grants') AS grants(grant_row)
+  WHERE entry->>'schema_name' = 'net'
+), '[
+  {"grantee":"PUBLIC","grantor":"postgres","is_grantable":false},
+  {"grantee":"anon","grantor":"supabase_admin","is_grantable":true},
+  {"grantee":"authenticated","grantor":"service_role","is_grantable":false},
+  {"grantee":"other","grantor":"postgres","is_grantable":false},
+  {"grantee":"service_role","grantor":"postgres","is_grantable":false}
+]'::jsonb, 'catalog report labels each schema USAGE entry and its grant option');
 
 SELECT * FROM finish();
 ROLLBACK;

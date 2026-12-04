@@ -29,6 +29,38 @@ report[0] = {
   ...report[0], present: false, anon_schema_usage: null, authenticated_schema_usage: null, public_grants: [],
 };
 
+const catalog = {
+  schemas: [
+    {
+      schema_name: 'cron',
+      owner: null,
+      migration_role_is_owner: null,
+      migration_role_is_owner_member: null,
+      migration_role_usage_grant_option: null,
+      usage_grants: [],
+    },
+    {
+      schema_name: 'net',
+      owner: 'supabase_admin',
+      migration_role_is_owner: false,
+      migration_role_is_owner_member: true,
+      migration_role_usage_grant_option: true,
+      usage_grants: [
+        { grantee: 'PUBLIC', grantor: 'postgres', is_grantable: false },
+        { grantee: 'other', grantor: 'supabase_admin', is_grantable: true },
+      ],
+    },
+  ],
+  extensions: [
+    { extension_name: 'pg_cron', version: null },
+    { extension_name: 'pg_net', version: '0.19.5' },
+  ],
+  net_routines: [
+    { routine_name: 'fixture_definer', prosecdef: true, anon_execute: false, authenticated_execute: true },
+    { routine_name: 'fixture_invoker', prosecdef: false, anon_execute: true, authenticated_execute: true },
+  ],
+};
+
 function validate(input) {
   return spawnSync('jq', ['-sce', '-f', path.join(root, filter)], {
     ...options, input: JSON.stringify(input),
@@ -38,16 +70,18 @@ function validate(input) {
 test('the DEV workflow buffers validated output before publishing it', () => {
   const workflow = yaml.parse(readFileSync(path.join(root, '.github/workflows/dev-executor-plan-diagnostic.yml'), 'utf8'));
   const step = workflow.jobs['executor-plan'].steps.find(({ run }) => run?.includes(filter));
+  expect(step.run).toContain('BEGIN READ ONLY;');
+  expect(step.run).toContain('-f scripts/deploy/dev-extension-public-acl.sql');
   expect(step.run).toContain([
     '  acl="$(jq -sce -f ' + filter + ' <<< "$acl" 2>/dev/null)" || exit 1',
     '  printf \'%s\\n\' "$acl" | tee -a "$GITHUB_STEP_SUMMARY"',
   ].join('\n'));
 });
 
-testJq('accepts the fixed grantor labels and an absent relation', () => {
-  const result = validate(report);
+testJq('emits the original relation array followed by the validated catalog details', () => {
+  const result = validate({ relations: report, ...catalog });
   expect(result.status).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual(report);
+  expect(result.stdout.trimEnd().split('\n').map(line => JSON.parse(line))).toEqual([report, catalog]);
 });
 
 testJq.each([
@@ -62,7 +96,31 @@ testJq.each([
   ['invalid schema usage', { anon_schema_usage: 'fixture_value' }],
   ['invalid grants array', { public_grants: {} }],
 ])('rejects %s without emitting any report rows', (_name, override) => {
-  const result = validate([report[0], { ...report[1], ...override }, ...report.slice(2)]);
+  const relations = [report[0], { ...report[1], ...override }, ...report.slice(2)];
+  const result = validate({ relations, ...catalog });
+  expect(result.status).toBe(4);
+  expect(result.stdout).toBe('');
+});
+
+testJq.each([
+  ['unexpected catalog field', input => { input.extra = 'fixture_value'; }],
+  ['duplicate schema', input => { input.schemas[1].schema_name = 'cron'; }],
+  ['unlisted schema owner', input => { input.schemas[1].owner = 'fixture_role'; }],
+  ['non-null flag on an absent schema', input => { input.schemas[0].migration_role_is_owner = false; }],
+  ['non-boolean membership flag', input => { input.schemas[1].migration_role_is_owner_member = 'true'; }],
+  ['unlisted schema grantee', input => { input.schemas[1].usage_grants[0].grantee = 'fixture_role'; }],
+  ['unlisted schema grantor', input => { input.schemas[1].usage_grants[0].grantor = 'fixture_role'; }],
+  ['non-boolean grant option', input => { input.schemas[1].usage_grants[0].is_grantable = 'true'; }],
+  ['duplicate extension', input => { input.extensions[1].extension_name = 'pg_cron'; }],
+  ['invalid extension version', input => { input.extensions[1].version = '0.19.5\n'; }],
+  ['invalid routine name', input => { input.net_routines[0].routine_name = 'fixture_invoker\n'; }],
+  ['non-boolean security mode', input => { input.net_routines[0].prosecdef = 'false'; }],
+  ['non-boolean EXECUTE flag', input => { input.net_routines[0].anon_execute = 0; }],
+  ['extra routine field', input => { input.net_routines[0].definition = 'fixture_value'; }],
+])('rejects %s without emitting either report line', (_name, invalidate) => {
+  const input = structuredClone({ relations: report, ...catalog });
+  invalidate(input);
+  const result = validate(input);
   expect(result.status).toBe(4);
   expect(result.stdout).toBe('');
 });
