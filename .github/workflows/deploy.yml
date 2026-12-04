@@ -1164,8 +1164,8 @@ jobs:
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
           if [[ "$DEPLOY_ENV" == stg ]]; then
             STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs console
+            printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
           fi
-          printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
 
   console-v2:
     # Let the label probe finish using the DEV database before the live dispatcher read.
@@ -1390,8 +1390,8 @@ jobs:
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
           if [[ "$DEPLOY_ENV" == stg ]]; then
             STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs portal
+            printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
           fi
-          printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
 
   e2e-report:
     needs: [console, portal]

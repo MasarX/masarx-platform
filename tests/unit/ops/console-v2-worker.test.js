@@ -1,8 +1,8 @@
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { resolve } = require('node:path');
+const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { buildSecurityHeaders, buildStaticSecurityHeaders } = require('../../../apps/shared/security-headers');
 const { dispatcher } = require('../../../config/dev/sweep-roles.json');
@@ -21,6 +21,7 @@ let targetOrigin;
 let customDomainFailures;
 let checkDomain;
 let confirmWorkerDeployment;
+let readWranglerDeploymentId;
 let checkDispatcherStage;
 let verifyServedRoutes;
 let env;
@@ -28,7 +29,7 @@ let env;
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    readDispatcher, verifyServedRoutes, confirmWorkerDeployment } =
+    readDispatcher, verifyServedRoutes, confirmWorkerDeployment, readWranglerDeploymentId } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -142,6 +143,46 @@ const buildDigest = 'b'.repeat(64);
 const rollout = { id: deploymentId, versions: [{ version_id: versionId, percentage: 100 }] };
 const deployedVersion = { id: versionId, annotations: { 'workers/tag': buildTag, 'workers/message': buildDigest } };
 
+const workerName = 'fixture-console';
+const wranglerReceipt = { type: 'version-deploy', version: 1, worker_name: workerName, deployment_id: deploymentId };
+
+test.each([
+  ['valid receipt', [{ type: 'wrangler-session' }, wranglerReceipt], null],
+  ['missing receipt file', null, 'receipt could not be read'],
+  ['no version-deploy entry', [{ ...wranglerReceipt, type: 'deploy' }], 'for the configured Worker'],
+  ['wrong schema version', [{ ...wranglerReceipt, version: 2 }], 'for the configured Worker'],
+  ['wrong Worker name', [{ ...wranglerReceipt, worker_name: 'different-worker' }], 'for the configured Worker'],
+  ['missing deployment ID', [{ ...wranglerReceipt, deployment_id: undefined }], 'valid Console V2 deployment ID'],
+  ['invalid deployment ID', [{ ...wranglerReceipt, deployment_id: 'invalid' }], 'valid Console V2 deployment ID'],
+  ['conflicting receipts', [wranglerReceipt, { ...wranglerReceipt, deployment_id: versionId }], 'for the configured Worker'],
+])('reads Wrangler deployment evidence: %s', (_case, records, failure) => {
+  const directory = mkdtempSync(join(tmpdir(), 'console-v2-deploy-'));
+  const output = join(directory, 'deploy.ndjson');
+  try {
+    if (records) writeFileSync(output, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+    const read = () => readWranglerDeploymentId(output, workerName);
+    if (failure) expect(read).toThrow(failure);
+    else expect(read()).toBe(deploymentId);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejects a provider deployment ID that differs from the Wrangler receipt', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'console-v2-deploy-'));
+  try {
+    const output = join(directory, 'deploy.ndjson');
+    writeFileSync(output, JSON.stringify(wranglerReceipt) + '\n');
+    const id = readWranglerDeploymentId(output, workerName);
+    const cf = jest.fn().mockResolvedValueOnce({ ...rollout, id: versionId });
+    await expect(confirmWorkerDeployment(cf, workerScript, id, buildTag, buildDigest)).rejects.toThrow('100% traffic');
+    expect(cf).toHaveBeenCalledTimes(1);
+    expect(cf.mock.calls[0][0]).toBe(workerScript + '/deployments/' + deploymentId);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('confirms the exact Worker deployment instead of depending on list order', async () => {
   const cf = jest.fn()
     .mockResolvedValueOnce(rollout)
@@ -154,8 +195,10 @@ test('confirms the exact Worker deployment instead of depending on list order', 
 });
 
 test.each([
-  [{ ...rollout, id: versionId }, deployedVersion, '100% traffic'],
   [{ ...rollout, versions: [{ version_id: versionId, percentage: 50 }] }, deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: [...rollout.versions, { version_id: deploymentId, percentage: 0 }] },
+    deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: { 0: rollout.versions[0], length: 1 } }, deployedVersion, '100% traffic'],
   [rollout, { ...deployedVersion, id: deploymentId }, 'checkout and asset digest'],
   [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/tag': 'previous' } },
     'checkout and asset digest'],
