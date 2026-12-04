@@ -9,6 +9,20 @@ export const AR_STRINGS: FieldOpsStrings = {
     minutes: "{count} د",
     rowLabel: "{kind} من {driver}",
     rowStatusLabel: "{item}. {status}",
+    routeStatus: {
+      pending_review: "جولة المسار بانتظار المراجعة",
+      requires_review: "جولة المسار تتطلب المراجعة",
+      awaiting_approval: "جولة المسار بانتظار الموافقة",
+    },
+    routeReview: "جولة المسار بانتظار المراجعة",
+    routeWithDate: "{status} · {date}",
+    incidentSeverity: "درجة الخطورة: {severity}",
+    incidentSeverityUnavailable: "درجة الخطورة غير متاحة",
+    severity: {
+      low: "منخفضة",
+      med: "متوسطة",
+      high: "مرتفعة",
+    },
     reviewStates: {
       clarify: "تم طلب توضيح",
       answer: "تم استلام التوضيح",

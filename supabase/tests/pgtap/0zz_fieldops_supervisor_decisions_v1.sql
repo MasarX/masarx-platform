@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 
-SELECT plan(53);
+SELECT plan(57);
 
 CREATE FUNCTION pg_temp.test_fieldops_supervisor_decisions()
 RETURNS SETOF TEXT
@@ -29,6 +29,7 @@ DECLARE
   v_answer JSONB;
   v_reject JSONB;
   v_queue JSONB;
+  v_statement TEXT := '  Synthetic incident 123' || chr(10) || 'Second line  ';
   v_submit TEXT := 'SELECT api.submit_fieldops_supervisor_decision_v1(%L, %L, %L, %L)';
   v_approve_run TEXT;
 BEGIN
@@ -66,13 +67,14 @@ BEGIN
   VALUES (v_supervisor, v_org, 'supervisor'), (v_other_role, v_org, 'loader'),
          (v_external_supervisor, v_other_org, 'supervisor');
 
-  INSERT INTO public.route_runs (id, organization_id, status)
-  VALUES (v_run, v_org, 'pending_review'), (v_outside_queue, v_org, 'planned'),
-         (v_cross_tenant_run, v_other_org, 'pending_review');
+  INSERT INTO public.route_runs (id, organization_id, status, planned_date)
+  VALUES (v_run, v_org, 'pending_review', DATE '2026-11-17'),
+         (v_outside_queue, v_org, 'planned', NULL),
+         (v_cross_tenant_run, v_other_org, 'pending_review', NULL);
 
-  INSERT INTO public.fieldops_v2_incidents (id, organization_id, reported_by_user_id, type_id, severity)
-  VALUES (v_incident, v_org, v_other_role, 'breakdown', 'low'),
-         (v_cross_tenant_incident, v_other_org, v_external_supervisor, 'breakdown', 'low');
+  INSERT INTO public.fieldops_v2_incidents (id, organization_id, reported_by_user_id, type_id, severity, statement)
+  VALUES (v_incident, v_org, v_other_role, 'breakdown', 'low', v_statement),
+         (v_cross_tenant_incident, v_other_org, v_external_supervisor, 'breakdown', 'low', NULL);
 
   v_approve_run := format(v_submit, 'run:' || v_run, 'approve', 'Reviewed', v_attempt_key);
 
@@ -163,6 +165,23 @@ BEGIN
     'pending route begins in the approvals queue');
   RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object('id', 'incident:' || v_incident)),
     'incident begins in the approvals queue');
+
+  RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object(
+    'id', 'run:' || v_run, 'kind', 'route_change', 'ref', 'RUN-' || substr(v_run::text, 1, 8),
+    'routeStatus', 'pending_review', 'plannedDate', DATE '2026-11-17')),
+    'route read returns kind, reference, status code and planned date');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object(
+    'id', 'incident:' || v_incident, 'kind', 'incident', 'incidentType', 'breakdown',
+    'severity', 'low', 'statement', v_statement)),
+    'incident read returns its type, severity code and exact statement');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object(
+    'id', 'run:' || v_run,
+    'detail', 'Route run awaiting review · pending_review · ' || DATE '2026-11-17'::text)),
+    'legacy route detail remains available to previous FieldOps releases');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object(
+    'id', 'incident:' || v_incident,
+    'detail', 'breakdown · severity low · ' || btrim(v_statement))),
+    'legacy incident detail remains available to previous FieldOps releases');
 
   RETURN NEXT throws_ok(format(v_submit, 'run:' || v_cross_tenant_run, 'approve', 'Reviewed', v_attempt_key),
     '42501', NULL, 'supervisor cannot decide a route in another tenant');

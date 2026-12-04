@@ -42,6 +42,8 @@ Gap: the runners use separate configurations and fixtures, with no single launch
 
 For supervisor approvals, use a synthetic tenant account with the active supervisor role, route read access and the tenant permission `fieldops_approvals.decide`. Confirm that a supervisor with route read access alone can read Approvals and has no decision controls. On a pending route change or incident, request clarification with a reason, reload and check that the item remains open with **Clarification requested**. Request clarification a second time and reload to verify the item is still open and both requests were recorded. When the answer arrives, use **Record received answer** and reload to check **Clarification received**. Approve one clarified item and reject another, checking after reload that each has left Approvals and any associated route review task has cleared. Check the labels and feedback in English and Arabic. Verify each receipt against its audit row for the reason or answer, authenticated recorder and server timestamp. Hosted coverage is tracked in [#1704](https://github.com/MasarX/masarx-platform/issues/1704).
 
+Reload the supervisor queue in English and Arabic with a pending route and an incident. Check that the route status, planned date and severity follow the selected language, Arabic dates use Arabic-Indic digits, and the incident statement reads exactly as entered.
+
 ## Core journeys
 
 The [sweep roles](../../config/dev/sweep-roles.json) define the finance viewer, dispatcher and sender scopes used in the signed-in web checks.
