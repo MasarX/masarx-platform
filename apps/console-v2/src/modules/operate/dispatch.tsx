@@ -153,7 +153,20 @@ interface RouteStopRow extends Record<string, unknown> {
   load_scan_count?: number | string | null;
   load_scan_status?: string | null;
   last_load_scanned_at?: string | null;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & {
+    closeout?: {
+      state: string;
+      reason_code: string | null;
+      closed_at: string | null;
+      allowed_actions: readonly string[];
+    };
+    parcels?: readonly {
+      id: string;
+      state: string;
+      reason_code: string | null;
+      closed_at: string | null;
+    }[];
+  };
   created_at?: string;
   updated_at?: string;
 }

@@ -41,6 +41,7 @@ import {
   countMobileV2ResolvedScannedParcels,
   resolveMobileV2StopParcelStatus,
 } from "./mobile-v2-stop-parcel-status";
+import type { MobileV2StopCloseout } from "./mobile-v2-tasks-types";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
 
 const Text = createFieldOpsText(NativeText);
@@ -63,6 +64,9 @@ export interface MobileV2StopParcel {
   readonly id: string;
   readonly code: string;
   readonly status: "pending" | "scanned" | "missing" | "damaged";
+  readonly state?: string;
+  readonly reason_code?: string | null;
+  readonly closed_at?: string | null;
   /**
    * Optional human-readable description / service-class line, e.g.
    * "Standard · ~1.2 kg". Renders as a muted sub-line beneath the parcel
@@ -125,6 +129,7 @@ export interface MobileV2StopDetail {
   readonly timeline: ReadonlyArray<MobileV2StopTimelineEntry>;
   readonly cod?: { readonly amount: number; readonly currency: string };
   readonly paymentCollection?: MobileV2StopPaymentCollection | null;
+  readonly closeout?: MobileV2StopCloseout;
 }
 
 export interface MobileV2StopScreenProps {

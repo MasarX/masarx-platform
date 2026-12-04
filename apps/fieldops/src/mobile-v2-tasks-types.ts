@@ -15,6 +15,17 @@ export type MobileV2TaskTone =
   | "neutral"
   | "success";
 
+export interface MobileV2StopCloseout {
+  readonly state: string;
+  readonly reason_code: string | null;
+  readonly closed_at: string | null;
+  readonly allowed_actions: readonly string[];
+}
+
+type MobileV2TaskMeta = Readonly<Record<string, unknown>> & {
+  readonly closeout?: MobileV2StopCloseout;
+};
+
 export interface MobileV2Task {
   readonly task_id: string;
   readonly type: string;
@@ -29,7 +40,7 @@ export interface MobileV2Task {
   readonly code: string | null;
   readonly action: string;
   readonly tone: MobileV2TaskTone;
-  readonly meta: Readonly<Record<string, unknown>>;
+  readonly meta: MobileV2TaskMeta;
 }
 
 export type MobileV2TaskCompletionState = "done" | "failed" | "partial";
@@ -80,11 +91,30 @@ function asUrgency(value: unknown): MobileV2TaskUrgency {
   return "later";
 }
 
-function asMeta(value: unknown): Readonly<Record<string, unknown>> {
+export function parseMobileV2StopCloseout(value: unknown): MobileV2StopCloseout | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const state = asString(record.state);
+  if (state === null) return undefined;
+  return Object.freeze({
+    state,
+    reason_code: asString(record.reason_code),
+    closed_at: asString(record.closed_at),
+    allowed_actions: Object.freeze(
+      Array.isArray(record.allowed_actions)
+        ? record.allowed_actions.filter((action): action is string => typeof action === "string")
+        : [],
+    ),
+  });
+}
+
+function asMeta(value: unknown): MobileV2TaskMeta {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return Object.freeze({});
   }
-  return Object.freeze({ ...(value as Record<string, unknown>) });
+  const { closeout: rawCloseout, ...meta } = value as Record<string, unknown>;
+  const closeout = parseMobileV2StopCloseout(rawCloseout);
+  return Object.freeze(closeout === undefined ? meta : { ...meta, closeout });
 }
 
 /** Parse one row of the resolve_fieldops_tasks_v1 RETURNS TABLE shape, defensively. */
