@@ -280,7 +280,7 @@ function ResourceSelectField({
         placeholder={required ? labels.selectRequired : labels.selectOptional}
       />
       {options.error ? (
-        <div className="text-[11px] leading-5 text-ui-danger">{options.error}</div>
+        <div className="text-xs leading-5 text-ui-danger">{options.error}</div>
       ) : null}
     </div>
   );
@@ -407,7 +407,7 @@ function SchemaField({
         </div>
         <div className="space-y-2">
           {currentItems.length === 0 ? (
-            <div className="text-[11px] leading-5 text-ui-muted">
+            <div className="text-xs leading-5 text-ui-muted">
               {labels.noItems}
             </div>
           ) : null}
@@ -419,7 +419,7 @@ function SchemaField({
                 className="rounded-lg border border-ui-border bg-ui-surface/70 p-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-medium text-ui-ink">#{index + 1}</div>
+                  <div className="text-xs font-medium text-ui-ink">#{index + 1}</div>
                   <Button
                     type="button"
                     size="sm"
@@ -540,7 +540,7 @@ function SchemaObject({
 
   if (keys.length === 0) {
     return (
-      <div className="text-[11px] leading-5 text-ui-muted">
+      <div className="text-xs leading-5 text-ui-muted">
         {labels.noEditableFields}
       </div>
     );

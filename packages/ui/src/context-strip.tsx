@@ -353,7 +353,7 @@ export function ContextStrip({
     <div className={wrapperClassName} data-evidence-mask="context-identity">
       <label
         htmlFor={scopeSwitcherId}
-        className="text-[11px] font-medium text-ui-muted"
+        className="text-xs font-medium text-ui-muted"
       >
         {t("scopeSwitcher.label")}
       </label>
@@ -411,7 +411,7 @@ export function ContextStrip({
           data-testid={`ui-context-strip-${entry.key}`}
           className="inline-flex items-center gap-2 rounded-md bg-ui-surface/60 px-2 py-1 transition hover:bg-ui-highlight/70"
         >
-          <span className="text-[11px] font-medium text-ui-muted">
+          <span className="text-xs font-medium text-ui-muted">
             {entry.label}
           </span>
           <span
@@ -434,7 +434,7 @@ export function ContextStrip({
           {entry.copyValue ? (
             <button
               type="button"
-              className="text-[11px] font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+              className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
               aria-label={t("copyAria", { label: entry.label })}
               onClick={() => handleCopy(entry.copyValue ?? "", entry.label)}
             >
@@ -475,7 +475,7 @@ export function ContextStrip({
               <dl className="space-y-3">
                 {details.map((detail) => (
                   <div key={`${detail.labelKey}-${detail.value}`}>
-                    <dt className="text-[11px] font-medium text-ui-muted">
+                    <dt className="text-xs font-medium text-ui-muted">
                       {t(detail.labelKey)}
                     </dt>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -488,7 +488,7 @@ export function ContextStrip({
                       {detail.copyValue ? (
                         <button
                           type="button"
-                          className="text-[11px] font-medium text-ui-ink underline underline-offset-4"
+                          className="text-xs font-medium text-ui-ink underline underline-offset-4"
                           onClick={() => handleCopy(detail.copyValue ?? "", t(detail.labelKey))}
                         >
                           {t("actions.copy")}

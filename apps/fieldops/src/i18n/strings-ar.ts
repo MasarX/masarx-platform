@@ -597,6 +597,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     session_expired_action: "تسجيل الدخول مجددًا",
   },
   auth: {
+    signupEmailLabel: "بريد العمل",
+    signupEmailPlaceholder: "account@example.com",
     signupBrowser: "تقدّم للعمل كسائق في المتصفح",
     signupPending: "إرسال الطلب لا يعني الموافقة. عُد إلى هنا لتسجيل الدخول بعد الموافقة على حسابك.",
     signupUnavailable: "طلبات الانضمام كسائق غير متاحة حاليًا.",
@@ -1275,6 +1277,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     },
   },
   eor: {
+    deliveryProgress: "تم تسليم {delivered} من {total}",
     delivered: "تم التسليم",
     failed: "فشل",
     onTime: "في الوقت",
@@ -1289,6 +1292,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     cashCountRecovery: "أكمل تسليم النقد لكل عملة، ثم افتح قائمة التحقق مجددًا.",
     legacyCashCounted: "المبلغ المعدود عند التسليم: {amount} (لم تُسجَّل العملة)",
     reconSaved: "تم حفظ آخر مطابقة",
+    reconStates: { clean: "مطابقة سليمة", with_variances: "مع فروقات" },
     justNow: "الآن",
     parcels: "الطرود",
     mismatchUnit: "/{count} غير مطابق",
@@ -1306,6 +1310,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     handBack: "التسليم وإنهاء الوردية",
   },
   cashDrop: {
+    ledgerSubtitle: "{count} محطات تحصيل نقدي - المتوقع {amount}",
     expectedAmount: "المبلغ المتوقع: {amount}",
     submitted: "تم تسجيل إيداع النقد · {amount}",
     countedEmpty: "عُدّ النقد وأدخل المبلغ للإرسال",
@@ -1315,6 +1320,16 @@ export const AR_STRINGS: FieldOpsStrings = {
     collected: "المحصّل",
     expected: "المتوقع",
     variance: "الفرق",
+  },
+  codLedgerCard: {
+    handoffSaved: "تم حفظ آخر تسليم لنقد الدفع عند الاستلام",
+    handoffStates: { balanced: "مطابق", variance: "يوجد فرق" },
+    savedState: "تم الحفظ",
+    decisionSaved: "تم حفظ القرار {id} · {time}",
+    perStop: "سجل المحطات",
+    stopRef: "{id} · المحطة {seq}",
+    handOver: "التسليم إلى أمين الصندوق",
+    handOverLabel: "سلّم النقد المحصّل إلى أمين الصندوق",
   },
   loaderToday: {
     quickActionsErrorTitle: "الإجراءات السريعة غير متاحة",

@@ -145,7 +145,9 @@ describe('lint-frontend app-context imports', () => {
     expect(dedicated).toContain('testMatch: /security\\/tenant-user-invite-takeover\\.spec\\.ts/');
     const npm = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
     expect(npm.scripts['test:e2e:tenant-invite']).toContain('-c playwright.tenant-invite.config.ts');
-    const result = runLintFrontend({ scanRoots: [] });
+    const result = runLintFrontend({
+      scanRoots: [path.join(repoRoot, 'apps'), path.join(repoRoot, 'packages')],
+    });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('[lint:frontend] OK');
   });

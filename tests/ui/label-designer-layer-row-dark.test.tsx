@@ -23,8 +23,8 @@ describe("CanvasLayersPanel selected row in dark theme", () => {
       />,
     );
     const selected = screen.getByTestId("layer-0").className;
-    expect(selected).toContain("bg-blue-50");
-    expect(selected).toContain("text-blue-700");
+    expect(selected).toContain("bg-ui-accent-soft");
+    expect(selected).toContain("text-ui-ink");
     expect(selected).toContain("[[data-theme=dark]_&]:bg-ui-accent-soft");
     expect(selected).toContain("[[data-theme=dark]_&]:text-ui-ink");
     expect(screen.getByTestId("layer-1").className).not.toContain(

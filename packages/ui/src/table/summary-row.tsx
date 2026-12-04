@@ -37,7 +37,7 @@ export function TableSummaryRow({
   onSelectAggregation,
 }: TableSummaryRowProps) {
   return (
-    <tfoot className="border-t border-t-ui-border/30 text-[11px] text-ui-muted">
+    <tfoot className="border-t border-t-ui-border/30 text-xs text-ui-muted">
       <tr className="sticky bottom-0 z-20 bg-ui-paper/95 backdrop-blur-sm">
         {selectionEnabled ? (
           <td
@@ -92,7 +92,7 @@ export function TableSummaryRow({
                 isNumeric && "justify-end"
               )}
             >
-              <span className="text-[10px] text-ui-muted/70">
+              <span className="text-xs text-ui-muted">
                 {t(`calculation.${aggregationType}`)}
               </span>
               <span className="tabular-nums">{displayValue}</span>

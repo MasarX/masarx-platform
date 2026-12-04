@@ -99,7 +99,6 @@
       "packages/ui/src/capabilities.ts",
       "packages/ui/src/csrf-provider.tsx",
       "packages/ui/src/csrf.ts",
-      "packages/ui/src/hooks/use-resource-delete.ts",
       "scripts/ops/audit/auth-email-url-audit.js",
       "scripts/ops/audit/operator-access-audit.js",
       "scripts/ops/audit/prod-data-hygiene-audit.js",

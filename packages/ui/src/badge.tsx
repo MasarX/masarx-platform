@@ -28,7 +28,7 @@ export function Badge({ tone = "neutral", size = "md", dot, icon, className, chi
     return "bg-ui-surface text-ui-muted border border-ui-border";
   })();
   const sizeClass =
-    size === "sm" ? "px-2 py-0.5 text-[10px]" :
+    size === "sm" ? "px-2 py-0.5 text-xs" :
     size === "lg" ? "px-4 py-1.5 text-sm" :
     "px-3 py-1 text-xs";
   const dotColor =

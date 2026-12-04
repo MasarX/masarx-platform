@@ -20,6 +20,7 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -45,6 +46,7 @@ export interface MobileV2SignupRoleOption {
 
 export interface MobileV2SignupScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string | null;
   readonly step: MobileV2SignupStep;
   readonly phone: string;
   readonly otp: string;
@@ -106,6 +108,7 @@ export function MobileV2SignupScreen(
   props: MobileV2SignupScreenProps,
 ): React.ReactElement {
   const { theme, step } = props;
+  const copy = getStrings(resolveLocaleCode(props.locale)).auth;
   const valid = validateStep(props);
   const handleSubmit = (): void => {
     if (valid) props.onSubmit();
@@ -292,19 +295,19 @@ export function MobileV2SignupScreen(
             {props.onEmailChange ? (
               <View>
                 <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md }]}>
-                  Work email
+                  {copy.signupEmailLabel}
                 </Text>
                 <TextInput
                   value={props.email ?? ""}
                   onChangeText={(t) => props.onEmailChange?.(t.trim().toLowerCase())}
-                  placeholder="lhwmilsokgrmgptsihhuoljt@example.invalid"
+                  placeholder={copy.signupEmailPlaceholder}
                   placeholderTextColor={theme.muted}
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="email-address"
                   textContentType="emailAddress"
                   returnKeyType="next"
-                  accessibilityLabel="Work email"
+                  accessibilityLabel={copy.signupEmailLabel}
                   style={{
                     width: "100%",
                     paddingHorizontal: 16,
