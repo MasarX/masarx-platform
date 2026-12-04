@@ -244,6 +244,7 @@ export default function (data) {
   }
 
   // Small sleep to simulate realistic load (not hammering database continuously)
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated partition benchmark between iterations.
   sleep(0.1); // 100ms between iterations
 }
 
@@ -398,6 +399,7 @@ export function geocodingCacheTest(data) {
     });
   }
 
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated partition benchmark between iterations.
   sleep(0.1);
 }
 

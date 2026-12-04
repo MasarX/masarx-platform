@@ -8,6 +8,7 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL must be defined for manual revi
 
 const pool = new Pool({ connectionString: DATABASE_URL });
 
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded manual review event polling.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const fetchOne = async (sql, params = []) => {
@@ -26,6 +27,7 @@ const waitForDecision = async (resourceType, resourceId, timeoutMs = 5000) => {
       [resourceType, resourceId]
     );
     if (row) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the manual review event.
     await sleep(200);
   }
   return null;

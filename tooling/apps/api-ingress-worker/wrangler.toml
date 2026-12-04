@@ -8,6 +8,9 @@ routes = [
   { pattern = "vomhkplympywspxymnstltsw.example.invalid/*", zone_name = "nzxmhryhtqlzoshjkyozkpup.example.invalid" },
 ]
 
+[triggers]
+crons = ["* * * * *"]
+
 [vars]
 # Auth/token controls (secure-by-default)
 TOKEN_PATH_SEGMENT = "t"

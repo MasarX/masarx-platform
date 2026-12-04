@@ -50,6 +50,7 @@ type DraftWorkflowProps = {
   draftEditorError: string | null;
   fieldCatalogJson?: string;
   assets?: AssetItem[];
+  formatNumber?: (value: number) => string;
 
   onDraftSelection: (draftId: string) => void;
   onDraftNameChange: (name: string) => void;
@@ -157,6 +158,7 @@ export function DraftWorkflow({
   draftEditorError,
   fieldCatalogJson,
   assets,
+  formatNumber,
   onDraftSelection,
   onDraftNameChange,
   onLabelTypeChange,
@@ -383,6 +385,7 @@ export function DraftWorkflow({
               <div className="grid gap-3 lg:grid-cols-[1fr_240px]">
                 <div className="min-w-0">
                   <LazyLabelCanvas
+                    formatNumber={formatNumber}
                     blocks={blocks}
                     page={page}
                     readOnly={readOnly}
@@ -398,6 +401,7 @@ export function DraftWorkflow({
                 </div>
                 <div className="space-y-3">
                   <LazyBlockCatalogSidebar
+                    formatNumber={formatNumber}
                     fieldCatalog={fieldCatalog}
                     assets={assets || []}
                     testIdPrefix={`${prefix}-catalog`}
