@@ -45,7 +45,7 @@ function assessFile(file, result, entries, today = new Date().toISOString().slic
   }
   const failures = assertions.filter(row => row.failed && !accepted.some(entry => entry.assertion === row.assertion));
   const tapFailure = /\bnot ok\b|looks like you (failed|planned)/i.test(output);
-  return { ok: !abort && !errors.length && !failures.length && (!tapFailure || (complete && accepted.length > 0)), accepted, errors, failures };
+  return { ok: !abort && !errors.length && !failures.length && (!tapFailure || (complete && accepted.length > 0)), complete, accepted, errors, failures };
 }
 function exceptionEvidence(entries, shards, today = new Date().toISOString().slice(0, 10)) {
   const errors = []; const accepted = [];

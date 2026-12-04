@@ -73,6 +73,7 @@ async function fetchWithRetry(url, init = {}, options = {}) {
     let timeoutHandle;
     const controller = new AbortController();
     try {
+      // eslint-disable-next-line no-restricted-syntax -- Abort the request at its existing deadline.
       timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
       const response = await fetch(url, { ...init, signal: controller.signal });
       if (!isRetryableHttpStatus(response.status) || attempt >= attempts) {
@@ -86,6 +87,7 @@ async function fetchWithRetry(url, init = {}, options = {}) {
       if (timeoutHandle) clearTimeout(timeoutHandle);
     }
 
+    // eslint-disable-next-line no-restricted-syntax -- Back off between bounded label print request attempts.
     await sleep(baseDelayMs * attempt);
   }
 
@@ -296,6 +298,7 @@ const completeBundleAsync = async (client, runId, requestId, options = {}) => {
 
     const remainingSleepMs = Math.max(0, deadlineAt - Date.now());
     if (sleepMs > 0 && remainingSleepMs > 0) {
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for label print workflow state.
       await sleep(Math.min(sleepMs, remainingSleepMs));
     }
   }
@@ -678,6 +681,7 @@ const waitForMetricRow = async (
       return rows[0];
     }
     if (attempt < attempts - 1) {
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for label print workflow state.
       await sleep(sleepMs);
     }
   }
