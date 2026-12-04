@@ -11,6 +11,9 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
+import { formatFieldOpsMessage, formatFieldOpsSubmittedTime } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -40,25 +43,37 @@ export interface MobileV2BreakSheetProps {
   readonly nowMs: number;
   readonly onStart: () => void;
   readonly onEnd: () => void;
+  /** Organization time zone from ui_me_v1; the start time shows in it. */
+  readonly timeZone?: string | null;
 }
+
+// The resume reminder fires this many minutes before the break ends.
+const REMINDER_MIN = 5;
 
 export function MobileV2BreakSheet(
   props: MobileV2BreakSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const locale = strings.localeCode;
+  const copy = strings.sheets.break;
+  const message = (template: string, values: Readonly<Record<string, string | number>>) =>
+    formatFieldOpsMessage(locale, template, values);
   const isOngoing = props.ongoingStartedAt !== undefined;
 
   if (isOngoing && props.ongoingStartedAt !== undefined) {
     const elapsedMin = Math.floor((props.nowMs - props.ongoingStartedAt) / 60000);
     const leftMin = Math.max(0, props.durationMin - elapsedMin);
     const lowTime = leftMin <= 5;
+    const startedAt = formatFieldOpsSubmittedTime(new Date(props.ongoingStartedAt).toISOString(), locale, props.timeZone);
+    const twoDigits = (value: number) => formatNumber(STATIC_NUMERAL_SYSTEM, value, locale, { minimumIntegerDigits: 2, useGrouping: false });
     return (
       <MobileV2BottomSheet
         theme={theme}
         visible={props.visible}
         onClose={props.onClose}
-        title="Break in progress"
-        subtitle={`Started at ${new Date(props.ongoingStartedAt).toLocaleTimeString()}`}
+        title={copy.activeTitle}
+        subtitle={message(copy.startedAt, { time: startedAt })}
         primary={
           <FxButton
             theme={theme}
@@ -67,9 +82,9 @@ export function MobileV2BreakSheet(
             size="lg"
             icon="play"
             onPress={props.onEnd}
-            accessibilityLabel="Resume route"
+            accessibilityLabel={copy.resume}
           >
-            Resume route
+            {copy.resume}
           </FxButton>
         }
       >
@@ -90,8 +105,8 @@ export function MobileV2BreakSheet(
               letterSpacing: -1,
             }}
           >
-            {String(Math.floor(leftMin / 60)).padStart(2, "0")}:
-            {String(leftMin % 60).padStart(2, "0")}
+            {twoDigits(Math.floor(leftMin / 60))}:
+            {twoDigits(leftMin % 60)}
           </Text>
           <Text
             style={{
@@ -100,7 +115,7 @@ export function MobileV2BreakSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            Time remaining · {props.durationMin}m policy break
+            {message(copy.remaining, { minutes: props.durationMin })}
           </Text>
           <FxCard theme={theme} soft style={{ width: "100%" }}>
             <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
@@ -113,7 +128,7 @@ export function MobileV2BreakSheet(
                   flex: 1,
                 }}
               >
-                Dispatch has paused SLA timers and re-routed urgent stops automatically.
+                {copy.dispatchPaused}
               </Text>
             </FxRow>
           </FxCard>
@@ -129,8 +144,8 @@ export function MobileV2BreakSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Take a break"
-      subtitle={`KSA labour policy · ${props.durationMin} min after ${hoursMandatory}h driving`}
+      title={copy.title}
+      subtitle={message(copy.policy, { minutes: props.durationMin, hours: hoursMandatory })}
       primary={
         <FxButton
           theme={theme}
@@ -139,9 +154,9 @@ export function MobileV2BreakSheet(
           size="lg"
           icon="pause"
           onPress={props.onStart}
-          accessibilityLabel={`Start ${props.durationMin} minute break`}
+          accessibilityLabel={message(copy.startA11y, { minutes: props.durationMin })}
         >
-          Start {props.durationMin}-min break
+          {message(copy.start, { minutes: props.durationMin })}
         </FxButton>
       }
     >
@@ -159,7 +174,7 @@ export function MobileV2BreakSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              While you&apos;re on break
+              {copy.whileTitle}
             </Text>
             <Text
               style={{
@@ -169,8 +184,7 @@ export function MobileV2BreakSheet(
                 lineHeight: 18,
               }}
             >
-              SLA timers pause · urgent stops re-route to nearby drivers · you&apos;ll
-              get a &quot;Resume&quot; reminder 5 min before the break ends.
+              {message(copy.whileBody, { minutes: REMINDER_MIN })}
             </Text>
           </FxCol>
         </FxCard>
@@ -184,7 +198,7 @@ export function MobileV2BreakSheet(
             <Pressable
               key={m}
               accessibilityRole="button"
-              accessibilityLabel={`${m} minute break`}
+              accessibilityLabel={message(copy.optionA11y, { minutes: m })}
               style={{
                 flex: 1,
                 alignItems: "center",
@@ -204,7 +218,7 @@ export function MobileV2BreakSheet(
                   color: theme.ink,
                 }}
               >
-                {m}
+                {formatNumber(STATIC_NUMERAL_SYSTEM, m, locale)}
               </Text>
               <Text
                 style={{
@@ -213,7 +227,7 @@ export function MobileV2BreakSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                min
+                {message(copy.minutesUnit, { minutes: m })}
               </Text>
             </Pressable>
           ))}

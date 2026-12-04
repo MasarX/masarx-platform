@@ -20,6 +20,7 @@ import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { formatFieldOpsMessage, formatFieldOpsSubmittedTime, getStrings, resolveLocaleCode } from "./i18n";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import { isMobileV2IncidentReady } from "./mobile-v2-sheet-readiness";
 // Incident-type contract lives in the RN-free `mobile-v2-incident-types`
@@ -64,6 +65,8 @@ export interface MobileV2IncidentSheetProps {
   readonly submitting?: boolean;
   readonly latestIncident?: MobileV2IncidentReadback | null;
   readonly readbackError?: string | null;
+  /** Organization time zone from ui_me_v1; the saved time shows in it. */
+  readonly timeZone?: string | null;
   /** #600: the live type read's state; the picker shows loading or error-with-retry instead of a list. */
   readonly typesState?: {
     readonly isLoading: boolean;
@@ -102,21 +105,17 @@ function chipToneForNeed(need: MobileV2IncidentNeed): FxChipTone {
   return need === "call_112" || need === "call_999" ? "danger" : "info";
 }
 
-function shortIncidentReadbackId(value: string): string {
-  return value.length <= 8 ? value : value.slice(0, 8);
-}
-
-function formatIncidentSubmittedAt(value: string | null | undefined): string {
-  if (!value) return "Just now";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Just now";
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
 export function MobileV2IncidentSheet(
   props: MobileV2IncidentSheetProps,
 ): React.ReactElement {
   const { theme, types } = props;
+  // Read from props, not context: callers may render this sheet as a plain function.
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
+  const copy = strings.sheets.incident;
+  // #1530 Design ruling: server codes show as catalog labels, never raw.
+  const severityLabel = (severity: string) =>
+    strings.sheets.severity[severity as keyof typeof strings.sheets.severity] ?? copy.unknown;
   const picked = types.find((x) => x.id === props.selectedTypeId);
   const latestIncidentType = types.find((x) => x.id === props.latestIncident?.typeId);
   const reqPhoto = picked?.needs.includes("photo") ?? false;
@@ -133,8 +132,8 @@ export function MobileV2IncidentSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Report incident"
-      subtitle="Dispatch + insurance get notified instantly"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
       primary={
         picked !== undefined ? (
@@ -146,15 +145,15 @@ export function MobileV2IncidentSheet(
             icon="alert"
             disabled={!ready || props.submitting === true}
             onPress={props.onSubmit}
-            accessibilityLabel="Submit incident report"
+            accessibilityLabel={copy.submit}
           >
             {props.submitting === true
-              ? "Saving incident..."
+              ? copy.saving
               : ready
               ? picked.severity === "high"
-                ? "Submit · call dispatcher now"
-                : "Submit incident report"
-              : "Complete required fields"}
+                ? copy.submitUrgent
+                : copy.submit
+              : copy.incomplete}
           </FxButton>
         ) : undefined
       }
@@ -200,7 +199,7 @@ export function MobileV2IncidentSheet(
               key={i.id}
               onPress={() => props.onSelectType(i.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select ${i.label} incident type`}
+              accessibilityLabel={formatFieldOpsMessage(locale, copy.selectA11y, { type: i.label })}
               style={{
                 backgroundColor: theme.surface,
                 paddingVertical: MOBILE_V2_SPACING["3xl"],
@@ -236,7 +235,7 @@ export function MobileV2IncidentSheet(
                 <FxRow gap={4} wrap>
                   {i.needs.map((n) => (
                     <FxChip key={n} theme={theme} tone={chipToneForNeed(n)} dense>
-                      {n.replace("_", " ")}
+                      {copy.needs[n]}
                     </FxChip>
                   ))}
                 </FxRow>
@@ -270,7 +269,7 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Incident saved, confirming
+                {copy.savedConfirming}
               </Text>
               <Text
                 style={{
@@ -307,7 +306,7 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Latest incident saved
+                {copy.latestSaved}
               </Text>
               <Text
                 style={{
@@ -316,8 +315,10 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {latestIncidentType?.label ?? props.latestIncident.typeId} - severity{" "}
-                {props.latestIncident.severity}
+                {formatFieldOpsMessage(locale, copy.latestType, {
+                  type: latestIncidentType?.label ?? copy.unknown,
+                  severity: severityLabel(props.latestIncident.severity),
+                })}
               </Text>
               {props.latestIncident.statement ? (
                 <Text
@@ -337,9 +338,9 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Incident {shortIncidentReadbackId(props.latestIncident.incidentId)} - decision{" "}
-                {shortIncidentReadbackId(props.latestIncident.decisionLogId)} -{" "}
-                {formatIncidentSubmittedAt(props.latestIncident.submittedAt)}
+                {formatFieldOpsMessage(locale, copy.savedAt, {
+                  time: formatFieldOpsSubmittedTime(props.latestIncident.submittedAt, locale, props.timeZone),
+                })}
               </Text>
             </FxCol>
           </FxRow>
@@ -368,7 +369,7 @@ export function MobileV2IncidentSheet(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    Are you safe?
+                    {copy.safeTitle}
                   </Text>
                   <Text
                     style={{
@@ -377,7 +378,7 @@ export function MobileV2IncidentSheet(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    If anyone is injured, call 911/997 first. Dispatch will be paged automatically when you submit.
+                    {copy.safeBody}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -395,12 +396,12 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                Photos (vehicle + scene)
+                {copy.photosPrompt}
               </Text>
               <Pressable
                 onPress={props.onTogglePhoto}
                 accessibilityRole="button"
-                accessibilityLabel={props.photoCaptured ? "Photo captured — tap to retake" : "Capture damage / scene"}
+                accessibilityLabel={props.photoCaptured ? strings.fxControls.photoRetake : copy.capture}
                 style={{
                   paddingVertical: MOBILE_V2_SPACING["3xl"],
                   paddingHorizontal: MOBILE_V2_SPACING.lg,
@@ -426,7 +427,7 @@ export function MobileV2IncidentSheet(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   }}
                 >
-                  {props.photoCaptured ? "Photo captured · tap to retake" : "Capture damage / scene"}
+                  {props.photoCaptured ? copy.photoRetake : copy.capture}
                 </Text>
               </Pressable>
             </FxCol>
@@ -443,12 +444,12 @@ export function MobileV2IncidentSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                What happened? · required
+                {copy.statementPrompt}
               </Text>
               <TextInput
                 value={props.statement}
                 onChangeText={props.onStatementChange}
-                placeholder="Brief, factual account · time, place, who's involved."
+                placeholder={copy.statementPlaceholder}
                 placeholderTextColor={theme.muted}
                 multiline
                 numberOfLines={4}
@@ -469,13 +470,13 @@ export function MobileV2IncidentSheet(
           ) : null}
           <FxRow gap={MOBILE_V2_SPACING.md} wrap>
             <FxChip theme={theme} icon="phone" tone="danger">
-              Call dispatch
+              {copy.callDispatch}
             </FxChip>
             <FxChip theme={theme} icon="message" tone="info">
-              Open chat
+              {copy.openChat}
             </FxChip>
             <FxChip theme={theme} icon="pin" tone="info">
-              Share location
+              {copy.shareLocation}
             </FxChip>
           </FxRow>
         </FxCol>

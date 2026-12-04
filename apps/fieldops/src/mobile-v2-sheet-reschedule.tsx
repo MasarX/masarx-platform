@@ -21,6 +21,8 @@ import { FxButton, FxChip, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
+import { formatFieldOpsMessage } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -97,28 +99,30 @@ function chipToneForFit(f: MobileV2RescheduleFit): FxChipTone {
   return f === "good" ? "success" : f === "ok" ? "info" : "warning";
 }
 
-function fitLabel(f: MobileV2RescheduleFit): string {
-  return f === "good" ? "Recommended" : f === "ok" ? "Available" : "Tight";
+function fitLabel(f: MobileV2RescheduleFit, copy: { readonly recommended: string; readonly available: string; readonly tight: string }): string {
+  return f === "good" ? copy.recommended : f === "ok" ? copy.available : copy.tight;
 }
 
 export function MobileV2RescheduleSheet(
   props: MobileV2RescheduleSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const copy = strings.sheets.reschedule;
   const computedReady = props.selectedWindowId !== null;
   const ready = props.forceReady === true ? true : computedReady;
   const showNote = props.showNote !== false;
   const compact = props.compact === true;
   const submitting = props.submitting === true;
   const subtitle =
-    props.subtitle ?? `${props.stopRef} · currently ${props.currentWindow}`;
+    props.subtitle ?? copy.subtitle.replace("{stop}", () => props.stopRef).replace("{window}", () => props.currentWindow);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Reschedule"
+      title={copy.title}
       subtitle={subtitle}
       style={props.style}
       primary={
@@ -130,13 +134,13 @@ export function MobileV2RescheduleSheet(
           icon="clock"
           disabled={!ready || submitting}
           onPress={props.onConfirm}
-          accessibilityLabel="Confirm new window"
+          accessibilityLabel={copy.confirmA11y}
         >
           {submitting
-            ? "Confirming"
+            ? copy.confirming
             : ready
-              ? "Confirm new window - notify customer"
-              : "Pick a window"}
+              ? copy.confirm
+              : copy.pick}
         </FxButton>
       }
     >
@@ -161,7 +165,7 @@ export function MobileV2RescheduleSheet(
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
               }}
             >
-              Reschedule confirmed
+              {copy.confirmedTitle}
             </Text>
             <Text
               style={{
@@ -170,7 +174,11 @@ export function MobileV2RescheduleSheet(
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
               }}
             >
-              Window {props.latestReschedule.windowLabel} - {props.latestReschedule.state}
+              {formatFieldOpsMessage(strings.localeCode, copy.windowLine, {
+                window: props.latestReschedule.windowLabel,
+                // #1530 Design ruling: the server state code shows as its catalog label.
+                state: copy.states[props.latestReschedule.state as keyof typeof copy.states] ?? copy.stateUnknown,
+              })}
             </Text>
             <Text
               style={{
@@ -179,7 +187,7 @@ export function MobileV2RescheduleSheet(
                 fontSize: MOBILE_V2_TYPE_SIZES.chip,
               }}
             >
-              Request recorded
+              {copy.recorded}
             </Text>
           </FxCol>
         ) : null}
@@ -206,7 +214,7 @@ export function MobileV2RescheduleSheet(
               fontSize: MOBILE_V2_TYPE_SIZES.caption,
             }}
           >
-            No delivery windows are available for this stop.
+            {copy.noWindows}
           </Text>
         ) : null}
 
@@ -217,7 +225,7 @@ export function MobileV2RescheduleSheet(
               key={s.id}
               onPress={() => props.onSelectWindow(s.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select window ${s.label}`}
+              accessibilityLabel={formatFieldOpsMessage(strings.localeCode, copy.selectA11y, { window: s.label })}
               accessibilityState={{ selected: on }}
               style={{
                 flexDirection: "row",
@@ -271,7 +279,7 @@ export function MobileV2RescheduleSheet(
               </FxCol>
               {s.recommendedReason === undefined && !compact ? (
                 <FxChip theme={theme} tone={chipToneForFit(s.fit)} dense>
-                  {fitLabel(s.fit)}
+                  {fitLabel(s.fit, copy)}
                 </FxChip>
               ) : null}
               {on ? <FxIcon name="check" size={18} color={theme.accent} /> : null}
@@ -291,12 +299,12 @@ export function MobileV2RescheduleSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Note for customer · optional
+              {copy.notePrompt}
             </Text>
             <TextInput
               value={props.noteText}
               onChangeText={props.onNoteChange}
-              placeholder="What should the customer know?"
+              placeholder={copy.notePlaceholder}
               placeholderTextColor={theme.muted}
               multiline
               numberOfLines={3}

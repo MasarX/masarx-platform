@@ -20,7 +20,10 @@ import {
 } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatFieldOpsMessage } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import {
   computeMobileV2CashDropVariance,
   isMobileV2CashDropReady,
@@ -66,6 +69,10 @@ export function MobileV2CashDropSheet(
   props: MobileV2CashDropSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const locale = strings.localeCode;
+  const copy = strings.sheets.cashDrop;
+  const amount = (value: number) => formatNumber(STATIC_NUMERAL_SYSTEM, value, locale);
   // Currency symbol resolved through the centralized formatter (SAR → ﷼)
   // — the canonical FieldOps Mobile V2 design symbol (design SheetCashDrop
   // renders `Expected <n> ﷼`). No hardcoded symbol literal.
@@ -84,18 +91,16 @@ export function MobileV2CashDropSheet(
   });
 
   const countedHint = exact
-    ? "Exact match — no reconciliation needed"
-    : variance > 0
-      ? `Over by ${variance.toLocaleString()} — supervisor will review`
-      : `Short by ${Math.abs(variance).toLocaleString()} — supervisor will review`;
+    ? copy.exactMatch
+    : formatFieldOpsMessage(locale, variance > 0 ? copy.over : copy.short, { amount: amount(Math.abs(variance)) });
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Cash drop · hand over to hub"
-      subtitle={`Expected ${props.expectedSar.toLocaleString()} ${currencySymbol} from today's COD`}
+      title={copy.title}
+      subtitle={formatFieldOpsMessage(locale, copy.subtitle, { amount: amount(props.expectedSar), currency: currencySymbol })}
       style={props.style}
       primary={
         <FxButton
@@ -106,14 +111,14 @@ export function MobileV2CashDropSheet(
           icon="cash"
           disabled={!ready}
           onPress={props.onSubmit}
-          accessibilityLabel="Submit cash drop"
+          accessibilityLabel={copy.submitA11y}
         >
-          {ready ? "Submit · sealed envelope" : "Complete amount + photo + signature"}
+          {ready ? copy.submit : copy.incomplete}
         </FxButton>
       }
     >
       <FxCol gap={14} style={{ paddingTop: MOBILE_V2_SPACING.lg }}>
-        <FxField theme={theme} label="Cash counted" hint={countedHint}>
+        <FxField theme={theme} label={copy.counted} hint={countedHint}>
           <FxNumberPad
             theme={theme}
             value={props.countedValue}
@@ -123,29 +128,29 @@ export function MobileV2CashDropSheet(
         </FxField>
 
         {props.requirePhoto ? (
-          <FxField theme={theme} label="Sealed envelope photo">
+          <FxField theme={theme} label={copy.photo}>
             <FxPhotoCapture
               theme={theme}
               taken={props.photoCaptured}
               onCapture={props.onCapturePhoto}
-              label="Photograph the sealed bag with route ID visible"
+              label={copy.photoHint}
               accessibilityLabel={
                 props.photoCaptured
-                  ? "Sealed-envelope photo captured — tap to retake"
-                  : "Capture sealed-envelope photo"
+                  ? copy.photoRetakeA11y
+                  : copy.photoCaptureA11y
               }
             />
           </FxField>
         ) : null}
 
         {props.requireCounterSig ? (
-          <FxField theme={theme} label="Hub cashier · acknowledged by">
+          <FxField theme={theme} label={copy.cashier}>
             <TextInput
               value={props.cashierId}
               onChangeText={props.onCashierIdChange}
-              placeholder="Cashier employee ID"
+              placeholder={copy.cashierPlaceholder}
               placeholderTextColor={theme.muted}
-              accessibilityLabel="Hub cashier employee id"
+              accessibilityLabel={copy.cashierA11y}
               style={{
                 paddingVertical: 10,
                 paddingHorizontal: 12,
@@ -178,8 +183,10 @@ export function MobileV2CashDropSheet(
                   flex: 1,
                 }}
               >
-                {variance > 0 ? "Surplus" : "Shortage"} of{" "}
-                {Math.abs(variance).toLocaleString()} {currencySymbol} — auto-flagged for supervisor approval
+                {formatFieldOpsMessage(locale, variance > 0 ? copy.surplusFlag : copy.shortageFlag, {
+                  amount: amount(Math.abs(variance)),
+                  currency: currencySymbol,
+                })}
               </Text>
             </FxRow>
           </FxCard>

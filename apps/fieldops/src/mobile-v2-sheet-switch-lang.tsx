@@ -1,7 +1,6 @@
-// Mobile V2 SwitchLang sheet — pixel-faithful port of design source
-// flow-extras.jsx SheetSwitchLang. App-wide language switcher with
-// LTR/RTL preview. Languages list comes from policy
-// (`mobile_locale_policy`); current selection is resolver state.
+// Mobile V2 SwitchLang sheet — port of design source flow-extras.jsx
+// SheetSwitchLang. App-wide language switcher. Languages list comes from
+// policy (`mobile_locale_policy`); current selection is resolver state.
 
 import * as React from "react";
 import { Pressable, Text, View } from "react-native";
@@ -9,8 +8,10 @@ import { Pressable, Text, View } from "react-native";
 import { FxChip, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
+import { formatFieldOpsMessage } from "./i18n";
+import type { FieldOpsStrings } from "./i18n";
 import {
-  MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
@@ -39,27 +40,37 @@ export interface MobileV2SwitchLangSheetProps {
   readonly onSelect: (id: string) => void;
 }
 
+// #1530 Design ruling: each option shows the language's own name from the
+// catalogs; the policy's native label covers a language they do not name.
+function languageName(strings: FieldOpsStrings, l: MobileV2LangOption): string {
+  const base = l.id.split("-")[0];
+  return base === "en" ? strings.more.locale_en : base === "ar" ? strings.more.locale_ar : l.nativeLabel;
+}
+
 export function MobileV2SwitchLangSheet(
   props: MobileV2SwitchLangSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const copy = strings.sheets.switchLang;
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Language"
-      subtitle="Applies app-wide · matches your phone if changed"
+      title={copy.title}
+      subtitle={copy.subtitle}
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
         {props.languages.map((l) => {
           const on = props.currentLangId === l.id;
+          const name = languageName(strings, l);
           return (
             <Pressable
               key={l.id}
               onPress={() => props.onSelect(l.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select language ${l.label}`}
+              accessibilityLabel={formatFieldOpsMessage(strings.localeCode, copy.selectA11y, { language: name })}
               accessibilityState={{ selected: on }}
               style={{
                 flexDirection: "row",
@@ -78,8 +89,6 @@ export function MobileV2SwitchLangSheet(
                 style={{
                   flex: 1,
                   minWidth: 0,
-                  flexDirection: "column",
-                  rowGap: 2,
                   alignItems: l.dir === "rtl" ? "flex-end" : "flex-start",
                 }}
               >
@@ -92,26 +101,12 @@ export function MobileV2SwitchLangSheet(
                     writingDirection: l.dir,
                   }}
                 >
-                  {l.nativeLabel}
-                </Text>
-                {/* Caption mirrors design SSOT `flow-extras.jsx` SheetSwitchLang
-                    line 749 which renders `{l.id} · {l.dir.toUpperCase()}` in
-                    the mono caption — the locale id (en-SA / ar-SA / ur-PK) is
-                    what's shown beneath the native-script label, not the
-                    English label. Keeping mono font matches FX_MONO usage. */}
-                <Text
-                  style={{
-                    fontSize: 10.5,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {l.id} · {l.dir.toUpperCase()}
+                  {name}
                 </Text>
               </View>
               {on ? (
                 <FxChip theme={theme} tone="accent" dense>
-                  Current
+                  {strings.trips.current}
                 </FxChip>
               ) : null}
             </Pressable>
