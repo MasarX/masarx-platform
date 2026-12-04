@@ -230,6 +230,13 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
+  test('binds Auth stack proof scripts to the workflow commit', () => {
+    const { steps } = readWorkflow('console-v2-auth-stack.yml').jobs.stack;
+    expect(steps.find(step => step.with?.path === 'workflow').with.ref).toBe('${{ github.workflow_sha }}');
+    expect(steps.find(step => step.id === 'pin').run)
+      .toContain('[[ "$(git -C workflow rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]');
+  });
+
   test('runs six independent from-zero pgTAP shards in the full suite', () => {
     const build = workflow.jobs['database-build'];
     const shards = workflow.jobs['database-pgtap'];
