@@ -41,6 +41,7 @@ async function withTimeout<T>(
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
+        // eslint-disable-next-line no-restricted-syntax -- Enforce the per-attempt auth request deadline.
         timer = setTimeout(
           () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
           timeoutMs,
@@ -83,6 +84,7 @@ async function createDriverSession(input: DriverAuthInput) {
     } catch (error) {
       lastError = error;
       await new Promise((resolve) =>
+        // eslint-disable-next-line no-restricted-syntax -- Space bounded transient auth retry attempts.
         setTimeout(resolve, 1_000 * (attempt + 1)),
       );
     }

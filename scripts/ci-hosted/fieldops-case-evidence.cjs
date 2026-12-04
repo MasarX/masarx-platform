@@ -62,14 +62,14 @@ function failureEvidence(error, drivers, checkpoint = {}) {
   return { ...details, kind: 'error' };
 }
 
-function recordCase(directory, project, name, result, blockedBy, diagnostics) {
+function recordCase(directory, project, name, result, blockedBy, diagnostics, role = 'driver') {
   const commit = process.env.GITHUB_SHA || '';
   const prHead = process.env.FIELDOPS_PR_HEAD || commit;
   assert.match(commit, /^[a-f0-9]{40}$/);
   assert.match(prHead, /^[a-f0-9]{40}$/);
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, project + '-' + name + '.json'),
-    JSON.stringify({ commit, prHead, project, role: 'driver', case: name, result, blockedBy, diagnostics }) + '\n');
+    JSON.stringify({ commit, prHead, project, role, case: name, result, blockedBy, diagnostics }) + '\n');
   console.log('FIELDOPS_CASE ' + project + ' ' + name + ' ' + result);
 }
 

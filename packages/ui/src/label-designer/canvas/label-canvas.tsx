@@ -26,6 +26,7 @@ type LabelCanvasProps = {
   page?: Partial<PageConfig>;
   readOnly?: boolean;
   testIdPrefix?: string;
+  formatNumber?: (value: number) => string;
   onBlocksChange?: (blocks: TemplateBlock[]) => void;
   onSelectBlock?: (index: number | null) => void;
   selectedBlockIndex?: number | null;
@@ -52,6 +53,7 @@ export function LabelCanvas({
   page: pageOverrides,
   readOnly = false,
   testIdPrefix,
+  formatNumber = String,
   onBlocksChange: onBlocksChangeProp,
   onSelectBlock,
   selectedBlockIndex: externalSelectedIndex,
@@ -723,8 +725,8 @@ export function LabelCanvas({
 
           <div className="text-xs text-ui-muted">
             {t("dimensions", { width: page.width_inch, height: page.height_inch, dpi: page.dpi })}
-            {blocks.length > 0 ? ` · ${blocks.length} ${t("blocks")}` : ""}
-            {selectedIndices.length > 1 ? ` · ${t("nBlocksSelected", { count: selectedIndices.length })}` : ""}
+            {blocks.length > 0 ? ` · ${formatNumber(blocks.length)} ${t("blocks")}` : ""}
+            {selectedIndices.length > 1 ? ` · ${t("nBlocksSelected", { count: formatNumber(selectedIndices.length) })}` : ""}
           </div>
         </div>
       </div>
