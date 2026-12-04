@@ -74,7 +74,7 @@ describe("createUiTranslator", () => {
       ["commandCatalog.filters.accessMissing", "صلاحية مفقودة"],
       ["commandCatalog.filters.accessNone", "لا تتطلب صلاحية"],
       ["commandCatalog.summary.available", "الأوامر المتاحة: 3"],
-      ["commandCatalog.summary.filtered", "عرض 3 من أصل 5 أمرًا"],
+      ["commandCatalog.summary.filtered", "عرض 3 من أصل 5 أوامر"],
       ["commandCatalog.summary.filteredEmpty", "لا تطابق أي أوامر المرشحات الحالية."],
       ["commandCatalog.summary.capabilityBlocked", "تتطلب جميع الأوامر صلاحيات غير متاحة في هذا النطاق."],
       ["commandCatalog.fields.requiredCapability", "الصلاحية المطلوبة"],
@@ -154,7 +154,7 @@ describe("createUiTranslator", () => {
       expect(t(key)).toBe(expected);
       expect(t(key)).not.toMatch(/\uFFFD|\?{2,}/);
     }
-    expect(t("searchResultsLabel", { count: 3 })).toBe("3 نتيجة");
+    expect(t("searchResultsLabel", { count: 3 })).toBe("3 نتائج");
     expect(t("collapseSectionAria", { section: "الإعدادات" })).toBe("طي قسم الإعدادات");
     expect(t("expandSectionAria", { section: "الإعدادات" })).toBe("توسيع قسم الإعدادات");
   });

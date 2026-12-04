@@ -35,7 +35,6 @@ function buildLanding() {
         LANDING_APP_URL: "https://example.com/app",
         LANDING_CONTACT_ENDPOINT: "https://example.com/marketing-lead-intake",
         LANDING_TENANT_SIGNUP_ENDPOINT: "https://example.com/tenant-signup-intake",
-        LANDING_CLIENTS_ENDPOINT: "https://example.com/marketing-lead-intake/clients",
         LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: "https://documents.example.test/return",
         LANDING_TURNSTILE_SITE_KEY: "0x4AAAAAAA",
       },

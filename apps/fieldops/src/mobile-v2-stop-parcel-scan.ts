@@ -91,12 +91,15 @@ export function resolveMobileV2StopScanReasons(input: {
 }
 
 /**
- * Where the stop's scan tap goes: the stop scan sheet when the gate above
- * allows an input mode, otherwise proof capture, as before #983.
+ * The single source of the #558 scan rule for the stop's scan tap: an unknown
+ * policy is unavailable, a loaded policy with an input mode opens the scan
+ * sheet, and a loaded policy with none opens proof capture (#983, #1360).
  */
 export function mobileV2StopScanTapTarget(
   modes: ReadonlyArray<MobileScanEntryMode>,
-): "scan_sheet" | "proof_capture" {
+  policyState: "unknown" | "loaded",
+): "scan_sheet" | "proof_capture" | "unavailable" {
+  if (policyState !== "loaded") return "unavailable";
   return modes.length > 0 ? "scan_sheet" : "proof_capture";
 }
 

@@ -129,6 +129,10 @@ const messages: CatalogShape<typeof English> = {
       pin: 'تثبيت الشريط الجانبي مفتوحًا',
       pinTitle: 'تثبيت (⌘\\)',
     },
+    shortcuts: {
+      toggleNav: 'تثبيت الشريط الجانبي أو إلغاء تثبيته',
+      help: 'عرض اختصارات لوحة المفاتيح',
+    },
     drawer: {
       newTab: 'فتح في علامة تبويب جديدة',
       newTabTitle: 'فتح في علامة تبويب جديدة (⌘/Ctrl + نقر على التوسيع)',

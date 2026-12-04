@@ -1,0 +1,341 @@
+import { createUiTranslator } from "../../packages/ui/src/i18n";
+
+const enCounts = [0, 1, 2];
+const arCounts = [0, 1, 2, 3, 11, 100];
+type Expected = readonly [readonly string[], readonly string[]];
+
+const recordCases: Expected = [
+  ["0 records", "1 record", "2 records"],
+  ["0 سجلات", "1 سجل", "2 سجلان", "3 سجلات", "11 سجلًا", "100 سجل"],
+];
+const laneCases: Expected = [
+  ["0 lanes", "1 lane", "2 lanes"],
+  ["0 مسارات", "1 مسار", "2 مساران", "3 مسارات", "11 مسارًا", "100 مسار"],
+];
+const workflowCases: Expected = [
+  ["0 workflow commands", "1 workflow command", "2 workflow commands"],
+  ["0 أوامر سير عمل", "1 أمر سير عمل", "2 أمرا سير عمل", "3 أوامر سير عمل", "11 أمر سير عمل", "100 أمر سير عمل"],
+];
+const coverageCases: Expected = [
+  [
+    "0/0 lanes mapped to workflow commands (0 commands).",
+    "0/1 lane mapped to workflow commands (1 command).",
+    "0/2 lanes mapped to workflow commands (2 commands).",
+  ],
+  [
+    "رُبط 0 من أصل 0 مسارات بأوامر سير العمل (0 أوامر).",
+    "رُبط 0 من أصل 1 مسار بأوامر سير العمل (1 أمر).",
+    "رُبط 0 من أصل 2 مسارين بأوامر سير العمل (2 أمران).",
+    "رُبط 0 من أصل 3 مسارات بأوامر سير العمل (3 أوامر).",
+    "رُبط 0 من أصل 11 مسارًا بأوامر سير العمل (11 أمرًا).",
+    "رُبط 0 من أصل 100 مسار بأوامر سير العمل (100 أمر).",
+  ],
+];
+
+const cases: Record<string, Expected> = {
+  "navigation.searchResultsLabel": [
+    ["0 results", "1 result", "2 results"],
+    ["0 نتائج", "1 نتيجة", "2 نتيجتان", "3 نتائج", "11 نتيجة", "100 نتيجة"]],
+  "commandCatalog.summary.filtered": [
+    ["Showing 0 of 0 commands", "Showing 0 of 1 command", "Showing 0 of 2 commands"],
+    ["عرض 0 من أصل 0 أوامر", "عرض 0 من أصل 1 أمر", "عرض 0 من أصل 2 أمرين", "عرض 0 من أصل 3 أوامر", "عرض 0 من أصل 11 أمرًا", "عرض 0 من أصل 100 أمر"]],
+  "dashboard.commandCenter.lanes.commands": [
+    ["0/0 commands", "0/1 command", "0/2 commands"],
+    ["0/0 أوامر", "0/1 أمر", "0/2 أمران", "0/3 أوامر", "0/11 أمرًا", "0/100 أمر"]],
+  "dashboard.commandCenter.lanes.records": [
+    ["0 records", "1 record", "2 records"],
+    ["0 سجلات", "1 سجل", "2 سجلان", "3 سجلات", "11 سجلًا", "100 سجل"]],
+  "dashboard.moduleRecords": [
+    ["0 records", "1 record", "2 records"],
+    ["0 سجلات", "1 سجل", "2 سجلان", "3 سجلات", "11 سجلًا", "100 سجل"]],
+  "trackingMap.pageCount": [
+    ["0 locations on this page", "1 location on this page", "2 locations on this page"],
+    ["0 مواقع في هذه الصفحة", "1 موقع في هذه الصفحة", "2 موقعان في هذه الصفحة", "3 مواقع في هذه الصفحة", "11 موقعًا في هذه الصفحة", "100 موقع في هذه الصفحة"]],
+  "onboardingReadiness.findings.clientSafeSummary": [
+    ["0 onboarding readiness blockers remain for this scope.", "1 onboarding readiness blocker remains for this scope.", "2 onboarding readiness blockers remain for this scope."],
+    ["0 عوائق لجاهزية الإعداد تبقى لهذا النطاق.", "1 عائق لجاهزية الإعداد يبقى لهذا النطاق.", "2 عائقان لجاهزية الإعداد يبقيان لهذا النطاق.", "3 عوائق لجاهزية الإعداد تبقى لهذا النطاق.", "11 عائقًا لجاهزية الإعداد يبقى لهذا النطاق.", "100 عائق لجاهزية الإعداد يبقى لهذا النطاق."]],
+  "resourceActions.printProgress.selectionTitle": [
+    ["Printing 0 labels", "Printing label", "Printing 2 labels"],
+    ["جارٍ طباعة 0 ملصقات", "جارٍ طباعة الملصق", "جارٍ طباعة 2 ملصقين", "جارٍ طباعة 3 ملصقات", "جارٍ طباعة 11 ملصقًا", "جارٍ طباعة 100 ملصق"]],
+  "resourceActions.printProgress.detail.pendingCount": [
+    ["0 labels are still pending generation.", "1 label is still pending generation.", "2 labels are still pending generation."],
+    ["0 ملصقات ما زالت بانتظار الإنشاء.", "1 ملصق ما زال بانتظار الإنشاء.", "2 ملصقان ما زالا بانتظار الإنشاء.", "3 ملصقات ما زالت بانتظار الإنشاء.", "11 ملصقًا ما زال بانتظار الإنشاء.", "100 ملصق ما زال بانتظار الإنشاء."]],
+  "resourceActions.printProgress.detail.readyCount": [
+    ["0 labels are ready for bundling.", "1 label is ready for bundling.", "2 labels are ready for bundling."],
+    ["0 ملصقات جاهزة للتجميع.", "1 ملصق جاهز للتجميع.", "2 ملصقان جاهزان للتجميع.", "3 ملصقات جاهزة للتجميع.", "11 ملصقًا جاهزًا للتجميع.", "100 ملصق جاهز للتجميع."]],
+  "resourceActions.confirm.description": [
+    ["Submit Archive for 0 records.", "Submit Archive for 1 record.", "Submit Archive for 2 records."],
+    ["تنفيذ Archive على 0 سجلات.", "تنفيذ Archive على 1 سجل.", "تنفيذ Archive على 2 سجلين.", "تنفيذ Archive على 3 سجلات.", "تنفيذ Archive على 11 سجلًا.", "تنفيذ Archive على 100 سجل."]],
+  "resourceActions.feedback.pending": [
+    ["Archive is running for 0 selected records.", "Archive is running for 1 selected record.", "Archive is running for 2 selected records."],
+    ["جارٍ تنفيذ Archive على 0 سجلات محددة.", "جارٍ تنفيذ Archive على 1 سجل محدد.", "جارٍ تنفيذ Archive على 2 سجلين محددين.", "جارٍ تنفيذ Archive على 3 سجلات محددة.", "جارٍ تنفيذ Archive على 11 سجلًا محددًا.", "جارٍ تنفيذ Archive على 100 سجل محدد."]],
+  "resourceActions.toast.successDescription": [
+    ["Queued for 0 records.", "Queued for 1 record.", "Queued for 2 records."],
+    ["أُضيف إلى قائمة الانتظار لـ 0 سجلات.", "أُضيف إلى قائمة الانتظار لـ 1 سجل.", "أُضيف إلى قائمة الانتظار لـ 2 سجلين.", "أُضيف إلى قائمة الانتظار لـ 3 سجلات.", "أُضيف إلى قائمة الانتظار لـ 11 سجلًا.", "أُضيف إلى قائمة الانتظار لـ 100 سجل."]],
+  "resourceDownload.status.success": [
+    ["Opened 0 label downloads.", "Opened 1 label download.", "Opened 2 label downloads."],
+    ["تم فتح 0 تنزيلات للملصقات.", "تم فتح 1 تنزيل للملصق.", "تم فتح 2 تنزيلان للملصقات.", "تم فتح 3 تنزيلات للملصقات.", "تم فتح 11 تنزيلًا للملصقات.", "تم فتح 100 تنزيل للملصقات."]],
+  "resourceDownload.status.partial": [
+    ["Opened 0 label downloads. 0 failed.", "Opened 1 label download. 1 failed.", "Opened 2 label downloads. 2 failed."],
+    ["تم فتح 0 تنزيلات للملصقات. لم يفشل أي ملف.", "تم فتح 1 تنزيل للملصق. تعذر فتح 1 ملف.", "تم فتح 2 تنزيلان للملصقات. تعذر فتح 2 ملفين.", "تم فتح 3 تنزيلات للملصقات. تعذر فتح 3 ملفات.", "تم فتح 11 تنزيلًا للملصقات. تعذر فتح 11 ملفًا.", "تم فتح 100 تنزيل للملصقات. تعذر فتح 100 ملف."]],
+  "pickupWaves.ledger.description": [
+    ["Loaded from pickup_waves. 0 rows on this page.", "Loaded from pickup_waves. 1 row on this page.", "Loaded from pickup_waves. 2 rows on this page."],
+    ["محمّل من pickup_waves. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_waves. 1 صف في هذه الصفحة.", "محمّل من pickup_waves. 2 صفان في هذه الصفحة.", "محمّل من pickup_waves. 3 صفوف في هذه الصفحة.", "محمّل من pickup_waves. 11 صفًا في هذه الصفحة.", "محمّل من pickup_waves. 100 صف في هذه الصفحة."]],
+  "pickupRequests.ledger.description": [
+    ["Loaded from pickup_requests. 0 rows on this page.", "Loaded from pickup_requests. 1 row on this page.", "Loaded from pickup_requests. 2 rows on this page."],
+    ["محمّل من pickup_requests. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_requests. 1 صف في هذه الصفحة.", "محمّل من pickup_requests. 2 صفان في هذه الصفحة.", "محمّل من pickup_requests. 3 صفوف في هذه الصفحة.", "محمّل من pickup_requests. 11 صفًا في هذه الصفحة.", "محمّل من pickup_requests. 100 صف في هذه الصفحة."]],
+  "pickupFailures.ledger.description": [
+    ["Loaded from pickup_failures. 0 rows on this page.", "Loaded from pickup_failures. 1 row on this page.", "Loaded from pickup_failures. 2 rows on this page."],
+    ["محمّل من pickup_failures. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_failures. 1 صف في هذه الصفحة.", "محمّل من pickup_failures. 2 صفان في هذه الصفحة.", "محمّل من pickup_failures. 3 صفوف في هذه الصفحة.", "محمّل من pickup_failures. 11 صفًا في هذه الصفحة.", "محمّل من pickup_failures. 100 صف في هذه الصفحة."]],
+  "resourceImport.run.processed": [
+    ["Processed 0 of 0 staged rows", "Processed 0 of 1 staged row", "Processed 0 of 2 staged rows"],
+    ["عولج 0 من أصل 0 صفوف مجهّزة", "عولج 0 من أصل 1 صف مجهّز", "عولج 0 من أصل 2 صفان مجهّزان", "عولج 0 من أصل 3 صفوف مجهّزة", "عولج 0 من أصل 11 صفًا مجهّزًا", "عولج 0 من أصل 100 صف مجهّز"]],
+  "resourceImport.run.remaining": [
+    ["0 rows remaining", "1 row remaining", "2 rows remaining"],
+    ["0 صفوف متبقية", "1 صف متبقٍ", "2 صفان متبقيان", "3 صفوف متبقية", "11 صفًا متبقيًا", "100 صف متبقٍ"]],
+  "resourceImport.approval.blockedRows": [
+    ["0 rows are blocked and will be skipped into the annotated error export.", "1 row is blocked and will be skipped into the annotated error export.", "2 rows are blocked and will be skipped into the annotated error export."],
+    ["حُجبت 0 صفوف وستُنقل إلى ملف الأخطاء المشروح.", "حُجب 1 صف وسيُنقل إلى ملف الأخطاء المشروح.", "حُجب 2 صفان وسيُنقلان إلى ملف الأخطاء المشروح.", "حُجبت 3 صفوف وستُنقل إلى ملف الأخطاء المشروح.", "حُجب 11 صفًا وسيُنقل إلى ملف الأخطاء المشروح.", "حُجب 100 صف وسيُنقل إلى ملف الأخطاء المشروح."]],
+  "dashboard.commandCenter.summary.registryReadbackIssues": [
+    ["0 registry issues need review.", "1 registry issue needs review.", "2 registry issues need review."],
+    ["0 مشاكل في السجلات تحتاج إلى مراجعة.", "1 مشكلة في السجلات تحتاج إلى مراجعة.", "2 مشكلتان في السجلات تحتاجان إلى مراجعة.", "3 مشاكل في السجلات تحتاج إلى مراجعة.", "11 مشكلة في السجلات تحتاج إلى مراجعة.", "100 مشكلة في السجلات تحتاج إلى مراجعة."]],
+  "labelDesigner.diff.changes": [
+    ["0 changes", "1 change", "2 changes"],
+    ["0 تغييرات", "1 تغيير", "2 تغييران", "3 تغييرات", "11 تغييرًا", "100 تغيير"]],
+  "resourceImport.mapping.requiredRemaining": [
+    ["0 required fields still need a source column or one shared value.", "1 required field still needs a source column or one shared value.", "2 required fields still need a source column or one shared value."],
+    ["0 حقول إلزامية لا تزال تحتاج إلى عمود مصدر أو قيمة مشتركة.", "1 حقل إلزامي لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.", "2 حقلان إلزاميان لا يزالان يحتاجان إلى عمود مصدر أو قيمة مشتركة.", "3 حقول إلزامية لا تزال تحتاج إلى عمود مصدر أو قيمة مشتركة.", "11 حقلًا إلزاميًا لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.", "100 حقل إلزامي لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة."]],
+  "resourceImport.mapping.runtimeRequired": [
+    ["The dry-run found 0 additional mandatory fields from the live destination schema: code.", "The dry-run found 1 additional mandatory field from the live destination schema: code.", "The dry-run found 2 additional mandatory fields from the live destination schema: code."],
+    ["وجد التشغيل التجريبي 0 حقول إلزامية إضافية في مخطط الوجهة الحالي: code.", "وجد التشغيل التجريبي 1 حقل إلزامي إضافي في مخطط الوجهة الحالي: code.", "وجد التشغيل التجريبي 2 حقلين إلزاميين إضافيين في مخطط الوجهة الحالي: code.", "وجد التشغيل التجريبي 3 حقول إلزامية إضافية في مخطط الوجهة الحالي: code.", "وجد التشغيل التجريبي 11 حقلًا إلزاميًا إضافيًا في مخطط الوجهة الحالي: code.", "وجد التشغيل التجريبي 100 حقل إلزامي إضافي في مخطط الوجهة الحالي: code."]],
+  "resourceImport.mapping.requiredAttention": [
+    ["0 required fields still need attention", "1 required field still needs attention", "2 required fields still need attention"],
+    ["0 حقول إلزامية تحتاج إلى مراجعة", "1 حقل إلزامي يحتاج إلى مراجعة", "2 حقلان إلزاميان يحتاجان إلى مراجعة", "3 حقول إلزامية تحتاج إلى مراجعة", "11 حقلًا إلزاميًا يحتاج إلى مراجعة", "100 حقل إلزامي يحتاج إلى مراجعة"]],
+  "resourceImport.mapping.skippedSourceColumns": [
+    ["0 source columns are currently skipped", "1 source column is currently skipped", "2 source columns are currently skipped"],
+    ["0 أعمدة مصدر متخطاة حاليًا", "1 عمود مصدر متخطى حاليًا", "2 عمودا مصدر متخطيان حاليًا", "3 أعمدة مصدر متخطاة حاليًا", "11 عمود مصدر متخطى حاليًا", "100 عمود مصدر متخطى حاليًا"]],
+  "resourceImport.approval.fixedValues": [
+    ["0 fields will use one shared value for every row.", "1 field will use one shared value for every row.", "2 fields will use one shared value for every row."],
+    ["0 حقول تستخدم قيمة مشتركة واحدة لكل صف.", "1 حقل يستخدم قيمة مشتركة واحدة لكل صف.", "2 حقلان يستخدمان قيمة مشتركة واحدة لكل صف.", "3 حقول تستخدم قيمة مشتركة واحدة لكل صف.", "11 حقلًا يستخدم قيمة مشتركة واحدة لكل صف.", "100 حقل يستخدم قيمة مشتركة واحدة لكل صف."]],
+  "resourceImport.approval.optionalEmpty": [
+    ["0 optional fields are intentionally left empty for this import.", "1 optional field is intentionally left empty for this import.", "2 optional fields are intentionally left empty for this import."],
+    ["0 حقول اختيارية متروكة فارغة عمدًا في هذا الاستيراد.", "1 حقل اختياري متروك فارغًا عمدًا في هذا الاستيراد.", "2 حقلان اختياريان متروكان فارغين عمدًا في هذا الاستيراد.", "3 حقول اختيارية متروكة فارغة عمدًا في هذا الاستيراد.", "11 حقلًا اختياريًا متروكًا فارغًا عمدًا في هذا الاستيراد.", "100 حقل اختياري متروك فارغًا عمدًا في هذا الاستيراد."]],
+  "tabularFile.previewColumnCount": [
+    ["Showing 0 of 0 columns", "Showing 0 of 1 column", "Showing 0 of 2 columns"],
+    ["عرض 0 من أصل 0 أعمدة", "عرض 0 من أصل 1 عمود", "عرض 0 من أصل 2 عمودين", "عرض 0 من أصل 3 أعمدة", "عرض 0 من أصل 11 عمودًا", "عرض 0 من أصل 100 عمود"],
+  ],
+  "tabularFile.previewShowFirstColumns": [
+    ["Show first 0 columns", "Show first 1 column", "Show first 2 columns"],
+    ["عرض أول 0 أعمدة", "عرض أول 1 عمود", "عرض أول 2 عمودين", "عرض أول 3 أعمدة", "عرض أول 11 عمودًا", "عرض أول 100 عمود"],
+  ],
+  "onboardingReadiness.labelDesign.readyCount": [
+    ["0/0 settings present", "0/1 setting present", "0/2 settings present"],
+    ["الإعدادات الموجودة: 0/0", "الإعداد الموجود: 0/1", "الإعدادان الموجودان: 0/2", "الإعدادات الموجودة: 0/3", "الإعداد الموجود: 0/11", "الإعداد الموجود: 0/100"],
+  ],
+  "resourceActions.disabled.minSelection": [
+    ["Select at least 0 rows.", "Select at least 1 row.", "Select at least 2 rows."],
+    ["حدّد 0 صفوف على الأقل.", "حدّد 1 صف على الأقل.", "حدّد 2 صفين على الأقل.", "حدّد 3 صفوف على الأقل.", "حدّد 11 صفًا على الأقل.", "حدّد 100 صف على الأقل."],
+  ],
+  "resourceActions.disabled.maxSelection": [
+    ["Select 0 or fewer rows.", "Select at most 1 row.", "Select 2 or fewer rows."],
+    ["حدّد 0 صفوف أو أقل.", "حدّد 1 صف أو أقل.", "حدّد 2 صفين أو أقل.", "حدّد 3 صفوف أو أقل.", "حدّد 11 صفًا أو أقل.", "حدّد 100 صف أو أقل."],
+  ],
+  "resourceActions.resultReadback.toast.failureWithQueuedDescription": [
+    ["Verified 0 completed, 0 failed, 0 already processed and 0 queued out of 0 records.", "Verified 0 completed, 0 failed, 0 already processed and 0 queued out of 1 record.", "Verified 0 completed, 0 failed, 0 already processed and 0 queued out of 2 records."],
+    [
+      "تم التحقق من اكتمال 0 وفشل 0 ومعالجة 0 مسبقا وانتظار 0 من أصل 0 سجلات.",
+      "تم التحقق من اكتمال 0 وفشل 0 ومعالجة 0 مسبقا وانتظار 0 من أصل 1 سجل.",
+      "تم التحقق من اكتمال 0 وفشل 0 ومعالجة 0 مسبقا وانتظار 0 من أصل 2 سجلين.",
+      "تم التحقق من اكتمال 0 وفشل 0 ومعالجة 0 مسبقا وانتظار 0 من أصل 3 سجلات.",
+      "تم التحقق من اكتمال 0 وفشل 0 ومعالجة 0 مسبقا وانتظار 0 من أصل 11 سجلًا.",
+      "تم التحقق من اكتمال 0 وفشل 0 ومعالجة 0 مسبقا وانتظار 0 من أصل 100 سجل.",
+    ],
+  ],
+  "resourceActions.resultReadback.toast.successDescription": [
+    ["Verified 0 successful and 0 already processed out of 0 records.", "Verified 0 successful and 0 already processed out of 1 record.", "Verified 0 successful and 0 already processed out of 2 records."],
+    [
+      "تم التحقق من نجاح 0 ومعالجة 0 مسبقا من أصل 0 سجلات.",
+      "تم التحقق من نجاح 0 ومعالجة 0 مسبقا من أصل 1 سجل.",
+      "تم التحقق من نجاح 0 ومعالجة 0 مسبقا من أصل 2 سجلين.",
+      "تم التحقق من نجاح 0 ومعالجة 0 مسبقا من أصل 3 سجلات.",
+      "تم التحقق من نجاح 0 ومعالجة 0 مسبقا من أصل 11 سجلًا.",
+      "تم التحقق من نجاح 0 ومعالجة 0 مسبقا من أصل 100 سجل.",
+    ],
+  ],
+  "resourceActions.resultReadback.toast.failureDescription": [
+    ["Verified 0 successful, 0 failed, and 0 already processed out of 0 records.", "Verified 0 successful, 0 failed, and 0 already processed out of 1 record.", "Verified 0 successful, 0 failed, and 0 already processed out of 2 records."],
+    [
+      "تم التحقق من نجاح 0 وفشل 0 ومعالجة 0 مسبقا من أصل 0 سجلات.",
+      "تم التحقق من نجاح 0 وفشل 0 ومعالجة 0 مسبقا من أصل 1 سجل.",
+      "تم التحقق من نجاح 0 وفشل 0 ومعالجة 0 مسبقا من أصل 2 سجلين.",
+      "تم التحقق من نجاح 0 وفشل 0 ومعالجة 0 مسبقا من أصل 3 سجلات.",
+      "تم التحقق من نجاح 0 وفشل 0 ومعالجة 0 مسبقا من أصل 11 سجلًا.",
+      "تم التحقق من نجاح 0 وفشل 0 ومعالجة 0 مسبقا من أصل 100 سجل.",
+    ],
+  ],
+  "resourceActions.printProgress.detail.readyProgress": [
+    ["0 of 0 labels are ready.", "0 of 1 label is ready.", "0 of 2 labels are ready."],
+    ["0 من 0 ملصقات جاهزة.", "0 من 1 ملصق جاهز.", "0 من 2 ملصقين جاهزين.", "0 من 3 ملصقات جاهزة.", "0 من 11 ملصقًا جاهزًا.", "0 من 100 ملصق جاهز."],
+  ],
+  "resourceActions.bulkAction.shipments.updateStatus.confirmDescription": [
+    ["Update status for 0 shipments.", "Update status for 1 shipment.", "Update status for 2 shipments."],
+    ["تحديث حالة 0 شحنات.", "تحديث حالة 1 شحنة.", "تحديث حالة 2 شحنتين.", "تحديث حالة 3 شحنات.", "تحديث حالة 11 شحنة.", "تحديث حالة 100 شحنة."],
+  ],
+  "resourceActions.bulkAction.shipments.assignRoute.confirmDescription": [
+    ["Assign 0 shipments to the selected route.", "Assign 1 shipment to the selected route.", "Assign 2 shipments to the selected route."],
+    ["تعيين 0 شحنات إلى المسار المحدد.", "تعيين 1 شحنة إلى المسار المحدد.", "تعيين 2 شحنتين إلى المسار المحدد.", "تعيين 3 شحنات إلى المسار المحدد.", "تعيين 11 شحنة إلى المسار المحدد.", "تعيين 100 شحنة إلى المسار المحدد."],
+  ],
+  "resourceDownload.disabled.tooMany": [
+    ["Select 0 or fewer records to download labels.", "Select at most 1 record to download labels.", "Select 2 or fewer records to download labels."],
+    ["اختر ما لا يزيد على 0 سجلات لتنزيل الملصقات.", "اختر ما لا يزيد على 1 سجل لتنزيل الملصقات.", "اختر ما لا يزيد على 2 سجلين لتنزيل الملصقات.", "اختر ما لا يزيد على 3 سجلات لتنزيل الملصقات.", "اختر ما لا يزيد على 11 سجلًا لتنزيل الملصقات.", "اختر ما لا يزيد على 100 سجل لتنزيل الملصقات."],
+  ],
+  "resourceDownload.toast.successDescription": [
+    ["Opened 0 label files.", "Opened 1 label file.", "Opened 2 label files."],
+    ["تم فتح 0 ملفات ملصقات.", "تم فتح 1 ملف ملصق.", "تم فتح 2 ملفا ملصقات.", "تم فتح 3 ملفات ملصقات.", "تم فتح 11 ملف ملصق.", "تم فتح 100 ملف ملصق."],
+  ],
+  "resourceDownload.toast.partialDescription": [
+    ["Opened 0 files. 0 failed.", "Opened 1 file. 1 failed.", "Opened 2 files. 2 failed."],
+    ["تم فتح 0 ملفات. لم يفشل أي ملف.", "تم فتح 1 ملف. تعذر فتح 1 ملف.", "تم فتح 2 ملفان. تعذر فتح 2 ملفين.", "تم فتح 3 ملفات. تعذر فتح 3 ملفات.", "تم فتح 11 ملفًا. تعذر فتح 11 ملفًا.", "تم فتح 100 ملف. تعذر فتح 100 ملف."],
+  ],
+  "dashboard.capabilitiesResources": [
+    ["0 resources", "1 resource", "2 resources"],
+    ["0 موارد", "1 مورد", "2 موردان", "3 موارد", "11 موردًا", "100 مورد"],
+  ],
+  "dashboard.healthChecks.capabilities.detail": [
+    ["0 capability grants active.", "1 capability grant active.", "2 capability grants active."],
+    ["0 منح صلاحيات نشطة.", "1 منح صلاحية نشط.", "2 منحا صلاحيات نشطان.", "3 منح صلاحيات نشطة.", "11 منح صلاحية نشط.", "100 منح صلاحية نشط."],
+  ],
+  "dashboard.healthChecks.navigation.detail": [
+    ["0 sections in navigation registry.", "1 section in navigation registry.", "2 sections in navigation registry."],
+    ["0 أقسام في سجل التنقل.", "1 قسم في سجل التنقل.", "2 قسمان في سجل التنقل.", "3 أقسام في سجل التنقل.", "11 قسمًا في سجل التنقل.", "100 قسم في سجل التنقل."],
+  ],
+  "dashboard.healthChecks.commands.detail": [
+    ["0 workflow commands registered.", "1 workflow command registered.", "2 workflow commands registered."],
+    ["0 أوامر سير عمل مسجّلة.", "1 أمر سير عمل مسجّل.", "2 أمرا سير عمل مسجّلان.", "3 أوامر سير عمل مسجّلة.", "11 أمر سير عمل مسجّل.", "100 أمر سير عمل مسجّل."],
+  ],
+  "dashboard.healthChecks.resources.detail": [
+    ["0 resources in UI registry.", "1 resource in UI registry.", "2 resources in UI registry."],
+    ["0 موارد في سجل الواجهة.", "1 مورد في سجل الواجهة.", "2 موردان في سجل الواجهة.", "3 موارد في سجل الواجهة.", "11 موردًا في سجل الواجهة.", "100 مورد في سجل الواجهة."],
+  ],
+  "dashboard.commandCenter.summary.metricReadbackPartialDetail": [
+    ["Metrics returned for 0/0 visible lanes.", "Metrics returned for 0/1 visible lane.", "Metrics returned for 0/2 visible lanes."],
+    ["تم إرجاع المقاييس لـ 0/0 مسارات مرئية.", "تم إرجاع المقاييس لـ 0/1 مسار مرئي.", "تم إرجاع المقاييس لـ 0/2 مسارين مرئيين.", "تم إرجاع المقاييس لـ 0/3 مسارات مرئية.", "تم إرجاع المقاييس لـ 0/11 مسارًا مرئيًا.", "تم إرجاع المقاييس لـ 0/100 مسار مرئي."],
+  ],
+  "dashboard.commandCenter.degraded.metricsDetail": [
+    ["0/0 visible lanes returned metrics.", "0/1 visible lane returned metrics.", "0/2 visible lanes returned metrics."],
+    ["0/0 مسارات مرئية أرجعت المقاييس.", "0/1 مسار مرئي أرجع المقاييس.", "0/2 مساران مرئيان أرجعا المقاييس.", "0/3 مسارات مرئية أرجعت المقاييس.", "0/11 مسارًا مرئيًا أرجع المقاييس.", "0/100 مسار مرئي أرجع المقاييس."],
+  ],
+  "routeOperations.summary.countValue": laneCases,
+  "exceptionInbox.summary.countValue": laneCases,
+  "routeOperations.lanes.records": recordCases,
+  "exceptionInbox.lanes.records": recordCases,
+  "routeOperations.lanes.laneCommands": workflowCases,
+  "exceptionInbox.lanes.laneCommands": workflowCases,
+  "routeOperations.monitor.workflowCount": workflowCases,
+  "exceptionInbox.triage.workflowCount": workflowCases,
+  "routeOperations.monitor.workflowCoverage": coverageCases,
+  "exceptionInbox.triage.workflowCoverage": coverageCases,
+  "routeOperations.constraints.coverage": [
+    [
+      "0 time-window lanes • 0 capacity lanes • 0 skill-aware lanes across 0 lanes.",
+      "1 time-window lane • 1 capacity lane • 1 skill-aware lane across 1 lane.",
+      "2 time-window lanes • 2 capacity lanes • 2 skill-aware lanes across 2 lanes.",
+    ],
+    [
+      "0 مسارات بنوافذ زمنية • 0 مسارات بقيود السعة • 0 مسارات تراعي المهارات من أصل 0 مسارات.",
+      "1 مسار بنافذة زمنية • 1 مسار بقيد السعة • 1 مسار يراعي المهارات من أصل 1 مسار.",
+      "2 مساران بنوافذ زمنية • 2 مساران بقيود السعة • 2 مساران يراعيان المهارات من أصل 2 مسارين.",
+      "3 مسارات بنوافذ زمنية • 3 مسارات بقيود السعة • 3 مسارات تراعي المهارات من أصل 3 مسارات.",
+      "11 مسارًا بنافذة زمنية • 11 مسارًا بقيد السعة • 11 مسارًا يراعي المهارات من أصل 11 مسارًا.",
+      "100 مسار بنافذة زمنية • 100 مسار بقيد السعة • 100 مسار يراعي المهارات من أصل 100 مسار.",
+    ],
+  ],
+  "routeOperations.experience.coverage": [
+    [
+      "0 PoD lanes • 0 customer-action lanes across 0 lanes.",
+      "1 PoD lane • 1 customer-action lane across 1 lane.",
+      "2 PoD lanes • 2 customer-action lanes across 2 lanes.",
+    ],
+    [
+      "0 مسارات لإثبات التسليم • 0 مسارات لإجراءات العملاء من أصل 0 مسارات.",
+      "1 مسار لإثبات التسليم • 1 مسار لإجراءات العملاء من أصل 1 مسار.",
+      "2 مساران لإثبات التسليم • 2 مساران لإجراءات العملاء من أصل 2 مسارين.",
+      "3 مسارات لإثبات التسليم • 3 مسارات لإجراءات العملاء من أصل 3 مسارات.",
+      "11 مسارًا لإثبات التسليم • 11 مسارًا لإجراءات العملاء من أصل 11 مسارًا.",
+      "100 مسار لإثبات التسليم • 100 مسار لإجراءات العملاء من أصل 100 مسار.",
+    ],
+  ],
+  "resourcePage.summary.rows": [
+    ["Showing 0 rows", "Showing 1 row", "Showing 2 rows"],
+    ["عرض 0 صفوف", "عرض 1 صف", "عرض 2 صفين", "عرض 3 صفوف", "عرض 11 صفًا", "عرض 100 صف"],
+  ],
+  "workflowStudio.overlapExplorer.results.templates": [
+    ["0 workflows", "1 workflow", "2 workflows"],
+    ["0 مسارات عمل", "1 مسار عمل", "2 مسارا عمل", "3 مسارات عمل", "11 مسار عمل", "100 مسار عمل"],
+  ],
+  "workflowStudio.overlaps.badge": [
+    ["0 duplicates", "1 duplicate", "2 duplicates"],
+    ["0 نسخ مكررة", "1 نسخة مكررة", "2 نسختان مكررتان", "3 نسخ مكررة", "11 نسخة مكررة", "100 نسخة مكررة"],
+  ],
+  "workflowStudio.steps.flow.canvas.nodes.triggerCount": [
+    ["0 triggers", "1 trigger", "2 triggers"],
+    ["0 محفزات", "1 محفز", "2 محفزان", "3 محفزات", "11 محفزًا", "100 محفز"],
+  ],
+  "labelDesigner.canvas.nBlocksSelected": [
+    ["0 blocks selected", "1 block selected", "2 blocks selected"],
+    ["0 كتل محددة", "1 كتلة محددة", "2 كتلتان محددتان", "3 كتل محددة", "11 كتلة محددة", "100 كتلة محددة"],
+  ],
+  "onboardingChecklist.progress": [
+    ["0 of 0 steps completed", "0 of 1 step completed", "0 of 2 steps completed"],
+    ["0 من 0 خطوات مكتملة", "0 من 1 خطوة مكتملة", "0 من 2 خطوتين مكتملتين", "0 من 3 خطوات مكتملة", "0 من 11 خطوة مكتملة", "0 من 100 خطوة مكتملة"],
+  ],
+  "resourceImport.source.headerCount": [
+    ["0 headers", "1 header", "2 headers"],
+    ["0 عناوين", "1 عنوان", "2 عنوانان", "3 عناوين", "11 عنوانًا", "100 عنوان"],
+  ],
+  "resourceImport.source.rowCount": [
+    ["0 rows", "1 row", "2 rows"],
+    ["0 صفوف", "1 صف", "2 صفان", "3 صفوف", "11 صفًا", "100 صف"],
+  ],
+};
+
+const firstSentence = new Set([
+  "onboardingReadiness.findings.clientSafeSummary",
+  "resourceImport.approval.blockedRows",
+  "resourceImport.approval.fixedValues",
+]);
+const ratios = new Set(["commandCatalog.summary.filtered", "dashboard.commandCenter.lanes.commands"]);
+
+test.each(Object.entries(cases))("renders the cardinal categories for web %s", (key, [en, ar]) => {
+  const render = (locale: string, counts: readonly number[]) => {
+    const t = createUiTranslator("ui", { locale });
+    return counts.map(count => {
+      const message = t(key, {
+        count: ratios.has(key) ? 0 : count, total: count, processed: 0, failed: count,
+        action: "Archive", fields: "code",
+        min: count, max: count, grantCount: count,
+        shown: 0, current: 0, ready: 0, expected: count, completed: 0,
+        success: 0, failure: 0, already: 0, queued: 0,
+        lanes: 0, totalLanes: count, commands: count,
+        timeWindows: count, capacity: count, skills: count, pod: count, customer: count,
+      });
+      return firstSentence.has(key) ? message.slice(0, message.indexOf(". ") + 1) : message;
+    });
+  };
+  expect(render("en", enCounts)).toEqual(en);
+  expect(render("ar", arCounts)).toEqual(ar);
+});
+
+test("web ratios agree with the total and download counts pick their own forms", () => {
+  const t = createUiTranslator("ui", { locale: "en" });
+  expect(t("dashboard.commandCenter.lanes.commands", { count: 1, total: 2 })).toBe("1/2 commands");
+  expect(t("resourceDownload.status.partial", { count: 2, failed: 1 })).toBe("Opened 2 label downloads. 1 failed.");
+  expect(t("resourceDownload.toast.partialDescription", { count: 1, failed: 2 })).toBe("Opened 1 file. 2 failed.");
+  expect(t("resourceActions.printProgress.detail.readyProgress", { ready: 1, expected: 2 })).toBe("1 of 2 labels are ready.");
+  const ar = createUiTranslator("ui", { locale: "ar" });
+  expect(ar("routeOperations.monitor.workflowCoverage", { lanes: 1, totalLanes: 2, commands: 3 })).toBe(
+    "رُبط 1 من أصل 2 مسارين بأوامر سير العمل (3 أوامر).",
+  );
+  expect(ar("dashboard.healthChecks.capabilities.detail", { count: "*", grantCount: "0" })).toBe("* منح صلاحيات نشطة.");
+  expect(ar("resourceDownload.status.partial", { count: 1, failed: 3 })).toBe("تم فتح 1 تنزيل للملصق. تعذر فتح 3 ملفات.");
+});

@@ -1,3 +1,4 @@
+import { createUiTranslator } from "@masarx/ui";
 import { ResourcePage } from "../../_components/resource-page";
 import { withPortalConfig } from "../../app-context";
 
@@ -13,6 +14,6 @@ export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) =
     appBasePath={appBasePath}
     baseHref={`${appBasePath}/marketplace/settlements`}
     testIdPrefix="portal-marketplace-settlements"
-    description="Internal marketplace settlements stay attached to contract-scoped batches."
+    description={createUiTranslator("ui.marketplace.indexPages")("portalSettlements")}
   />
 ));

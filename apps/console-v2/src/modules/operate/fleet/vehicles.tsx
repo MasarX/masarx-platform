@@ -72,7 +72,7 @@ import {
   ui_get_resource_v1,
   ui_list_resource_complete,
 } from '@/lib/api';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
 
 // ─── Domain types (mirror canonical columns) ──────────────────────────────
@@ -364,7 +364,8 @@ export function VehiclesModule() {
   // (is_oos / is_in_maintenance) so the FE no longer needs in-memory
   // driver/branch label maps for canonical render paths. SSOT remains
   // `public.vehicles`.
-  const branchScopeId = readUrlParam('branch');
+  const urlSource = useUrlSource();
+  const branchScopeId = readUrlParam('branch', urlSource);
   const scopedVehicleFilters = useMemo(
     () =>
       branchScopeId
@@ -624,9 +625,10 @@ export function VehiclesModule() {
   }
 
   const openedFocusRef = useRef<string | null>(null);
+  const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
     if (vehiclesQ.isLoading) return;
-    const focus = readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || openedFocusRef.current === focus) return;
     const match = decoratedRows.find(
       (vehicle) => vehicle.id === focus || vehiclePlateLabel(vehicle) === focus,
@@ -634,7 +636,7 @@ export function VehiclesModule() {
     if (!match) return;
     openedFocusRef.current = focus;
     openVehicleDrawer(match);
-  }, [decoratedRows, vehiclesQ.isLoading]);
+  }, [focusParam, decoratedRows, vehiclesQ.isLoading]);
 
   if (!canRead) {
     return (
