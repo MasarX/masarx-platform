@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { test } = require('node:test');
@@ -43,8 +43,16 @@ const webFlowCommitter = {
 };
 
 function fixture(t) {
-  const cwd = mkdtempSync(join(tmpdir(), 'privacy-check-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const root = mkdtempSync(join(tmpdir(), 'privacy-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo');
+  const scanner = join(root, 'scanner');
+  mkdirSync(cwd);
+  mkdirSync(scanner);
+  // Match the files extracted from the base by the commit privacy step.
+  for (const file of ['privacy-check.cjs', 'target-policy.cjs']) {
+    copyFileSync(join(__dirname, file), join(scanner, file));
+  }
   const email = ['fixture[bot]', 'users.noreply.github.com'].join('@');
   const env = {
     ...process.env,
@@ -58,8 +66,8 @@ function fixture(t) {
   git(['init', '-q']);
   return { email, git, write, scan(base, event = 'pull_request') {
     const head = git(['rev-parse', 'HEAD']);
-    return spawnSync(process.execPath, [join(__dirname, 'privacy-check.cjs'), base, head], {
-      cwd, env: { ...env, GITHUB_EVENT_NAME: event }, encoding: 'utf8',
+    return spawnSync(process.execPath, [join(scanner, 'privacy-check.cjs'), base, head], {
+      cwd, env: { ...env, GITHUB_EVENT_NAME: event, NODE_PATH: '' }, encoding: 'utf8',
     });
   } };
 }

@@ -15,6 +15,7 @@ const workflowSource = file => fs.readFileSync(path.join(workflowDir, file), 'ut
 const readWorkflow = file => yaml.parse(workflowSource(file));
 const readWorkflows = () => new Map(fs.readdirSync(workflowDir).filter(file => /\.ya?ml$/.test(file))
   .map(file => [file, readWorkflow(file)]));
+const shellLines = source => source.replace(/[ \t]*\\\r?\n[ \t]*/g, ' ').split('\n').map(line => line.trim());
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
@@ -236,9 +237,28 @@ unzip() { printf 'unpacked\n'; }
     const workflows = readWorkflows();
     const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
       .map(([file]) => file));
+    const localActions = new Set();
+    const remoteRepoActions = [];
     const otherCheckouts = {};
     const otherGitReads = {};
-    const treeCommand = /\bgit(?:\s+-[Cc]\s+\S+)*\s+(?:checkout|switch|worktree|clone|archive|restore|show|cat-file\s+(?:blob|-p))\b/;
+    const treeCommand = /\bgit(?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+))*\s+(?:checkout|switch|worktree|clone|archive|restore|show|reset|pull|merge|apply|read-tree|cat-file\s+(?:blob|-p))(?![\w-])/;
+    const inspectSteps = (scope, steps, jobCondition) => {
+      for (const [index, step] of steps.entries()) {
+        const { ref, repository, path: directory } = step.with ?? {};
+        const location = `${scope}/${step.id ?? step.name ?? directory ?? index}`;
+        if (step.uses?.startsWith('./')) localActions.add(step.uses);
+        else if (/^masarx\/masarx-platform(?:[\/@]|$)/i.test(step.uses ?? '')) {
+          remoteRepoActions.push(`${location}: ${step.uses}`);
+        }
+        if (step.uses?.startsWith('actions/checkout@') &&
+            (repository !== undefined || ![undefined, '${{ github.sha }}', '${{ github.workflow_sha }}'].includes(ref))) {
+          expect(otherCheckouts[location]).toBeUndefined();
+          otherCheckouts[location] = { ref, repository, directory, if: jobCondition };
+        }
+        const commands = shellLines(step.run ?? '').filter(line => treeCommand.test(line));
+        if (commands.length) otherGitReads[location] = [...(otherGitReads[location] ?? []), ...commands];
+      }
+    };
     for (const file of prWorkflows) {
       for (const [jobId, job] of Object.entries(workflows.get(file).jobs)) {
         if (job.uses) {
@@ -246,19 +266,17 @@ unzip() { printf 'unpacked\n'; }
           expect(job.uses).toMatch(/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/);
           prWorkflows.add(path.basename(job.uses));
         }
-        for (const [index, step] of (job.steps ?? []).entries()) {
-          const { ref, repository, path: directory } = step.with ?? {};
-          const location = `${file}/${jobId}/${step.id ?? step.name ?? directory ?? index}`;
-          if (step.uses?.startsWith('actions/checkout@') &&
-              (repository !== undefined || ![undefined, '${{ github.sha }}', '${{ github.workflow_sha }}'].includes(ref))) {
-            otherCheckouts[location] = { ref, repository, directory, if: job.if };
-          }
-          const commands = (step.run ?? '').replace(/\\\r?\n\s*/g, ' ').split('\n')
-            .map(line => line.trim()).filter(line => treeCommand.test(line));
-          if (commands.length) otherGitReads[location] = commands;
-        }
+        inspectSteps(`${file}/${jobId}`, job.steps ?? [], job.if);
       }
     }
+    for (const use of localActions) {
+      expect(use).not.toMatch(/(?:^|\/)\.\.(?:\/|$)|\\/);
+      const directory = path.resolve(workflowDir, '../..', use);
+      const yml = path.join(directory, 'action.yml');
+      const action = yaml.parse(fs.readFileSync(fs.existsSync(yml) ? yml : path.join(directory, 'action.yaml'), 'utf8'));
+      if (action.runs.using === 'composite') inspectSteps(use, action.runs.steps);
+    }
+    expect(remoteRepoActions).toEqual([]);
     expect(otherCheckouts).toEqual({
       // This main checkout is for cache maintenance on push and schedule only.
       'codeql.yml/cache-maintenance/0': {
@@ -303,7 +321,7 @@ unzip() { printf 'unpacked\n'; }
     ]) {
       const step = steps.find(entry => entry.id === id);
       expect(step['working-directory']).toBe('candidate');
-      expect(step.run.replace(/\\\r?\n\s*/g, ' ').split('\n').filter(line => /\bnode\s/.test(line))).toEqual([command]);
+      expect(shellLines(step.run).filter(line => /\bnode\s/.test(line))).toEqual([command]);
     }
 
     const script = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/console-v2-auth-qualification.cjs'), 'utf8');
