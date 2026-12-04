@@ -1692,7 +1692,11 @@ jobs:
           environment = source['env'][deploy_env]
           config = {key: source[key] for key in ['name', 'main', 'compatibility_date']}
           config['name'] += '-' + deploy_env
-          config['triggers'] = source['triggers']
+          triggers = source.get('triggers', {})
+          crons = triggers.get('crons')
+          if not isinstance(crons, list) or not crons or any(not isinstance(cron, str) or not cron.strip() for cron in crons):
+              raise SystemExit('::error::Ingress deployment requires a non-empty triggers.crons configuration.')
+          config['triggers'] = triggers
           config['workers_dev'] = environment.get('workers_dev', True)
           config['vars'] = {**source['vars'], **environment['vars']}
           config['vars']['CORS_ALLOW_ORIGIN'] = os.environ['CORS_ALLOW_ORIGIN']
