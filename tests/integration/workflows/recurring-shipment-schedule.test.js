@@ -184,6 +184,7 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
   }
 
   async function sleep(ms) {
+    // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by the bounded workflow progress loops.
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
@@ -235,6 +236,7 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
       });
 
       if (workerPayload.status === "throttled") {
+        // eslint-disable-next-line no-restricted-syntax -- Back off within the bounded workflow progress check.
         await sleep(Math.min(500 * (attempt + 1), 2000));
         continue;
       }
@@ -260,6 +262,7 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
         return latestRow;
       }
 
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the expected recurring shipment run.
       await sleep(Math.min(250 * (attempt + 1), 1500));
     }
 

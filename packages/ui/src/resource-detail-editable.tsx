@@ -111,7 +111,7 @@ export function ResourceDetailEditable({
             <div className="mt-1 text-ui-muted">{primaryRecordDescription}</div>
           ) : null}
           {primaryInternalId ? (
-            <div className="mt-1 text-[11px] text-ui-muted">{primaryInternalId}</div>
+            <div className="mt-1 text-xs text-ui-muted">{primaryInternalId}</div>
           ) : null}
         </div>
       ) : null}
@@ -124,7 +124,7 @@ export function ResourceDetailEditable({
           >
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-ui-muted">
               <span>{section.label}</span>
-              <span className="text-[10px] text-ui-muted">
+              <span className="text-xs text-ui-muted">
                 {section.entries.length}
               </span>
             </summary>
@@ -175,7 +175,7 @@ export function ResourceDetailEditable({
                           <Button
                             type="button"
                             variant="ghost"
-                            className="h-6 px-2 text-[10px] opacity-0 transition group-hover/field:opacity-100"
+                            className="h-6 px-2 text-xs opacity-0 transition group-hover/field:opacity-100"
                             onClick={() => startEdit(entry.key, entry.rawValue)}
                           >
                             {t("edit")}
@@ -184,7 +184,7 @@ export function ResourceDetailEditable({
                       </div>
                     </dd>
                     {entry.hint ? (
-                      <div className="mt-1 text-[11px] text-ui-muted">{entry.hint}</div>
+                      <div className="mt-1 text-xs text-ui-muted">{entry.hint}</div>
                     ) : null}
                   </div>
                 );

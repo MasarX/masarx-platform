@@ -55,7 +55,7 @@ WorkflowCanvas (main component)
 | `workflow-canvas.tsx` | Main component with ReactFlow setup |
 | `workflow-canvas-types.ts` | TypeScript types for nodes, edges, state |
 | `workflow-canvas-store.ts` | Zustand store with undo/redo |
-| `workflow-canvas-theme.css` | CSS for shadows, edge hover, animations |
+| `workflow-canvas-theme.css` | CSS for shadows, edge hover, animations; every colour is an `--ui-*` token, so it follows the app theme |
 | `use-workflow-nodes.ts` | Derives React Flow nodes from step data |
 | `use-workflow-edges.ts` | Derives React Flow edges from step routing |
 | `index.ts` | Barrel exports |

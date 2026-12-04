@@ -21,7 +21,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(128);
+SELECT plan(140);
 
 WITH named_first_tenant AS (
   SELECT o.id
@@ -374,6 +374,7 @@ DECLARE
   v_idem_proof UUID := gen_random_uuid();
   v_idem_proof_terminal UUID := gen_random_uuid();
   v_idem_proof_cod UUID := gen_random_uuid();
+  v_idem_proof_refused UUID := gen_random_uuid();
   v_idem_proof_partial UUID := gen_random_uuid();
   v_idem_proof_autosync UUID := gen_random_uuid();
   v_idem_proof_single UUID := gen_random_uuid();
@@ -494,7 +495,7 @@ BEGIN
     (v_stop_done, v_org, v_run, v_client, v_ship2, 'delivery', 2, now(), jsonb_build_object('status', 'done')),
     (v_stop_rto,  v_org, v_run, v_client, v_ship3, 'delivery', 3, now(), jsonb_build_object('status', 'failed', 'customer_name', 'RTO Customer', 'parcels', 2, 'fail_reason', 'Customer refused')),
     (v_stop_fail, v_org, v_run, v_client, v_ship4, 'delivery', 4, now(), jsonb_build_object('status', 'open')),
-    (v_stop_cod,  v_org, v_run, v_client, v_ship_cod, 'delivery', 5, now(), jsonb_build_object('status', 'pending', 'otp_code', '4821')),
+    (v_stop_cod,  v_org, v_run, v_client, v_ship_cod, 'delivery', 5, now(), jsonb_build_object('status', 'pending', 'otp_required', TRUE, 'otp_code', '4821')),
     (v_stop_partial, v_org, v_run, v_client, v_ship_partial, 'delivery', 6, now(), jsonb_build_object('status', 'pending')),
     (v_stop_missing_artifact, v_org, v_run, v_client, v_ship_missing_artifact, 'delivery', 7, now(), jsonb_build_object('status', 'pending', 'otp_code', '4821')),
     (v_stop_unregistered_artifact, v_org, v_run, v_client, v_ship_unregistered_artifact, 'delivery', 8, now(), jsonb_build_object('status', 'pending')),
@@ -894,6 +895,16 @@ BEGIN
 
   PERFORM public.upsert_settings_value_v1(
     'cod_policy', 'tenant', v_org,
+    (SELECT cached_value || '{"enabled":true,"currency":"BHD"}'::jsonb FROM public.settings
+     WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
+    1, 'pgTAP active policy supplies the collection currency'
+  );
+  PERFORM is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, 'KWD')->>'currency',
+    'BHD', 'closeout preserves the active payment policy override'
+  );
+  PERFORM public.upsert_settings_value_v1(
+    'cod_policy', 'tenant', v_org,
     (SELECT cached_value || '{"enabled":false,"currency":"SAR"}'::jsonb FROM public.settings
      WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
     1, 'pgTAP disabled policy cannot supply collection currency'
@@ -915,6 +926,19 @@ BEGIN
   PERFORM is(
     public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, NULL)->>'currency',
     NULL::text, 'payment terms leave currency unrecorded when configuration is absent'
+  );
+
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           v_stop_cod, 'delivered', jsonb_build_object('otp_code', reverse('4821')), v_idem_proof_refused),
+    '23514', 'submit_fieldops_proof_v1: otp POD proof did not match backend OTP',
+    'a wrong delivery code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           v_stop_cod, 'delivered', '{}', v_idem_proof_refused),
+    '23514', 'submit_fieldops_proof_v1: otp POD proof did not match backend OTP',
+    'a missing required delivery code gets the generic refusal'
   );
 
   v_resp := public.submit_fieldops_proof_v1(
@@ -940,6 +964,38 @@ BEGIN
       )
     ),
     v_idem_proof_cod
+  );
+  v_resp2 := public.submit_fieldops_proof_v1(
+    v_stop_cod, 'delivered', jsonb_build_object('otp_code', '4821'), v_idem_proof_cod
+  );
+  PERFORM ok(
+    v_resp2->>'state' = 'replayed' AND v_resp2->>'decision_log_id' = v_resp->>'decision_log_id',
+    'a verified delivery code reuses the same proof decision'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           v_stop_cod, 'delivered', jsonb_build_object('otp_code', reverse('4821')), v_idem_proof_cod),
+    '23514', 'submit_fieldops_proof_v1: otp POD proof did not match backend OTP',
+    'a reused proof key with a wrong delivery code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           v_stop_cod, 'delivered', '{}', v_idem_proof_cod),
+    '23514', 'submit_fieldops_proof_v1: otp POD proof did not match backend OTP',
+    'a reused proof key without a required delivery code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           v_stop_done, 'delivered', '{}', v_idem_proof),
+    'P0001', 'submit_fieldops_proof_v1: stop is in terminal state done',
+    'a reused proof key does not return a decision from a different stop'
+  );
+  PERFORM is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND decision_category = 'fieldops_proof'
+       AND correlation_id IN (v_idem_proof_cod, v_idem_proof_refused)),
+    1::bigint,
+    'delivery code refusals leave the single verified decision unchanged'
   );
   PERFORM ok(
     EXISTS (
@@ -1455,19 +1511,58 @@ BEGIN
   );
 
   ------------------------------------------------------------------------
-  -- 7) release_fieldops_hub_pickup_v1 — happy + invalid OTP format.
+  -- 7) release_fieldops_hub_pickup_v1 refuses without a trusted verifier.
   ------------------------------------------------------------------------
-  v_resp := public.release_fieldops_hub_pickup_v1(v_queue_id, '123456', v_idem_pickup);
-  PERFORM ok(
-    (v_resp->>'state') = 'released' AND (v_resp->>'ok')::boolean,
-    'release_fieldops_hub_pickup_v1 happy path released'
+  PERFORM public.log_decision(
+    p_organization_id := v_org,
+    p_decision_category := 'fieldops_hub_pickup_release',
+    p_resource_type := 'hub_pickup',
+    p_resource_id := v_queue_id,
+    p_decision_point := 'release_pickup',
+    p_decision_outcome := 'released',
+    p_performed_by_system := 'fieldops_mobile_v2',
+    p_correlation_id := v_idem_pickup,
+    p_decision_inputs := jsonb_build_object('queue_id', v_queue_id, 'actor_user_id', v_driver),
+    p_decision_reason := NULL,
+    p_settings_resolution_id := NULL
   );
 
-  -- invalid: non-numeric OTP must raise 22023
   PERFORM throws_ok(
-    format('SELECT public.release_fieldops_hub_pickup_v1(gen_random_uuid(), %L, %L::uuid)',
-           'abc123', v_idem_pickup_bad),
-    '22023'
+    format('SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, %L, %L::uuid)',
+           v_queue_id, 'abc123', v_idem_pickup_bad),
+    '28000', 'release_fieldops_hub_pickup_v1: invalid otp',
+    'a malformed hub pickup code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, %L, %L::uuid)',
+           v_queue_id, '123456', v_idem_pickup_bad),
+    '28000', 'release_fieldops_hub_pickup_v1: invalid otp',
+    'an unverified hub pickup code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, NULL, %L::uuid)',
+           v_queue_id, v_idem_pickup_bad),
+    '28000', 'release_fieldops_hub_pickup_v1: invalid otp',
+    'a missing hub pickup code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, %L, %L::uuid)',
+           v_queue_id, '123456', v_idem_pickup),
+    '28000', 'release_fieldops_hub_pickup_v1: invalid otp',
+    'a reused hub pickup key with an unverified code gets the generic refusal'
+  );
+  PERFORM throws_ok(
+    format('SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, NULL, %L::uuid)',
+           v_queue_id, v_idem_pickup),
+    '28000', 'release_fieldops_hub_pickup_v1: invalid otp',
+    'a reused hub pickup key without a code gets the generic refusal'
+  );
+  PERFORM is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND decision_category = 'fieldops_hub_pickup_release'
+       AND correlation_id IN (v_idem_pickup, v_idem_pickup_bad)),
+    1::bigint,
+    'hub pickup refusals leave the historical decision unchanged'
   );
 
   ------------------------------------------------------------------------

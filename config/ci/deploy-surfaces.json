@@ -1502,6 +1502,21 @@
         "propagates_to_surface_ids": []
       },
       {
+        "impact_id": "integration",
+        "display_name": "Hosted Jest integration",
+        "impact_tags": [
+          "integration"
+        ],
+        "include_re": [
+          "^tests/integration/"
+        ],
+        "exclude_re": [],
+        "required_suites": [
+          "integration"
+        ],
+        "propagates_to_surface_ids": []
+      },
+      {
         "impact_id": "shared_client_runtime",
         "display_name": "Shared client runtime fanout",
         "impact_tags": [
@@ -1813,7 +1828,6 @@
         "LANDING_SITE_URL",
         "LANDING_CUSTOM_DOMAINS",
         "LANDING_CONTACT_ENDPOINT",
-        "LANDING_CLIENTS_ENDPOINT",
         "LANDING_TENANT_SIGNUP_ENDPOINT",
         "LANDING_PAGES_DEPLOY_GUARD",
         "LANDING_TURNSTILE_SITE_KEY",
@@ -1838,7 +1852,6 @@
           "LANDING_SITE_URL",
           "LANDING_CUSTOM_DOMAINS",
           "LANDING_CONTACT_ENDPOINT",
-          "LANDING_CLIENTS_ENDPOINT",
           "LANDING_PAGES_DEPLOY_GUARD",
           "LANDING_TURNSTILE_SITE_KEY",
           "LANDING_APP_URL",

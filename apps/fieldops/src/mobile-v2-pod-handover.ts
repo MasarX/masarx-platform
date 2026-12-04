@@ -36,14 +36,21 @@ export function resolveMobileV2PodSteps(input: {
 }
 
 export interface MobileV2PodProofRefusal {
-  readonly kind: "handover_mode" | "signature";
+  readonly kind: "handover_mode" | "signature" | "recipient_code";
   readonly message: string;
 }
 
+// The server gives these refusals no code of their own, so they are told
+// apart by text. The recipient-code text is the contract pinned by
+// supabase/tests/pgtap/0zr_fieldops_mobile_v2_write_rpcs_pack.sql;
+// #1771 adds stable codes, and this resolver switches to them when it lands.
+const MOBILE_V2_POD_SIGNATURE_REFUSAL = /signature|\bsig\b/i;
+const MOBILE_V2_POD_RECIPIENT_CODE_REFUSAL = "submit_fieldops_proof_v1: otp POD proof did not match backend OTP";
+
 /**
- * Maps the proof RPC's handover and signature refusals (SQLSTATE 23514) to
- * translated text with its recovery step. Anything else returns null so the
- * caller keeps its generic, redacted message.
+ * Maps the proof RPC's handover, signature and recipient-code refusals
+ * (SQLSTATE 23514) to translated text with its recovery step. Anything else
+ * returns null so the caller shows its translated generic message.
  */
 export function resolveMobileV2PodProofRefusal(
   error: unknown,
@@ -55,5 +62,9 @@ export function resolveMobileV2PodProofRefusal(
     return { kind: "handover_mode", message: strings.handoverModeRefused };
   }
   const message = typeof typed.message === "string" ? typed.message : "";
-  return /signature|\bsig\b/i.test(message) ? { kind: "signature", message: strings.signatureRefused } : null;
+  // endsWith: the RPC client prefixes the server text with the call name.
+  if (message.endsWith(MOBILE_V2_POD_RECIPIENT_CODE_REFUSAL)) {
+    return { kind: "recipient_code", message: strings.recipientCodeRefused };
+  }
+  return MOBILE_V2_POD_SIGNATURE_REFUSAL.test(message) ? { kind: "signature", message: strings.signatureRefused } : null;
 }

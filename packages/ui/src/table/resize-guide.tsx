@@ -19,7 +19,7 @@ export function TableResizeGuide({ guide }: TableResizeGuideProps) {
       style={{ left: guide.x }}
     >
       <div className="h-full w-px bg-ui-accent/50" />
-      <div className="absolute top-2 -translate-x-1/2 rounded-md bg-ui-ink/85 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm">
+      <div className="absolute top-2 -translate-x-1/2 rounded-md bg-ui-ink/85 px-2 py-1 text-xs font-medium tabular-nums text-ui-paper shadow-sm">
         {createUiTranslator("ui.resourceTable.columns")("widthPx", { width: snapped })}
       </div>
     </div>

@@ -433,6 +433,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.decision_log_settings_provenance_trg()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.deep_merge_jsonb(jsonb,jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.default_allowed_scopes_v1()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.default_shipment_cod_currency_v1()', '{authenticated}', 'shipment column default reads only the global currency setting', 'postgres'),
   ('public.delete_alert_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.dispute_acknowledge_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.dispute_escalate_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

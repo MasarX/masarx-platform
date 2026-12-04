@@ -127,7 +127,7 @@ export function StepRoutingSection({
         {routeHint ? (
           <Badge
             tone={routeTone}
-            className="mt-1 px-2 py-0.5 text-[10px]"
+            className="mt-1 px-2 py-0.5 text-xs"
           >
             {routeHint}
           </Badge>
@@ -169,7 +169,7 @@ export function StepRoutingSection({
           placeholder={labels.conditionPlaceholder}
           disabled={disabled}
           rows={4}
-          className="font-mono text-[11px]"
+          className="font-mono text-xs"
           data-testid={testIdPrefix ? `${testIdPrefix}-condition` : undefined}
         />
         <div className="flex items-center gap-2">

@@ -20,6 +20,7 @@ type PreviewPanelProps = {
   busyAction: string | null;
 
   shipments: ShipmentOption[];
+  shipmentsRefused?: boolean;
   selectedShipmentId: string;
   shipmentBoxes: ShipmentBoxOption[];
   selectedShipmentBoxId: string;
@@ -52,6 +53,7 @@ export function PreviewPanel({
   isBusy,
   busyAction,
   shipments,
+  shipmentsRefused = false,
   selectedShipmentId,
   shipmentBoxes,
   selectedShipmentBoxId,
@@ -110,6 +112,8 @@ export function PreviewPanel({
             id={`${prefix}-shipment`}
             value={selectedShipmentId}
             onChange={(event) => onShipmentChange(event.target.value)}
+            disabled={shipmentsRefused}
+            aria-describedby={shipmentsRefused ? `${prefix}-shipment-refused` : undefined}
             data-testid={`${prefix}-shipment`}
           >
             <option value="">{t("selectShipment")}</option>
@@ -119,6 +123,9 @@ export function PreviewPanel({
               </option>
             ))}
           </Select>
+          {shipmentsRefused ? (
+            <p id={`${prefix}-shipment-refused`} className="text-xs text-ui-muted">{t("shipmentsRefused")}</p>
+          ) : null}
         </div>
         <div className="space-y-1">
           <label

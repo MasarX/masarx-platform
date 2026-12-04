@@ -149,7 +149,7 @@ export function RelatedResourceInlineDetail({
                       <Button
                         type="button"
                         variant="ghost"
-                        className="h-6 px-2 text-[10px] opacity-0 transition group-hover/field:opacity-100 focus-visible:opacity-100"
+                        className="h-6 px-2 text-xs opacity-0 transition group-hover/field:opacity-100 focus-visible:opacity-100"
                         onClick={() => startEdit(key, rawValue)}
                       >
                         {t("resourceTable.contextMenu.edit")}

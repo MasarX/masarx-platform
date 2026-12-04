@@ -10,7 +10,7 @@ BEGIN
     FROM (VALUES
       ('public.resolve_route_stop_payment_terms_v1(uuid,uuid,uuid,uuid,numeric,text)', 'c84b1cb89d9633dae21f4093f3a0765f183df3ff9548816bcf006e0897ec803d'),
       ('public.assert_route_stop_completion_payload_v1(uuid,text,jsonb)', 'af43456f01cd4b071feabc3ddba295e343c0d23163950f10d623866262c611c0'),
-      ('public.submit_fieldops_proof_v1(uuid,text,jsonb,uuid)', '0df25036e01c2d3c3398e2f1461b53031c24ef9b52430fc8fd76b0fbe11e6b49'),
+      ('public.submit_fieldops_proof_v1(uuid,text,jsonb,uuid)', 'fe9a63301f722d7fb2647a250d417f484f661a79005520b2a1418ef87e210c87'),
       ('public.resolve_fieldops_stop_detail_v1(uuid,text,jsonb)', '22af040ef1eb0c00eac0fa01df3a3b362f1853970ca716fdeae82c6922725861')
     ) AS expected(signature, digest)
     LEFT JOIN pg_catalog.pg_proc AS routine ON routine.oid = to_regprocedure(expected.signature)
@@ -90,18 +90,10 @@ BEGIN
      AND lv.value = methods.value
      AND lv.status = 'active';
 
-  IF v_currency IS NULL THEN
-    SELECT upper(btrim(setting.value->>'iso_code'))
-      INTO v_currency
-      FROM public.resolve_settings_row_from_policy_context_v1('tenant_currency', '{}'::jsonb) AS setting
-     WHERE setting.scope_type = 'global'
-       AND upper(btrim(setting.value->>'iso_code')) ~ '^[A-Z]{3}$';
-  END IF;
-
   RETURN jsonb_strip_nulls(jsonb_build_object(
     'collection_required', TRUE,
     'expected_amount', p_cod_amount,
-    'currency', v_currency,
+    'currency', COALESCE(v_currency, public.default_shipment_cod_currency_v1()),
     'allowed_methods', v_allowed_methods,
     'payment_mode_label', v_payment_mode_label
   ));
@@ -614,44 +606,6 @@ BEGIN
     RAISE EXCEPTION 'submit_fieldops_proof_v1: evidence must be a JSON object' USING ERRCODE = '22023';
   END IF;
 
-  v_existing := public.fieldops_v2_existing_decision_v1(v_org, 'fieldops_proof', p_idempotency_key);
-  IF v_existing IS NOT NULL THEN
-    SELECT te.id, t.id
-      INTO v_task_event_id, v_task_id
-      FROM public.task_events te
-      JOIN public.tasks t
-        ON t.id = te.task_id
-      JOIN public.task_types tt
-        ON tt.id = t.task_type_id
-     WHERE t.organization_id = v_org
-       AND t.resource_type = 'route_stop'
-       AND t.resource_id = p_stop_id
-       AND tt.organization_id = v_org
-       AND tt.key = 'route_stop_execute'
-       AND te.idempotency_key = 'fieldops_proof:' || p_idempotency_key::text
-     ORDER BY te.created_at DESC
-     LIMIT 1;
-
-    SELECT sa.shipment_id, sa.id
-      INTO v_shipment_id, v_replay_shipment_action_id
-      FROM public.shipment_actions sa
-     WHERE sa.organization_id = v_org
-       AND sa.action_data->>'task_event_id' = v_task_event_id::text
-     ORDER BY sa.timestamp DESC, sa.created_at DESC
-     LIMIT 1;
-
-    RETURN jsonb_strip_nulls(jsonb_build_object(
-      'decision_log_id', v_existing,
-      'ok', TRUE,
-      'state', 'replayed',
-      'stop_id', p_stop_id,
-      'task_id', v_task_id,
-      'task_event_id', v_task_event_id,
-      'shipment_id', v_shipment_id,
-      'shipment_action_id', v_replay_shipment_action_id
-    ));
-  END IF;
-
   SELECT * INTO v_stop
     FROM public.route_stops
    WHERE id = p_stop_id
@@ -703,6 +657,98 @@ BEGIN
   END IF;
 
   v_meta := COALESCE(v_stop.metadata, '{}'::jsonb);
+  SELECT COALESCE(array_agg(method), ARRAY[]::text[])
+    INTO v_methods
+    FROM regexp_split_to_table(lower(COALESCE(v_evidence->>'pod_methods', '')), '[^a-z0-9_]+') AS method
+   WHERE method <> '';
+
+  -- Read the stop's OTP requirement and verified proof before looking up a decision.
+  IF 'otp' = ANY(v_methods)
+     OR v_evidence ? 'otp_code'
+     OR v_meta #> '{proof,otp}' = 'true'::jsonb
+     OR (v_outcome IN ('delivered', 'partial')
+         AND public.fieldops_v2_stop_otp_required_v1(v_shipment_metadata, v_meta, NULL)) THEN
+    v_otp_code := regexp_replace(COALESCE(v_evidence->>'otp_code', ''), '\D', '', 'g');
+    v_expected_otp := regexp_replace(COALESCE(
+      NULLIF(v_meta->>'otp_code', ''),
+      NULLIF(v_meta #>> '{otp,code}', ''),
+      NULLIF(v_meta->>'recipient_otp', ''),
+      NULLIF(v_shipment_metadata->>'otp_code', ''),
+      NULLIF(v_shipment_metadata #>> '{otp,code}', ''),
+      NULLIF(v_shipment_metadata->>'recipient_otp', ''),
+      ''
+    ), '\D', '', 'g');
+    IF v_otp_code = '' OR v_otp_code IS DISTINCT FROM v_expected_otp THEN
+      RAISE EXCEPTION 'submit_fieldops_proof_v1: otp POD proof did not match backend OTP'
+        USING ERRCODE = '23514';
+    END IF;
+    v_evidence := v_evidence - 'otp_code';
+    v_evidence := jsonb_set(
+      v_evidence,
+      '{otp}',
+      (
+        CASE
+          WHEN jsonb_typeof(v_evidence->'otp') = 'object'
+            THEN (v_evidence->'otp') - 'code' - 'value' - 'otp_code'
+          ELSE '{}'::jsonb
+        END
+      ) || jsonb_build_object(
+        'entered', TRUE,
+        'verified', TRUE,
+        'code_length', length(v_otp_code)
+      ),
+      TRUE
+    );
+  END IF;
+
+  SELECT d.id INTO v_existing
+    FROM public.decision_log d
+   WHERE d.organization_id = v_org
+     AND d.decision_category = 'fieldops_proof'
+     AND d.correlation_id = p_idempotency_key
+     AND d.resource_type = 'route_stop'
+     AND d.resource_id = v_stop.id
+     AND d.decision_inputs->>'actor_user_id' = v_user_id::text
+     AND (v_otp_code IS NOT NULL OR d.decision_inputs #> '{proof,otp}' IS DISTINCT FROM 'true'::jsonb)
+   ORDER BY d.timestamp DESC
+   LIMIT 1;
+  IF v_existing IS NOT NULL THEN
+    SELECT te.id, t.id
+      INTO v_task_event_id, v_task_id
+      FROM public.task_events te
+      JOIN public.tasks t
+        ON t.id = te.task_id
+      JOIN public.task_types tt
+        ON tt.id = t.task_type_id
+     WHERE t.organization_id = v_org
+       AND t.resource_type = 'route_stop'
+       AND t.resource_id = p_stop_id
+       AND tt.organization_id = v_org
+       AND tt.key = 'route_stop_execute'
+       AND te.idempotency_key = 'fieldops_proof:' || p_idempotency_key::text
+     ORDER BY te.created_at DESC
+     LIMIT 1;
+
+    SELECT sa.shipment_id, sa.id
+      INTO v_shipment_id, v_replay_shipment_action_id
+      FROM public.shipment_actions sa
+     WHERE sa.organization_id = v_org
+       AND sa.action_data->>'task_event_id' = v_task_event_id::text
+     ORDER BY sa.timestamp DESC, sa.created_at DESC
+     LIMIT 1;
+
+    RETURN jsonb_strip_nulls(jsonb_build_object(
+      'decision_log_id', v_existing,
+      'ok', TRUE,
+      'state', 'replayed',
+      'stop_id', p_stop_id,
+      'task_id', v_task_id,
+      'task_event_id', v_task_event_id,
+      'shipment_id', v_shipment_id,
+      'shipment_action_id', v_replay_shipment_action_id
+    ));
+  END IF;
+
   v_prev_status := lower(COALESCE(NULLIF(btrim(v_meta->>'status'), ''), 'pending'));
   IF v_prev_status NOT IN ('pending', 'open', 'en_route', 'arrived') THEN
     RAISE EXCEPTION 'submit_fieldops_proof_v1: stop is in terminal state %', v_prev_status USING ERRCODE = 'P0001';
@@ -854,11 +900,6 @@ BEGIN
     ELSE '{}'::jsonb
   END;
 
-  SELECT COALESCE(array_agg(method), ARRAY[]::text[])
-    INTO v_methods
-    FROM regexp_split_to_table(lower(COALESCE(v_evidence->>'pod_methods', '')), '[^a-z0-9_]+') AS method
-   WHERE method <> '';
-
   IF jsonb_typeof(v_evidence->'artifact_ids') = 'array' THEN
     v_artifact_ids := v_evidence->'artifact_ids';
   ELSIF jsonb_typeof(v_evidence #> '{pod,artifact_ids}') = 'array' THEN
@@ -949,6 +990,9 @@ BEGIN
   IF v_outcome IN ('delivered', 'partial') THEN
     IF COALESCE(array_length(v_methods, 1), 0) = 0 THEN
       v_methods := ARRAY['scan', 'photo', 'sig'];
+    END IF;
+    IF v_otp_code IS NOT NULL AND NOT ('otp' = ANY(v_methods)) THEN
+      v_methods := array_append(v_methods, 'otp');
     END IF;
     IF v_artifact_count = 0 AND v_methods && ARRAY['photo', 'sig', 'id']::text[] THEN
       RAISE EXCEPTION 'submit_fieldops_proof_v1: registered POD artifact_ids are required for photo/signature/id proof'
@@ -1098,44 +1142,6 @@ BEGIN
 
       v_evidence := jsonb_set(v_evidence, '{delivered_box_numbers}', v_delivered_box_numbers, TRUE);
       v_evidence := jsonb_set(v_evidence, '{delivered_box_ids}', v_delivered_box_ids, TRUE);
-    END IF;
-
-    IF 'otp' = ANY(v_methods) THEN
-      v_otp_code := regexp_replace(COALESCE(v_evidence->>'otp_code', ''), '\D', '', 'g');
-      v_expected_otp := regexp_replace(COALESCE(
-        NULLIF(v_meta->>'otp_code', ''),
-        NULLIF(v_meta #>> '{otp,code}', ''),
-        NULLIF(v_meta->>'recipient_otp', ''),
-        NULLIF(v_shipment_metadata->>'otp_code', ''),
-        NULLIF(v_shipment_metadata #>> '{otp,code}', ''),
-        NULLIF(v_shipment_metadata->>'recipient_otp', ''),
-        ''
-      ), '\D', '', 'g');
-      IF v_expected_otp = '' THEN
-        RAISE EXCEPTION 'submit_fieldops_proof_v1: otp POD proof requires a configured backend OTP'
-          USING ERRCODE = '23514';
-      END IF;
-      IF v_otp_code = '' OR v_otp_code IS DISTINCT FROM v_expected_otp THEN
-        RAISE EXCEPTION 'submit_fieldops_proof_v1: otp POD proof did not match backend OTP'
-          USING ERRCODE = '23514';
-      END IF;
-      v_evidence := v_evidence - 'otp_code';
-      v_evidence := jsonb_set(
-        v_evidence,
-        '{otp}',
-        (
-          CASE
-            WHEN jsonb_typeof(v_evidence->'otp') = 'object'
-              THEN (v_evidence->'otp') - 'code' - 'value' - 'otp_code'
-            ELSE '{}'::jsonb
-          END
-        ) || jsonb_build_object(
-          'entered', TRUE,
-          'verified', TRUE,
-          'code_length', length(v_otp_code)
-        ),
-        TRUE
-      );
     END IF;
 
     FOREACH v_method IN ARRAY v_methods LOOP

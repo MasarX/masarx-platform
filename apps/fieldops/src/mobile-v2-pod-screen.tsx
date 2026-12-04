@@ -1801,6 +1801,11 @@ function PodCodBody(props: {
       >
         {money(amount)}
       </Text>
+      {props.currency === null ? (
+        <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>
+          {props.strings.pod.currencyRecovery}
+        </Text>
+      ) : null}
       <View style={{ height: 1, backgroundColor: t.border, marginVertical: 14 }} />
       <Text style={[labelStyle, { marginBottom: 6 }]}>{props.strings.pod.tendered}</Text>
       <FxRow gap={MOBILE_V2_SPACING.md} wrap>

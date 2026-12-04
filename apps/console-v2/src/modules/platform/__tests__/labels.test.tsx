@@ -63,13 +63,14 @@ function mockLabelDesignerFieldCatalog() {
 }
 
 async function openLabelDesignComposer(user: ReturnType<typeof userEvent.setup>) {
-  if (screen.queryByTestId('label-design-composer')) return;
+  if (screen.queryByTestId('label-designer-inline-studio')) return;
   const button = await screen.findByRole('button', { name: /Open Label Designer/i });
   await waitFor(() => expect(button).not.toBeDisabled());
   await user.click(button);
 }
 
 async function openSharedDesignerCodeTab(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByTestId('label-design-composer');
   const codeTab = screen.queryByTestId('label-design-shared-tab-code');
   if (codeTab) await user.click(codeTab);
   return screen.getByLabelText('Draft JSON') as HTMLTextAreaElement;
@@ -435,7 +436,7 @@ describe('LabelsModule', () => {
     const studio = await screen.findByTestId('label-designer-inline-studio');
     expect(within(studio).getByText(/Designer studio - active design/i)).toBeInTheDocument();
     expect(within(studio).getByText('tenant: Label Designer Tenant')).toBeInTheDocument();
-    expect(within(studio).getByTestId('label-design-composer')).toBeInTheDocument();
+    expect(await within(studio).findByTestId('label-design-composer')).toBeInTheDocument();
     await waitFor(() => {
       expect(within(studio).getByTestId('label-design-shared-canvas-container')).toBeInTheDocument();
     });
