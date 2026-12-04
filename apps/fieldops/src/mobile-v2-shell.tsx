@@ -309,6 +309,8 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={state.label}
+      // A live region, not the status role, so the banner stays a button (#1346, SC 4.1.3).
+      accessibilityLiveRegion="polite"
       style={{
         backgroundColor: bg,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],
@@ -320,6 +322,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
         borderBottomColor: theme.border,
       }}
     >
+      <StatusAnnouncer message={state.label} />
       <FxIcon name={icon} size={16} color={fg} />
       <Text
         style={{

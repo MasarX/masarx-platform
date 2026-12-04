@@ -35,7 +35,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
-          node scripts/ci-hosted/disposable-backend.cjs start
+          node scripts/ci-hosted/disposable-backend.cjs start --download-signer
       - name: Seed generated drivers and read back the tenant attestation policy
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed

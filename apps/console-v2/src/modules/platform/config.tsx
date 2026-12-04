@@ -413,7 +413,7 @@ export function ConfigModule() {
           // HARDCODING) + §4 (SSOT).
           allowedScopes={selected.scopes ?? canonicalScopeOrder}
           defaultScopeType={requestedScope?.scopeType as ScopeType | undefined}
-          initialValue={resolution?.value}
+          initialValue={resolution?.value_redacted ? undefined : resolution?.value}
           canAutoApply={!selected.approval_required}
           onClose={() => modal.close()}
           onSubmit={async ({ scopeType, value, justification, dryRun }) => {

@@ -133,6 +133,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.resolve_address_landmark_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_audio_cue_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_brand_hero_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
+  ('api.resolve_console_settings_v1(text,jsonb)', '{authenticated}', 'Console V2 settings scoped to active caller tenant and capability with redacted values', 'postgres'),
   ('api.resolve_currency_precision_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_delivery_slot_policy_v1(jsonb)', '{authenticated}', 'requires an active authenticated caller and matching tenant context', 'postgres'),
   ('api.resolve_dual_sign_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
