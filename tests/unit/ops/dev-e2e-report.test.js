@@ -77,6 +77,24 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
   }
 });
 
+test.each(['dev', 'stg'])('both %s publishers export the served marker after preview setup', environment => {
+  const marker = '_next/static/dev-build-19-1.txt';
+  for (const surface of job.needs) {
+    const deploy = workflow.jobs[surface].steps.find(step => step.id === 'deploy');
+    const afterPublish = deploy.run.slice(deploy.run.indexOf("printf '%s'"));
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-euc', [
+      'node() { if [[ "$2" == capture ]]; then cat >/dev/null; fi; }',
+      afterPublish,
+    ].join('\n')], {
+      encoding: 'utf8',
+      env: { ...process.env, DEPLOY_ENV: environment, GITHUB_OUTPUT: '/dev/stdout', marker, url: consoleOrigin },
+    });
+    expect({ surface, status: result.status, output: result.stdout }).toEqual({
+      surface, status: 0, output: `served_build_marker=${marker}\n`,
+    });
+  }
+});
+
 test('workflows avoid DEV base URL variables and checkout of a workflow_run head', () => {
   const files = readdirSync(join(root, workflowsDir)).filter(name => /\.ya?ml$/i.test(name));
   expect(files).not.toContain('dev-e2e-report.yml');

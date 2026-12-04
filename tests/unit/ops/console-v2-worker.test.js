@@ -20,6 +20,7 @@ let readDispatcher;
 let targetOrigin;
 let customDomainFailures;
 let checkDomain;
+let confirmWorkerDeployment;
 let checkDispatcherStage;
 let verifyServedRoutes;
 let env;
@@ -27,7 +28,7 @@ let env;
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    readDispatcher, verifyServedRoutes } =
+    readDispatcher, verifyServedRoutes, confirmWorkerDeployment } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -131,6 +132,45 @@ test.each([
   const cf = jest.fn().mockResolvedValueOnce([customDomain]).mockResolvedValueOnce(flags);
   await expect(checkDomain(cf, customDomain.hostname, customDomain.service))
     .rejects.toThrow('Worker provider subdomain and preview URLs before deploying.');
+});
+
+const deploymentId = '10000000-0000-4000-8000-000000000001';
+const versionId = '10000000-0000-4000-8000-000000000002';
+const workerScript = '/scripts/fixture-console';
+const buildTag = 'a'.repeat(40) + '-19-1';
+const buildDigest = 'b'.repeat(64);
+const rollout = { id: deploymentId, versions: [{ version_id: versionId, percentage: 100 }] };
+const deployedVersion = { id: versionId, annotations: { 'workers/tag': buildTag, 'workers/message': buildDigest } };
+
+test('confirms the exact Worker deployment instead of depending on list order', async () => {
+  const cf = jest.fn()
+    .mockResolvedValueOnce(rollout)
+    .mockResolvedValueOnce(deployedVersion);
+  await expect(confirmWorkerDeployment(cf, workerScript, deploymentId, buildTag, buildDigest))
+    .resolves.toBe(versionId);
+  expect(cf.mock.calls.map(([path]) => path)).toEqual([
+    workerScript + '/deployments/' + deploymentId, workerScript + '/versions/' + versionId,
+  ]);
+});
+
+test.each([
+  [{ ...rollout, id: versionId }, deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: [{ version_id: versionId, percentage: 50 }] }, deployedVersion, '100% traffic'],
+  [rollout, { ...deployedVersion, id: deploymentId }, 'checkout and asset digest'],
+  [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/tag': 'previous' } },
+    'checkout and asset digest'],
+  [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/message': 'different' } },
+    'checkout and asset digest'],
+])('rejects mismatched Worker deployment evidence (case %#)', async (deployment, version, message) => {
+  const cf = jest.fn().mockResolvedValueOnce(deployment).mockResolvedValueOnce(version);
+  await expect(confirmWorkerDeployment(cf, workerScript, deploymentId, buildTag, buildDigest)).rejects.toThrow(message);
+});
+
+test('rejects an invalid Worker deployment ID before calling the provider', async () => {
+  const cf = jest.fn();
+  await expect(confirmWorkerDeployment(cf, workerScript, 'invalid', buildTag, buildDigest))
+    .rejects.toThrow('valid Console V2 deployment ID');
+  expect(cf).not.toHaveBeenCalled();
 });
 
 test('rejects requests from a different origin before fetching assets', async () => {
