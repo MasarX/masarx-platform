@@ -1,7 +1,6 @@
 // PREVIEW/DEV FIXTURE — DO NOT IMPORT IN PRODUCTION.
 // See ./README.md for the production cutover procedure.
 
-import type { LocaleCode } from "../i18n";
 import { createMobileV2RouteEta } from "../mobile-v2-tasks-views";
 import type { MobileV2RouteSavedView, MobileV2RouteStop } from "../mobile-v2-route-screen";
 import type { MobileV2MapAlert } from "../mobile-v2-map-screen";
@@ -135,7 +134,7 @@ const ROUTE = {
   mapDistanceLeftKm: 38.4,
 };
 
-export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone?: string | null) {
+export function buildMobileV2PreviewRoute(locale: string, timeZone?: string | null) {
   const projectEta = createMobileV2RouteEta(locale, timeZone);
   const rows = Object.freeze(STOPS.map(({ etaIso, ...stop }) => Object.freeze({ ...stop, ...projectEta(etaIso) })));
   // The map artboard shows three stops, with the third stop active.

@@ -964,7 +964,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ? `stop:${activeStopId}`
     : activeStopId;
   // Live rows come from the resolver. The showcase projects synthetic instants through the same clock.
-  const routeLocale = resolveLocaleCode(ctx.locale);
+  const routeLocale = ctx.locale;
   const routeFallback = React.useMemo(() => {
     const route = buildMobileV2PreviewRoute(routeLocale, props.timeZone);
     return {

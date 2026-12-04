@@ -1,7 +1,7 @@
 // PREVIEW/DEV FIXTURE — DO NOT IMPORT IN PRODUCTION.
 // See ./README.md for the production cutover procedure.
 
-import { createFieldOpsTimeFormatter, type LocaleCode } from "../i18n";
+import { createFieldOpsTimeFormatter } from "../i18n";
 import type { MobileV2TodayPreShiftBlocker } from "../mobile-v2-today-screen";
 
 const TODAY = Object.freeze({
@@ -27,7 +27,7 @@ const TODAY = Object.freeze({
   }),
 });
 
-export function buildMobileV2PreviewToday(locale: LocaleCode, timeZone?: string | null) {
+export function buildMobileV2PreviewToday(locale: string, timeZone?: string | null) {
   const clock = createFieldOpsTimeFormatter(locale, timeZone);
   const { etaFinishIso, activeStop: { etaIso, ...stop }, ...summary } = TODAY;
   return Object.freeze({

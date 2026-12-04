@@ -32,6 +32,7 @@ import { MOBILE_V2_PREVIEW_PROFILE } from "../../../apps/fieldops/src/fixtures/m
 import { MobileV2ProfileScreen } from "../../../apps/fieldops/src/mobile-v2-profile-screen";
 import { MobileV2RiderTodayScreen } from "../../../apps/fieldops/src/mobile-v2-rider-today-screen";
 import { MobileV2RouteScreen } from "../../../apps/fieldops/src/mobile-v2-route-screen";
+import { fieldopsRouteQuery, projectMobileV2TodaySummary } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { BottomTabs, SyncBanner } from "../../../apps/fieldops/src/mobile-v2-shell";
 import { MobileV2StopScreen } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
 import { MobileV2TasksScreen } from "../../../apps/fieldops/src/mobile-v2-tasks-screen";
@@ -101,6 +102,39 @@ const TODAY_LOCALES = [
 ] as const;
 
 afterEach(cleanup);
+
+test("Route and Today ETAs keep Latin digits and a separate cache key in ar-AE", async () => {
+  const tasks = ["2026-05-17T11:05:00Z", "2026-05-17T21:15:00Z"].map((eta, index) => ({
+    task_id: `stop:test-${index}`,
+    title: `Test stop ${index}`,
+    route: `/mobile/stop/test-${index}`,
+    urgency: "today",
+    eta_iso: eta,
+    meta: { route_run_id: "test-route", sequence_order: index + 1, route_stop_status: "pending" },
+  }));
+  const ctx: Parameters<typeof fieldopsRouteQuery>[0] = {
+    supabase: {
+      rpc: async () => ({ data: tasks, error: null }),
+      schema: () => ({ rpc: async () => ({ data: [], error: null }) }),
+    } as unknown as Parameters<typeof fieldopsRouteQuery>[0]["supabase"],
+    activeRole: "driver",
+  };
+  const options = {
+    timeZone: "Asia/Riyadh",
+    fallback: {
+      rows: [], totalStops: 0, routeId: null, routeRunId: null, manifestSummary: null, currency: "SAR",
+      today: projectMobileV2TodaySummary([], "SAR"),
+    },
+  };
+  const uaeArabic = fieldopsRouteQuery(ctx, { ...options, locale: "ar-AE" });
+  const bareArabic = fieldopsRouteQuery(ctx, { ...options, locale: "ar" });
+  const result = await uaeArabic.queryFn();
+
+  expect(result.rows.map(({ sla }) => sla)).toEqual(["2:05 م", "12:15 ص"]);
+  expect(result.today.activeStop?.sla).toBe("2:05 م");
+  expect(result.today.etaFinish).toBe("12:15 ص");
+  expect(uaeArabic.queryKey).not.toEqual(bareArabic.queryKey);
+});
 
 test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits", (locale, strings, d) => {
   renderIn(locale, React.createElement(MobileV2TodayScreen, {
