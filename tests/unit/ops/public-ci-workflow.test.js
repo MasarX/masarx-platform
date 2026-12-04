@@ -26,7 +26,8 @@ describe('public CI workflow contract', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(readyTypes);
     expect(workflow.on.merge_group.types).toContain('checks_requested');
-    expect(workflow.on.push).toEqual({ branches: ['main'] });
+    expect(workflow.on.push).toBeUndefined();
+    expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
@@ -80,22 +81,35 @@ describe('public CI workflow contract', () => {
     const use = workflow.jobs.unit.steps.find(step => step.name === 'Install pinned Deno').uses;
     expect(use).toBe('./.github/actions/pinned-deno');
     const action = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', use, 'action.yml'), 'utf8'));
-    const [pin, restore, verify, save] = action.runs.steps;
+    const [pin, verified] = action.runs.steps;
     expect(pin.run).toContain('bash scripts/edge/install-pinned-deno.sh --print-sha256');
-    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
-    expect(restore.with).toEqual({
+    expect(verified.uses).toBe('./.github/actions/ci-verified-cache');
+    expect(verified.with).toEqual({
       path: '${{ runner.temp }}/deno.zip',
       key: 'deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}',
+      run: 'bash scripts/edge/install-pinned-deno.sh',
+      warm: '${{ inputs.save }}',
     });
-    expect(verify.run).toBe('bash scripts/edge/install-pinned-deno.sh');
-    expect(verify.if).toBeUndefined();
     expect(action.inputs.save.default).toBe('false');
+
+    const helper = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', verified.uses, 'action.yml'), 'utf8'));
+    const [policy, restore, verify, save] = helper.runs.steps;
+    expect(policy.env.WARM).toBe("${{ inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}");
+    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    expect(restore.with).toEqual({
+      path: '${{ inputs.path }}',
+      key: '${{ inputs.key }}',
+      'lookup-only': "${{ inputs.lookup-only == 'true' && steps.policy.outputs.warm == 'true' }}",
+    });
+    expect(verify.env.VERIFIED_CACHE_COMMAND).toBe('${{ inputs.run }}');
+    expect(verify.run).toBe('bash -euo pipefail -c "$VERIFIED_CACHE_COMMAND"');
+    expect(verify.if).toBeUndefined();
     expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
     expect(save.with).toEqual({
       path: restore.with.path,
       key: '${{ steps.archive.outputs.cache-primary-key }}',
     });
-    expect(save.if).toBe("inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'");
+    expect(save.if).toBe("steps.policy.outputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true' && steps.archive.outputs.cache-primary-key != ''");
   });
 
   test.each([
@@ -192,9 +206,9 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
-    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch']
+    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
     for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
@@ -341,7 +355,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
@@ -350,6 +364,17 @@ unzip() { printf 'unpacked\n'; }
       );
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+  });
+
+  test('skips Console V2 Vitest only on a successful light selection with an explicit false output', () => {
+    const { jobs } = workflow;
+    const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
+    expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
+    expect(step.if).toBe(
+      "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
+      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
+      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
+    );
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
@@ -438,7 +463,10 @@ unzip() { printf 'unpacked\n'; }
 
     const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
     expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
-    expect(warmer.steps.at(-1)).toMatchObject({ uses: setup, with: { warm: 'true' } });
+    const browserWarm = warmer.steps.find(step => step.uses === setup);
+    expect(browserWarm).toMatchObject({ uses: setup, with: { warm: 'true' } });
+    expect(warmer.steps.indexOf(browserWarm)).toBeLessThan(warmer.steps.findIndex(step =>
+      step.uses === './.github/actions/ci-chromium-dependencies'));
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {

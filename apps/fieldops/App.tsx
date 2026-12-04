@@ -6934,6 +6934,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               displayPolicy={displayPolicy}
               strings={strings}
               activeDriverShift={activeDriverShift}
+              timeZone={me.timezone}
               canStartShift={Boolean(deviceId && effectiveOnline)}
               isMutatingDriverShift={isMutatingDriverShift}
               onSetDiagnostics={async (next) => {
@@ -8742,6 +8743,7 @@ function MoreScreen({
   displayPolicy,
   strings,
   activeDriverShift,
+  timeZone,
   canStartShift,
   isMutatingDriverShift,
   onSetDiagnostics,
@@ -8805,6 +8807,7 @@ function MoreScreen({
     openedAt: string | null;
     branchId: string | null;
   } | null;
+  timeZone: string | null | undefined;
   canStartShift: boolean;
   isMutatingDriverShift: boolean;
   onSetDiagnostics: (next: boolean) => Promise<void>;
@@ -8949,7 +8952,7 @@ function MoreScreen({
 
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{strings.more.driverShift}</Text>
-        <ShiftSummaryScreen shift={activeDriverShift}
+        <ShiftSummaryScreen shift={activeDriverShift} locale={selectedLocaleMode} timeZone={timeZone}
           activeLabel={strings.more.activeShift} inactiveLabel={strings.more.noActiveShift}
           openedLabel={strings.more.shiftOpenedAt} textStyle={styles.noticeSubtext} />
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
