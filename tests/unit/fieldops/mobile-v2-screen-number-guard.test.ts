@@ -2,8 +2,8 @@
 // display locale. The guard builds the FieldOps program from
 // apps/fieldops/tsconfig.json and, in every .tsx file that reads the display
 // locale, reports a number shown as is: a JSX child, a template or `+` in a JSX
-// child, a text prop or a `.replace` argument, and String() of a number
-// anywhere except a key, testID or id. A text scan adds toFixed(),
+// child, a text prop, a text property of an object shown later or a `.replace`
+// argument, and String() of a number anywhere except a key, testID or id. A text scan adds toFixed(),
 // toLocaleString() and bare counts. On main this fails: the Today screen alone
 // shows seven String() values.
 import { existsSync, readdirSync } from "node:fs";
@@ -39,12 +39,12 @@ const EXCLUDED: Readonly<Record<string, string>> = {
 // Exact counts of sites whose text is still English or a clock; each moves to the
 // policy with its strings, and the fix lowers the count in the same change.
 const PENDING: Readonly<Record<string, { readonly max: number; readonly item: string }>> = {
-  "src/mobile-v2-preview-screen.tsx": { max: 34, item: "#1760 header subtitles (22), #1191 English toasts, cards, outbox lines and handoff quantity (10), #1653 clock (2)" },
+  "src/mobile-v2-preview-screen.tsx": { max: 45, item: "#1760 header subtitles (22), #1191 English toasts, cards, outbox lines, handoff quantity and cleaning cadence (21), #1653 clock (2)" },
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 5, item: "#1191 English-only screen" },
   "src/mobile-v2-loader-today-screen.tsx": { max: 8, item: "#1191 English-only screen" },
   "src/mobile-v2-wallet-screen.tsx": { max: 2, item: "#1191 English-only screen" },
-  "src/mobile-v2-preview-gallery.tsx": { max: 2, item: "#1191 English-only audit gallery" },
+  "src/mobile-v2-preview-gallery.tsx": { max: 3, item: "#1191 English-only audit gallery" },
 };
 
 function parseFieldOpsConfig(): ts.ParsedCommandLine {
@@ -115,6 +115,8 @@ function isShown(node: ts.Node): boolean {
     const owner = parent.parent;
     return ts.isJsxElement(owner) || ts.isJsxFragment(owner) || (ts.isJsxAttribute(owner) && TEXT_PROP.test(owner.name.getText()));
   }
+  // An object built here and shown later, such as a chip `{ label }` or a toast `{ message }`.
+  if (ts.isPropertyAssignment(parent)) return parent.initializer === child && TEXT_PROP.test(parent.name.getText());
   if (ts.isArrowFunction(parent) && parent.body === child) [child, parent] = [parent, parent.parent];
   return ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)
     && parent.expression.name.text === "replace" && parent.arguments[1] === child;
@@ -192,6 +194,14 @@ const FAILING = [
   "const pin = { n: String(props.done) };",
   "<Text>{String(props.done)}</Text>;",
   "<Text>{props.left}</Text>;",
+  "const chip = { label: `${props.done}d` };",
+  "const card = { title: `${props.done} left` };",
+  "const line = { text: `${props.done}` };",
+  "const stat = { value: `${props.done} SAR` };",
+  "const head = { subtitle: `Stop ${props.done}` };",
+  "const media = { caption: `${props.done} photos` };",
+  "const toast = { message: props.done > 1 ? `${props.done} saved` : props.label };",
+  'const cell = { accessibilityLabel: "Stops: " + props.done };',
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -203,6 +213,8 @@ const PASSING = [
   "<View key={String(props.done)} testID={String(props.done)} id={String(props.done)} />;",
   "const item = { id: String(props.done), key: String(props.done) };",
   "<Text>{String(props.label)}</Text>;",
+  "const entry = { key: `${props.done}`, id: `stop-${props.done}`, testID: `row-${props.done}` };",
+  "const badge = { label: `${format(props.done)}d`, count: props.done };",
 ];
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),
