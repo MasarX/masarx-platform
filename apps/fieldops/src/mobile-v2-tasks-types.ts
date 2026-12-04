@@ -3,6 +3,7 @@
 // screen consumes these. Pure module so unit tests can cover ordering and
 // grouping without rendering JSX.
 
+import type { FieldOpsStrings } from "./i18n";
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 
 export type MobileV2TaskUrgency = "now" | "today" | "later";
@@ -15,8 +16,25 @@ export type MobileV2TaskTone =
   | "neutral"
   | "success";
 
+const STOP_CLOSEOUT_LABELS = {
+  open: "closeoutOpen",
+  delivered: "deliveryCompleted",
+  failed: "deliveryFailed",
+  partial: "partialDeliveryRecorded",
+  held: "closeoutHeld",
+  returned: "closeoutReturned",
+  skipped: "closeoutSkipped",
+  cancelled: "closeoutCancelled",
+} as const;
+
+type MobileV2StopCloseoutState = keyof typeof STOP_CLOSEOUT_LABELS | "unknown";
+
+export function getMobileV2StopCloseoutStateLabel(state: MobileV2StopCloseoutState, strings: FieldOpsStrings): string {
+  return state === "unknown" ? strings.shell.unavailable : strings.stop[STOP_CLOSEOUT_LABELS[state]];
+}
+
 export interface MobileV2StopCloseout {
-  readonly state: string;
+  readonly state: MobileV2StopCloseoutState;
   readonly reason_code: string | null;
   readonly closed_at: string | null;
   readonly allowed_actions: readonly string[];
@@ -94,14 +112,17 @@ function asUrgency(value: unknown): MobileV2TaskUrgency {
 export function parseMobileV2StopCloseout(value: unknown): MobileV2StopCloseout | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const state = asString(record.state);
-  if (state === null) return undefined;
+  const rawState = asString(record.state);
+  if (rawState === null) return undefined;
+  const state = Object.prototype.hasOwnProperty.call(STOP_CLOSEOUT_LABELS, rawState)
+    ? (rawState as keyof typeof STOP_CLOSEOUT_LABELS)
+    : "unknown";
   return Object.freeze({
     state,
     reason_code: asString(record.reason_code),
     closed_at: asString(record.closed_at),
     allowed_actions: Object.freeze(
-      Array.isArray(record.allowed_actions)
+      state !== "unknown" && Array.isArray(record.allowed_actions)
         ? record.allowed_actions.filter((action): action is string => typeof action === "string")
         : [],
     ),

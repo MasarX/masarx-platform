@@ -16,6 +16,7 @@ DECLARE
   foreign_driver UUID := gen_random_uuid();
   dispatcher UUID := gen_random_uuid();
   run UUID := gen_random_uuid();
+  skipped_run UUID := gen_random_uuid();
   shipment UUID;
   stop UUID;
   box UUID;
@@ -66,12 +67,17 @@ BEGIN
   VALUES (run, org, branch, driver, 'in_progress', scan_at::date),
     (gen_random_uuid(), org, branch, other_driver, 'in_progress', scan_at::date);
 
+  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, ended_at)
+  VALUES (skipped_run, org, branch, driver, 'completed', recorded_at::date, recorded_at);
+
   FOR fixture IN SELECT * FROM (VALUES
-    ('pending', 'open', NULL, NULL), ('done', 'delivered', 'delivered', NULL),
-    ('failed', 'failed', 'failed', 'recipient_unavailable'), ('partial', 'partial', 'partial', 'partial_delivery'),
-    ('held', 'held', NULL, NULL), ('rto', 'returned', NULL, NULL),
-    ('skipped', 'skipped', NULL, NULL), ('cancelled', 'cancelled', NULL, NULL)
-  ) f(raw_state, state, outcome, reason_code)
+    ('pending', 'open', NULL, NULL, NULL), ('done', 'delivered', 'delivered', NULL, NULL),
+    ('failed', 'failed', 'failed', 'recipient_unavailable', NULL), ('partial', 'partial', 'partial', 'partial_delivery', NULL),
+    ('held', 'held', NULL, NULL, NULL), ('rto', 'returned', NULL, NULL, NULL),
+    ('pending', 'skipped', NULL, NULL, NULL), ('cancelled', 'cancelled', NULL, NULL, NULL),
+    ('future_state', 'open', NULL, NULL, NULL), (NULL, 'delivered', NULL, 'delivered', 'full'),
+    (NULL, 'partial', NULL, 'partial_delivery', 'partial'), (NULL, 'failed', NULL, 'access_restricted', NULL)
+  ) f(raw_state, state, outcome, reason_code, completion_kind)
   LOOP
     shipment := gen_random_uuid();
     stop := gen_random_uuid();
@@ -82,11 +88,15 @@ BEGIN
     INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status, box_count, cod_amount)
     VALUES (shipment, org, client, tracking, 'delivery', 'out_for_delivery', 2, 25);
     INSERT INTO public.route_stops (id, organization_id, route_run_id, client_id, shipment_id, sequence_order, metadata)
-    VALUES (stop, org, run, client, shipment, seq, jsonb_strip_nulls(jsonb_build_object(
-      'status', fixture.raw_state,
+    VALUES (stop, org, CASE WHEN fixture.state = 'skipped' THEN skipped_run ELSE run END,
+      client, shipment, seq, jsonb_strip_nulls(jsonb_build_object(
+      'status', fixture.raw_state, 'parcels', 2,
+      'delivery_completion', CASE WHEN fixture.completion_kind IS NOT NULL THEN jsonb_build_object(
+        'completion_kind', fixture.completion_kind, 'completed_at', recorded_at, 'status_reason', fixture.reason_code) END,
       'last_proof', CASE WHEN fixture.outcome IS NOT NULL THEN jsonb_build_object(
         'outcome', fixture.outcome, 'submitted_at', recorded_at,
-        'evidence', jsonb_build_object('reason_code', fixture.reason_code, 'exception_notes', 'synthetic note')) END)));
+        'evidence', jsonb_build_object(CASE WHEN fixture.outcome = 'partial' THEN 'status_reason' ELSE 'reason_code' END,
+          fixture.reason_code, 'exception_notes', 'synthetic note')) END)));
     INSERT INTO public.shipment_boxes (id, shipment_id, organization_id, client_id, box_number, barcode, status, delivered_at)
     VALUES
       (box, shipment, org, client, 1, tracking || ':1',
@@ -94,7 +104,15 @@ BEGIN
         CASE WHEN fixture.state IN ('delivered', 'partial') THEN recorded_at END),
       (sibling, shipment, org, client, 2, tracking || ':2', 'pending', NULL);
 
-    IF fixture.state = 'held' THEN
+    IF fixture.state = 'skipped' THEN
+      UPDATE public.route_runs SET metadata = jsonb_build_object(
+        'route_closeout', jsonb_build_object('remaining_stop_ids', jsonb_build_array(stop))) WHERE id = skipped_run;
+    ELSIF fixture.state = 'failed' AND fixture.raw_state IS NULL THEN
+      INSERT INTO public.shipment_actions (organization_id, client_id, shipment_id, action_type, action_category,
+        canonical_status, action_data, timestamp)
+      VALUES (org, client, shipment, 'exception', 'exception', 'delivery_failed',
+        jsonb_build_object('route_stop_id', stop, 'outcome_reason', fixture.reason_code), recorded_at);
+    ELSIF fixture.state = 'held' THEN
       INSERT INTO public.shipment_holds (organization_id, parcel_id, reported_by_user_id, severity_id, status, created_at)
       VALUES (org, box, driver, 'crushed', 'open', recorded_at),
         (other_org, box, foreign_driver, 'wrong_tenant', 'open', recorded_at + INTERVAL '1 second');
@@ -102,7 +120,7 @@ BEGIN
       INSERT INTO public.decision_log (organization_id, decision_category, resource_type, resource_id,
         decision_point, decision_outcome, timestamp)
       VALUES (org, 'fieldops_return_received', 'route_stop', stop, 'mark_return_received', 'rto', scan_at);
-    ELSIF fixture.state = 'open' THEN
+    ELSIF fixture.raw_state = 'pending' THEN
       INSERT INTO public.shipment_holds (organization_id, parcel_id, reported_by_user_id, severity_id, status, created_at)
       VALUES (org, sibling, driver, 'crushed', 'open', recorded_at);
       PERFORM set_config('request.jwt.claim.sub', driver::text, true);
@@ -115,8 +133,9 @@ BEGIN
     END IF;
     cases := cases || jsonb_build_array(jsonb_build_object(
       'id', stop, 'state', fixture.state, 'reason_code', fixture.reason_code,
+      'source', COALESCE(fixture.raw_state, 'console'),
       'closed_at', CASE
-        WHEN fixture.outcome IS NOT NULL THEN recorded_text
+        WHEN fixture.outcome IS NOT NULL OR fixture.raw_state IS NULL OR fixture.state = 'skipped' THEN recorded_text
         WHEN fixture.state = 'returned' THEN to_jsonb(scan_at) #>> '{}'
       END,
       'box', box));
@@ -137,7 +156,7 @@ BEGIN
     EXECUTE format('SET LOCAL ROLE %I', actor.db_role);
 
     FOR fixture IN SELECT * FROM jsonb_to_recordset(cases)
-      f(id UUID, state TEXT, reason_code TEXT, closed_at TEXT, box UUID)
+      f(id UUID, state TEXT, reason_code TEXT, closed_at TEXT, box UUID, source TEXT)
     LOOP
       IF NOT actor.can_read THEN
         RETURN NEXT throws_ok(format('SELECT api.resolve_fieldops_stop_detail_v1(%L)', fixture.id),
@@ -152,21 +171,23 @@ BEGIN
       detail := api.resolve_fieldops_stop_detail_v1(fixture.id, actor.label);
       RETURN NEXT is(detail->'closeout', jsonb_build_object(
         'state', fixture.state, 'reason_code', fixture.reason_code, 'closed_at', fixture.closed_at,
-        'allowed_actions', CASE WHEN actor.label = 'driver' AND fixture.state = 'failed'
-          THEN '["mark_return_received"]'::jsonb ELSE '[]'::jsonb END),
-        actor.label || ' reads persisted ' || fixture.state || ' closeout');
+        'allowed_actions', '["reschedule_stop","flag_damage_hold"]'::jsonb ||
+          CASE WHEN actor.label = 'driver' AND fixture.state <> 'returned'
+            THEN '["mark_return_received"]'::jsonb ELSE '[]'::jsonb END),
+        actor.label || ' reads ' || fixture.source || ' as ' || fixture.state || ' with exact closeout details');
       IF actor.label = 'dispatcher' THEN
         console_row := api.ui_get_resource_v1('route_stops', fixture.id);
         RETURN NEXT is(console_row #> '{metadata,closeout}', detail->'closeout',
           'Console shares the dispatcher closeout for ' || fixture.state);
+        RETURN NEXT is(console_row #> '{metadata,parcels}', '2'::jsonb, 'Console keeps the parcel count');
         RETURN NEXT is(
-          (SELECT p->>'state' FROM jsonb_array_elements(console_row #> '{metadata,parcels}') p
+          (SELECT p->>'state' FROM jsonb_array_elements(console_row #> '{metadata,parcel_states}') p
            WHERE p->>'id' = fixture.box::text),
           (SELECT p->>'state' FROM jsonb_array_elements(detail->'parcels') p WHERE p->>'id' = fixture.box::text),
           'Console shares the first parcel state for ' || fixture.state);
       ELSE
         RETURN NEXT is((SELECT t.meta->'closeout' FROM api.resolve_fieldops_tasks_v1() t
-           WHERE t.task_id = 'stop:' || fixture.id), detail->'closeout',
+           WHERE t.task_id = 'stop:' || fixture.id), CASE WHEN fixture.state <> 'skipped' THEN detail->'closeout' END,
           'Task and detail share the driver closeout for ' || fixture.state);
       END IF;
 
@@ -178,7 +199,7 @@ BEGIN
         RETURN NEXT ok(EXISTS (SELECT 1 FROM jsonb_array_elements(detail->'parcels') p
           WHERE p->>'id' <> fixture.box::text AND p @> '{"state":"pending","status":"pending"}'),
           'An unheld sibling stays pending');
-      ELSIF actor.label = 'driver' AND fixture.state = 'open' THEN
+      ELSIF actor.label = 'driver' AND fixture.source = 'pending' AND fixture.state = 'open' THEN
         RETURN NEXT ok(EXISTS (SELECT 1 FROM jsonb_array_elements(detail->'parcels') p
           WHERE p->>'id' = fixture.box::text AND p->>'status' = 'scanned'),
           'Open stop keeps confirmed ledger scan status');
@@ -193,7 +214,7 @@ BEGIN
             'state', CASE WHEN fixture.state = 'partial' THEN 'delivered' ELSE fixture.state END,
             'closed_at', fixture.closed_at)),
           'First parcel shows the recorded time and state for ' || fixture.state);
-      ELSIF actor.label = 'dispatcher' AND fixture.state = 'open' THEN
+      ELSIF actor.label = 'dispatcher' AND fixture.source = 'pending' AND fixture.state = 'open' THEN
         RETURN NEXT is((SELECT load_scan_count FROM api.route_stops WHERE id = fixture.id), 1,
           'Manifest preserves the authorized load scan summary');
       END IF;

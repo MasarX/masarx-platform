@@ -160,7 +160,7 @@ interface RouteStopRow extends Record<string, unknown> {
       closed_at: string | null;
       allowed_actions: readonly string[];
     };
-    parcels?: readonly {
+    parcel_states?: readonly {
       id: string;
       state: string;
       reason_code: string | null;

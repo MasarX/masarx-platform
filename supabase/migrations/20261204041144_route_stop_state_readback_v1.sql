@@ -9,7 +9,7 @@ CREATE FUNCTION workflow_handlers.route_stop_state_readback_v1(
   p_active_role TEXT DEFAULT NULL
 ) RETURNS JSONB
 LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path TO pg_catalog, pg_temp
+SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   stop RECORD;
@@ -54,28 +54,35 @@ BEGIN
   END IF;
 
   recorded_status := NULLIF(lower(btrim(stop.metadata->>'status')), '');
-  state := COALESCE(recorded_status, 'pending');
   proof := stop.metadata->'last_proof';
-  state := CASE state
+  state := CASE recorded_status
     WHEN 'done' THEN 'delivered'
+    WHEN 'delivered' THEN 'delivered'
+    WHEN 'failed' THEN 'failed'
+    WHEN 'partial' THEN 'partial'
+    WHEN 'held' THEN 'held'
     WHEN 'rto' THEN 'returned'
+    WHEN 'returned' THEN 'returned'
+    WHEN 'skipped' THEN 'skipped'
     WHEN 'canceled' THEN 'cancelled'
-    ELSE state
+    WHEN 'cancelled' THEN 'cancelled'
+    ELSE 'open'
   END;
 
-  IF state IN ('pending', 'open', 'en_route', 'arrived') THEN
-    IF stop.run_status = 'completed'
-       AND jsonb_typeof(stop.run_metadata #> '{route_closeout,remaining_stop_ids}') = 'array'
-       AND (stop.run_metadata #> '{route_closeout,remaining_stop_ids}') ? stop.id::text THEN
-      state := 'skipped';
-      closed_at := to_jsonb(stop.ended_at) #>> '{}';
-    ELSE
-      state := 'open';
-    END IF;
+  IF state = 'open' AND stop.run_status = 'completed'
+     AND jsonb_typeof(stop.run_metadata #> '{route_closeout,remaining_stop_ids}') = 'array'
+     AND (stop.run_metadata #> '{route_closeout,remaining_stop_ids}') ? stop.id::text THEN
+    state := 'skipped';
+    closed_at := to_jsonb(stop.ended_at) #>> '{}';
   END IF;
 
   IF state IN ('open', 'delivered', 'failed', 'partial') THEN
-    SELECT sa.delivery_attempt_outcome, sa.dispatch_exception_reason, sa.delivery_attempt_reason,
+    SELECT CASE sa.delivery_attempt_outcome
+        WHEN 'partial_delivery' THEN 'partial'
+        WHEN 'not_delivered' THEN CASE WHEN sa.canonical_status = 'delivery_failed'
+          OR sa.action_type = 'exception' THEN 'failed' END
+        ELSE sa.delivery_attempt_outcome
+      END AS outcome, sa.dispatch_exception_reason, sa.delivery_attempt_reason,
       sa.action_data, sa.delivery_attempted_at
     INTO attempt
     FROM public.shipment_actions sa
@@ -90,7 +97,7 @@ BEGIN
       state := CASE stop.metadata #>> '{delivery_completion,completion_kind}'
         WHEN 'full' THEN 'delivered'
         WHEN 'partial' THEN 'partial'
-        ELSE CASE attempt.delivery_attempt_outcome WHEN 'failed' THEN 'failed' ELSE 'open' END
+        ELSE CASE WHEN 'failed' IN (attempt.outcome, attempt.action_data->>'outcome') THEN 'failed' ELSE 'open' END
       END;
     END IF;
     IF state IN ('delivered', 'failed', 'partial') AND proof->>'outcome' = state THEN
@@ -103,7 +110,7 @@ BEGIN
       reason_code := COALESCE(reason_code, stop.metadata #>> '{delivery_completion,status_reason}');
     END IF;
     IF state IN ('delivered', 'failed', 'partial')
-       AND state IN (attempt.delivery_attempt_outcome, attempt.action_data->>'outcome') THEN
+       AND state IN (attempt.outcome, attempt.action_data->>'outcome') THEN
       reason_code := COALESCE(reason_code, attempt.dispatch_exception_reason, attempt.delivery_attempt_reason);
       closed_at := COALESCE(closed_at, attempt.action_data #>> '{delivery_completion,completed_at}',
         to_jsonb(attempt.delivery_attempted_at) #>> '{}');
@@ -122,11 +129,16 @@ BEGIN
     reason_code := NULL;
   END IF;
 
-  IF state = 'failed' AND COALESCE(
+  -- The reschedule write admits same-tenant stops in any state.
+  actions := '["reschedule_stop"]'::jsonb;
+  IF stop.shipment_id IS NOT NULL THEN
+    actions := actions || '["flag_damage_hold"]'::jsonb;
+  END IF;
+  IF state <> 'returned' AND COALESCE(
     (public.user_capability_eval_v1('returns.write', 'tenant', stop.organization_id)->>'allowed')::BOOLEAN,
     FALSE
   ) THEN
-    actions := '["mark_return_received"]'::jsonb;
+    actions := actions || '["mark_return_received"]'::jsonb;
   END IF;
 
   IF p_include_parcels THEN
@@ -191,7 +203,7 @@ RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
+SET search_path TO public, pg_temp
 AS $$
 DECLARE
   v_envelope JSONB;
@@ -261,7 +273,7 @@ RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
+SET search_path TO public, pg_temp
 AS $$
 DECLARE
   v_envelope JSONB;
@@ -426,7 +438,12 @@ $$;
 REVOKE ALL ON FUNCTION public.resolve_fieldops_stop_detail_v1(UUID, TEXT, JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.resolve_fieldops_stop_detail_v1(UUID, TEXT, JSONB) TO authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION api.resolve_fieldops_tasks_v1(
+-- The API wrapper stays late-bound. The task source keeps its existing role and row checks.
+ALTER FUNCTION public.resolve_fieldops_tasks_v1(TEXT, JSONB) RENAME TO resolve_fieldops_tasks_base_v1;
+REVOKE ALL ON FUNCTION public.resolve_fieldops_tasks_base_v1(TEXT, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.resolve_fieldops_tasks_base_v1(TEXT, JSONB) TO service_role;
+
+CREATE FUNCTION public.resolve_fieldops_tasks_v1(
   p_active_role TEXT DEFAULT 'driver',
   p_context JSONB DEFAULT '{}'::jsonb
 )
@@ -448,20 +465,19 @@ RETURNS TABLE (
 )
 LANGUAGE sql
 STABLE
-SECURITY INVOKER
-SET search_path TO public, extensions, pg_temp
-BEGIN ATOMIC
+SECURITY DEFINER
+SET search_path TO public, pg_temp
+AS $$
   SELECT t.task_id, t.type, t.title, t.sub, t.urgency, t.cta, t.route, t.eta_iso,
     t.priority, t.area, t.code, t.action, t.tone,
     CASE WHEN t.task_id LIKE 'stop:%' THEN t.meta || jsonb_build_object(
       'closeout', workflow_handlers.route_stop_state_readback_v1(substr(t.task_id, 6)::uuid, FALSE, p_active_role))
     ELSE t.meta END
-  FROM public.resolve_fieldops_tasks_v1(p_active_role, p_context) t;
-END;
+  FROM public.resolve_fieldops_tasks_base_v1(p_active_role, p_context) t;
+$$;
 
-REVOKE ALL ON FUNCTION api.resolve_fieldops_tasks_v1(TEXT, JSONB) FROM PUBLIC;
-REVOKE ALL ON FUNCTION api.resolve_fieldops_tasks_v1(TEXT, JSONB) FROM anon;
-GRANT EXECUTE ON FUNCTION api.resolve_fieldops_tasks_v1(TEXT, JSONB) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.resolve_fieldops_tasks_v1(TEXT, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_fieldops_tasks_v1(TEXT, JSONB) TO authenticated, service_role;
 
 CREATE OR REPLACE VIEW public.route_stops_visible_v1
 WITH (security_invoker = true) AS
@@ -562,7 +578,7 @@ CROSS JOIN LATERAL jsonb_populate_record(rs,
   CASE WHEN stop_state.value IS NULL THEN '{}'::jsonb
     ELSE jsonb_build_object('metadata', COALESCE(rs.metadata, '{}'::jsonb) || jsonb_build_object(
       'closeout', stop_state.value - 'parcels',
-      'parcels', stop_state.value->'parcels'))
+      'parcel_states', stop_state.value->'parcels'))
   END) AS read_stop
 WHERE public.route_run_actor_can_read_v1(
   rs.organization_id,
