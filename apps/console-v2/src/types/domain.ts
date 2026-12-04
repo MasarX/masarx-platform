@@ -134,6 +134,7 @@ export interface DecisionLogEntry extends Record<string, unknown> {
 export interface SettingsResolution {
   category: string;
   value: unknown;
+  value_redacted?: boolean;
   resolved_from: ScopeType;
   ladder_path: Array<{
     rank: number;

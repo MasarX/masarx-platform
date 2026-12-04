@@ -10,18 +10,6 @@ jest.mock("@masarx/api/server", () => ({
   createUiServerClient: jest.fn(),
 }));
 
-jest.mock("next-intl", () => ({
-  NextIntlClientProvider: ({ children }: { children: unknown }) => children,
-  useTranslations:
-    (namespace?: string) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-  createTranslator:
-    ({ namespace }: { namespace?: string } = {}) =>
-    (key: string) =>
-      namespace ? `${namespace}.${key}` : key,
-}));
-
 jest.mock("../../apps/console/app/app-context", () => ({
   withConsoleConfig:
     (

@@ -69,7 +69,7 @@ import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { humanizeToken } from '@/lib/display-text';
 import { englishT, fill, useT, type Translate } from '@/lib/i18n';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
 // Missing canonical row → caller renders a `danger` chip with `(missing)`
@@ -950,6 +950,8 @@ export function DriversModule() {
   }
 
   const openedFocusRef = useRef<string | null>(null);
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
     if (
       driversQ.isLoading ||
@@ -961,7 +963,7 @@ export function DriversModule() {
     ) {
       return;
     }
-    const focus = readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || openedFocusRef.current === focus) return;
     const match = drivers.find(
       (driver) =>
@@ -974,6 +976,7 @@ export function DriversModule() {
     openedFocusRef.current = focus;
     openDriverDrawer(match);
   }, [
+    focusParam,
     drivers,
     driversQ.isLoading,
     vehiclesQ.isLoading,
