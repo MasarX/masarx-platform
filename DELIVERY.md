@@ -25,6 +25,8 @@ Follows engineering standard v1.29.40.
 
 ## Checks
 
+Root Git attributes, the Node version pin and root npm configuration select all light checks on ready pull requests.
+
 `main` requires `ci-gate` and the CodeQL code-scanning rule, which blocks high-severity or higher security alerts. At MasarX's reviewer cutover, require `review-verdict` in the ruleset and bind it to the shared portfolio reviewer App. The App posts the status on PR heads and merge groups, and `ci-gate` reads the trusted status. The [comment-based process](#branching-and-merging) remains in effect until then.
 
 | Workflow | Work |
