@@ -302,7 +302,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 20;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -328,12 +328,23 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
-assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
+assert.deepEqual(prAdmission.mergeGroup, {
+  workflows: {
+    './.github/workflows/codeql.yml': 2,
+    './.github/workflows/public-ci.yml': 17,
+  },
+  perBuild: 19,
+});
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
 for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, push: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
+
+const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ index: 3 }] };
+assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);
+assert.throws(() => countHostedJobs({ shard: { strategy: { matrix: syntheticMatrix } } }, 'pull_request'),
+  /include can add jobs/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };

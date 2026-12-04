@@ -5,7 +5,9 @@ const { createHash } = require('node:crypto');
 const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
-const { countHostedJobs, workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
+const {
+  countHostedJobs, matrixAxisWidth, workflowEvents,
+} = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
@@ -175,7 +177,7 @@ unzip() { printf 'unpacked\n'; }
     const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
       .map(([file]) => file));
     for (const file of prWorkflows) {
-      for (const { if: condition, uses, strategy } of Object.values(workflows.get(file).jobs)) {
+      for (const [id, { if: condition, uses, strategy }] of Object.entries(workflows.get(file).jobs)) {
         const runsOnPr = condition !== fullEvent;
         if (runsOnPr && uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
         const limit = strategy?.['max-parallel'];
@@ -183,7 +185,7 @@ unzip() { printf 'unpacked\n'; }
           expect(limit).toBeUndefined();
           continue;
         }
-        const fullWidth = Object.values(strategy.matrix).reduce((width, axis) => width * axis.length, 1);
+        const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`);
         expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
       }
     }
@@ -656,6 +658,8 @@ unzip() { printf 'unpacked\n'; }
     expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
+    expect(codeql.concurrency.group).toBe('codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
+    expect(codeql.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
     expect(changes.if).toBe("github.event_name == 'pull_request' && !github.event.pull_request.draft");
     expect(changes.steps[1].run).toContain('git show "$base:scripts/ci-hosted/changes.cjs"');
     expect(changes.outputs).toEqual({
