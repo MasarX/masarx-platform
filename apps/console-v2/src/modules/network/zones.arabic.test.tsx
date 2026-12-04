@@ -12,6 +12,7 @@ import { ZonesModule } from './zones';
 async function waitForLookups(category: string) {
   const deadline = Date.now() + 1000;
   while (getLookups(category).length === 0 && Date.now() < deadline) {
+    // eslint-disable-next-line no-restricted-syntax -- Bounded polling reads the zone lookup rows.
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }

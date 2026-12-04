@@ -16,6 +16,7 @@ function cloneJson(value) {
 
 // Only mapping IDs created by this helper invocation may be cleaned up.
 const ownedSourceMappings = new Map();
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded webhook retries.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function normalizeNamespace(value) {
@@ -552,6 +553,7 @@ async function executeWebhookEdge(payload, options = {}) {
 
   const timeoutMs = Number(options.timeoutMs ?? process.env.WEBHOOK_EDGE_TIMEOUT_MS ?? 12000);
   const controller = new AbortController();
+  // eslint-disable-next-line no-restricted-syntax -- Abort the request when its attempt deadline expires.
   const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   let response;
@@ -640,6 +642,7 @@ async function fetchOutboundByRun(client, runId, options = {}) {
       await client.query('SELECT progress_workflow_run($1::uuid)', [runId]);
     }
     if (attempt < attempts - 1 && delayMs > 0) {
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded geocoding webhook retries.
       await sleep(delayMs);
     }
   }
