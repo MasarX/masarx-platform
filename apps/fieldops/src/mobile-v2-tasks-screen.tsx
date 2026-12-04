@@ -469,7 +469,7 @@ function KpiStat({ theme, value, label, tone, first, locale }: KpiStatProps): Re
           fontFamily: MOBILE_V2_FONT_MONO,
         }}
       >
-        {value}
+        {formatMobileV2Number(value, locale)}
       </Text>
       <Text
         style={{

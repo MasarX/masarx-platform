@@ -99,8 +99,7 @@ test("calculated money hides floating-point residue and saved subunits retain th
 test.each([
   ["ur-PK", "1,234"],
   ["ar-SA", "١٬٢٣٤"],
-  // The policy maps ar-AE to Latin digits; both screens follow the resolved app language instead.
-  ["ar-AE", "١٬٢٣٤"],
+  ["ar-AE", "1,234"],
 ])("the ledger and End of Route show the same digits for app locale %s", (locale, digits) => {
   const ledger = render(React.createElement(MobileV2CodLedgerScreen, { theme, locale, collected: 1234, expected: 0, stops: [] }));
   const eor = render(React.createElement(MobileV2EorScreen, {

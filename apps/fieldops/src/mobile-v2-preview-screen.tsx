@@ -750,7 +750,7 @@ interface PreviewBodyProps {
 
 function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const ctx = useMobileV2Theme();
-  // Digits follow the same resolved app language as the strings.
+  // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
   const strings = getStrings(localeCode);
   const mobileRpc = useMobileV2Rpc();
@@ -1661,7 +1661,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ? SAMPLE_COD_LEDGER.currency
     : liveCashDropCurrency;
   const ledgerAmount = (amount: number, currency: string) =>
-    formatMobileV2Amount(amount, localeCode) + " " + currency;
+    formatMobileV2Amount(amount, ctx.locale) + " " + currency;
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -1802,13 +1802,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           isRetryable: isRetryableRpcError,
         });
       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
+      // `in` on the stop|pickup union leaves `picked` unknown; read it as a number once.
+      const picked = "picked" in outcome && typeof outcome.picked === "number" ? outcome.picked : null;
       setStopScanStatus(
         outcome.kind === "confirmed"
           ? {
             tone: "success",
-            text: pickup !== null && "picked" in outcome
+            text: pickup !== null && picked !== null
               ? strings.pickupDetail.scanPicked
-                .replace("{picked}", () => formatMobileV2Number(outcome.picked, ctx.locale))
+                .replace("{picked}", () => formatMobileV2Number(picked, ctx.locale))
                 .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, ctx.locale))
               : copy.confirmed.replace("{code}", () => barcode),
           }
@@ -4611,7 +4613,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
               {strings.cashDrop.expectedAmount.replace("{amount}", () =>
-                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })
+                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })
               )}
             </FxChip>
             )
@@ -5190,7 +5192,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: localeCode })
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });
@@ -5298,7 +5300,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode })
+                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });

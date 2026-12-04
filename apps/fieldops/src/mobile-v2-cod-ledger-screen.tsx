@@ -115,8 +115,10 @@ export function MobileV2CodLedgerScreen(
   const currency = props.currency ?? "SAR";
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
-  const amount = (value: number) => formatMobileV2Amount(value, locale);
-  const money = (value: number, code: string, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale, exact });
+  // Digits follow the full display locale (ar-AE Latin, ar-SA Arabic-Indic); the language picks only the catalog.
+  const displayLocale = props.locale ?? locale;
+  const amount = (value: number) => formatMobileV2Amount(value, displayLocale);
+  const money = (value: number, code: string, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale: displayLocale, exact });
   const signed = (value: number, code?: string) =>
     (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
   const copy = strings.codLedgerCard;
@@ -299,7 +301,7 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, locale, { exact: true, signDisplay: "exceptZero" })}
+                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, displayLocale, { exact: true, signDisplay: "exceptZero" })}
                 </Text>
               </FxRow>
               <Text
@@ -311,7 +313,7 @@ export function MobileV2CodLedgerScreen(
               >
                 {copy.decisionSaved
                   .replace("{id}", () => shortHandoffDecisionId(lastHandoff.decisionLogId))
-                  .replace("{time}", () => formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone))}
+                  .replace("{time}", () => formatFieldOpsSubmittedTime(lastHandoff.submittedAt, displayLocale, props.timeZone))}
               </Text>
             </FxCol>
           </FxCard>
@@ -369,7 +371,7 @@ export function MobileV2CodLedgerScreen(
                     {/* A sequence number is an identifier: app digits, no grouping. */}
                     {copy.stopRef
                       .replace("{id}", () => s.id)
-                      .replace("{seq}", () => formatMobileV2Amount(s.seq, locale, { useGrouping: false }))}
+                      .replace("{seq}", () => formatMobileV2Amount(s.seq, displayLocale, { useGrouping: false }))}
                   </Text>
                 </FxCol>
                 <Text

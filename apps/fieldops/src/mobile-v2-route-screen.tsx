@@ -639,7 +639,7 @@ export function MobileV2RouteScreen(
                   stops={group.rows}
                   compact={compact}
                   currency={currency}
-                  locale={locale}
+                  locale={props.locale}
                   strings={strings}
                   onSelectStop={props.onSelectStop}
                 />
@@ -652,7 +652,7 @@ export function MobileV2RouteScreen(
             stops={rows}
             compact={compact}
             currency={currency}
-            locale={locale}
+            locale={props.locale}
             strings={strings}
             onSelectStop={props.onSelectStop}
           />
