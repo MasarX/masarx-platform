@@ -2,7 +2,7 @@ name: Pinned Deno
 description: Restore and verify the pinned Deno archive before installing it
 inputs:
   save:
-    description: Save a verified cache miss on a push to main
+    description: Save a verified cache miss on main
     default: 'false'
 runs:
   using: composite
@@ -19,4 +19,4 @@ runs:
         path: ${{ runner.temp }}/deno.zip
         key: deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}
         run: bash scripts/edge/install-pinned-deno.sh
-        warm: ${{ inputs.save == 'true' && github.event_name == 'push' }}
+        warm: ${{ inputs.save }}

@@ -1,10 +1,12 @@
 name: Staging backup and restore rehearsal
 
 'on':
-  workflow_dispatch:
+  workflow_call:
     inputs:
       expected_sha:
-        description: Full release candidate commit SHA
+        type: string
+        required: true
+      stg_database_binding:
         type: string
         required: true
 
@@ -13,11 +15,6 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
-
-concurrency:
-  group: stg-backup
-  cancel-in-progress: false
-  queue: max
 
 jobs:
   backup-restore:
@@ -39,6 +36,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: node scripts/deploy/apply-guard.cjs release-ref
+      - name: Verify the staging database admitted to this run
+        env:
+          DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
+        run: node scripts/deploy/stg-database.cjs verify
       - name: Back up staging and restore the encrypted archive in isolation
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}

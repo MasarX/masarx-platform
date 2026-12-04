@@ -66,7 +66,7 @@ import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // W27 Cycle D Network closure (P2 #9): shared visual-band helper for the
 // priority projection. Identical helper previously inlined in branches.tsx
 // + zones-drawer.tsx.
@@ -780,7 +780,8 @@ export function BranchesModule() {
     () => branchesQuery.data?.rows ?? [],
     [branchesQuery.data?.rows],
   );
-  const focusParam = readUrlParam('focus');
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam ? branches.some((branch) => branch.id === focusParam) : false;
   const focusedBranchQuery = useResource<BranchRow>(
     'branches',

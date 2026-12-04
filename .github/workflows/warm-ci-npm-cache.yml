@@ -60,7 +60,6 @@ jobs:
           save: 'true'
           download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
       - name: Populate the pinned Deno cache
-        if: github.event_name == 'push'
         uses: ./.github/actions/pinned-deno
         with:
           save: 'true'

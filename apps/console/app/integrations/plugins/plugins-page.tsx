@@ -1,4 +1,4 @@
-import { Button } from "@masarx/ui";
+import { Button, createUiTranslator } from "@masarx/ui";
 import { ResourcePage } from "../../_components/resource-page";
 
 type PageProps = {
@@ -14,6 +14,7 @@ export function ConsoleIntegrationPluginsPage({
   appBasePath: string;
   searchParams: PageProps["searchParams"];
 }) {
+  const t = createUiTranslator("ui");
   return (
     <ResourcePage
       appKey={appKey}
@@ -26,16 +27,16 @@ export function ConsoleIntegrationPluginsPage({
       headerActions={
         <div className="flex items-center gap-2">
           <Button asChild size="sm" variant="ghost">
-            <a href={`${appBasePath}/organizations/readiness`}>Onboarding readiness</a>
+            <a href={`${appBasePath}/organizations/readiness`}>{t("onboardingReadiness.page.title")}</a>
           </Button>
           <Button asChild size="sm">
-            <a href={`${appBasePath}/integrations/plugins/new`}>New Plugin</a>
+            <a href={`${appBasePath}/integrations/plugins/new`}>{t("integrationPlugins.actions.newPlugin")}</a>
           </Button>
           <Button asChild size="sm" variant="ghost">
-            <a href={`${appBasePath}/resources/provider_health_latest`}>Provider Health</a>
+            <a href={`${appBasePath}/resources/provider_health_latest`}>{t("integrationPlugins.actions.providerHealth")}</a>
           </Button>
           <Button asChild size="sm" variant="ghost">
-            <a href={`${appBasePath}/resources/circuit_breaker_dashboard`}>Circuit Breakers</a>
+            <a href={`${appBasePath}/resources/circuit_breaker_dashboard`}>{t("integrationPlugins.actions.circuitBreakers")}</a>
           </Button>
         </div>
       }
@@ -48,7 +49,7 @@ export function ConsoleIntegrationPluginsPage({
               href={`${appBasePath}/integrations/plugins/${encodeURIComponent(detailId)}`}
               data-testid="console-integration-plugins-open-detail"
             >
-              Open Plugin Workspace
+              {t("integrationPlugins.actions.openWorkspace")}
             </a>
           </div>
         );

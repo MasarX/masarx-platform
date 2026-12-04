@@ -74,13 +74,12 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   expect(saveWorkspace.if).toContain("inputs.save == 'true'");
 });
 
-test('warms the verified Deno archive on pushes to main', () => {
+test('warms the verified Deno archive from main on push, schedule, and dispatch', () => {
   const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
   const writer = workflow.jobs.warm;
   expect(writer.if).toBe("github.ref == 'refs/heads/main'");
   expect(writer.steps.find(step => step.name === 'Populate the pinned Deno cache')).toEqual({
     name: 'Populate the pinned Deno cache',
-    if: "github.event_name == 'push'",
     uses: './.github/actions/pinned-deno',
     with: { save: 'true' },
   });
@@ -100,7 +99,7 @@ test('warms Chromium system packages only on a main push or schedule', () => {
   });
   const readers = Object.values(deploy.jobs).flatMap(job => job.steps ?? [])
     .filter(step => step.name === 'Install lockfile-selected Chromium');
-  expect(readers).toHaveLength(4);
+  expect(readers).toHaveLength(5);
   for (const reader of readers) {
     expect(reader.uses).toBe(setup);
     expect(reader.with).toBeUndefined();
