@@ -10,11 +10,13 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
+const { integrationFunctionConfig } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
+const downloadSigner = 'ui-resource-download';
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
   DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_TELEMETRY_DISABLED: 'true',
@@ -42,11 +44,16 @@ async function stop(workdir) {
   console.log('Disposable backend teardown: PASS');
 }
 
-async function start(workdir) {
-  const pins = require('../../config/ci/hosted-supabase-images.json');
-  assert(completePins(pins), 'Database image pins are incomplete');
-  const rest = require('../../config/ci/hosted-integration-images.json').find(pin => pin.role === 'postgrest');
-  assert(rest, 'PostgREST image pin is missing');
+async function start(workdir, withDownloadSigner) {
+  const dbPins = require('../../config/ci/hosted-supabase-images.json');
+  assert(completePins(dbPins), 'Database image pins are incomplete');
+  const services = withDownloadSigner ? ['postgrest', 'edge-runtime'] : ['postgrest'];
+  const integrationPins = require('../../config/ci/hosted-integration-images.json');
+  const pins = [...dbPins, ...services.map(role => {
+    const pin = integrationPins.find(row => row.role === role);
+    assert(pin, `Image pin is missing for ${role}`);
+    return pin;
+  })];
   const { exclude, psqlClientMajor } = loadLaneConfig();
   const { major } = readSupabaseConfig();
   assert.equal(String(major), String(psqlClientMajor));
@@ -65,19 +72,34 @@ async function start(workdir) {
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
     await Promise.all([
       installHostedCli(quiet, env, workdir, bin),
-      prepareImages([...pins, rest], { env, checked: quiet, timed: (_, action) => action(),
+      prepareImages(pins, { env, checked: quiet, timed: (_, action) => action(),
         summary: {}, dockerRoot, quiet: true }),
     ]);
     step = 'stack configuration';
     const jwtSecret = randomBytes(32).toString('hex');
-    const cliBaseEnv = { ...env, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
+    const edgeEnv = withDownloadSigner ? {
+      EDGE_SUPABASE_URL: 'http://kong:8000',
+      EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+    } : {};
+    const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
       'site_url = "http://127.0.0.1:8081"', `jwt_secret = "${jwtSecret}"`,
+      ...(withDownloadSigner ? [
+        '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
+        '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
+        ...integrationFunctionConfig(downloadSigner),
+      ] : []),
     ]);
+    if (withDownloadSigner) {
+      for (const entry of ['_shared', downloadSigner]) {
+        fs.cpSync(path.join('supabase', 'functions', entry),
+          path.join(workdir, 'supabase', 'functions', entry), { recursive: true });
+      }
+    }
     await quiet('docker', ['network', 'create', '--opt',
       'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project]);
     fs.writeFileSync(path.join(workdir, 'network'), '');
-    guard = await imageGuard([...pins, rest], path.join(workdir, 'image-pins.json'), cliBaseEnv, databaseContainer);
+    guard = await imageGuard(pins, path.join(workdir, 'image-pins.json'), cliBaseEnv, databaseContainer);
     const cliRun = (args, timeout) => quiet(cli, [...args, '--workdir', workdir], guard.env, timeout);
     const launch = (excluded) => cliRun(['start', '--network-id', project, '-x', excluded.join(',')], 360_000);
     const status = async () => JSON.parse(await cliRun(['status', '-o', 'json']));
@@ -118,9 +140,9 @@ async function start(workdir) {
     } finally {
       await db.end();
     }
-    step = 'PostgREST stack start';
+    step = withDownloadSigner ? 'PostgREST and download signer stack start' : 'PostgREST stack start';
     await cliRun(['stop'], 120_000);
-    await launch(exclude.filter(service => service !== 'postgrest'));
+    await launch(exclude.filter(service => !services.includes(service)));
     checkDockerBindings(project, dockerQuery);
     const { DATABASE_URL, DATABASE_URL_DIRECT, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } =
       stackEnvironment(await status());
@@ -137,6 +159,17 @@ async function start(workdir) {
       });
       await result.body?.cancel();
       assert(result.ok, 'Supabase health check failed');
+    }
+    if (withDownloadSigner) {
+      step = 'download signer health';
+      const { dev_smoke: smoke } = require('../../config/edge/functions.json');
+      const { method, status: expectedStatus, field, value } = smoke[downloadSigner];
+      const result = await fetch(`${SUPABASE_URL}/functions/v1/${downloadSigner}`, {
+        method, redirect: 'error', signal: AbortSignal.timeout(5_000),
+      });
+      assert(result.status === expectedStatus && (await result.json())[field] === value,
+        'Download signer did not return its unauthenticated response');
+      console.log('Download signer health: PASS');
     }
     step = 'connection binding';
     const lines = Object.entries(values).map(([key, value]) => {
@@ -158,10 +191,12 @@ async function main() {
     && process.platform === 'linux' && path.isAbsolute(RUNNER_TEMP || ''),
   'Disposable backend requires a Linux GitHub-hosted job');
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
-  const command = process.argv[2];
-  if (command === 'start') await start(workdir);
-  else if (command === 'stop') await stop(workdir);
-  else throw new Error('Expected start or stop');
+  const [command, ...options] = process.argv.slice(2);
+  const withDownloadSigner = options.length === 1 && options[0] === '--download-signer';
+  if (command === 'start' && (options.length === 0 || withDownloadSigner)) {
+    await start(workdir, withDownloadSigner);
+  } else if (command === 'stop' && options.length === 0) await stop(workdir);
+  else throw new Error('Expected start [--download-signer] or stop');
 }
 
 main().catch(error => {

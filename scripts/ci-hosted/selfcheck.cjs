@@ -11,7 +11,7 @@ const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select } = require('./changes.cjs');
+const { changedPaths, select, selectCodeql } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -234,6 +234,8 @@ for (const [expected, files] of [
     'docs/marketing/landing-v2/index.html', 'scripts/frontend/serve-landing.js',
     'scripts/frontend/build-landing.js', 'scripts/frontend/design-speed-budgets.cjs',
     'tests/landing-e2e/synthetic.spec.ts', 'playwright.landing.config.ts',
+    'tests/e2e/fieldops-e2e-detox/fixture.e2e.js', 'tests/fieldops-e2e/synthetic.js',
+    'playwright.fieldops.config.ts',
     'tests/load/synthetic.k6.js',
     'tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js',
   ]],
@@ -243,7 +245,6 @@ for (const [expected, files] of [
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
-    'tests/e2e/fieldops-e2e-detox/fixture.e2e.js', 'tests/fieldops-e2e/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
     'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
@@ -265,6 +266,24 @@ assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.t
 assert.deepEqual(affected(['README.md', 'unknown/path.ts']), allLightChecks);
 assert.deepEqual(affected(['.github/workflows/deploy.yml', 'supabase/migrations/synthetic.sql']), allLightChecks);
 assert.deepEqual(select([], 'merge_group'), select());
+
+for (const [files, javascript, actions] of [
+  [undefined, true, true],
+  [[], false, true],
+  [['DELIVERY.md', 'supabase/migrations/schema.sql'], false, true],
+  [['apps/fieldops/src/view.tsx'], true, false],
+  [['.github/workflows/deploy.yml'], false, true],
+  [['action.yml', 'scripts/ci/deploy.mjs'], true, true],
+  [['.github/workflows/codeql.yml'], true, true],
+  [['.github/codeql/config.yml'], true, true],
+  [['scripts/ci-hosted/changes.cjs'], true, true],
+  [['package-lock.json'], true, false],
+]) {
+  assert.deepEqual(selectCodeql(files), { codeql_javascript: javascript, codeql_actions: actions }, String(files));
+  for (const event of ['merge_group', 'push', 'schedule']) {
+    assert.deepEqual(selectCodeql(files, event), selectCodeql(), event);
+  }
+}
 
 const edgeVerifierPaths = [
   'scripts/qa/verify-dev-edge-startup.cjs',
@@ -308,7 +327,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 20;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -326,7 +345,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-assert.equal(prAdmission.planned, 11);
+assert.equal(prAdmission.planned, 10);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
@@ -334,12 +353,23 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
-assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
+assert.deepEqual(prAdmission.mergeGroup, {
+  workflows: {
+    './.github/workflows/codeql.yml': 2,
+    './.github/workflows/public-ci.yml': 17,
+  },
+  perBuild: 19,
+});
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, push: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, push: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
+
+const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ index: 3 }] };
+assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);
+assert.throws(() => countHostedJobs({ shard: { strategy: { matrix: syntheticMatrix } } }, 'pull_request'),
+  /include can add jobs/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };
