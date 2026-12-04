@@ -112,13 +112,15 @@ export async function focusWithTab(page: Page, locator: Locator, maxTabs = 60) {
 }
 
 const sweepRoles = new Set(Object.keys(require("../../../config/dev/sweep-roles.json")));
+const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
 const buildSha = /^[a-f0-9]{40}$/;
 
 export function readServedAppSha(app: "console" | "portal") {
   const sha = app === "console" ? process.env.E2E_CONSOLE_SERVED_SHA : process.env.E2E_PORTAL_SERVED_SHA;
   if (sha !== undefined && buildSha.test(sha)) return sha;
+  const baseUrl = app === "console" ? process.env.CONSOLE_BASE_URL : process.env.PORTAL_BASE_URL;
   if (sha === undefined && process.env.SWEEP_CONSOLE_JOURNEYS === "1" &&
-      process.env.GITHUB_EVENT_NAME === "pull_request") return undefined;
+      baseUrl === origin(ports[app])) return undefined;
   throw new Error("FIXTURE_UNAVAILABLE");
 }
 
@@ -249,11 +251,13 @@ export async function captureRouteEvidence(
   try {
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
-    const entry = buildRouteEvidenceEntry(args, info.project.name);
+    const { image, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
     const app = args.route === "portal-shipments" ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
       console.log([box.viewportWidth, box.viewportHeight, box.x, box.y, box.width, box.height, box.ratio].join(" "));
+      const recordPath = info.outputPath(image.replace(/\.png$/, "-not-in-view.json"));
+      fs.writeFileSync(recordPath, JSON.stringify({ ...entry, outcome: "NOT_IN_VIEW", box }));
       throw new EvidenceError("NOT_IN_VIEW");
     }
 
@@ -282,7 +286,7 @@ export async function captureRouteEvidence(
     }
 
     failure = "CAPTURE_FAILED";
-    const imagePath = info.outputPath(entry.image);
+    const imagePath = info.outputPath(image);
     const mask = [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
     await page.screenshot({
@@ -294,9 +298,10 @@ export async function captureRouteEvidence(
       style: "nextjs-portal { display: none }",
     });
     await info.attach("route-evidence-image", { path: imagePath, contentType: "image/png" });
-    const recordPath = info.outputPath(entry.image.replace(/\.png$/, ".json"));
+    const recordPath = info.outputPath(image.replace(/\.png$/, ".json"));
     fs.writeFileSync(recordPath, JSON.stringify({
       ...entry,
+      image,
       routePath: options.route,
       checkoutSha: process.env.GITHUB_SHA,
       runId: process.env.GITHUB_RUN_ID,

@@ -51,15 +51,15 @@ export function CodReconciliation({
     <div className={cn("space-y-4", className)}>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-          <p className="text-[10px] tracking-wide text-ui-muted">{t("expected")}</p>
+          <p className="text-xs tracking-wide text-ui-muted">{t("expected")}</p>
           <p className="mt-0.5 text-lg font-bold text-ui-ink">{totalExpected.toLocaleString()} {currency}</p>
         </div>
         <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
-          <p className="text-[10px] tracking-wide text-ui-muted">{t("collected")}</p>
+          <p className="text-xs tracking-wide text-ui-muted">{t("collected")}</p>
           <p className="mt-0.5 text-lg font-bold text-ui-ink">{totalCollected.toLocaleString()} {currency}</p>
         </div>
         <div className={cn("rounded-lg border border-ui-border/40 bg-ui-surface p-3", totalVariance < 0 && "border-s-4 border-s-[rgb(var(--ui-danger))]", totalVariance > 0 && "border-s-4 border-s-[rgb(var(--ui-warning))]")}>
-          <p className="text-[10px] tracking-wide text-ui-muted">{t("variance")}</p>
+          <p className="text-xs tracking-wide text-ui-muted">{t("variance")}</p>
           <p className={cn("mt-0.5 text-lg font-bold", totalVariance < 0 ? "text-[rgb(var(--ui-danger))]" : totalVariance > 0 ? "text-[rgb(var(--ui-warning))]" : "text-[rgb(var(--ui-success))]")}>
             {totalVariance > 0 ? "+" : ""}{totalVariance.toLocaleString()} {currency}
           </p>

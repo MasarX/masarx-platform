@@ -11,6 +11,9 @@ name: Warm CI caches
       - scripts/ci-hosted/tasks.cjs
       - .github/actions/ci-workspace-dependencies/action.yml
       - .github/actions/ci-chromium/action.yml
+      - scripts/ci-hosted/chromium-dependencies.cjs
+      - .github/actions/ci-chromium-dependencies/action.yml
+      - .github/actions/ci-verified-cache/action.yml
       - config/ci/deploy-cli-contract.json
       - scripts/edge/verify-label-renderer-preview.cjs
       - scripts/edge/runtime-image-contract.cjs
@@ -57,12 +60,16 @@ jobs:
           save: 'true'
           download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
       - name: Populate the pinned Deno cache
-        if: github.event_name == 'push'
         uses: ./.github/actions/pinned-deno
         with:
           save: 'true'
       - name: Populate the Chromium cache
         uses: ./.github/actions/ci-chromium
+        with:
+          warm: 'true'
+      - name: Populate the verified Chromium dependency cache
+        if: github.event_name == 'push' || github.event_name == 'schedule'
+        uses: ./.github/actions/ci-chromium-dependencies
         with:
           warm: 'true'
 

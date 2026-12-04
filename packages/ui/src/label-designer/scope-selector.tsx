@@ -16,6 +16,7 @@ type ScopeSelectorProps = {
   selectedScopeKey: string;
   organizationId: string;
   scopeLoading: boolean;
+  scopesRefused?: boolean;
   onScopeChange: (key: string) => void;
 };
 
@@ -25,6 +26,7 @@ export function ScopeSelector({
   selectedScopeKey,
   organizationId,
   scopeLoading,
+  scopesRefused = false,
   onScopeChange,
 }: ScopeSelectorProps) {
   return (
@@ -45,6 +47,7 @@ export function ScopeSelector({
             id={`${prefix}-scope`}
             value={selectedScopeKey}
             onChange={(event) => onScopeChange(event.target.value)}
+            aria-describedby={scopesRefused ? `${prefix}-scope-refused` : undefined}
             data-testid={`${prefix}-scope-select`}
           >
             {scopeOptions.map((option) => (
@@ -53,6 +56,9 @@ export function ScopeSelector({
               </option>
             ))}
           </Select>
+          {scopesRefused ? (
+            <p id={`${prefix}-scope-refused`} className="text-xs text-ui-muted">{t("refused")}</p>
+          ) : null}
         </div>
         <div className="space-y-1">
           <label className="text-xs font-medium text-ui-muted">{t("organization")}</label>

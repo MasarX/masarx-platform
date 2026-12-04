@@ -148,7 +148,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       {labelNode}
       {disabledReason ? (
-        <span className="text-[10px] text-ui-muted">{disabledReason}</span>
+        <span className="text-xs text-ui-muted">{disabledReason}</span>
       ) : null}
     </div>
   );
@@ -231,7 +231,7 @@ export function Navigation({
         data-testid="navigation-pending"
       >
         <div className="space-y-2">
-          <p className="text-[11px] font-medium text-ui-muted">
+          <p className="text-xs font-medium text-ui-muted">
             {t("pendingLabel")}
           </p>
           <p className="text-sm text-ui-muted">
@@ -297,7 +297,7 @@ export function Navigation({
               {onToggleSection ? (
                 <button
                   type="button"
-                  className="rounded px-2 py-1 text-[11px] font-medium text-ui-muted transition hover:text-ui-ink"
+                  className="rounded px-2 py-1 text-xs font-medium text-ui-muted transition hover:text-ui-ink"
                   aria-expanded={!isCollapsed}
                   aria-controls={contentId}
                   aria-label={toggleAria}

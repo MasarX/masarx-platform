@@ -259,7 +259,7 @@ export async function WorkflowRunPage({
             className="space-y-2 text-sm text-ui-muted"
           >
             <p>{t("observability.workflowRun.unavailable")}</p>
-            <p className="text-xs text-ui-muted/70">{detailError}</p>
+            <p className="text-xs text-ui-muted">{detailError}</p>
           </div>
         ) : (
           <div
@@ -297,19 +297,19 @@ export async function WorkflowRunPage({
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-ui-border/60 bg-ui-paper/50 p-3">
-                  <div className="text-[10px] tracking-wide text-ui-muted">
+                  <div className="text-xs tracking-wide text-ui-muted">
                     {t("observability.workflowRun.summary.createdAt")}
                   </div>
                   <div className="mt-1 text-sm text-ui-ink">{createdAt ?? "-"}</div>
                 </div>
                 <div className="rounded-xl border border-ui-border/60 bg-ui-paper/50 p-3">
-                  <div className="text-[10px] tracking-wide text-ui-muted">
+                  <div className="text-xs tracking-wide text-ui-muted">
                     {t("observability.workflowRun.summary.startedAt")}
                   </div>
                   <div className="mt-1 text-sm text-ui-ink">{startedAt ?? "-"}</div>
                 </div>
                 <div className="rounded-xl border border-ui-border/60 bg-ui-paper/50 p-3">
-                  <div className="text-[10px] tracking-wide text-ui-muted">
+                  <div className="text-xs tracking-wide text-ui-muted">
                     {t("observability.workflowRun.summary.completedAt")}
                   </div>
                   <div className="mt-1 text-sm text-ui-ink">{completedAt ?? "-"}</div>
@@ -533,7 +533,7 @@ export async function WorkflowRunPage({
             className="space-y-2 text-sm text-ui-muted"
           >
             <p>{t("observability.workflowRun.logs.unavailable")}</p>
-            <p className="text-xs text-ui-muted/70">{stepsError}</p>
+            <p className="text-xs text-ui-muted">{stepsError}</p>
           </div>
         ) : (
           <WorkflowRunLogsPanel
@@ -568,7 +568,7 @@ export async function WorkflowRunPage({
               className="space-y-2 text-sm text-ui-muted"
             >
               <p>{t("observability.workflowRun.steps.unavailable")}</p>
-              <p className="text-xs text-ui-muted/70">{stepsError}</p>
+              <p className="text-xs text-ui-muted">{stepsError}</p>
             </div>
           ) : (
             <div

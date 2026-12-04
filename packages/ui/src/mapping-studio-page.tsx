@@ -22,6 +22,7 @@ import { Select } from "./select";
 import { TABULAR_FILE_ACCEPT, parseTabularFile } from "./tabular-file";
 import { Textarea } from "./textarea";
 import { createUiTranslator } from "./i18n";
+import { formatUiError } from "./utils";
 import { useToast } from "./use-toast";
 import {
   buildResourceSchema,
@@ -293,7 +294,7 @@ function MappingStudioForm({
         if (cancelled) return;
         toast({
           title: t("registryErrorTitle"),
-          description: error instanceof Error ? error.message : t("registryErrorFallback"),
+          description: formatUiError(error, t("registryErrorFallback")),
           tone: "error",
         });
       })
@@ -562,7 +563,7 @@ function MappingStudioForm({
       if (!isCurrent()) return;
       toast({
         title: t("reviewFailed"),
-        description: error instanceof Error ? error.message : t("reviewFailedFallback"),
+        description: formatUiError(error, t("reviewFailedFallback")),
         tone: "error",
       });
     } finally {
@@ -627,9 +628,7 @@ function MappingStudioForm({
       if (response.ok === false) {
         toast({
           title: t("submitBlocked"),
-          description:
-            (response as { error?: { message?: string } }).error?.message ||
-            t("submitBlockedFallback"),
+          description: formatUiError((response as { error?: unknown }).error, t("submitBlockedFallback")),
           tone: "warning",
         });
       } else {
@@ -643,7 +642,7 @@ function MappingStudioForm({
       if (!isCurrent()) return;
       toast({
         title: t("submitFailed"),
-        description: error instanceof Error ? error.message : t("submitFailedFallback"),
+        description: formatUiError(error, t("submitFailedFallback")),
         tone: "error",
       });
     } finally {

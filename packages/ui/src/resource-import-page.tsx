@@ -34,6 +34,7 @@ import {
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { Combobox } from "./combobox";
+import { ErrorState } from "./error-state";
 import { Input } from "./input";
 import { LoadingState } from "./loading-state";
 import { PageHeader } from "./page-header";
@@ -45,8 +46,10 @@ import { parseTabularFileWithWorker } from "./resource-import/tabular-file-parse
 import { sanitizeTargetFieldForTestId } from "./resource-import/target-field-test-id";
 import { buildHref } from "./url";
 import { createUiTranslator } from "./i18n";
+import { formatUiError, UiMessageError } from "./utils";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
+import { isAccessRefusalUiError } from "./utils";
 import type { ComboboxOption } from "./use-combobox";
 import { buildResourceImportRecordHref, deriveResourceImportHandoffRows } from "./resource-import-handoff";
 
@@ -76,6 +79,8 @@ type ReferenceOptionState = {
   loading: boolean;
   loaded?: boolean;
   options: ComboboxOption[];
+  // Why a load ended without options: the server refused it, or it failed and can be retried (#1526).
+  failure?: "refused" | "failed";
 };
 
 type RowOverrideMap = Record<string, Record<string, string>>;
@@ -224,10 +229,12 @@ type ImportValueEditorProps = {
   registry: UiReadRegistry | null;
   value: string;
   onChange: (value: string) => void;
-  ensureReferenceOptions: (column: UiReadColumn, filters?: Record<string, string>) => void;
+  ensureReferenceOptions: (column: UiReadColumn, filters?: Record<string, string>, retry?: boolean) => void;
   referenceOptions: ReferenceOptionState | null;
   referenceFilters?: Record<string, string>;
   testId?: string;
+  // Id of the visible field label; the editor's notes and Try again button must not sit inside a <label>.
+  labelId?: string;
   placeholder: string;
   disabled?: boolean;
 };
@@ -241,6 +248,7 @@ function ImportValueEditor({
   referenceOptions,
   referenceFilters,
   testId,
+  labelId,
   placeholder,
   disabled = false,
 }: ImportValueEditorProps) {
@@ -287,6 +295,7 @@ function ImportValueEditor({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
+        aria-labelledby={labelId}
         data-testid={testId}
       >
         <option value="">{placeholder}</option>
@@ -306,18 +315,33 @@ function ImportValueEditor({
       normalizedValue && !options.some((option) => option.value === normalizedValue)
         ? [{ value: normalizedValue, label: normalizedValue }, ...options]
         : options;
+    const resourceLabel = targetResource.label ?? targetResource.key;
+    const refused = referenceOptions?.failure === "refused";
+    const refusedId = testId ? `${testId}-refused` : undefined;
     return (
-      <div data-testid={testId}>
+      <div data-testid={testId} className="space-y-2">
         <Combobox
           mode="single"
           options={comboboxOptions}
           value={value}
           onChange={(nextValue) => onChange(String(nextValue ?? ""))}
           loading={referenceOptions?.loading ?? false}
-          disabled={disabled}
+          disabled={disabled || refused}
+          aria-labelledby={labelId}
+          aria-describedby={refused ? refusedId : undefined}
           placeholder={placeholder}
-          emptyMessage={tr("noReferenceResults", { resource: targetResource.label ?? targetResource.key })}
+          emptyMessage={tr("noReferenceResults", { resource: resourceLabel })}
         />
+        {refused ? (
+          <p id={refusedId} className="text-xs text-ui-muted">{tr("referenceRefused", { resource: resourceLabel })}</p>
+        ) : referenceOptions?.failure === "failed" ? (
+          <ErrorState
+            variant="inline"
+            title={tr("referenceFailed", { resource: resourceLabel })}
+            onAction={() => ensureReferenceOptions(column, normalizeReferenceFilters(referenceFilters ?? {}), true)}
+            testId={testId ? `${testId}-error` : undefined}
+          />
+        ) : null}
       </div>
     );
   }
@@ -327,6 +351,7 @@ function ImportValueEditor({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
+      aria-labelledby={labelId}
       data-testid={testId}
       disabled={disabled}
     />
@@ -676,7 +701,7 @@ export function ResourceImportPage({
         if (cancelled) return;
         toast({
           title: tr("toasts.workspaceUnavailableTitle"),
-          description: error instanceof Error ? error.message : tr("toasts.workspaceUnavailableDescription"),
+          description: formatUiError(error, tr("toasts.workspaceUnavailableDescription")),
           tone: "error",
         });
       })
@@ -932,18 +957,18 @@ export function ResourceImportPage({
   }, [appBasePath, effectiveResourceKey, returnHref]);
 
   const ensureReferenceOptions = React.useCallback(
-    (column: UiReadColumn, filters: Record<string, string> = {}) => {
+    (column: UiReadColumn, filters: Record<string, string> = {}, retry = false) => {
       const reference = resolveImportReference(column);
       if (!reference) return;
       const targetResource = resolveReferenceTargetResource(registry, column);
       if (!targetResource) return;
       const normalizedFilters = normalizeReferenceFilters(filters);
       const cacheKey = buildReferenceOptionCacheKey(reference.resource, normalizedFilters);
-      if (admittedReferenceOptionKeysRef.current.has(cacheKey)) return;
+      if (!retry && admittedReferenceOptionKeysRef.current.has(cacheKey)) return;
       admittedReferenceOptionKeysRef.current.add(cacheKey);
       setReferenceOptionCache((current) => {
         const existing = current[cacheKey];
-        if (existing?.loading || existing?.loaded) {
+        if (existing?.loading || (existing?.loaded && !retry)) {
           return current;
         }
         return {
@@ -988,13 +1013,15 @@ export function ResourceImportPage({
             },
           }));
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          const failure: ReferenceOptionState["failure"] = isAccessRefusalUiError(error) ? "refused" : "failed";
           setReferenceOptionCache((current) => ({
             ...current,
             [cacheKey]: {
               loading: false,
               options: current[cacheKey]?.options ?? [],
               loaded: true,
+              failure,
             },
           }));
         });
@@ -1247,7 +1274,7 @@ export function ResourceImportPage({
         failedPrepareRevisionRef.current = draftRevision;
         toast({
           title: tr("toasts.dryRunFailedTitle"),
-          description: error instanceof Error ? error.message : tr("toasts.dryRunFailedDescription"),
+          description: formatUiError(error, tr("toasts.dryRunFailedDescription")),
           tone: "error",
         });
         return false;
@@ -1626,7 +1653,7 @@ export function ResourceImportPage({
       const response = await ui.resourceImports.start(payload);
       if (requestId !== runRequestRef.current) return;
       if (!response.run || response.run.id !== dryRun.run_id) {
-        throw new Error(tr("errors.runNotConfirmed"));
+        throw new UiMessageError(tr("errors.runNotConfirmed"));
       }
       setRun(response.run ?? null);
       setReport(response.report ?? response.run?.report ?? null);
@@ -1642,7 +1669,7 @@ export function ResourceImportPage({
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.startFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.startFailedDescription"),
+        description: formatUiError(error, tr("toasts.startFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1670,7 +1697,7 @@ export function ResourceImportPage({
       const response = await ui.resourceImports.cancel({ runId: run.id, reason });
       if (requestId !== runRequestRef.current) return;
       if (!response.run || response.run.id !== run.id || !response.run.status?.trim()) {
-        throw new Error(tr("errors.runNotConfirmed"));
+        throw new UiMessageError(tr("errors.runNotConfirmed"));
       }
       setRun(response.run);
       setReport(response.run.report ?? null);
@@ -1686,7 +1713,7 @@ export function ResourceImportPage({
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.cancelFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.cancelFailedDescription"),
+        description: formatUiError(error, tr("toasts.cancelFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1701,14 +1728,14 @@ export function ResourceImportPage({
     try {
       const nextRun = await ui.resourceImports.getRun({ runId: run.id });
       if (requestId !== runRequestRef.current) return;
-      if (nextRun.id !== run.id) throw new Error(tr("errors.differentRun"));
+      if (nextRun.id !== run.id) throw new UiMessageError(tr("errors.differentRun"));
       setRun(nextRun);
       setReport(nextRun.report ?? null);
     } catch (error) {
       if (requestId !== runRequestRef.current) return;
       toast({
         title: tr("toasts.refreshFailedTitle"),
-        description: error instanceof Error ? error.message : tr("toasts.refreshFailedDescription"),
+        description: formatUiError(error, tr("toasts.refreshFailedDescription")),
         tone: "error",
       });
     } finally {
@@ -1727,7 +1754,7 @@ export function ResourceImportPage({
       void ui.resourceImports.getRun({ runId: run.id! })
         .then((nextRun) => {
           if (cancelled || requestId !== runRequestRef.current) return;
-          if (nextRun.id !== run.id) throw new Error(tr("errors.differentRun"));
+          if (nextRun.id !== run.id) throw new UiMessageError(tr("errors.differentRun"));
           setRun(nextRun);
           setReport(nextRun.report ?? null);
           const nextStatus = nextRun.status?.trim().toLowerCase();
@@ -2074,9 +2101,10 @@ export function ResourceImportPage({
                 {scopeProvidedReasonMap[targetField] ?? tr("mapping.scopeResolved")}
               </div>
             ) : mode === "fixed" ? (
-              <label className="space-y-2 text-sm">
-                <span className="font-medium text-ui-ink">{tr("mapping.sharedValue")}</span>
+              <div className="space-y-2 text-sm">
+                <span id={`${prefix}-fixed-${testIdKey}-label`} className="font-medium text-ui-ink">{tr("mapping.sharedValue")}</span>
                 <ImportValueEditor
+                  labelId={`${prefix}-fixed-${testIdKey}-label`}
                   column={column}
                   registry={registry}
                   value={rule?.fixed_value == null ? "" : String(rule.fixed_value)}
@@ -2094,7 +2122,7 @@ export function ResourceImportPage({
                       ? tr("mapping.optionsHint")
                       : tr("mapping.coerceHint")}
                 </p>
-              </label>
+              </div>
             ) : mode === "source" || required ? (
               <label className="space-y-2 text-sm">
                 <span className="font-medium text-ui-ink">{tr("mapping.sourceColumn")}</span>
@@ -2268,9 +2296,10 @@ export function ResourceImportPage({
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                   {scopeSelectorRows.map((entry) => (
-                    <label key={entry.scopeType} className="space-y-2 text-sm">
-                      <span className="font-medium text-ui-ink">{resolveScopeTypeLabel(entry.scopeType, tr)}</span>
+                    <div key={entry.scopeType} className="space-y-2 text-sm">
+                      <span id={`${prefix}-scope-${entry.scopeType}-label`} className="font-medium text-ui-ink">{resolveScopeTypeLabel(entry.scopeType, tr)}</span>
                       <ImportValueEditor
+                        labelId={`${prefix}-scope-${entry.scopeType}-label`}
                         column={entry.column}
                         registry={registry}
                         value={entry.value}
@@ -2295,7 +2324,7 @@ export function ResourceImportPage({
                               ? tr("source.scopeNeedsClient")
                               : tr("source.scopeAutoHint")}
                       </p>
-                    </label>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -2759,7 +2788,7 @@ export function ResourceImportPage({
                         ) : null}
                         {originalRow ? (
                           <div className="mt-3 rounded-xl border border-ui-border/30 bg-ui-surface/70 p-3">
-                            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ui-muted">
+                            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-ui-muted">
                               {tr("review.originalRow")}
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs">
@@ -2773,7 +2802,7 @@ export function ResourceImportPage({
                         ) : null}
                         {(row.related_nodes?.length ?? 0) > 0 ? (
                           <div className="mt-3 rounded-xl border border-ui-border/30 bg-ui-surface/70 p-3">
-                            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ui-muted">
+                            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-ui-muted">
                               {tr("review.relatedActions")}
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs">
@@ -2801,12 +2830,16 @@ export function ResourceImportPage({
                         ) : null}
                         <div className="mt-4 grid gap-3 md:grid-cols-2">
                           {fixableFields.map((descriptor) => (
-                            <label key={`${row.row_number}-${descriptor.targetField}`} className="space-y-2 text-sm">
-                              <span className="font-medium text-ui-ink">
+                            <div key={`${row.row_number}-${descriptor.targetField}`} className="space-y-2 text-sm">
+                              <span
+                                id={`${prefix}-row-${row.row_number}-${sanitizeTargetFieldForTestId(descriptor.targetField)}-label`}
+                                className="font-medium text-ui-ink"
+                              >
                                 {descriptor.isRelated && descriptor.nodeLabel ? `${descriptor.nodeLabel} / ` : ""}
                                 {descriptor.column.label ?? descriptor.column.key}
                               </span>
                               <ImportValueEditor
+                                labelId={`${prefix}-row-${row.row_number}-${sanitizeTargetFieldForTestId(descriptor.targetField)}-label`}
                                 column={descriptor.column}
                                 registry={registry}
                                 value={
@@ -2831,7 +2864,7 @@ export function ResourceImportPage({
                               <p className="text-xs text-ui-muted">
                                 {tr("review.rowFixScope", { row: row.row_number })}
                               </p>
-                            </label>
+                            </div>
                           ))}
                         </div>
                       </div>

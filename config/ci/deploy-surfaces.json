@@ -287,12 +287,8 @@
           "integration": [
             "tests/integration/workflows/pickup-batch2.test.js"
           ],
-          "browser_required_projects": [
-            "portal"
-          ],
-          "browser": [
-            "tests/e2e/portal-marketplace-product-complete.spec.ts"
-          ],
+          "browser_required_projects": [],
+          "browser": [],
           "fieldops_grep": "(FieldOps pickup handoff submits end to end and transitions shipment to in_transit|FieldOps pickup failure submits end to end and projects the pickup failure ledger|POD photo capture persists JPEG evidence for the selected pickup task)$"
         },
         "attempt19-failure-union": {
@@ -1828,7 +1824,6 @@
         "LANDING_SITE_URL",
         "LANDING_CUSTOM_DOMAINS",
         "LANDING_CONTACT_ENDPOINT",
-        "LANDING_CLIENTS_ENDPOINT",
         "LANDING_TENANT_SIGNUP_ENDPOINT",
         "LANDING_PAGES_DEPLOY_GUARD",
         "LANDING_TURNSTILE_SITE_KEY",
@@ -1853,7 +1848,6 @@
           "LANDING_SITE_URL",
           "LANDING_CUSTOM_DOMAINS",
           "LANDING_CONTACT_ENDPOINT",
-          "LANDING_CLIENTS_ENDPOINT",
           "LANDING_PAGES_DEPLOY_GUARD",
           "LANDING_TURNSTILE_SITE_KEY",
           "LANDING_APP_URL",

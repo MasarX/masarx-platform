@@ -33,6 +33,9 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         'scripts/ci-hosted/tasks.cjs',
         '.github/actions/ci-workspace-dependencies/action.yml',
         '.github/actions/ci-chromium/action.yml',
+        'scripts/ci-hosted/chromium-dependencies.cjs',
+        '.github/actions/ci-chromium-dependencies/action.yml',
+        '.github/actions/ci-verified-cache/action.yml',
         'config/ci/deploy-cli-contract.json',
         'scripts/edge/verify-label-renderer-preview.cjs',
         'scripts/edge/runtime-image-contract.cjs',
@@ -71,15 +74,47 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   expect(saveWorkspace.if).toContain("inputs.save == 'true'");
 });
 
-test('warms the verified Deno archive on pushes to main', () => {
+test('warms the verified Deno archive from main on push, schedule, and dispatch', () => {
   const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
   const writer = workflow.jobs.warm;
   expect(writer.if).toBe("github.ref == 'refs/heads/main'");
   expect(writer.steps.find(step => step.name === 'Populate the pinned Deno cache')).toEqual({
     name: 'Populate the pinned Deno cache',
-    if: "github.event_name == 'push'",
     uses: './.github/actions/pinned-deno',
     with: { save: 'true' },
+  });
+});
+
+test('warms Chromium system packages only on a main push or schedule', () => {
+  const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+  const deploy = yaml.parse(read('.github/workflows/deploy.yml'));
+  const writer = workflow.jobs.warm;
+  const setup = './.github/actions/ci-chromium-dependencies';
+  expect(writer.if).toBe("github.ref == 'refs/heads/main'");
+  expect(writer.steps.find(step => step.uses === setup)).toEqual({
+    name: 'Populate the verified Chromium dependency cache',
+    if: "github.event_name == 'push' || github.event_name == 'schedule'",
+    uses: setup,
+    with: { warm: 'true' },
+  });
+  const readers = Object.values(deploy.jobs).flatMap(job => job.steps ?? [])
+    .filter(step => step.name === 'Install lockfile-selected Chromium');
+  expect(readers).toHaveLength(5);
+  for (const reader of readers) {
+    expect(reader.uses).toBe(setup);
+    expect(reader.with).toBeUndefined();
+  }
+  const action = yaml.parse(read(setup + '/action.yml'));
+  expect(action.inputs.warm.default).toBe('false');
+  const [plan, cache] = action.runs.steps;
+  expect(plan.run).toBe('node scripts/ci-hosted/chromium-dependencies.cjs plan');
+  expect(cache.uses).toBe('./.github/actions/ci-verified-cache');
+  expect(cache.with).toEqual({
+    path: '${{ runner.temp }}/chromium-debs',
+    key: '${{ steps.deps.outputs.key }}',
+    run: 'node scripts/ci-hosted/chromium-dependencies.cjs install',
+    warm: '${{ inputs.warm }}',
+    'lookup-only': '${{ inputs.warm }}',
   });
 });
 

@@ -97,6 +97,7 @@ import {
 import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
 import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
+import { boundedMobileRead } from "./src/mobile-request-timeout";
 import {
   POD_POLICY_UNAVAILABLE_MESSAGE,
   resolveComposerIdentityRequired,
@@ -224,6 +225,7 @@ import {
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
+import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
 import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
@@ -2072,14 +2074,47 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   );
   const devicePolicyQuery = useQuery({
     queryKey: ["policy", "device_policy", stableStringify(mobileShellPolicyContext)],
-    queryFn: () => resolvePolicyRow(client, "resolve_device_policy", mobileShellPolicyContext),
+    queryFn: ({ signal }) => boundedMobileRead(
+      requestSignal => resolvePolicyRow(client, "resolve_device_policy", mobileShellPolicyContext, requestSignal),
+      publicConfig.devicePolicyTimeoutMs,
+      new Error("Device policy read timed out."),
+      signal,
+    ),
     enabled: authorizedThemeScope,
     staleTime: 5 * 60_000,
+    // Let the first attempt reach its deadline even when the device is offline.
+    networkMode: "always",
+    refetchOnWindowFocus: query => Platform.OS === "web" && query.state.status === "error" && query.state.data === undefined,
+    refetchOnReconnect: Platform.OS === "web",
   });
+  const { refetch: refetchDevicePolicy } = devicePolicyQuery;
+  const recoverDevicePolicy = authorizedThemeScope && devicePolicyQuery.isError && devicePolicyQuery.data === undefined;
+  React.useEffect(() => {
+    if (Platform.OS === "web" || !recoverDevicePolicy) return;
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active" && previousState !== "active") void refetchDevicePolicy({ cancelRefetch: false });
+      previousState = state;
+    });
+    return () => subscription.remove();
+  }, [recoverDevicePolicy, refetchDevicePolicy]);
+
+  const previousOnline = React.useRef<boolean | undefined>(undefined);
+  const devicePolicyOnline = network.state ? network.online : undefined;
+  React.useEffect(() => {
+    if (Platform.OS === "web" || devicePolicyOnline === undefined) return;
+    const reconnected = previousOnline.current === false && devicePolicyOnline;
+    previousOnline.current = devicePolicyOnline;
+    if (reconnected && recoverDevicePolicy) void refetchDevicePolicy({ cancelRefetch: false });
+  }, [devicePolicyOnline, recoverDevicePolicy, refetchDevicePolicy]);
+
   const displayPolicy = React.useMemo(
-    () => authorizedThemeScope
-      ? normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null)
-      : normalizeMobileDisplayPolicy(null),
+    () => !authorizedThemeScope
+      ? normalizeMobileDisplayPolicy(null)
+      // #1471: with no policy yet (pending, or failed after its retries) the tenant may force any theme, so only the default shows.
+      : devicePolicyQuery.data === undefined
+        ? { ...normalizeMobileDisplayPolicy(null), allowThemeSelect: false }
+        : normalizeMobileDisplayPolicy(asRecord(devicePolicyQuery.data).value ?? null),
     [authorizedThemeScope, devicePolicyQuery.data]
   );
 
@@ -2155,7 +2190,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (mobileShellPolicyQuery.isLoading) {
+      // #1471: hold only for the first attempt. Recovery keeps the locked default mounted.
+      if (mobileShellPolicyQuery.isLoading || (authorizedThemeScope && devicePolicyQuery.isPending &&
+          !devicePolicyQuery.isFetched && devicePolicyQuery.failureCount === 0)) {
         return (
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
@@ -2181,6 +2218,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
+          timeZone={ctxQuery.data.me.timezone}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
@@ -2245,7 +2283,10 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
   return (
     <FieldOpsStylesContext.Provider value={styles}>
       <ThemeProvider value={themeContextValue}>
-        {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        {/* #1440: the one web theme-color writer: the app theme, or the V2 theme while the V2 status bar reports it. */}
+        <MobileWebThemeColorHost appThemeColor={themeContextValue.tokens.color.pageBg}>
+          {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        </MobileWebThemeColorHost>
       </ThemeProvider>
     </FieldOpsStylesContext.Provider>
   );
@@ -6893,6 +6934,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               displayPolicy={displayPolicy}
               strings={strings}
               activeDriverShift={activeDriverShift}
+              timeZone={me.timezone}
               canStartShift={Boolean(deviceId && effectiveOnline)}
               isMutatingDriverShift={isMutatingDriverShift}
               onSetDiagnostics={async (next) => {
@@ -8701,6 +8743,7 @@ function MoreScreen({
   displayPolicy,
   strings,
   activeDriverShift,
+  timeZone,
   canStartShift,
   isMutatingDriverShift,
   onSetDiagnostics,
@@ -8764,6 +8807,7 @@ function MoreScreen({
     openedAt: string | null;
     branchId: string | null;
   } | null;
+  timeZone: string | null | undefined;
   canStartShift: boolean;
   isMutatingDriverShift: boolean;
   onSetDiagnostics: (next: boolean) => Promise<void>;
@@ -8908,7 +8952,7 @@ function MoreScreen({
 
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{strings.more.driverShift}</Text>
-        <ShiftSummaryScreen shift={activeDriverShift}
+        <ShiftSummaryScreen shift={activeDriverShift} locale={selectedLocaleMode} timeZone={timeZone}
           activeLabel={strings.more.activeShift} inactiveLabel={strings.more.noActiveShift}
           openedLabel={strings.more.shiftOpenedAt} textStyle={styles.noticeSubtext} />
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>

@@ -9,7 +9,7 @@ import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type V
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsDateTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
@@ -25,6 +25,8 @@ import {
   type MobileV2Theme,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
+import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
+import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -42,6 +44,8 @@ export interface MobileV2DriverShiftPanel {
   readonly isMutating: boolean;
   // null: the More screen shows the catalog device readiness for canStart.
   readonly readinessLabel: string | null;
+  // Set after a refused start or end; shown in the active language instead of readinessLabel.
+  readonly errorCode?: MobileV2SessionMessageCode | null;
   readonly deviceRegistrationFailed?: boolean;
   readonly onStartShift?: () => void;
   readonly onEndShift?: () => void;
@@ -56,12 +60,15 @@ export interface MobileV2LoaderSessionPanel {
   readonly canStart: boolean;
   readonly isMutating: boolean;
   readonly readinessLabel: string;
+  readonly errorCode?: MobileV2SessionMessageCode | null;
   readonly onStartSession?: () => void;
 }
 
 export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
+  /** Display zone from ui_me_v1; the shared formatter defaults to UTC. */
+  readonly timeZone?: string | null;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
   readonly onSelectTheme: (key: MobileV2ThemeKey) => void;
@@ -114,7 +121,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const t = strings.more;
-  const readinessText = (status: string): string => t.readiness.replace("{status}", () => status);
+  const readinessText = (status: string, errorCode?: MobileV2SessionMessageCode | null): string => {
+    const shown = errorCode != null ? getMobileV2SessionMessage(t, errorCode) : status;
+    return t.readiness.replace("{status}", () => shown);
+  };
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
@@ -320,7 +330,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     >
                       {props.driverShift.activeOpsSessionId !== null
                         ? shiftOpenedAt
-                          ? t.shiftActiveSince.replace("{time}", () => shiftOpenedAt)
+                          ? t.shiftActiveSince.replace("{time}", () => formatFieldOpsDateTime(shiftOpenedAt, locale, props.timeZone))
                           : t.activeShift
                         : t.noActiveShift}
                     </Text>
@@ -334,6 +344,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       {readinessText(
                         props.driverShift.readinessLabel ??
                           (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
+                        props.driverShift.errorCode,
                       )}
                     </Text>
                   </FxCol>
@@ -442,7 +453,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {readinessText(props.loaderSession.readinessLabel)}
+                      {readinessText(props.loaderSession.readinessLabel, props.loaderSession.errorCode)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -454,7 +465,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                   {props.loaderSession.bay !== null ? (
                     <FxChip theme={theme} tone="info" dense mono>
-                      {strings.loaderScan.bay.replace("{bay}", () => props.loaderSession!.bay ?? "")}
+                      {strings.loaderScan.bay.replace("{bay}", () => formatMobileV2Bay(props.loaderSession!.bay ?? "", props.locale))}
                     </FxChip>
                   ) : null}
                   {props.loaderSession.waveLabel !== null ? (

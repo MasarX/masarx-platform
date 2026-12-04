@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const yaml = require('yaml');
 
+const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 const root = path.resolve(__dirname, '../../..');
 const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
 const image = workflow.env.FIELDOPS_ANDROID_SYSTEM_IMAGE;
@@ -72,7 +73,6 @@ function installWithFixtures(badPackage, job = 'detox', cachedPackages = [], kee
       fs.mkdirSync(path.dirname(existingBuildTools), { recursive: true });
       fs.writeFileSync(existingBuildTools, 'runner copy');
     }
-    const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
     const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
       cwd: sdk,
       input: String.raw`
@@ -210,4 +210,44 @@ test('the persisted-writes leg restores the shared archives and keeps only verif
     keptArchives: misses.map(fixture => digest(fixture) + '.zip').sort(),
   });
   expect(result.output.match(/^downloaded .+$/gm)).toEqual(misses.map(fixture => 'downloaded ' + fixture));
+});
+
+const writesSteps = workflow.jobs['fixture-detox'].steps;
+const setup = writesSteps.find(step => step.id === 'backend');
+
+test.each([
+  [0, 0, 0],
+  [1, 0, 1],
+  [0, 124, 124],
+])('the writes setup waits for backend (%i) and emulator (%i) before building', (backendStatus, bootStatus, expected) => {
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
+    input: String.raw`
+timeout() {
+  [[ "$*" == '3m bash tests/e2e/fieldops-e2e-detox/boot-emulator.sh' ]]
+  printf 'emulator started\n'
+  return "$BOOT_STATUS"
+}
+node() {
+  printf '%s\n' "$*"
+  if [[ "$*" == 'scripts/ci-hosted/disposable-backend.cjs start' ]]; then
+    return "$BACKEND_STATUS"
+  fi
+}
+` + setup.run,
+    env: { ...process.env, BASH_ENV: '', BACKEND_STATUS: String(backendStatus), BOOT_STATUS: String(bootStatus) },
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(expected);
+  expect(result.stdout).toContain('emulator started');
+  expect(result.stdout).toContain('disposable-backend.cjs start');
+  expect(result.stdout.includes('fieldops-fixture.cjs seed')).toBe(backendStatus === 0);
+  expect(result.stdout.includes('fieldops-fixture.cjs attestation off')).toBe(backendStatus === 0);
+  expect(result.stdout.includes('fieldops-fixture.cjs onboard')).toBe(backendStatus === 0);
+  expect(result.stderr).toContain('Android emulator boot:');
+  expect(result.stderr).toContain('Disposable backend setup:');
+  expect(setup.run).toMatch(/\) &\nboot_pid=\$!/);
+  expect(writesSteps[writesSteps.indexOf(setup) + 1].run).toBe('bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh');
 });
