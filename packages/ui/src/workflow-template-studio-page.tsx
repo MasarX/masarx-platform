@@ -480,7 +480,7 @@ export async function WorkflowTemplateStudioPage({
           <TabsTrigger value="runs">
             <span className="flex items-center gap-2">
               {t("tabs.runs")}
-              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-[10px] text-ui-muted">
+              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-xs text-ui-muted">
                 {runsTabCount}
               </span>
             </span>
@@ -488,7 +488,7 @@ export async function WorkflowTemplateStudioPage({
           <TabsTrigger value="triggers">
             <span className="flex items-center gap-2">
               {t("tabs.triggers")}
-              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-[10px] text-ui-muted">
+              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-xs text-ui-muted">
                 {triggersTabCount}
               </span>
             </span>
@@ -496,7 +496,7 @@ export async function WorkflowTemplateStudioPage({
           <TabsTrigger value="overlaps">
             <span className="flex items-center gap-2">
               {t("tabs.overlaps")}
-              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-[10px] text-ui-muted">
+              <span className="rounded-full border border-ui-border bg-ui-surface px-2 py-0.5 text-xs text-ui-muted">
                 {overlapsCount}
               </span>
             </span>
@@ -518,7 +518,7 @@ export async function WorkflowTemplateStudioPage({
               className="space-y-2 text-sm text-ui-muted"
             >
               <p>{t("steps.unavailable")}</p>
-              <p className="text-xs text-ui-muted/70">{stepsError}</p>
+              <p className="text-xs text-ui-muted">{stepsError}</p>
             </div>
           ) : (
             <div
@@ -666,7 +666,7 @@ export async function WorkflowTemplateStudioPage({
             className="space-y-2 text-sm text-ui-muted"
           >
             <p>{t("template.unavailable")}</p>
-            <p className="text-xs text-ui-muted/70">{detailError}</p>
+            <p className="text-xs text-ui-muted">{detailError}</p>
           </div>
         ) : (
           <div
@@ -701,7 +701,7 @@ export async function WorkflowTemplateStudioPage({
               className="space-y-2 text-sm text-ui-muted"
             >
               <p>{t("runs.unavailable")}</p>
-              <p className="text-xs text-ui-muted/70">{runsError}</p>
+              <p className="text-xs text-ui-muted">{runsError}</p>
             </div>
           ) : (
             <div
@@ -758,7 +758,7 @@ export async function WorkflowTemplateStudioPage({
                   {scheduleTriggersError ? (
                     <div className="space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
                       <p>{t("triggers.schedules.unavailable")}</p>
-                      <p className="text-xs text-ui-muted/70">{scheduleTriggersError}</p>
+                      <p className="text-xs text-ui-muted">{scheduleTriggersError}</p>
                     </div>
                   ) : (
                     <WorkflowScheduleTriggersPanel
@@ -781,14 +781,14 @@ export async function WorkflowTemplateStudioPage({
                     {workflowTemplatesError ? (
                       <div className="space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
                         <p>{t("triggers.unavailable")}</p>
-                        <p className="text-xs text-ui-muted/70">{workflowTemplatesError}</p>
+                        <p className="text-xs text-ui-muted">{workflowTemplatesError}</p>
                       </div>
                     ) : null}
 
                     {incomingRunTriggersError || outgoingRunTriggersError ? (
                       <div className="space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
                         <p>{t("triggers.unavailable")}</p>
-                        <p className="text-xs text-ui-muted/70">
+                        <p className="text-xs text-ui-muted">
                           {incomingRunTriggersError ?? outgoingRunTriggersError}
                         </p>
                       </div>
@@ -814,7 +814,7 @@ export async function WorkflowTemplateStudioPage({
                       <p className="font-medium text-ui-ink">
                         {t("triggers.webhooks.title")}
                       </p>
-                      <p className="text-xs text-ui-muted/70">
+                      <p className="text-xs text-ui-muted">
                         {t("triggers.policyHint")}
                       </p>
                     </div>
@@ -857,7 +857,7 @@ export async function WorkflowTemplateStudioPage({
                     ) : webhookTriggersError ? (
                       <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
                         <p>{t("triggers.unavailable")}</p>
-                        <p className="text-xs text-ui-muted/70">{webhookTriggersError}</p>
+                        <p className="text-xs text-ui-muted">{webhookTriggersError}</p>
                       </div>
                     ) : (
                       <div className="mt-4 space-y-3">
@@ -950,7 +950,7 @@ export async function WorkflowTemplateStudioPage({
         {overlapsError ? (
           <div className="space-y-2 text-sm text-ui-muted">
             <p>{t("overlaps.unavailable")}</p>
-            <p className="text-xs text-ui-muted/70">{overlapsError}</p>
+            <p className="text-xs text-ui-muted">{overlapsError}</p>
           </div>
         ) : overlaps.length === 0 ? (
           <p className="text-sm text-ui-muted">{t("overlaps.empty")}</p>
@@ -958,7 +958,7 @@ export async function WorkflowTemplateStudioPage({
           <div className="space-y-3">
             <div className="space-y-1 text-xs text-ui-muted">
               <div>
-                {t("overlaps.badge", { count: String(overlapsCount) })}
+                {t("overlaps.badge", { count: overlapsCount })}
               </div>
               {detail?.steps_checksum ? (
                 <div>{t("overlaps.source", { value: String(detail.steps_checksum) })}</div>

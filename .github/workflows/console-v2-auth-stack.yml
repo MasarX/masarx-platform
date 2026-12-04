@@ -2,6 +2,7 @@ name: Console V2 Auth stack proof
 
 'on':
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/console-v2-auth*.yml'
       - 'scripts/ci-hosted/console-v2-auth-qualification.cjs'
@@ -24,9 +25,16 @@ env:
 
 jobs:
   stack:
+    if: ${{ !github.event.pull_request.draft }}
     name: Isolated Auth Supabase stack
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 7
+    env:
+      # See the stage maxima in ci-timings.json. The phase budgets include process
+      # termination and leave five seconds inside the proof step for reports.
+      AUTH_PROOF_DEPENDENCY_MS: '55000'
+      AUTH_PROOF_STACK_MS: '278000'
+      AUTH_PROOF_TEARDOWN_MS: '22000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +61,7 @@ jobs:
           package-manager-cache: false
       - name: Prove the qualification stack on the pinned source
         id: proof
+        timeout-minutes: 6
         shell: bash
         working-directory: candidate
         env:
@@ -70,5 +79,37 @@ jobs:
         with:
           name: console-v2-auth-stack-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Check evidence from a timed-out proof
+        id: timeout-proof
+        timeout-minutes: 1
+        working-directory: candidate
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ steps.pin.outputs.sha }}
+          CANDIDATE_TREE: ${{ steps.pin.outputs.tree }}
+          WORKFLOW_SHA: ${{ github.event.pull_request.head.sha }}
+          AUTH_PROOF_DEPENDENCY_MS: '6000'
+        run: |
+          export RUNNER_TEMP="$RUNNER_TEMP/console-auth-timeout"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '%s\n' '#!/bin/sh' 'exec sleep 30' > "$RUNNER_TEMP/bin/npm"
+          chmod +x "$RUNNER_TEMP/bin/npm"
+          status=0
+          PATH="$RUNNER_TEMP/bin:$PATH" GITHUB_SHA="$WORKFLOW_SHA" \
+            node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only || status=$?
+          [[ "$status" == 1 ]]
+          report="$RUNNER_TEMP/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json"
+          jq -e '.stages == {lockedDependencies:"FAIL",teardown:"PASS"}
+            and .failureReasons.lockedDependencies.step == "npmVersion"
+            and .failureReasons.lockedDependencies.code == "TIMEOUT_OR_LIMIT"' "$report"
+          grep -Fq '"code": "TIMEOUT_OR_LIMIT"' "$GITHUB_STEP_SUMMARY"
+      - name: Retain the timeout proof
+        if: ${{ !cancelled() && steps.timeout-proof.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-v2-auth-stack-timeout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/console-auth-timeout/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
           if-no-files-found: error
           retention-days: 1

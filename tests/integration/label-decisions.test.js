@@ -63,6 +63,7 @@ const waitForDecision = async (resourceId) => {
       [resourceId]
     );
     if (row) return row;
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the exact label decision.
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   return null;

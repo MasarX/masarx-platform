@@ -6,8 +6,6 @@ export const MOBILE_V2_DRIVER_SHIFT_START_READBACK_FAILED_MESSAGE =
   "Driver shift did not confirm the open session";
 export const MOBILE_V2_DRIVER_SHIFT_CLOSE_READBACK_FAILED_MESSAGE =
   "Driver shift did not confirm the closed session";
-export const MOBILE_V2_DRIVER_SHIFT_READINESS_BLOCKED_MESSAGE =
-  "Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift";
 
 export interface MobileV2ActiveDriverShift {
   readonly opsSessionId: string;

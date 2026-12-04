@@ -448,20 +448,6 @@ function resolveOperationDescription(match: OperationMatch) {
   return match.uiDescription ?? match.notes;
 }
 
-function formatOperationMatchError(error: unknown) {
-  if (!error) return "Unknown error";
-  if (typeof error === "string") return error.trim() || "Unknown error";
-  if (typeof error === "object" && "message" in error) {
-    const message = String((error as { message?: unknown }).message ?? "").trim();
-    if (message) return message;
-  }
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
-
 function sanitizeDocUrl(value: unknown) {
   if (typeof value !== "string") return null;
   return resolveTrustedOperationDocUrl(value);
@@ -543,7 +529,7 @@ function useOperationMatches(enabled: boolean, query: string) {
           }
         } catch (error) {
           if (!cancelled) {
-            setState({ matches: [], loading: false, error: formatOperationMatchError(error) });
+            setState({ matches: [], loading: false, error: formatUiError(error, createUiTranslator("ui.workflowStudio")("steps.builder.palette.unavailableDetail")) });
           }
         }
       })();
@@ -1409,7 +1395,7 @@ export function WorkflowTemplateStepsBuilder({
     [t]
   );
   const metadataErrorAlert = metadataValidationError ? (
-    <div className="rounded-lg border border-[rgb(var(--ui-danger)/0.35)] bg-[rgb(var(--ui-danger)/0.08)] px-3 py-2 text-[11px] leading-5 text-[rgb(var(--ui-danger))]">
+    <div className="rounded-lg border border-[rgb(var(--ui-danger)/0.35)] bg-[rgb(var(--ui-danger)/0.08)] px-3 py-2 text-xs leading-5 text-[rgb(var(--ui-danger))]">
       {metadataValidationError}
     </div>
   ) : null;
@@ -2935,7 +2921,7 @@ export function WorkflowTemplateStepsBuilder({
               <div className="flex items-center gap-1">
                 <Badge
                   tone={hasOrderChanges ? "warning" : "neutral"}
-                  className="px-2 py-0.5 text-[10px]"
+                  className="px-2 py-0.5 text-xs"
                 >
                   {hasOrderChanges
                     ? t("steps.builder.status.unsaved")
@@ -2958,7 +2944,7 @@ export function WorkflowTemplateStepsBuilder({
                   </TooltipTrigger>
                   <TooltipContent>
                     {t("steps.builder.undo")}{" "}
-                    <span className="ms-2 font-mono text-[11px] text-ui-muted">
+                    <span className="ms-2 font-mono text-xs text-ui-muted">
                       {formatShortcutLabel(ORDER_UNDO_SHORTCUT)}
                     </span>
                   </TooltipContent>
@@ -2980,7 +2966,7 @@ export function WorkflowTemplateStepsBuilder({
                   </TooltipTrigger>
                   <TooltipContent>
                     {t("steps.builder.redo")}{" "}
-                    <span className="ms-2 font-mono text-[11px] text-ui-muted">
+                    <span className="ms-2 font-mono text-xs text-ui-muted">
                       {formatShortcutLabel(ORDER_REDO_SHORTCUT)}
                     </span>
                   </TooltipContent>
@@ -3076,17 +3062,17 @@ export function WorkflowTemplateStepsBuilder({
                           {stepEditorRunStatusLabel ? (
                             <Badge
                               tone={stepEditorRunTone}
-                              className="px-2 py-0.5 text-[10px]"
+                              className="px-2 py-0.5 text-xs"
                             >
                               {stepEditorRunStatusLabel}
                             </Badge>
                           ) : null}
                           {stepEditorRunDuration ? (
-                            <span className="text-[10px] text-ui-muted">
+                            <span className="text-xs text-ui-muted">
                               {stepEditorRunDuration}
                             </span>
                           ) : null}
-                          <span className="text-[10px] text-ui-muted/70">
+                          <span className="text-xs text-ui-muted">
                             {formatIdValue(runPreviewId)}
                           </span>
                         </div>
@@ -3095,7 +3081,7 @@ export function WorkflowTemplateStepsBuilder({
                             <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                               {t("steps.flow.runPreview.lastError")}
                             </summary>
-                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ui-paper p-2 text-[11px] leading-5 text-ui-ink">
+                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
                               {stepEditorRunLastError}
                             </pre>
                           </details>
@@ -3106,7 +3092,7 @@ export function WorkflowTemplateStepsBuilder({
                             <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                               {t("steps.flow.runPreview.operationResult")}
                             </summary>
-                            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-[11px] leading-5 text-ui-ink">
+                            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
                               {formatPrettyJson(stepEditorRunOperationResult)}
                             </pre>
                           </details>
@@ -3115,7 +3101,7 @@ export function WorkflowTemplateStepsBuilder({
                           <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                             {t("steps.flow.runPreview.raw")}
                           </summary>
-                          <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-[11px] leading-5 text-ui-ink">
+                          <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
                             {stepEditorRunRawJson}
                           </pre>
                         </details>
@@ -3241,22 +3227,22 @@ export function WorkflowTemplateStepsBuilder({
                   </span>
                   {routingDirty ? (
                     routingHasError ? (
-                      <Badge tone="danger" className="px-2 py-0.5 text-[10px]">
+                      <Badge tone="danger" className="px-2 py-0.5 text-xs">
                         {t("steps.builder.editor.routing.status.invalid")}
                       </Badge>
                     ) : (
-                      <Badge tone="success" className="px-2 py-0.5 text-[10px]">
+                      <Badge tone="success" className="px-2 py-0.5 text-xs">
                         {t("steps.builder.editor.routing.status.valid")}
                       </Badge>
                     )
                   ) : null}
                 </summary>
                 <div className="mt-3 space-y-3">
-                  <p className="text-[11px] leading-5 text-ui-muted">
+                  <p className="text-xs leading-5 text-ui-muted">
                     {t("steps.builder.editor.routing.description")}
                   </p>
                   <div className="space-y-2">
-                    <label className="text-[11px] font-medium text-ui-muted">
+                    <label className="text-xs font-medium text-ui-muted">
                       {t("steps.builder.editor.routing.fields.condition")}
                     </label>
                     <Textarea
@@ -3268,11 +3254,11 @@ export function WorkflowTemplateStepsBuilder({
                         "steps.builder.editor.routing.fields.conditionPlaceholder"
                       )}
                       readOnly={!writeAllowed || stepEditorPending}
-                      className="min-h-28 font-mono text-[11px] leading-5"
+                      className="min-h-28 font-mono text-xs leading-5"
                       data-testid={stepEditorRoutingConditionTestId}
                     />
                     {routingConditionError ? (
-                      <div className="rounded-lg border border-[rgb(var(--ui-danger)/0.35)] bg-[rgb(var(--ui-danger)/0.08)] px-3 py-2 text-[11px] leading-5 text-[rgb(var(--ui-danger))]">
+                      <div className="rounded-lg border border-[rgb(var(--ui-danger)/0.35)] bg-[rgb(var(--ui-danger)/0.08)] px-3 py-2 text-xs leading-5 text-[rgb(var(--ui-danger))]">
                         {routingConditionError}
                       </div>
                     ) : null}
@@ -3321,7 +3307,7 @@ export function WorkflowTemplateStepsBuilder({
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <label className="text-[11px] font-medium text-ui-muted">
+                      <label className="text-xs font-medium text-ui-muted">
                         {t("steps.builder.editor.routing.fields.nextOperation")}
                       </label>
                       <Input
@@ -3350,7 +3336,7 @@ export function WorkflowTemplateStepsBuilder({
                       {routingNextOperationTargets.targetOperationName ? (
                         routingNextOperationTargets.matched.length === 1 ? (
                           <div
-                            className="text-[11px] leading-5 text-ui-muted"
+                            className="text-xs leading-5 text-ui-muted"
                             data-testid={stepEditorRoutingNextOperationHintTestId}
                           >
                             {routingNextOperationTargets.matched[0]?.stepId ===
@@ -3366,7 +3352,7 @@ export function WorkflowTemplateStepsBuilder({
                           </div>
                         ) : routingNextOperationTargets.matched.length > 1 ? (
                           <div
-                            className="text-[11px] leading-5 text-ui-muted"
+                            className="text-xs leading-5 text-ui-muted"
                             data-testid={stepEditorRoutingNextOperationHintTestId}
                           >
                             {t("steps.builder.editor.routing.hints.nextOperationMultiple", {
@@ -3377,7 +3363,7 @@ export function WorkflowTemplateStepsBuilder({
                           </div>
                         ) : (
                           <div
-                            className="text-[11px] leading-5 text-ui-muted"
+                            className="text-xs leading-5 text-ui-muted"
                             data-testid={stepEditorRoutingNextOperationHintTestId}
                           >
                             {t("steps.builder.editor.routing.hints.nextOperationMissing")}
@@ -3386,7 +3372,7 @@ export function WorkflowTemplateStepsBuilder({
                       ) : null}
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[11px] font-medium text-ui-muted">
+                      <label className="text-xs font-medium text-ui-muted">
                         {t("steps.builder.editor.routing.fields.nextPriority")}
                       </label>
                       <Input
@@ -3403,13 +3389,13 @@ export function WorkflowTemplateStepsBuilder({
                         data-testid={stepEditorRoutingNextPriorityTestId}
                       />
                       {routingNextPriorityError ? (
-                        <div className="text-[11px] leading-5 text-[rgb(var(--ui-danger))]">
+                        <div className="text-xs leading-5 text-[rgb(var(--ui-danger))]">
                           {routingNextPriorityError}
                         </div>
                       ) : null}
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[11px] font-medium text-ui-muted">
+                      <label className="text-xs font-medium text-ui-muted">
                         {t("steps.builder.editor.routing.fields.nextDelay")}
                       </label>
                       <Input
@@ -3424,7 +3410,7 @@ export function WorkflowTemplateStepsBuilder({
                         data-testid={stepEditorRoutingNextDelayTestId}
                       />
                       {routingNextDelayError ? (
-                        <div className="text-[11px] leading-5 text-[rgb(var(--ui-danger))]">
+                        <div className="text-xs leading-5 text-[rgb(var(--ui-danger))]">
                           {routingNextDelayError}
                         </div>
                       ) : null}
@@ -3446,33 +3432,33 @@ export function WorkflowTemplateStepsBuilder({
                   </span>
                   {metadataDirty ? (
                     metadataValidationError ? (
-                      <Badge tone="danger" className="px-2 py-0.5 text-[10px]">
+                      <Badge tone="danger" className="px-2 py-0.5 text-xs">
                         {t("steps.builder.editor.metadata.status.invalid")}
                       </Badge>
                     ) : metadataSchemaPending ? (
-                      <Badge tone="info" className="px-2 py-0.5 text-[10px]">
+                      <Badge tone="info" className="px-2 py-0.5 text-xs">
                         {t("steps.builder.editor.metadata.status.loading")}
                       </Badge>
                     ) : (
-                      <Badge tone="success" className="px-2 py-0.5 text-[10px]">
+                      <Badge tone="success" className="px-2 py-0.5 text-xs">
                         {t("steps.builder.editor.metadata.status.valid")}
                       </Badge>
                     )
                   ) : null}
                 </summary>
                 <div className="mt-3 space-y-2">
-                  <p className="text-[11px] leading-5 text-ui-muted">
+                  <p className="text-xs leading-5 text-ui-muted">
                     {t("steps.builder.editor.metadata.description")}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[11px] font-medium text-ui-muted">
+                    <div className="text-xs font-medium text-ui-muted">
                       {t("steps.builder.editor.metadata.modeLabel")}
                     </div>
                     <div className="inline-flex items-center rounded-lg border border-ui-border bg-ui-surface p-1">
                       <button
                         type="button"
                         className={cn(
-                          "rounded-md px-3 py-1 text-[11px] font-medium transition",
+                          "rounded-md px-3 py-1 text-xs font-medium transition",
                           stepEditorMetadataMode === "form"
                             ? "bg-ui-paper text-ui-ink shadow-sm"
                             : "text-ui-muted hover:bg-ui-highlight/70 hover:text-ui-ink"
@@ -3487,7 +3473,7 @@ export function WorkflowTemplateStepsBuilder({
                       <button
                         type="button"
                         className={cn(
-                          "rounded-md px-3 py-1 text-[11px] font-medium transition",
+                          "rounded-md px-3 py-1 text-xs font-medium transition",
                           stepEditorMetadataMode === "json"
                             ? "bg-ui-paper text-ui-ink shadow-sm"
                             : "text-ui-muted hover:bg-ui-highlight/70 hover:text-ui-ink"
@@ -3503,7 +3489,7 @@ export function WorkflowTemplateStepsBuilder({
                   </div>
                   {metadataSchemaPending ? (
                     <div
-                      className="text-[11px] leading-5 text-ui-muted"
+                      className="text-xs leading-5 text-ui-muted"
                       data-testid={stepEditorMetadataSchemaLoadingTestId}
                     >
                       {t("steps.builder.editor.metadata.schemaLoading")}
@@ -3535,7 +3521,7 @@ export function WorkflowTemplateStepsBuilder({
                         onChange={(event) => setStepEditorMetadataText(event.target.value)}
                         placeholder={t("steps.builder.editor.metadata.placeholder")}
                         readOnly={!writeAllowed || stepEditorPending}
-                        className="min-h-40 font-mono text-[11px] leading-5"
+                        className="min-h-40 font-mono text-xs leading-5"
                         data-testid={stepEditorMetadataTextTestId}
                       />
                     </>
@@ -3702,7 +3688,7 @@ export function WorkflowTemplateStepsBuilder({
                     <div className="font-medium text-ui-ink">
                       {t("steps.builder.palette.unavailable")}
                     </div>
-                    <div className="mt-1 text-[11px] text-ui-muted/80">
+                    <div className="mt-1 text-xs text-ui-muted">
                       {operationMatches.error}
                     </div>
                   </div>
@@ -3712,7 +3698,7 @@ export function WorkflowTemplateStepsBuilder({
                   </div>
                 ) : operationMatches.matches.length > 0 ? (
                   <div className="max-h-48 overflow-y-auto">
-                    <div className="px-2 py-1 text-[10px] font-medium tracking-wide text-ui-muted">
+                    <div className="px-2 py-1 text-xs font-medium tracking-wide text-ui-muted">
                       {operationName.trim()
                         ? t("steps.builder.add.matches")
                         : t("steps.builder.add.suggestions")}
@@ -3741,12 +3727,12 @@ export function WorkflowTemplateStepsBuilder({
                             <span className="block truncate font-medium">
                               {resolveOperationLabel(match)}
                             </span>
-                            <span className="block truncate font-mono text-[11px] text-ui-muted">
+                            <span className="block truncate font-mono text-xs text-ui-muted">
                               {match.handlerKey}
                             </span>
                             {resolveOperationDescription(match) ? (
                               <span
-                                className="block text-[11px] leading-4 text-ui-muted/80"
+                                className="block text-xs leading-4 text-ui-muted"
                                 style={operationMatchNotesStyle}
                               >
                                 {resolveOperationDescription(match)}
@@ -3756,7 +3742,7 @@ export function WorkflowTemplateStepsBuilder({
                           <div className="shrink-0 space-y-2 pt-0.5 text-right">
                             {match.docUrl ? (
                               <a
-                                className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
+                                className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
                                 href={match.docUrl}
                                 target="_blank"
                                 rel="noreferrer noopener"
@@ -3765,7 +3751,7 @@ export function WorkflowTemplateStepsBuilder({
                                 <ExternalLinkIcon className="h-3 w-3" />
                               </a>
                             ) : null}
-                            <span className="inline-flex rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                            <span className="inline-flex rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                               {t("steps.builder.add.quickAdd")}
                             </span>
                           </div>
@@ -3902,7 +3888,7 @@ export function WorkflowTemplateStepsBuilder({
           {scheduleTriggersError ? (
             <div className="space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
               <p>{t("triggers.schedules.unavailable")}</p>
-              <p className="text-xs text-ui-muted/70">{scheduleTriggersError}</p>
+              <p className="text-xs text-ui-muted">{scheduleTriggersError}</p>
             </div>
           ) : resolvedScheduleTriggers ? (
             <WorkflowScheduleTriggersPanel
@@ -3922,10 +3908,10 @@ export function WorkflowTemplateStepsBuilder({
               <div className="space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
                 <p>{t("triggers.unavailable")}</p>
                 {workflowTemplatesError ? (
-                  <p className="text-xs text-ui-muted/70">{workflowTemplatesError}</p>
+                  <p className="text-xs text-ui-muted">{workflowTemplatesError}</p>
                 ) : null}
                 {workflowRunTriggersError ? (
-                  <p className="text-xs text-ui-muted/70">{workflowRunTriggersError}</p>
+                  <p className="text-xs text-ui-muted">{workflowRunTriggersError}</p>
                 ) : null}
               </div>
             </div>
@@ -3948,7 +3934,7 @@ export function WorkflowTemplateStepsBuilder({
           <div className="border-t border-ui-border/60 pt-6">
             <div className="space-y-1 text-sm text-ui-muted">
               <p className="font-medium text-ui-ink">{t("triggers.webhooks.title")}</p>
-              <p className="text-xs text-ui-muted/70">{t("triggers.policyHint")}</p>
+              <p className="text-xs text-ui-muted">{t("triggers.policyHint")}</p>
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -3985,7 +3971,7 @@ export function WorkflowTemplateStepsBuilder({
             ) : webhookTriggersError ? (
               <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
                 <p>{t("triggers.unavailable")}</p>
-                <p className="text-xs text-ui-muted/70">{webhookTriggersError}</p>
+                <p className="text-xs text-ui-muted">{webhookTriggersError}</p>
               </div>
             ) : resolvedTriggers && resolvedTriggers.length > 0 ? (
               <div className="mt-4 space-y-2">
@@ -4116,7 +4102,7 @@ export function WorkflowTemplateStepsBuilder({
                           {statusLabel ? (
                             <Badge
                               tone={resolveRunStepTone(rawStatus)}
-                              className="px-2 py-0.5 text-[10px]"
+                              className="px-2 py-0.5 text-xs"
                             >
                               {statusLabel}
                             </Badge>
@@ -4135,7 +4121,7 @@ export function WorkflowTemplateStepsBuilder({
                         </div>
                       </div>
                       {runInspectorDetailError ? (
-                        <p className="text-xs text-ui-muted/70">{runInspectorDetailError}</p>
+                        <p className="text-xs text-ui-muted">{runInspectorDetailError}</p>
                       ) : runInspectorDetailPending ? (
                         <p className="text-xs text-ui-muted">
                           {t("steps.flow.runInspector.loading")}
@@ -4353,12 +4339,12 @@ export function WorkflowTemplateStepsBuilder({
 	                                          {stepStatusLabel ? (
 	                                            <Badge
 	                                              tone={resolveRunStepTone(stepStatus)}
-	                                              className="px-2 py-0.5 text-[10px]"
+	                                              className="px-2 py-0.5 text-xs"
 	                                            >
 	                                              {stepStatusLabel}
 	                                            </Badge>
 	                                          ) : null}
-	                                          <span className="font-mono text-[11px] text-ui-muted">
+	                                          <span className="font-mono text-xs text-ui-muted">
 	                                            {t("steps.flow.runInspector.steps.index", {
 	                                              index:
 	                                                normalizedSeq === null
@@ -4367,7 +4353,7 @@ export function WorkflowTemplateStepsBuilder({
 	                                            })}
 	                                          </span>
 	                                          {duration ? (
-	                                            <span className="text-[10px] text-ui-muted">
+	                                            <span className="text-xs text-ui-muted">
 	                                              {duration}
 	                                            </span>
 	                                          ) : null}
@@ -4376,7 +4362,7 @@ export function WorkflowTemplateStepsBuilder({
 	                                          {renderedTitle}
 	                                        </div>
 	                                        {opName ? (
-	                                          <div className="truncate font-mono text-[11px] text-ui-muted">
+	                                          <div className="truncate font-mono text-xs text-ui-muted">
 	                                            {opName}
 	                                          </div>
 	                                        ) : null}
@@ -4790,7 +4776,7 @@ export function WorkflowTemplateStepsBuilder({
             <div className="text-xs font-semibold text-ui-ink">
               {t("steps.builder.palette.title")}
             </div>
-            <div className="text-[10px] text-ui-muted">
+            <div className="text-xs text-ui-muted">
               {t("steps.builder.palette.hint")}
             </div>
           </div>
@@ -4811,7 +4797,7 @@ export function WorkflowTemplateStepsBuilder({
                   <div className="font-medium text-ui-ink">
                     {t("steps.builder.palette.unavailable")}
                   </div>
-                  <div className="mt-1 text-[11px] text-ui-muted/80">
+                  <div className="mt-1 text-xs text-ui-muted">
                     {paletteMatches.error}
                   </div>
                 </div>
@@ -4821,7 +4807,7 @@ export function WorkflowTemplateStepsBuilder({
                 </div>
               ) : paletteMatches.matches.length > 0 ? (
                 <>
-                  <div className="px-2 py-1 text-[10px] font-medium tracking-wide text-ui-muted">
+                  <div className="px-2 py-1 text-xs font-medium tracking-wide text-ui-muted">
                     {paletteQuery.trim()
                       ? t("steps.builder.add.matches")
                       : t("steps.builder.add.suggestions")}
@@ -4852,12 +4838,12 @@ export function WorkflowTemplateStepsBuilder({
                           <span className="block truncate font-medium">
                             {resolveOperationLabel(match)}
                           </span>
-                          <span className="block truncate font-mono text-[11px] text-ui-muted">
+                          <span className="block truncate font-mono text-xs text-ui-muted">
                             {match.handlerKey}
                           </span>
                           {resolveOperationDescription(match) ? (
                             <span
-                              className="block text-[11px] leading-4 text-ui-muted/80"
+                              className="block text-xs leading-4 text-ui-muted"
                               style={operationMatchNotesStyle}
                             >
                               {resolveOperationDescription(match)}
@@ -4867,7 +4853,7 @@ export function WorkflowTemplateStepsBuilder({
                         <div className="shrink-0 space-y-2 pt-0.5 text-right">
                           {match.docUrl ? (
                             <a
-                              className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
+                              className={`inline-flex items-center justify-center gap-1 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted transition hover:bg-ui-highlight/70 hover:text-ui-ink ${focusRingClasses}`}
                               href={match.docUrl}
                               target="_blank"
                               rel="noreferrer noopener"
@@ -4876,7 +4862,7 @@ export function WorkflowTemplateStepsBuilder({
                               <ExternalLinkIcon className="h-3 w-3" />
                             </a>
                           ) : null}
-                          <span className="inline-flex rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                          <span className="inline-flex rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                             {t("steps.builder.add.quickAdd")}
                           </span>
                         </div>
@@ -4892,7 +4878,7 @@ export function WorkflowTemplateStepsBuilder({
                       <div className="space-y-2">
                         {grouped.groups.map((group) => (
                           <div key={group.id} className="space-y-1">
-                            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-ui-muted">
+                            <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-ui-muted">
                               {group.label}
                             </div>
                             <div className="space-y-1">
@@ -4959,7 +4945,7 @@ export function WorkflowTemplateStepsBuilder({
                   className="mr-auto flex flex-wrap items-center gap-2"
                   data-testid={flowConnectBannerTestId}
                 >
-                  <Badge tone="warning" className="px-2 py-0.5 text-[10px]">
+                  <Badge tone="warning" className="px-2 py-0.5 text-xs">
                     {t("steps.flow.connect.mode.badge")}
                   </Badge>
                   <span className="text-xs text-ui-muted">
@@ -5049,7 +5035,7 @@ export function WorkflowTemplateStepsBuilder({
                     </TooltipTrigger>
                     <TooltipContent>
                       {t("steps.flow.zoom.out")}{" "}
-                      <span className="ms-2 font-mono text-[11px] text-ui-muted">
+                      <span className="ms-2 font-mono text-xs text-ui-muted">
                         {formatShortcutLabel(FLOW_ZOOM_OUT_SHORTCUT)}
                       </span>
                     </TooltipContent>
@@ -5073,7 +5059,7 @@ export function WorkflowTemplateStepsBuilder({
                     </TooltipTrigger>
                     <TooltipContent>
                       {t("steps.flow.zoom.reset")}{" "}
-                      <span className="ms-2 font-mono text-[11px] text-ui-muted">
+                      <span className="ms-2 font-mono text-xs text-ui-muted">
                         {formatShortcutLabel(FLOW_ZOOM_RESET_SHORTCUT)}
                       </span>
                     </TooltipContent>
@@ -5095,7 +5081,7 @@ export function WorkflowTemplateStepsBuilder({
                     </TooltipTrigger>
                     <TooltipContent>
                       {t("steps.flow.zoom.in")}{" "}
-                      <span className="ms-2 font-mono text-[11px] text-ui-muted">
+                      <span className="ms-2 font-mono text-xs text-ui-muted">
                         {formatShortcutLabel(FLOW_ZOOM_IN_SHORTCUT)}
                       </span>
                     </TooltipContent>
@@ -5244,7 +5230,7 @@ export function WorkflowTemplateStepsBuilder({
                                   y={labelY}
                                   textAnchor="middle"
                                   dominantBaseline="middle"
-                                  className="text-[10px] font-medium"
+                                  className="text-xs font-medium"
                                   style={{
                                     fill: edge.hasConditionJsonlogic
                                       ? "rgb(var(--ui-info))"
@@ -5314,37 +5300,37 @@ export function WorkflowTemplateStepsBuilder({
                           <a href={resolvedOverlapsHref} className="shrink-0">
                             <Badge
                               tone="warning"
-                              className="px-2 py-0.5 text-[10px]"
+                              className="px-2 py-0.5 text-xs"
                             >
-                              {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                              {t("overlaps.badge", { count: resolvedOverlapCount })}
                             </Badge>
                           </a>
                         ) : (
                           <Badge
                             tone="warning"
-                            className="px-2 py-0.5 text-[10px]"
+                            className="px-2 py-0.5 text-xs"
                           >
-                            {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                            {t("overlaps.badge", { count: resolvedOverlapCount })}
                           </Badge>
                         )
                       ) : null}
-                      <div className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                      <div className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                         {resolvedTriggerCount}
                       </div>
                     </div>
                   </div>
                   <div className="mt-3 space-y-1 text-xs text-ui-muted">
-                    <div className="text-[10px] text-ui-muted/70">
+                    <div className="text-xs text-ui-muted">
                       {t("triggers.schedules.count", {
                         count: String(resolvedScheduleTriggersCount),
                       })}
                     </div>
-                    <div className="text-[10px] text-ui-muted/70">
+                    <div className="text-xs text-ui-muted">
                       {t("triggers.workflowRuns.count", {
                         count: String(resolvedWorkflowRunTriggersCount),
                       })}
                     </div>
-                    <div className="text-[10px] text-ui-muted/70">
+                    <div className="text-xs text-ui-muted">
                       {t("triggers.matches", { count: String(resolvedWebhookTriggersCount) })}
                     </div>
                     {resolvedTriggers.length > 0 ? (
@@ -5382,7 +5368,7 @@ export function WorkflowTemplateStepsBuilder({
                           ))}
                       </>
                     ) : (
-                      <div className="text-[10px] text-ui-muted/70">
+                      <div className="text-xs text-ui-muted">
                         {t("triggers.empty")}
                       </div>
                     )}
@@ -5729,7 +5715,7 @@ export function WorkflowTemplateStepsBuilder({
                           {runStatusLabel ? (
                             <Badge
                               tone={runTone}
-                              className="px-2 py-0.5 text-[10px]"
+                              className="px-2 py-0.5 text-xs"
                             >
                               {runStatusLabel}
                             </Badge>
@@ -5741,12 +5727,12 @@ export function WorkflowTemplateStepsBuilder({
                             </div>
                           )}
                           {runDuration ? (
-                            <span className="truncate text-[10px] text-ui-muted">
+                            <span className="truncate text-xs text-ui-muted">
                               {runDuration}
                             </span>
                           ) : null}
                         </div>
-                        <div className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                        <div className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                           {index + 1}
                         </div>
                       </div>
@@ -5755,7 +5741,7 @@ export function WorkflowTemplateStepsBuilder({
                           <div className="truncate text-sm font-semibold text-ui-ink">
                             {labelFromKey(title)}
                           </div>
-                          <div className="truncate font-mono text-[11px] text-ui-muted">
+                          <div className="truncate font-mono text-xs text-ui-muted">
                             {title}
                           </div>
                         </div>
@@ -5792,7 +5778,7 @@ export function WorkflowTemplateStepsBuilder({
                             {writeAllowed ? (
                               <button
                                 type="button"
-                                className={`shrink-0 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted hover:text-ui-ink ${focusRingClasses}`}
+                                className={`shrink-0 rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted hover:text-ui-ink ${focusRingClasses}`}
                                 onClick={handleClearNextOperation(normalizedRowId)}
                                 aria-label={t("steps.flow.connect.clear")}
                                 data-testid={clearNextTestId}
@@ -5805,7 +5791,7 @@ export function WorkflowTemplateStepsBuilder({
                         {nextOperationRouting.hint ? (
                           <Badge
                             tone={nextOperationRouting.tone ?? "neutral"}
-                            className="max-w-full truncate px-2 py-0.5 text-[10px]"
+                            className="max-w-full truncate px-2 py-0.5 text-xs"
                             title={nextOperationRouting.hint}
                             data-testid={
                               resolvedTestIdPrefix
@@ -5869,7 +5855,7 @@ export function WorkflowTemplateStepsBuilder({
                           <div className="h-px w-8 bg-ui-border" />
                         </div>
                         {transition ? (
-                          <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                          <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                             {transition}
                           </span>
                         ) : null}
@@ -5988,7 +5974,7 @@ export function WorkflowTemplateStepsBuilder({
               >
                 <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
                   <div className="h-3 w-3 rounded-full border border-ui-border bg-ui-surface" />
-                  <div className="absolute -bottom-2 text-[10px] font-medium text-ui-muted">
+                  <div className="absolute -bottom-2 text-xs font-medium text-ui-muted">
                     {index + 1}
                   </div>
                 </div>
@@ -5998,17 +5984,17 @@ export function WorkflowTemplateStepsBuilder({
                       <div className="truncate text-sm font-semibold text-ui-ink">
                         {labelFromKey(title)}
                       </div>
-                      <div className="truncate font-mono text-[11px] text-ui-muted">
+                      <div className="truncate font-mono text-xs text-ui-muted">
                         {title}
                       </div>
                     </div>
                     {transition ? (
-                      <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                      <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                         {transition}
                       </span>
                     ) : null}
                     {enabled ? (
-                      <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-[10px] text-ui-muted">
+                      <span className="rounded-full border border-ui-border bg-ui-paper px-2 py-0.5 text-xs text-ui-muted">
                         {t("steps.builder.badges.enabled", { value: enabled })}
                       </span>
                     ) : null}
@@ -6021,7 +6007,7 @@ export function WorkflowTemplateStepsBuilder({
                   {nextOperationRouting.hint ? (
                     <Badge
                       tone={nextOperationRouting.tone ?? "neutral"}
-                      className="max-w-full truncate px-2 py-0.5 text-[10px]"
+                      className="max-w-full truncate px-2 py-0.5 text-xs"
                       title={nextOperationRouting.hint}
                       data-testid={
                         resolvedTestIdPrefix

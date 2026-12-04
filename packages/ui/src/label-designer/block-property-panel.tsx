@@ -27,7 +27,7 @@ function numField(
 ) {
   return (
     <div className="space-y-0.5">
-      <label className="text-[10px] font-medium tracking-wide text-ui-muted" htmlFor={id}>
+      <label className="text-xs font-medium tracking-wide text-ui-muted" htmlFor={id}>
         {label}
       </label>
       <Input
@@ -53,7 +53,7 @@ function textField(
 ) {
   return (
     <div className="space-y-0.5">
-      <label className="text-[10px] font-medium tracking-wide text-ui-muted" htmlFor={id}>
+      <label className="text-xs font-medium tracking-wide text-ui-muted" htmlFor={id}>
         {label}
       </label>
       <Input
@@ -80,7 +80,7 @@ function QualityBadge({ quality }: { quality: "ok" | "at_risk" | "unscannable" }
     unscannable: t("barcodeQualityBad"),
   };
   return (
-    <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${colors[quality]}`}>
+    <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ${colors[quality]}`}>
       {labels[quality]}
     </span>
   );
@@ -90,7 +90,7 @@ function ValidationBadge({ valid }: { valid: boolean }) {
   const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
   return (
     <span
-      className={`inline-block rounded px-1 py-0.5 text-[10px] font-medium ${
+      className={`inline-block rounded px-1 py-0.5 text-xs font-medium ${
         valid ? "bg-[rgb(var(--ui-success)/0.12)] text-ui-ink" : "bg-[rgb(var(--ui-danger)/0.12)] text-ui-ink"
       }`}
     >
@@ -130,13 +130,13 @@ export function BlockPropertyPanel({
         </span>
         <div className="flex items-center gap-1">
           {quality ? <QualityBadge quality={quality} /> : null}
-          <span className="text-[10px] text-ui-muted">#{blockIndex}</span>
+          <span className="text-xs text-ui-muted">#{blockIndex}</span>
         </div>
       </div>
 
       {/* Lock toggle */}
       <div className="flex items-center gap-2">
-        <label className="flex items-center gap-1 text-[10px] text-ui-muted">
+        <label className="flex items-center gap-1 text-xs text-ui-muted">
           <input
             type="checkbox"
             checked={block.locked ?? false}
@@ -185,7 +185,7 @@ export function BlockPropertyPanel({
           />
           <div className="grid grid-cols-3 gap-2">
             <div className="space-y-0.5">
-              <label className="text-[10px] font-medium tracking-wide text-ui-muted" htmlFor={id("align")}>
+              <label className="text-xs font-medium tracking-wide text-ui-muted" htmlFor={id("align")}>
                 {t("align")}
               </label>
               <Select
@@ -200,7 +200,7 @@ export function BlockPropertyPanel({
               </Select>
             </div>
             <div className="space-y-0.5">
-              <label className="text-[10px] font-medium tracking-wide text-ui-muted" htmlFor={id("valign")}>
+              <label className="text-xs font-medium tracking-wide text-ui-muted" htmlFor={id("valign")}>
                 {t("valign")}
               </label>
               <Select
@@ -215,7 +215,7 @@ export function BlockPropertyPanel({
               </Select>
             </div>
             <div className="flex items-end pb-0.5">
-              <label className="flex items-center gap-1 text-[10px] text-ui-muted">
+              <label className="flex items-center gap-1 text-xs text-ui-muted">
                 <input
                   type="checkbox"
                   checked={block.wrap ?? false}
@@ -239,7 +239,7 @@ export function BlockPropertyPanel({
             {barcodeData ? <ValidationBadge valid={dataValid} /> : null}
           </div>
           <div className="space-y-0.5">
-            <label className="text-[10px] font-medium tracking-wide text-ui-muted" htmlFor={id("barcode_type")}>
+            <label className="text-xs font-medium tracking-wide text-ui-muted" htmlFor={id("barcode_type")}>
               {t("barcodeType")}
             </label>
             <Select
@@ -260,7 +260,7 @@ export function BlockPropertyPanel({
           {/* Advanced barcode settings */}
           <button
             type="button"
-            className="text-[10px] text-ui-accent hover:underline"
+            className="text-xs text-ui-accent hover:underline"
             onClick={() => setShowAdvanced(!showAdvanced)}
           >
             {showAdvanced ? `- ${t("advancedSettings")}` : `+ ${t("advancedSettings")}`}
@@ -272,7 +272,7 @@ export function BlockPropertyPanel({
                 {numField(t("quietZone"), block.quiet_zone_modules, (v) => set({ quiet_zone_modules: v }), id("quiet_zone"))}
               </div>
               <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1 text-[10px] text-ui-muted">
+                <label className="flex items-center gap-1 text-xs text-ui-muted">
                   <input
                     type="checkbox"
                     checked={block.human_readable !== false}
@@ -284,7 +284,7 @@ export function BlockPropertyPanel({
               </div>
               {barcodeType === "qr" ? (
                 <div className="space-y-0.5">
-                  <label className="text-[10px] font-medium tracking-wide text-ui-muted" htmlFor={id("error_correction")}>
+                  <label className="text-xs font-medium tracking-wide text-ui-muted" htmlFor={id("error_correction")}>
                     {t("errorCorrection")}
                   </label>
                   <Select

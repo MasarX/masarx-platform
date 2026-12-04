@@ -371,6 +371,7 @@ export function MobileV2DriverSignupFlow(
       </View>
       <MobileV2SignupScreen
         theme={props.theme}
+        locale={props.locale}
         step={step}
         phone={phone}
         otp={otp}
