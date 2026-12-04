@@ -1,7 +1,15 @@
-const { readFileSync } = require('node:fs');
+const fs = require('node:fs');
+const { readFileSync } = fs;
+const { spawnSync } = require('node:child_process');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
 const { evaluate } = require('../../../scripts/deploy/apply-guard.cjs');
+const { proveIngressRedaction } = require('../../../scripts/deploy/prove-ingress-redaction.cjs');
+const { drainIngressRedaction } = require('../../../scripts/ops/backfill-ingress-persisted-redaction');
+
+jest.mock('../../../scripts/ops/backfill-ingress-persisted-redaction', () => ({
+  drainIngressRedaction: jest.fn(),
+}));
 
 const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
 const deploy = jobs.database.steps.find(step => step.id === 'deploy');
@@ -42,4 +50,47 @@ test('records database completion before publishing Edge and keeps a failed uplo
   expect(deploy['continue-on-error']).toBeUndefined();
   expect(jobs.database.outputs.edge_publication).toContain('steps.deploy.outcome');
   expect(jobs.console.if).toContain("needs.database.result == 'success'");
+});
+
+test('holds publication when deploy database configuration is absent', () => {
+  const gate = jobs.database.steps.find(step => step.name === 'Require database configuration for ingress redaction');
+  expect(gate.if).toBe("steps.guard.outputs.configured != 'true'");
+  expect(gate.run).toContain('exit 1');
+  for (const name of ['console', 'console-v2', 'console-v2-stg', 'portal', 'landing', 'landing-stg', 'ingress']) {
+    expect(jobs[name].needs).toContain('database');
+    expect(jobs[name].if).toContain("needs.database.result == 'success'");
+  }
+});
+
+test.each(['dev', 'stg'])('blocks %s publishing when the ingress redaction drain is incomplete', async environment => {
+  const projectRef = 'a'.repeat(20);
+  const poolerHost = ['aws-0-us-east-1', 'pooler', 'supabase', 'com'].join('.');
+  const readLink = jest.spyOn(fs, 'readFileSync')
+    .mockReturnValueOnce('postgresql://postgres.' + projectRef + '@' + poolerHost + ':5432/postgres');
+  drainIngressRedaction.mockResolvedValueOnce({ status: 'incomplete' });
+  try {
+    await expect(proveIngressRedaction({
+      DEPLOY_ENV: environment,
+      SUPABASE_PROJECT_REF: projectRef,
+      SUPABASE_DB_PASSWORD: 'generated fixture',
+    })).rejects.toThrow('Ingress redaction drain did not complete');
+    expect(readLink).toHaveBeenCalledWith('supabase/.temp/pooler-url', 'utf8');
+  } finally {
+    readLink.mockRestore();
+  }
+
+  const command = 'node scripts/deploy/prove-ingress-redaction.cjs';
+  expect(deploy.run.indexOf(command)).toBeGreaterThan(deploy.run.indexOf('apply_completed=true'));
+  expect(deploy.run.indexOf(command)).toBeLessThan(deploy.run.indexOf('"$cli" secrets set'));
+  const gate = deploy.run.split('\n').find(line => line.startsWith(command));
+  const bash = process.platform === 'win32' ? resolve(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
+  const outcome = spawnSync(bash, ['--noprofile', '--norc', '-s'], {
+    input: [deploy.run.split('\n')[0], 'node() { return 1; }', gate, 'echo published'].join('\n'),
+    encoding: 'utf8',
+    timeout: 10000,
+    windowsHide: true,
+  });
+  expect(outcome.error).toBeUndefined();
+  expect(outcome.status).toBe(1);
+  expect(outcome.stdout).toBe('');
 });

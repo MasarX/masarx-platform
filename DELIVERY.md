@@ -292,6 +292,8 @@ Configure the `play-internal` GitHub environment to allow deployments only from 
 
 ## Deploys
 
+- DEV and staging require the [ingress redaction drain](scripts/deploy/prove-ingress-redaction.cjs) to complete after database apply and before Edge or application publication.
+
 The [dev and staging deploy workflow](.github/workflows/deploy.yml) screens only migration files newer than the linked database's latest applied revision, before the first database write. With no applied revision, the workflow allows bootstrap only after the linked database confirms that no application schema exists. Missing history on an existing schema or a failed probe holds the deploy. The run summary records holds, and Delivery records the fix time within one hour. Build provenance admission is tracked by [#285](https://github.com/MasarX/masarx-platform/issues/285). Production verifies backups.
 
 To release a held destructive migration, including `DROP … IF EXISTS`, submit a critical-change PR with one [approval row](config/deploy/destructive-migrations.json) per migration. Record its exact filename, the SHA-256 of its committed file bytes, the approving issue number, the approver's public GitHub login, the UTC approval timestamp and the reason. The [schema](config/deploy/destructive-migrations.schema.json) defines the row fields. The screen holds a deploy if a pending migration lacks a matching approval, the approval file has invalid or duplicate rows, or the migration cannot be read. Use PostgreSQL's psql client version 16 or later for the screen.
