@@ -7,7 +7,7 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
   for (const [id, job] of Object.entries(jobs)) {
     const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
-    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && (?:(?:[^|()]|\(\))+|\([^()]+\)))?$/.exec(condition);
+    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && (?:[^|()]|\([^()]*\))+)?$/.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);

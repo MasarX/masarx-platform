@@ -19,6 +19,9 @@ const fullJobs = [
 ];
 const fullEvent = "${{ github.event_name != 'pull_request' }}";
 
+const migrationPreflight = 'merge-group-migrations';
+const fullAfterPreflight = workflow.jobs['database-build'].if;
+
 describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
@@ -176,7 +179,7 @@ unzip() { printf 'unpacked\n'; }
       .map(([file]) => file));
     for (const file of prWorkflows) {
       for (const { if: condition, uses, strategy } of Object.values(workflows.get(file).jobs)) {
-        const runsOnPr = condition !== fullEvent;
+        const runsOnPr = condition !== fullAfterPreflight;
         if (runsOnPr && uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
         const limit = strategy?.['max-parallel'];
         if (!runsOnPr || !strategy?.matrix) {
@@ -192,12 +195,48 @@ unzip() { printf 'unpacked\n'; }
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
     const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 7, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 7, merge_group: 20, push: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
-    for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+  });
+
+  test('requires the migration preflight before any merge-group workload', () => {
+    const { jobs } = workflow;
+    const preflight = jobs[migrationPreflight];
+    const event = "${{ github.event_name == 'merge_group' }}";
+    expect(preflight.if).toBe(event);
+    expect(preflight.needs).toBeUndefined();
+    expect(preflight['timeout-minutes']).toBe(1);
+    const [checkout, guard] = preflight.steps;
+    const appendOnly = jobs['append-only'].steps.find(step => step.name === 'Migrations are append-only');
+    expect(checkout.with.ref).toBe('${{ github.sha }}');
+    expect(guard.run).toBe(appendOnly.run);
+    expect(appendOnly.if).toBe("github.event_name != 'merge_group'");
+    expect(guard.run).toContain('base="$GROUP_BASE"');
+    expect(guard.run).toContain('node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base"');
+    expect(jobs['ci-gate'].steps[0].env.MERGE_GROUP_REQUESTED).toBe(event);
+
+    for (const name of [...fullJobs, 'append-only', 'lint']) {
+      const job = jobs[name];
+      expect(job.needs).toBe(migrationPreflight);
+      const expression = job.if.slice(3, -2).replace('needs.merge-group-migrations', "needs['merge-group-migrations']");
+      const selected = (eventName, result, draft = false) => runInNewContext(expression, {
+        github: { event_name: eventName, event: { pull_request: { draft } } },
+        needs: { [migrationPreflight]: { result } },
+        cancelled: () => false,
+      }, { timeout: 1000 });
+      expect(selected('merge_group', 'success')).toBe(true);
+      for (const result of ['failure', 'skipped', 'cancelled']) {
+        expect(selected('merge_group', result)).toBe(false);
+      }
+      for (const eventName of ['push', 'schedule', 'workflow_dispatch']) {
+        expect(selected(eventName, 'skipped')).toBe(true);
+      }
+      expect(selected('pull_request', 'skipped')).toBe(!fullJobs.includes(name));
+      expect(selected('pull_request', 'skipped', true)).toBe(false);
+    }
   });
 
   test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
@@ -238,7 +277,6 @@ unzip() { printf 'unpacked\n'; }
     expect(shards.strategy['fail-fast']).toBe(false);
     expect(shards.env.PGTAP_SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}');
     for (const job of [build, shards]) {
-      expect(job.if).toBe(fullEvent);
       expect(job['timeout-minutes']).toBe(20);
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');
       expect(job.steps.find(step => step.run === 'node scripts/ci-hosted/backend.cjs').if).toBe("steps.subject.outputs.present == 'true'");
@@ -306,7 +344,6 @@ unzip() { printf 'unpacked\n'; }
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
     const call = workflow.jobs['fieldops-android-detox'];
-    expect(call.if).toBe(fullEvent);
     expect(call.with).toEqual({ run_smoke: true, run_writes: true });
     expect(call.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
     expect(call.permissions).toEqual({ actions: 'read', contents: 'read' });
@@ -506,8 +543,9 @@ unzip() { printf 'unpacked\n'; }
   test('enforces the exact producer results required for draft, ready and full runs', () => {
     const gate = workflow.jobs['ci-gate'];
     const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
-    function check({ draft = false, full = false, overrides = {}, missing }, expected) {
+    function check({ draft = false, full = false, mergeGroup = false, overrides = {}, missing }, expected) {
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' } };
+      if (!mergeGroup) needs[migrationPreflight] = { result: 'skipped' };
       if (full) needs['dependency-review'] = { result: 'skipped' };
       else for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
@@ -520,6 +558,7 @@ unzip() { printf 'unpacked\n'; }
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          MERGE_GROUP_REQUESTED: String(mergeGroup),
           AFFECTED_REQUESTED: String(!full),
           DEPENDENCY_REVIEW_REQUESTED: String(!full),
           VISUAL_REQUESTED: 'false',
@@ -539,6 +578,10 @@ unzip() { printf 'unpacked\n'; }
       'append-only': { result: 'success', outputs: { unit: 'false' } },
     } }, 0);
     check({ full: true }, 0);
+    check({ full: true, mergeGroup: true }, 0);
+    for (const result of ['failure', 'skipped', 'cancelled']) {
+      check({ full: true, mergeGroup: true, overrides: { [migrationPreflight]: { result } } }, 1);
+    }
     for (const name of fullJobs) {
       check({ full: true, overrides: { [name]: { result: 'skipped' } } }, 1);
     }
@@ -556,7 +599,7 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
     expect(gate.env.DATABASE_REQUESTED).toBe(fullEvent);
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
-    expect(checkout.if).toBe("${{ always() && env.DATABASE_REQUESTED == 'true' }}");
+    expect(checkout.if).toBe("${{ always() && env.DATABASE_REQUESTED == 'true' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}");
     expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
     expect(checkout.with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
       'supabase/tests/pgtap',

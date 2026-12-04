@@ -313,7 +313,7 @@ assert.deepEqual(prAdmission.reserve, {
 assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, push: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 20, push: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
