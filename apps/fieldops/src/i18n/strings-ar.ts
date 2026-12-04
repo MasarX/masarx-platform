@@ -1614,6 +1614,13 @@ export const AR_STRINGS: FieldOpsStrings = {
       surplusFlag: "فائض بقيمة {amount} {currency} — أُحيل تلقائيًا لاعتماد المشرف",
       shortageFlag: "عجز بقيمة {amount} {currency} — أُحيل تلقائيًا لاعتماد المشرف",
     },
+    eodRecon: {
+      title: "نهاية اليوم · المطابقة",
+      subtitle: "راجع الأعداد ← أغلق الوردية",
+      submitA11y: "إرسال وإنهاء الوردية",
+      submit: "إرسال وإنهاء الوردية",
+      variances: "تُحال الفروقات ({count}) تلقائيًا إلى المشرف للاعتماد.",
+    },
     incident: {
       title: "الإبلاغ عن حادثة",
       subtitle: "يُبلَّغ فريق التوزيع والتأمين فورًا",
@@ -1680,6 +1687,18 @@ export const AR_STRINGS: FieldOpsStrings = {
       eta: "الوصول خلال {minutes, plural, zero {# دقائق} one {# دقيقة} two {# دقيقتين} few {# دقائق} many {# دقيقة} other {# دقيقة}}",
       dispatchHint: "يجب أن يوافق قسم الإرسال قبل إبلاغ العميل.",
     },
+    receive: {
+      title: "استلام شاحنة واردة",
+      closeA11y: "إغلاق البيان وختم المنصات",
+      close: "إغلاق البيان · ختم المنصات",
+      supplier: "رقم المورد / النقل بين المدن",
+      supplierA11y: "رقم المورد أو النقل بين المدن",
+      scanNext: "مسح الطرد التالي",
+      manifestSubtitle: "نقل بين المراكز · البيان {manifest}",
+      missing: "{count, plural, zero {# طرود مفقودة} one {# طرد مفقود} two {# طردان مفقودان} few {# طرود مفقودة} many {# طردًا مفقودًا} other {# طرد مفقود}}",
+      surplus: "{count, plural, zero {# طرود زائدة} one {# طرد زائد} two {# طردان زائدان} few {# طرود زائدة} many {# طردًا زائدًا} other {# طرد زائد}} · تحقّق منها",
+      verified: "تم التحقق من {count, plural, zero {# طرود} one {# طرد} two {# طردين} few {# طرود} many {# طردًا} other {# طرد}}",
+    },
     reschedule: {
       title: "إعادة الجدولة",
       subtitle: "{stop} · الموعد الحالي {window}",
@@ -1717,6 +1736,12 @@ export const AR_STRINGS: FieldOpsStrings = {
       captureA11y: "تصوير حالة الطرد",
       sealedHint: "يُختم ويُوجَّه إلى رصيف المرتجعات R في جولة المركز التالية. يتلقى العميل رسالة نصية بالاسترداد.",
     },
+    savedViews: {
+      title: "طرق العرض المحفوظة",
+      subtitle: "بدّل أو اختر طريقة عرض لتعديلها",
+      selectA11y: "العرض المحفوظ {view}",
+      builtIn: "مدمج",
+    },
     switchLang: {
       title: "اللغة",
       subtitle: "تُطبَّق على التطبيق كله · تتبع لغة هاتفك إذا تغيّرت",
@@ -1738,6 +1763,21 @@ export const AR_STRINGS: FieldOpsStrings = {
       quickReplyA11y: "رد سريع {reply}",
       topicA11y: "اختيار موضوع الدعم {topic}",
       replyHint: "تصل الردود عادةً خلال دقيقة عند الاتصال. تُوضع الرسائل في قائمة الانتظار دون اتصال.",
+    },
+    transfer: {
+      interHubTitle: "نقل بين المراكز",
+      interBayTitle: "نقل بين الأرصفة",
+      interHubSubtitle: "صادر إلى مركز آخر",
+      interBaySubtitle: "من {bay} · اختر الطرود والوجهة",
+      openManifest: "فتح بيان النقل",
+      confirmA11y: "تأكيد النقل",
+      incomplete: "اختر الطرود ورصيف الوجهة",
+      targetBay: "الرصيف المستهدف",
+      selectHubA11y: "اختيار مركز الوجهة {hub}",
+      selected: "الطرود · المحدد {selected}/{count}",
+      toggleParcelA11y: "تبديل تحديد الطرد {parcel}",
+      selectBayA11y: "اختيار الرصيف الهدف {bay}",
+      logHint: "يُسجَّل حدث النقل لكل طرد ويُطابَق في تقرير نهاية اليوم.",
     },
   },
 };

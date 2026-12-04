@@ -14,6 +14,7 @@ import type {
 import type {
   MobileV2DamageSeverity,
 } from "./mobile-v2-sheet-damage-hold";
+import { EN_STRINGS } from "./i18n/strings-en";
 
 /**
  * Minimum statement length for a high-or-medium-severity incident to be
@@ -167,11 +168,14 @@ export function isMobileV2CashDropReady(
 export function resolveMobileV2ReceiveSubtitle(input: {
   readonly subtitle?: string;
   readonly manifestId: string;
+  /** The display locale's `sheets.receive.manifestSubtitle`; English when omitted. */
+  readonly template?: string;
 }): string {
   if (typeof input.subtitle === "string" && input.subtitle.length > 0) {
     return input.subtitle;
   }
-  return `Line-haul · manifest ${input.manifestId}`;
+  const template = input.template ?? EN_STRINGS.sheets.receive.manifestSubtitle;
+  return template.replace("{manifest}", () => input.manifestId);
 }
 
 // ---------------------------------------------------------------------------

@@ -1618,6 +1618,13 @@ export const EN_STRINGS = {
       surplusFlag: "Surplus of {amount} {currency} — auto-flagged for supervisor approval",
       shortageFlag: "Shortage of {amount} {currency} — auto-flagged for supervisor approval",
     },
+    eodRecon: {
+      title: "End of day · reconciliation",
+      subtitle: "Review counts → close shift",
+      submitA11y: "Submit and sign off shift",
+      submit: "Submit & sign off shift",
+      variances: "Variances ({count}) auto-route to supervisor for sign-off.",
+    },
     incident: {
       title: "Report incident",
       subtitle: "Dispatch + insurance get notified instantly",
@@ -1684,6 +1691,18 @@ export const EN_STRINGS = {
       eta: "ETA +{minutes}m",
       dispatchHint: "Dispatch must approve before the customer is notified.",
     },
+    receive: {
+      title: "Receive inbound truck",
+      closeA11y: "Close manifest and seal pallets",
+      close: "Close manifest · seal pallets",
+      supplier: "Supplier / line-haul ID",
+      supplierA11y: "Supplier or line-haul ID",
+      scanNext: "Scan next parcel",
+      manifestSubtitle: "Line-haul · manifest {manifest}",
+      missing: "{count} missing",
+      surplus: "{count} surplus → check",
+      verified: "{count} verified",
+    },
     reschedule: {
       title: "Reschedule",
       subtitle: "{stop} · currently {window}",
@@ -1721,6 +1740,12 @@ export const EN_STRINGS = {
       captureA11y: "Capture parcel condition",
       sealedHint: "Sealed and routed to Bay R · Returns on next hub-pass. Customer gets refund SMS.",
     },
+    savedViews: {
+      title: "Saved views",
+      subtitle: "Switch or pick a view to edit",
+      selectA11y: "Saved view {view}",
+      builtIn: "built-in",
+    },
     switchLang: {
       title: "Language",
       subtitle: "Applies app-wide · matches your phone if changed",
@@ -1742,6 +1767,21 @@ export const EN_STRINGS = {
       quickReplyA11y: "Quick reply {reply}",
       topicA11y: "Select {topic} support topic",
       replyHint: "Replies usually arrive within 1 min when online. Offline messages queue.",
+    },
+    transfer: {
+      interHubTitle: "Inter-hub transfer",
+      interBayTitle: "Inter-bay transfer",
+      interHubSubtitle: "Outbound to another hub",
+      interBaySubtitle: "From {bay} · select parcels + destination",
+      openManifest: "Open transfer manifest",
+      confirmA11y: "Confirm transfer",
+      incomplete: "Pick parcels + destination bay",
+      targetBay: "Target bay",
+      selectHubA11y: "Select destination hub {hub}",
+      selected: "Parcels · {selected}/{count} selected",
+      toggleParcelA11y: "Toggle parcel {parcel}",
+      selectBayA11y: "Select target bay {bay}",
+      logHint: "Transfer event is logged per parcel and reconciles in EOD report.",
     },
   },
 } as const;
