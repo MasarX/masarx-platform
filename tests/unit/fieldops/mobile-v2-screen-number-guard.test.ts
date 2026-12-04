@@ -18,6 +18,7 @@
 //   exempt sinks within three trace steps. An exported function's return is
 //   not followed to its call sites.
 // - Object literals returned as JsonRecord, optionally with null or undefined.
+//   A `JsonRecord` property is treated as payload; a read of it that is later shown is not followed (#1850).
 // - CSS custom-property pairs, SVG paths (one command head, at least two
 //   substitutions, a whitespace or comma separator and path-only literals),
 //   and <svg>/<path> markup without <text>.
@@ -62,10 +63,10 @@ const COMPARISON = new Set<ts.SyntaxKind>([
 const LOCALE_HOOK = /^(?:useMobileV2Theme|useOptionalMobileV2Theme)$/;
 // Without these the checker types their values as `any` and a shown number passes unseen.
 const MUST_RESOLVE = /^(?:react|react-native|@masarx\/.+)$/;
-// QA ruling https://github.com/MasarX/masarx-platform/pull/1774#issuecomment-7403317366 (this file only):
-// The build budget is at most twice the hosted build time and never above 180 s,
-// and a build over 60 s moves the guard to the FieldOps typecheck step.
-// https://github.com/MasarX/masarx-platform/pull/1817#issuecomment-7410034159 moves the build to its own first test.
+// QA build terms for this file: https://github.com/MasarX/masarx-platform/pull/1817#issuecomment-7410034159
+// The first test asserts a budget of at most twice the hosted build time, capped at 180 s.
+// A hosted build at or above 60 s moves the guard to the FieldOps typecheck step.
+// Synchronous build budget ruling: https://github.com/MasarX/masarx-platform/pull/1817#issuecomment-7410419013
 const BUILD_BUDGET_MS = 160_000;
 const BUILD_LIMIT_MS = 60_000;
 
@@ -665,7 +666,9 @@ test(BUILD_TEST, () => {
   buildMs = Date.now() - started;
   console.log(`FieldOps program built in ${buildMs} ms`);
   program = built;
-}, BUILD_BUDGET_MS);
+  // Jest's timeout cannot stop a synchronous test, so the assertion enforces the budget.
+  expect(buildMs).toBeLessThanOrEqual(BUILD_BUDGET_MS);
+});
 
 describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
   beforeEach(() => {
