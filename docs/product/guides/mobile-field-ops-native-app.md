@@ -55,7 +55,7 @@ Native tool routes (mobile `href`)
     - Warehouse operators can read the execution manifest for routes in their organization at a warehouse where they have an active branch membership for that role. Load confirmation records one scan per parcel through `api.record_scan_event_v1` under the same organization and warehouse scope.
     - Route list cards are surface-aware (sequence/kind/ETA/status/place) without per-tenant hardcoding.
     - When a driver shift is active, the client must attach the current `ops_session_id` to stop completion, stop exception, route-load scan-out, and departure confirmation writes so `task_events`, `scan_events`, `ops_session_events`, and `route_runs.metadata.route_departure` stay traceable through one authoritative session ledger.
-    - Route departure is gated: the driver confirms departure after route-load reconciliation is clean and the manifest shows the expected stop and shipment counts. Warehouse parcel scans reconcile each stop once all its parcels have been scanned.
+    - Route departure is gated: the assigned driver can scan the route load and confirms departure after route-load reconciliation is clean and the manifest shows the expected stop and shipment counts. Warehouse parcel scans reconcile each stop once all its parcels have been scanned.
   - `/mobile/settlements` (settlement ledger surface backed by `settlements` read models)
     - Settlement detail extension supports counted-amount entry with double-confirm behavior driven by `ux_safety_policy.require_double_tap_for`.
     - Settlement list cards are surface-aware (status/expected/counted) using dynamic key extraction.

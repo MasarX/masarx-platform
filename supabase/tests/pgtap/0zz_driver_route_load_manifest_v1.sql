@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(69);
+SELECT plan(73);
 
 CREATE FUNCTION pg_temp.test_driver_route_load_manifest_v1()
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
@@ -17,6 +17,7 @@ DECLARE
   v_no_branch_route UUID := gen_random_uuid();
   v_shipments UUID[]; v_boxes UUID[]; v_stops UUID[]; v_input JSONB; v_result JSONB; v_before JSONB;
   v_load_input JSONB; v_load_event UUID; v_loader_device UUID; v_barcode TEXT; v_second_barcode TEXT;
+  v_driver_device UUID; v_driver_scan JSONB;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -72,6 +73,9 @@ BEGIN
   INSERT INTO public.user_devices (organization_id, user_id, device_platform, device_identifier_sha256)
   VALUES (v_org, v_loader, 'scanner', encode(digest(v_loader::text, 'sha256'), 'hex'))
   RETURNING id INTO v_loader_device;
+  INSERT INTO public.user_devices (organization_id, user_id, device_platform, device_identifier_sha256)
+  VALUES (v_org, v_driver, 'scanner', encode(digest(v_driver::text, 'sha256'), 'hex'))
+  RETURNING id INTO v_driver_device;
   SELECT barcode INTO STRICT v_barcode FROM public.shipment_boxes WHERE id = v_boxes[1];
   v_load_input := jsonb_build_object(
     'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[1],
@@ -223,11 +227,14 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L::jsonb)',
     v_load_input || '{"idempotency_key":"sg52-denied-warehouse"}'), '42501',
     'Route load scan requires an active warehouse assignment', 'an active operator from another warehouse cannot scan the route parcel');
-  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claim.sub', v_other::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_other, 'role', 'authenticated')::text, true);
   RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L::jsonb)',
-    v_load_input || '{"idempotency_key":"sg52-denied-driver"}'), '42501',
-    'Route load scan requires an active warehouse assignment', 'an assigned driver cannot confirm a warehouse load');
+    v_load_input || '{"idempotency_key":"sg52-denied-driver-stop"}'), '42501',
+    'Route load scan requires an active warehouse assignment', 'an unassigned driver cannot load a parcel on the route');
+  RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L::jsonb)',
+    (v_load_input - 'route_stop_id') || '{"idempotency_key":"sg52-denied-driver-run"}'), '42501',
+    'Route load scan requires an active warehouse assignment', 'an unassigned driver cannot scan the route load without a stop');
   PERFORM set_config('request.jwt.claim.sub', v_loader::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader, 'role', 'authenticated')::text, true);
   RETURN NEXT throws_ok(format('SELECT * FROM api.record_scan_event_v1(%L::jsonb)',
@@ -247,6 +254,26 @@ BEGIN
   ) AND NOT EXISTS (
     SELECT 1 FROM public.scan_event_dedupe WHERE organization_id IN (v_org, v_other_org) AND idempotency_key LIKE 'sg52-denied-%'
   ), 'denied attempts leave the scan and dedupe ledgers empty');
+
+  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_driver_scan := jsonb_build_object('barcode', v_barcode, 'device_id', v_driver_device);
+  v_result := api.ui_execute_route_run_scanout_v1('routes.scan_load', 'routes', ARRAY[v_route::text],
+    p_params => v_driver_scan || '{"idempotency_key":"sg52-driver-run"}');
+  RETURN NEXT ok((v_result->>'scan_created')::boolean, 'the assigned driver can scan the route load without a stop');
+  v_result := api.ui_execute_route_run_scanout_v1('routes.scan_load', 'routes', ARRAY[v_route::text],
+    p_params => v_driver_scan || jsonb_build_object('route_stop_id', v_stops[1], 'idempotency_key', 'sg52-driver-stop'));
+  RETURN NEXT ok((v_result->>'scan_created')::boolean, 'the assigned driver can scan the route load at a stop');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT is((
+    SELECT count(*)::int FROM public.scan_events
+    WHERE organization_id = v_org AND route_run_id = v_route AND actor_user_id = v_driver
+      AND scan_type = 'load' AND barcode = v_barcode
+      AND ((idempotency_key = 'sg52-driver-run' AND route_stop_id IS NULL)
+        OR (idempotency_key = 'sg52-driver-stop' AND route_stop_id = v_stops[1]))
+  ), 2, 'both driver scan paths persist the expected route and stop');
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   SELECT policy INTO v_policy_before FROM public.resolve_access_control_policy_v1('tenant', v_org, FALSE) LIMIT 1;

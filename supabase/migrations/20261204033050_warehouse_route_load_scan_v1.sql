@@ -133,11 +133,28 @@ BEGIN
 
   BEGIN v_stop_id := NULLIF(v_in->>'route_stop_id', '')::uuid; EXCEPTION WHEN others THEN v_stop_id := NULL; END;
 
-  -- Dispatch keeps its existing route-write path. FieldOps loading is authorized independently.
+  BEGIN v_run_id := NULLIF(v_in->>'route_run_id', '')::uuid; EXCEPTION WHEN others THEN v_run_id := NULL; END;
+
+  -- Dispatch and the assigned driver keep their existing load scan paths.
   IF lower(btrim(v_in->>'scan_type')) = 'load'
      AND (v_in->>'route_run_id' IS NOT NULL OR v_in->>'route_stop_id' IS NOT NULL)
      AND NOT COALESCE(public.is_platform_user(), FALSE)
-     AND NOT public.user_has_resource_capability_v1('routes', 'write', 'tenant', v_org) THEN
+     AND NOT public.user_has_resource_capability_v1('routes', 'write', 'tenant', v_org)
+     AND NOT EXISTS (
+       SELECT 1
+       FROM public.route_runs rr
+       WHERE rr.organization_id = v_org
+         AND rr.id = CASE
+           WHEN v_stop_id IS NULL THEN v_run_id
+           ELSE (
+             SELECT rs.route_run_id
+             FROM public.route_stops rs
+             WHERE rs.id = v_stop_id AND rs.organization_id = v_org
+               AND (v_run_id IS NULL OR rs.route_run_id = v_run_id)
+           )
+         END
+         AND public.route_run_actor_can_read_v1(rr.organization_id, rr.id, rr.driver_user_id)
+     ) THEN
     SELECT rr.id, rr.branch_id INTO v_load_route_id, v_load_branch_id
     FROM public.route_stops rs
     JOIN public.route_runs rr ON rr.id = rs.route_run_id AND rr.organization_id = rs.organization_id
@@ -213,7 +230,6 @@ BEGIN
   END IF;
 
   BEGIN v_device_id := NULLIF(v_in->>'device_id', '')::uuid; EXCEPTION WHEN others THEN v_device_id := NULL; END;
-  BEGIN v_run_id := NULLIF(v_in->>'route_run_id', '')::uuid; EXCEPTION WHEN others THEN v_run_id := NULL; END;
   BEGIN v_ops_session_id := NULLIF(v_in->>'ops_session_id', '')::uuid; EXCEPTION WHEN others THEN v_ops_session_id := NULL; END;
   BEGIN v_branch_id := NULLIF(v_in->>'branch_id', '')::uuid; EXCEPTION WHEN others THEN v_branch_id := NULL; END;
   BEGIN v_client_id := NULLIF(v_in->>'client_id', '')::uuid; EXCEPTION WHEN others THEN v_client_id := NULL; END;

@@ -517,7 +517,7 @@ test.describe('warehouse parcel load confirmation', () => {
     tag: [hosted, '@scan'],
   }, async ({ page, baseURL }, info) => {
     const { drivers, loader, otherLoader, organizationId, branchId } = fixture();
-    const [driver] = drivers;
+    const [driver, otherDriver] = drivers;
     const { SUPABASE_ANON_KEY: apiKey } = connection();
     const recordLoad = 'record_scan_event_v1';
     const name = 'loader-load-reload';
@@ -565,7 +565,7 @@ test.describe('warehouse parcel load confirmation', () => {
         .toEqual(driver.parcels.map(() => 'pending'));
       await test.step('Out-of-scope actors cannot add a scan', async () => {
         const beforeDenied = await loadRows();
-        for (const actor of [driver, otherLoader]) {
+        for (const actor of [otherDriver, otherLoader]) {
           const deniedActorAuth = await page.request.post(`${apiOrigin()}/auth/v1/token?grant_type=password`, {
             data: { email: actor.email, password: actor.password },
             headers: { apikey: apiKey },

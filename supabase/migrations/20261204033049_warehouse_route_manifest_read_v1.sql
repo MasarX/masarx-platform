@@ -4,14 +4,14 @@ SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
 INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, status, metadata)
-SELECT id, 'route_execution_manifest.' || permission.action, permission.label, permission.description,
+SELECT id, permission.value, permission.label, permission.description,
        permission.sort_order, FALSE, 'active',
-       jsonb_build_object('resource', 'route_execution_manifest', 'action', permission.action)
+       jsonb_build_object('resource', split_part(permission.value, '.', 1), 'action', split_part(permission.value, '.', 2))
 FROM public.lookup_definitions
 CROSS JOIN (VALUES
-  ('read', 'Route Execution Manifest Read', 'Read the execution manifest for a route at an assigned warehouse.', 155),
-  ('load', 'Route Execution Manifest Load', 'Record a parcel load scan for a route at an assigned warehouse.', 156)
-) AS permission(action, label, description, sort_order)
+  ('route_execution_manifest.read', 'Route Execution Manifest Read', 'Read the execution manifest for a route at an assigned warehouse.', 155),
+  ('route_execution_manifest.load', 'Route Execution Manifest Load', 'Record a parcel load scan for a route at an assigned warehouse.', 156)
+) AS permission(value, label, description, sort_order)
 WHERE category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
