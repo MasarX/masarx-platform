@@ -4,7 +4,7 @@ SELECT plan(4);
 
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
-  SELECT array_agg(entry->>'relation_name' ORDER BY entry->>'relation_name')
+  SELECT array_agg(entry->>'relation_name' ORDER BY (entry->>'relation_name') COLLATE "C")
   FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb) AS report(entry)
 ), ARRAY['cron.job_run_details', 'net._http_response', 'net.http_request_queue',
   'net.http_request_queue_id_seq'], 'catalog report names all four target relations');
