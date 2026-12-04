@@ -1,4 +1,4 @@
-import { Button, PageHeader, Section } from "@masarx/ui";
+import { Button, PageHeader, Section, createUiTranslator } from "@masarx/ui";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
@@ -45,42 +45,43 @@ export function PortalMappingsPage({
 }) {
   const studioHref = buildStudioHref(appBasePath, searchParams);
   const reportIndexHref = `${appBasePath}/resources/mapping_operation_reports`;
+  const t = createUiTranslator("ui");
 
   return (
     <div className="space-y-6" data-testid="portal-mappings-ready">
       <PageHeader
-        title="Mapping Studio"
-        description="Portal entrypoint for provider onboarding mapping drafts and persisted operation reports."
+        title={t("mappingStudio.page.title")}
+        description={t("mappingStudio.portalEntry.description")}
       />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section
-          title="Start a new mapping draft"
-          description="Open the guided studio when you need to parse source contracts, infer mappings, and submit a governed draft."
+          title={t("mappingStudio.portalEntry.start.title")}
+          description={t("mappingStudio.portalEntry.start.description")}
         >
           <div className="space-y-3">
             <p className="text-sm text-ui-muted">
-              The studio supports runtime mappings, tabular imports, webhook inbound flows, API outbound flows, and integration plugin drafts.
+              {t("mappingStudio.portalEntry.start.body")}
             </p>
             <Button asChild size="sm" variant="ghost">
-              <a href={`${appBasePath}/onboarding/readiness`}>Onboarding readiness</a>
+              <a href={`${appBasePath}/onboarding/readiness`}>{t("onboardingReadiness.page.title")}</a>
             </Button>
             <Button asChild size="sm">
-              <a href={studioHref}>Start new mapping draft</a>
+              <a href={studioHref}>{t("mappingStudio.portalEntry.start.action")}</a>
             </Button>
           </div>
         </Section>
 
         <Section
-          title="Review operation reports"
-          description="Reopen completed submits and inspect the persisted operation report that the studio exposes after save."
+          title={t("mappingStudio.portalEntry.reports.title")}
+          description={t("mappingStudio.portalEntry.reports.description")}
         >
           <div className="space-y-3">
             <p className="text-sm text-ui-muted">
-              Saved reports stay visible from the studio result panel and can also be reopened from the canonical report index.
+              {t("mappingStudio.portalEntry.reports.body")}
             </p>
             <Button asChild size="sm" variant="ghost">
-              <a href={reportIndexHref}>Open report index</a>
+              <a href={reportIndexHref}>{t("mappingStudio.portalEntry.reports.action")}</a>
             </Button>
           </div>
         </Section>
