@@ -9,9 +9,10 @@ const { testMatch, projects } = require('./signed-in-journeys.cjs');
 const root = resolve(__dirname, '../..');
 const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, RUNNER_ENVIRONMENT, RUNNER_TEMP, SWEEP_LOCALE } = process.env;
 const consoleJourneys = process.env.SWEEP_CONSOLE_JOURNEYS === '1';
-if (GITHUB_ACTIONS !== 'true' || GITHUB_EVENT_NAME !== 'pull_request' ||
-    RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP || !['en', 'ar'].includes(SWEEP_LOCALE)) {
-  throw new Error('Preview sweep requires a GitHub-hosted pull request job');
+if (GITHUB_ACTIONS !== 'true' || RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP ||
+    !['merge_group', 'push', 'schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) ||
+    !['en', 'ar'].includes(SWEEP_LOCALE)) {
+  throw new Error('Preview sweep requires a GitHub-hosted full CI job with an en or ar locale');
 }
 
 const fixtureUrl = origin(ports.fixture);

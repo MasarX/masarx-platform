@@ -28,6 +28,7 @@ import {
   MOBILE_V2_PREVIEW_INCIDENT_TYPES,
   MOBILE_V2_PREVIEW_ROUTE,
   MOBILE_V2_PREVIEW_TODAY,
+  buildMobileV2PreviewToday,
 } from "../../../apps/fieldops/src/fixtures";
 
 const SRC = resolve(__dirname, "../../../apps/fieldops/src");
@@ -431,12 +432,18 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
     expect(text).not.toContain("× parcel");
   });
 
-  test("Today: the showcase still renders the fixture", () => {
+  test.each([
+    ["en", "3:42 PM", "2:00 PM", `${MOBILE_V2_PREVIEW_TODAY.distanceKm} km`],
+    // The Arabic distance is left out: its digits are tracked in #1754.
+    ["ar", "٣:٤٢ م", "٢:٠٠ م", null],
+  ] as const)("Today: the showcase renders the fixture in %s", (locale, finish, active, distance) => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
-    const text = collectText(MobileV2TodayScreen({ theme: THEME, ...MOBILE_V2_PREVIEW_TODAY }));
-    expect(text).toContain(MOBILE_V2_PREVIEW_TODAY.etaFinish);
-    expect(text).toContain(`${MOBILE_V2_PREVIEW_TODAY.distanceKm} km`);
+    const fixture = buildMobileV2PreviewToday(locale, "UTC");
+    const text = collectText(MobileV2TodayScreen({ theme: THEME, locale, ...fixture }));
+    expect(text).toContain(finish);
+    expect(text).toContain(active);
+    if (distance !== null) expect(text).toContain(distance);
     expect(text).toContain(MOBILE_V2_PREVIEW_TODAY.activeStop!.customer);
   });
 

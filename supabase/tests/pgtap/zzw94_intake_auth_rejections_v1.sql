@@ -335,7 +335,8 @@ SELECT ok(
 );
 
 SELECT is(
-  (SELECT count(*)::integer FROM public.webhook_inbox WHERE idempotency_key = 'req_disabled_source_token_rejection_contract'),
+  (SELECT count(*)::integer FROM public.webhook_inbox
+    WHERE webhook_source_id IN (SELECT id FROM public.webhook_sources WHERE source_identifier = 'disabled-source-token-lineage')),
   0,
   'disabled source token rejection does not create a webhook inbox row'
 );

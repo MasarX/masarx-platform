@@ -137,7 +137,24 @@ async function seed(db, values, stage) {
   );
   assert.equal(modeCount, 1);
 
-  for (const [index, driver] of drivers.entries()) {
+  stage('seed generated rider role');
+  const rider = await createFieldOpsAccount(service, 'Synthetic Rider');
+  await createUser(db, organizationId, rider.email, {
+    id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
+  });
+  const { rowCount: riderAssignments } = await db.query(
+    `WITH role AS (
+       INSERT INTO public.rbac_roles (organization_id, key, name)
+       VALUES ($1, 'rider', 'Rider')
+       RETURNING id
+     )
+     INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+     SELECT $1, $2, id, $3 FROM role`,
+    [organizationId, rider.id, operatorUserId],
+  );
+  assert.equal(riderAssignments, 1);
+
+  for (const [index, driver] of [...drivers, rider].entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
@@ -178,7 +195,7 @@ async function seed(db, values, stage) {
     const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
-    if (index === 1) {
+    if (index > 0) {
       stage('prepare assigned proof delivery');
       await markRouteRunInProgress(db, { ...input, ...route, status: 'in_progress' });
     }
@@ -199,7 +216,7 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, loader, policies, handoverMode };
+  return { organizationId, branchId, operatorUserId, drivers, loader, policies, handoverMode, rider };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {

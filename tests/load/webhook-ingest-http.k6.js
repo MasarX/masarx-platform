@@ -38,6 +38,7 @@ export default function () {
   check(res, {
     'status is 2xx/202': (r) => [200, 201, 202].includes(r.status)
   });
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated webhook load workload between iterations.
   sleep(0.05);
 }
 

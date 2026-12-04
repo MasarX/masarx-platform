@@ -27,6 +27,11 @@ type ResourceQueryParams = {
   offset: number;
   /** Server-rendered data for the initial query parameters only. */
   initialData?: UiResourceList | null;
+  /**
+   * The filters, sort and page `initialData` was loaded for. Defaults to the
+   * first render's parameters; pass it when a new server render can replace them.
+   */
+  initialParams?: Parameters<typeof resourceQueryKey>[1] | null;
   /** Whether the query is enabled. Defaults to `true`. */
   enabled?: boolean;
 };
@@ -67,6 +72,7 @@ export function useResourceQuery({
   limit,
   offset,
   initialData,
+  initialParams,
   enabled,
 }: ResourceQueryParams) {
   const queryKey = resourceQueryKey(resourceKey, {
@@ -77,7 +83,10 @@ export function useResourceQuery({
   });
   // The server list belongs to the initial filters/sort/page. Seeding a new
   // query key with it would mark the wrong page fresh and suppress its fetch.
-  const [initialQueryHash] = useState(() => hashKey(queryKey));
+  const [mountQueryHash] = useState(() => hashKey(queryKey));
+  const initialQueryHash = initialParams
+    ? hashKey(resourceQueryKey(resourceKey, initialParams))
+    : mountQueryHash;
   const canSeedInitialData = hashKey(queryKey) === initialQueryHash;
 
   return useQuery<UiResourceList>({

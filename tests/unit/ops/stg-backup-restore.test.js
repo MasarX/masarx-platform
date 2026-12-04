@@ -11,8 +11,14 @@ const docker = `#!/usr/bin/env bash
 case "$1" in
   run)
     case " $* " in
+      *'default_transaction_read_only=off'*)
+        [[ $FAIL_STAGE != provision ]] || exit 1
+        sql=$(cat)
+        [[ $sql == *'CREATE TABLE qa.staging_restore_probe'* &&
+           $sql == *'ENABLE ROW LEVEL SECURITY'* && $sql == *'restore-alpha'* ]] || exit 2
+        touch "$RUNNER_TEMP/fixture-ready" ;;
       *' pg_dump '*)
-        [[ $FAIL_STAGE != dump ]] || exit 1
+        [[ $FAIL_STAGE != dump && -f "$RUNNER_TEMP/fixture-ready" ]] || exit 1
         printf 'synthetic dump' ;;
       *pg_catalog.pg_roles*) printf 'CREATE ROLE fixture NOLOGIN;\\n' ;;
       *' --network none '*) printf 'fixture-container' ;;
@@ -35,15 +41,22 @@ case "$1" in
 esac
 `;
 
-test('uploads only the encrypted archive after a successful, manually dispatched staging rehearsal', () => {
+test('uploads only the encrypted archive after a successful rehearsal called by a staging candidate', () => {
   const workflow = parse(readFileSync(join(root, '.github/workflows/stg-backup.yml'), 'utf8'));
-  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const job = workflow.jobs['backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
   expect(job.if).toBe("github.ref_type == 'tag'");
-  expect(workflow.on.workflow_dispatch.inputs.expected_sha.required).toBe(true);
-  expect(job.steps.at(-3).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(workflow.on.workflow_call.inputs).toEqual({
+    expected_sha: { type: 'string', required: true },
+    stg_database_binding: { type: 'string', required: true },
+  });
+  expect(job.steps.at(-4).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(job.steps.at(-3)).toMatchObject({
+    env: { STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
+    run: 'node scripts/deploy/stg-database.cjs verify',
+  });
   expect(job.steps.at(-2).run).toBe(`bash ${script}`);
   expect(job.steps.at(-2).env.STG_BACKUP_POOLER_HOST).toBe('${{ secrets.STG_BACKUP_POOLER_HOST }}');
   expect(job.steps.at(-1)).toMatchObject({ with: {
@@ -84,6 +97,7 @@ test.each([true, false])('validates the annotated candidate before backup with m
 
 test.each([
   ['', undefined],
+  ['provision', 'synthetic fixture provisioning'],
   ['dump', 'logical dump'],
   ['restore', 'database restore'],
   ['checksum', 'restored fixture count or checksum'],

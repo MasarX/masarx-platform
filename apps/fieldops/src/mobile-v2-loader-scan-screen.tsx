@@ -26,6 +26,7 @@ import {
   type MobileV2LoaderScanMode,
 } from "./mobile-v2-loader-policy";
 import { isMobileV2LoaderReadbackScanEntry } from "./mobile-v2-loader-readback";
+import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
 import { getStrings, resolveLocaleCode } from "./i18n";
@@ -282,7 +283,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
               ) : null}
               {policy.contextChips.includes("bay") ? (
                 <FxChip theme={theme} tone="info" icon="layers" mono>
-                  {copy.bay.replace("{bay}", () => props.contextLabels.bay ?? "—")}
+                  {copy.bay.replace("{bay}", () => formatMobileV2Bay(props.contextLabels.bay ?? "—", props.locale))}
                 </FxChip>
               ) : null}
             </FxRow>
