@@ -7,9 +7,39 @@ const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
 const scripts = path.join(root, 'scripts/ci-hosted');
-const { identity } = require(path.join(scripts, 'jest.cjs'));
+const { identity, resultDetails } = require(path.join(scripts, 'jest.cjs'));
 const { perFileResults } = require(path.join(scripts, 'jest-failure-summary.cjs'));
 const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+
+test('the hosted Jest result preserves measured timings and uses null when unavailable', () => {
+  const report = { testResults: [
+    {
+      name: path.join(root, 'tests/unit/raw.test.js'), status: 'passed',
+      perfStats: { start: 1000, end: 1042, runtime: 42 }, assertionResults: [
+        { fullName: 'timed test', status: 'passed', duration: 12 },
+        { fullName: 'instant test', status: 'passed', duration: 0 },
+        { fullName: 'skipped test', status: 'pending' },
+        { fullName: 'todo test', status: 'todo', duration: null },
+      ],
+    },
+    {
+      name: path.join(root, 'tests/unit/formatted.test.js'), status: 'failed',
+      startTime: 2000, endTime: 2106, assertionResults: [
+        { fullName: 'failed test', status: 'failed', duration: 15 },
+      ],
+    },
+    { name: path.join(root, 'tests/unit/untimed.test.js'), status: 'passed' },
+    { name: path.join(root, 'tests/unit/load-error.test.js'), status: 'failed', startTime: 3000, endTime: 3000 },
+    { name: path.join(root, 'tests/unit/skipped.test.js'), status: 'skipped', startTime: 4000, endTime: 4000 },
+  ] };
+  expect(resultDetails(report, null, null, root).suites).toMatchObject([
+    { runtime: 42, start: 1000, end: 1042, tests: [{ duration: 12 }, { duration: 0 }, { duration: null }, { duration: null }] },
+    { runtime: 106, start: 2000, end: 2106, tests: [{ duration: 15 }] },
+    { runtime: null, start: null, end: null, tests: [] },
+    { runtime: null, start: 3000, end: 3000, tests: [] },
+    { runtime: null, start: 4000, end: 4000, tests: [] },
+  ]);
+});
 
 test('Unit Jest lists file outcomes and counts with literal paths', () => {
   expect(perFileResults([
