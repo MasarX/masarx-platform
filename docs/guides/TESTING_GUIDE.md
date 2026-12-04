@@ -409,15 +409,21 @@ and phone widths in light and dark, in English and Arabic.
 
 The desktop-light delivery proof cases use the second generated driver's
 assigned stop. They capture parcel confirmation, a photo from Chromium's
-synthetic camera, and a signature through the wizard. One case verifies the
-server's stale handover mode refusal and unchanged closeout. The other verifies
-the completion receipt and persisted proof after reloading the stop.
+synthetic camera, a signature, and a generated recipient code through the wizard.
+The refusal cases verify that a stale handover mode or incorrect recipient code
+leaves the closeout unchanged. The incorrect-code case also checks the driver's
+translated refusal. The successful case verifies the completion receipt and
+persisted proof after reloading the stop, then captures it in English and Arabic
+at desktop and phone viewport sizes in light and dark. The captures resize the
+desktop-light session with its desktop input settings.
 
 The rider delivery case signs in a generated rider with a separate assigned
-stop. It selects Rider in More, checks that the same-tenant drivers' stops
-are absent, and verifies the rider's delivery proof, completion event and
-delivered shipment after reload. It captures the completed delivery at
-desktop and phone widths in light and dark, in English and Arabic.
+stop and recipient code. It selects Rider in More, checks that the same-tenant
+drivers' stops are absent, and verifies the rider's delivery proof, completion
+event and delivered shipment after reload. The saved proof records the
+verification result without storing the entered code. The case captures the
+completed delivery at desktop and phone widths in light and dark, in English
+and Arabic.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
