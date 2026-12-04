@@ -22,6 +22,10 @@ const ID_NAME = /^(?:key|testID|nativeID|id|code|tracking|trackingNumber|barcode
 const ID_PREFIX = /^[A-Z][A-Z0-9]*-(?:[A-Z0-9]+-)*$/;
 const ID_SUFFIX = /^[-A-Z0-9]*$/;
 const GEOMETRY_ATTRIBUTE = /^(?:style|viewBox|d|points|transform|strokeDasharray)$/;
+const SVG_PATH_START = /^[MmLlHhVvCcSsQqTtAaZz]/;
+const SVG_PATH_TEXT = /^[\sMmLlHhVvCcSsQqTtAaZz0-9.,-]*$/;
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/;
+const TRACE_LIMIT = 3;
 // Storage, cache and URL builders the repo names; a call's argument or a builder's result is a key, never shown.
 const KEY_BUILDER = /^(?:URL|fetch|getItem|setItem|removeItem|build\w*(?:Url|Path|StorageKey)|\w*CacheKey)$/;
 const COLLECTION = /^(?:Readonly)?(?:Weak)?(?:Map|Set)$/;
@@ -49,9 +53,8 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "App.tsx": ISSUE_1806,
   "src/mobile-real-map.tsx": ISSUE_1806,
   "src/i18n/strings-en.ts": "The English catalog is used only for English display, where Latin digits are correct.",
+  "src/numeral-system-policy.ts": "the numeral-policy formatter itself; its fallbacks run only for non-finite values or when Intl fails",
 };
-// Lower each exact count when its display text is formatted or the guard
-// recognizes the conversion's machine-only destination.
 const PENDING: Readonly<Record<string, { readonly max: number; readonly item: string }>> = {
   "src/i18n/strings-ar.ts": { max: 16, item: "#1191 Arabic catalog counts and accuracy" },
   "src/mobile-a11y-audit.ts": { max: 4, item: "#1191 accessibility findings shown in diagnostics" },
@@ -62,27 +65,21 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-lookup-labels.ts": { max: 1, item: "#1191 numeric lookup labels" },
   "src/mobile-outbox-aging.ts": { max: 6, item: "#1191 outbox banners and relative ages" },
   "src/mobile-push-batching.ts": { max: 1, item: "#1191 push digest title" },
-  "src/mobile-qr-bitmap.ts": { max: 2, item: "#1191 QR geometry classification" },
-  "src/mobile-shell-surface-helpers.ts": { max: 7, item: "#1191 money, value, ETA and priority labels (5), navigation URL classification (2)" },
-  "src/mobile-theme.ts": { max: 5, item: "#1191 CSS variable classification" },
-  "src/mobile-ui-event-log.ts": { max: 1, item: "#1191 UI event payload classification" },
+  "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-v2-connectivity.ts": { max: 1, item: "#1191 cash drop outbox amount label" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
-  "src/mobile-v2-intent-helpers.ts": { max: 2, item: "#1191 directions URL classification" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
   "src/mobile-v2-loader-submit-control.ts": { max: 2, item: "#1191 loader submit and confirmation counts" },
   "src/mobile-v2-ops-helpers.ts": { max: 3, item: "#1191 distance and speed labels" },
-  "src/mobile-v2-pod-artifacts.ts": { max: 8, item: "#1191 signature SVG geometry classification" },
-  "src/mobile-v2-reschedule-policy.ts": { max: 4, item: "#1191 reschedule labels (2), time zone computation classification (2)" },
+  "src/mobile-v2-reschedule-policy.ts": { max: 2, item: "#1191 reschedule labels" },
   "src/mobile-v2-route-map-location.ts": { max: 9, item: "#1758 route stop sequences, coordinates and accuracy" },
-  "src/mobile-v2-rpc-hooks.ts": { max: 8, item: "#1191 SLA time and scan-out labels (7), idempotency key classification (1)" },
+  "src/mobile-v2-rpc-hooks.ts": { max: 7, item: "#1191 SLA time and scan-out labels" },
   "src/mobile-v2-tasks-types.ts": { max: 2, item: "#1191 task meta counts" },
-  "src/mobile-v2-trace-context.ts": { max: 2, item: "#1191 trace identifiers classification" },
-  "src/mobile-wallet.ts": { max: 1, item: "#1191 decimal payload classification" },
-  "src/numeral-system-policy.ts": { max: 2, item: "#1191 display-number formatter fallbacks" },
+  "src/mobile-wallet.ts": { max: 1, item: "#1806 wallet balance amounts shown at App.tsx:8670-8673" },
   "src/mobile-v2-preview-screen.tsx": { max: 53, item: "#1760 header subtitles (25), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4)" },
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
-  "src/mobile-v2-cash-drop-screen.tsx": { max: 6, item: "#1191 English-only screen (5), #1653 device-locale time (1)" },
+  "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
+  "src/mobile-v2-cash-drop-screen.tsx": { max: 7, item: "#1191 English-only screen (6), #1653 device-locale time (1)" },
   "src/mobile-v2-loader-today-screen.tsx": { max: 8, item: "#1191 English-only screen" },
   "src/mobile-v2-wallet-screen.tsx": { max: 4, item: "#1191 English-only screen (3), #1653 device-locale date (1)" },
   "src/mobile-v2-sheet-damage-hold.tsx": { max: 1, item: "#1653 device-locale time" },
@@ -165,6 +162,34 @@ function callOf(fn: ts.Node): ts.CallExpression | undefined {
   return ts.isCallExpression(call) && (call.expression === outer || call.arguments.some((argument) => argument === outer)) ? call : undefined;
 }
 
+function isCssValue(array: ts.ArrayLiteralExpression, child: ts.Node): boolean {
+  const name = array.elements[0];
+  return array.elements.length === 2 && array.elements[1] === child && name !== undefined
+    && ((ts.isStringLiteralLike(name) && name.text.startsWith("--"))
+      || (ts.isTemplateExpression(name) && name.head.text.startsWith("--")));
+}
+
+function stopsAtTemplate(template: ts.TemplateExpression): boolean {
+  const head = template.head.text;
+  const tails = template.templateSpans.map((span) => span.literal.text);
+  return URL_SCHEME.test(head)
+    || (ID_PREFIX.test(head) && tails.every((literal) => ID_SUFFIX.test(literal)))
+    || (SVG_PATH_START.test(head) && [head, ...tails].every((literal) => SVG_PATH_TEXT.test(literal)))
+    || (/^<(?:svg|path)\b/.test(head) && [head, ...tails].every((literal) => !literal.includes("<text")));
+}
+
+function isUrlMessage(template: ts.TemplateExpression, span: ts.Node): boolean {
+  const index = template.templateSpans.findIndex((part) => part === span);
+  if (index < 0 || !URL_SCHEME.test(template.head.text)) return false;
+  const prefix = index === 0 ? template.head.text : template.templateSpans[index - 1]!.literal.text;
+  return /(?:text|body)=$/.test(prefix);
+}
+
+function returningFunction(child: ts.Node, parent: ts.Node): ts.SignatureDeclaration | undefined {
+  if (ts.isArrowFunction(parent) && parent.body === child) return parent;
+  return ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : undefined;
+}
+
 // Follow converted text out through expressions that pass it on (ternary branches,
 // `??`, `||`, `&&`, `+`, templates, arrays, spreads, objects, method chains such
 // as `.join()`, callbacks and immediately called functions) to where it goes.
@@ -173,13 +198,16 @@ function climb(node: ts.Node): readonly [ts.Node, ts.Node] {
   let parent = node.parent;
   for (;;) {
     if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent)
-      || (ts.isTemplateExpression(parent) && !(ID_PREFIX.test(parent.head.text)
-        && parent.templateSpans.every((span) => ID_SUFFIX.test(span.literal.text))))
+      || (ts.isTemplateExpression(parent) && !stopsAtTemplate(parent))
       || (ts.isTaggedTemplateExpression(parent) && parent.template === child)
-      || ts.isArrayLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isObjectLiteralExpression(parent)
+      || (ts.isArrayLiteralExpression(parent) && !isCssValue(parent, child))
+      || ts.isSpreadElement(parent) || ts.isObjectLiteralExpression(parent)
       || ts.isAsExpression(parent) || ts.isNonNullExpression(parent)
       || (ts.isPropertyAssignment(parent) && !ID_NAME.test(propertyName(parent.name)))
+      || (ts.isShorthandPropertyAssignment(parent) && parent.name === child && !ID_NAME.test(parent.name.text))
       || (ts.isConditionalExpression(parent) && parent.condition !== child)
+      || (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === "encodeURIComponent"
+        && parent.arguments[0] === child)
       || (ts.isBinaryExpression(parent) && PASS_THROUGH.has(parent.operatorToken.kind))) {
       [child, parent] = [parent, parent.parent];
       continue;
@@ -189,17 +217,16 @@ function climb(node: ts.Node): readonly [ts.Node, ts.Node] {
       [child, parent] = [parent.parent, parent.parent.parent];
       continue;
     }
-    const fn = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike)
-      : ts.isArrowFunction(parent) && parent.body === child ? parent : undefined;
+    const fn = returningFunction(child, parent);
     const call = fn === undefined ? undefined : callOf(fn);
     if (call === undefined) return [child, parent];
     [child, parent] = [call, call.parent];
   }
 }
 
-function functionName(fn: ts.Node): string {
-  if ((ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) && fn.name !== undefined) return fn.name.text;
-  return ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) ? fn.parent.name.text : "";
+function functionBinding(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
+  if (ts.isFunctionDeclaration(fn)) return fn.name;
+  return ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) ? fn.parent.name : undefined;
 }
 
 function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier[] {
@@ -208,7 +235,8 @@ function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier
   const uses: ts.Identifier[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node !== name && node.text === name.text && (checker.getSymbolAtLocation(node) === symbol
-      || (ts.isShorthandPropertyAssignment(node.parent) && checker.getShorthandAssignmentValueSymbol(node.parent) === symbol))) {
+      || (ts.isShorthandPropertyAssignment(node.parent) && checker.getShorthandAssignmentValueSymbol(node.parent) === symbol)
+      || (ts.isExportSpecifier(node.parent) && checker.getExportSpecifierLocalTargetSymbol(node.parent) === symbol))) {
       uses.push(node);
     }
     ts.forEachChild(node, visit);
@@ -217,24 +245,48 @@ function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier
   return uses;
 }
 
+function declaresJsonRecord(type: ts.TypeNode): boolean {
+  if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)) return type.types.some(declaresJsonRecord);
+  return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === "JsonRecord";
+}
+
+function isSvgCoordinate(checker: ts.TypeChecker, attribute: ts.JsxAttribute, name: string): boolean {
+  if (name !== "x" && name !== "y") return false;
+  const tag = attribute.parent.parent.tagName;
+  const binding = ts.isPropertyAccessExpression(tag) ? tag.expression : tag;
+  return checker.getSymbolAtLocation(binding)?.declarations?.some((declaration) => {
+    const source = ts.findAncestor(declaration, ts.isImportDeclaration)?.moduleSpecifier;
+    return source !== undefined && ts.isStringLiteral(source) && source.text === "react-native-svg";
+  }) ?? false;
+}
+
 // Identifier conversions and other non-display uses.
 function isExempt(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
   const [child, parent] = climb(node);
   const owner = ts.isJsxExpression(parent) ? parent.parent : parent;
   if (ts.isJsxAttribute(owner)) {
     const name = propertyName(owner.name);
-    return ID_NAME.test(name) || GEOMETRY_ATTRIBUTE.test(name);
+    return ID_NAME.test(name) || GEOMETRY_ATTRIBUTE.test(name) || isSvgCoordinate(checker, owner, name);
   }
-  // climb stops at a template or property only when it makes an identifier.
-  if (ts.isTemplateExpression(owner) || ts.isPropertyAssignment(owner)) return true;
+  if (ts.isTemplateExpression(owner)) return !isUrlMessage(owner, child);
+  if (ts.isArrayLiteralExpression(owner) || ts.isPropertyAssignment(owner) || ts.isShorthandPropertyAssignment(owner)) return true;
+  if (ts.isIfStatement(owner) && owner.expression === child) return true;
+  if (ts.isConditionalExpression(owner) && owner.condition === child) return true;
+  if (ts.isPrefixUnaryExpression(owner) && owner.operator === ts.SyntaxKind.ExclamationToken) return true;
   if (ts.isBinaryExpression(owner)) {
-    if (COMPARISON.has(owner.operatorToken.kind)) return true;
+    if (COMPARISON.has(owner.operatorToken.kind) || owner.operatorToken.kind === ts.SyntaxKind.InKeyword) return true;
     if (owner.operatorToken.kind !== ts.SyntaxKind.EqualsToken || owner.right !== child) return false;
     const target = owner.left;
     const name = ts.isPropertyAccessExpression(target) ? target.name
       : ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression
       : ts.isIdentifier(target) ? target : undefined;
-    return name !== undefined && ID_NAME.test(name.text);
+    if (name !== undefined && ID_NAME.test(name.text)) return true;
+    if (depth >= TRACE_LIMIT || !ts.isPropertyAccessExpression(target) || !ts.isIdentifier(target.expression)) return false;
+    const receiver = target.expression;
+    const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+    if (binding === undefined || !ts.isVariableDeclaration(binding) || !ts.isIdentifier(binding.name)) return false;
+    const reads = references(checker, binding.name).filter((use) => use !== receiver);
+    return reads.length > 0 && reads.every((use) => isExempt(checker, use, depth + 1));
   }
   if (ts.isCallExpression(owner) || ts.isNewExpression(owner)) {
     const callee = owner.expression;
@@ -242,14 +294,24 @@ function isExempt(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
     return KEY_BUILDER.test(name) || (ts.isPropertyAccessExpression(callee) && owner.arguments?.[0] === child
       && COLLECTION_KEY_METHOD.test(name) && COLLECTION.test(checker.getTypeAtLocation(callee.expression).getSymbol()?.name ?? ""));
   }
-  if (ts.isReturnStatement(owner) || ts.isArrowFunction(owner)) {
-    const fn = ts.isArrowFunction(owner) ? owner : ts.findAncestor(owner, ts.isFunctionLike);
-    return fn !== undefined && KEY_BUILDER.test(functionName(fn));
+  const fn = returningFunction(child, owner);
+  if (fn !== undefined) {
+    if (fn.type !== undefined && ts.isObjectLiteralExpression(child) && declaresJsonRecord(fn.type)) return true;
+    const binding = functionBinding(fn);
+    if (ts.isFunctionExpression(fn) && fn.name !== undefined && KEY_BUILDER.test(fn.name.text)) return true;
+    if (binding === undefined) return false;
+    if (KEY_BUILDER.test(binding.text)) return true;
+    const declaration = binding.parent;
+    if (depth >= TRACE_LIMIT || (!ts.isFunctionDeclaration(declaration) && !ts.isVariableDeclaration(declaration))
+      || (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0) return false;
+    const calls = references(checker, binding);
+    return calls.length > 0 && calls.every((use) => ts.isCallExpression(use.parent) && use.parent.expression === use
+      && isExempt(checker, use.parent, depth + 1));
   }
   if (ts.isVariableDeclaration(owner) && owner.initializer === child && ts.isIdentifier(owner.name)) {
     if (ID_NAME.test(owner.name.text)) return true;
-    // Other locals are exempt only when every use is exempt, following at most three locals.
-    if (depth < 3) {
+    // Other locals are exempt only when every use is exempt.
+    if (depth < TRACE_LIMIT) {
       const uses = references(checker, owner.name);
       return uses.length > 0 && uses.every((use) => isExempt(checker, use, depth + 1));
     }
@@ -274,7 +336,7 @@ function bareLengthNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string
 
 function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
   const hits: string[] = [];
-  const convertsNumber = (value: ts.Node): boolean => isNumber(checker, value) || joinsNumbers(checker, value);
+  const convertsNumber = (value: ts.Node): boolean => canShowNumber(checker, value) || joinsNumbers(checker, value);
   const hit = (node: ts.Node, why: string): void => {
     if (BARE_LENGTH.test(node.getText(file))) return;
     const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
@@ -290,24 +352,25 @@ function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
       && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
       hit(node.expression, "a number shown as a JSX child");
     } else if (ts.isJsxExpression(node) && node.expression !== undefined && ts.isJsxAttribute(node.parent)
-      && isNumber(checker, node.expression) && takesNode(checker, node.expression)) {
+      && canShowNumber(checker, node.expression) && takesNode(checker, node.expression)
+      && !isExempt(checker, node.expression)) {
       hit(node.expression, "a number given to a prop that shows it");
     } else if (ts.isTemplateSpan(node) && convertsNumber(node.expression) && !isExempt(checker, node)) {
       hit(node.expression, "a number put into text");
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken && !isNumber(checker, node)
-      && (isNumber(checker, node.left) || isNumber(checker, node.right)) && !isExempt(checker, node)) {
+      && (canShowNumber(checker, node.left) || canShowNumber(checker, node.right)) && !isExempt(checker, node)) {
       hit(node, "a number joined into text");
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "String"
       && node.arguments.length === 1 && convertsNumber(node.arguments[0]!) && !isExempt(checker, node)) {
       hit(node, "String() of a number");
-    } else if (receiver !== undefined && NUMBER_TO_TEXT.test(method)
+    } else if (receiver !== undefined && NUMBER_TO_TEXT.test(method) && !usesRadixEncoding(method, call!.arguments?.[0])
       && (isNumber(checker, receiver) || (method === "toString" && joinsNumbers(checker, receiver))) && !isExempt(checker, node)) {
       hit(node, `${method}() of a number`);
     } else if (receiver !== undefined && method === "join" && joinsNumbers(checker, receiver) && !isExempt(checker, node)) {
       hit(node, "join() of numbers");
     } else if (((receiver !== undefined && ((LOCALE_TEXT.test(method) && (isNumber(checker, receiver) || isDate(checker, receiver))
         && lacksDisplayLocale(call!.arguments?.[0])) || (DATE_TEXT.test(method) && isDate(checker, receiver))))
-      || (intl && lacksDisplayLocale(call!.arguments?.[0]) && !onlyReadsIntlOptions(node))) && !isExempt(checker, node)) {
+      || (intl && lacksDisplayLocale(call!.arguments?.[0]) && !isMachineIntl(checker, node))) && !isExempt(checker, node)) {
       hit(node, "date or number text without the display locale");
     }
     ts.forEachChild(node, visit);
@@ -316,11 +379,42 @@ function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
   return hits;
 }
 
-function onlyReadsIntlOptions(formatter: ts.Node): boolean {
+function usesRadixEncoding(method: string, radix: ts.Expression | undefined): boolean {
+  return method === "toString" && radix !== undefined && ts.isNumericLiteral(radix) && Number(radix.text) !== 10;
+}
+
+function hasNoStringPart(checker: ts.TypeChecker, typeNode: ts.TypeNode): boolean {
+  const visited = new Set<ts.Type>();
+  const visit = (type: ts.Type): boolean => valueParts(type).every((part) => {
+    if (visited.has(part)) return true;
+    visited.add(part);
+    if ((part.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) !== 0) return false;
+    if (part.isIntersection()) return part.types.every(visit);
+    if ((part.flags & ts.TypeFlags.Object) === 0) return true;
+    if (checker.isArrayType(part) || checker.isTupleType(part)) {
+      return checker.getTypeArguments(part as ts.TypeReference).every(visit);
+    }
+    return part.getCallSignatures().length === 0
+      && checker.getIndexInfosOfType(part).every((index) => visit(index.type))
+      && checker.getPropertiesOfType(part).every((property) => visit(checker.getTypeOfSymbolAtLocation(property, typeNode)));
+  });
+  return visit(checker.getTypeFromTypeNode(typeNode));
+}
+
+function isMachineIntl(checker: ts.TypeChecker, formatter: ts.Node): boolean {
   while (ts.isParenthesizedExpression(formatter.parent)) formatter = formatter.parent;
   const access = formatter.parent;
-  return ts.isPropertyAccessExpression(access) && access.expression === formatter && access.name.text === "resolvedOptions"
-    && ts.isCallExpression(access.parent) && access.parent.expression === access;
+  if (!ts.isPropertyAccessExpression(access) || access.expression !== formatter
+    || !ts.isCallExpression(access.parent) || access.parent.expression !== access) return false;
+  if (access.name.text === "resolvedOptions") return true;
+  if (access.name.text === "format") {
+    let result: ts.Node = access.parent;
+    while (ts.isParenthesizedExpression(result.parent)) result = result.parent;
+    return ts.isExpressionStatement(result.parent);
+  }
+  if (access.name.text !== "formatToParts") return false;
+  const type = ts.findAncestor(access.parent, ts.isFunctionLike)?.type;
+  return type !== undefined && hasNoStringPart(checker, type);
 }
 
 // A file reads the display locale through a theme hook, a `locale` property or a destructured `locale`.
@@ -353,6 +447,7 @@ const files = [resolve(APP, "App.tsx"), ...sourceFiles(resolve(APP, "src"))]
 
 const FIXTURE_DIR = `${APP.replace(/\\/g, "/")}/src/__number-guard-fixture__`;
 const FIXTURE_HEADER = 'import type { ReactElement, ReactNode } from "react";\ndeclare const Text: any, View: any;\n'
+  + 'import { Text as SvgText } from "react-native-svg";\n'
   + "declare const storage: { setItem(key: string, value: string): void };\n"
   + "declare function format(value: number): string;\n"
   + "declare function formatMobileV2Number(value: number, locale?: string): string;\n"
@@ -362,6 +457,7 @@ const FIXTURE_HEADER = 'import type { ReactElement, ReactNode } from "react";\nd
   + "declare function Row(row: { readonly value: ReactNode }): ReactElement;\n"
   + "declare function Ring(ring: { readonly size: number | string }): ReactElement;\n"
   + "declare const rows: readonly string[];\n"
+  + "type JsonRecord = Record<string, unknown>;\n"
   + "declare const props: { readonly done: number; readonly label: string; readonly locale: string; readonly children: ReactNode; readonly left: number | null };\n";
 const FAILING = [
   "<Text>{props.done}</Text>;",
@@ -418,7 +514,7 @@ const FAILING = [
   "const date = new Date(props.done).toDateString();",
   "const utc = new Date().toString();",
   "<Text>{`Order ${props.done} ready`}</Text>;",
-  "<View title={`M 0 ${props.done}`} />;",
+  "<View title={`M 0 ${props.done} stops`} />;",
   "const both = String(props.done); <View key={both} />; <Text>{both}</Text>;",
   "const one = String(props.done); const two = one; const three = two; const four = three; <View key={four} />;",
   "<Text>{`1-${props.done}`}</Text>;",
@@ -431,6 +527,21 @@ const FAILING = [
   "String([props.done, props.label]);",
   "([props.done, 2] as const).toString();",
   "<Row value={rows.length} />;",
+  "const pair = [props.label, `${props.done} left`];",
+  "share(`Me ${props.done}`);",
+  "share(`<svg><text>${props.done}</text></svg>`);",
+  "const msg = `${props.done} parcels`; share(`sms:1?body=${encodeURIComponent(msg)}`);",
+  "function buildMessageUrl(): string { return `https://example.com/?text=${encodeURIComponent(String(props.done))}`; }",
+  "props.done.toString(10);",
+  'const formatted = new Intl.DateTimeFormat("en").format(0);',
+  'function label(): string { return new Intl.DateTimeFormat("en").formatToParts(0).map((p) => p.value).join(""); }',
+  'function labelRecord(): { label: string } { return { label: new Intl.DateTimeFormat("en").formatToParts(0)[0]!.value }; }',
+  "function eventValue() { return String(props.done); } function event(): JsonRecord { return { value: eventValue() }; } share(eventValue());",
+  "declare const spanNumber: string | number; const spanText = `${spanNumber} left`;",
+  'declare const plusNumber: string | number; const plusText = "Stops: " + plusNumber;',
+  "declare const stringNumber: string | number; String(stringNumber);",
+  "declare const nodeNumber: string | number; <Row value={nodeNumber} />;",
+  "declare function Caption(props: { x: ReactNode }): ReactElement; <Caption x={props.done} />;",
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -471,6 +582,15 @@ const PASSING = [
   'const parcel = { parcelCode: "" }; parcel.parcelCode = String(props.done);',
   "const one = String(props.done); const two = one; const three = two; <View key={three} />;",
   'const zone = Intl.DateTimeFormat().resolvedOptions().timeZone; (new Intl.NumberFormat("en")).resolvedOptions();',
+  'const vars = [[`--gap-${props.label}`, `${props.done}px`], ["--w", String(props.done)]];',
+  "share(`M${props.done} ${props.done}h1v1h-1z`);",
+  'share(`<svg width="${props.done}">`);',
+  "<SvgText x={props.done} y={String(props.done)} />;",
+  "const dest = `${props.done},${props.done}`; share(`geo:${encodeURIComponent(dest)}`);",
+  "props.done.toString(16);",
+  'try { new Intl.DateTimeFormat("en").format(0); } catch {}',
+  'function parts(): Record<string, number> { return Object.fromEntries(new Intl.DateTimeFormat("en").formatToParts(0).map((p) => [p.type, Number(p.value)])); }',
+  'function eventValue() { return String(props.done); } function event(): JsonRecord | null { const value = eventValue(); if (!value) return null; const meta: JsonRecord = {}; if (value && !("at" in meta)) meta.at = value; return { value, meta }; }',
 ];
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),
@@ -563,9 +683,10 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
     if (pending) {
       // Exact, so a fixed site lowers the count; on a mismatch every hit is listed.
       expect({ count: hits.length, hits: hits.length === pending.max ? [] : hits }).toEqual({ count: pending.max, hits: [] });
+      return;
     }
     if (name.endsWith(".ts") || readsDisplayLocale(file)) {
-      if (!pending) expect(hits).toEqual([]);
+      expect(hits).toEqual([]);
       return;
     }
     // A .tsx file that never reads the display locale is English-only (#1191).

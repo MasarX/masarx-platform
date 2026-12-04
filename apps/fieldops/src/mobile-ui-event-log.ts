@@ -26,8 +26,12 @@ function coerceText(value: unknown): string | null {
   return null;
 }
 
+function readMobileUiEventType(input: JsonRecord): JsonRecord & { type: string | null } {
+  return { type: coerceText(input.type) ?? coerceText(input.event_type) };
+}
+
 export function normalizeMobileUiEvent(input: JsonRecord): JsonRecord | null {
-  const eventType = coerceText(input.type) ?? coerceText(input.event_type);
+  const { type: eventType } = readMobileUiEventType(input);
   if (!eventType) return null;
 
   const meta = {
@@ -57,7 +61,7 @@ export function normalizeMobileUiEvents(events: ReadonlyArray<JsonRecord>): Json
 
 export function firstMobileUiEventType(events: ReadonlyArray<JsonRecord>): string | null {
   for (const event of events) {
-    const eventType = coerceText(event.type) ?? coerceText(event.event_type);
+    const { type: eventType } = readMobileUiEventType(event);
     if (eventType) return eventType;
   }
   return null;
