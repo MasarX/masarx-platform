@@ -328,6 +328,7 @@ function runNightlyShell(signal, supabase = 'exit 1') {
     '  "scripts/ci/nightly-result.cjs record "*)',
     '    printf \'{"name":"%s","status":"%s","failed_tests":[],"skipped":0}\\n\' "$4" "$5" >> "$3"; echo "$5" ;;',
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
+    '  "scripts/ci/nightly-local.cjs env") echo SUPABASE_URL=http://127.0.0.1:54321 ;;',
     '  "-p require("*) echo 2 ;;',
     '  "scripts/ci-hosted/backend.cjs")',
     '    if [ -n "$PGTAP_SHARD" ]; then echo "[]" > ci-reports/pgtap-files.json',
