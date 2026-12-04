@@ -22,6 +22,10 @@ jest.mock("react-native", () => {
     AccessibilityInfo: { ...web.AccessibilityInfo, announceForAccessibility: jest.fn() },
   };
 }, { virtual: true });
+// The real package loads React Native's untransformed Flow source, so the suite would fail to load.
+jest.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}), { virtual: true });
 jest.mock("react-native-svg", () => {
   const Stub = () => null;
   return { __esModule: true, default: Stub, Circle: Stub, Defs: Stub, G: Stub, Path: Stub, Pattern: Stub, Rect: Stub, Text: Stub };
