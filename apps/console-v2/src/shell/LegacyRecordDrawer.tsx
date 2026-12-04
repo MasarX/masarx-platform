@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { Drawer } from '@/components/Drawer';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
@@ -8,7 +9,17 @@ import { useI18n } from '@/lib/i18n';
 import { redactJsonForOperator } from '@/lib/operator-redaction';
 import { useResource } from '@/lib/queries';
 
-export function LegacyRecordDrawer({ table, id, onClose }: { table: string; id: string; onClose: () => void }) {
+export function LegacyRecordDrawer({
+  table,
+  id,
+  onClose,
+  returnFocusRef,
+}: {
+  table: string;
+  id: string;
+  onClose: () => void;
+  returnFocusRef: RefObject<HTMLElement | null>;
+}) {
   const { t, locale } = useI18n();
   const query = useResource(table, id);
   const resource = objectRecord(objectRecord(getReadRegistry())[table]);
@@ -41,7 +52,12 @@ export function LegacyRecordDrawer({ table, id, onClose }: { table: string; id: 
   else if (query.data) body = <KvGrid rows={rows} />;
 
   return (
-    <Drawer open title={typeof title === 'string' ? title : t('routes.legacyRecordTitle')} onClose={onClose}>
+    <Drawer
+      open
+      title={typeof title === 'string' ? title : t('routes.legacyRecordTitle')}
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+    >
       {body}
     </Drawer>
   );

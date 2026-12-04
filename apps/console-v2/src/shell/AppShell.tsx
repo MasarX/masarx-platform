@@ -110,6 +110,7 @@ export function AppShell({
   const router = useRouter();
   const { pathname, searchStr, hash } = location;
   const legacyRecord = readLegacyRecord(new URLSearchParams(searchStr), pathname);
+  const mainRef = useRef<HTMLElement>(null);
   const [navPinned, setNavPinned] = useState<boolean>(() => readBoolFromStorage(NAV_PIN_KEY, false));
   // Phone drawer state is view-only, so a narrow window never rewrites the desktop pin preference.
   const [isPhone, setIsPhone] = useState<boolean>(() => window.matchMedia?.(PHONE_QUERY).matches ?? false);
@@ -464,13 +465,14 @@ export function AppShell({
           />
         ) : null}
 
-        <main id="main" className="main" tabIndex={-1} aria-live="polite">
+        <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite">
           <div className="main__inner">
             <Outlet />
             {legacyRecord ? (
               <LegacyRecordDrawer
                 table={legacyRecord.table}
                 id={legacyRecord.id}
+                returnFocusRef={mainRef}
                 onClose={() => {
                   const params = new URLSearchParams(searchStr);
                   params.delete('legacy_resource');

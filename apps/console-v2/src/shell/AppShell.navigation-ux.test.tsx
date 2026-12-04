@@ -5,8 +5,10 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
+  useLocation,
+  useRouter,
 } from '@tanstack/react-router';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,12 +25,8 @@ vi.mock('@tanstack/react-router', async () => {
   return {
     ...actual,
     Outlet: () => <div data-testid="shell-outlet" />,
-    useLocation: () => ({
-      pathname: routerMocks.pathname,
-      search: routerMocks.search,
-      searchStr: routerMocks.search,
-    }),
-    useRouter: () => ({ navigate: routerMocks.navigate }),
+    useLocation: vi.fn(actual.useLocation),
+    useRouter: vi.fn(actual.useRouter),
   };
 });
 
@@ -39,12 +37,15 @@ import { resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import { AppShell } from './AppShell';
 
-function createShellRouter() {
+function createShellRouter(initialEntry = '/') {
+  vi.mocked(useLocation).mockReset();
+  vi.mocked(useRouter).mockReset();
   const rootRoute = createRootRoute();
   return createRouter({
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
     routeTree: rootRoute.addChildren([
       createRoute({ getParentRoute: () => rootRoute, path: '/', component: AppShell }),
+      createRoute({ getParentRoute: () => rootRoute, path: '/network/zones', component: AppShell }),
       createRoute({
         getParentRoute: () => rootRoute,
         path: '/insights/api-gateway',
@@ -67,6 +68,12 @@ describe('AppShell navigation permission UX', () => {
     routerMocks.navigate.mockClear();
     routerMocks.pathname = '/';
     routerMocks.search = '';
+    vi.mocked(useLocation).mockImplementation(() => ({
+      pathname: routerMocks.pathname,
+      search: routerMocks.search,
+      searchStr: routerMocks.search,
+    }) as never);
+    vi.mocked(useRouter).mockImplementation(() => ({ navigate: routerMocks.navigate }) as never);
     window.history.pushState(null, '', '/');
     window.localStorage.setItem('console-v2.nav-pinned', '0');
     vi.spyOn(api, 'getNavigation').mockReturnValue(seedNavigation as never);
@@ -99,6 +106,34 @@ describe('AppShell navigation permission UX', () => {
     expect(await within(dialog).findByText('Central district')).toBeInTheDocument();
     expect(read).toHaveBeenCalledWith('zone_districts', 'district-1');
     expect(dialog).not.toHaveTextContent('Hidden payload');
+  });
+
+  it.each(['Close button', 'Escape'])('dismisses the bookmarked record drawer with %s', async (dismissal) => {
+    const user = userEvent.setup();
+    const target = resolveLegacyConsoleLocation('/resources/zone_districts', '?id=district-1&view=list&filter=active')!;
+    const router = createShellRouter(`${target.to}${target.search}#main`);
+    vi.spyOn(api, 'ui_get_resource_v1').mockResolvedValue({ id: 'district-1', name: 'Central district' });
+    vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+      zone_districts: { label: 'Zone district', columns: [{ key: 'name', label: 'Name' }] },
+    });
+
+    renderWithProviders(<RouterProvider router={router} />, { capabilities: ['zones.read'] });
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zone district' });
+    expect(await within(dialog).findByText('Central district')).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    if (dismissal === 'Escape') await user.keyboard('{Escape}');
+    else await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(router.state.location).toMatchObject({
+      pathname: '/network/zones',
+      searchStr: '?view=list&filter=active',
+      hash: 'main',
+    });
+    expect(router.history.canGoBack()).toBe(false);
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
 
   it('keeps module navigation selectable while disabling missing-capability command actions', async () => {
@@ -253,6 +288,7 @@ describe('AppShell navigation permission UX', () => {
   it('persists the collapsed Operate flyout without navigating on a domain click', async () => {
     const user = userEvent.setup();
     const router = createShellRouter();
+    const navigate = vi.spyOn(router, 'navigate');
 
     renderWithProviders(<RouterProvider router={router} />, {
       capabilities: ['all'],
@@ -270,8 +306,10 @@ describe('AppShell navigation permission UX', () => {
     });
 
     const operateButton = await screen.findByRole('button', { name: 'Operate' });
+    navigate.mockClear();
     await user.click(operateButton);
 
+    expect(navigate).not.toHaveBeenCalled();
     expect(router.state.location.pathname).toBe('/');
     expect(screen.getByText('Route plans')).toBeInTheDocument();
     expect(screen.getByText('Dispatch')).toBeInTheDocument();
