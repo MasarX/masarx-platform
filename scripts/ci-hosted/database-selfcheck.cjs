@@ -19,6 +19,7 @@ const { migrationIssues, discardedTapResults, invocation, lintResult } = require
 const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConfig, writePsqlWrapper } = require('../ops/ci/cloud-pool-db-local.js');
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
+const { rollbackBatches, rollbackChecks, runRollbackSuite } = require('./rollback.cjs');
 
 const shardIndices = Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1);
 const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
@@ -562,9 +563,46 @@ async function main() {
     }
     await assert.rejects(runHostedPgtap({ ...hostedOptions, env: hosted, database: 'unrelated' }), /requires a disposable workflow shard/);
     await assert.rejects(runHostedPgtap({ ...hostedOptions, env: { ...hosted, DATABASE_URL: `${databaseUrl}?dbname=postgres` } }), /requires the assigned database URL/);
+    const migrations = fs.readdirSync('supabase/migrations').filter(file => file.endsWith('.sql')).sort();
+    const batches = rollbackBatches(migrations);
+    assert.deepEqual(batches.flatMap(batch => batch.files), migrations);
+    const boundaries = batches.filter(batch => batch.suite);
+    for (const { files, suite } of boundaries) assert.equal(files.at(-1), suite.migration);
+    assert.throws(() => rollbackBatches(migrations.filter(file => file !== boundaries[0].suite.migration)), /rollback boundary/);
+
+    const { suite, end } = boundaries[1];
+    const versions = migrations.slice(0, end).map(file => file.split('_')[0]);
+    const observed = [];
+    const fixturePsql = async (...args) => {
+      if (args[0] === '-c') return versions.join('\n');
+      observed.push(args);
+      if (!args[1].startsWith('tamper_case=')) return '1..1\nok 1 - restored';
+      const name = args[1].slice('tamper_case='.length);
+      throw Object.assign(new Error('Synthetic refusal'), { failure: {
+        exitCode: 3, output: 'psql:/tmp/rollback/' + suite.migration + ':23: ERROR:  P0001: ' + suite.cases[name],
+      } });
+    };
+    const timedRollback = (_, action) => action();
+    await runRollbackSuite(suite, versions, fixturePsql, timedRollback);
+    assert.deepEqual(observed.slice(0, -2).map(args => args[1]),
+      Object.keys(suite.cases).map(name => 'tamper_case=' + name));
+    assert.ok(observed.at(-2)[1].endsWith('/' + suite.migration));
+    assert.ok(observed.at(-1)[1].endsWith('/tests/' + suite.inverse));
+    await assert.rejects(runRollbackSuite(suite, versions, async () => '', timedRollback), /Incorrect migration history/);
+    await assert.rejects(runRollbackSuite(suite, versions, async (...args) => {
+      if (args[0] === '-c') return versions.join('\n');
+      throw Object.assign(new Error('Synthetic wrong SQLSTATE'), { failure: {
+        exitCode: 3, output: 'psql:/tmp/rollback/' + suite.migration + ':23: ERROR:  42501: ' + suite.cases.snapshot,
+      } });
+    }, timedRollback), /Unexpected inverse refusal for snapshot/);
+    await assert.rejects(runRollbackSuite(boundaries[0].suite, versions,
+      async (...args) => args[0] === '-c' ? versions.join('\n') : '1..2\nok 1 - restored', timedRollback),
+    /Rollback pgTAP failed or incomplete/);
+
     const aggregateEnv = { BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success', GITHUB_SHA: 'a'.repeat(40) };
     const built = { sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,
-      migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 } };
+      migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 },
+      stages: rollbackChecks.map(name => ({ name, status: 'passed' })) };
     const shardReports = shardIndices.map(index => {
       const file = `${index - 1}_synthetic.sql`;
       return { sha: aggregateEnv.GITHUB_SHA, shard: shardId(index), migrations: 2324, migrationFailed: 0, migrationNotRun: 0,
@@ -574,6 +612,11 @@ async function main() {
     const result = (build, shards, env = aggregateEnv) => databaseResult(build, shards, inventory, env);
     assert.equal(result(built, shardReports).ok, true);
     assert.match(result(built, shardReports).markdown, /pgTAP executed coverage: PASS/);
+    assert.match(result(built, shardReports).markdown, /Rollback checks: PASS/);
+    const missingRollback = result({ ...built, stages: built.stages.slice(1) }, shardReports);
+    assert.equal(missingRollback.ok, false);
+    assert.match(missingRollback.markdown, /Rollback checks: FAIL/);
+    assert.equal(result({ ...built, stages: undefined }, shardReports).ok, false);
     const [executed] = shardReports[0].files;
     for (const [label, files] of [
       ['missing', []],

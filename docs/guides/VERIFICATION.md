@@ -17,9 +17,11 @@ PLAYWRIGHT_JSON_OUTPUT_FILE="$PWD/test-results/console-v2.json" \
   npm run test:e2e -- --config scripts/ci-hosted/playwright.console-seed.config.cjs --reporter=json
 ```
 
+For a synthetic COD shipment created without a currency, check the stored currency against the global `tenant_currency` setting. When that setting is absent in the test database, verify the currency is null. An explicitly supplied currency should be stored as provided.
+
 ### Console and Portal
 
-Run in the GitHub-hosted PR job, with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
+Run in the GitHub-hosted UI job of the [full suite](../../DELIVERY.md#checks), with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
 
 ```bash
 SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
@@ -35,6 +37,8 @@ Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.
 FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \
   npm run test:e2e:fieldops -- --reporter=json
 ```
+
+For live route ETAs, use a synthetic route whose last open stop is just after midnight in the organization's time zone while its UTC instant is on the previous day. Open Route and Today in English and Arabic. The last stop's ETA on Route and the finish ETA on Today should show the same local time in the app language. On Route, sort by SLA and verify the after-midnight stop follows stops on the previous day. Group by Time window and check that it falls in Morning. Check that a missing or malformed ETA displays a dash and that an invalid display zone shows the localized unavailable label.
 
 For end-of-route cash, sign a cash drop for a synthetic single-currency route and verify the hand-back checklist reads the counted amount from the signed handover. For a synthetic route with collections in two currencies, open the checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance. For a historical handover without a currency on a mixed route, verify the stored count remains visible separately. For a synthetic collection with no currency on either the action or the shipment, compare `route_cash_totals` from the cash-drop resolver and the end-of-route reconciliation. Both should return the same collected amounts, including a separate entry with a null currency. Repeat with a currency in a different action payload branch that has no collected amount. The collection should still have a null currency. Verify the checklist directs the driver to dispatch to correct it and that the current cash-drop signer refuses to record a handover until the collection has a currency.
 

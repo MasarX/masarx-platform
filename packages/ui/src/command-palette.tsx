@@ -460,7 +460,7 @@ export function CommandPalette({
             data-testid={`${testIdPrefix}-command-palette-search`}
           />
           {shortcutLabel ? (
-            <div className="mt-2 text-[11px] text-ui-muted">
+            <div className="mt-2 text-xs text-ui-muted">
               {t("shortcutHint", { shortcut: shortcutLabel })}
             </div>
           ) : null}
@@ -500,7 +500,7 @@ export function CommandPalette({
           ) : null}
           {sections.map((section) => (
             <div key={section.id} className="space-y-2">
-              <div className="text-[11px] font-medium text-ui-muted">
+              <div className="text-xs font-medium text-ui-muted">
                 {section.label}
               </div>
               <div className="space-y-1">
@@ -534,12 +534,12 @@ export function CommandPalette({
                         ) : null}
                         {item.backendReference ? <div className="text-xs text-ui-muted">{t("backendReference", { value: item.backendReference })}</div> : null}
                         {item.disabledReason ? (
-                          <div className="mt-1 text-[11px] text-ui-muted">
+                          <div className="mt-1 text-xs text-ui-muted">
                             {item.disabledReason}
                           </div>
                         ) : null}
                       </div>
-                      <span className="text-[11px] font-medium text-ui-muted">
+                      <span className="text-xs font-medium text-ui-muted">
                         {item.kind === "command"
                           ? t("labels.command")
                           : t("labels.navigation")}

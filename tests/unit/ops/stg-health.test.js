@@ -65,7 +65,7 @@ test('the staging caller inherits the required health checks from the deploy wor
 
 test('every staging web deploy job declares its health outcome and is a direct summary dependency', () => {
   expect(requiredStagingPublishers(deployWorkflow)).toEqual(
-    expect.arrayContaining(['console', 'console-v2-stg', 'portal', 'landing-stg', 'ingress']),
+    expect.arrayContaining(['console', 'console-v2-stg', 'portal', 'landing-stg', 'ingress', 'stg-release-journeys']),
   );
   expect(jobs.landing.environment).toBe('dev');
   expect(jobs.database.outputs.staging_publishers).toBe('${{ steps.staging-health.outputs.staging_publishers }}');

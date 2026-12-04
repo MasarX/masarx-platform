@@ -500,7 +500,7 @@ describe("ResourceImportPage", () => {
     expect(screen.getByText("Queued")).toBeInTheDocument();
     expect(screen.getByText(/waiting for a background worker to pick it up/i)).toBeInTheDocument();
     expect(screen.getByText("0% complete")).toBeInTheDocument();
-    expect(screen.getByText("Processed 0 of 2 staged row(s)")).toBeInTheDocument();
+    expect(screen.getByText("Processed 0 of 2 staged rows")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh status" })).toBeInTheDocument();
   });
 
@@ -621,7 +621,7 @@ describe("ResourceImportPage", () => {
     await waitFor(() => expect(uiClient.resourceImports.prepare).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: "Approve and import" })).toBeEnabled();
     expect(
-      screen.getByText(/row\(s\) are blocked and will be skipped into the annotated error export/i),
+      screen.getByText(/row is blocked and will be skipped into the annotated error export/i),
     ).toBeInTheDocument();
   });
 
@@ -2441,7 +2441,9 @@ describe("ResourceImportPage", () => {
     await stageLifecycleRun();
     fireEvent.change(await screen.findByRole("textbox", { name: "Cancellation reason (required)" }), { target: { value: "Keep this reason" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel import" }));
-    expect(await screen.findByText("Permission denied")).toBeInTheDocument();
+    expect(await screen.findByText("Unable to cancel the import run.")).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain("Permission denied");
+    expect(screen.getByRole("button", { name: "Cancel import" })).toBeEnabled();
     expect(screen.getByText("Queued")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Cancellation reason (required)" })).toHaveValue("Keep this reason");
     expect(screen.queryByText("Import canceled")).not.toBeInTheDocument();

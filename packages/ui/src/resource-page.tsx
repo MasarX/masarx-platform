@@ -63,9 +63,9 @@ import { createUiTranslator, resolveRowDisplayText } from "./i18n";
 import { buildTestId } from "./test-ids";
 import {
   cn,
-  extractCapabilityDeniedKey,
   formatUiError,
-  isCapabilityDeniedMessage,
+  getCapabilityDenial,
+  isolateForLocale,
   isAuthorizationUiError,
   isStatementTimeoutUiError,
 } from "./utils";
@@ -391,6 +391,7 @@ export async function ResourcePage({
   let isAuthorizationError = false;
   let resourceKeySuggestions: string[] = [];
   let deniedMessage: string | null = null;
+  let capabilityDenial: ReturnType<typeof getCapabilityDenial> = null;
   let detailError: string | null = null;
   let detailRequestIssued = false;
   let metricsError: string | null = null;
@@ -451,6 +452,7 @@ export async function ResourcePage({
     isTimeoutError = isStatementTimeoutUiError(registryResult.reason);
     isAuthorizationError = isAuthorizationUiError(registryResult.reason);
     errorMessage = formatUiError(registryResult.reason, t("errors.loadRegistry"));
+    capabilityDenial = getCapabilityDenial(registryResult.reason);
   }
 
   if (meResult.status === "fulfilled") {
@@ -703,10 +705,11 @@ export async function ResourcePage({
       isTimeoutError = isStatementTimeoutUiError(error);
       isAuthorizationError = isAuthorizationUiError(error);
       errorMessage = formatUiError(error, t("errors.loadResourceList"));
+      capabilityDenial = getCapabilityDenial(error);
     }
   }
 
-  if (errorMessage && isCapabilityDeniedMessage(errorMessage)) {
+  if (errorMessage && capabilityDenial) {
     deniedMessage = errorMessage;
     errorMessage = null;
   }
@@ -1100,7 +1103,7 @@ export async function ResourcePage({
     resource && !importConfigured
       ? t("actions.importDisabled")
       : resource && importCapability && !hasCapability(capabilitySet, importCapability)
-        ? t("actions.importRequiresCapability", { capability: importCapability })
+        ? t("actions.importRequiresCapability", { capability: isolateForLocale(importCapability) })
         : null;
   const importReturnHref = buildHref(safeBaseHref, (() => {
     const params = new URLSearchParams();
@@ -1183,7 +1186,7 @@ export async function ResourcePage({
                 {entry.error ? (
                   <div className="space-y-2 text-sm text-ui-muted">
                     <p>{t("detail.related.unavailable")}</p>
-                    <p className="text-xs text-ui-muted/70">{entry.error}</p>
+                    <p className="text-xs text-ui-muted">{entry.error}</p>
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -1323,10 +1326,10 @@ export async function ResourcePage({
     return <ContextNoticeDiagnostics entries={entries} testId={testId} />;
   };
 
-  const capabilityDeniedKey = extractCapabilityDeniedKey(deniedMessage);
+  const capabilityDeniedKey = capabilityDenial?.capability ?? null;
   const blockedDetail = capabilityDeniedKey
     ? t("diagnostics.blockedDetailWithCapability", {
-        capability: capabilityDeniedKey,
+        capability: isolateForLocale(capabilityDeniedKey),
       })
     : deniedMessage;
   const blockedDetailNode = buildNoticeDiagnostics({
@@ -1410,7 +1413,7 @@ export async function ResourcePage({
                         : undefined
                     }
                   >
-                    <span className="text-[11px] font-medium text-ui-muted">
+                    <span className="text-xs font-medium text-ui-muted">
                       {t("actions.label")}
                     </span>
                     <span className="text-ui-ink">
@@ -1447,7 +1450,7 @@ export async function ResourcePage({
                     actionsTestIdBase ? `${actionsTestIdBase}-empty` : undefined
                   }
                 >
-                  <span className="text-[11px] font-medium text-ui-muted">
+                  <span className="text-xs font-medium text-ui-muted">
                     {t("actions.label")}
                   </span>
                   <span className="text-ui-ink">{t("actions.empty")}</span>
@@ -1455,7 +1458,7 @@ export async function ResourcePage({
               )}
               {commandCatalogHref ? (
                 <a
-                  className="text-[11px] font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+                  className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
                   href={commandCatalogHref}
                 >
                   {t("actions.manage")}

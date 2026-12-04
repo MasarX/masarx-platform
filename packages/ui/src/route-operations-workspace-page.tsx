@@ -1094,7 +1094,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(exceptionCriticalCount),
+                    count: exceptionCriticalCount,
                   })}
                 </div>
               </div>
@@ -1105,7 +1105,7 @@ export async function RouteOperationsWorkspacePage({
                   {t("summary.highLanes")}
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
-                  {t("summary.countValue", { count: String(exceptionHighCount) })}
+                  {t("summary.countValue", { count: exceptionHighCount })}
                 </div>
               </div>
             ) : null}
@@ -1116,7 +1116,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(exceptionSlaRiskCount),
+                    count: exceptionSlaRiskCount,
                   })}
                 </div>
               </div>
@@ -1128,7 +1128,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(exceptionSlaCountdownCount),
+                    count: exceptionSlaCountdownCount,
                   })}
                 </div>
               </div>
@@ -1140,7 +1140,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(exceptionManualReviewCount),
+                    count: exceptionManualReviewCount,
                   })}
                 </div>
               </div>
@@ -1152,7 +1152,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(exceptionUnownedCount),
+                    count: exceptionUnownedCount,
                   })}
                 </div>
               </div>
@@ -1164,7 +1164,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(workflowEnabledLaneCount),
+                    count: workflowEnabledLaneCount,
                   })}
                 </div>
               </div>
@@ -1176,7 +1176,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(totalWorkflowCommands),
+                    count: totalWorkflowCommands,
                   })}
                 </div>
               </div>
@@ -1188,7 +1188,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeTimelineReadyCount),
+                    count: routeTimelineReadyCount,
                   })}
                 </div>
               </div>
@@ -1200,7 +1200,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeMapReadyCount),
+                    count: routeMapReadyCount,
                   })}
                 </div>
               </div>
@@ -1212,7 +1212,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeAssignmentReadyCount),
+                    count: routeAssignmentReadyCount,
                   })}
                 </div>
               </div>
@@ -1224,7 +1224,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeTimeWindowReadyCount),
+                    count: routeTimeWindowReadyCount,
                   })}
                 </div>
               </div>
@@ -1236,7 +1236,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeCapacityReadyCount),
+                    count: routeCapacityReadyCount,
                   })}
                 </div>
               </div>
@@ -1248,7 +1248,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeSkillReadyCount),
+                    count: routeSkillReadyCount,
                   })}
                 </div>
               </div>
@@ -1260,7 +1260,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routePodReadyCount),
+                    count: routePodReadyCount,
                   })}
                 </div>
               </div>
@@ -1272,7 +1272,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeCustomerActionReadyCount),
+                    count: routeCustomerActionReadyCount,
                   })}
                 </div>
               </div>
@@ -1284,7 +1284,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeWorkflowLaneCount),
+                    count: routeWorkflowLaneCount,
                   })}
                 </div>
               </div>
@@ -1296,7 +1296,7 @@ export async function RouteOperationsWorkspacePage({
                 </div>
                 <div className="mt-2 text-sm font-semibold text-ui-ink">
                   {t("summary.countValue", {
-                    count: String(routeWorkflowCommands),
+                    count: routeWorkflowCommands,
                   })}
                 </div>
               </div>
@@ -1317,9 +1317,9 @@ export async function RouteOperationsWorkspacePage({
               <div className="space-y-3">
                 <div className="text-xs text-ui-muted">
                   {t("monitor.workflowCoverage", {
-                    lanes: String(routeWorkflowLaneCount),
-                    totalLanes: String(routeResources.length),
-                    commands: String(routeWorkflowCommands),
+                    lanes: routeWorkflowLaneCount,
+                    totalLanes: routeResources.length,
+                    commands: routeWorkflowCommands,
                   })}
                 </div>
                 {commandRegistryError ? (
@@ -1423,10 +1423,10 @@ export async function RouteOperationsWorkspacePage({
               <div className="space-y-3">
                 <div className="text-xs text-ui-muted">
                   {t("constraints.coverage", {
-                    timeWindows: String(routeTimeWindowReadyCount),
-                    capacity: String(routeCapacityReadyCount),
-                    skills: String(routeSkillReadyCount),
-                    totalLanes: String(routeResources.length),
+                    timeWindows: routeTimeWindowReadyCount,
+                    capacity: routeCapacityReadyCount,
+                    skills: routeSkillReadyCount,
+                    totalLanes: routeResources.length,
                   })}
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -1547,7 +1547,7 @@ export async function RouteOperationsWorkspacePage({
                         <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                           <td className="px-3 py-2 align-top">
                             <div className="font-medium text-ui-ink">{entry.label}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                            <div className="mt-0.5 font-mono text-xs text-ui-muted">
                               {entry.key}
                             </div>
                           </td>
@@ -1621,9 +1621,9 @@ export async function RouteOperationsWorkspacePage({
               <div className="space-y-3">
                 <div className="text-xs text-ui-muted">
                   {t("experience.coverage", {
-                    pod: String(routePodReadyCount),
-                    customer: String(routeCustomerActionReadyCount),
-                    totalLanes: String(routeResources.length),
+                    pod: routePodReadyCount,
+                    customer: routeCustomerActionReadyCount,
+                    totalLanes: routeResources.length,
                   })}
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -1745,7 +1745,7 @@ export async function RouteOperationsWorkspacePage({
                         <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                           <td className="px-3 py-2 align-top">
                             <div className="font-medium text-ui-ink">{entry.label}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                            <div className="mt-0.5 font-mono text-xs text-ui-muted">
                               {entry.key}
                             </div>
                           </td>
@@ -1832,7 +1832,7 @@ export async function RouteOperationsWorkspacePage({
                       <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                         <td className="px-3 py-2 align-top">
                           <div className="font-medium text-ui-ink">{entry.label}</div>
-                          <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                          <div className="mt-0.5 font-mono text-xs text-ui-muted">
                             {entry.key}
                           </div>
                         </td>
@@ -1911,9 +1911,9 @@ export async function RouteOperationsWorkspacePage({
               <div className="space-y-3">
                 <div className="text-xs text-ui-muted">
                   {t("triage.workflowCoverage", {
-                    lanes: String(workflowEnabledLaneCount),
-                    totalLanes: String(exceptionResources.length),
-                    commands: String(totalWorkflowCommands),
+                    lanes: workflowEnabledLaneCount,
+                    totalLanes: exceptionResources.length,
+                    commands: totalWorkflowCommands,
                   })}
                 </div>
                 {commandRegistryError ? (
@@ -2108,7 +2108,7 @@ export async function RouteOperationsWorkspacePage({
                         <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                           <td className="px-3 py-2 align-top">
                             <div className="font-medium text-ui-ink">{entry.label}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                            <div className="mt-0.5 font-mono text-xs text-ui-muted">
                               {entry.key}
                             </div>
                           </td>
@@ -2195,7 +2195,7 @@ export async function RouteOperationsWorkspacePage({
                       </div>
                       <Badge tone="neutral">
                         {typeof entry.count === "number"
-                          ? t("lanes.records", { count: String(entry.count) })
+                          ? t("lanes.records", { count: entry.count })
                           : t("lanes.recordsUnknown")}
                       </Badge>
                     </div>
@@ -2207,7 +2207,7 @@ export async function RouteOperationsWorkspacePage({
                         <span>{entry.disabledReason}</span>
                       ) : null}
                       {entry.capability ? (
-                        <span className="font-mono text-[10px]">{entry.capability}</span>
+                        <span className="font-mono text-xs">{entry.capability}</span>
                       ) : null}
                       {entry.workflowCommandCount > 0 ? (
                         <span>

@@ -33,7 +33,7 @@ For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-p
 
 ## Hosted suite coverage
 
-The [delivery checks](../../DELIVERY.md#checks) describe affected PR runs and the full `merge_group` suite. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
+The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
 
 Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
@@ -54,11 +54,36 @@ For a suite that needs unavailable infrastructure, record its scope, owning lead
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
 
+### Provider certification
+
+Use [Provider certification](../../.github/workflows/provider-certification.yml) on the default
+branch. The workflow also runs weekly. It executes the
+[two registered suites](../../config/ci/provider-certification.json) against provider sandboxes
+using a disposable PostgreSQL fixture for adapter settings. PRs and merge groups exercise the
+secret-free runner contract in Unit Jest. The live workflow reports separately from `ci-gate`.
+
+Configure the `provider-certification` GitHub environment for the default branch only. Define
+the following names as environment secrets and keep those names unset at repository and
+organization scope. For each provider, verify the vendor's sandbox origin before recording
+it as `*_APPROVED_ORIGIN`. Set `*_ORIGIN` to that same HTTPS origin. The runner requires an
+exact match and sends the request only to the registered path on that origin.
+
+| Provider | Environment secrets | Account and fixture |
+| --- | --- | --- |
+| 360dialog | `CERT_360DIALOG_ORIGIN`, `CERT_360DIALOG_APPROVED_ORIGIN`, `CERT_360DIALOG_API_KEY`, `CERT_360DIALOG_RECIPIENT` | Use a sandbox key tied to a dedicated, project-controlled WhatsApp test number. The sandbox quota is 25 requests. If the freeform window has closed, reopen it from that test number before dispatch. |
+| LogesTechs | `CERT_LOGESTECHS_ORIGIN`, `CERT_LOGESTECHS_APPROVED_ORIGIN`, `CERT_LOGESTECHS_COMPANY_ID`, `CERT_LOGESTECHS_USERNAME`, `CERT_LOGESTECHS_PASSWORD` | Require a vendor-confirmed, no-charge sandbox under its own HTTPS subdomain with the legacy by-email shipment endpoint, a dedicated company and customer login, and disabled delivery, notifications and billing. The public API reference describes API-key authentication on a different endpoint. |
+
+Missing credentials, skipped assertions and missing message or shipment receipts fail the
+provider job. Its `result.json` records the commit, run attempt and assertion count without
+storing raw provider or Jest output. Record both passing artifacts on
+[#134](https://github.com/MasarX/masarx-platform/issues/134) before removing the suite
+quarantine and before the first production release.
+
 ### FieldOps native Android
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
-[Android Detox](../../.github/workflows/fieldops-android-detox.yml) on pull requests when each job’s inputs change
-and runs both jobs on every merge group. Both jobs feed `ci-gate` and use KVM-backed emulators and the root
+[Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
+[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators and the root
 workspace Detox and Jest dependencies. A successful manual signed build on `main`
 also runs the smoke against that build's artifact.
 
@@ -73,8 +98,10 @@ then installs both APKs and checks that a clean launch using the system theme op
 the native sign-in screen. Its record includes the stored theme mode or its absence
 and the emulator's night-mode setting.
 
-The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
-before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The signed-in job boots the Android emulator while it starts and seeds the
+[shared disposable backend](#disposable-backend-for-signed-in-journeys).
+The job logs separate timings for startup and boot. Both must succeed before FieldOps
+builds the Android release bundle and Detox instrumentation with that backend's public configuration.
 The job reports available disk blocks, inodes and memory before Gradle and again on failure.
 Gradle failures include a bounded, redacted diagnostic with the exception causes.
 The APKs embed the generated public fixture config. The job checks that both APKs
@@ -120,6 +147,12 @@ When hosted CI selects database coverage, the from-zero build and six pgTAP
 shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
+
+The from-zero build runs the [rollback SQL suite](../../supabase/rollback/tests)
+on disposable copies taken immediately after the corresponding forward
+migrations. The build checks the inverse with pgTAP and verifies each expected
+refusal before applying the remaining forward migrations to the original
+database. `ci-gate` requires every rollback result.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
@@ -189,6 +222,8 @@ Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:edge-smoke
 ```
+
+Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact deployed Console V2 HTTPS origin. The webhook preflight check fails without it. Loopback runs use a placeholder origin.
 
 ---
 
@@ -263,6 +298,8 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
+Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
+
 #### Disposable backend for signed-in journeys
 
 On a Linux GitHub-hosted job, check out the tested commit, use Node from
@@ -308,8 +345,10 @@ connection file, including the seeded accounts and records.
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
 and parcel scans in the exported FieldOps web app. Its run artifact contains
-commit-bound case records and desktop and phone screenshots in light and
-dark. Journey diagnostics record allowlisted RPC names, HTTP statuses and
+commit-bound case records and desktop and phone screenshots of the signed-in
+Tasks view in English and Arabic, in light and dark. The Arabic capture checks
+the assigned task and mirrored row layout.
+Journey diagnostics record allowlisted RPC names, HTTP statuses and
 database error codes. Failed assertions record their matcher and sanitized
 values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
@@ -321,10 +360,21 @@ synthetic camera, and a signature through the wizard. One case verifies the
 server's stale handover mode refusal and unchanged closeout. The other verifies
 the completion receipt and persisted proof after reloading the stop.
 
+The rider delivery case signs in a generated rider with a separate assigned
+stop. It selects Rider in More, checks that the same-tenant drivers' stops
+are absent, and verifies the rider's delivery proof, completion event and
+delivered shipment after reload. It captures the completed delivery at
+desktop and phone widths in light and dark, in English and Arabic.
+
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
-on affected pull requests and every merge group. `ci-gate` requires the journey
-to pass whenever CI schedules it. The strict mobile verifier and the default
+in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
+to pass. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
+
+The return case marks a generated failed stop as returned, then checks the
+route stop, the driver-scoped returns list and the linked audit decision after
+reload. It captures the returned list in English and Arabic on desktop and
+phone in light and dark.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
