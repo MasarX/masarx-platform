@@ -1,5 +1,6 @@
 import type { OutboxEntry, OutboxSyncResult } from "@masarx/mobile-core";
 
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
 
 export type ActionSubmissionStatus =
@@ -24,18 +25,19 @@ function normalizeQueueErrorDetail(value: string | null | undefined) {
   return `${compact.slice(0, 177).trimEnd()}...`;
 }
 
-export function getOutboxSyncFailureMessage(result: OutboxSyncResult) {
+export function getOutboxSyncFailureMessage(result: OutboxSyncResult, locale: string = "en") {
+  const copy = getStrings(resolveLocaleCode(locale)).countCopy;
   if (result.dead > 0 && result.failed > 0) {
-    return `Outbox sync left ${result.failed} retryable and ${result.dead} terminal failures.`;
+    return formatFieldOpsMessage(locale, copy.outboxMixed, { retryable: result.failed, terminal: result.dead });
   }
   if (result.dead > 0) {
-    return `Outbox sync left ${result.dead} terminal failure${result.dead === 1 ? "" : "s"}.`;
+    return formatFieldOpsMessage(locale, copy.outboxTerminal, { count: result.dead });
   }
   if (result.failed > 0) {
-    return `Outbox sync left ${result.failed} retryable failure${result.failed === 1 ? "" : "s"}.`;
+    return formatFieldOpsMessage(locale, copy.outboxRetryable, { count: result.failed });
   }
   if (result.attempted > 0 && result.succeeded < result.attempted) {
-    return `Outbox sync completed only ${result.succeeded} of ${result.attempted} attempted entries.`;
+    return formatFieldOpsMessage(locale, copy.outboxAttempted, { count: result.attempted, completed: result.succeeded });
   }
   return null;
 }

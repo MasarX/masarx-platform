@@ -75,24 +75,25 @@ function podScreen(locale: string, onCaptureArtifact?: () => Promise<never>) {
 }
 
 test.each([
-  ["en-SA", EN_STRINGS.stop],
-  ["ar-SA", AR_STRINGS.stop],
-])("the stop action readback is a polite live region, announced on iOS when it appears (%s)", (locale, strings) => {
+  ["en-SA", "Action logged: synced - 1 update"],
+  ["ar-SA", "تم تسجيل الإجراء: synced - ١ تحديث"],
+])("the stop action readback is a polite live region, announced on iOS when it appears (%s)", (locale, text) => {
   Platform.OS = "ios";
   const view = render(stopScreen(locale, null));
   expect(announce).not.toHaveBeenCalled();
 
   view.rerender(stopScreen(locale, { status: "synced", eventType: null, eventCount: 1 }));
-  const text = strings.actionLoggedOne.replace("{status}", "synced").replace("{count}", "1");
   expect(screen.getByText(text)).toHaveAttribute("aria-live", "polite");
   expect(announce).toHaveBeenCalledTimes(1);
   expect(announce).toHaveBeenCalledWith(text);
 });
 
-test("on Android the stop readback relies on its live region and makes no extra announcement", () => {
+test.each([
+  ["en-SA", "Action logged: synced - 2 updates"],
+  ["ar-SA", "تم تسجيل الإجراء: synced - ٢ تحديثان"],
+])("on Android the stop readback relies on its live region and makes no extra announcement (%s)", (locale, text) => {
   Platform.OS = "android";
-  render(stopScreen("en-SA", { status: "synced", eventType: null, eventCount: 2 }));
-  const text = EN_STRINGS.stop.actionLoggedOther.replace("{status}", "synced").replace("{count}", "2");
+  render(stopScreen(locale, { status: "synced", eventType: null, eventCount: 2 }));
   expect(screen.getByText(text)).toHaveAttribute("aria-live", "polite");
   expect(announce).not.toHaveBeenCalled();
 });

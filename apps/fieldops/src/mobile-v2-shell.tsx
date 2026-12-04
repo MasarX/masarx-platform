@@ -21,7 +21,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -299,7 +299,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
     online: props.online,
     syncing: props.syncing,
     queueCount: props.queueCount,
-  }, shellStrings);
+  }, ctx.locale);
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
@@ -340,7 +340,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {shellStrings.queuedRequests.replace("{count}", String(state.count))}
+        {formatFieldOpsMessage(ctx.locale, shellStrings.queuedRequests, { count: state.count })}
       </Text>
     </Pressable>
   );
@@ -402,7 +402,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityRole="tab"
             accessibilityLabel={
               badgeCount > 0
-                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", String(badgeCount))
+                ? formatFieldOpsMessage(ctx.locale, shellStrings.tabPending, { label: tab.label, count: badgeCount })
                 : tab.label
             }
             accessibilityState={{ selected: active }}

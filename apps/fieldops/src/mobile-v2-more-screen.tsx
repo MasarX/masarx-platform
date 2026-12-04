@@ -9,7 +9,7 @@ import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type V
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
@@ -127,9 +127,9 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
   const outboxSegments = [
-    queuedCount > 0 ? t.outboxQueued.replace("{count}", String(queuedCount)) : null,
-    inFlightCount > 0 ? t.outboxInFlight.replace("{count}", String(inFlightCount)) : null,
-    failedCount > 0 ? t.outboxFailed.replace("{count}", String(failedCount)) : null,
+    queuedCount > 0 ? formatFieldOpsMessage(props.locale, t.outboxQueued, { count: queuedCount }) : null,
+    inFlightCount > 0 ? formatFieldOpsMessage(props.locale, t.outboxInFlight, { count: inFlightCount }) : null,
+    failedCount > 0 ? formatFieldOpsMessage(props.locale, t.outboxFailed, { count: failedCount }) : null,
   ].filter((segment): segment is string => segment !== null);
   const outboxLabel = props.deviceStateUnknownLabel
     ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);

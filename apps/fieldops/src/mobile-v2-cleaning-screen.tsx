@@ -7,6 +7,8 @@
 // via props (zero-hardcoding for stamps).
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
@@ -108,6 +110,7 @@ function CargoBaySilhouette(props: {
 export function MobileV2CleaningScreen(
   props: MobileV2CleaningScreenProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme, items, checkedIds, photoCaptured } = props;
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
@@ -442,7 +445,7 @@ export function MobileV2CleaningScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {props.latestReadback.itemCount} item(s) logged - {props.latestReadback.state}
+                    {formatFieldOpsCount(locale, "cleanedItems", props.latestReadback.itemCount, { state: props.latestReadback.state })}
                   </Text>
                   <Text
                     style={{

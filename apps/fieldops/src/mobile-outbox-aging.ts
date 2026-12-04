@@ -1,3 +1,4 @@
+import { formatFieldOpsCount } from "./i18n";
 export type OutboxEntryLike = {
   id: string;
   rpc: string;
@@ -135,7 +136,8 @@ export type OutboxAgingSummary = {
 export function summarizeOutboxAging(
   entries: OutboxEntryLike[],
   policy: OutboxAgingPolicy,
-  now: number = Date.now()
+  now: number = Date.now(),
+  locale?: string,
 ): OutboxAgingSummary {
   const list = Array.isArray(entries) ? entries : [];
   const total = list.length;
@@ -166,17 +168,11 @@ export function summarizeOutboxAging(
   let bannerMessage: string | null = null;
 
   if (deadExpired > 0) {
-    bannerMessage =
-      deadExpired === 1
-        ? "1 outbox item failed permanently; purge to clear."
-        : `${deadExpired} outbox items failed permanently; purge to clear.`;
+    bannerMessage = formatFieldOpsCount(locale, "outboxExpired", deadExpired);
   } else if (overdue > 0) {
-    bannerMessage =
-      overdue === 1
-        ? "1 outbox item is overdue; sync when online."
-        : `${overdue} outbox items are overdue; sync when online.`;
+    bannerMessage = formatFieldOpsCount(locale, "outboxOverdue", overdue);
   } else if (total > policy.max_entries_warn) {
-    bannerMessage = `${total} pending actions in outbox, sync when online.`;
+    bannerMessage = formatFieldOpsCount(locale, "outboxBacklog", total);
   }
 
   return {

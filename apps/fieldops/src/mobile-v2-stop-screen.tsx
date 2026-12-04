@@ -13,7 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "rea
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
-import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, formatFieldOpsMessage, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
@@ -405,9 +405,10 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const actionLoggedText =
     intentReadback === null
       ? ""
-      : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
-          .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
-          .replace("{count}", () => String(intentReadback.eventCount));
+      : formatFieldOpsMessage(props.locale, strings.stop.actionLogged, {
+          status: intentReadback.status.replace(/_/g, " "),
+          count: intentReadback.eventCount,
+        });
   const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
     resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);
 

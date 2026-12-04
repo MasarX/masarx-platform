@@ -9,6 +9,8 @@
 // state. The CTA flips success ↔ soft based on readiness.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   Pressable,
   ScrollView,
@@ -100,6 +102,7 @@ function resolveSoftPair(
 export function MobileV2PreShiftGateScreen(
   props: MobileV2PreShiftGateScreenProps,
 ): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme, blockers, cadence, healthOk } = props;
   // "health" is a synthetic blocker handled inline.
   const externalBlockers = blockers.filter((b) => b.id !== "health");
@@ -114,7 +117,7 @@ export function MobileV2PreShiftGateScreen(
     ? "Starting route..."
     : ready
       ? "Start route"
-      : `${remainingCount} step${remainingCount === 1 ? "" : "s"} remaining`;
+      : formatFieldOpsCount(locale, "remainingSteps", remainingCount);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -456,7 +459,7 @@ export function MobileV2PreShiftGateScreen(
               ? "Starting route"
               : ready
                 ? "Start route"
-                : `${remainingCount} step${remainingCount === 1 ? "" : "s"} remaining`
+                : formatFieldOpsCount(locale, "remainingSteps", remainingCount)
           }
         >
           {ctaLabel}

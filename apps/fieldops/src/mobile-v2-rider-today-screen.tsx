@@ -8,7 +8,7 @@ import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -182,7 +182,7 @@ export function MobileV2RiderTodayScreen(
               </Text>
               <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
                 <FxChip theme={theme} dense mono>
-                  {t.trips.replace("{count}", String(props.tripsCompleted))}
+                  {formatFieldOpsMessage(props.locale, t.trips, { count: props.tripsCompleted })}
                 </FxChip>
                 <FxChip theme={theme} tone="info" dense mono icon="star">
                   {`${props.rating.toFixed(1)}★`}

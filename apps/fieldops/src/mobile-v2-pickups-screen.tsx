@@ -3,6 +3,8 @@
 // docs/ops/evidence/2026-05-10/mobile-v2/reference/06-pickups.png.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   Pressable,
   ScrollView,
@@ -251,6 +253,7 @@ function PickupRow({
 }
 
 export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.ReactElement {
+  const locale = useOptionalMobileV2Theme()?.locale;
   const { theme } = props;
   const trimmed = props.query.trim().toLowerCase();
 
@@ -449,7 +452,7 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
               }}
             >
               {props.tab === "pending"
-                ? `${done.length} pickups · ${props.pickups.reduce((n, p) => n + p.picked, 0)} parcels collected`
+                ? formatFieldOpsCount(locale, "collectedPickups", done.length, { parcels: props.pickups.reduce((n, p) => n + p.picked, 0) })
                 : "Switch tabs to see other pickups."}
             </Text>
           </FxCard>

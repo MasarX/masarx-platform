@@ -1,5 +1,7 @@
 import { shouldConfirmLoaderBulkSubmit, type MobileV2LoaderPolicy, type MobileV2LoaderScanMode } from "./mobile-v2-loader-policy";
 
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
+
 export const MOBILE_V2_LOADER_STICKY_SUBMIT_TEST_ID = "mobile-v2-loader-submit-scans";
 export const MOBILE_V2_LOADER_INLINE_SUBMIT_TEST_ID = "mobile-v2-loader-submit-scans-inline";
 
@@ -19,6 +21,7 @@ export function buildMobileV2LoaderSubmitControlState(input: {
   readonly mode: MobileV2LoaderScanMode;
   readonly scanCount: number;
   readonly confirmedScanCount: number;
+  readonly locale?: string;
 }): MobileV2LoaderSubmitControlState {
   const pendingScanCount = Math.max(0, input.scanCount - input.confirmedScanCount);
   const allVisibleScansConfirmed = input.scanCount > 0 && pendingScanCount === 0;
@@ -26,11 +29,10 @@ export function buildMobileV2LoaderSubmitControlState(input: {
     scanCount: pendingScanCount,
     mode: input.mode,
   });
+  const copy = getStrings(resolveLocaleCode(input.locale)).loaderScan;
   const label = allVisibleScansConfirmed
-    ? "Scans confirmed"
-    : willConfirmBulk
-      ? `Confirm ${pendingScanCount} scans`
-      : `Submit ${pendingScanCount} scan${pendingScanCount === 1 ? "" : "s"}`;
+    ? copy.scansConfirmed
+    : formatFieldOpsMessage(input.locale, willConfirmBulk ? copy.confirmScans : copy.submitScan, { count: pendingScanCount });
 
   return {
     allVisibleScansConfirmed,

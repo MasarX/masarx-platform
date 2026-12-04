@@ -192,7 +192,7 @@ describe("action and sync accessibility", () => {
       expect(props.accessibilityHint).toBe(copy.pending(3) + " " + hint);
     }
     expect(mobileSyncAccessibility(copy, false, true, true, Number.NaN).accessibilityHint).toContain(copy.pending(0));
-    expect(copy.routeLoad(2, 1, 3)).toContain("2");
+    expect(copy.routeLoad(2, 1, 3)).toContain(locale === "ar" ? "٢" : "2");
   });
   test.each(["OutboxScreen", "ScanScreen", "LocationScreen"])("%s consumes the computed sync state", name => {
     const screen = find(app, node => ts.isFunctionDeclaration(node) && node.name?.text === name);

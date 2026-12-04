@@ -29,7 +29,7 @@ import { isMobileV2LoaderReadbackScanEntry } from "./mobile-v2-loader-readback";
 import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -102,16 +102,13 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
     mode: props.mode,
     scanCount,
     confirmedScanCount,
+    locale: props.locale,
   });
   const pendingScanCount = submitControl.pendingScanCount;
   const allVisibleScansConfirmed = submitControl.allVisibleScansConfirmed;
   const willConfirmBulk = submitControl.willConfirmBulk;
   const submitDisabled = submitControl.disabled;
-  // Same wording as submitControl.label, from the catalog.
-  const submitLabel = allVisibleScansConfirmed
-    ? copy.scansConfirmed
-    : (willConfirmBulk ? copy.confirmScans : pendingScanCount === 1 ? copy.submitScanOne : copy.submitScanOther)
-        .replace("{count}", () => String(pendingScanCount));
+  const submitLabel = submitControl.label;
   const barcodeReady =
     onBarcodeEntry !== undefined && normalizeMobileV2LoaderBarcodeInput(barcodeValue).length > 0;
   const submitTouchHandledRef = React.useRef(false);
@@ -467,10 +464,11 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
 
       <FxStickyAction
         theme={theme}
-        sub={`${copy.stickySub
-          .replace("{mode}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
-          .replace("{pending}", () => String(pendingScanCount))
-          .replace("{actions}", () => String(enabledActions.length))}${
+        sub={`${formatFieldOpsMessage(props.locale, copy.stickySub, {
+          mode: props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower,
+          pending: pendingScanCount,
+          actions: enabledActions.length,
+        })}${
           willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => String(policy.confirmThreshold)) : ""
         }${allVisibleScansConfirmed ? copy.stickySaved : ""}`}
       >

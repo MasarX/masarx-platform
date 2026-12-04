@@ -8,6 +8,8 @@
 // callback; submit is gated until all 4 are present.
 
 import * as React from "react";
+import { formatFieldOpsCount } from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
@@ -128,6 +130,7 @@ export function MobileV2KycVehiclePhotosScreen(
   props: MobileV2KycVehiclePhotosScreenProps,
 ): React.ReactElement {
   const { theme, angles, capturedAngleIds } = props;
+  const locale = useOptionalMobileV2Theme()?.locale;
   const [cameraAngle, setCameraAngle] = React.useState<MobileV2VehicleAngleId | null>(null);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -417,7 +420,7 @@ export function MobileV2KycVehiclePhotosScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {props.latestReadback.state} - {props.latestReadback.photoCount} photos
+                    {props.latestReadback.state} - {formatFieldOpsCount(locale, "photos", props.latestReadback.photoCount)}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -454,14 +457,14 @@ export function MobileV2KycVehiclePhotosScreen(
           accessibilityLabel={
             allDone
               ? submitAccessibilityLabel
-              : `Capture all ${totalCount} angles, ${captureCount} so far`
+              : formatFieldOpsCount(locale, "captureAnglesA11y", totalCount, { captured: captureCount })
           }
         >
           {props.submitting === true
             ? "Saving photos..."
             : allDone
               ? submitCtaLabel
-              : `Capture all ${totalCount} angles (${captureCount}/${totalCount})`}
+              : formatFieldOpsCount(locale, "captureAngles", totalCount, { captured: captureCount })}
         </FxButton>
       </View>
     </View>
