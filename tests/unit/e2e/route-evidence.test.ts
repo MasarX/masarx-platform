@@ -5,6 +5,7 @@ import {
   buildRouteEvidenceEntry,
   captureRouteEvidence,
   isFullyInView,
+  readServedAppSha,
   validateRouteEvidenceOptions,
 } from "../../e2e/utils/evidence";
 
@@ -36,6 +37,28 @@ test.each([
   expect(validateRouteEvidenceOptions(options)).toStrictEqual({ role: "dispatcher", route: key });
   for (const ledgerState of ["rows", "empty", undefined]) {
     expect(() => validateRouteEvidenceOptions({ ...options, ledgerState })).toThrow(badArgument);
+  }
+});
+
+test.each(["console", "portal"] as const)("requires a served SHA outside the %s synthetic fixture", (app) => {
+  const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
+  const baseKey = app === "console" ? "CONSOLE_BASE_URL" : "PORTAL_BASE_URL";
+  const shaKey = app === "console" ? "E2E_CONSOLE_SERVED_SHA" : "E2E_PORTAL_SERVED_SHA";
+  const env = jest.replaceProperty(process, "env", {
+    SWEEP_CONSOLE_JOURNEYS: "1",
+    [baseKey]: origin(ports[app]),
+  });
+  try {
+    expect(readServedAppSha(app)).toBeUndefined();
+    process.env[shaKey] = "invalid";
+    expect(() => readServedAppSha(app)).toThrow("FIXTURE_UNAVAILABLE");
+    delete process.env[shaKey];
+    process.env[baseKey] = "https://example.invalid";
+    expect(() => readServedAppSha(app)).toThrow("FIXTURE_UNAVAILABLE");
+    process.env[shaKey] = "a".repeat(40);
+    expect(readServedAppSha(app)).toBe("a".repeat(40));
+  } finally {
+    env.restore();
   }
 });
 

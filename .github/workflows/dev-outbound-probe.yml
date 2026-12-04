@@ -16,6 +16,11 @@ name: DEV outbound probe
 permissions:
   contents: read
 
+concurrency:
+  group: dev-release
+  queue: max
+  cancel-in-progress: false
+
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 

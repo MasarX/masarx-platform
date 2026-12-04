@@ -17,6 +17,20 @@
   ],
   "surfaces": [
     {
+      "id": "provider-certification",
+      "include_re": [
+        "^\\.github/workflows/provider-certification\\.yml$",
+        "^config/ci/provider-certification\\.json$",
+        "^scripts/ci-hosted/provider-certification\\.cjs$",
+        "^scripts/clients/(?:dialog360|logestechs|index)\\.js$",
+        "^tests/integration/helpers/provider-certification-fetch\\.cjs$",
+        "^tests/integration/workflows/(?:communications|outbound-3pl)\\.test\\.js$"
+      ],
+      "exclude_re": [],
+      "required_suites": ["test_unit"],
+      "propagates_to": []
+    },
+    {
       "id": "api-ingress",
       "include_re": [
         "^tooling/apps/api-ingress-worker/",

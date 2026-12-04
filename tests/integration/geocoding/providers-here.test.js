@@ -74,6 +74,7 @@ async function fetchWithRetry(url, options = {}) {
     if (!RETRYABLE_HTTP_STATUSES.has(response.status) || attempt === attempts) {
       return response;
     }
+    // eslint-disable-next-line no-restricted-syntax -- Back off between bounded geocoding provider attempts.
     await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
   }
 

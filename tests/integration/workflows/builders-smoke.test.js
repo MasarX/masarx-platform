@@ -6,7 +6,6 @@ const { buildOrg, buildClient, buildShipment, buildLabel } = require('../../fixt
 loadEnv();
 const missing = skipIfMissing(['DATABASE_URL'], 'builders smoke');
 if (missing) {
-  // eslint-disable-next-line jest/no-disabled-tests
   test.skip('Skipping builders smoke due to missing env', () => {});
 }
 
