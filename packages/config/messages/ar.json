@@ -449,6 +449,8 @@
     },
     "common": {
       "errorReference": "المرجع: {id}",
+      "capabilityDenied": "الصلاحية مرفوضة",
+      "capabilityDeniedWithKey": "الصلاحية مرفوضة: {capability}",
       "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
       "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى.",
@@ -4416,8 +4418,7 @@
       "blocked": {
         "title": "إنشاء دفعات الاستلام محظور",
         "action": "لا يزال بإمكانك مراجعة سجل دفعات الاستلام أدناه.",
-        "sessionUnavailable": "تعذّر تحميل جلستك.",
-        "capabilityDenied": "الصلاحية مرفوضة: {capability}"
+        "sessionUnavailable": "تعذّر تحميل جلستك."
       },
       "fields": {
         "organizationId": "معرّف المؤسسة",
@@ -4489,8 +4490,7 @@
       },
       "blocked": {
         "title": "لا يمكن إنشاء طلبات الاستلام",
-        "action": "لا يزال بإمكانك مراجعة سجل طلبات الاستلام أدناه.",
-        "capabilityDenied": "الصلاحية مرفوضة: {capability}"
+        "action": "لا يزال بإمكانك مراجعة سجل طلبات الاستلام أدناه."
       },
       "errors": {
         "senderNoClient": "لا يرتبط المرسل الخاص بك بعميل ظاهر. أعد التحميل للمحاولة مجددًا.",
