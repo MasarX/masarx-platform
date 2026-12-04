@@ -15,7 +15,8 @@ const { verify } = verifier.jobs;
 const stagingPath = '.github/workflows/deploy-stg.yml';
 const staging = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../', stagingPath), 'utf8'));
 const deploy = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-const gate = verify.steps.find(step => step.id === 'verify').run;
+const tagGatePath = 'scripts/deploy/verify-release-tag.sh';
+const gate = fs.readFileSync(path.resolve(__dirname, '../../../', tagGatePath), 'utf8');
 const sharedPath = 'scripts/deploy/require-ci-gate.sh';
 const sharedGate = fs.readFileSync(path.resolve(__dirname, '../../../', sharedPath), 'utf8');
 
@@ -62,7 +63,8 @@ describe('release workflow contract', () => {
     expect(gate).toContain('git rev-parse --verify "$GITHUB_REF^{commit}"');
     expect(gate).toContain('"$sha" != "$(git rev-parse HEAD)"');
     expect(gate).toContain(`bash ${sharedPath} "$GITHUB_REPOSITORY" "$sha"`);
-    expect(verify.steps[0].with['sparse-checkout'].split('\n')).toContain(sharedPath);
+    expect(verify.steps.find(step => step.id === 'verify').run).toBe('bash ' + tagGatePath);
+    expect(verify.steps[0].with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([sharedPath, tagGatePath]));
     expect(sharedGate).toContain('actions/workflows/public-ci.yml/runs?head_sha=$sha');
     expect(sharedGate).toContain('commits/$sha/check-runs?check_name=ci-gate&filter=all');
     expect(publish.needs).toBe('verify');
@@ -106,7 +108,8 @@ describe('release workflow contract', () => {
   });
 
   test('avoids deployment, environment bindings and repository secrets', () => {
-    const source = [body, verifierBody].join('\n').replaceAll(sharedPath, 'require-ci-gate.sh')
+    const source = [body, verifierBody, gate].join('\n').replaceAll(sharedPath, 'require-ci-gate.sh')
+      .replaceAll(tagGatePath, 'verify-release-tag.sh')
       .replaceAll(stagingPath, 'staging-workflow.yml').replaceAll('/deploy-stg.yml/runs', '/staging-workflow.yml/runs');
     expect(source)
       .not.toMatch(/\b(?:deploy(?:ment)?|npm\s+publish|gh-pages|pages\s+deploy|vercel|cloudflare|wrangler|secrets)\b|^\s*environment:/im);

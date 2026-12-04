@@ -13,6 +13,7 @@ async function readJsonOrText(response) {
 async function sleepMs(ms) {
   const dur = Number(ms) || 0;
   if (dur <= 0) return;
+  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded fixture HTTP retries.
   await new Promise((resolve) => setTimeout(resolve, dur));
 }
 
@@ -99,6 +100,7 @@ async function fetchTextWithRetry(url, init, opts = {}) {
     const controller = attemptTimeoutMs > 0 ? new AbortController() : null;
     const timer =
       controller && attemptTimeoutMs > 0
+        // eslint-disable-next-line no-restricted-syntax -- Abort the request when its attempt deadline expires.
         ? setTimeout(() => controller.abort(), attemptTimeoutMs)
         : null;
 
@@ -120,6 +122,7 @@ async function fetchTextWithRetry(url, init, opts = {}) {
       console.warn(
         `[http] ${purpose} retry ${attempt}/${attempts} after ${delay}ms (status ${resp.status})`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off on a retryable HTTP response.
       await sleepMs(delay);
     } catch (err) {
       last = { error: err };
@@ -129,6 +132,7 @@ async function fetchTextWithRetry(url, init, opts = {}) {
       console.warn(
         `[http] ${purpose} retry ${attempt}/${attempts} after ${delay}ms (${err?.message || err})`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off on a retryable HTTP transport error.
       await sleepMs(delay);
     } finally {
       if (timer) clearTimeout(timer);
@@ -180,6 +184,7 @@ async function invokeFunctionWithRetry(client, fnName, invokeOptions, opts = {})
     console.warn(
       `[http] ${purpose} retry ${attempt}/${attempts} after ${delay}ms (status ${status || 'unknown'})`,
     );
+    // eslint-disable-next-line no-restricted-syntax -- Back off on a retryable fixture function response.
     await sleepMs(delay);
   }
 

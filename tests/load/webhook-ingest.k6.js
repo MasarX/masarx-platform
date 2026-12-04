@@ -183,6 +183,7 @@ export default function ingestLoop(fixture) {
     'duplicate prevented by unique constraint': () => prevented
   });
 
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated webhook load workload between iterations.
   sleep(0.05);
 }
 

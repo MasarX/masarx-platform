@@ -13,6 +13,7 @@ import { Sidenav, SidenavFlyout } from './Sidenav';
 import { Statusbar } from './Statusbar';
 import { NotifsPanel } from './NotifsPanel';
 import { UserMenuDrawer } from './UserMenuDrawer';
+import { ShortcutsDialog } from './ShortcutsDialog';
 import { AppGuard } from './AppGuard';
 import { LegacyRecordDrawer } from './LegacyRecordDrawer';
 import { isConsoleAuthRoute } from '@/lib/auth';
@@ -35,6 +36,7 @@ import {
   type NavSection,
 } from './navigation';
 import { useResourceList } from '@/lib/queries';
+import { pushToast } from '@/components/toastStore';
 import {
   resolveCommandRoutePath,
   type ShellCommandRegistryRow,
@@ -86,8 +88,6 @@ export interface AppShellProps {
   onOpenCommandPalette?: () => void;
   /** Optional hook into a global scope-palette opener. */
   onOpenScopePalette?: () => void;
-  /** Optional hook into a keyboard-shortcuts modal opener. */
-  onOpenShortcuts?: () => void;
   /**
    * Optional hook into a user-menu drawer opener. When omitted, AppShell still
    * mounts the built-in `<UserMenuDrawer>` and toggles it from the Topbar
@@ -95,16 +95,15 @@ export interface AppShellProps {
    * (e.g. tests, story-book) without touching internal state.
    */
   onOpenUserMenu?: () => void;
-  /** Optional toast emitter for placeholder actions. */
+  /** Toast emitter for status and placeholder actions; defaults to the shell toast stack. */
   onToast?: (message: string, tone?: 'good' | 'warn' | 'danger' | 'info') => void;
 }
 
 export function AppShell({
   onOpenCommandPalette,
   onOpenScopePalette,
-  onOpenShortcuts,
   onOpenUserMenu,
-  onToast,
+  onToast = pushToast,
 }: AppShellProps) {
   const location = useLocation();
   const router = useRouter();
@@ -121,6 +120,10 @@ export function AppShell({
   );
   const [notifsOpen, setNotifsOpen] = useState<boolean>(false);
   const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
+  // The shell owns shortcut help: the root route mounts AppShell with no props.
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const onOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const commandPalette = usePalette<ShellPaletteItem>();
   const commandPaletteOpenRef = useRef(false);
   const commandPaletteSessionRef = useRef(0);
@@ -384,7 +387,7 @@ export function AppShell({
       });
   }, [buildCommandPaletteOptions, commandPalette, onOpenCommandPalette]);
 
-  // Keyboard shortcuts: ⌘K opens palette, ⌘\ toggles sidenav pin.
+  // Keyboard shortcuts: ⌘K opens palette, ⌘\ toggles sidenav pin, ? opens shortcut help.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -403,9 +406,10 @@ export function AppShell({
         return;
       }
       if (inField) return;
-      if (e.key === '?' && e.shiftKey) {
+      // Arabic layouts type ؟ on the same Shift+/ key.
+      if (!mod && (e.key === '?' || e.key === '؟')) {
         e.preventDefault();
-        onOpenShortcuts?.();
+        onOpenShortcuts();
         return;
       }
     };
@@ -505,6 +509,8 @@ export function AppShell({
         onClose={closeUserMenu}
         onOpenShortcuts={onOpenShortcuts}
       />
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={closeShortcuts} />
 
       {commandPalette.node}
     </AppGuard>

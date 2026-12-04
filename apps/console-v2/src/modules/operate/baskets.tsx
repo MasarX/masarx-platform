@@ -18,6 +18,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { readLegacyResourceFocus } from '@/lib/legacy-routes';
+import { useUrlSource } from '@/lib/url-params';
 import {
   useCreateBasket,
   useProposeSettingsChange,
@@ -943,9 +944,10 @@ export function BasketsModule() {
 
   const rows = useMemo(() => basketsQuery.data?.rows ?? [], [basketsQuery.data]);
   const zones = useMemo(() => zonesQuery.data?.rows ?? [], [zonesQuery.data]);
-  const searchParams = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search);
+  const urlSource = useUrlSource();
+  const searchParams = new URLSearchParams(urlSource.search ?? '');
   const legacyFocus = readLegacyResourceFocus(searchParams, '/operate/baskets');
-  const directBasketFocusParam = legacyFocus ? null : searchParams?.get('focus') ?? null;
+  const directBasketFocusParam = legacyFocus ? null : searchParams.get('focus');
   const legacyFocusQuery = useResource<BasketItemRow | BasketTransitionRow>(
     legacyFocus?.resource ?? 'basket_items',
     legacyFocus?.id,
