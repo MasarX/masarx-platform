@@ -422,10 +422,12 @@ unzip() { printf 'unpacked\n'; }
     expect(checkouts).toEqual(checkoutExceptions);
     expect(reads).toEqual(baseReads);
     expect(directDownloads).toEqual([]);
-    // These two inline verdict steps check job results and the base SHA without repository files.
+    // The verdict checks and database timestamps use inline commands without repository files.
     expect(beforeCheckout.sort()).toEqual([
       'public-ci.yml/ci-gate/Require the complete producer set',
       'public-ci.yml/ci-gate/verdict-base',
+      'public-ci.yml/database-build/Record database job start',
+      'public-ci.yml/database-pgtap/Record database job start',
     ]);
     // Both proof commands name the driver in the first checkout explicitly (asserted below).
     expect(nondefaultDirectories).toEqual([
