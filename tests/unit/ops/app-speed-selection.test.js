@@ -1,12 +1,19 @@
-const { select } = require('../../../scripts/ci-hosted/changes.cjs');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+const { parse } = require('yaml');
 
-test.each([
-  ['apps/console-v2/src/App.tsx', ['build_console']],
-  ['apps/portal/app/tracking/page.tsx', ['build_portal']],
-  ['packages/ui/src/tracking-page.tsx', ['build_console', 'build_portal']],
-  ['tests/speed-e2e/measure-speed.ts', ['build_console', 'build_portal']],
-  ['scripts/frontend/design-speed-budgets.cjs', ['build_console', 'build_portal', 'e2e']],
-])('selects the budget jobs for %s', (file, gates) => {
-  const affected = select([file]);
-  for (const gate of gates) expect(affected[gate]).toBe(true);
+test('requires both app speed checks and the browser job on full CI', () => {
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8'));
+  const gate = jobs['ci-gate'];
+  for (const name of ['build-console', 'build-portal-landing', 'e2e']) {
+    expect(jobs[name].if).toBe(gate.env.DATABASE_REQUESTED);
+    expect(gate.needs).toContain(name);
+  }
+  expect(jobs['build-console'].steps).toContainEqual(expect.objectContaining({
+    run: 'node scripts/ci-hosted/tasks.cjs console-v2-speed',
+  }));
+  expect(jobs['build-portal-landing'].steps).toContainEqual(expect.objectContaining({
+    run: 'node scripts/ci-hosted/tasks.cjs build apps/portal',
+    env: { CI_PORTAL_SPEED: '1' },
+  }));
 });

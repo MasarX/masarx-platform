@@ -617,6 +617,19 @@ export const resolveIngress = (request, env) => {
 };
 
 export default {
+  async scheduled(_controller, env) {
+    const origin = new URL(env.UPSTREAM_ORIGIN);
+    if (origin.protocol !== 'https:') throw new Error('Outbound wake requires an HTTPS upstream.');
+    const url = new URL('/functions/v1/outbound-wake', origin);
+    const response = await fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    await response.body?.cancel();
+    if (response.status !== 202) throw new Error('Outbound wake signal was rejected.');
+  },
+
   async fetch(request, env) {
     let requestUrl = null;
     try {

@@ -121,11 +121,15 @@ async function seed(db, values, stage) {
   );
   assert.equal(modeCount, 1);
 
-  stage('seed generated pickup rider role');
-  const rider = await createFieldOpsAccount(service, 'Synthetic Pickup Rider');
-  await createUser(db, organizationId, rider.email, {
-    id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
-  });
+  stage('seed generated rider role');
+  const rider = await createFieldOpsAccount(service, 'Synthetic Rider');
+  const riderPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Rider');
+  const riders = [rider, riderPickup];
+  for (const account of riders) {
+    await createUser(db, organizationId, account.email, {
+      id: account.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: account.fullName,
+    });
+  }
   const { rowCount: riderAssignments } = await db.query(
     `WITH role AS (
        INSERT INTO public.rbac_roles (organization_id, key, name)
@@ -133,10 +137,11 @@ async function seed(db, values, stage) {
        RETURNING id
      )
      INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
-     SELECT $1, $2, id, $3 FROM role`,
-    [organizationId, rider.id, operatorUserId],
+     SELECT $1, assignee.user_id, role.id, $3
+     FROM role CROSS JOIN unnest($2::uuid[]) AS assignee(user_id)`,
+    [organizationId, riders.map(account => account.id), operatorUserId],
   );
-  assert.equal(riderAssignments, 1);
+  assert.equal(riderAssignments, riders.length);
 
   stage('seed unrelated pickup assignee');
   const otherPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Assignee');
@@ -144,11 +149,11 @@ async function seed(db, values, stage) {
     id: otherPickup.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: otherPickup.fullName,
   });
 
-  for (const [index, driver] of [...drivers, rider, otherPickup].entries()) {
+  for (const [index, driver] of [...drivers, ...riders, otherPickup].entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
-    const pickup = index >= drivers.length;
+    const pickup = driver === riderPickup || driver === otherPickup;
     await setServiceContext(db, operatorUserId, organizationId);
     let shipmentId;
     let trackingNumber;
@@ -216,7 +221,7 @@ async function seed(db, values, stage) {
     assert.deepEqual(resolved.value, scanPolicy);
   }
   return {
-    organizationId, branchId, operatorUserId, drivers, policies, handoverMode, riderPickup: rider,
+    organizationId, branchId, operatorUserId, drivers, policies, handoverMode, rider, riderPickup,
     otherPickup: { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId },
   };
 }

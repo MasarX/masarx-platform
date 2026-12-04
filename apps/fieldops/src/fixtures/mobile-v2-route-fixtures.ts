@@ -1,15 +1,10 @@
 // PREVIEW/DEV FIXTURE — DO NOT IMPORT IN PRODUCTION.
 // See ./README.md for the production cutover procedure.
 
-import type {
-  MobileV2RouteDensity,
-  MobileV2RouteSavedView,
-  MobileV2RouteStop,
-} from "../mobile-v2-route-screen";
-import type {
-  MobileV2MapAlert,
-  MobileV2MapStop,
-} from "../mobile-v2-map-screen";
+import type { LocaleCode } from "../i18n";
+import { createMobileV2RouteEta } from "../mobile-v2-tasks-views";
+import type { MobileV2RouteSavedView, MobileV2RouteStop } from "../mobile-v2-route-screen";
+import type { MobileV2MapAlert } from "../mobile-v2-map-screen";
 
 // Aligned to the design canvas s-route artboard so pixel-diff compares
 // like-for-like: sequence numbers 01..06 (route start, not mid-shift),
@@ -18,13 +13,13 @@ import type {
 // SLA risk + Try 2, Pending ×2). The longer "Tower 12 · Riyadh" /
 // "Wurud District 4 · Riyadh" copy used previously dominated the
 // pixel-diff with wrapping content that has no design analogue.
-const STOPS: ReadonlyArray<MobileV2RouteStop> = Object.freeze([
+const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: string }> = Object.freeze([
   Object.freeze({
     id: "MX-2026-04421-001",
     seq: 1,
     customer: "Salem Al-Qahtani",
     address: "Al Olaya · 7821",
-    sla: "09:30",
+    etaIso: "2026-05-02T09:30:00Z",
     status: "done" as const,
     cod: 0,
     fragile: false,
@@ -35,7 +30,7 @@ const STOPS: ReadonlyArray<MobileV2RouteStop> = Object.freeze([
     seq: 2,
     customer: "Layla Boutique",
     address: "King Fahd Rd · 102",
-    sla: "10:00",
+    etaIso: "2026-05-02T10:00:00Z",
     status: "done" as const,
     cod: 1840,
     fragile: false,
@@ -46,7 +41,7 @@ const STOPS: ReadonlyArray<MobileV2RouteStop> = Object.freeze([
     seq: 3,
     customer: "Hessa Al-Saud",
     address: "Al Murooj · 4419 · Apt 12",
-    sla: "11:30",
+    etaIso: "2026-05-02T11:30:00Z",
     status: "current" as const,
     cod: 320,
     fragile: false,
@@ -57,7 +52,7 @@ const STOPS: ReadonlyArray<MobileV2RouteStop> = Object.freeze([
     seq: 4,
     customer: "Tahani Pharmacy",
     address: "Olaya Tower · G-04",
-    sla: "10:15",
+    etaIso: "2026-05-02T10:15:00Z",
     status: "sla" as const,
     cod: 0,
     fragile: false,
@@ -68,7 +63,7 @@ const STOPS: ReadonlyArray<MobileV2RouteStop> = Object.freeze([
     seq: 5,
     customer: "Khalid Al-Otaibi",
     address: "Olaya Tower · 18-B",
-    sla: "11:45",
+    etaIso: "2026-05-02T11:45:00Z",
     status: "pending" as const,
     cod: 210,
     fragile: false,
@@ -79,7 +74,7 @@ const STOPS: ReadonlyArray<MobileV2RouteStop> = Object.freeze([
     seq: 6,
     customer: "Reem Al-Mutairi",
     address: "Al Wurud · 226",
-    sla: "12:30",
+    etaIso: "2026-05-02T12:30:00Z",
     status: "pending" as const,
     cod: 0,
     fragile: false,
@@ -100,33 +95,14 @@ const VIEWS: ReadonlyArray<MobileV2RouteSavedView> = Object.freeze([
   }),
 ]);
 
-export const MOBILE_V2_PREVIEW_ROUTE: {
-  readonly activeView: MobileV2RouteSavedView;
-  readonly views: ReadonlyArray<MobileV2RouteSavedView>;
-  readonly rows: ReadonlyArray<MobileV2RouteStop>;
-  readonly totalStops: number;
-  readonly searchValue: string;
-  readonly density: MobileV2RouteDensity;
-  readonly sortLabel: string;
-  readonly groupLabel: string;
-  readonly filterCount: number;
-  readonly dirty: boolean;
-  readonly currency: string;
-  readonly mapAlerts: ReadonlyArray<MobileV2MapAlert>;
-  readonly mapUpcoming: ReadonlyArray<MobileV2MapStop>;
-  readonly mapActive: MobileV2MapStop;
-  readonly mapRouteId: string;
-  readonly mapPendingCount: number;
-  readonly mapDistanceLeftKm: number;
-} = {
+const ROUTE = {
   activeView: VIEWS[0]!,
   views: VIEWS,
-  rows: STOPS,
   // Aligned to design canvas s-route artboard: 12-stop micro-route with
   // chip labels "Sort: Route" / "Group: No grouping".
   totalStops: 12,
   searchValue: "",
-  density: "comfy",
+  density: "comfy" as const,
   sortLabel: "Route",
   groupLabel: "No grouping",
   filterCount: 0,
@@ -140,7 +116,7 @@ export const MOBILE_V2_PREVIEW_ROUTE: {
   // Aligned to design canvas s-map artboard: traffic warning + geofence
   // info chip pair (instead of weather chip) so pixel-diff compares the
   // same alert-chip set.
-  mapAlerts: Object.freeze([
+  mapAlerts: Object.freeze<MobileV2MapAlert[]>([
     Object.freeze({
       id: "a-traffic",
       text: "Heavy traffic · King Fahd Rd",
@@ -154,53 +130,26 @@ export const MOBILE_V2_PREVIEW_ROUTE: {
       tone: "info" as const,
     }),
   ]),
-  // Aligned to design canvas s-map artboard: trail of past+current stops
-  // (1 Salem, 2 Layla, 3 Hessa) with active stop = stop 3 (Hessa Al-Saud,
-  // "now"). Earlier mid-shift seq (17/21/26) had no design analogue and
-  // dominated upcoming-carousel diff.
-  mapUpcoming: Object.freeze([
-    Object.freeze({
-      id: "MX-2026-04421-001",
-      seq: 1,
-      customer: "Salem Al-Qahtani",
-      address: "Al Olaya · 7821",
-      sla: "09:30",
-      etaMin: 0,
-      distanceKm: -1.5,
-      cod: 0,
-    }),
-    Object.freeze({
-      id: "MX-2026-04421-002",
-      seq: 2,
-      customer: "Layla Boutique",
-      address: "King Fahd Rd · 102",
-      sla: "10:00",
-      etaMin: 0,
-      distanceKm: -2.4,
-      cod: 1840,
-    }),
-    Object.freeze({
-      id: "MX-2026-04421-003",
-      seq: 3,
-      customer: "Hessa Al-Saud",
-      address: "Al Murooj · 4419 · Apt 12",
-      sla: "11:30",
-      etaMin: 0,
-      distanceKm: 0,
-      cod: 320,
-    }),
-  ]),
-  mapActive: Object.freeze({
-    id: "MX-2026-04421-003",
-    seq: 3,
-    customer: "Hessa Al-Saud",
-    address: "Al Murooj · 4419 · Apt 12",
-    sla: "11:30",
-    etaMin: 0,
-    distanceKm: 0.6,
-    cod: 320,
-  }),
   mapRouteId: "RT-2026-0502-A",
   mapPendingCount: 7,
   mapDistanceLeftKm: 38.4,
 };
+
+export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone?: string | null) {
+  const projectEta = createMobileV2RouteEta(locale, timeZone);
+  const rows = Object.freeze(STOPS.map(({ etaIso, ...stop }) => Object.freeze({ ...stop, ...projectEta(etaIso) })));
+  // The map artboard shows three stops, with the third stop active.
+  const mapDistances = [-1.5, -2.4, 0];
+  const mapUpcoming = Object.freeze(mapDistances.map((distanceKm, index) => {
+    const { id, seq, customer, address, sla, cod } = rows[index]!;
+    return Object.freeze({ id, seq, customer, address, sla, cod, etaMin: 0, distanceKm });
+  }));
+  return Object.freeze({
+    ...ROUTE,
+    rows,
+    mapUpcoming,
+    mapActive: Object.freeze({ ...mapUpcoming[2]!, distanceKm: 0.6 }),
+  });
+}
+
+export const MOBILE_V2_PREVIEW_ROUTE = buildMobileV2PreviewRoute("en");

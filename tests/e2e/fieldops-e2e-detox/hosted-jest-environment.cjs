@@ -19,6 +19,7 @@ module.exports = class HostedDetoxEnvironment extends DetoxEnvironment {
       writeFileSync(file, await Promise.race([
         detox.device.generateViewHierarchyXml(),
         new Promise((_, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Enforce a deadline for collecting the hierarchy diagnostic.
           const timer = setTimeout(() => reject(new Error('Hierarchy capture timed out')), 5000);
           timer.unref();
         }),

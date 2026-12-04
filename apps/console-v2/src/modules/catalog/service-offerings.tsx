@@ -51,7 +51,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { ProductContextSetupForm } from './product-context-setup';
 import type {
   BranchRow,
@@ -389,7 +389,8 @@ export function ServiceOfferingsModule() {
     () => offeringsQuery.data?.rows ?? [],
     [offeringsQuery.data?.rows],
   );
-  const focusParam = readUrlParam('focus');
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam
     ? offerings.some((offering) => offering.id === focusParam)
     : false;
