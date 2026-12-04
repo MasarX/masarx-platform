@@ -347,6 +347,15 @@ through the stack's internal gateway and returns signed URLs through the same
 loopback gateway the browser uses for Supabase. Startup verifies that the signer
 answers through that gateway before publishing the connection file.
 
+The Portal shipment detail case uses this backend in the signed-in browser job
+during full CI, including merge groups and pushes to main. A generated sender
+reads the seeded timeline in order and sees a refusal for a shipment belonging
+to another sender in the same tenant. The other sender's tracking reference must
+be absent from the page HTML. The case follows the proof link through the Portal
+route and signer, then checks the Storage origin, exact signed path for the
+shipment's seeded proof object, MIME type, byte count and SHA-256. The workflow
+retains masked Arabic captures for desktop and phone in light and dark.
+
 Source that file with `set -a; source "$RUNNER_TEMP/disposable-backend/connection.env"; set +a`
 inside fixture steps. It exports `DATABASE_URL`, `DATABASE_URL_DIRECT`,
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
