@@ -1,0 +1,140 @@
+name: Main fast guard
+
+'on':
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-fast-guard
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CI: 'true'
+  ENV_FILE: /dev/null
+  ENV_FILE_APPEND: '0'
+  ENV_FILE_OVERRIDE: '0'
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  NPM_CONFIG_FETCH_RETRIES: '0'
+  NEXT_TELEMETRY_DISABLED: '1'
+  NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+
+jobs:
+  build:
+    name: Build (${{ matrix.surface }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SURFACE: ${{ matrix.surface }}
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [console, portal-landing]
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - &restore
+        name: Restore locked workspace
+        id: workspace
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          restore-only: 'true'
+      - &install
+        name: Ensure locked dependencies
+        id: install
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          WORKSPACE_CACHE_HIT: ${{ steps.workspace.outputs.workspace-cache-hit }}
+        run: |
+          manager="$(node -p 'require("./package.json").packageManager')"
+          [[ "$manager" =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$(npm --version)" != "${manager#npm@}" ]]; then
+            npm install --global "$manager" --ignore-scripts --no-audit --no-fund
+          fi
+          if [[ "$WORKSPACE_CACHE_HIT" == true ]]; then
+            test -f node_modules/.package-lock.json
+          else
+            npm ci --ignore-scripts --no-audit --no-fund
+          fi
+      - name: Build Console
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.surface == 'console' }}
+        run: node scripts/ci-hosted/tasks.cjs build apps/console
+      - name: Build Console V2 in live mode
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.surface == 'console' }}
+        env:
+          VITE_USE_SEED: 'false'
+          VITE_SUPABASE_URL: https://synthetic-project.example.invalid
+        run: |
+          export VITE_SUPABASE_ANON_KEY="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+          npm run build --workspace @masarx/console-v2
+      - name: Build Portal
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.surface == 'portal-landing' }}
+        run: node scripts/ci-hosted/tasks.cjs build apps/portal
+      - name: Build Landing
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.surface == 'portal-landing' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ''
+          LANDING_SITE_URL: http://127.0.0.1:3333
+          LANDING_APP_URL: http://127.0.0.1:3001
+          LANDING_CONTACT_ENDPOINT: /__landing-contact
+          LANDING_TENANT_SIGNUP_ENDPOINT: /__tenant-signup
+          LANDING_ENABLE_INTAKE_MOCKS: '1'
+        run: node scripts/ci-hosted/tasks.cjs build landing
+      - &summary
+        name: Report failed check
+        if: failure()
+        run: |
+          printf '### Main fast guard failed: %s%s\n' "$GITHUB_JOB" "${SURFACE:+ ($SURFACE)}" >> "$GITHUB_STEP_SUMMARY"
+
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - *checkout
+      - *node
+      - *restore
+      - *install
+      - name: Typecheck Console, Console V2, Portal and FieldOps
+        run: |
+          status=0
+          for app in apps/console apps/console-v2 apps/portal apps/fieldops; do
+            node scripts/ci-hosted/tasks.cjs typecheck "$app" || {
+              printf -- '- Typecheck failed for `%s`.\n' "$app" >> "$GITHUB_STEP_SUMMARY"
+              status=1
+            }
+          done
+          exit "$status"
+      - *summary
+
+  fast-integration:
+    name: Fast integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      JEST_RETRY_TIMES: '0'
+    steps:
+      - *checkout
+      - *node
+      - *restore
+      - *install
+      - name: Run API caller and label layout integration tests
+        run: |
+          npm run test:integration -- --runTestsByPath \
+            tests/integration/api-caller-auth.test.js \
+            tests/integration/label/layout-lint.test.js
+      - *summary
