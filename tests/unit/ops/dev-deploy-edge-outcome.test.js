@@ -4,12 +4,13 @@ const { spawnSync } = require('node:child_process');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
 const { evaluate } = require('../../../scripts/deploy/apply-guard.cjs');
-const { proveIngressRedaction } = require('../../../scripts/deploy/prove-ingress-redaction.cjs');
-const { drainIngressRedaction } = require('../../../scripts/ops/backfill-ingress-persisted-redaction');
 
 jest.mock('../../../scripts/ops/backfill-ingress-persisted-redaction', () => ({
   drainIngressRedaction: jest.fn(),
 }));
+
+const { proveIngressRedaction } = require('../../../scripts/deploy/prove-ingress-redaction.cjs');
+const { drainIngressRedaction } = require('../../../scripts/ops/backfill-ingress-persisted-redaction');
 
 const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
 const deploy = jobs.database.steps.find(step => step.id === 'deploy');
