@@ -1,6 +1,7 @@
 import type { createMobileClient } from "@masarx/auth/mobile";
 import type { KeyValueStore, OutboxEntry, OutboxSyncOptions, OutboxSyncResult, RpcExecutor } from "@masarx/mobile-core";
 import type { AcceptedReturnScan } from "./mobile-return-scan";
+import { boundedMobileRead } from "./mobile-request-timeout";
 import { pendingExpectation, normalizedReadbackMatches } from "./mobile-normalized-readback";
 import { financialCompletionExpectation, financialReadbackMatches } from "./mobile-financial-task-contract";
 const completionExpectation = (value: unknown) => object(value).kind === "financial_amount_v1" ? financialCompletionExpectation(value) : pendingExpectation(value);
@@ -178,16 +179,7 @@ export async function latestAcceptedReturnScan(store: KeyValueStore, verified: C
 export async function boundedCompletionRead<T>(
  read: (signal: AbortSignal) => PromiseLike<T>, timeoutMs = 5000,
 ): Promise<T> {
- const controller = new AbortController();
- let timer: ReturnType<typeof setTimeout> | undefined;
- try {
-  return await Promise.race([
-   Promise.resolve().then(() => read(controller.signal)),
-   new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { reject(Object.assign(new Error("Completion read timed out."), { code: "ETIMEDOUT" })); controller.abort(); }, timeoutMs);
-   }),
-  ]);
- } finally { if (timer !== undefined) clearTimeout(timer); controller.abort(); }
+ return boundedMobileRead(read, timeoutMs, Object.assign(new Error("Completion read timed out."), { code: "ETIMEDOUT" }));
 }
 export function completionScopeFromMe(input: unknown, actor: string): CompletionScope | null {
  const me=object(input),user=object(me.user),org=object(me.org),access=object(me.access_scope);

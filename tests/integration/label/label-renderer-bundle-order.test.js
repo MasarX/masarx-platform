@@ -33,7 +33,6 @@ if (
   !STORAGE_ADMIN_KEY ||
   !labelsEdgeEnabled
 ) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('label renderer bundle preserves order (edge)', () => {
     test.skip('skipped: missing env or RUN_LABELS_WEBHOOK_TESTS!=true', () => {});
   });

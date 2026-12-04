@@ -7,7 +7,7 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 -- Increase statement timeout to avoid cancellation in cloud during worker execution
 SET LOCAL statement_timeout TO '120s';
 
-SELECT plan(17);
+SELECT plan(22);
 
 SELECT has_role('edge_api_caller_role');
 SELECT ok(
@@ -236,6 +236,11 @@ SELECT ok(
     'The exact credential-free job completes through its Edge lease'
 );
 
+\ir ../../../scripts/deploy/pg-net-drain-status.sql
+SET LOCAL statement_timeout TO '120s';
+SELECT :'pg_net_drain_report'::jsonb AS pg_net_before \gset
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+
 -- Async polling guard: when async_request_id exists, worker must poll net._http_response
 -- instead of re-sending the outbound HTTP request (prevents duplicate sends).
 CREATE TEMP TABLE pgtap_async_req(id BIGINT);
@@ -293,6 +298,17 @@ INSERT INTO outbound_calls (
     'ffffffff-0000-0000-0000-000000000101'
 );
 
+\ir ../../../scripts/deploy/pg-net-drain-status.sql
+SET LOCAL statement_timeout TO '120s';
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+SELECT ok(NOT :'pg_net_drain_clear'::boolean, 'an unsettled legacy request holds retirement');
+SELECT is((:'pg_net_drain_report'::jsonb->>'unsettled_jobs')::bigint,
+  (:'pg_net_before'::jsonb->>'unsettled_jobs')::bigint + 1,
+  'one outbound job still has a legacy request ID to settle');
+SELECT is((:'pg_net_drain_report'::jsonb->>'retained_responses')::bigint,
+  (:'pg_net_before'::jsonb->>'retained_responses')::bigint + 1,
+  'the retained legacy response is counted without reading its payload');
+
 -- Reset throttle and execute worker to poll the async_request_id and complete the job.
 UPDATE cron_config SET last_run_at = NULL WHERE worker_name = 'outbound_worker';
 SELECT run_outbound_worker();
@@ -313,6 +329,15 @@ SELECT ok(
   NOT COALESCE((SELECT (context ? 'async_request_id') FROM outbound_calls WHERE id = 'ffffffff-0000-0000-0000-000000000003'), FALSE),
   'Outbound worker clears async_request_id after completion'
 );
+
+\ir ../../../scripts/deploy/pg-net-drain-status.sql
+SET LOCAL statement_timeout TO '120s';
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+SELECT is((:'pg_net_drain_report'::jsonb->>'unsettled_jobs')::bigint,
+  (:'pg_net_before'::jsonb->>'unsettled_jobs')::bigint,
+  'polling settles the job and removes its dependency on the legacy request');
+SELECT ok(NOT :'pg_net_drain_clear'::boolean,
+  'a retained legacy response continues to hold retirement after the job settles');
 
 -- Response processing (SSOT): on successful completion, worker must invoke orchestrate_api_response_processing()
 -- which records comms_attempts (and provider_usage_tracking) for comms_* call types.

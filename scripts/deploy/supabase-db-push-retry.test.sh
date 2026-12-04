@@ -55,7 +55,8 @@ check() {
   : > calls
   : > waited
   output=$(env -i PATH="$PATH" FIRST_STATUS="$first_status" SECOND_STATUS="$second_status" \
-    DEPLOY_RETRY_HELPER="$helper" bash --noprofile --norc push.sh ./cli "$log_dir" 2>&1) || status=$?
+    DEPLOY_ENV="${DEPLOY_ENV:-dev}" DEPLOY_RETRY_HELPER="$helper" \
+    bash --noprofile --norc push.sh ./cli "$log_dir" 2>&1) || status=$?
   warnings=$(awk '/^::warning::Supabase db push failed with / { count++ } END { print count + 0 }' <<< "$output")
   if [[ $status != "$expected_status" || $(wc -l < calls) -ne $expected_calls ||
         $(wc -l < waited) -ne $((expected_calls - 1)) || $warnings -ne $((expected_calls - 1)) ||
@@ -82,6 +83,7 @@ check 'second push preserves its failure status' 23 2 'Retrying once' 23 23
 check 'log capture failure stops retries' 1 1 'db-push.log' 23 0 "$work/missing"
 printf 'Applying migration %s...\nERROR: synthetic lock error (SQLSTATE 40P01)\nSynthetic deadlock detail.\nAt statement: 2\nSELECT 1;\n' "$migration" > log
 check 'deadlock retries once' 0 2 'SQLSTATE 40P01 while applying'
+DEPLOY_ENV=stg check 'staging reports the first failure and does not retry' 23 1 'This candidate will be wiped'
 check 'second deadlock preserves its failure status' 23 2 'SQLSTATE 40P01 while applying' 23 23
 
 printf 'BEGIN; SELECT 1; COMMIT;\n' > "$file"
