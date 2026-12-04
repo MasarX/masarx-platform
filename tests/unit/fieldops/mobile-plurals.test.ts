@@ -288,6 +288,15 @@ test("shows the localized singular password limit from the auth error", () => {
     .toBe("يجب أن تتكون كلمة المرور من ١ حرف على الأقل. اختر كلمة مرور أطول وحاول مرة أخرى.");
 });
 
+test("the auth error reads its digits locale from the catalog it is given, not from object identity", () => {
+  const arabicCopy: FieldOpsStrings = { ...getStrings("ar"), signIn: { ...getStrings("ar").signIn } };
+  expect(arabicCopy).not.toBe(getStrings("ar"));
+  expect(formatAuthErrorMessage(new Error("Password should be at least 12 characters"), arabicCopy))
+    .toBe("يجب أن تتكون كلمة المرور من ١٢ حرفًا على الأقل. اختر كلمة مرور أطول وحاول مرة أخرى.");
+  expect(getStrings("ar").localeCode).toBe("ar");
+  expect(getStrings("en").localeCode).toBe("en");
+});
+
 test("uses separate plural categories for each count and uses the total for a ratio", () => {
   const ar = getStrings("ar");
   expect(formatFieldOpsMessage("ar", ar.countCopy.outboxMixed, { retryable: 2, terminal: 1 }))

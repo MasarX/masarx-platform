@@ -4,6 +4,7 @@ import { formatFieldOpsMessage } from "./format-message";
 const message = formatFieldOpsMessage.bind(null, "ar");
 
 export const AR_STRINGS: FieldOpsStrings = {
+  localeCode: "ar",
   countCopy: {
     galleryCounts: "معرض المراجعة · {count, plural, zero {# شاشات} one {# شاشة} two {# شاشتان} few {# شاشات} many {# شاشة} other {# شاشة}} · {sheets, plural, zero {# لوحات} one {# لوحة} two {# لوحتان} few {# لوحات} many {# لوحة} other {# لوحة}}",
     mapItems: "{count, plural, zero {# عناصر بإحداثيات} one {# عنصر بإحداثيات} two {# عنصران بإحداثيات} few {# عناصر بإحداثيات} many {# عنصرًا بإحداثيات} other {# عنصر بإحداثيات}}",

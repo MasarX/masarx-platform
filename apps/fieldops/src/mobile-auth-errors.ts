@@ -1,5 +1,5 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
-import { AR_STRINGS, EN_STRINGS, formatFieldOpsMessage, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, formatFieldOpsMessage, type FieldOpsStrings } from "./i18n";
 
 // Sample address inside the credentials hint; data, not copy.
 const EXAMPLE_EMAIL = "sipkxyzyxvgvtksowrxwjgpn@example.invalid";
@@ -32,7 +32,7 @@ export function formatAuthErrorMessage(error: unknown, strings: FieldOpsStrings 
   if (passwordMinimum) {
     const hint = copy.passwordHint;
     if (!passwordMinimum[1]) return hint;
-    const minimum = formatFieldOpsMessage(strings === AR_STRINGS ? "ar" : "en", copy.passwordMinimum, {
+    const minimum = formatFieldOpsMessage(strings.localeCode, copy.passwordMinimum, {
       count: Number(passwordMinimum[1]),
     });
     return `${minimum} ${hint}`;

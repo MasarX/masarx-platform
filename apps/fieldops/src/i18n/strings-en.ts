@@ -1,8 +1,11 @@
 import { formatFieldOpsMessage } from "./format-message";
+import type { LocaleCode } from "./index";
 
 const message = formatFieldOpsMessage.bind(null, "en");
 
 export const EN_STRINGS = {
+  // Each catalog names its own locale once; locale-aware helpers read it from here.
+  localeCode: "en",
   countCopy: {
     galleryCounts: "Audit canvas · {count, plural, one {# screen} other {# screens}} · {sheets, plural, one {# sheet} other {# sheets}}",
     mapItems: "{count, plural, one {# item with coordinates} other {# items with coordinates}}",
@@ -1557,4 +1560,4 @@ type Localized<T> = T extends (...args: infer Args) => infer Result
     ? { [Key in keyof T]: Localized<T[Key]> }
     : string;
 
-export type FieldOpsStrings = Localized<typeof EN_STRINGS>;
+export type FieldOpsStrings = Omit<Localized<typeof EN_STRINGS>, "localeCode"> & { localeCode: LocaleCode };
