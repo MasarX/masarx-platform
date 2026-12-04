@@ -26,7 +26,8 @@ describe('public CI workflow contract', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(readyTypes);
     expect(workflow.on.merge_group.types).toContain('checks_requested');
-    expect(workflow.on.push).toEqual({ branches: ['main'] });
+    expect(workflow.on.push).toBeUndefined();
+    expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
@@ -205,9 +206,9 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
-    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch']
+    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
     for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
