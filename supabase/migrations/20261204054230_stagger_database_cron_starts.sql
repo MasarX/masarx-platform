@@ -89,7 +89,7 @@ BEGIN
   IF v_next_policy IS DISTINCT FROM v_policy THEN
     PERFORM public.upsert_settings_value_v1(
       'ops_sweeper_policy', 'global', NULL, v_next_policy,
-      'migration:20261203152810_stagger_database_cron_starts.sql', v_schema_version,
+      'migration:20261204054230_stagger_database_cron_starts.sql', v_schema_version,
       'Stagger default database cron starts while preserving the job cadence'
     );
   END IF;
