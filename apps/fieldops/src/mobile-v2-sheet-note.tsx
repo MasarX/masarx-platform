@@ -15,6 +15,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCol } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
@@ -50,6 +51,7 @@ export function MobileV2NoteSheet(
   props: MobileV2NoteSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const copy = useMobileV2Strings().sheets;
   const hasNote = props.value.trim().length > 0;
   return (
     <MobileV2BottomSheet
@@ -92,7 +94,7 @@ export function MobileV2NoteSheet(
         <TextInput
           value={props.value}
           onChangeText={props.onChangeValue}
-          placeholder={props.placeholder ?? "Add a short note"}
+          placeholder={props.placeholder ?? copy.notePlaceholder}
           placeholderTextColor={theme.muted}
           multiline
           numberOfLines={3}
@@ -119,7 +121,7 @@ export function MobileV2NoteSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              A note is required before this action can be recorded.
+              {copy.noteRequired}
             </Text>
           </View>
         ) : null}

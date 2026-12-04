@@ -28,7 +28,6 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
 import { useReducedMotion } from "./mobile-reduced-motion";
 import { FxIcon } from "./mobile-v2-icon";
 import {
@@ -49,7 +48,7 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 
 export interface MobileV2BottomSheetProps {
   readonly theme: MobileV2Theme;
@@ -96,7 +95,7 @@ export function MobileV2BottomSheet(
   const { theme } = props;
   // #1139: names follow the display locale from the theme context; outside
   // a provider the English catalog applies.
-  const a11y = getStrings(resolveLocaleCode(useOptionalMobileV2Theme()?.locale)).actionAccessibility;
+  const a11y = useMobileV2Strings().actionAccessibility;
   const dismissBackdrop = props.dismissOnBackdrop !== false;
   // Design FxSheet (app-shell.jsx:285) caps the panel at 82% of the host.
   const maxHeight = props.maxHeightFraction ?? MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION;
