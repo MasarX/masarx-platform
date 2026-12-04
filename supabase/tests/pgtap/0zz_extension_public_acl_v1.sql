@@ -82,5 +82,9 @@ SELECT throws_ok(format('SELECT public.dispatch_api_request_v1(%L, %L, %L::jsonb
   '22023', 'outbound_credential_headers_refused', 'the definer transport refuses credential headers');
 SELECT is((SELECT count(*) FROM net.http_request_queue), total,
   'the rejected credential creates no pg_net request') FROM extension_dispatch_baseline;
+SELECT ok(
+  NOT has_schema_privilege('anon', 'net', 'USAGE')
+    AND NOT has_schema_privilege('authenticated', 'net', 'USAGE'),
+  'pg_net schema USAGE is absent for anon and authenticated');
 SELECT finish();
 ROLLBACK;

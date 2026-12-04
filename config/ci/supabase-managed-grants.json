@@ -298,6 +298,11 @@
       "file": "supabase/migrations/20261201050304_partition_archive_executor_receipt_v1.sql",
       "sha256": "d3edaf34f80005425ce2b270a8b7d0ca1ee7572137300df630c79e36160e41a6",
       "reason": "Partition retention quotes identifiers for catalog-selected public children of configured public parents. The archive destination is the literal archive schema. The function executes no dynamic grants and targets no managed schema."
+    },
+    {
+      "file": "supabase/migrations/20261204123525_pg_net_client_schema_usage.sql",
+      "sha256": "141a680bd3ab596ca6b7a64ab506f4f3c99d5de271f19da9d20016ea880f81dc",
+      "reason": "Revokes USAGE on schema net from anon and authenticated."
     }
   ]
 }
