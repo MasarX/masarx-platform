@@ -23,6 +23,8 @@ type NotificationCenterProps = {
   onMarkAllRead?: () => void;
   onNotificationClick?: (notification: Notification) => void;
   className?: string;
+  /** Display time zone (IANA) for notification dates 7 days and older. */
+  timeZone: string;
 };
 
 const typeIcons: Record<string, string> = {
@@ -43,6 +45,7 @@ export function NotificationCenter({
   onMarkAllRead,
   onNotificationClick,
   className,
+  timeZone,
 }: NotificationCenterProps) {
   const t = createUiTranslator("ui.notificationCenter");
   const [open, setOpen] = React.useState(false);
@@ -147,7 +150,7 @@ export function NotificationCenter({
                         <p className="mt-0.5 text-xs text-ui-muted line-clamp-2">{notif.body}</p>
                       ) : null}
                       <time className="mt-1 text-xs text-ui-muted">
-                        {formatUiRelativeTime(notif.createdAt)}
+                        {formatUiRelativeTime(notif.createdAt, timeZone)}
                       </time>
                     </div>
                   </button>

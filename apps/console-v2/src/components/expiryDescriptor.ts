@@ -14,6 +14,8 @@ import type { ChipKind } from './Chip';
 export interface ExpiryDescriptor {
   kind: ChipKind;
   label: string;
+  /** Set once the expiry has passed: the caller words it through the shared relative-time rule (#1453), and `label` is empty. */
+  expiredAt?: Date;
 }
 
 function diffInDays(target: Date, now: Date): number {
@@ -30,10 +32,7 @@ export function computeExpiryDescriptor(
   const target = new Date(expiresAt);
   if (Number.isNaN(target.getTime())) return { kind: 'neutral', label: 'Invalid date' };
   const days = diffInDays(target, now);
-  if (days < 0) {
-    const ago = Math.abs(days);
-    return { kind: 'danger', label: `Expired ${ago} day${ago === 1 ? '' : 's'} ago` };
-  }
+  if (days < 0) return { kind: 'danger', label: '', expiredAt: target };
   if (days <= thresholds.danger) {
     return {
       kind: 'danger',

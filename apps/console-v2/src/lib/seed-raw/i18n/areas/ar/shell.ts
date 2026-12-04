@@ -5,6 +5,7 @@ import type English from '../en/shell';
 const messages: CatalogShape<typeof English> = {
   shell: {
     close: 'إغلاق',
+    expired: 'انتهى {time}',
     notifications: 'الإشعارات',
     unknown: 'غير معروف',
     unknownError: 'خطأ غير معروف',

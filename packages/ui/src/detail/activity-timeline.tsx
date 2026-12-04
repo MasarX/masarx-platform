@@ -3,7 +3,8 @@
 import * as React from "react";
 import { cn } from "../utils";
 import { Badge } from "../badge";
-import { formatUiRelativeTime } from "../i18n";
+import { formatUiRelativeTime, resolveUiLocale } from "../i18n";
+import { formatDateTime } from "../pickup-operations-utils";
 
 export type TimelineEntry = {
   id: string;
@@ -21,6 +22,8 @@ type ActivityTimelineProps = {
   entries: TimelineEntry[];
   emptyMessage?: string;
   className?: string;
+  /** Display time zone (IANA) for entry dates and their full date-and-time title. */
+  timeZone: string;
 };
 
 const toneIcons: Record<string, string> = {
@@ -39,6 +42,7 @@ export function ActivityTimeline({
   entries,
   emptyMessage = "No activity recorded.",
   className,
+  timeZone,
 }: ActivityTimelineProps) {
   if (entries.length === 0) {
     return (
@@ -96,8 +100,8 @@ export function ActivityTimeline({
               ) : null}
 
               <div className="mt-1 flex items-center gap-3 text-xs text-ui-muted">
-                <time dateTime={entry.timestamp} title={new Date(entry.timestamp).toLocaleString()}>
-                  {formatUiRelativeTime(entry.timestamp)}
+                <time dateTime={entry.timestamp} title={formatDateTime(entry.timestamp, resolveUiLocale(), timeZone) ?? undefined}>
+                  {formatUiRelativeTime(entry.timestamp, timeZone)}
                 </time>
                 {entry.actor ? (
                   <span className="truncate">{entry.actor}</span>

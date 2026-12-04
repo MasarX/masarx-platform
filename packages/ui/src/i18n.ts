@@ -42,9 +42,17 @@ export function resolveUiLocale(): string {
   }
 }
 
-/** Time since an instant in the configured UI locale, through the shared rule (#1453); "" for an unreadable instant. */
-export function formatUiRelativeTime(value: string | number | Date, nowMs = Date.now()): string {
-  return formatRelativeTime(new Date(value).getTime(), nowMs, resolveUiLocale()) ?? "";
+/** The organization's display time zone from ui_me_v1; UTC when it is unknown, as the server defaults it. */
+export function resolveUiTimeZone(me: { timezone?: string | null } | null | undefined): string {
+  return me?.timezone || "UTC";
+}
+
+/**
+ * Time since an instant in the configured UI locale, through the shared rule (#1453), with its 7-day date in the
+ * given display time zone; "" for an unreadable instant.
+ */
+export function formatUiRelativeTime(value: string | number | Date, timeZone: string, nowMs = Date.now()): string {
+  return formatRelativeTime(new Date(value).getTime(), nowMs, resolveUiLocale(), timeZone) ?? "";
 }
 
 export function createUiTranslator(

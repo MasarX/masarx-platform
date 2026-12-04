@@ -111,7 +111,7 @@ describe.each([
   });
 
   test('notification bell, record navigation and route error action', () => {
-    render(<NotificationCenter notifications={[]} unreadCount={3} />);
+    render(<NotificationCenter notifications={[]} unreadCount={3} timeZone="Asia/Riyadh" />);
     expect(screen.getByRole('button', { name: s('notificationCenter.ariaUnread', { count: 3 }) })).toBeInTheDocument();
     render(<ResourceDetailNavigation prevHref="/a" nextHref="/b" />);
     expect(screen.getByRole('button', { name: s('recordNavigation.previous') })).toHaveAttribute('title', s('recordNavigation.previous'));
