@@ -40,8 +40,11 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         env:
-          # Use full analysis to avoid saving an overlay-base cache for every main commit.
-          CODEQL_OVERLAY_DATABASE_MODE: 'none'
+          # An empty override keeps the action's cache management and full-scan fallback.
+          CODEQL_OVERLAY_DATABASE_MODE: >-
+            ${{ !(matrix.language == 'javascript-typescript' &&
+              (github.event_name == 'pull_request' ||
+               (github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && 'none' || '' }}
         with:
           languages: ${{ matrix.language }}
           build-mode: none
@@ -99,15 +102,30 @@ jobs:
 
           newest_first = sorted(
               caches.values(),
-              key=lambda cache: datetime.fromisoformat(cache["created_at"]),
+              key=lambda cache: (datetime.fromisoformat(cache["created_at"]), cache["id"]),
               reverse=True,
           )
+          overlay_prefix = "codeql-overlay-base-database-"
+          # The pinned action uses the canonical language in its overlay cache keys.
+          javascript_overlay = re.compile(
+              rf"{overlay_prefix}1-[0-9a-f]{{16}}-javascript-"
+              r"[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{40}-[0-9]+-[0-9]+"
+          )
+          newest_overlay = None
+          superseded_overlays = set()
           newest_by_prefix = {}
           protected = set()
           for cache in newest_first:
               ref, key = cache["ref"], cache["key"]
-              if key.startswith("codeql-overlay-base-database-"):
-                  prefix = "codeql-overlay-base-database-"
+              if ref == "refs/heads/main" and javascript_overlay.fullmatch(key):
+                  if newest_overlay is None:
+                      newest_overlay = cache["id"]
+                      protected.add(newest_overlay)
+                  else:
+                      superseded_overlays.add(cache["id"])
+                  continue
+              if key.startswith(overlay_prefix):
+                  prefix = overlay_prefix
               elif key.startswith("node-cache-") and "-npm-" in key:
                   prefix = key.partition("-npm-")[0] + "-npm-"
               elif ref == "refs/heads/main" and key.startswith("ci-workspace-dependencies-"):
@@ -139,10 +157,8 @@ jobs:
           total = sum(cache["size_in_bytes"] for cache in oldest_first)
           print(f"Actions cache snapshot: {total} bytes (target below {cap})", flush=True)
           for cache in oldest_first:
-              if total < cap:
-                  break
               cache_id = cache["id"]
-              if cache_id in protected:
+              if cache_id in protected or (total < cap and cache_id not in superseded_overlays):
                   continue
               if is_main_image_cache(cache):
                   live_sha = subprocess.check_output([

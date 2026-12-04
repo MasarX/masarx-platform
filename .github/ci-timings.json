@@ -314,6 +314,25 @@
       }
     }
   },
+  "codeql": {
+    "workflow": ".github/workflows/codeql.yml",
+    "measured_at": "2026-12-04",
+    "javascript_pull_request": {
+      "full": {
+        "runs": 18,
+        "median_seconds": 330
+      },
+      "historical_overlay": {
+        "period": "2026-11-18 through 2026-11-20",
+        "runs": 21,
+        "median_seconds": 147
+      },
+      "basis": "Runner start to completion for successful JavaScript jobs. Full scans are from the 04:00 UTC cohort on December 4. Historical overlays had confirmed base downloads. These samples use different heads.",
+      "source": "https://github.com/MasarX/masarx-platform/issues/1695#issuecomment-7403435993",
+      "pilot_status": "unsampled",
+      "qualification": "Compare warm and cold PR scans on the same inputs. Confirm base reuse on warm runs, full fallback on cold runs and matching uploaded alerts."
+    }
+  },
   "deploy": {
     "workflow": ".github/workflows/deploy.yml",
     "runs": 10,

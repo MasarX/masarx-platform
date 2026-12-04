@@ -301,6 +301,12 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   }
 }
 
+const codeqlInit = hostedWorkflows['./.github/workflows/codeql.yml'].jobs.analyze.steps
+  .find(step => step.uses?.startsWith('github/codeql-action/init@'));
+assert.equal(codeqlInit.env.CODEQL_OVERLAY_DATABASE_MODE.replace(/\s+/g, ' '),
+  "${{ !(matrix.language == 'javascript-typescript' && " +
+  "(github.event_name == 'pull_request' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && 'none' || '' }}");
+
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 assert.equal(prAdmission.planned, 11);
 assert.deepEqual(prAdmission.reserve, {

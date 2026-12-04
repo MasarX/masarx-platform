@@ -72,6 +72,10 @@ Apply the engineering standard's **Environments** section if a MasarX qualificat
 
 The report-only DEV anonymous browser lane uses each generated Console and Portal preview and verifies both served commit markers before and after Playwright. It accepts a redacted report only when both specs account for five executed cases apiece. The DEV environment needs project-scoped Vercel automation bypass credentials named `DEV_CONSOLE_HEALTH_BYPASS` and `DEV_PORTAL_HEALTH_BYPASS`. The lane exchanges them for origin-bound cookies before Playwright starts. [Vercel automation bypass](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)
 
+### CodeQL JavaScript overlay
+
+Ready pull requests use the pinned CodeQL action's JavaScript overlay when it can restore a compatible base. If the base is missing or incompatible, the action runs a full scan and uploads SARIF. The Monday schedule on `main` performs a full analysis and can save its JavaScript database as the overlay base. Pushes to `main` use full analysis. Cache maintenance retains the newest JavaScript overlay base on `main` and removes older ones even below the 6 GB cache target. The action checks cache compatibility on restore. [GitHub incremental analysis](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/scan-from-the-command-line/incremental-analysis#overlay-analysis)
+
 ### Hosted runner admission
 
 The Shared Resources Lead owns the configured cap in the `HOSTED_RUNNER_JOB_CAP` repository variable. The [admission script](scripts/ops/ci/hosted_runner_admission.py) holds agent-started workflow operations on the shared workstation until the running hosted jobs, pending launch reservations, planned jobs and unused automatic-work reserve fit. It shares an Actions snapshot at most 30 seconds old across repositories. A file lock admits one reader and serializes queue updates. Missing or invalid cap values, stale snapshots and failed reads hold the operation and report the last good count when available.
