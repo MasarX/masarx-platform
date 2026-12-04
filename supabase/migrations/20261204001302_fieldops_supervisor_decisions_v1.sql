@@ -1,19 +1,54 @@
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
+INSERT INTO public.lookup_values (
+  lookup_definition_id, value, label, description, status, metadata
+)
+SELECT ld.id, v.value, v.label, v.description, 'active', v.metadata
+FROM public.lookup_definitions ld
+JOIN (VALUES
+  ('rbac_permission', 'fieldops_approvals.decide', 'Decide FieldOps approvals',
+   'Record decisions and clarification answers for tenant FieldOps approvals.',
+   '{"resource":"fieldops_approvals","action":"decide"}'::jsonb),
+  ('decision_category', 'fieldops_supervisor_decision', 'FieldOps supervisor decision',
+   'Audit a FieldOps approvals decision, clarification request or answer.', '{}'::jsonb)
+) AS v(category, value, label, description, metadata) ON v.category = ld.category
+ON CONFLICT (lookup_definition_id, value) DO NOTHING;
+
+INSERT INTO public.rbac_role_templates (key, name, description, metadata)
+VALUES ('supervisor', 'Supervisor', 'FieldOps supervisor approvals', '{"mobile_v2_role":"supervisor"}'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id)
+SELECT t.id, p.id
+FROM public.rbac_role_templates t
+JOIN public.lookup_definitions ld ON ld.category = 'rbac_permission'
+JOIN public.lookup_values p ON p.lookup_definition_id = ld.id AND p.value = 'fieldops_approvals.decide'
+WHERE t.key = 'supervisor'
+ON CONFLICT (role_template_id, permission_id) DO NOTHING;
+
+INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)
+SELECT r.organization_id, r.id, tp.permission_id, '{"source":"template","template_key":"supervisor"}'::jsonb
+FROM public.rbac_roles r
+JOIN public.rbac_role_templates t ON t.key = r.key
+JOIN public.rbac_role_template_permissions tp ON tp.role_template_id = t.id
+JOIN public.lookup_values p ON p.id = tp.permission_id AND p.value = 'fieldops_approvals.decide'
+WHERE r.key = 'supervisor' AND r.is_active
+ON CONFLICT ON CONSTRAINT rbac_role_permissions_unique DO NOTHING;
+
 -- Queue state outlives audit partitions and is writable only by the decision RPC.
 CREATE TABLE public.fieldops_supervisor_decisions (
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   resource_type TEXT NOT NULL,
   resource_id UUID NOT NULL,
-  action TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('approve', 'clarify', 'answer', 'reject')),
   decision_log_id UUID NOT NULL,
   PRIMARY KEY (organization_id, resource_type, resource_id)
 );
 
 ALTER TABLE public.fieldops_supervisor_decisions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.fieldops_supervisor_decisions FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT, INSERT ON TABLE public.fieldops_supervisor_decisions TO postgres;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.fieldops_supervisor_decisions TO postgres;
 CREATE POLICY fieldops_supervisor_decisions_internal ON public.fieldops_supervisor_decisions
   AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
 
@@ -25,10 +60,32 @@ VALUES (
   'Internal approvals queue state. Decision reason, actor and timestamp are recorded in decision_log.'
 );
 
+CREATE OR REPLACE FUNCTION public.fieldops_supervisor_can_decide_v1(p_org UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT p_org IS NOT NULL
+    AND public.current_user_scope_type() = 'tenant'
+    AND public.current_user_scope_id() = p_org
+    AND EXISTS (
+      SELECT 1 FROM public.mobile_v2_active_role ar
+      WHERE ar.user_id = auth.uid() AND ar.organization_id = p_org AND ar.role_key = 'supervisor'
+    )
+    AND public.user_has_permission_v1('fieldops_approvals.decide', p_org);
+$function$;
+
+REVOKE ALL ON FUNCTION public.fieldops_supervisor_can_decide_v1(UUID)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.fieldops_supervisor_can_decide_v1(UUID) TO postgres;
+
 CREATE OR REPLACE FUNCTION public.submit_fieldops_supervisor_decision_v1(
   p_item_id TEXT,
   p_action TEXT,
-  p_reason TEXT
+  p_reason TEXT,
+  p_idempotency_key UUID
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -41,19 +98,20 @@ DECLARE
   v_reason TEXT := NULLIF(regexp_replace(p_reason, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
   v_item_id UUID;
   v_type TEXT;
-  v_prior public.fieldops_supervisor_decisions;
+  v_prior_action TEXT;
+  v_replay RECORD;
   v_decision_id UUID;
 BEGIN
   PERFORM public.fieldops_route_read_role_v1('supervisor', v_org, 'routes');
-  IF public.current_user_scope_id() IS DISTINCT FROM v_org
-     OR public.user_can_write() IS NOT TRUE THEN
+  IF public.fieldops_supervisor_can_decide_v1(v_org) IS NOT TRUE THEN
     RAISE EXCEPTION 'FieldOps review requires an authorized tenant supervisor' USING ERRCODE = '42501';
   END IF;
 
   IF p_item_id IS NULL OR p_item_id !~ '^(run|incident):[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-     OR p_action IS NULL OR p_action NOT IN ('approve', 'clarify', 'reject')
-     OR v_reason IS NULL THEN
-    RAISE EXCEPTION 'FieldOps review requires a queue item, a valid action and a reason' USING ERRCODE = '22023';
+     OR p_action IS NULL OR p_action NOT IN ('approve', 'clarify', 'answer', 'reject')
+     OR v_reason IS NULL OR p_idempotency_key IS NULL THEN
+    RAISE EXCEPTION 'FieldOps review requires a queue item, a valid action, a reason and a request key'
+      USING ERRCODE = '22023';
   END IF;
 
   v_item_id := split_part(p_item_id, ':', 2)::UUID;
@@ -76,10 +134,33 @@ BEGIN
     RAISE EXCEPTION 'FieldOps item is outside the supervisor queue' USING ERRCODE = '42501';
   END IF;
 
-  SELECT d.* INTO v_prior
+  SELECT d.action INTO v_prior_action
   FROM public.fieldops_supervisor_decisions d
   WHERE d.organization_id = v_org AND d.resource_type = v_type AND d.resource_id = v_item_id;
-  IF v_prior.decision_log_id IS NULL THEN
+
+  SELECT dl.id, dl.decision_outcome AS action, dl.decision_reason AS reason,
+         dl.decision_inputs->>'actor_user_id' AS actor
+  INTO v_replay
+  FROM public.decision_log dl
+  WHERE dl.organization_id = v_org AND dl.resource_type = v_type AND dl.resource_id = v_item_id
+    AND dl.decision_category = 'fieldops_supervisor_decision'
+    AND dl.correlation_id = p_idempotency_key
+  ORDER BY dl.timestamp DESC
+  LIMIT 1;
+
+  IF FOUND THEN
+    IF v_replay.action IS DISTINCT FROM p_action OR v_replay.reason IS DISTINCT FROM v_reason
+       OR v_replay.actor IS DISTINCT FROM v_actor::TEXT THEN
+      RAISE EXCEPTION 'FieldOps review request key already used' USING ERRCODE = '23505';
+    END IF;
+    v_decision_id := v_replay.id;
+  ELSE
+    IF v_prior_action IN ('approve', 'reject') THEN
+      RAISE EXCEPTION 'FieldOps item already has a final supervisor decision' USING ERRCODE = '23505';
+    END IF;
+    IF p_action = 'answer' AND v_prior_action IS DISTINCT FROM 'clarify' THEN
+      RAISE EXCEPTION 'FieldOps item has no clarification request to answer' USING ERRCODE = '22023';
+    END IF;
     v_decision_id := public.log_decision(
       p_organization_id := v_org,
       p_decision_category := 'fieldops_supervisor_decision',
@@ -88,48 +169,42 @@ BEGIN
       p_decision_point := 'review_exception',
       p_decision_outcome := p_action,
       p_performed_by_system := 'fieldops_mobile_v2',
+      p_correlation_id := p_idempotency_key,
       p_decision_inputs := jsonb_build_object('actor_user_id', v_actor),
       p_decision_reason := v_reason
     );
     INSERT INTO public.fieldops_supervisor_decisions
       (organization_id, resource_type, resource_id, action, decision_log_id)
-    VALUES (v_org, v_type, v_item_id, p_action, v_decision_id);
-  ELSIF v_prior.action = p_action AND EXISTS (
-    SELECT 1 FROM public.decision_log dl
-    WHERE dl.id = v_prior.decision_log_id AND dl.organization_id = v_org
-      AND dl.resource_type = v_type AND dl.resource_id = v_item_id
-      AND dl.decision_category = 'fieldops_supervisor_decision'
-      AND dl.decision_reason = v_reason AND dl.decision_inputs->>'actor_user_id' = v_actor::TEXT
-  ) THEN
-    v_decision_id := v_prior.decision_log_id;
-  ELSE
-    RAISE EXCEPTION 'FieldOps item already has a supervisor decision' USING ERRCODE = '23505';
+    VALUES (v_org, v_type, v_item_id, p_action, v_decision_id)
+    ON CONFLICT (organization_id, resource_type, resource_id)
+    DO UPDATE SET action = EXCLUDED.action, decision_log_id = EXCLUDED.decision_log_id;
   END IF;
 
   RETURN jsonb_build_object('item_id', p_item_id, 'action', p_action, 'decision_log_id', v_decision_id);
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT)
+REVOKE ALL ON FUNCTION public.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT, UUID)
   FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT, UUID) TO authenticated;
 
 CREATE OR REPLACE FUNCTION api.submit_fieldops_supervisor_decision_v1(
   p_item_id TEXT,
   p_action TEXT,
-  p_reason TEXT
+  p_reason TEXT,
+  p_idempotency_key UUID
 )
 RETURNS JSONB
 LANGUAGE sql
 SECURITY INVOKER
 SET search_path TO public, extensions, pg_temp
 AS $function$
-  SELECT public.submit_fieldops_supervisor_decision_v1(p_item_id, p_action, p_reason);
+  SELECT public.submit_fieldops_supervisor_decision_v1(p_item_id, p_action, p_reason, p_idempotency_key);
 $function$;
 
-REVOKE ALL ON FUNCTION api.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT)
+REVOKE ALL ON FUNCTION api.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT, UUID)
   FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION api.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION api.submit_fieldops_supervisor_decision_v1(TEXT, TEXT, TEXT, UUID) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.resolve_fieldops_supervisor_queue_v1(
   p_active_role TEXT DEFAULT 'supervisor',
@@ -158,7 +233,8 @@ BEGIN
     RETURN jsonb_build_object(
       'supervisor_name', NULL,
       'queue', '[]'::jsonb,
-      'active_id', NULL
+      'active_id', NULL,
+      'can_decide', FALSE
     );
   END IF;
 
@@ -198,17 +274,17 @@ BEGIN
         'Route run awaiting review',
         NULLIF(rr.status, ''),
         rr.planned_date::text
-      )                                                            AS detail
+      )                                                            AS detail,
+      d.action                                                     AS review_state
     FROM public.route_runs rr
     LEFT JOIN public.users u
       ON u.id = rr.driver_user_id
      AND u.organization_id = v_org
+    LEFT JOIN public.fieldops_supervisor_decisions d
+      ON d.organization_id = v_org AND d.resource_type = 'route_run' AND d.resource_id = rr.id
     WHERE rr.organization_id = v_org
       AND rr.status IN ('pending_review', 'requires_review', 'awaiting_approval')
-      AND NOT EXISTS (
-        SELECT 1 FROM public.fieldops_supervisor_decisions d
-        WHERE d.organization_id = v_org AND d.resource_type = 'route_run' AND d.resource_id = rr.id
-      )
+      AND (d.action IS NULL OR d.action IN ('clarify', 'answer'))
 
     UNION ALL
 
@@ -222,16 +298,16 @@ BEGIN
         NULLIF(inc.type_id, ''),
         'severity ' || COALESCE(inc.severity, 'low'),
         NULLIF(btrim(COALESCE(inc.statement, '')), '')
-      )                                                            AS detail
+      )                                                            AS detail,
+      d.action                                                     AS review_state
     FROM public.fieldops_v2_incidents inc
     LEFT JOIN public.users u
       ON u.id = inc.reported_by_user_id
      AND u.organization_id = v_org
+    LEFT JOIN public.fieldops_supervisor_decisions d
+      ON d.organization_id = v_org AND d.resource_type = 'fieldops_incident' AND d.resource_id = inc.id
     WHERE inc.organization_id = v_org
-      AND NOT EXISTS (
-        SELECT 1 FROM public.fieldops_supervisor_decisions d
-        WHERE d.organization_id = v_org AND d.resource_type = 'fieldops_incident' AND d.resource_id = inc.id
-      )
+      AND (d.action IS NULL OR d.action IN ('clarify', 'answer'))
   )
   SELECT
     COALESCE(
@@ -242,7 +318,8 @@ BEGIN
           'driver', a.driver,
           'ref',    a.ref,
           'atMs',   (extract(epoch FROM a.at_ts) * 1000)::bigint,
-          'detail', COALESCE(a.detail, '')
+          'detail', COALESCE(a.detail, ''),
+          'reviewState', a.review_state
         )
         ORDER BY a.at_ts DESC
       ),
@@ -256,7 +333,8 @@ BEGIN
   RETURN jsonb_build_object(
     'supervisor_name', v_first_name,
     'queue', v_queue,
-    'active_id', v_active_id
+    'active_id', v_active_id,
+    'can_decide', COALESCE(public.fieldops_supervisor_can_decide_v1(v_org), FALSE)
   );
 END;
 $$;
@@ -619,6 +697,7 @@ BEGIN
       AND NOT EXISTS (
         SELECT 1 FROM public.fieldops_supervisor_decisions d
         WHERE d.organization_id = v_caller_org AND d.resource_type = 'route_run' AND d.resource_id = rr.id
+          AND d.action IN ('approve', 'reject')
       )
     ORDER BY
       CASE public.fieldops_v2_classify_urgency(rr.planned_start_at, v_now)

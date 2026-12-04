@@ -24,6 +24,7 @@ import {
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
+import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -56,9 +57,10 @@ export interface MobileV2SupervisorItem {
   /** Epoch ms; rendered as age-in-minutes for the chip + list. */
   readonly atMs: number;
   readonly detail: string;
+  readonly reviewState?: "clarify" | "answer" | null;
 }
 
-export type MobileV2SupervisorAction = "approve" | "clarify" | "reject";
+export type MobileV2SupervisorAction = "approve" | "clarify" | "answer" | "reject";
 
 export interface MobileV2SupervisorScreenProps {
   readonly theme: MobileV2Theme;
@@ -68,8 +70,9 @@ export interface MobileV2SupervisorScreenProps {
   readonly activeId: string | null;
   readonly onSelectItem?: (id: string) => void;
   /** Resolves after the write is confirmed, with whether the queue refreshed. */
-  readonly onDecide?: (id: string, action: MobileV2SupervisorAction, reason: string) => Promise<boolean>;
-  readonly onRefresh?: () => void;
+  readonly onDecide?: (id: string, action: MobileV2SupervisorAction, reason: string, requestKey: string) => Promise<boolean>;
+  readonly onRefresh?: () => Promise<boolean>;
+  readonly showDemoActions?: boolean;
   /**
    * Optional explicit two-column layout override; when omitted the
    * component picks the split when width >= 720. Tests pass this
@@ -121,11 +124,13 @@ function QueueRow(props: {
   const { theme: t, item, selected, copy } = props;
   const meta = KIND_META[item.kind];
   const colors = resolveSoftColors(t, meta.tone);
+  const reviewStatus = item.reviewState ? copy.reviewStates[item.reviewState] : null;
+  const label = copy.rowLabel.replace("{kind}", copy.kinds[item.kind]).replace("{driver}", () => item.driver);
   return (
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={copy.rowLabel.replace("{kind}", copy.kinds[item.kind]).replace("{driver}", () => item.driver)}
+      accessibilityLabel={reviewStatus ? copy.rowStatusLabel.replace("{status}", reviewStatus).replace("{item}", () => label) : label}
       accessibilityState={{ selected }}
       style={{
         backgroundColor: selected ? t.accentSoft : t.surface,
@@ -181,6 +186,9 @@ function QueueRow(props: {
         >
           {props.age}
         </Text>
+        {reviewStatus ? (
+          <Text style={{ fontSize: 10, color: t.ink, fontFamily: MOBILE_V2_FONT_SANS }}>{reviewStatus}</Text>
+        ) : null}
       </FxCol>
     </Pressable>
   );
@@ -191,7 +199,8 @@ function DetailColumn(props: {
   readonly item: MobileV2SupervisorItem | null;
   readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly age: string;
-  readonly onAction: (id: string, action: MobileV2SupervisorAction) => void;
+  readonly onAction?: (id: string, action: MobileV2SupervisorAction) => void;
+  readonly showDemoActions?: boolean;
 }): React.ReactElement {
   const { theme: t, item, copy } = props;
   if (item === null) {
@@ -252,6 +261,9 @@ function DetailColumn(props: {
             {props.age}
           </FxChip>
         </FxRow>
+        {item.reviewState ? (
+          <FxChip theme={t} tone="info" dense>{copy.reviewStates[item.reviewState]}</FxChip>
+        ) : null}
         <Text
           style={{
             fontSize: 12,
@@ -264,35 +276,46 @@ function DetailColumn(props: {
           {item.detail}
         </Text>
       </FxCard>
-      <FxCol gap={MOBILE_V2_SPACING.md}>
-        <FxButton
-          theme={t}
-          variant="success"
-          full
-          icon="check"
-          onPress={() => props.onAction(item.id, "approve")}
-        >
-          {copy.actions.approve}
-        </FxButton>
-        <FxButton
-          theme={t}
-          variant="ghost"
-          full
-          icon="message"
-          onPress={() => props.onAction(item.id, "clarify")}
-        >
-          {copy.actions.clarify}
-        </FxButton>
-        <FxButton
-          theme={t}
-          variant="danger"
-          full
-          icon="x"
-          onPress={() => props.onAction(item.id, "reject")}
-        >
-          {copy.actions.reject}
-        </FxButton>
-      </FxCol>
+      {props.onAction || props.showDemoActions ? (
+        <FxCol gap={MOBILE_V2_SPACING.md}>
+          <FxButton
+            theme={t}
+            variant="success"
+            full
+            icon="check"
+            disabled={!props.onAction}
+            onPress={() => props.onAction?.(item.id, "approve")}
+          >
+            {copy.actions.approve}
+          </FxButton>
+          <FxButton
+            theme={t}
+            variant="ghost"
+            full
+            icon="message"
+            disabled={!props.onAction}
+            onPress={() => props.onAction?.(item.id, "clarify")}
+          >
+            {copy.actions.clarify}
+          </FxButton>
+          {item.reviewState === "clarify" ? (
+            <FxButton theme={t} variant="ghost" full icon="message" disabled={!props.onAction}
+              onPress={() => props.onAction?.(item.id, "answer")}>
+              {copy.actions.answer}
+            </FxButton>
+          ) : null}
+          <FxButton
+            theme={t}
+            variant="danger"
+            full
+            icon="x"
+            disabled={!props.onAction}
+            onPress={() => props.onAction?.(item.id, "reject")}
+          >
+            {copy.actions.reject}
+          </FxButton>
+        </FxCol>
+      ) : null}
     </FxCol>
   );
 }
@@ -303,11 +326,11 @@ export function MobileV2SupervisorScreen(
   const { theme, queue, onDecide } = props;
   const locale = resolveLocaleCode(props.locale);
   const copy = getStrings(locale).supervisorQueue;
-  const [draft, setDraft] = React.useState<{ id: string; action: MobileV2SupervisorAction } | null>(null);
+  const [draft, setDraft] = React.useState<{ id: string; action: MobileV2SupervisorAction; requestKey: string } | null>(null);
   const [reason, setReason] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
-  const [result, setResult] = React.useState<{ id: string; action: MobileV2SupervisorAction; refreshed: boolean } | null>(null);
+  const [result, setResult] = React.useState<{ action: MobileV2SupervisorAction; refreshed: boolean } | null>(null);
   const submitting = React.useRef(false);
 
   function openDecision(id: string, action: MobileV2SupervisorAction) {
@@ -315,7 +338,7 @@ export function MobileV2SupervisorScreen(
     setReason("");
     setFailed(false);
     setResult(null);
-    setDraft({ id, action });
+    setDraft({ id, action, requestKey: newIdempotencyKey() });
   }
 
   async function confirmDecision() {
@@ -326,8 +349,8 @@ export function MobileV2SupervisorScreen(
     setPending(true);
     setFailed(false);
     try {
-      const refreshed = await onDecide(draft.id, draft.action, cleanedReason);
-      setResult({ id: draft.id, action: draft.action, refreshed });
+      const refreshed = await onDecide(draft.id, draft.action, cleanedReason, draft.requestKey);
+      setResult({ action: draft.action, refreshed });
       setDraft(null);
     } catch {
       setFailed(true);
@@ -353,14 +376,15 @@ export function MobileV2SupervisorScreen(
     if (props.activeId === null) return queue.length > 0 ? queue[0]! : null;
     return queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
   }, [props.activeId, queue]);
-  const refreshFailed = result !== null && !result.refreshed && queue.some((item) => item.id === result.id);
+  const refreshFailed = result !== null && !result.refreshed;
   const detail = (
     <DetailColumn
       theme={theme}
       item={activeItem}
       copy={copy}
       age={activeItem ? formatAge(activeItem.atMs) : ""}
-      onAction={openDecision}
+      onAction={onDecide ? openDecision : undefined}
+      showDemoActions={props.showDemoActions}
     />
   );
 
@@ -383,9 +407,12 @@ export function MobileV2SupervisorScreen(
             {copy.outcomes[result.action]}{refreshFailed ? " " + copy.refreshFailed : ""}
           </Text>
           {refreshFailed ? (
-            <FxButton theme={theme} variant="ghost" onPress={props.onRefresh}>
-              {copy.refresh}
-            </FxButton>
+            <FxButton theme={theme} variant="ghost" onPress={() => {
+              const shownResult = result;
+              void props.onRefresh?.().then((refreshed) => {
+                if (refreshed) setResult((current) => current === shownResult ? { ...shownResult, refreshed } : current);
+              });
+            }}>{copy.refresh}</FxButton>
           ) : null}
         </FxCol>
       ) : null}
@@ -451,14 +478,14 @@ export function MobileV2SupervisorScreen(
           </View>
         </ScrollView>
       )}
-      {draft ? (
+      {draft && onDecide ? (
         <MobileV2NoteSheet
           theme={theme}
           visible
           title={copy.actions[draft.action]}
-          prompt={copy.reason}
-          placeholder={copy.reasonPlaceholder}
-          requiredMessage={copy.reasonRequired}
+          prompt={draft.action === "answer" ? copy.answer.prompt : copy.reason}
+          placeholder={draft.action === "answer" ? copy.answer.placeholder : copy.reasonPlaceholder}
+          requiredMessage={draft.action === "answer" ? copy.answer.required : copy.reasonRequired}
           errorMessage={failed ? copy.saveFailed : undefined}
           value={reason}
           onChangeValue={setReason}

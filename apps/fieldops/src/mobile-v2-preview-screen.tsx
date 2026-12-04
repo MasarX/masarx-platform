@@ -644,6 +644,7 @@ const EMPTY_MOBILE_V2_SUPERVISOR_QUEUE: MobileV2SupervisorQueueEnvelope = Object
   supervisorName: "",
   queue: Object.freeze([]),
   activeId: "",
+  canDecide: false,
 });
 const MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET = "fieldops-evidence";
 
@@ -1631,10 +1632,11 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const riderTodayRpc = useFieldopsRiderTodayRpc({ fallback: MOBILE_V2_PREVIEW_RIDER_TODAY });
   const liveRiderToday = riderTodayRpc.data ?? EMPTY_MOBILE_V2_RIDER_TODAY;
   const supervisorQueueRpc = useFieldopsSupervisorQueueRpc({
-    fallback: MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE,
+    fallback: { ...MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE, canDecide: false },
   });
   const supervisorDecision = useFieldopsSubmitSupervisorDecisionMutation();
   const liveSupervisorQueue = supervisorQueueRpc.data ?? EMPTY_MOBILE_V2_SUPERVISOR_QUEUE;
+  const canDecideSupervisorApprovals = !isShowcase && supervisorQueueRpc.isSuccess && liveSupervisorQueue.canDecide;
   const supervisorPendingCount = formatNumber(STATIC_NUMERAL_SYSTEM, liveSupervisorQueue.queue.length, localeCode);
   const [supervisorActiveId, setSupervisorActiveId] = React.useState<string | null>(null);
 
@@ -4895,16 +4897,23 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               queue={liveSupervisorQueue.queue}
               activeId={supervisorActiveId ?? liveSupervisorQueue.activeId}
               onSelectItem={setSupervisorActiveId}
-              onRefresh={() => { void supervisorQueueRpc.refetch(); }}
-              onDecide={isShowcase ? undefined : async (itemId, action, reason) => {
-                await supervisorDecision.mutateAsync({ p_item_id: itemId, p_action: action, p_reason: reason });
+              showDemoActions={isShowcase}
+              onRefresh={async () => (await supervisorQueueRpc.refetch()).isSuccess}
+              onDecide={canDecideSupervisorApprovals ? async (itemId, action, reason, requestKey) => {
+                await supervisorDecision.mutateAsync({
+                  p_item_id: itemId,
+                  p_action: action,
+                  p_reason: reason,
+                  p_idempotency_key: requestKey,
+                });
                 const [queue] = await Promise.all([
                   supervisorQueueRpc.refetch(),
                   itemId.startsWith("run:") ? tasksRpc.refetch() : undefined,
                 ]);
-                return !queue.isError && queue.data !== undefined
-                  && !queue.data.queue.some((item) => item.id === itemId);
-              }}
+                if (!queue.isSuccess) return false;
+                const item = queue.data.queue.find((entry) => entry.id === itemId);
+                return action === "clarify" || action === "answer" ? item?.reviewState === action : item === undefined;
+              } : undefined}
             />
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-trip-nav" ? (

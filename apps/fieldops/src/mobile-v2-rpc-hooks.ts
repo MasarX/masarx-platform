@@ -204,6 +204,7 @@ export interface MobileV2SupervisorQueueEnvelope {
   readonly supervisorName: string;
   readonly queue: ReadonlyArray<MobileV2SupervisorItem>;
   readonly activeId: string;
+  readonly canDecide: boolean;
 }
 
 export interface MobileV2IncidentReadback {
@@ -3372,6 +3373,7 @@ export function mapFieldopsSupervisorQueueEnvelope(raw: unknown): MobileV2Superv
     supervisorName: typeof r.supervisor_name === "string" ? r.supervisor_name : "",
     queue,
     activeId: typeof r.active_id === "string" ? r.active_id : queue[0]?.id ?? "",
+    canDecide: r.can_decide === true,
   });
 }
 
@@ -3396,6 +3398,7 @@ interface SubmitFieldopsSupervisorDecisionInput {
   readonly p_item_id: string;
   readonly p_action: MobileV2SupervisorAction;
   readonly p_reason: string;
+  readonly p_idempotency_key: string;
 }
 
 export function useFieldopsSubmitSupervisorDecisionMutation(): UseMutationResult<

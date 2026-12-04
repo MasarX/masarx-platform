@@ -2,6 +2,7 @@
 import * as React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 
+import { mapFieldopsSupervisorQueueEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import {
   MobileV2SupervisorScreen,
   type MobileV2SupervisorItem,
@@ -53,6 +54,12 @@ const fixture: MobileV2SupervisorScreenProps = {
   forceLayout: "stack",
 };
 
+test("accepts only an explicit approval capability from the live queue", () => {
+  expect(mapFieldopsSupervisorQueueEnvelope({ queue: [], can_decide: true }).canDecide).toBe(true);
+  expect(mapFieldopsSupervisorQueueEnvelope({ queue: [] }).canDecide).toBe(false);
+  expect(mapFieldopsSupervisorQueueEnvelope({ queue: [], can_decide: "true" }).canDecide).toBe(false);
+});
+
 test.each([
   ["en-SA", "Approve", "approve", "Reason (required)", "Save decision", "Approval saved."],
   ["en-SA", "Reject", "reject", "Reason (required)", "Save decision", "Rejection saved."],
@@ -71,7 +78,7 @@ test.each([
   fireEvent.change(screen.getByLabelText(reasonLabel), { target: { value: "  Reviewed the incident  " } });
   fireEvent.click(submit);
   expect(onDecide).toHaveBeenCalledTimes(1);
-  expect(onDecide).toHaveBeenCalledWith(item.id, action, "Reviewed the incident");
+  expect(onDecide).toHaveBeenCalledWith(item.id, action, "Reviewed the incident", expect.any(String));
   expect(await screen.findByText(result)).toBeTruthy();
 
   rerender(React.createElement(MobileV2SupervisorScreen, { ...props, queue: [] }));
@@ -81,7 +88,7 @@ test.each([
 
 test("retains the reason on a failed write and offers a refresh after a saved decision", async () => {
   const onDecide = jest.fn().mockRejectedValueOnce(new Error("write failed")).mockResolvedValueOnce(false);
-  const onRefresh = jest.fn();
+  const onRefresh = jest.fn().mockResolvedValue(true);
   render(React.createElement(MobileV2SupervisorScreen, { ...fixture, onDecide, onRefresh }));
 
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -95,8 +102,57 @@ test("retains the reason on a failed write and offers a refresh after a saved de
 
   fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
   expect(await screen.findByText(/approval saved.*queue could not be refreshed/i)).toBeTruthy();
+  expect(onDecide.mock.calls[1]).toEqual(onDecide.mock.calls[0]);
   fireEvent.click(screen.getByRole("button", { name: "Refresh queue" }));
   expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Approval saved.")).toBeTruthy();
+});
+
+test("hides actions without permission and disables showcase actions", () => {
+  const { rerender } = render(React.createElement(MobileV2SupervisorScreen, fixture));
+  for (const label of ["Approve", "Ask for clarification", "Reject"]) {
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+  }
+
+  rerender(React.createElement(MobileV2SupervisorScreen, { ...fixture, showDemoActions: true }));
+  for (const label of ["Approve", "Ask for clarification", "Reject"]) {
+    const button = screen.getByRole("button", { name: label });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+  }
+  expect(screen.queryByLabelText("Reason (required)")).toBeNull();
+});
+
+test("allows another clarification after reload and records a received answer", async () => {
+  const onDecide = jest.fn().mockResolvedValue(true);
+  const props = { ...fixture, onDecide };
+  const { rerender } = render(React.createElement(MobileV2SupervisorScreen, props));
+
+  async function askForClarification() {
+    fireEvent.click(screen.getByRole("button", { name: "Ask for clarification" }));
+    fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "When did it happen?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
+    expect(await screen.findByText("Clarification decision saved.")).toBeTruthy();
+  }
+
+  await askForClarification();
+  rerender(React.createElement(MobileV2SupervisorScreen, { ...props, queue: [{ ...item, reviewState: "clarify" }] }));
+  expect(screen.getByRole("button", { name: /Clarification requested/ })).toBeTruthy();
+  await askForClarification();
+  expect(onDecide.mock.calls[1].slice(0, 3)).toEqual(onDecide.mock.calls[0].slice(0, 3));
+  expect(onDecide.mock.calls[1][3]).not.toBe(onDecide.mock.calls[0][3]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Record received answer" }));
+  fireEvent.change(screen.getByLabelText("Answer (required)"), { target: { value: "During loading" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
+  expect(onDecide).toHaveBeenLastCalledWith(item.id, "answer", "During loading", expect.any(String));
+  expect(await screen.findByText("Clarification answer saved.")).toBeTruthy();
+
+  rerender(React.createElement(MobileV2SupervisorScreen, { ...props, queue: [{ ...item, reviewState: "answer" }] }));
+  expect(screen.getByRole("button", { name: /Clarification received/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Record received answer" })).toBeNull();
 });
 
 test("formats the queue age with Arabic-Indic digits", () => {

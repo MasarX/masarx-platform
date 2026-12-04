@@ -8,6 +8,11 @@ export const AR_STRINGS: FieldOpsStrings = {
     now: "الآن",
     minutes: "{count} د",
     rowLabel: "{kind} من {driver}",
+      rowStatusLabel: "{item}. {status}",
+      reviewStates: {
+        clarify: "تم طلب توضيح",
+        answer: "تم استلام التوضيح",
+      },
     kinds: {
       cod_variance: "فرق في التحصيل النقدي",
       route_change: "تغيير المسار",
@@ -19,6 +24,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     actions: {
       approve: "موافقة",
       clarify: "طلب توضيح",
+        answer: "تسجيل الرد المستلم",
       reject: "رفض",
     },
     save: "حفظ القرار",
@@ -26,11 +32,17 @@ export const AR_STRINGS: FieldOpsStrings = {
     outcomes: {
       approve: "تم حفظ الموافقة.",
       clarify: "تم حفظ قرار طلب التوضيح.",
+        answer: "تم حفظ الرد على طلب التوضيح.",
       reject: "تم حفظ الرفض.",
     },
     reason: "السبب (مطلوب)",
     reasonPlaceholder: "أدخل سبب هذا القرار",
     reasonRequired: "أدخل سببًا لحفظ القرار.",
+      answer: {
+        prompt: "الرد (مطلوب)",
+        placeholder: "أدخل الرد الذي استلمته",
+        required: "أدخل الرد لحفظه.",
+      },
     saving: "جارٍ حفظ القرار…",
     saveFailed: "تعذّر تأكيد القرار. تحقّق من الاتصال أو أعد تحميل القائمة وحاول مجددًا.",
     refreshFailed: "تعذّر تحديث القائمة.",

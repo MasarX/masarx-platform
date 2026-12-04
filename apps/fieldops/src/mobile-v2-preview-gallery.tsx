@@ -985,6 +985,7 @@ function SupervisorDemo({
       activeId={activeId}
       forceLayout="split"
       onSelectItem={setActiveId}
+      showDemoActions
     />
   );
 }
