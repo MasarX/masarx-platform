@@ -5,11 +5,31 @@
 // a template or `+` operand, String(), toString(), toFixed(), toPrecision(),
 // join() of numbers, a JSX child, and a JSX prop that takes a node. It also
 // reports date and number text made without a locale argument (toLocale*String,
-// Intl.*Format, Date#toString and its siblings). Only non-display uses are
-// exempt: identifier conversions, geometry attributes, Map or Set keys,
-// storage, cache and URL builders, comparisons, and locals used only there.
+// Intl.*Format, Date#toString and its siblings). Exemptions:
+// - Identifier variables and properties (ID_NAME), and templates with the
+//   uppercase hyphenated identifier head and identifier-only tails.
+// - Geometry and style attributes (GEOMETRY_ATTRIBUTE), and x/y on tags
+//   imported from react-native-svg.
+// - The first key argument to Map/Set methods and arguments or returns of
+//   named storage, cache and URL builders (KEY_BUILDER).
+// - Comparisons, !, if and ternary conditions, and the in operator.
+// - Local object property assignments, local initializers and non-exported
+//   function returns when all receiver reads, uses or direct calls lead to
+//   exempt sinks within three trace steps. An exported function's return is
+//   not followed to its call sites.
+// - Object literals returned as JsonRecord, optionally with null or undefined.
+// - CSS custom-property pairs, SVG paths (one command head, at least two
+//   substitutions, a whitespace or comma separator and path-only literals),
+//   and <svg>/<path> markup without <text>.
+// - URL templates with a scheme and whitespace-free literals. The guard
+//   traces through encodeURIComponent and counts text= and body= values.
+// - Non-decimal numeric radix encodings, Intl resolvedOptions, discarded
+//   Intl format results and Intl formatToParts in explicitly string-free returns.
+// - Arguments to console methods, log[A-Z]\w* calls and *Breadcrumb calls.
+// - The English-only catalog and the numeral-policy formatter itself.
 // A syntax scan adds bare length counts. On main, the Today screen alone
 // shows seven String() values.
+import { ok } from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import * as ts from "typescript";
@@ -22,12 +42,13 @@ const ID_NAME = /^(?:key|testID|nativeID|id|code|tracking|trackingNumber|barcode
 const ID_PREFIX = /^[A-Z][A-Z0-9]*-(?:[A-Z0-9]+-)*$/;
 const ID_SUFFIX = /^[-A-Z0-9]*$/;
 const GEOMETRY_ATTRIBUTE = /^(?:style|viewBox|d|points|transform|strokeDasharray)$/;
-const SVG_PATH_START = /^[MmLlHhVvCcSsQqTtAaZz]/;
+const SVG_PATH_START = /^[MmLlHhVvCcSsQqTtAaZz]\s*$/;
 const SVG_PATH_TEXT = /^[\sMmLlHhVvCcSsQqTtAaZz0-9.,-]*$/;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/;
 const TRACE_LIMIT = 3;
 // Storage, cache and URL builders the repo names; a call's argument or a builder's result is a key, never shown.
 const KEY_BUILDER = /^(?:URL|fetch|getItem|setItem|removeItem|build\w*(?:Url|Path|StorageKey)|\w*CacheKey)$/;
+const LOG_SINK = /^log[A-Z]\w*$|Breadcrumb$/;
 const COLLECTION = /^(?:Readonly)?(?:Weak)?(?:Map|Set)$/;
 const COLLECTION_KEY_METHOD = /^(?:get|set|has|delete|add)$/;
 const NUMBER_TO_TEXT = /^(?:toString|toFixed|toPrecision)$/;
@@ -42,8 +63,9 @@ const LOCALE_HOOK = /^(?:useMobileV2Theme|useOptionalMobileV2Theme)$/;
 // Without these the checker types their values as `any` and a shown number passes unseen.
 const MUST_RESOLVE = /^(?:react|react-native|@masarx\/.+)$/;
 // QA ruling https://github.com/MasarX/masarx-platform/pull/1774#issuecomment-7403317366 (this file only):
-// the build budget is at most twice the hosted build time and never above 180 s,
+// The build budget is at most twice the hosted build time and never above 180 s,
 // and a build over 60 s moves the guard to the FieldOps typecheck step.
+// https://github.com/MasarX/masarx-platform/pull/1817#issuecomment-7410034159 moves the build to its own first test.
 const BUILD_BUDGET_MS = 160_000;
 const BUILD_LIMIT_MS = 60_000;
 
@@ -66,6 +88,7 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-outbox-aging.ts": { max: 6, item: "#1191 outbox banners and relative ages" },
   "src/mobile-push-batching.ts": { max: 1, item: "#1191 push digest title" },
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
+  "src/mobile-ui-event-log.ts": { max: 1, item: "guard limit: machine event type returned by exported firstMobileUiEventType (#1850)" },
   "src/mobile-v2-connectivity.ts": { max: 1, item: "#1191 cash drop outbox amount label" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
@@ -172,9 +195,10 @@ function isCssValue(array: ts.ArrayLiteralExpression, child: ts.Node): boolean {
 function stopsAtTemplate(template: ts.TemplateExpression): boolean {
   const head = template.head.text;
   const tails = template.templateSpans.map((span) => span.literal.text);
-  return URL_SCHEME.test(head)
+  return (URL_SCHEME.test(head) && [head, ...tails].every((literal) => !/\s/.test(literal)))
     || (ID_PREFIX.test(head) && tails.every((literal) => ID_SUFFIX.test(literal)))
-    || (SVG_PATH_START.test(head) && [head, ...tails].every((literal) => SVG_PATH_TEXT.test(literal)))
+    || (SVG_PATH_START.test(head) && tails.length >= 2 && /^[\s,]/.test(tails[0]!)
+      && [head, ...tails].every((literal) => SVG_PATH_TEXT.test(literal)))
     || (/^<(?:svg|path)\b/.test(head) && [head, ...tails].every((literal) => !literal.includes("<text")));
 }
 
@@ -246,8 +270,11 @@ function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier
 }
 
 function declaresJsonRecord(type: ts.TypeNode): boolean {
-  if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)) return type.types.some(declaresJsonRecord);
-  return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === "JsonRecord";
+  const parts = (ts.isUnionTypeNode(type) ? type.types : [type]).filter((part) =>
+    part.kind !== ts.SyntaxKind.UndefinedKeyword
+    && !(ts.isLiteralTypeNode(part) && part.literal.kind === ts.SyntaxKind.NullKeyword));
+  return parts.length > 0 && parts.every((part) =>
+    ts.isTypeReferenceNode(part) && ts.isIdentifier(part.typeName) && part.typeName.text === "JsonRecord");
 }
 
 function isSvgCoordinate(checker: ts.TypeChecker, attribute: ts.JsxAttribute, name: string): boolean {
@@ -291,6 +318,9 @@ function isExempt(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
   if (ts.isCallExpression(owner) || ts.isNewExpression(owner)) {
     const callee = owner.expression;
     const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+    if (ts.isCallExpression(owner) && owner.arguments.some((argument) => argument === child)
+      && (LOG_SINK.test(name) || (ts.isPropertyAccessExpression(callee)
+        && ts.isIdentifier(callee.expression) && callee.expression.text === "console"))) return true;
     return KEY_BUILDER.test(name) || (ts.isPropertyAccessExpression(callee) && owner.arguments?.[0] === child
       && COLLECTION_KEY_METHOD.test(name) && COLLECTION.test(checker.getTypeAtLocation(callee.expression).getSymbol()?.name ?? ""));
   }
@@ -364,11 +394,11 @@ function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
       && node.arguments.length === 1 && convertsNumber(node.arguments[0]!) && !isExempt(checker, node)) {
       hit(node, "String() of a number");
     } else if (receiver !== undefined && NUMBER_TO_TEXT.test(method) && !usesRadixEncoding(method, call!.arguments?.[0])
-      && (isNumber(checker, receiver) || (method === "toString" && joinsNumbers(checker, receiver))) && !isExempt(checker, node)) {
+      && (canShowNumber(checker, receiver) || (method === "toString" && joinsNumbers(checker, receiver))) && !isExempt(checker, node)) {
       hit(node, `${method}() of a number`);
     } else if (receiver !== undefined && method === "join" && joinsNumbers(checker, receiver) && !isExempt(checker, node)) {
       hit(node, "join() of numbers");
-    } else if (((receiver !== undefined && ((LOCALE_TEXT.test(method) && (isNumber(checker, receiver) || isDate(checker, receiver))
+    } else if (((receiver !== undefined && ((LOCALE_TEXT.test(method) && (canShowNumber(checker, receiver) || isDate(checker, receiver))
         && lacksDisplayLocale(call!.arguments?.[0])) || (DATE_TEXT.test(method) && isDate(checker, receiver))))
       || (intl && lacksDisplayLocale(call!.arguments?.[0]) && !isMachineIntl(checker, node))) && !isExempt(checker, node)) {
       hit(node, "date or number text without the display locale");
@@ -459,6 +489,7 @@ const FIXTURE_HEADER = 'import type { ReactElement, ReactNode } from "react";\nd
   + "declare const rows: readonly string[];\n"
   + "type JsonRecord = Record<string, unknown>;\n"
   + "declare const props: { readonly done: number; readonly label: string; readonly locale: string; readonly children: ReactNode; readonly left: number | null };\n";
+const TWO_NUMBER_LABEL = "share(`A${props.done}-${props.done}`);";
 const FAILING = [
   "<Text>{props.done}</Text>;",
   "<Text>{`${props.done}%`}</Text>;",
@@ -542,6 +573,14 @@ const FAILING = [
   "declare const stringNumber: string | number; String(stringNumber);",
   "declare const nodeNumber: string | number; <Row value={nodeNumber} />;",
   "declare function Caption(props: { x: ReactNode }): ReactElement; <Caption x={props.done} />;",
+  "function wrap(): JsonRecord & { t: string } { return { t: `${props.done} stops` }; } <Text>{wrap().t}</Text>;",
+  'share(`${props.left ?? "?"} left`);',
+  "declare const textNumber: string | number; textNumber.toString();",
+  "declare const localeNumber: string | number; localeNumber.toLocaleString();",
+  "share(`A${props.done}`);",
+  "share(`at ${props.done}`);",
+  TWO_NUMBER_LABEL,
+  "<Text>{`total: ${props.done} stops`}</Text>;",
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -591,6 +630,9 @@ const PASSING = [
   'try { new Intl.DateTimeFormat("en").format(0); } catch {}',
   'function parts(): Record<string, number> { return Object.fromEntries(new Intl.DateTimeFormat("en").formatToParts(0).map((p) => [p.type, Number(p.value)])); }',
   'function eventValue() { return String(props.done); } function event(): JsonRecord | null { const value = eventValue(); if (!value) return null; const meta: JsonRecord = {}; if (value && !("at" in meta)) meta.at = value; return { value, meta }; }',
+  'declare function logDebugFailure(label: string, message: string, namespace: string): void; logDebugFailure("x", `${props.left ?? "?"}`, "ns");',
+  "console.info(`${props.done} stops`);",
+  "declare function addBreadcrumb(message: string): void; addBreadcrumb(`${props.done} stops`);",
 ];
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),
@@ -598,15 +640,11 @@ const FIXTURES: Readonly<Record<string, string>> = {
 };
 
 let program: ts.Program;
-let fixtures: ts.Program;
+let fixtures: ts.Program | undefined;
 let buildMs = 0;
 
-beforeAll(() => {
-  const started = Date.now();
-  program = ts.createProgram(config.fileNames, config.options);
-  program.getTypeChecker();
-  buildMs = Date.now() - started;
-  console.log(`FieldOps program built in ${buildMs} ms`);
+function fixtureProgram(): ts.Program {
+  if (fixtures !== undefined) return fixtures;
   // The fixtures reuse the program's parsed files, so `react` types come from the same install.
   const host = ts.createCompilerHost(config.options, true);
   const read = host.getSourceFile.bind(host);
@@ -616,9 +654,24 @@ beforeAll(() => {
     ? ts.createSourceFile(name, FIXTURES[name], language, true, ts.ScriptKind.TSX)
     : program.getSourceFile(name) ?? read(name, language, ...rest);
   fixtures = ts.createProgram(Object.keys(FIXTURES), config.options, host);
+  return fixtures;
+}
+
+const BUILD_TEST = "builds the FieldOps program";
+test(BUILD_TEST, () => {
+  const started = Date.now();
+  const built = ts.createProgram(config.fileNames, config.options);
+  built.getTypeChecker();
+  buildMs = Date.now() - started;
+  console.log(`FieldOps program built in ${buildMs} ms`);
+  program = built;
 }, BUILD_BUDGET_MS);
 
 describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
+  beforeEach(() => {
+    ok(program, `FieldOps program was not built by '${BUILD_TEST}'`);
+  });
+
   test("the FieldOps program builds within the runner limit", () => {
     expect(buildMs).toBeLessThan(BUILD_LIMIT_MS);
   });
@@ -652,17 +705,22 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
       "const tracking = `${rows.length}`;",
     ].join("\n");
     const file = ts.createSourceFile("/f.tsx", sample, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    expect(bareLengthNumbers(fixtures.getTypeChecker(), file).map((hit) => hit.split(":")[0])).toEqual(["1", "2"]);
+    expect(bareLengthNumbers(fixtureProgram().getTypeChecker(), file).map((hit) => hit.split(":")[0])).toEqual(["1", "2"]);
   });
 
   test("the typed scan fails each bare number and passes formatted ones", () => {
-    const checker = fixtures.getTypeChecker();
+    const fixture = fixtureProgram();
+    const checker = fixture.getTypeChecker();
     const scan = (name: string) => {
-      const file = fixtures.getSourceFile(`${FIXTURE_DIR}/${name}`)!;
+      const file = fixture.getSourceFile(`${FIXTURE_DIR}/${name}`)!;
       return [...bareLengthNumbers(checker, file), ...typedNumbers(checker, file)];
     };
     const first = FIXTURE_HEADER.split("\n").length;
-    expect(scan("failing.tsx").map((hit) => Number(hit.split(":")[0])).sort((a, b) => a - b)).toEqual(FAILING.map((_, i) => first + i));
+    const expected = FAILING.flatMap((fixture, i) => {
+      const line = first + i;
+      return fixture === TWO_NUMBER_LABEL ? [line, line] : [line];
+    });
+    expect(scan("failing.tsx").map((hit) => Number(hit.split(":")[0])).sort((a, b) => a - b)).toEqual(expected);
     expect(scan("passing.tsx")).toEqual([]);
   });
 
