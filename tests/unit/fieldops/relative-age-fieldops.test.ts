@@ -3,7 +3,7 @@
 // .nvmrc Node's output; it is never built from Intl, the helpers or a catalog. Every case passes its language,
 // time zone and "now".
 import { formatRelativeTime } from "@masarx/config";
-import { formatRelativeAge } from "../../../apps/fieldops/src/mobile-outbox-aging";
+import { formatClockTime, formatRelativeAge } from "../../../apps/fieldops/src/mobile-outbox-aging";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -22,6 +22,8 @@ describe("FieldOps digits follow the FieldOps numeral policy", () => {
     ["ar-AE", "قبل 5 دقائق", "قبل 3 أيام", "15 أبريل 2026"],
     ["ar-SA", "قبل ٥ دقائق", "قبل ٣ أيام", "١٥ أبريل ٢٠٢٦"],
     ["en", "5m ago", "3d ago", "Apr 15, 2026"],
+    // A display language with no FieldOps catalog reads its catalog language (English), never Urdu month names.
+    ["ur-PK", "5m ago", "3d ago", "Apr 15, 2026"],
   ])("%s", (locale, minutes, days, date) => {
     expect(formatRelativeAge(5 * MINUTE, locale, ORG_ZONE, NOW)).toBe(minutes);
     expect(formatRelativeAge(3 * DAY, locale, ORG_ZONE, NOW)).toBe(days);
@@ -63,6 +65,26 @@ describe("a language tag Intl rejects reads its FieldOps language instead of thr
   ])("%p", (locale, minutes, date) => {
     expect(formatRelativeAge(5 * MINUTE, locale, ORG_ZONE, NOW)).toBe(minutes);
     expect(formatRelativeAge(7 * DAY, locale, ORG_ZONE, NOW)).toBe(date);
+  });
+});
+
+// The inbox chat time (R1592e finding 3): display language, FieldOps digits and the organization zone, never the
+// device's locale or zone. 06:05 UTC is 09:05 in Riyadh.
+describe("FieldOps clock time", () => {
+  const AT = Date.parse("2026-04-21T06:05:00.000Z");
+  test.each([
+    ["en", ORG_ZONE, "09:05 AM"],
+    ["ar", ORG_ZONE, "٠٩:٠٥ ص"],
+    ["ar-AE", ORG_ZONE, "09:05 ص"],
+    ["ur-PK", ORG_ZONE, "09:05 AM"],
+    ["en", null, "06:05 AM"],
+    ["en", "Not/A_Zone", "06:05 AM"],
+  ])("%s in %p", (locale, zone, time) => {
+    expect(formatClockTime(AT, locale, zone)).toBe(time);
+  });
+
+  test("an unreadable instant reads as a dash", () => {
+    expect(formatClockTime(Number.NaN, "en", ORG_ZONE)).toBe("—");
   });
 });
 

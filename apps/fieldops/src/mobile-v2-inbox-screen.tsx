@@ -22,7 +22,7 @@ import {
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatRelativeAge } from "./mobile-outbox-aging";
+import { formatClockTime, formatRelativeAge } from "./mobile-outbox-aging";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -73,9 +73,9 @@ export interface MobileV2InboxScreenProps {
   readonly onSelectTab?: (tab: MobileV2InboxTab) => void;
   readonly onSelectNotification?: (id: string) => void;
   readonly onSelectQuickReply?: (id: string) => void;
-  /** Display language for notification ages; English when omitted. */
+  /** Display language for notification ages and chat times; English when omitted. */
   readonly locale?: string;
-  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  /** Organization time zone (`me.timezone`) for chat times and for dates from 7 days on; UTC when null. */
   readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -115,15 +115,6 @@ function resolveCategorySoft(theme: MobileV2Theme, tone: FxChipTone): { bg: stri
 
 function formatAge(atMs: number, locale: string | undefined, timeZone: string | null | undefined): string {
   return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, locale, timeZone) : "—";
-}
-
-function formatChatTime(atMs: number): string {
-  if (!Number.isFinite(atMs)) return "—";
-  try {
-    return new Date(atMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "—";
-  }
 }
 
 const TABS: ReadonlyArray<{ readonly id: MobileV2InboxTab; readonly label: string }> = [
@@ -226,6 +217,8 @@ function ChatThread(props: {
   readonly online: boolean;
   readonly quickReplies: ReadonlyArray<MobileV2InboxChatQuickReply>;
   readonly onSelectQuickReply?: (id: string) => void;
+  readonly locale: string | undefined;
+  readonly timeZone: string | null | undefined;
 }): React.ReactElement {
   const { theme: t, chat, online, quickReplies } = props;
   return (
@@ -301,7 +294,7 @@ function ChatThread(props: {
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {formatChatTime(m.atMs)}
+                    {formatClockTime(m.atMs, props.locale, props.timeZone)}
                     {m.pending ? " · queued" : ""}
                   </Text>
                 </View>
@@ -396,6 +389,8 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
             online={props.chatOnline}
             quickReplies={props.chatQuickReplies}
             onSelectQuickReply={props.onSelectQuickReply}
+            locale={props.locale}
+            timeZone={props.timeZone}
           />
         ) : (
           <View style={{ backgroundColor: theme.border, rowGap: 1 }}>

@@ -90,6 +90,17 @@ describe.each([
   });
 });
 
+// DESIGN.md: dates are Gregorian. Some ICU versions default `ar-SA` to the Umm al-Qura (Hijri) calendar; the
+// explicit Hijri tag shows the web renderer overrides it (without the override it reads "٢٧ شوال ١٤٤٧ هـ").
+describe("the web 7-day date is Gregorian", () => {
+  test.each([
+    ["ar-SA", "١٥ أبريل ٢٠٢٦"],
+    ["ar-SA-u-ca-islamic-umalqura", "١٥ أبريل ٢٠٢٦"],
+  ])("%s", (locale, date) => {
+    expect(formatRelativeTime(NOW - 7 * DAY, NOW, locale, ZONE)).toBe(date);
+  });
+});
+
 describe("template renderer plural forms", () => {
   const ago = (ms: number, lang: "en" | "ar") =>
     formatRelativeTimeFromTemplates(NOW - ms, NOW, lang, (lang === "ar" ? ar : en).ui.relativeTime, ZONE);

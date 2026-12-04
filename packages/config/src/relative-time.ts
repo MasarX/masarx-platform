@@ -28,9 +28,12 @@ export function resolveRelativeTimeStep(thenMs: number, nowMs: number): Relative
   return { unit: "date", at: thenMs };
 }
 
-/** A date in the given language and display time zone; never the runtime's zone. */
+/**
+ * A Gregorian date (DESIGN.md; `ar-SA` may default to the Hijri calendar) in the given language and display time
+ * zone; never the runtime's zone.
+ */
 export function formatRelativeDate(atMs: number, locale: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", timeZone }).format(atMs);
+  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", timeZone, calendar: "gregory" }).format(atMs);
 }
 
 /** One signed unit through Intl.RelativeTimeFormat, as every web relative time renders. */
