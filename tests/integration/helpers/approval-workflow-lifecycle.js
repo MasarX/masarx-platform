@@ -105,6 +105,7 @@ function createApprovalWorkflowLifecycleHelpers(client) {
       }
 
       await progressWorkflowRun(client, workflowRunId, {});
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the approval task without repeatedly querying its row.
       await delay(150);
     }
 

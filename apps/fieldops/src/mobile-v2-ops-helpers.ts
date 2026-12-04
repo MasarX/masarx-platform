@@ -230,6 +230,16 @@ export function formatMobileV2Eta(etaMin: number, locale?: string): string {
 }
 
 /**
+ * A plain-number bay label in the FieldOps numerals for the locale (#1748):
+ * bare `ar` gives Arabic-Indic, `ar_AE` and `en` give Latin. Digit by digit,
+ * so leading zeros stay; any other bay label is shown as it is.
+ */
+export function formatMobileV2Bay(bay: string, locale?: string): string {
+  if (!/^\d+$/.test(bay)) return bay;
+  return bay.replace(/\d/g, (digit) => formatNumber(STATIC_NUMERAL_SYSTEM, Number(digit), locale ?? "en"));
+}
+
+/**
  * Cash drop variance state. `countedSar - expectedSar` with a boolean
  * gate that flips success/primary on the submit CTA and toggles the
  * supervisor-approval card visibility.

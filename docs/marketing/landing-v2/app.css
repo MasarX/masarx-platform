@@ -35,6 +35,8 @@
 }
 
 html[lang="ar"] { --font-sans: var(--font-sans-ar); }
+/* Never track Arabic text (DESIGN.md section 9): joined letters pull apart. Overrides every Latin letter-spacing. */
+:lang(ar) { letter-spacing: normal !important; }
 
 html {
   --bg: rgb(var(--ui-paper));
@@ -427,7 +429,7 @@ html.js[data-motion="on"] .reveal.is-inview { opacity: 1; transform: translateY(
   background: linear-gradient(135deg, var(--brand), var(--accent-2));
   opacity: 0.9;
 }
-html[lang="ar"] .eyebrow { letter-spacing: 0.02em; text-transform: none; }
+html[lang="ar"] .eyebrow { text-transform: none; }
 
 .hero h1 {
   margin: 0;

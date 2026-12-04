@@ -50,7 +50,7 @@ BEGIN
     WHERE s.id=(after_registry->>'settings_id')::uuid
       AND s.category=before_registry->>'category' AND s.scope_type=before_registry->>'scope_type'
       AND s.scope_id IS NOT DISTINCT FROM (before_registry->>'scope_id')::uuid
-      AND s.scope_hash=before_registry->>'scope_hash'
+      AND s.scope_hash=(before_registry->>'scope_hash')::uuid
       AND s.settings_version_id=(after_registry->>'version_id')::uuid
       AND s.cached_value=after_registry->'value' AND sv.value=s.cached_value
       AND sv.approved_at IS NOT NULL AND sv.effective_until IS NULL)

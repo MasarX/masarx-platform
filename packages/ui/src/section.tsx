@@ -157,7 +157,7 @@ export function Section({
   return (
     <section
       className={cn(
-        variant === "panel" ? "rounded-xl border border-ui-border/60 border-s-2 border-s-ui-accent/30 bg-ui-surface p-5 shadow-sm" : "",
+        variant === "panel" ? "rounded-xl border border-ui-border/60 border-s-2 border-s-ui-accent/30 bg-ui-surface p-3 shadow-sm sm:p-5" : "",
         className
       )}
       data-testid={sectionTestId}

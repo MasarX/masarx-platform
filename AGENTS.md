@@ -6,7 +6,7 @@ Where this file and the code or configuration disagree, the code wins; fix this 
 
 - Repository: https://github.com/MasarX/masarx-platform · main branch: main
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Project brief: the board README
-- Environments: `ci` and `dev` are active. The owner gave the go for staging on 30 Nov. See [delivery environments](DELIVERY.md#environments) for `stg` and `prod`.
+- Environments: `ci` and `dev` are active. See [delivery environments](DELIVERY.md#environments) and the [staging deploy procedure](DELIVERY.md#staging-deploys).
 - Release plan: [repository milestones](https://github.com/MasarX/masarx-platform/milestones).
 - Leads (thread titles): "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - UI project: yes
