@@ -301,8 +301,12 @@ jobs:
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
           git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          # The target base owns the scanner. The proposed commits are its inputs.
+          scanner=$(mktemp -d "$RUNNER_TEMP/privacy-check.XXXXXX")
+          git show "$PRIVACY_BASE:scripts/ci-hosted/privacy-check.cjs" > "$scanner/privacy-check.cjs"
+          git show "$PRIVACY_BASE:scripts/ci-hosted/target-policy.cjs" > "$scanner/target-policy.cjs"
           git checkout --quiet --detach "$PRIVACY_HEAD"
-          node scripts/ci-hosted/privacy-check.cjs "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD"
 
   lint:
     name: Lint

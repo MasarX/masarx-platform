@@ -135,7 +135,7 @@ QA supplies `scripts/ci-hosted/console-v2-auth-qa-fixture.cjs` and `scripts/ci-h
 
 The nightly also runs extended calendar property cases with a recorded seed, Edge smoke, full Console and Portal browser projects, FieldOps web, mobile web and PWA tests, and Console V2 backend and visual tests. The extended job uses a disposable loopback stack and generated fixtures. On a setup failure, the job log shows the command exit code and a bounded, redacted output tail. If a setup step is interrupted, the runner saves the captured output to its local nightly log. [Nightly exclusions](config/ci/nightly-out-of-scope.json) describe suites that need a separate target or real provider credentials. Console V2 Auth qualification remains a reviewed, commit-bound procedure.
 
-[Renderer upgrade rehearsal](.github/workflows/renderer-upgrade-rehearsal.yml) has a separate daily schedule on `main` and keeps its manual dispatch.
+[Renderer upgrade rehearsal](.github/workflows/renderer-upgrade-rehearsal.yml) rehearses the workflow commit on PRs. It has a separate daily schedule on `main` and can also run on manual dispatch.
 
 [Report nightly test failure](.github/workflows/nightly-bug.yml) opens a `bug` for MasarX QA the same day a scheduled run of either workflow fails, times out or is cancelled. The Bug records the UTC date, run link and failing or cancelled jobs. Later failures go on the open Bug for that workflow. Manual runs report their results on the Actions run page.
 
@@ -391,7 +391,7 @@ Supabase Free includes 500 MB of database size and 5 GB of uncached egress, paus
 - Verify that the commits you create use GitHub no-reply addresses for both author and committer. Commit authors, committers and trailers name only bots or the project's public identity, each with a no-reply address, never a real person's name or personal email. Omit tool-name footers from public PRs, issues and commits. Omit co-author trailers. See the [hosted squash attribution rule](#security) for GitHub's own footer. Keep private names and private tooling details out of commit messages. Keep generated dependencies out of Git and verify licensing before adding third-party material. Check restored content line by line before it returns to the public tree.
 - Create commits with UTC dates. Before publishing, inspect both stored offsets on every new commit and reject the push if either the author or the committer offset differs from `+0000`. Leave published history intact. See [Deviations](#deviations) for the enforcement gap.
 - Before pushing, screen the exact candidate, including each new commit's message and identities, paths, added content, binary names and hashes, and the branch name. Screen PR titles and bodies and issue or comment text before publishing or editing. Stop on a hit or push refusal and report the rule and affected path privately. Keep secret scanning and push protection enabled. Follow the [exposure response](#security).
-- CI runs the privacy check on pull requests and merge groups. The pre-push privacy hook still needs wiring.
+- CI runs the commit privacy scanner from the target base on pull requests and merge groups. It screens the commits in the proposed range. The pre-push privacy hook still needs wiring.
 
 ## Gaps against the one runtime way
 
