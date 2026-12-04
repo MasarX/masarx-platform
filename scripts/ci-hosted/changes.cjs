@@ -30,18 +30,6 @@ function select(files, event = 'pull_request') {
   return affected;
 }
 
-function selectCodeql(files, event = 'pull_request') {
-  if (!files || event !== 'pull_request' || files.some(file =>
-    /^(?:\.github\/(?:codeql\/|workflows\/codeql\.yml$)|scripts\/ci-hosted\/changes\.cjs$)/.test(file))) {
-    return { codeql_javascript: true, codeql_actions: true };
-  }
-  const actionYaml = /^(?:\.github\/workflows\/[^/]+\.ya?ml)$|(?:^|\/)action\.ya?ml$/i;
-  const javascript = files.some(file => !actionYaml.test(file) && !/\.(?:md|txt|sql)$/i.test(file));
-  const actions = files.some(file => file.startsWith('.github/') || actionYaml.test(file));
-  // Code scanning merge protection expects a real CodeQL result even on a non-code PR.
-  return { codeql_javascript: javascript, codeql_actions: actions || !javascript };
-}
-
 function selectConsoleV2Vitest(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return true;
   // Keep the exclusion limited to the path classes in the measured FieldOps diff.
@@ -69,13 +57,9 @@ if (require.main === module) {
   try { files = changedPaths(process.argv[2]); }
   catch { console.error('Changed paths unavailable; running all light checks.'); }
   const event = process.env.GITHUB_EVENT_NAME;
-  const selected = {
-    ...select(files, event),
-    ...selectCodeql(files, event),
-    console_v2_vitest: selectConsoleV2Vitest(files, event),
-  };
+  const selected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
   for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select, selectCodeql, selectConsoleV2Vitest };
+module.exports = { changedPaths, select, selectConsoleV2Vitest };
