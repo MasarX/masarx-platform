@@ -4722,6 +4722,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2MoreScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             activeThemeKey={ctx.themeKey}
             availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}

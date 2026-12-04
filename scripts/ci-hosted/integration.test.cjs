@@ -14,6 +14,7 @@ const { writeReport } = require('./process.cjs');
 
 test('the required database workflow checks integration coverage by default', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
+  assert.doesNotMatch(workflow, /^  push:/m, 'main pushes use the fast integration guard');
   const gate = /^      - name: 'Run tests: require database build and complete shard coverage'\r?\n((?: {8}[^\r\n]*\r?\n)+)/m.exec(workflow)?.[1];
   assert.ok(gate, 'Missing the required database result step');
   assert.match(gate, /^          HOSTED_INTEGRATION_REQUIRED: 'true'\r?$/m);
