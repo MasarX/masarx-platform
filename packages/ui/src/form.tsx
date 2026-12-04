@@ -36,7 +36,9 @@ export function Form<TFieldValues extends FieldValues>({
 }: FormProps<TFieldValues>) {
   return (
     <FormProvider {...form}>
+      {/* noValidate: the field's translated message and aria-invalid replace the browser's own bubble (#427). */}
       <form
+        noValidate
         onSubmit={onSubmit ? form.handleSubmit(onSubmit) : undefined}
         className={cn("space-y-4", className)}
       >
@@ -195,13 +197,15 @@ export function FormField<
 }
 
 /**
- * Convenience hook for zod-backed react-hook-form instances.
+ * Convenience hook for zod-backed react-hook-form instances. A field is checked
+ * when the user leaves it, then on every change (#427); `options.mode` overrides.
  */
 export function useZodForm<TValues extends FieldValues>(
   schema: z.ZodType<TValues, TValues>,
   options?: UseFormProps<TValues>
 ) {
   return useForm<TValues>({
+    mode: "onTouched",
     resolver: zodResolver(schema),
     ...options,
   });

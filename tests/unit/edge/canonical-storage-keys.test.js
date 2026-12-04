@@ -53,6 +53,7 @@ function handler(name, rpc, from) {
       }
       if (specifier.endsWith('/mod.mjs')) return { ...shared, readEnv: key => mockEnv[key] || '' };
       if (specifier.endsWith('/cors.mjs')) return cors;
+      if (specifier.endsWith('/label-storage-url.ts')) return require('../../../supabase/functions/_shared/label-storage-url');
       if (specifier.endsWith('/raster-images.mjs') || specifier.startsWith('npm:@xmldom/')) return {};
       throw new Error('Unexpected import ' + specifier);
     },

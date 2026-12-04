@@ -500,7 +500,7 @@ describe("ResourceImportPage", () => {
     expect(screen.getByText("Queued")).toBeInTheDocument();
     expect(screen.getByText(/waiting for a background worker to pick it up/i)).toBeInTheDocument();
     expect(screen.getByText("0% complete")).toBeInTheDocument();
-    expect(screen.getByText("Processed 0 of 2 staged row(s)")).toBeInTheDocument();
+    expect(screen.getByText("Processed 0 of 2 staged rows")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh status" })).toBeInTheDocument();
   });
 
@@ -621,7 +621,7 @@ describe("ResourceImportPage", () => {
     await waitFor(() => expect(uiClient.resourceImports.prepare).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: "Approve and import" })).toBeEnabled();
     expect(
-      screen.getByText(/row\(s\) are blocked and will be skipped into the annotated error export/i),
+      screen.getByText(/row is blocked and will be skipped into the annotated error export/i),
     ).toBeInTheDocument();
   });
 

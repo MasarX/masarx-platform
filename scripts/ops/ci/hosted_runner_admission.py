@@ -159,7 +159,8 @@ def projected_load(snapshot, reserve, merge_group, cap_repository, default_branc
     runs = snapshot["runs"]
     running = sum(run["running"] for run in runs)
     widths = {("main_push_wave", path): width for path, width in reserve.items()}
-    widths["merge_group", merge_group["workflow"]] = snapshot["merge_builds"] * merge_group["perBuild"]
+    widths.update({("merge_group", path): snapshot["merge_builds"] * width
+                   for path, width in merge_group["workflows"].items()})
     unused = sum(max(0, width - sum(
         run["running"] for run in runs if reserved_workflow(run, cap_repository, default_branch) == key
     )) for key, width in widths.items())

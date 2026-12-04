@@ -34,7 +34,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, fill, useT, type Translate } from '@/lib/i18n';
 
 interface AmendRequestMetadata {
@@ -299,14 +299,16 @@ export function AmendCancelModule() {
     });
   }
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || isLoading || openedFocusRef.current === focus) return;
     const match = queue.find((row) => row.id === focus || row.task_id === focus || row.shipment_id === focus);
     if (!match) return;
     openedFocusRef.current = focus;
     openAmendDrawer(match);
-  }, [isLoading, queue]);
+  }, [focusParam, isLoading, queue]);
 
   // Drawer body — runs the dry-run on mount and renders the live diff +
   // resolved policy values from the response. No hardcoded values.

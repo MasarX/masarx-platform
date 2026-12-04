@@ -4,9 +4,10 @@ set -euo pipefail
 [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
 repo="repos/$GITHUB_REPOSITORY"
 run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
-if ! jobs="$(gh api --paginate --slurp "$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"; then
-  [[ "${1:-}" == dev-deploy && "${RUN_CONCLUSION:-}" == cancelled ]] || exit 1
-  jobs=
+jobs_endpoint="$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
+if ! jobs="$(timeout 20s bash -c 'gh "$@"' _ api --paginate --slurp "$jobs_endpoint")"; then
+  # The completed workflow event confirms failure even if GitHub cannot list jobs.
+  jobs='[]'
 fi
 
 case "${1:-}" in
@@ -57,7 +58,7 @@ case "${1:-}" in
       failures="$(jq -r --arg timeout_job_id "$timeout_job_id" '
         .[].jobs[]
         | select(.conclusion == "failure" or .conclusion == "timed_out" or (.id | tostring) == $timeout_job_id)
-        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","api-caller-proof","summary"))
+        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","api-caller-proof","summary","e2e-report","signed-in-journeys"))
         | .name as $job
         | [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out")] as $steps
         | if (.id | tostring) == $timeout_job_id then "- `\($job)` / job timed out"
@@ -65,7 +66,7 @@ case "${1:-}" in
           else $steps[] | "- `\($job)` / step \(.number)" +
             (if (.name | test("^[A-Za-z0-9 ()_-]{1,100}$")) then " (\(.name))" else "" end)
           end
-      ' <<< "$jobs")"
+      ' <<< "$jobs")" || failures=
     fi
     ;;
   nightly)
@@ -86,7 +87,7 @@ case "${1:-}" in
       .[].jobs[] | select(.conclusion | IN("failure", "timed_out", "cancelled"))
       | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end) as $job
       | "- `\($job)` (\(.conclusion))"
-    ' <<< "$jobs")"
+    ' <<< "$jobs")" || failures=
     ;;
   *) exit 2 ;;
 esac
