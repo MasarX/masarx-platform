@@ -148,6 +148,26 @@ Use this when editing scripts, plan tooling, or small helpers.
 
 The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer and Node label tools use the same [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. An encoder exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
 
+Lint, Unit Jest and the DEV dry-run use pinned Deno and
+[verify its esbuild archive during setup](../../scripts/edge/prepare-frozen-lock-fixture.sh).
+The suite serves that archive and a synthetic package built with the runner's
+`tar` command on loopback. It checks cache and bundle mode, including rejection
+of missing entries and bad integrity. The integrity cases check that Deno
+requested the fixture tarball. Cache mode reports the checksum mismatch and
+bundle mode reports that it could not resolve the package.
+
+To run just this file outside Actions, use an authorized Linux x64 test runner
+with the [pinned Deno version](../../scripts/edge/install-pinned-deno.sh) on
+`PATH` and the repository's npm dependencies installed. Run this from the repository root.
+
+```bash
+fixture_env=$(bash scripts/edge/prepare-frozen-lock-fixture.sh) &&
+  eval "$fixture_env" &&
+  npm run test:unit -- --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
+```
+
+The deploy workflow structure cases need neither Deno nor the archive.
+
 ---
 
 ### 2) pgTAP (schema + RLS verification)
