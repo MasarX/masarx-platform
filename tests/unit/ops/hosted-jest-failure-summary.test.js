@@ -35,7 +35,7 @@ test('the unit and UI jobs bind the reporter to the uploaded Jest result', () =>
     expect(job.env.HOSTED_JEST_LANE).toBe(lane);
     expect(report.if).toBe('${{ always() && !cancelled() }}');
     expect(report.env.JEST_ARTIFACT_URL).toBe('${{ steps.jest_report.outputs.artifact-url }}');
-    expect(report.run).toBe('node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"');
+    expect(report.run).toBe('GITHUB_SHA="${CI_TESTED_SHA:-$GITHUB_SHA}" node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"');
   }
 });
 
@@ -45,7 +45,7 @@ test('the unit job reports per-file results after Jest even on failure', () => {
   expect(unit.indexOf(report)).toBeGreaterThan(unit.findIndex(step => step.name === 'Run subject'));
   expect(report).toMatchObject({
     if: 'always()',
-    run: 'node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file',
+    run: 'GITHUB_SHA="${CI_TESTED_SHA:-$GITHUB_SHA}" node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file',
   });
 });
 

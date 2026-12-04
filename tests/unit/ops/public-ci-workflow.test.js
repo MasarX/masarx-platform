@@ -57,7 +57,10 @@ describe('public CI workflow contract', () => {
   test('keeps trusted test execution, non-cancelling shards and helper selfchecks', () => {
     expect(workflow.jobs.unit.strategy['fail-fast']).toBe(false);
     for (const lane of ['unit', 'ui']) {
-      expect(workflow.jobs[lane].steps.some(step => step.run === `node scripts/ci-hosted/base-guard.cjs jest.cjs ${lane}`)).toBe(true);
+      const run = 'GITHUB_SHA="${CI_TESTED_SHA:-$GITHUB_SHA}" node scripts/ci-hosted/base-guard.cjs jest.cjs ' + lane;
+      expect(workflow.jobs[lane].steps.some(step => step.run === run)).toBe(true);
+      expect(workflow.jobs[lane].steps.find(step => step.name === 'Check proposed test-result capture').run)
+        .toContain('GITHUB_SHA="${CI_TESTED_SHA:-$GITHUB_SHA}" node scripts/ci-hosted/jest.cjs ' + lane);
     }
     const unit = workflow.jobs.unit.steps;
     const installDeno = unit.find(step => step.name === 'Install pinned Deno');
@@ -219,10 +222,9 @@ unzip() { printf 'unpacked\n'; }
       expect(definition.on.pull_request.types).toEqual(readyTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
-    for (const id of ['unit', 'ui', 'dependency-review']) {
-      expect(workflow.jobs[id].needs).toBe('append-only');
-      expect(workflow.jobs[id].if).toContain('needs.append-only.outputs.pr_');
-    }
+    expect(workflow.jobs.lint.if).toBe(
+      "${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_commit != '')) }}",
+    );
     expect(readWorkflow('codeql.yml').jobs['cache-maintenance'].if)
       .toBe("always() && (github.event_name == 'schedule' || github.event_name == 'push')");
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
@@ -294,7 +296,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['pr_base', 'pr_commit', 'typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['pr_base', 'pr_commit', 'pr_pin_attempt', 'typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
@@ -320,15 +322,20 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-checkout.outputs.base }}',
       pr_commit: '${{ steps.pr-checkout.outputs.commit }}',
+      pr_pin_attempt: '${{ steps.pr-checkout.outputs.attempt }}',
     });
     expect(checkout.env).toMatchObject({
       PR_RUN_BASE: '${{ needs.append-only.outputs.pr_base }}',
       PR_RUN_COMMIT: '${{ needs.append-only.outputs.pr_commit }}',
     });
-    expect(jobs.lint.env.LOCAL_GATE_BASE_SHA).toContain('needs.append-only.outputs.pr_base');
+    expect(jobs.lint.env.LOCAL_GATE_BASE_SHA).toBe(
+      '${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha || github.event.before }}',
+    );
+    expect(jobs['append-only'].steps.find(step => step.name === 'Check candidate commits and added content').env.PRIVACY_BASE)
+      .toBe('${{ steps.pr-checkout.outputs.base || github.event.merge_group.base_sha }}');
   });
 
-  test.each(['current', 'stale', 'conflict', 'workflow changed'])('selects a %s PR checkout', async scenario => {
+  test.each(['current', 'stale', 'conflict', 'workflow changed', 'workflow already merged'])('selects a %s PR checkout', async scenario => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ci-checkout-'));
     try {
       const repo = path.join(root, 'repo');
@@ -355,20 +362,26 @@ unzip() { printf 'unpacked\n'; }
       const oldBase = commit('Set up lint input');
       git(['switch', '-qc', 'pr']);
       fs.writeFileSync(change, 'debugger;\n');
-      const pr = commit('PR changes lint input');
-      git(['switch', '-qc', 'event-merge', oldBase]);
-      git(['merge', '--no-ff', '-qm', 'Event merge', pr]);
-      const event = git(['rev-parse', 'HEAD']);
+      commit('PR changes lint input');
       git(['switch', '-q', 'main']);
       if (scenario === 'stale') fs.writeFileSync(rules, '{"no-debugger":"error"}\n');
       if (scenario === 'conflict') fs.writeFileSync(change, 'const value = 2;\n');
-      if (scenario === 'workflow changed') fs.writeFileSync(definition, 'name: ci v2\n');
+      if (scenario.startsWith('workflow')) fs.writeFileSync(definition, 'name: ci v2\n');
       const main = scenario === 'current' ? oldBase : commit('Main advances');
+      git(['switch', '-q', 'pr']);
+      if (scenario === 'workflow already merged') git(['merge', '--no-ff', '-qm', 'PR merges main', main]);
+      const pr = git(['rev-parse', 'HEAD']);
+      // Force the fixture to retain an old first parent even when the PR includes main.
+      const eventTree = git(['merge-tree', '--write-tree', oldBase, pr]);
+      const event = git(['commit-tree', eventTree, '-p', oldBase, '-p', pr, '-m', 'Event merge']);
+      git(['update-ref', 'refs/heads/event-merge', event]);
+      git(['switch', '-q', 'main']);
 
-      const checkout = (job, pin) => {
-        const cwd = path.join(root, job);
+      const checkout = (job, pin, attempt = '1') => {
+        const cwd = path.join(root, job + '-' + attempt);
         fs.mkdirSync(cwd);
-        const output = path.join(root, `${job}.out`);
+        const output = path.join(root, job + '-' + attempt + '.out');
+        const envFile = output + '.env';
         const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', workflow.jobs['append-only'].steps[0].run], {
           cwd,
           encoding: 'utf8',
@@ -376,6 +389,8 @@ unzip() { printf 'unpacked\n'; }
             ...process.env,
             GITHUB_JOB: job,
             GITHUB_OUTPUT: output,
+            GITHUB_ENV: envFile,
+            GITHUB_RUN_ATTEMPT: attempt,
             GITHUB_SERVER_URL: pathToFileURL(root).href,
             GITHUB_REPOSITORY: 'repo',
             PR_EVENT_MERGE: event,
@@ -385,13 +400,13 @@ unzip() { printf 'unpacked\n'; }
             PR_RUN_COMMIT: pin ?? '',
           },
         });
-        return { cwd, result, output };
+        return { cwd, result, output, envFile };
       };
       const selected = checkout('append-only');
       if (scenario === 'conflict' || scenario === 'workflow changed') {
         expect(selected.result.status).toBe(1);
         expect(selected.result.stderr).toContain(scenario === 'conflict'
-          ? 'conflicts with recorded base' : 'changed the CI workflow');
+          ? 'conflicts with recorded base' : 'Merge the current target branch into the PR branch and push');
         expect(fs.existsSync(selected.output)).toBe(false);
         expect(fs.existsSync(path.join(selected.cwd, 'change.js'))).toBe(false);
         return;
@@ -401,9 +416,16 @@ unzip() { printf 'unpacked\n'; }
       const chosen = git(['rev-parse', 'HEAD'], selected.cwd);
       expect(git(['rev-parse', 'HEAD^1'], selected.cwd)).toBe(main);
       expect(git(['rev-parse', 'HEAD^2'], selected.cwd)).toBe(pr);
-      expect(fs.readFileSync(selected.output, 'utf8')).toBe(`base=${main}\ncommit=${chosen}\n`);
+      expect(fs.readFileSync(selected.output, 'utf8')).toBe(`base=${main}\ncommit=${chosen}\nattempt=1\n`);
+      expect(fs.readFileSync(selected.envFile, 'utf8')).toBe(`CI_TESTED_SHA=${chosen}\n`);
+      expect(selected.result.stdout).toContain(`tested ${chosen}, base ${main}, event merge ${event}`);
       if (scenario === 'current') {
         expect(chosen).toBe(event);
+        return;
+      }
+      if (scenario === 'workflow already merged') {
+        expect(chosen).not.toBe(event);
+        expect(fs.readFileSync(path.join(selected.cwd, '.github/workflows/public-ci.yml'), 'utf8')).toBe('name: ci v2\n');
         return;
       }
 
@@ -416,12 +438,59 @@ unzip() { printf 'unpacked\n'; }
       expect(await lint(fs.readFileSync(path.join(selected.cwd, 'change.js'), 'utf8'),
         fs.readFileSync(path.join(selected.cwd, 'rules.json'), 'utf8'))).toEqual(['no-debugger']);
 
+      const validatePin = (base, pinAttempt, runAttempt) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c',
+        workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').run], {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_EVENT_NAME: 'pull_request',
+          GITHUB_RUN_ATTEMPT: runAttempt,
+          GITHUB_SERVER_URL: pathToFileURL(root).href,
+          GITHUB_REPOSITORY: 'repo',
+          PR_TARGET: 'main',
+          PR_PIN_ATTEMPT: pinAttempt,
+          VERDICT_BASE: base,
+        },
+      });
+      expect(validatePin(main, '1', '2').status).toBe(0);
       fs.writeFileSync(path.join(repo, 'later.txt'), 'Main moves again\n');
-      commit('Main advances during run');
+      const advanced = commit('Main advances during run');
       const consumer = checkout('lint', chosen);
       expect({ status: consumer.result.status, stderr: consumer.result.status ? consumer.result.stderr : '' })
         .toEqual({ status: 0, stderr: '' });
       expect(git(['rev-parse', 'HEAD'], consumer.cwd)).toBe(chosen);
+      const stale = validatePin(main, '1', '2');
+      expect(stale.status).toBe(1);
+      expect(stale.stderr).toContain('Choose Re-run all jobs');
+      const fresh = checkout('append-only', undefined, '2');
+      expect(fresh.result.status).toBe(0);
+      const freshCommit = git(['rev-parse', 'HEAD'], fresh.cwd);
+      expect(fs.readFileSync(fresh.output, 'utf8')).toBe(`base=${advanced}\ncommit=${freshCommit}\nattempt=2\n`);
+      expect(validatePin(advanced, '2', '2').status).toBe(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('passes the pinned base and original PR identity to the trusted verdict helper', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-verdict-event-'));
+    try {
+      const original = path.join(root, 'event.json');
+      const event = { pull_request: { number: 3, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } };
+      fs.writeFileSync(original, JSON.stringify(event));
+      const source = workflow.jobs['ci-gate'].steps.find(step => step.id === 'review-verdict').run;
+      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c',
+        'node() { cat "$GITHUB_EVENT_PATH"; }\n' + source], {
+        encoding: 'utf8',
+        env: { ...process.env, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request',
+          GITHUB_EVENT_PATH: original, VERDICT_BASE: 'c'.repeat(40) },
+      });
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        pull_request: { ...event.pull_request, base: { sha: 'c'.repeat(40) } },
+      });
+      expect(JSON.parse(fs.readFileSync(original, 'utf8'))).toEqual(event);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -675,7 +744,7 @@ unzip() { printf 'unpacked\n'; }
     const base = gate.steps.find(step => step.id === 'verdict-base');
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
-    const verdict = gate.steps.find(step => step.run === 'node scripts/ci-hosted/review-verdict.cjs');
+    const verdict = gate.steps.find(step => step.id === 'review-verdict');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
     expect(gate.env.DATABASE_REQUESTED).toBe(fullEvent);
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
@@ -686,10 +755,13 @@ unzip() { printf 'unpacked\n'; }
       'tests/integration',
     ]));
     expect(baseCheckout.with).toMatchObject({
-      ref: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}',
+      ref: '${{ env.VERDICT_BASE }}',
       'persist-credentials': false,
     });
-    expect(baseCheckout.with.ref).toBe(base.env.VERDICT_BASE);
+    expect(gate.env.VERDICT_BASE).toBe('${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}');
+    expect(base.env.PR_PIN_ATTEMPT).toBe('${{ needs.append-only.outputs.pr_pin_attempt }}');
+    expect(verdict.run).toContain('jq --arg base "$VERDICT_BASE" \'.pull_request.base.sha = $base\'');
+    expect(verdict.run).toContain('node scripts/ci-hosted/review-verdict.cjs');
     expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
     expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);
     const setupNode = gate.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
