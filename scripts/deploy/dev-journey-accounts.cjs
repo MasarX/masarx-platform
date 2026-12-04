@@ -85,4 +85,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { isDevDispatcherWorkflow, isSweepPassword, journeyAccounts, sweepEmail, sweepFixtureKeys };
+module.exports = { accountKeys, isDevDispatcherWorkflow, isSweepPassword, journeyAccounts, sweepEmail, sweepFixtureKeys };

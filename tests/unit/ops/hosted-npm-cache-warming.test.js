@@ -71,13 +71,12 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   expect(saveWorkspace.if).toContain("inputs.save == 'true'");
 });
 
-test('warms the verified Deno archive on pushes to main', () => {
+test('warms the verified Deno archive from main on push, schedule, and dispatch', () => {
   const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
   const writer = workflow.jobs.warm;
   expect(writer.if).toBe("github.ref == 'refs/heads/main'");
   expect(writer.steps.find(step => step.name === 'Populate the pinned Deno cache')).toEqual({
     name: 'Populate the pinned Deno cache',
-    if: "github.event_name == 'push'",
     uses: './.github/actions/pinned-deno',
     with: { save: 'true' },
   });
@@ -111,7 +110,7 @@ test('database jobs restore every applicable pin before setup and only main push
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
   expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
-    "${{ github.event_name == 'pull_request' && (needs.append-only.result != 'success' || needs.append-only.outputs.load_performance != 'false') }}",
+    jobs['database-build'].if,
   );
   expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
   const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";

@@ -121,6 +121,34 @@ describe('outbound wake relay', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(admitted ? 4 : 2);
   });
 
+  test.each([true, false])('an ingress cron tick invokes the leased worker only when due = %s', async (due) => {
+    const { default: ingress } = await import(pathToFileURL(path.resolve(
+      __dirname, '../../../tooling/apps/api-ingress-worker/src/index.mjs'
+    )).href);
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(Response.json(due))
+      .mockResolvedValueOnce(new Response());
+    const { handler, tasks } = setup(fetchImpl);
+    const scheduledFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) =>
+      handler(new Request(url, init))
+    );
+    try {
+      await ingress.scheduled({}, { UPSTREAM_ORIGIN: baseUrl });
+      await Promise.all(tasks);
+      expect(scheduledFetch).toHaveBeenCalledTimes(1);
+      expect(scheduledFetch).toHaveBeenCalledWith(
+        new URL(baseUrl + '/functions/v1/outbound-wake'),
+        expect.objectContaining({ method: 'POST', redirect: 'error', signal: expect.any(AbortSignal) })
+      );
+      expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+        baseUrl + '/rest/v1/rpc/try_start_outbound_wake_v1',
+        ...(due ? [baseUrl + '/functions/v1/api-caller'] : []),
+      ]);
+    } finally {
+      scheduledFetch.mockRestore();
+    }
+  });
+
   test('ignores non-POST requests without changing the response', async () => {
     const fetchImpl = jest.fn();
     const { handler, tasks } = setup(fetchImpl);

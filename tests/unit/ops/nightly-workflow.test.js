@@ -28,7 +28,10 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
   expect(Object.values(nightly.jobs).map(job => job.uses).filter(Boolean)).toEqual(['./.github/workflows/public-ci.yml']);
   expect(rehearsal.on.schedule).toEqual([{ cron: '37 0 * * *' }]);
-  expect(rehearsal.jobs.rehearsal.if).toBe("github.event_name != 'schedule' || github.ref == 'refs/heads/main'");
+  expect(rehearsal.jobs.rehearsal.if).toBe(
+    "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
+    + "(github.event_name != 'schedule' || github.ref == 'refs/heads/main')",
+  );
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
   expect(nightly.jobs['extended-tests'].steps.at(-1).run).toBe('bash scripts/ci/nightly-full.sh --hosted-extended');

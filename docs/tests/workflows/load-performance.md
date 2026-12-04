@@ -4,9 +4,8 @@
 
 [Load performance](../../../.github/workflows/load-performance.yml) runs daily
 on the default branch and via **Run workflow**. For a release candidate, select
-its branch or tag in the manual dispatch. Pull requests that affect the suite
-run it in the existing database-build job. The initial rollout leaves load out
-of merge groups until the job timing is measured.
+its branch or tag in the manual dispatch. The [full hosted CI suite](../../../DELIVERY.md#checks)
+runs these scenarios in the existing database-build job, including on merge groups.
 
 The hosted job starts a disposable Supabase stack from the tested commit,
 verifies loopback bindings and generates fixtures for the SQL, webhook, gateway,
