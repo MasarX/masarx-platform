@@ -181,7 +181,7 @@ async function seed(db, values, stage) {
   return { organizationId, branchId, clientId, senderId, operatorUserId, drivers, policies, handoverMode };
 }
 
-async function seedHubPickup({ organizationId, branchId, clientId, senderId }) {
+async function seedHubPickup({ organizationId, branchId, clientId, senderId }, parcelCount = 1) {
   const values = connection();
   const { Client } = require('pg');
   const { createClient } = require('@supabase/supabase-js');
@@ -206,7 +206,7 @@ async function seedHubPickup({ organizationId, branchId, clientId, senderId }) {
     const provider = randomUUID();
     const mapping = randomUUID();
     const shipment = randomUUID();
-    const customer = 'Synthetic Pickup Recipient';
+    const customer = 'Synthetic Pickup Recipient ' + parcelCount;
     await db.query('INSERT INTO public.recipients(id,organization_id,client_id,name,phone_number) VALUES ($1,$2,$3,$4,$5)',
       [recipient, organizationId, clientId, customer, ['+1', '202', '555', '0147'].join('')]);
     await db.query("INSERT INTO public.providers(id,organization_id,name,provider_type) VALUES ($1,$2,'Synthetic SMS','comms')",
@@ -218,9 +218,10 @@ async function seedHubPickup({ organizationId, branchId, clientId, senderId }) {
       VALUES ($1,'outbound_http','hub_sms','POST','https://example.invalid/send',$2,'comms_sms',$3)`,
       [provider, mapping, { to: '{{recipient_phone}}', message: '{{message_text}}' }]);
     const tracking = 'hub-' + shipment;
-    await db.query(`INSERT INTO public.shipments(id,organization_id,client_id,sender_id,recipient_id,tracking_number,service_type,status,metadata)
-      VALUES ($1,$2,$3,$4,$5,$6,'delivery','pending',$7)`, [shipment, organizationId, clientId, senderId, recipient, tracking,
-      { recipient_delivery_option: { option: 'branch_pickup', branch_id: branchId } }]);
+    await db.query(`INSERT INTO public.shipments
+      (id,organization_id,client_id,sender_id,recipient_id,tracking_number,service_type,status,metadata,box_count)
+      VALUES ($1,$2,$3,$4,$5,$6,'delivery','pending',$7,$8)`, [shipment, organizationId, clientId, senderId, recipient, tracking,
+      { recipient_delivery_option: { option: 'branch_pickup', branch_id: branchId } }, parcelCount]);
     await setAuthContext(db, actor, { organization_id: organizationId });
     const { rows: [receipt] } = await db.query('SELECT * FROM api.record_scan_event_v1($1)', [{
       organization_id: organizationId, client_id: clientId, branch_id: branchId, shipment_id: shipment,

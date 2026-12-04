@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(139);
+SELECT plan(142);
 
 CREATE FUNCTION pg_temp.hub_actor(p_actor uuid)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -44,6 +44,7 @@ DECLARE
   v_dispatches uuid[] := ARRAY[]::uuid[];
   v_reissue record;
   v_previous_dispatch uuid;
+  v_previous_attempts smallint;
   v_replacement_dispatch uuid;
   v_replacement_code text;
   v_retry_id uuid;
@@ -266,8 +267,25 @@ BEGIN
   PERFORM pg_temp.hub_actor(v_counter);
   RETURN NEXT is(api.release_fieldops_hub_pickup_v1(v_ids[3], v_codes[3], v_request)->>'code',
     'pickup_verification_denied', 'A successful request key cannot release another eligible pickup');
+  RETURN NEXT is(api.release_fieldops_hub_pickup_v1(v_ids[3],
+    lpad(((v_codes[3]::int + 1) % 1000000)::text, 6, '0'), gen_random_uuid())->>'code',
+    'pickup_verification_denied', 'The next replacement starts with a failed verification already recorded');
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM jsonb_array_elements(api.resolve_fieldops_hub_pickup_v1()) x
+    WHERE x->>'id' = v_ids[2]::text AND x @> '{"codeIssue":"code_locked","canRetryCode":false,"codeReissueDispatchId":null}'),
+    'The desk shows a locked pickup without offering another send');
+  RETURN NEXT throws_ok(format('SELECT api.reissue_fieldops_hub_pickup_code_v1(%L,%L)', v_ids[2], v_dispatches[2]),
+    'PT409', 'hub_pickup_code_locked', 'Reissue cannot reopen a locked pickup');
+  RETURN NEXT throws_ok(format('SELECT api.retry_fieldops_hub_pickup_code_v1(%L)', v_ids[2]),
+    'PT409', 'hub_pickup_code_locked', 'Delivery retry cannot reopen a locked pickup');
 
   EXECUTE 'SET LOCAL ROLE postgres';
+  PERFORM public.fieldops_hub_pickup_enqueue_v1(s, h.branch_id, h.intake_scan_id)
+  FROM public.shipments s JOIN public.fieldops_hub_pickups h ON (s.id,s.client_id) = (h.shipment_id,h.client_id)
+  WHERE h.id = v_ids[2];
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM public.fieldops_hub_pickups
+    WHERE id = v_ids[2] AND attempts = attempt_limit AND outbound_call_id = v_dispatches[2]),
+    'Repeated intake cannot reset the locked count or replace the dispatch');
+
   INSERT INTO public.shipments(id, organization_id, client_id, sender_id, tracking_number, service_type, status, metadata)
   VALUES (v_retry_shipment, v_org, v_client, v_sender, 'hub-' || v_retry_shipment, 'delivery', 'pending',
     jsonb_build_object('recipient_delivery_option', jsonb_build_object('option', 'branch_pickup', 'branch_id', v_branch)));
@@ -328,13 +346,13 @@ BEGIN
   UPDATE public.fieldops_hub_pickups SET expires_at = statement_timestamp() - interval '1 second' WHERE id = v_ids[3];
 
   FOR v_reissue IN SELECT * FROM (VALUES
-    (v_ids[2], 'code_locked', v_codes[2]),
     (v_ids[3], 'code_expired', v_codes[3]),
     (v_retry_id, NULL, (SELECT substring(public.fieldops_hub_pickup_dispatch_body_v1(oc.id, oc.body)->>'message'
       FROM '([0-9]{6})$') FROM public.outbound_calls oc WHERE oc.id = v_retry_job))
   ) AS cases(pickup_id, issue, previous_code)
   LOOP
-    SELECT outbound_call_id INTO v_previous_dispatch FROM public.fieldops_hub_pickups WHERE id = v_reissue.pickup_id;
+    SELECT outbound_call_id, attempts INTO v_previous_dispatch, v_previous_attempts
+    FROM public.fieldops_hub_pickups WHERE id = v_reissue.pickup_id;
     EXECUTE 'SET LOCAL ROLE authenticated';
     SELECT item INTO v_queue FROM jsonb_array_elements(api.resolve_fieldops_hub_pickup_v1()) AS q(item)
     WHERE item->>'id' = v_reissue.pickup_id::text;
@@ -349,9 +367,9 @@ BEGIN
       'Reissued dispatch waits for provider acceptance before release');
     EXECUTE 'SET LOCAL ROLE postgres';
     SELECT outbound_call_id INTO v_replacement_dispatch FROM public.fieldops_hub_pickups
-    WHERE id = v_reissue.pickup_id AND attempts = 0;
+    WHERE id = v_reissue.pickup_id AND attempts = v_previous_attempts;
     RETURN NEXT ok(v_replacement_dispatch IS NOT NULL AND v_replacement_dispatch <> v_previous_dispatch,
-      'Reissue creates a new dispatch and resets verification attempts');
+      'Reissue creates a new dispatch and preserves verification attempts');
     SELECT substring(public.fieldops_hub_pickup_dispatch_body_v1(oc.id, oc.body)->>'message' FROM '([0-9]{6})$')
       INTO v_replacement_code FROM public.outbound_calls oc WHERE id = v_replacement_dispatch;
     RETURN NEXT ok(v_replacement_code ~ '^[0-9]{6}$' AND v_replacement_code <> v_reissue.previous_code,
@@ -372,7 +390,7 @@ BEGIN
       'Duplicate reissue cannot replace the newer accepted dispatch');
     RETURN NEXT is(api.release_fieldops_hub_pickup_v1(v_reissue.pickup_id, v_reissue.previous_code, gen_random_uuid())->>'code',
       'pickup_verification_denied', 'The replaced code cannot verify after the new code arrives');
-    IF v_reissue.pickup_id = v_ids[2] THEN
+    IF v_reissue.pickup_id = v_retry_id THEN
       RETURN NEXT is(api.release_fieldops_hub_pickup_v1(v_reissue.pickup_id, v_replacement_code, gen_random_uuid())->>'state',
         'released', 'The replacement code can release the pickup');
     END IF;
@@ -397,7 +415,13 @@ BEGIN
   RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM api.return_to_branch_shipments_v1
     WHERE shipment_id = v_ungranted_shipment AND hub_pickup_intake_issue IS NOT NULL),
     'The intake issue is visible only to tenant operators');
+  RETURN NEXT is(public.fieldops_hub_pickup_intake_issue_v1(v_ungranted_shipment, v_client, v_branch), NULL::text,
+    'Client-scoped callers cannot use the projection helper directly');
+  PERFORM pg_temp.hub_actor(v_foreign_staff);
+  RETURN NEXT is(public.fieldops_hub_pickup_intake_issue_v1(v_ungranted_shipment, v_client, v_branch), NULL::text,
+    'Another tenant cannot use the projection helper to read the issue');
   EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.providers SET enabled = false WHERE id = v_provider;
   SELECT id INTO v_ungranted_pickup FROM public.fieldops_hub_pickups
     WHERE shipment_id = v_ungranted_shipment AND outbound_call_id IS NULL AND challenge_id IS NULL;
   RETURN NEXT ok(v_ungranted_pickup IS NOT NULL, 'Ungranted intake creates a pickup without delivering a code');
@@ -407,7 +431,50 @@ BEGIN
     WHERE x->>'id' = v_ungranted_pickup::text
       AND x @> '{"codeIssue":"intake_actor_not_authorized","canRetryCode":true,"canRelease":false}'),
     'The hub desk shows the intake refusal and an authorized recovery path');
-  RETURN NEXT ok(api.retry_fieldops_hub_pickup_code_v1(v_ungranted_pickup), 'The assigned counter can issue the first code');
+  RETURN NEXT is(api.retry_fieldops_hub_pickup_code_v1(v_ungranted_pickup), false,
+    'The first authorized send finds the SMS provider is disabled');
+  PERFORM pg_temp.hub_actor(v_ungranted);
+  RETURN NEXT is((SELECT item->>'hub_pickup_intake_issue'
+    FROM jsonb_array_elements(api.ui_list_resource_v1('return_to_branch_shipments')->'items') AS rows(item)
+    WHERE item->>'id' = v_ungranted_shipment::text), 'provider_unavailable',
+    'The console replaces the intake permission reason with the actual send blocker');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  PERFORM public.fieldops_hub_pickup_enqueue_v2(s, h.branch_id, h.intake_scan_id, false, false)
+  FROM public.shipments s JOIN public.fieldops_hub_pickups h ON (s.id,s.client_id) = (h.shipment_id,h.client_id)
+  WHERE h.id = v_ungranted_pickup;
+  RETURN NEXT is((SELECT issue_reason FROM public.fieldops_hub_pickups WHERE id = v_ungranted_pickup),
+    'provider_unavailable', 'Another ungranted intake preserves the specific send blocker');
+  UPDATE public.providers SET enabled = true WHERE id = v_provider;
+  PERFORM public.upsert_settings_value_v1('hub_pickup_verification_policy', 'tenant', v_org,
+    policy.value || '{"manual_sends_per_pickup":1,"manual_sends_per_actor":1}'::jsonb, 1, 'Hub pickup test policy')
+  FROM public.resolve_settings_row_from_context('hub_pickup_verification_policy',
+    jsonb_build_object('organization_id', v_org)) policy;
+  SELECT outbound_call_id INTO v_previous_dispatch FROM public.fieldops_hub_pickups WHERE id = v_ids[3];
+
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.hub_actor(v_peer);
+  RETURN NEXT throws_ok(format('SELECT api.reissue_fieldops_hub_pickup_code_v1(%L,%L)', v_ids[3], v_previous_dispatch),
+    'PT429', 'hub_pickup_send_limit_per_pickup', 'Pickup limit applies even when another actor reissues');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.outbound_calls SET status = 'permanently_failed' WHERE id = v_previous_dispatch;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.retry_fieldops_hub_pickup_code_v1(%L)', v_ids[3]),
+    'PT429', 'hub_pickup_send_limit_per_pickup', 'Delivery retry shares the pickup limit');
+  PERFORM pg_temp.hub_actor(v_counter);
+  RETURN NEXT throws_ok(format('SELECT api.retry_fieldops_hub_pickup_code_v1(%L)', v_ungranted_pickup),
+    'PT429', 'hub_pickup_send_limit_per_actor', 'Actor limit applies on a different pickup with no manual sends');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT is((SELECT outbound_call_id FROM public.fieldops_hub_pickups WHERE id = v_ids[3]), v_previous_dispatch,
+    'The limit leaves the existing dispatch in place');
+  RETURN NEXT is((SELECT outbound_call_id FROM public.fieldops_hub_pickups WHERE id = v_ungranted_pickup), NULL::uuid,
+    'The actor limit queues no dispatch');
+  UPDATE public.outbound_calls SET status = 'completed' WHERE id = v_previous_dispatch;
+  UPDATE public.decision_log SET timestamp = statement_timestamp() - interval '2 hours'
+  WHERE organization_id = v_org AND decision_category = 'fieldops_hub_pickup_code_reissue';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT ok(api.retry_fieldops_hub_pickup_code_v1(v_ungranted_pickup),
+    'The assigned counter can send the first code once the configured window passes');
   PERFORM pg_temp.hub_actor(v_ungranted);
   RETURN NEXT ok(EXISTS (
     SELECT 1 FROM jsonb_array_elements(api.ui_list_resource_v1('return_to_branch_shipments')->'items') AS rows(item)

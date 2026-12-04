@@ -117,6 +117,7 @@ export function MobileV2HubPickupScreen(
         {/* Horizontal queue strip */}
         {queue.length > 0 ? (
           <ScrollView
+            testID="mobile-v2-hub-pickup-queue"
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{

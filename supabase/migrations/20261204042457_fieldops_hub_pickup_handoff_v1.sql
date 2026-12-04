@@ -36,10 +36,14 @@ INSERT INTO public.settings_category_registry (
 INSERT INTO public.schema_registry (category, version, schema, description, is_active)
 VALUES ('hub_pickup_verification_policy', 1, '{
   "type":"object", "additionalProperties":false,
-  "required":["ttl_seconds","attempt_limit","message_en","message_ar"],
+  "required":["ttl_seconds","attempt_limit","manual_send_window_seconds",
+    "manual_sends_per_pickup","manual_sends_per_actor","message_en","message_ar"],
   "properties":{
     "ttl_seconds":{"type":"integer","minimum":60,"maximum":604800},
     "attempt_limit":{"type":"integer","minimum":1,"maximum":10},
+    "manual_send_window_seconds":{"type":"integer","minimum":60,"maximum":86400},
+    "manual_sends_per_pickup":{"type":"integer","minimum":1,"maximum":2147483647},
+    "manual_sends_per_actor":{"type":"integer","minimum":1,"maximum":2147483647},
     "message_en":{"type":"string","maxLength":320,"pattern":"\\{\\{code\\}\\}"},
     "message_ar":{"type":"string","maxLength":320,"pattern":"\\{\\{code\\}\\}"}
   }
@@ -47,9 +51,10 @@ VALUES ('hub_pickup_verification_policy', 1, '{
 
 SELECT public.upsert_settings_value_v1('hub_pickup_verification_policy', 'global', NULL,
   jsonb_build_object('ttl_seconds', 86400, 'attempt_limit', 5,
+    'manual_send_window_seconds', 3600, 'manual_sends_per_pickup', 3, 'manual_sends_per_actor', 10,
     'message_en', 'Your shipment is ready for pickup. Show this code at the desk: {{code}}',
     'message_ar', 'شحنتك جاهزة للاستلام. اعرض هذا الرمز عند مكتب الاستلام: {{code}}'),
-  'migration:20261204002004_fieldops_hub_pickup_handoff_v1.sql', 1, 'Seed hub pickup verification and message policy');
+  'migration:20261204042457_fieldops_hub_pickup_handoff_v1.sql', 1, 'Seed hub pickup verification and message policy');
 
 SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'fieldops_hub_pickup_v1');
 

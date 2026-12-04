@@ -22,7 +22,7 @@ import {
   parseTripList,
   readFieldopsRiderTodayPayload,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
-import { formatHubPickupReleaseLabel } from "../../../apps/fieldops/src/i18n";
+import { formatHubPickupReleaseLabel, getStrings, hubPickupCodeErrorMessage } from "../../../apps/fieldops/src/i18n";
 import { isMobileV2CashDropTabDenied } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import {
   MOBILE_V2_PREVIEW_CASH_DROP,
@@ -239,19 +239,33 @@ describe("FieldOps loader quick actions (#600 Design decision)", () => {
 
 test.each([
   ["code_expired", "dispatch-expired", false],
-  ["code_locked", "dispatch-locked", false],
+  ["code_locked", null, false],
   [null, "dispatch-completed", true],
 ] as const)("hub pickup preserves the reissue action and reason %s", (codeIssue, codeReissueDispatchId, canRelease) => {
   const [item] = parseHubPickupList([{ id: "pickup", customer: "Fixture recipient", codeIssue, codeReissueDispatchId, canRelease }]);
-  expect(item).toMatchObject({ codeIssue: codeIssue ?? undefined, codeReissueDispatchId, canRelease });
+  expect(item).toMatchObject({ codeIssue: codeIssue ?? undefined, codeReissueDispatchId: codeReissueDispatchId ?? undefined, canRelease });
 });
 
-test("hub pickup release copy follows ICU plurals and the FieldOps numeral policy", () => {
-  expect(formatHubPickupReleaseLabel(1, "en")).toBe("Release 1 parcel");
-  expect(formatHubPickupReleaseLabel(2, "en")).toBe("Release 2 parcels");
-  expect(formatHubPickupReleaseLabel(1, "ar")).toContain("١");
-  expect(formatHubPickupReleaseLabel(2, "ar")).toContain("٢");
-  expect(formatHubPickupReleaseLabel(3, "ar")).toContain("٣ طرود");
+test("hub pickup release labels use localized plural forms without Intl.PluralRules", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, "PluralRules")!;
+  Object.defineProperty(Intl, "PluralRules", { ...descriptor, value: undefined });
+  try {
+    expect(formatHubPickupReleaseLabel(1, "en")).toBe("Release 1 parcel");
+    expect(formatHubPickupReleaseLabel(2, "en")).toBe("Release 2 parcels");
+    expect(formatHubPickupReleaseLabel(1, "ar")).toBe("سلّم طردًا واحدًا (١)");
+    expect(formatHubPickupReleaseLabel(2, "ar")).toBe("سلّم طردين (٢)");
+    expect(formatHubPickupReleaseLabel(3, "ar")).toBe("سلّم ٣ طرود");
+    expect(formatHubPickupReleaseLabel(11, "ar")).toBe("سلّم ١١ طردًا");
+    expect(formatHubPickupReleaseLabel(103, "ar")).toBe("سلّم ١٠٣ طرود");
+  } finally {
+    Object.defineProperty(Intl, "PluralRules", descriptor);
+  }
+});
+
+test("hub pickup displays a localized reason for send limits and verification lockout", () => {
+  const labels = getStrings("ar").hubPickup;
+  expect(hubPickupCodeErrorMessage(Object.assign(new Error(), { code: "PT429" }), "ar")).toBe(labels.sendLimitReached);
+  expect(hubPickupCodeErrorMessage(Object.assign(new Error(), { code: "PT409" }), "ar")).toBe(labels.codeIssues.code_locked);
 });
 
 test("hub pickup preserves an intake refusal and its first-code action", () => {

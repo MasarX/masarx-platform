@@ -513,7 +513,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, hubPickupCodeErrorMessage, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import {
@@ -5388,8 +5388,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       message: queued ? strings.hubPickup.codeQueued : strings.hubPickup.retryFailed,
                       kind: queued ? "info" : "danger",
                     }),
-                    onError: () => setToast({
-                      id: `hp-retry-${Date.now()}`, message: strings.hubPickup.retryFailed, kind: "danger",
+                    onError: (error) => setToast({
+                      id: `hp-retry-${Date.now()}`,
+                      message: hubPickupCodeErrorMessage(error, localeCode),
+                      kind: "danger",
                     }),
                     onSettled: () => { void hubPickupRpc.refetch(); },
                   });

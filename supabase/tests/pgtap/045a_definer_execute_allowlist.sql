@@ -474,6 +474,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.fleet_driver_display_name_v1(uuid,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.force_password_reset_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.geocoding_assert_manual_role()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.fieldops_hub_pickup_intake_issue_v1(uuid,uuid,uuid)', '{authenticated}', 'returns the current pickup issue to same-tenant shipment readers', 'postgres'),
   ('public.geocoding_assert_service_role()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.get_outbound_edge_dispatch_timeout_v1(uuid)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.get_root_scope_type_key_v1()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),

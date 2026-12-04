@@ -11,6 +11,9 @@ DECLARE
   v_previous public.fieldops_hub_pickups%ROWTYPE;
   v_policy jsonb;
   v_settings_version_id uuid;
+  v_pickup_sends bigint;
+  v_actor_sends bigint;
+  v_actor uuid := auth.uid();
   v_operation public.operation_templates%ROWTYPE;
   v_recipient public.recipients%ROWTYPE;
   v_key bytea;
@@ -34,8 +37,7 @@ BEGIN
   WHERE (r.organization_id, r.client_id, r.id) =
     (p_shipment.organization_id, p_shipment.client_id, p_shipment.recipient_id);
   IF NOT p_issue_allowed THEN
-    IF v_previous.branch_id = p_branch AND v_previous.recipient_id IS NOT DISTINCT FROM v_recipient.id
-      AND v_previous.outbound_call_id IS NOT NULL THEN
+    IF v_previous.branch_id = p_branch AND v_previous.recipient_id IS NOT DISTINCT FROM v_recipient.id THEN
       RETURN false;
     END IF;
     v_reason := 'intake_actor_not_authorized';
@@ -45,20 +47,42 @@ BEGIN
     FROM vault.decrypted_secrets WHERE name = 'fieldops_hub_pickup_v1';
     v_phone_binding := extensions.hmac(convert_to(v_phone, 'UTF8'), v_key, 'sha256');
 
-    IF NOT p_replace AND v_previous.branch_id = p_branch AND v_previous.recipient_id = v_recipient.id
-      AND v_previous.phone_binding = v_phone_binding
-      AND v_previous.expires_at > v_now AND v_previous.attempts < v_previous.attempt_limit
-      AND EXISTS (SELECT 1 FROM public.outbound_calls oc WHERE oc.id = v_previous.outbound_call_id
-        AND oc.status <> 'permanently_failed') THEN
-      RETURN true;
-    END IF;
-
     IF v_phone IS NULL THEN v_reason := 'recipient_phone_invalid'; END IF;
+    -- A new intake after issuance uses the same bounded desk action as any other replacement.
+    IF NOT p_replace AND v_previous.challenge_id IS NOT NULL THEN
+      IF v_previous.branch_id = p_branch AND v_previous.recipient_id = v_recipient.id
+        AND v_previous.phone_binding = v_phone_binding THEN
+        RETURN v_previous.outbound_call_id IS NOT NULL;
+      END IF;
+      v_reason := COALESCE(v_reason, 'code_reissue_required');
+    END IF;
 
     SELECT policy.value, policy.settings_version_id INTO v_policy, v_settings_version_id
     FROM public.resolve_settings_row_from_context('hub_pickup_verification_policy',
       jsonb_build_object('organization_id', p_shipment.organization_id)) policy;
-    IF v_reason IS NULL AND v_settings_version_id IS NULL THEN v_reason := 'policy_unavailable'; END IF;
+    IF v_reason IS NULL AND (v_settings_version_id IS NULL OR (p_replace AND NOT
+      (v_policy ?& ARRAY['manual_send_window_seconds', 'manual_sends_per_pickup', 'manual_sends_per_actor']))) THEN
+      v_reason := 'policy_unavailable';
+    END IF;
+
+    IF p_replace AND v_reason IS NULL THEN
+      -- The pickup lock protects this row; the actor lock serializes sends across pickups.
+      PERFORM pg_advisory_xact_lock(hashtextextended('hub_pickup_manual_send:' || p_shipment.organization_id || ':' || v_actor, 0));
+      SELECT count(*) FILTER (WHERE d.resource_id = v_previous.id),
+        count(*) FILTER (WHERE d.decision_inputs->>'actor_user_id' = v_actor::text)
+      INTO v_pickup_sends, v_actor_sends
+      FROM public.decision_log d
+      WHERE d.organization_id = p_shipment.organization_id AND d.decision_category = 'fieldops_hub_pickup_code_reissue'
+        AND d.decision_outcome = 'queued'
+        AND d.timestamp > statement_timestamp() - make_interval(secs => (v_policy->>'manual_send_window_seconds')::int);
+
+      IF v_pickup_sends >= (v_policy->>'manual_sends_per_pickup')::int THEN
+        RAISE EXCEPTION 'hub_pickup_send_limit_per_pickup' USING ERRCODE = 'PT429';
+      END IF;
+      IF v_actor_sends >= (v_policy->>'manual_sends_per_actor')::int THEN
+        RAISE EXCEPTION 'hub_pickup_send_limit_per_actor' USING ERRCODE = 'PT429';
+      END IF;
+    END IF;
 
     IF v_reason IS NULL THEN
       SELECT ot.* INTO v_operation FROM public.operation_templates ot
@@ -111,21 +135,12 @@ BEGIN
   ON CONFLICT (shipment_id, client_id) DO UPDATE
   SET recipient_id = EXCLUDED.recipient_id, branch_id = EXCLUDED.branch_id, intake_scan_id = EXCLUDED.intake_scan_id,
       outbound_call_id = EXCLUDED.outbound_call_id, issue_reason = EXCLUDED.issue_reason,
-      challenge_id = EXCLUDED.challenge_id, verifier = EXCLUDED.verifier, phone_binding = EXCLUDED.phone_binding,
+      challenge_id = COALESCE(EXCLUDED.challenge_id, v_previous.challenge_id),
+      verifier = COALESCE(EXCLUDED.verifier, v_previous.verifier), phone_binding = EXCLUDED.phone_binding,
       settings_version_id = EXCLUDED.settings_version_id, expires_at = EXCLUDED.expires_at,
-      attempt_limit = EXCLUDED.attempt_limit, attempts = 0;
+      attempt_limit = COALESCE(v_previous.attempt_limit, EXCLUDED.attempt_limit);
 
-  IF NOT p_issue_allowed THEN
-    UPDATE public.shipments SET metadata = jsonb_set(metadata, '{return_to_branch,hub_pickup_intake_issue}',
-      to_jsonb(v_reason))
-    WHERE (id, client_id, organization_id) = (p_shipment.id, p_shipment.client_id, p_shipment.organization_id);
-  ELSIF v_job IS NOT NULL THEN
-    IF p_shipment.metadata #>> '{return_to_branch,hub_pickup_intake_issue}' IS NOT NULL THEN
-      UPDATE public.shipments SET metadata = metadata #- '{return_to_branch,hub_pickup_intake_issue}'
-      WHERE (id, client_id, organization_id) = (p_shipment.id, p_shipment.client_id, p_shipment.organization_id);
-    END IF;
-    PERFORM public.try_post_inline_outbound_wake_v1();
-  END IF;
+  IF v_job IS NOT NULL THEN PERFORM public.try_post_inline_outbound_wake_v1(); END IF;
   RETURN v_job IS NOT NULL;
 END;
 $function$;
@@ -167,12 +182,27 @@ $function$;
 REVOKE ALL ON FUNCTION public.fieldops_hub_pickup_issue_v1() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.fieldops_hub_pickup_issue_v1() TO postgres;
 
+CREATE FUNCTION public.fieldops_hub_pickup_intake_issue_v1(p_shipment uuid, p_client uuid, p_branch uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
+AS $function$
+  SELECT h.issue_reason
+  FROM public.fieldops_hub_pickups h
+  JOIN public.shipments s ON (s.id, s.client_id, s.organization_id) = (h.shipment_id, h.client_id, h.organization_id)
+  WHERE (h.shipment_id, h.client_id, h.branch_id) = (p_shipment, p_client, p_branch)
+    AND h.organization_id = public.current_user_org_id()
+    AND public.current_user_scope_type() = 'tenant'
+    AND public.user_has_resource_capability_v1('shipments', 'read')
+    AND h.released_at IS NULL AND public.fieldops_hub_pickup_ready_v1(s, h.branch_id);
+$function$;
+REVOKE ALL ON FUNCTION public.fieldops_hub_pickup_intake_issue_v1(uuid, uuid, uuid)
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.fieldops_hub_pickup_intake_issue_v1(uuid, uuid, uuid)
+  TO authenticated, service_role, ui_rpc_executor;
+
 CREATE OR REPLACE VIEW api.return_to_branch_shipments_v1
 WITH (security_invoker = true) AS
-SELECT q.*, CASE WHEN public.current_user_scope_type() = 'tenant'
-  THEN s.metadata #>> '{return_to_branch,hub_pickup_intake_issue}' END AS hub_pickup_intake_issue
-FROM public.return_to_branch_shipments_v1 q
-JOIN public.shipments s ON (s.id, s.client_id, s.organization_id) = (q.shipment_id, q.client_id, q.organization_id);
+SELECT q.*, public.fieldops_hub_pickup_intake_issue_v1(q.shipment_id, q.client_id, q.branch_id) AS hub_pickup_intake_issue
+FROM public.return_to_branch_shipments_v1 q;
 
 REVOKE ALL ON api.return_to_branch_shipments_v1 FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON api.return_to_branch_shipments_v1 TO authenticated, service_role;
@@ -194,7 +224,8 @@ WITH patched AS (
   JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
   WHERE s.category = 'ui_read_registry' AND jsonb_typeof(sv.value->'resources') = 'array'
 )
-SELECT public.upsert_settings_value_v1('ui_read_registry', scope_type, scope_id, next_value, schema_version,
+SELECT public.upsert_settings_value_v1('ui_read_registry', scope_type, scope_id, next_value,
+  'migration:20261204042458_fieldops_hub_pickup_code_reissue_v1.sql', schema_version,
   'Expose the hub pickup intake outcome in the branch queue')
 FROM patched WHERE next_value IS DISTINCT FROM value;
 
@@ -203,17 +234,18 @@ CREATE OR REPLACE FUNCTION public.fieldops_hub_pickup_code_issue_v1(
 )
 RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp
 AS $function$
-  SELECT COALESCE((p_item).issue_reason, CASE
-    WHEN p_status IS NULL OR p_status = 'permanently_failed' THEN 'dispatch_failed'
+  SELECT CASE
     WHEN (p_item).attempts >= (p_item).attempt_limit THEN 'code_locked'
+    WHEN (p_item).issue_reason IS NOT NULL THEN (p_item).issue_reason
+    WHEN p_status IS NULL OR p_status = 'permanently_failed' THEN 'dispatch_failed'
     WHEN (p_item).expires_at <= p_now THEN 'code_expired'
-  END);
+  END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.fieldops_hub_pickup_can_reissue_v1(p_issue text, p_status text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp
 AS $function$
-  SELECT COALESCE(p_issue IN ('code_expired', 'code_locked') OR (p_issue IS NULL AND p_status = 'completed'), false);
+  SELECT COALESCE(p_issue = 'code_expired' OR (p_issue IS NULL AND p_status = 'completed'), false);
 $function$;
 REVOKE ALL ON FUNCTION public.fieldops_hub_pickup_code_issue_v1(public.fieldops_hub_pickups, text, timestamptz) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.fieldops_hub_pickup_code_issue_v1(public.fieldops_hub_pickups, text, timestamptz) TO postgres;
@@ -245,7 +277,8 @@ BEGIN
         'canRelease', COALESCE(release_branch.id IS NOT NULL AND code.issue IS NULL AND oc.status = 'completed'
           AND h.recipient_id = r.id, false),
         'codeIssue', code.issue,
-        'canRetryCode', release_branch.id IS NOT NULL AND (oc.id IS NULL OR oc.status = 'permanently_failed'),
+        'canRetryCode', release_branch.id IS NOT NULL AND code.issue IS DISTINCT FROM 'code_locked'
+          AND (oc.id IS NULL OR oc.status = 'permanently_failed'),
         'codeReissueDispatchId', CASE WHEN release_branch.id IS NOT NULL AND
           public.fieldops_hub_pickup_can_reissue_v1(code.issue, oc.status) THEN oc.id END,
         'codePending', COALESCE(code.issue IS NULL AND oc.status <> 'completed', false),
@@ -300,6 +333,9 @@ BEGIN
 
   SELECT status INTO v_status FROM public.outbound_calls WHERE id = v_item.outbound_call_id;
   v_reason := public.fieldops_hub_pickup_code_issue_v1(v_item, v_status, clock_timestamp());
+  IF v_reason = 'code_locked' THEN
+    RAISE EXCEPTION 'hub_pickup_code_locked' USING ERRCODE = 'PT409';
+  END IF;
   IF p_reissue THEN
     IF p_dispatch_id IS NULL OR p_dispatch_id IS DISTINCT FROM v_item.outbound_call_id
       OR NOT public.fieldops_hub_pickup_can_reissue_v1(v_reason, v_status) THEN

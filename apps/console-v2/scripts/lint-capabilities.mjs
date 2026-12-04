@@ -249,6 +249,8 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'hold.read',
   'hold.write',
   'kyc.write',
+  'hub_pickup.read',           // mobile-only (FieldOps hub desk)
+  'hub_pickup.release',        // mobile-only (FieldOps hub desk)
   'location_pings.write',      // mobile-only (Field Ops app)
   'manual_review.read',        // surface uses pickups.read / tasks.read aggregations
   'manual_review.resolve',

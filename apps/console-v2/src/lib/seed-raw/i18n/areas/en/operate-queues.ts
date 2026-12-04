@@ -391,7 +391,15 @@ const messages = {
     seamChip: 'Returned shipments queue',
     denied: 'You do not have permission to view returned-to-branch.',
     intakeScan: 'Intake scan',
-    hubPickupIntakeIssue: 'Pickup code pending. The intake operator could not issue it. Ask authorized hub desk staff to send the code.',
+    hubPickupIntakeIssues: {
+      intake_actor_not_authorized: 'Pickup code pending. The intake operator could not issue it. Ask authorized hub desk staff to send the code.',
+      recipient_phone_invalid: 'Add a valid recipient phone number so the hub desk can send the pickup code.',
+      policy_unavailable: 'The pickup code policy is unavailable. Ask your administrator to check it.',
+      provider_unavailable: 'The SMS provider is unavailable. Ask your administrator to check it.',
+      message_unavailable: 'The pickup message is unavailable. Ask your administrator to check the template.',
+      code_reissue_required: 'The pickup details changed. Ask authorized hub desk staff to send a new code.',
+      other: 'The pickup code could not be sent. Ask the hub desk to check the pickup.',
+    },
     empty: 'No shipments currently in return-to-branch state. Return inventory history remains available from each shipment and warehouse view.',
     columns: {
       tracking: 'Tracking',

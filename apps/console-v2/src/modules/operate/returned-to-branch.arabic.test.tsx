@@ -51,12 +51,19 @@ describe('ReturnedToBranchModule in Arabic', () => {
     expect(findUntranslated(title)).toEqual([]);
   });
 
-  it.each(['en', 'ar'] as const)('shows the intake refusal and next step in %s', async (locale) => {
+  it.each([
+    ['en', 'intake_actor_not_authorized'],
+    ['ar', 'intake_actor_not_authorized'],
+    ['en', 'provider_unavailable'],
+    ['ar', 'provider_unavailable'],
+  ] as const)('shows the current pickup code issue in %s (%s)', async (locale, issue) => {
     vi.spyOn(ds.return_to_branch_shipments_v1, 'list').mockResolvedValue(
-      returnedToBranchRows.map((row) => ({ ...row, hub_pickup_intake_issue: 'intake_actor_not_authorized' })),
+      returnedToBranchRows.map((row) => ({ ...row, hub_pickup_intake_issue: issue })),
     );
     renderWithProviders(<ReturnedToBranchModule />, { identity: exceptionReturnOperatorIdentity, locale });
-    const message = locale === 'ar' ? ar.returnedToBranch.hubPickupIntakeIssue : englishT('returnedToBranch.hubPickupIntakeIssue');
+    const message = locale === 'ar'
+      ? ar.returnedToBranch.hubPickupIntakeIssues[issue]
+      : englishT(`returnedToBranch.hubPickupIntakeIssues.${issue}`);
     expect(await screen.findByText(message)).toBeVisible();
   });
 

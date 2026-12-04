@@ -157,8 +157,11 @@ export function ReturnedToBranchModule() {
         render: (_raw, row) => (
           <>
             <RecommendedReturnChip shipment={row} organizationId={scope.tenant?.id ?? null} />
-            {row.hub_pickup_intake_issue === 'intake_actor_not_authorized' && (
-              <p className="state__hint">{t('returnedToBranch.hubPickupIntakeIssue')}</p>
+            {row.hub_pickup_intake_issue && (
+              <p className="state__hint">
+                {t(`returnedToBranch.hubPickupIntakeIssues.${row.hub_pickup_intake_issue}`,
+                  t('returnedToBranch.hubPickupIntakeIssues.other'))}
+              </p>
             )}
           </>
         ),

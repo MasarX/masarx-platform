@@ -26,9 +26,6 @@ module.exports = {
       { tsconfig: '<rootDir>/tsconfig.jest.unit.json' },
     ],
   },
-  moduleNameMapper: {
-    '^intl-messageformat$': '<rootDir>/config/tooling/jest.require-intl-messageformat.cjs',
-  },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   verbose: false,
   testTimeout: 10000,
