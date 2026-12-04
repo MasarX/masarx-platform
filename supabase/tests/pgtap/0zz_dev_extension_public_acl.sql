@@ -40,6 +40,7 @@ CREATE TEMP VIEW pg_class AS
 SELECT oid, relnamespace, ARRAY[
   makeaclitem(0, 'postgres'::regrole::oid, 'INSERT', false),
   makeaclitem(0, 'service_role'::regrole::oid, 'SELECT', false),
+  makeaclitem(0, 'supabase_admin'::regrole::oid, 'UPDATE', false),
   makeaclitem('anon'::regrole::oid, 'service_role'::regrole::oid, 'DELETE', false)
 ] AS relacl
 FROM pg_catalog.pg_class WHERE oid = 'net._http_response'::regclass;
@@ -50,8 +51,11 @@ SELECT is((
   SELECT entry->'public_grants'
   FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb) AS report(entry)
   WHERE entry->>'relation_name' = 'net._http_response'
-), '[{"privilege":"INSERT","grantor":"postgres"},{"privilege":"SELECT","grantor":"other"}]'::jsonb,
-  'known grantors keep their label, unknown grantors become other, and named grantees are excluded');
+), '[
+  {"privilege":"INSERT","grantor":"postgres"},
+  {"privilege":"SELECT","grantor":"other"},
+  {"privilege":"UPDATE","grantor":"supabase_admin"}
+]'::jsonb, 'catalog report labels each PUBLIC grantor and excludes named grantees');
 
 SELECT * FROM finish();
 ROLLBACK;
