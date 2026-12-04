@@ -36,12 +36,13 @@ SELECT ok(NOT EXISTS (
 ), 'catalog report exposes only declared fields and grantor labels');
 
 -- Exercise the report with a synthetic ACL without changing extension privileges.
+-- PostgreSQL rejects regrole constants in view definitions.
 CREATE TEMP VIEW pg_class AS
 SELECT oid, relnamespace, ARRAY[
-  makeaclitem(0, 'postgres'::regrole::oid, 'INSERT', false),
-  makeaclitem(0, 'service_role'::regrole::oid, 'SELECT', false),
-  makeaclitem(0, 'supabase_admin'::regrole::oid, 'UPDATE', false),
-  makeaclitem('anon'::regrole::oid, 'service_role'::regrole::oid, 'DELETE', false)
+  '=a/postgres'::aclitem,
+  '=r/service_role'::aclitem,
+  '=w/supabase_admin'::aclitem,
+  'anon=d/service_role'::aclitem
 ] AS relacl
 FROM pg_catalog.pg_class WHERE oid = 'net._http_response'::regclass;
 
