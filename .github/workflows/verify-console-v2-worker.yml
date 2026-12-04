@@ -7,7 +7,10 @@ name: Verify Console V2 Worker
       - .github/workflows/deploy.yml
       - .github/workflows/verify-console-v2-worker.yml
       - apps/console-v2/**
+      - '!apps/console-v2/scripts/lint-capabilities.mjs'
       - apps/fieldops/**
+      - packages/api/**
+      - packages/auth/**
       - apps/shared/security-headers.js
       - packages/config/**
       - packages/ui/**
