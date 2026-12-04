@@ -19,9 +19,10 @@ PR = {"repository": REPO, "event": "pull_request", "branch": "topic", "sha": "a"
 CI = "./.github/workflows/public-ci.yml"
 DEV = "./.github/workflows/deploy.yml"
 CODEQL = "./.github/workflows/codeql.yml"
-MERGE_GROUP = {"workflows": {CI: 17, CODEQL: 2}, "perBuild": 19}
+DEPLOY_FAILURE = "./.github/workflows/dev-deploy-bug.yml"
+MERGE_GROUP = {"buildWorkflow": CI, "workflows": {CI: 17, CODEQL: 2}, "perBuild": 19}
 RESERVE = {DEV: 5, CI: 17, CODEQL: 2,
-           "./.github/workflows/warm-ci-npm-cache.yml": 2, "./.github/workflows/dev-deploy-bug.yml": 1}
+           "./.github/workflows/warm-ci-npm-cache.yml": 2, DEPLOY_FAILURE: 1}
 
 
 def refresh_worker(directory, start):
@@ -44,18 +45,38 @@ class AdmissionTest(unittest.TestCase):
         snapshot = {"merge_builds": builds, "runs": runs}
         return gate.projected_load(snapshot, RESERVE, MERGE_GROUP, REPO, "main", outstanding, planned)
 
-    def test_broad_pull_request_fits_idle_pool(self):
-        for builds, cap in ((1, 56), (2, 75)):
-            with self.subTest(builds=builds, cap=cap):
-                self.assertEqual(self.projected([], 10, builds=builds), cap)
-        self.assertGreater(self.projected([], 10, builds=2), 60)
+    def test_light_pull_request_fits_idle_pool(self):
+        for builds in (1, 2):
+            with self.subTest(builds=builds):
+                self.assertEqual(self.projected([], 10, builds=builds), 29)
+                projected = self.projected([], 11, builds=builds)
+                self.assertEqual(projected, 30)
+                self.assertLessEqual(projected, 55)
+
+    def test_running_builds_reserve_one_more_up_to_concurrency(self):
+        group = {**PR, "workflow": CI, "event": "merge_group", "running": 12}
+        second = {**group, "running": 0}
+        self.assertEqual(self.projected([group], 11, builds=2), 76)
+        self.assertEqual(self.projected([group, second], 11, builds=2), 76)
+        self.assertEqual(self.projected([group, second], 11, builds=3), 95)
+        self.assertGreater(self.projected([group], 11, builds=2), 55)
+
+    def test_only_a_main_push_wave_member_activates_the_push_reserve(self):
+        push = {**PR, "workflow": DEV, "event": "push", "branch": "main", "running": 0}
+        downstream = {**push, "event": "workflow_run", "workflow": DEPLOY_FAILURE, "running": 1}
+        self.assertEqual(self.projected([push], 0, builds=2), 46)
+        self.assertEqual(self.projected([downstream], 0, builds=2), 46)
+        self.assertEqual(self.projected([{**push, "branch": "topic", "running": 1}], 0), 20)
+        self.assertEqual(self.projected([{**push, "workflow": "unrelated", "running": 1}], 0), 20)
+        self.assertEqual(self.projected([{**push, "repository": "example/other", "running": 1}], 0), 20)
 
     def test_at_and_over_cap_with_running_jobs_and_reserve_in_use(self):
         other = {**PR, "workflow": CI, "running": 3}
         group = {**PR, "workflow": CI, "event": "merge_group", "running": 12}
         dev = {**PR, "workflow": DEV, "event": "push", "branch": "main", "running": 5}
         different_repository = {**group, "repository": "example/other", "running": 1}
-        self.assertEqual(self.projected([other], 7), 56)
+        self.assertEqual(self.projected([other], 7), 29)
+        self.assertEqual(self.projected([other, group, dev], 6), 55)
         self.assertEqual(self.projected([other, group, dev], 7), 56)
         self.assertGreater(self.projected([other, group, dev, different_repository], 7), 56)
         self.assertGreater(self.projected([group], 10, outstanding=4), 56)
@@ -73,7 +94,10 @@ class AdmissionTest(unittest.TestCase):
         push = {**PR, "workflow": CODEQL, "event": "push", "branch": "main", "running": 2}
         self.assertEqual(self.projected([group, push], 0), 46)
         self.assertEqual(self.projected([{**group, "running": 3}, push], 0), 47)
-        self.assertEqual(self.projected([group, group, push], 0, builds=2), 65)
+        second = {**group, "running": 1}
+        self.assertEqual(self.projected([group, second, push], 0, builds=2), 47)
+        builds = [{**group, "workflow": CI, "running": jobs} for jobs in (12, 0)]
+        self.assertEqual(self.projected([*builds, group, second, push], 0, builds=2), 65)
 
     def test_invalid_cap(self):
         for invalid in (None, "", "0", "-1", "1.5", "+1", " 55", "5e1", 55, "５５"):
@@ -106,7 +130,7 @@ class AdmissionTest(unittest.TestCase):
         run = {**PR, "id": 12, "attempt": 1, "workflow": CI, "created": 101, "running": 6}
         self.assertEqual(gate.reservation_load([entry], [], 101), (11, [entry]))
         self.assertEqual(gate.reservation_load([entry], [run], 102), (5, [entry]))
-        self.assertEqual(self.projected([run], 0, outstanding=5), 57)
+        self.assertEqual(self.projected([run], 0, outstanding=5), 30)
         self.assertEqual(gate.reservation_load([entry], [], 100 + gate.LAUNCH_SECONDS), (0, []))
         self.assertEqual(gate.reservation_load([entry], [run], 300), (5, [entry]))
         self.assertEqual(gate.reservation_load([entry, entry], [run], 102)[0], 16)

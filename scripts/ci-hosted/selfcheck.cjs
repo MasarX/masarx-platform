@@ -330,6 +330,7 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {
+  buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
     './.github/workflows/codeql.yml': 2,
     './.github/workflows/public-ci.yml': 17,
