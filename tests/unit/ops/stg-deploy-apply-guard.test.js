@@ -43,7 +43,7 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function githubFetch(devConclusion, stgConclusion, jobOverride = {}) {
+function githubFetch(devConclusion, stgConclusion, jobOverride = {}, stgRunOverride = {}) {
   const tagSha = 'b'.repeat(40);
   const history = [
     { id: 1, workflow: 'deploy.yml', branch: 'main', age: 3, name: 'database', conclusion: devConclusion },
@@ -71,6 +71,7 @@ function githubFetch(devConclusion, stgConclusion, jobOverride = {}) {
       return Response.json({ workflow_runs: runs.map(run => ({
         id: run.id, run_attempt: 1, check_suite_id: run.id + 10, head_sha: sha,
         status: 'completed', conclusion: run.conclusion, updated_at: daysAgo(run.age),
+        ...(workflow === 'deploy-stg.yml' && stgRunOverride),
       })) });
     }
     const suite = /\/check-suites\/(\d+)\/check-runs$/.exec(pathname)?.[1];
@@ -140,8 +141,10 @@ test('staging fails closed when a database job does not match its check', async 
 test.each([
   ['a failed job without a runner', 'failure', { runner_id: 0, runner_name: '', steps: [] }],
   ['a startup failure before jobs were created', 'startup_failure', {}],
-])('staging ignores %s', async (_label, conclusion, jobOverride) => {
-  const fetchRequest = githubFetch('success', conclusion, jobOverride);
+  ['a startup failure on a rerun without database checks', 'startup_failure', {}, { run_attempt: 2 }],
+  ['a pending rerun without database checks', 'startup_failure', {}, { run_attempt: 2, status: 'pending', conclusion: null }],
+])('staging ignores %s', async (_label, conclusion, jobOverride, runOverride = {}) => {
+  const fetchRequest = githubFetch('success', conclusion, jobOverride, runOverride);
   await expect(guard({ ...env, ...stgEnv }, fetchRequest)).resolves.toBe(0);
   expect(summary()).toContain('G2: no previous apply found');
   expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');

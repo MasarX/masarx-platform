@@ -159,22 +159,50 @@ test.each([
 });
 
 test.each([
-  ['cancelled', 1, 'allow', 'G2: no previous apply found'],
-  ['skipped', 1, 'allow', 'G2: no previous apply found'],
-  ['startup_failure', 1, 'allow', 'G2: no previous apply found'],
-  ['startup_failure', 2, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
-  ['cancelled', 2, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
-  ['skipped', 2, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
-  ['success', 1, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
-  ['failure', 1, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
-  ['timed_out', 1, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
-])('handles empty database history for a %s run at attempt %i', async (conclusion, attempt, expected, decision) => {
-  const { result, decisions } = await fixture({ history: {
-    runs: { main: [{ id: 42, run_attempt: attempt, status: 'completed', conclusion, updated_at: later }], dev: [] },
-    jobs: {},
+  ['cancelled', 'allow'],
+  ['skipped', 'allow'],
+  ['startup_failure', 'allow'],
+  ['success', 'refused'],
+  ['failure', 'refused'],
+  ['timed_out', 'refused'],
+  ['action_required', 'refused'],
+  ['neutral', 'refused'],
+  ['stale', 'refused'],
+].flatMap(([conclusion, expected]) => [1, 2].map(attempt => [conclusion, attempt, expected])))(
+  'handles empty database history for a %s run at attempt %i', async (conclusion, attempt, expected) => {
+    const { result, decisions } = await fixture({ history: {
+      runs: { main: [{ id: 42, run_attempt: attempt, status: 'completed', conclusion, updated_at: later }], dev: [] },
+      jobs: {},
+    } });
+    expect(result).toBe(expected);
+    expect(decisions).toContain(expected === 'allow'
+      ? 'G2: no previous apply found' : 'G2: previous apply failed at run 42; re-arm required');
+  },
+);
+
+const activeStates = ['queued', 'waiting', 'pending', 'in_progress', 'requested'];
+
+test.each(activeStates.flatMap(status => [1, 2].map(attempt => [status, attempt])))(
+  'ignores a %s run at attempt %i with no database checks', async (status, attempt) => {
+    const { result, decisions, get } = await fixture({ history: {
+      runs: { main: [{ id: 42, run_attempt: attempt, status }], dev: [] },
+      jobs: {},
+    } });
+    expect(result).toBe('allow');
+    expect(decisions).toContain('G2: no previous apply found');
+    expect(get).toHaveBeenCalledWith('/check-suites/142/check-runs?check_name=database&filter=all&per_page=100', 1);
+  },
+);
+
+test.each(activeStates)('defers a %s database check while honoring the earlier attempt', async status => {
+  const { result, decisions, get } = await fixture({ history: {
+    runs: { main: [{ id: 42, run_attempt: 2, status: 'in_progress' }], dev: [] },
+    jobs: { 421: { conclusion: 'failure' }, 422: { status, conclusion: null, completed_at: null } },
   } });
-  expect(result).toBe(expected);
-  expect(decisions).toContain(decision);
+  expect(result).toBe('refused');
+  expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
+  expect(get).toHaveBeenCalledWith('/actions/jobs/421', 1);
+  expect(get).not.toHaveBeenCalledWith('/actions/jobs/422', 1);
 });
 
 test.each([
@@ -195,12 +223,9 @@ test.each([
     ? 'G2: re-armed after run 42' : 'G2: previous apply failed at run 42; re-arm required');
 });
 
-test.each([
-  ['in_progress', later],
-  ['completed', undefined],
-])('refuses empty rerun history without a terminal timestamp (%s)', async (status, updatedAt) => {
+test('refuses empty failed rerun history without a terminal timestamp', async () => {
   await expect(fixture({ env: { DEV_DB_REARMED_AT: latest }, history: {
-    runs: { main: [{ id: 42, run_attempt: 2, status, updated_at: updatedAt }], dev: [] },
+    runs: { main: [{ id: 42, run_attempt: 2, status: 'completed', conclusion: 'failure' }], dev: [] },
     jobs: {},
   } })).rejects.toThrow('Incomplete DEV database check history');
 });
@@ -241,6 +266,19 @@ test('reads only runs that can change the latest database apply across both bran
     .toEqual(['/check-suites/141/check-runs', '/actions/jobs/411', '/check-suites/142/check-runs', '/actions/jobs/421']);
 });
 
+test.each(['success', 'failure', 'cancelled', 'skipped', 'timed_out', 'action_required', 'neutral', 'stale', 'startup_failure'])(
+  'ignores a completed %s database check when the job never started', async conclusion => {
+    const { result, decisions, get } = await fixture({ history: {
+      runs: { main: [{ id: 42, run_attempt: 2, status: 'completed', conclusion, updated_at: later }], dev: [] },
+      jobs: { 422: { conclusion, steps: [], runner_id: 0, runner_name: '' } },
+    } });
+    expect(result).toBe('allow');
+    expect(decisions).toContain('G2: no previous apply found');
+    expect(get.mock.calls.filter(([endpoint]) => endpoint === '/actions/jobs/422'))
+      .toEqual(conclusion === 'skipped' ? [] : [['/actions/jobs/422', 1]]);
+  },
+);
+
 test.each([
   ['success ties failure', { conclusion: 'failure', completed_at: later }, 'refused',
     'G2: previous apply failed at run 42; re-arm required'],
@@ -263,6 +301,16 @@ test.each([
   ['cancelled with no runner and a queue timestamp', {
     conclusion: 'cancelled', completed_at: latest, started_at: later, steps: [], runner_id: 0, runner_name: '',
   }, 'allow', 'G2: previous apply at run 41 concluded success'],
+  ['unassigned job with explicitly unstarted steps', {
+    conclusion: 'failure', completed_at: latest, runner_id: 0, runner_name: '', steps: [
+      { name: legacyStep, status: 'queued', conclusion: null, started_at: null },
+      { name: marker, status: 'completed', conclusion: 'skipped' },
+    ],
+  }, 'allow', 'G2: previous apply at run 41 concluded success'],
+  ['unassigned job with an unresolved step that may have started', {
+    conclusion: 'failure', completed_at: latest, runner_id: 0, runner_name: '',
+    steps: [{ name: legacyStep, status: 'in_progress', conclusion: null, started_at: later }],
+  }, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
   ['cancelled with no steps recorded after a runner was assigned', {
     conclusion: 'cancelled', completed_at: latest, steps: [], runner_id: 27, runner_name: 'fixture-runner',
   }, 'refused', 'G2: previous apply failed at run 42; re-arm required'],

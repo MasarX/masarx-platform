@@ -8,7 +8,8 @@ const legacyDeploy = 'Apply migrations and deploy registered edge functions';
 const defaultHistoryDays = '30';
 const deploymentBranches = ['main', 'dev'];
 const devWorkflow = 'deploy.yml';
-const activeStatuses = ['queued', 'in_progress', 'waiting', 'pending', 'requested'];
+const queuedStatuses = ['queued', 'waiting', 'pending', 'requested'];
+const activeStatuses = [...queuedStatuses, 'in_progress'];
 const shaPattern = /^[0-9a-f]{40}$/;
 class HistoryLimitError extends Error {}
 
@@ -107,8 +108,8 @@ async function* databaseApplies(get, env, run, isTag, latestCompletedAt) {
   // A workflow can fail after a successful database apply. Read the database check across every attempt.
   const checks = await readChecks(checkName);
   if (checks.length === 0) {
-    if (currentAttempt === 1 && activeStatuses.includes(run.status)) return;
-    if (run.status === 'completed' && currentAttempt === 1
+    if (activeStatuses.includes(run.status)) return;
+    if (run.status === 'completed'
         && ['cancelled', 'skipped', 'startup_failure'].includes(run.conclusion)) return;
     // Tag verification can skip the reusable deploy job before GitHub creates any of its child checks.
     if (isTag && run.status === 'completed') {
@@ -121,6 +122,7 @@ async function* databaseApplies(get, env, run, isTag, latestCompletedAt) {
   }
 
   for (const check of checks) {
+    // This guard holds the database job's concurrency group while other active jobs wait.
     if (run.status !== 'completed' && activeStatuses.includes(check.status)) continue;
     if (check.status !== 'completed' || typeof check.conclusion !== 'string') {
       yield unknownApply(`Unknown ${environment} database check result`);
@@ -142,12 +144,15 @@ async function* databaseApplies(get, env, run, isTag, latestCompletedAt) {
       throw new Error(`${environment} database job does not match its check`);
     }
     if (job.run_attempt > attemptLimit) continue;
-    if ([null, 0].includes(job.runner_id) && [null, ''].includes(job.runner_name)
-        && Array.isArray(job.steps) && job.steps.length === 0) continue;
+    // GitHub can timestamp an unassigned job without starting a step.
+    const unassigned = [null, 0].includes(job.runner_id) && [null, ''].includes(job.runner_name);
+    if (unassigned && Array.isArray(job.steps) && job.steps.every(step => typeof step?.name === 'string'
+        && step.started_at == null && ((step.status === 'completed' && step.conclusion === 'skipped')
+          || (queuedStatuses.includes(step.status) && step.conclusion === null)))) continue;
 
     // Missing or malformed step records cannot rule out an apply attempt or confirm that it finished.
-    const steps = Array.isArray(job.steps) && job.steps.length && job.steps.every(step => typeof step?.name === 'string')
-      ? job.steps : undefined;
+    const steps = Array.isArray(job.steps) && job.steps.length && job.steps.every(step =>
+      typeof step?.name === 'string' && typeof step.conclusion === 'string') ? job.steps : undefined;
     const marker = steps?.find(step => step.name === attemptMarker);
     const completion = steps?.find(step => step.name === completionMarker);
     const legacy = steps?.find(step => step.name === legacyDeploy);
