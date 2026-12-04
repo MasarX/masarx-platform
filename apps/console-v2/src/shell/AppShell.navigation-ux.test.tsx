@@ -39,6 +39,21 @@ import { resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import { AppShell } from './AppShell';
 
+function createShellRouter() {
+  const rootRoute = createRootRoute();
+  return createRouter({
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    routeTree: rootRoute.addChildren([
+      createRoute({ getParentRoute: () => rootRoute, path: '/', component: AppShell }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/insights/api-gateway',
+        component: () => <h1>API request intake workspace</h1>,
+      }),
+    ]),
+  });
+}
+
 function paletteRowByLabel(label: string): HTMLElement {
   const row = Array.from(document.querySelectorAll<HTMLElement>('.palette__item')).find(
     (item) => item.querySelector('.palette__item-label')?.textContent?.trim() === label,
@@ -235,10 +250,11 @@ describe('AppShell navigation permission UX', () => {
     expect(listSpy).not.toHaveBeenCalledWith('ops_alerts', expect.anything());
   });
 
-  it('persists the collapsed Operate flyout after a domain click', () => {
-    vi.useFakeTimers();
+  it('persists the collapsed Operate flyout without navigating on a domain click', async () => {
+    const user = userEvent.setup();
+    const router = createShellRouter();
 
-    renderWithProviders(<AppShell />, {
+    renderWithProviders(<RouterProvider router={router} />, {
       capabilities: ['all'],
       identity: {
         capabilities: ['all'],
@@ -253,13 +269,14 @@ describe('AppShell navigation permission UX', () => {
       },
     });
 
-    const operateButton = screen.getByRole('button', { name: 'Operate' });
-    fireEvent.click(operateButton);
+    const operateButton = await screen.findByRole('button', { name: 'Operate' });
+    await user.click(operateButton);
 
+    expect(router.state.location.pathname).toBe('/');
     expect(screen.getByText('Route plans')).toBeInTheDocument();
     expect(screen.getByText('Dispatch')).toBeInTheDocument();
-    expect(routerMocks.navigate).not.toHaveBeenCalled();
 
+    vi.useFakeTimers();
     fireEvent.mouseLeave(operateButton);
     act(() => {
       vi.advanceTimersByTime(300);
@@ -299,18 +316,7 @@ describe('AppShell navigation permission UX', () => {
 
   it('keeps API request intake reachable from visible External Intake navigation', async () => {
     const user = userEvent.setup();
-    const rootRoute = createRootRoute();
-    const router = createRouter({
-      history: createMemoryHistory({ initialEntries: ['/'] }),
-      routeTree: rootRoute.addChildren([
-        createRoute({ getParentRoute: () => rootRoute, path: '/', component: AppShell }),
-        createRoute({
-          getParentRoute: () => rootRoute,
-          path: '/insights/api-gateway',
-          component: () => <h1>API request intake workspace</h1>,
-        }),
-      ]),
-    });
+    const router = createShellRouter();
     vi.spyOn(api, 'hasConsoleLiveBackend').mockReturnValue(true);
     renderWithProviders(<RouterProvider router={router} />, {
       capabilities: ['all'],
