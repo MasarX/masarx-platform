@@ -122,8 +122,8 @@ function ciCoverage(files, quarantine) {
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
   for (const [job, kind, config, command] of [
-    ['unit', 'unit', 'jest.config.unit.js', 'GITHUB_SHA="${CI_TESTED_SHA:-$GITHUB_SHA}" node scripts/ci-hosted/base-guard.cjs jest.cjs unit'],
-    ['ui', 'ui', 'jest.config.ui.js', 'GITHUB_SHA="${CI_TESTED_SHA:-$GITHUB_SHA}" node scripts/ci-hosted/base-guard.cjs jest.cjs ui'],
+    ['unit', 'unit', 'jest.config.unit.js', 'node scripts/ci-hosted/base-guard.cjs jest.cjs unit'],
+    ['ui', 'ui', 'jest.config.ui.js', 'node scripts/ci-hosted/base-guard.cjs jest.cjs ui'],
     ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
   ]) {
     step(job, command);
