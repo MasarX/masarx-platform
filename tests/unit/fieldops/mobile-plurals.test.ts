@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { selectCardinalPlural } from "../../../packages/config/src/cardinal-plural";
 import { formatAuthErrorMessage } from "../../../apps/fieldops/src/mobile-auth-errors";
 import { resolveSyncBannerState } from "../../../apps/fieldops/src/mobile-v2-shell-helpers";
-import { formatFieldOpsMessage, getStrings, type FieldOpsStrings, type LocaleCode } from "../../../apps/fieldops/src/i18n";
+import { formatFieldOpsCount, formatFieldOpsMessage, getStrings, type FieldOpsStrings, type LocaleCode } from "../../../apps/fieldops/src/i18n";
 
 const arCounts = [0, 1, 2, 3, 11, 100];
 const enCounts = [0, 1, 2];
@@ -313,4 +313,18 @@ test("uses separate plural categories for each count and uses the total for a ra
     .toBe("١ منطقة · ٢ مهمتان");
   expect(formatFieldOpsMessage("en", getStrings("en").countCopy.pickupsProgress, { pending: 1, picked: 1, count: 2 }))
     .toBe("1 pending · 1/2 parcels");
+});
+
+test("formats digits with the full display locale and picks the plural form by language", () => {
+  // Numeral policy: ar-AE shows Latin digits, ar-SA shows Arabic-Indic digits; the language alone picks the form.
+  expect([0, 1, 2, 3, 11, 100].map(count => formatFieldOpsCount("ar-AE", "photos", count)))
+    .toEqual(["0 صور", "1 صورة", "2 صورتان", "3 صور", "11 صورة", "100 صورة"]);
+  expect([0, 1, 2, 3, 11, 100].map(count => formatFieldOpsCount("ar-SA", "photos", count)))
+    .toEqual(["٠ صور", "١ صورة", "٢ صورتان", "٣ صور", "١١ صورة", "١٠٠ صورة"]);
+  expect(formatFieldOpsCount("en-SA", "photos", 2)).toBe("2 photos");
+  expect(resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, "ar-AE").label).toBe("3 معلّقة · غير متصل");
+  expect(resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, "ar-SA").label).toBe("٣ معلّقة · غير متصل");
+  const ar = getStrings("ar");
+  expect(formatFieldOpsMessage("ar-AE", ar.today.pendingFailed, { pending: 11, failed: 2 })).toBe("11 معلّقًا · 2 حالتا فشل");
+  expect(formatFieldOpsMessage("ar-SA", ar.today.pendingFailed, { pending: 11, failed: 2 })).toBe("١١ معلّقًا · ٢ حالتا فشل");
 });

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
-import { formatFieldOpsCount, type LocaleCode } from "../i18n";
+import { formatFieldOpsCount } from "../i18n";
 import { createFieldOpsText } from "../mobile-v2-text";
 
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
@@ -19,7 +19,7 @@ export type A11yDiagnosticsPanelProps = {
   /** Optional override for the root testID (defaults to `a11y-diagnostics-panel`). */
   testID?: string;
   /** Active FieldOps locale for count copy; the parent passes it so this panel loads no theme context. */
-  locale?: LocaleCode;
+  locale?: string;
 };
 
 export type A11ySeverityCounts = {

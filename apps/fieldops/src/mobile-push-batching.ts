@@ -1,4 +1,4 @@
-import { formatFieldOpsCount, type LocaleCode } from "./i18n";
+import { formatFieldOpsCount } from "./i18n";
 
 export type PushPayload = {
   id: string;
@@ -110,7 +110,7 @@ export function isInQuietHours(policy: PushBatchingPolicy, now: Date): boolean {
 function buildDigestPayload(
   pending: PushPayload[],
   now: number,
-  locale: LocaleCode,
+  locale: string,
 ): PushPayload {
   const count = pending.length;
   const previewTitles = pending.slice(0, 3).map((p) => p.title);
@@ -148,7 +148,7 @@ export function enqueuePush(
   payload: PushPayload,
   policy: PushBatchingPolicy,
   now: number,
-  locale: LocaleCode = "en",
+  locale: string = "en",
 ): { nextState: PushBatchState; emit: PushPayload[] | null } {
   if (!policy.enabled) {
     return { nextState: state, emit: [payload] };
@@ -180,7 +180,7 @@ export function flushPushBatch(
   state: PushBatchState,
   policy: PushBatchingPolicy,
   now: number,
-  locale: LocaleCode = "en",
+  locale: string = "en",
 ): { nextState: PushBatchState; digest: PushPayload | null } {
   void policy;
   if (state.pending.length === 0) {

@@ -340,7 +340,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {formatFieldOpsMessage(resolveLocaleCode(ctx.locale), shellStrings.queuedRequests, { count: state.count })}
+        {formatFieldOpsMessage(ctx.locale, shellStrings.queuedRequests, { count: state.count })}
       </Text>
     </Pressable>
   );
@@ -402,7 +402,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityRole="tab"
             accessibilityLabel={
               badgeCount > 0
-                ? formatFieldOpsMessage(resolveLocaleCode(ctx.locale), shellStrings.tabPending, { label: tab.label, count: badgeCount })
+                ? formatFieldOpsMessage(ctx.locale, shellStrings.tabPending, { label: tab.label, count: badgeCount })
                 : tab.label
             }
             accessibilityState={{ selected: active }}

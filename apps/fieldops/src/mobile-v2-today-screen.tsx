@@ -78,8 +78,7 @@ export type MobileV2TodaySummary = Pick<
 
 export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.ReactElement {
   const { theme } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const strings = getStrings(locale);
+  const strings = getStrings(resolveLocaleCode(props.locale));
   const t = strings.today;
   const pct = props.total > 0 ? Math.round((props.done / props.total) * 100) : 0;
   const circumference = 2 * Math.PI * 26;
@@ -147,7 +146,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {formatFieldOpsMessage(locale, t.pendingFailed, { pending: props.pending, failed: props.failed })}
+                {formatFieldOpsMessage(props.locale, t.pendingFailed, { pending: props.pending, failed: props.failed })}
               </Text>
             </FxCol>
 
@@ -266,7 +265,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             <FxIcon name="alert" size={18} color={theme.warning} />
             <FxCol gap={2} style={{ flex: 1 }}>
               <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {formatFieldOpsMessage(locale, t.slaRisk, { count: props.slaRisk })}
+                {formatFieldOpsMessage(props.locale, t.slaRisk, { count: props.slaRisk })}
               </Text>
               <Text style={{ fontSize: 11.5, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.resequenceHint}
@@ -338,7 +337,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 ) : null}
                 {props.activeStop.parcels !== undefined ? (
                   <FxChip theme={theme} tone="neutral" dense mono>
-                    {formatFieldOpsMessage(locale, t.parcels, { count: props.activeStop.parcels })}
+                    {formatFieldOpsMessage(props.locale, t.parcels, { count: props.activeStop.parcels })}
                   </FxChip>
                 ) : null}
               </FxRow>

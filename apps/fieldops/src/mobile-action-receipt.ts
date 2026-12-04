@@ -1,6 +1,6 @@
 import type { OutboxEntry, OutboxSyncResult } from "@masarx/mobile-core";
 
-import { formatFieldOpsMessage, getStrings, type LocaleCode } from "./i18n";
+import { formatFieldOpsMessage, getStrings, resolveLocaleCode } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
 
 export type ActionSubmissionStatus =
@@ -25,8 +25,8 @@ function normalizeQueueErrorDetail(value: string | null | undefined) {
   return `${compact.slice(0, 177).trimEnd()}...`;
 }
 
-export function getOutboxSyncFailureMessage(result: OutboxSyncResult, locale: LocaleCode = "en") {
-  const copy = getStrings(locale).countCopy;
+export function getOutboxSyncFailureMessage(result: OutboxSyncResult, locale: string = "en") {
+  const copy = getStrings(resolveLocaleCode(locale)).countCopy;
   if (result.dead > 0 && result.failed > 0) {
     return formatFieldOpsMessage(locale, copy.outboxMixed, { retryable: result.failed, terminal: result.dead });
   }

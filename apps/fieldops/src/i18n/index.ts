@@ -1,6 +1,6 @@
 import type { MobileLocaleMode } from "../mobile-shell-display";
 import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
-import { formatFieldOpsMessage } from "./format-message";
+import { formatFieldOpsMessage, resolveLocaleCode } from "./format-message";
 import { AR_STRINGS } from "./strings-ar";
 import { EN_STRINGS, type FieldOpsStrings } from "./strings-en";
 
@@ -14,19 +14,13 @@ export type StringsSchema = FieldOpsStrings;
 export const LOCALE_BUNDLES = { en: EN_STRINGS, ar: AR_STRINGS };
 export const SUPPORTED_LOCALES: LocaleCode[] = ["en", "ar"];
 
-export function resolveLocaleCode(value: unknown): LocaleCode {
-  if (typeof value !== "string") return "en";
-  return value.trim().toLowerCase().split(/[-_]/, 1)[0] === "ar" ? "ar" : "en";
-}
-
 export function formatFieldOpsCount(
   locale: unknown,
   key: keyof StringsSchema["countCopy"],
   count: number,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const code = resolveLocaleCode(locale);
-  return formatFieldOpsMessage(code, getStrings(code).countCopy[key], { ...values, count });
+  return formatFieldOpsMessage(locale, getStrings(resolveLocaleCode(locale)).countCopy[key], { ...values, count });
 }
 
 export function getStrings(locale: LocaleCode): StringsSchema {
@@ -54,5 +48,5 @@ export function formatFieldOpsSubmittedTime(value: string | null | undefined, lo
 }
 
 export { EN_STRINGS, AR_STRINGS };
-export { formatFieldOpsMessage };
+export { formatFieldOpsMessage, resolveLocaleCode };
 export type { FieldOpsStrings };

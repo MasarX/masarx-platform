@@ -100,8 +100,7 @@ export function MobileV2PickupDetailScreen(
   props: MobileV2PickupDetailScreenProps,
 ): React.ReactElement {
   const { theme, pickup } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const strings = getStrings(locale);
+  const strings = getStrings(resolveLocaleCode(props.locale));
   const failureReasons: Readonly<Record<string, unknown>> = strings.pickupDetail.failureReasons;
   const pct = pickup.expectedQty > 0 ? Math.round((pickup.picked / pickup.expectedQty) * 100) : 0;
   const remaining = Math.max(0, pickup.expectedQty - pickup.picked);
@@ -184,7 +183,7 @@ export function MobileV2PickupDetailScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {formatFieldOpsMessage(locale, strings.pickupDetail.parcelsRemaining, { count: remaining })}
+                {formatFieldOpsMessage(props.locale, strings.pickupDetail.parcelsRemaining, { count: remaining })}
               </Text>
             </FxCol>
 
@@ -502,7 +501,7 @@ export function MobileV2PickupDetailScreen(
               onPress={props.onScanParcel}
               disabled={props.onScanParcel === undefined}
             >
-              {formatFieldOpsMessage(locale, strings.pickupDetail.continueScanning, { n: remaining })}
+              {formatFieldOpsMessage(props.locale, strings.pickupDetail.continueScanning, { n: remaining })}
             </FxButton>
           ) : null}
 

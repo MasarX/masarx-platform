@@ -99,8 +99,7 @@ export function MobileV2LoaderTodayScreen(
   props: MobileV2LoaderTodayScreenProps,
 ): React.ReactElement {
   const { theme } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const copy = getStrings(locale).loaderToday;
+  const copy = getStrings(resolveLocaleCode(props.locale)).loaderToday;
   const quickActions = props.quickActions;
   const pct = props.totalParcels > 0
     ? Math.round((props.scannedParcels / props.totalParcels) * 100)
@@ -174,7 +173,7 @@ export function MobileV2LoaderTodayScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {formatFieldOpsCount(locale, "loaderStatus", remaining, { drivers: props.driversWaiting })}
+                {formatFieldOpsCount(props.locale, "loaderStatus", remaining, { drivers: props.driversWaiting })}
               </Text>
             </FxCol>
 
@@ -283,7 +282,7 @@ export function MobileV2LoaderTodayScreen(
                   color: theme.onChrome,
                 }}
               >
-                {formatFieldOpsCount(locale, "parcels", props.coldChainCount)}
+                {formatFieldOpsCount(props.locale, "parcels", props.coldChainCount)}
               </Text>
             </FxCol>
             <FxCol gap={2}>

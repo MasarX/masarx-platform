@@ -85,8 +85,7 @@ function statusKindFromStatus(s: MobileV2LoaderScanEntry["status"]): "done" | "c
 
 export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): React.ReactElement {
   const { theme, policy } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const strings = getStrings(locale);
+  const strings = getStrings(resolveLocaleCode(props.locale));
   const copy = strings.loaderScan;
   const enabledActions = React.useMemo(() => getEnabledLoaderActions(policy), [policy]);
   const effectiveAction = resolveEffectiveLoaderAction(policy, props.activeActionKey);
@@ -102,7 +101,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
     mode: props.mode,
     scanCount,
     confirmedScanCount,
-    locale,
+    locale: props.locale,
   });
   const pendingScanCount = submitControl.pendingScanCount;
   const allVisibleScansConfirmed = submitControl.allVisibleScansConfirmed;
@@ -464,7 +463,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
 
       <FxStickyAction
         theme={theme}
-        sub={`${formatFieldOpsMessage(locale, copy.stickySub, {
+        sub={`${formatFieldOpsMessage(props.locale, copy.stickySub, {
           mode: props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower,
           pending: pendingScanCount,
           actions: enabledActions.length,

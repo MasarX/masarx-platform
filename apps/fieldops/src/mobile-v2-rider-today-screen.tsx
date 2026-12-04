@@ -182,7 +182,7 @@ export function MobileV2RiderTodayScreen(
               </Text>
               <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
                 <FxChip theme={theme} dense mono>
-                  {formatFieldOpsMessage(resolveLocaleCode(props.locale), t.trips, { count: props.tripsCompleted })}
+                  {formatFieldOpsMessage(props.locale, t.trips, { count: props.tripsCompleted })}
                 </FxChip>
                 <FxChip theme={theme} tone="info" dense mono icon="star">
                   {`${props.rating.toFixed(1)}★`}

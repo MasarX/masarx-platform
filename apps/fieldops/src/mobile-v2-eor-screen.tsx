@@ -297,7 +297,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                     theme={theme}
                     label={copy.parcels}
                     value={number(lastRecon.parcelsCount)}
-                    unit={lastRecon.mismatchCount > 0 ? formatFieldOpsMessage(locale, copy.mismatchUnit, { count: lastRecon.mismatchCount }) : ""}
+                    unit={lastRecon.mismatchCount > 0 ? formatFieldOpsMessage(props.locale, copy.mismatchUnit, { count: lastRecon.mismatchCount }) : ""}
                     tone={lastRecon.mismatchCount > 0 ? "warning" : "success"}
                   />
                 </FxCard>

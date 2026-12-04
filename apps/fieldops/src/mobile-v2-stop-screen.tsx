@@ -370,8 +370,7 @@ function StopStat({
 
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
   const { theme, stop } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const strings = getStrings(locale);
+  const strings = getStrings(resolveLocaleCode(props.locale));
   const locationReadback = props.locationReadback ?? null;
   const terminalState = props.terminalState ?? null;
   const isTerminal = terminalState !== null;
@@ -403,7 +402,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const actionLoggedText =
     intentReadback === null
       ? ""
-      : formatFieldOpsMessage(locale, strings.stop.actionLogged, {
+      : formatFieldOpsMessage(props.locale, strings.stop.actionLogged, {
           status: intentReadback.status.replace(/_/g, " "),
           count: intentReadback.eventCount,
         });

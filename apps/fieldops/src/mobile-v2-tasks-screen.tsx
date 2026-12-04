@@ -820,7 +820,7 @@ function TaskMap({ theme, locale, strings, tasks, onTaskPress }: TaskMapProps): 
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            {formatFieldOpsMessage(resolveLocaleCode(locale), strings.tasksScreen.mapSummary, { areas: byArea.length, tasks: tasks.length })}
+            {formatFieldOpsMessage(locale, strings.tasksScreen.mapSummary, { areas: byArea.length, tasks: tasks.length })}
           </Text>
         </View>
       </View>
@@ -883,8 +883,8 @@ function TaskMap({ theme, locale, strings, tasks, onTaskPress }: TaskMapProps): 
 
 export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.ReactElement {
   const theme = props.theme;
-  const locale = resolveLocaleCode(props.locale);
-  const strings = getStrings(locale);
+  const locale = props.locale ?? "en";
+  const strings = getStrings(resolveLocaleCode(locale));
   const sortMode = props.sortMode ?? "smart";
   const grouped = props.grouped ?? true;
   const viewMode = props.viewMode ?? "list";

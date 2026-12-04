@@ -119,9 +119,9 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
   const outboxSegments = [
-    queuedCount > 0 ? formatFieldOpsMessage(locale, t.outboxQueued, { count: queuedCount }) : null,
-    inFlightCount > 0 ? formatFieldOpsMessage(locale, t.outboxInFlight, { count: inFlightCount }) : null,
-    failedCount > 0 ? formatFieldOpsMessage(locale, t.outboxFailed, { count: failedCount }) : null,
+    queuedCount > 0 ? formatFieldOpsMessage(props.locale, t.outboxQueued, { count: queuedCount }) : null,
+    inFlightCount > 0 ? formatFieldOpsMessage(props.locale, t.outboxInFlight, { count: inFlightCount }) : null,
+    failedCount > 0 ? formatFieldOpsMessage(props.locale, t.outboxFailed, { count: failedCount }) : null,
   ].filter((segment): segment is string => segment !== null);
   const outboxLabel = props.deviceStateUnknownLabel
     ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);

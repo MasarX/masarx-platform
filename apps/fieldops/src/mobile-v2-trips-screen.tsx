@@ -793,7 +793,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
             <FxRow justify="space-between" style={{ paddingHorizontal: MOBILE_V2_SPACING["3xl"], paddingVertical: MOBILE_V2_SPACING["2xl"] }}>
               <FxCol gap={2}>
                 <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {formatFieldOpsMessage(resolveLocaleCode(props.locale), t.manifestSummary, { parcels: trip.totalParcels, manifests: trip.manifest.length })}
+                  {formatFieldOpsMessage(props.locale, t.manifestSummary, { parcels: trip.totalParcels, manifests: trip.manifest.length })}
                 </Text>
                 <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
                   {t.scannedSummary.replace("{scanned}", () => String(trip.scanned)).replace("{total}", () => String(trip.totalParcels)).replace("{pct}", () => String(pct))}
