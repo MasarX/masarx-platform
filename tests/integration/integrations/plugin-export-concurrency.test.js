@@ -81,6 +81,7 @@ test('concurrent plugin exports serialize a stale binding and re-read it after r
         'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked', [pid],
       );
       blocked = lock.blocked;
+      // eslint-disable-next-line no-restricted-syntax -- Pace the pg_blocking_pids poll until the lock is observed or the deadline expires.
       if (!blocked) await delay(25);
     }
     expect(blocked).toBe(true);
