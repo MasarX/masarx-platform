@@ -1681,6 +1681,7 @@ jobs:
           environment = source['env'][deploy_env]
           config = {key: source[key] for key in ['name', 'main', 'compatibility_date']}
           config['name'] += '-' + deploy_env
+          config['triggers'] = source['triggers']
           config['workers_dev'] = environment.get('workers_dev', True)
           config['vars'] = {**source['vars'], **environment['vars']}
           config['vars']['CORS_ALLOW_ORIGIN'] = os.environ['CORS_ALLOW_ORIGIN']
@@ -1717,16 +1718,19 @@ jobs:
           python3 - <<'PY'
           import json, os, re
           from pathlib import Path
-          name = json.loads(Path('tooling/apps/api-ingress-worker/deploy.json').read_text())['name']
+          config = json.loads(Path('tooling/apps/api-ingress-worker/deploy.json').read_text())
+          name = config['name']
           records = Path(os.environ['RUNNER_TEMP'], 'ingress-deploy.ndjson').read_text().splitlines()
           targets = [
               target for entry in map(json.loads, records)
               if entry.get('type') == 'deploy' and entry.get('worker_name') == name
               for target in entry.get('targets', [])
           ]
-          if len(targets) != 1 or not re.fullmatch(rf'https://{re.escape(name)}\.[a-z0-9-]+\.workers\.dev', targets[0]):
-              raise SystemExit('::error::Wrangler staging targets must contain only the Worker workers.dev URL.')
-          url, = targets
+          origins = [target for target in targets if re.fullmatch(rf'https://{re.escape(name)}\.[a-z0-9-]+\.workers\.dev', target)]
+          schedules = [f'schedule: {cron}' for cron in config['triggers']['crons']]
+          if len(origins) != 1 or sorted(targets) != sorted(origins + schedules):
+              raise SystemExit('::error::Wrangler staging targets must match the Worker workers.dev URL and configured schedules.')
+          url, = origins
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'url={url}\n')
           PY
