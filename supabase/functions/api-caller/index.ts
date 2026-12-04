@@ -103,6 +103,14 @@ const GUARDED_EGRESS_PROXY_URL = readEnv(GUARDED_EGRESS_PROXY_ENV.url, []);
 const GUARDED_EGRESS_PROXY_USERNAME = readEnv(GUARDED_EGRESS_PROXY_ENV.username, []);
 const GUARDED_EGRESS_PROXY_PASSWORD = readEnv(GUARDED_EGRESS_PROXY_ENV.password, []);
 const EDGE_ENVIRONMENT = Deno.env?.get("EDGE_ENVIRONMENT");
+const CI_SIMULATED_PROVIDER = {
+  url: Deno.env?.get("CI_SIMULATED_PROVIDER_URL"),
+  deployEnv: Deno.env?.get("DEPLOY_ENV"),
+  edgeEnvironment: EDGE_ENVIRONMENT,
+  githubActions: Deno.env?.get("GITHUB_ACTIONS"),
+  runnerEnvironment: Deno.env?.get("RUNNER_ENVIRONMENT"),
+  stackUrl: SUPABASE_URL,
+};
 const ALLOW_DEV_DIRECT_EGRESS = EDGE_ENVIRONMENT === "dev" &&
   Object.values(GUARDED_EGRESS_PROXY_ENV).every((key) => Deno.env.get(key) === undefined);
 const RENDERER_TRANSPORT_HEADER = "x-masarx-renderer-transport";
@@ -305,8 +313,8 @@ const guardedProxyFetch = createGuardedProxyFetch({
 
 const runFetch = async (
   payload: CallRequest,
-  egressEnvelope?: EgressPolicyEnvelope | null,
-  localRendererEndpoint?: string,
+  egressEnvelope: EgressPolicyEnvelope | null,
+  isRenderer: boolean,
 ): Promise<CallResponse> => {
   if (!payload.url) throw new Error("Missing url");
   const method = (payload.method ?? "POST").toUpperCase() as HttpMethod;
@@ -335,7 +343,8 @@ const runFetch = async (
     timeoutMs,
     policy: egressPolicy,
     httpAllowedHost: payload.http_allowed_host,
-    localRendererEndpoint,
+    localRendererEndpoint: isRenderer ? LOCAL_RENDERER_ENDPOINT : undefined,
+    ciSimulatedProvider: isRenderer ? undefined : CI_SIMULATED_PROVIDER,
     resolveDns: resolveDnsForEgress,
     allowDevDirectEgress: ALLOW_DEV_DIRECT_EGRESS,
     guardedFetch: GUARDED_EGRESS_PROXY_URL || GUARDED_EGRESS_PROXY_USERNAME || GUARDED_EGRESS_PROXY_PASSWORD
@@ -446,7 +455,7 @@ const executeClaimedJob = async (
       : mergedDispatch;
     callResult = await runFetch(sendDispatch, isSensitiveMessage && egressEnvelope
       ? { ...egressEnvelope, policy: { ...egressEnvelope.policy, follow_redirects: false } }
-      : egressEnvelope, isRenderer ? LOCAL_RENDERER_ENDPOINT : undefined);
+      : egressEnvelope, isRenderer);
     // A provider can echo the message in any response field.
     if (isSensitiveMessage) {
       callResult = {
