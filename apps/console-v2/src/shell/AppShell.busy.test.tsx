@@ -58,22 +58,27 @@ describe('AppShell loading signals', () => {
   });
 
   it('keeps main idle while shown data refetches in the background', async () => {
-    const { queryClient } = renderWithProviders(<><AppShell /><FetchingProbe /></>, { capabilities: ['all'] });
+    let response = Promise.resolve('loaded');
+    function ShownData() {
+      const { data } = useQuery({ queryKey: ['shown'], queryFn: () => response });
+      return <span>{data}</span>;
+    }
+    const { queryClient } = renderWithProviders(<><AppShell /><ShownData /><FetchingProbe /></>, { capabilities: ['all'] });
     const main = document.getElementById('main');
-    await act(() => queryClient.fetchQuery({ queryKey: ['shown'], queryFn: async () => 'loaded' }));
+    expect(await screen.findByText('loaded')).toBeVisible();
     await waitFor(() => expect(main).toHaveAttribute('aria-busy', 'false'));
 
     let finish: (value: string) => void = () => undefined;
+    response = new Promise<string>((resolve) => { finish = resolve; });
     act(() => {
-      void queryClient.fetchQuery({
-        queryKey: ['shown'],
-        queryFn: () => new Promise<string>((resolve) => { finish = resolve; }),
-      });
+      void queryClient.refetchQueries({ queryKey: ['shown'] });
     });
     await waitFor(() => expect(screen.getByTestId('fetching')).toHaveAttribute('data-count', '1'));
+    expect(screen.getByText('loaded')).toBeVisible();
     expect(main).toHaveAttribute('aria-busy', 'false');
 
     act(() => finish('reloaded'));
+    expect(await screen.findByText('reloaded')).toBeVisible();
     await waitFor(() => expect(screen.getByTestId('fetching')).toHaveAttribute('data-count', '0'));
     expect(main).toHaveAttribute('aria-busy', 'false');
   });
@@ -82,7 +87,7 @@ describe('AppShell loading signals', () => {
     let calls = 0;
     let finishTick: (value: string) => void = () => undefined;
     function Poller() {
-      useQuery({
+      const { data } = useQuery({
         queryKey: ['polled'],
         queryFn: () => {
           calls += 1;
@@ -90,7 +95,7 @@ describe('AppShell loading signals', () => {
         },
         refetchInterval: 20,
       });
-      return null;
+      return <span>{data}</span>;
     }
     const { queryClient } = renderWithProviders(<><AppShell /><Poller /><FetchingProbe /></>, { capabilities: ['all'] });
     const main = document.getElementById('main');
@@ -99,6 +104,7 @@ describe('AppShell loading signals', () => {
     await waitFor(() => {
       expect(calls).toBe(2);
       expect(screen.getByTestId('fetching')).toHaveAttribute('data-count', '1');
+      expect(screen.getByText('tick-1')).toBeVisible();
     });
     expect(main).toHaveAttribute('aria-busy', 'false');
 
