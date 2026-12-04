@@ -1,4 +1,11 @@
 import { act } from 'react';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -292,8 +299,20 @@ describe('AppShell navigation permission UX', () => {
 
   it('keeps API request intake reachable from visible External Intake navigation', async () => {
     const user = userEvent.setup();
+    const rootRoute = createRootRoute();
+    const router = createRouter({
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+      routeTree: rootRoute.addChildren([
+        createRoute({ getParentRoute: () => rootRoute, path: '/', component: AppShell }),
+        createRoute({
+          getParentRoute: () => rootRoute,
+          path: '/insights/api-gateway',
+          component: () => <h1>API request intake workspace</h1>,
+        }),
+      ]),
+    });
     vi.spyOn(api, 'hasConsoleLiveBackend').mockReturnValue(true);
-    renderWithProviders(<AppShell />, {
+    renderWithProviders(<RouterProvider router={router} />, {
       capabilities: ['all'],
       identity: {
         capabilities: ['all'],
@@ -311,8 +330,7 @@ describe('AppShell navigation permission UX', () => {
     await user.click(await screen.findByRole('button', { name: 'External Intake' }));
     await user.click(await screen.findByRole('link', { name: 'API request intake' }));
 
-    expect(routerMocks.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ to: '/insights/api-gateway' }),
-    );
+    expect(await screen.findByRole('heading', { name: 'API request intake workspace' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/insights/api-gateway');
   });
 });
