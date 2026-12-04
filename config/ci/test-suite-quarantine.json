@@ -74,13 +74,5 @@
     "owner": "MasarX QA",
     "reason": "These entry points require deployed Edge functions, service credentials and isolated QA case fixtures (#686).",
     "expires": "2026-12-15"
-  },
-  {
-    "match": [
-      "supabase/rollback/tests/**/*.sql"
-    ],
-    "owner": "MasarX Delivery",
-    "reason": "Rollback tests need a disposable database replayed to the exact migration boundary, followed by an inverse and refusal check (#690).",
-    "expires": "2026-12-11"
   }
 ]

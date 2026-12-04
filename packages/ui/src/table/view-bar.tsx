@@ -355,7 +355,7 @@ export function TableViewBar({
               className="space-y-1 text-xs text-ui-muted"
               htmlFor={viewSelectId}
             >
-              <span className="text-[10px] text-ui-muted">
+              <span className="text-xs text-ui-muted">
                 {t("views.label")}
               </span>
               <Select
@@ -531,7 +531,7 @@ export function TableViewBar({
           {onSaveFiltersAsView && canManageViews ? (
             <button
               type="button"
-              className="mt-0.5 shrink-0 rounded-md border border-ui-accent/30 bg-ui-accent/5 px-2 py-0.5 text-[10px] font-medium text-ui-accent transition hover:bg-ui-accent/10"
+              className="mt-0.5 shrink-0 rounded-md border border-ui-accent/30 bg-ui-accent/5 px-2 py-0.5 text-xs font-medium text-ui-accent transition hover:bg-ui-accent/10"
               onClick={onSaveFiltersAsView}
               title={t("viewBar.saveFiltersAsViewTitle")}
             >

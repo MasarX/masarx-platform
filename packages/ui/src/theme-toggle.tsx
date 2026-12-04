@@ -35,7 +35,7 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
       <label
         id={labelId}
         htmlFor={selectId}
-        className="text-[10px] tracking-wide text-ui-muted"
+        className="text-xs tracking-wide text-ui-muted"
       >
         {t("label")}
       </label>
@@ -53,7 +53,7 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
       </Select>
       <div
         id={statusId}
-        className="mt-2 text-[10px] tracking-wide text-ui-muted"
+        className="mt-2 text-xs tracking-wide text-ui-muted"
       >
         {activeLabel}
       </div>

@@ -37,7 +37,7 @@ export function ColorPickerInput({ value, onChange, id, label, disabled = false 
   return (
     <div className="space-y-0.5">
       {label ? (
-        <label className="text-[10px] font-medium uppercase tracking-wide text-ui-muted" htmlFor={id}>
+        <label className="text-xs font-medium uppercase tracking-wide text-ui-muted" htmlFor={id}>
           {label}
         </label>
       ) : null}

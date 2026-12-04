@@ -10,11 +10,10 @@ const root = resolve(__dirname, '../..');
 const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, RUNNER_ENVIRONMENT, RUNNER_TEMP, SWEEP_LOCALE } = process.env;
 const consoleJourneys = process.env.SWEEP_CONSOLE_JOURNEYS === '1';
 const portalJourneys = process.env.SWEEP_PORTAL_JOURNEYS === '1';
-const supportedEvent = GITHUB_EVENT_NAME === 'pull_request' ||
-  (portalJourneys && ['merge_group', 'schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME));
-if (GITHUB_ACTIONS !== 'true' || !supportedEvent ||
-    RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP || !['en', 'ar'].includes(SWEEP_LOCALE)) {
-  throw new Error('Preview sweep requires a supported GitHub-hosted job');
+if (GITHUB_ACTIONS !== 'true' || RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP ||
+    !['merge_group', 'push', 'schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) ||
+    !['en', 'ar'].includes(SWEEP_LOCALE)) {
+  throw new Error('Preview sweep requires a GitHub-hosted full CI job with an en or ar locale');
 }
 
 const fixtureUrl = portalJourneys ? process.env.SUPABASE_URL : origin(ports.fixture);
