@@ -6,24 +6,21 @@
 // join() of numbers, a JSX child, and a JSX prop that takes a node. It also
 // reports date and number text made without a locale argument (toLocale*String,
 // Intl.*Format, Date#toString and its siblings). Only non-display uses are
-// exempt, decided by where the text goes: an identity or geometry attribute, a
-// key, id or testID property, a Map or Set key, a storage, cache or URL builder,
-// a comparison, or a local used only there. A text scan adds bare counts. On
-// main this fails: the Today screen alone shows seven String() values.
+// exempt: identifier conversions, geometry attributes, Map or Set keys,
+// storage, cache and URL builders, comparisons, and locals used only there.
+// A syntax scan adds bare length counts. On main, the Today screen alone
+// shows seven String() values.
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import * as ts from "typescript";
 
 const APP = resolve(__dirname, "../../../apps/fieldops");
 const LITERAL_BASELINE = resolve(__dirname, "../../../scripts/tooling/i18n-literal-baseline/apps/fieldops");
-const RAW_NUMBER: ReadonlyArray<readonly [string, RegExp]> = [
-  ["a count inserted as is", /\{\s*[\w.?!]+\.length\s*\}/g],
-];
-// The text rule already reports these; the typed rule skips them so a site counts once.
+// The bare length check reports these even when their type is unknown.
 const BARE_LENGTH = /^[\w.?!]+\.length$/;
-const ID_NAME = /^(?:key|testID|nativeID|id)$/;
-// Attributes whose text is an identity or drawing geometry, never shown.
-const NON_DISPLAY_ATTRIBUTE = /^(?:key|testID|nativeID|id|style|viewBox|d|points|transform|strokeDasharray)$/;
+const ID_NAME = /^(?:key|testID|nativeID|id|code|tracking|trackingNumber|barcode|reference|ref)$|(?:Id|Code)$/;
+const ID_PREFIX = /^(?:[A-Z0-9]+-)+$/;
+const GEOMETRY_ATTRIBUTE = /^(?:style|viewBox|d|points|transform|strokeDasharray)$/;
 // Storage, cache and URL builders the repo names; a call's argument or a builder's result is a key, never shown.
 const KEY_BUILDER = /^(?:URL|fetch|getItem|setItem|removeItem|build\w*(?:Url|Path|StorageKey)|\w*CacheKey)$/;
 const COLLECTION = /^(?:Readonly)?(?:Weak)?(?:Map|Set)$/;
@@ -54,7 +51,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
 // Exact counts of sites whose text is still English or a clock; each moves to the
 // policy with its strings, and the fix lowers the count in the same change.
 const PENDING: Readonly<Record<string, { readonly max: number; readonly item: string }>> = {
-  "src/mobile-v2-preview-screen.tsx": { max: 55, item: "#1760 header subtitles (25), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence, earnings statement and showcase scan and tracking codes (26), #1653 clock (4)" },
+  "src/mobile-v2-preview-screen.tsx": { max: 53, item: "#1760 header subtitles (25), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4)" },
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 6, item: "#1191 English-only screen (5), #1653 device-locale time (1)" },
   "src/mobile-v2-loader-today-screen.tsx": { max: 8, item: "#1191 English-only screen" },
@@ -79,26 +76,6 @@ function parseFieldOpsConfig(): ts.ParsedCommandLine {
   return parsed;
 }
 const config = parseFieldOpsConfig();
-
-// Comments keep their line breaks so reported line numbers stay right.
-function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ""))
-    .replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
-}
-
-function rawNumbers(source: string): string[] {
-  const code = stripComments(source.replace(/\r\n/g, "\n"));
-  const lines = code.split("\n");
-  const hits: string[] = [];
-  for (const [why, pattern] of RAW_NUMBER) {
-    for (const match of code.matchAll(pattern)) {
-      const line = code.slice(0, match.index).split("\n").length;
-      if (!/\bkey=\{/.test(lines[line - 1] ?? "")) hits.push(`${line}: ${why}`);
-    }
-  }
-  return hits;
-}
 
 // A value counts only when every part of its type except null, undefined and
 // boolean is a number, so `React.ReactNode` or `number | string` is not reported.
@@ -162,7 +139,9 @@ function climb(node: ts.Node): readonly [ts.Node, ts.Node] {
   let child: ts.Node = node;
   let parent = node.parent;
   for (;;) {
-    if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent) || ts.isTemplateExpression(parent)
+    if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent)
+      || (ts.isTemplateExpression(parent) && !ID_PREFIX.test(parent.head.text))
+      || (ts.isTaggedTemplateExpression(parent) && parent.template === child)
       || ts.isArrayLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isObjectLiteralExpression(parent)
       || ts.isAsExpression(parent) || ts.isNonNullExpression(parent)
       || (ts.isPropertyAssignment(parent) && !ID_NAME.test(propertyName(parent.name)))
@@ -204,14 +183,25 @@ function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier
   return uses;
 }
 
-// Non-display uses, decided by where the text goes, never by what it is called.
+// Identifier conversions and other non-display uses.
 function isExempt(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
   const [child, parent] = climb(node);
   const owner = ts.isJsxExpression(parent) ? parent.parent : parent;
-  if (ts.isJsxAttribute(owner)) return NON_DISPLAY_ATTRIBUTE.test(propertyName(owner.name));
-  // climb stops at a property only for an identity name.
-  if (ts.isPropertyAssignment(owner)) return true;
-  if (ts.isBinaryExpression(owner)) return COMPARISON.has(owner.operatorToken.kind);
+  if (ts.isJsxAttribute(owner)) {
+    const name = propertyName(owner.name);
+    return ID_NAME.test(name) || GEOMETRY_ATTRIBUTE.test(name);
+  }
+  // climb stops at a template or property only when it makes an identifier.
+  if (ts.isTemplateExpression(owner) || ts.isPropertyAssignment(owner)) return true;
+  if (ts.isBinaryExpression(owner)) {
+    if (COMPARISON.has(owner.operatorToken.kind)) return true;
+    if (owner.operatorToken.kind !== ts.SyntaxKind.EqualsToken || owner.right !== child) return false;
+    const target = owner.left;
+    const name = ts.isPropertyAccessExpression(target) ? target.name
+      : ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression
+      : ts.isIdentifier(target) ? target : undefined;
+    return name !== undefined && ID_NAME.test(name.text);
+  }
   if (ts.isCallExpression(owner) || ts.isNewExpression(owner)) {
     const callee = owner.expression;
     const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
@@ -222,12 +212,29 @@ function isExempt(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
     const fn = ts.isArrowFunction(owner) ? owner : ts.findAncestor(owner, ts.isFunctionLike);
     return fn !== undefined && KEY_BUILDER.test(functionName(fn));
   }
-  // A local is exempt only when every use of it is (one hop at a time, three at most).
-  if (ts.isVariableDeclaration(owner) && owner.initializer === child && ts.isIdentifier(owner.name) && depth < 3) {
-    const uses = references(checker, owner.name);
-    return uses.length > 0 && uses.every((use) => isExempt(checker, use, depth + 1));
+  if (ts.isVariableDeclaration(owner) && owner.initializer === child && ts.isIdentifier(owner.name)) {
+    if (ID_NAME.test(owner.name.text)) return true;
+    // Other locals are exempt only when every use is exempt, following at most three locals.
+    if (depth < 3) {
+      const uses = references(checker, owner.name);
+      return uses.length > 0 && uses.every((use) => isExempt(checker, use, depth + 1));
+    }
   }
   return false;
+}
+
+function bareLengthNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
+  const hits: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const value = ts.isJsxExpression(node) || ts.isTemplateSpan(node) ? node.expression : undefined;
+    if (value !== undefined && BARE_LENGTH.test(value.getText(file)) && !isExempt(checker, value)) {
+      const line = file.getLineAndCharacterOfPosition(value.getStart(file)).line + 1;
+      hits.push(`${line}: a count inserted as is`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return hits;
 }
 
 function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
@@ -249,7 +256,7 @@ function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
     } else if (ts.isJsxExpression(node) && node.expression !== undefined && ts.isJsxAttribute(node.parent)
       && isNumber(checker, node.expression) && takesNode(checker, node.expression)) {
       hit(node.expression, "a number given to a prop that shows it");
-    } else if (ts.isTemplateSpan(node) && isNumber(checker, node.expression) && !isExempt(checker, node.parent)) {
+    } else if (ts.isTemplateSpan(node) && isNumber(checker, node.expression) && !isExempt(checker, node)) {
       hit(node.expression, "a number put into text");
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken && !isNumber(checker, node)
       && (isNumber(checker, node.left) || isNumber(checker, node.right)) && !isExempt(checker, node)) {
@@ -361,6 +368,10 @@ const FAILING = [
   "const clock = new Date().toTimeString().slice(0, 5);",
   "const date = new Date(props.done).toDateString();",
   "const utc = new Date().toString();",
+  "<Text>{`Order ${props.done} ready`}</Text>;",
+  "<View title={`M 0 ${props.done}`} />;",
+  "const both = String(props.done); <View key={both} />; <Text>{both}</Text>;",
+  "const one = String(props.done); const two = one; const three = two; const four = three; <View key={four} />;",
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -393,6 +404,12 @@ const PASSING = [
   // Locale-taking calls and machine time.
   "new Date().toLocaleTimeString(props.locale); new Intl.NumberFormat(props.locale).format(props.done); new Date().toISOString();",
   '[props.label].join(" ");',
+  "<Text>{`DLX-PREVIEW-${props.done}`}</Text>;",
+  "const trackingNumber = String(props.done); <Text>{trackingNumber}</Text>;",
+  "const reference = tag`${props.done}`;",
+  'const identifiers = { code: String(props.done), "shipmentId": String(props.done) };',
+  'const parcel = { parcelCode: "" }; parcel.parcelCode = String(props.done);',
+  "const one = String(props.done); const two = one; const three = two; <View key={three} />;",
 ];
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),
@@ -444,14 +461,17 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
     expect(unresolved).toEqual([]);
   });
 
-  test("the text scan finds each kind of raw number", () => {
+  test("bare length counts respect the same exemptions", () => {
     const sample = [
-      "<Text>{rows.length}</Text>",
-      "`${rows.length} rows`",
+      "<Text>{rows.length}</Text>;",
+      "`${rows.length} rows`;",
       "// <Text>{rows.length}</Text>",
-      "<View key={`${i}-${rows.length}`} />",
+      "<View key={`${i}-${rows.length}`} />;",
+      "<Text>{`DLX-${rows.length}`}</Text>;",
+      "const tracking = `${rows.length}`;",
     ].join("\n");
-    expect(rawNumbers(sample).map((hit) => hit.split(":")[0])).toEqual(["1", "2"]);
+    const file = ts.createSourceFile("/f.tsx", sample, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    expect(bareLengthNumbers(fixtures.getTypeChecker(), file).map((hit) => hit.split(":")[0])).toEqual(["1", "2"]);
   });
 
   test("the typed scan fails each bare number and passes formatted ones", () => {
@@ -472,7 +492,8 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
   test.each(files)("%s shows no raw number", (name) => {
     const file = program.getSourceFile(resolve(APP, name));
     if (file === undefined) throw new Error(`${name} is not in the program`);
-    const hits = [...rawNumbers(file.text), ...typedNumbers(program.getTypeChecker(), file)];
+    const checker = program.getTypeChecker();
+    const hits = [...bareLengthNumbers(checker, file), ...typedNumbers(checker, file)];
     const pending = PENDING[name];
     if (pending) {
       // Exact, so a fixed site lowers the count; on a mismatch every hit is listed.
