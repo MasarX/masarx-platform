@@ -44,6 +44,7 @@ type CaseEvidence = {
 const proofRpc = 'submit_fieldops_proof_v1';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
 const proofCases = ['proof-denied', 'proof-identity-denied', 'proof-persist'] as const;
+const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
@@ -914,8 +915,7 @@ test.describe('driver B delivery proof', () => {
             expect(result).toEqual(expect.objectContaining({
               code: '23514', message: expect.stringContaining('did not match backend OTP'),
             }));
-            // shortcut: the app shows its untranslated generic proof error here (#1757); assert the translated text once it lands.
-            await expect(page.getByText('Delivery proof failed', { exact: true })).toBeVisible();
+            await expect(page.getByText(EN_STRINGS.pod.recipientCodeRefused, { exact: true })).toBeVisible();
             await expect(page.getByText(/did not match backend OTP/)).toHaveCount(0);
             await page.getByRole('button', { name: EN_STRINGS.shell.back, exact: true }).click();
           } else {
@@ -938,7 +938,7 @@ test.describe('driver B delivery proof', () => {
           } else {
             expect(persisted).toEqual(expect.objectContaining({
               status: 'done', outcome: 'delivered', proof: { scan: true, photo: true, sig: true, otp: true },
-              otp: { entered: true, verified: true, code_length: 4 }, has_raw_otp: false,
+              otp: verifiedRecipientOtp, has_raw_otp: false,
               actor_user_id: driver.id, task_status: 'completed', shipment_status: 'delivered',
               task_event_id: result.task_event_id, decision_log_id: result.decision_log_id,
               signature_artifact_id: artifacts.signature,
@@ -966,6 +966,9 @@ test.describe('rider delivery proof', () => {
     const { drivers, rider, handoverMode, organizationId } = fixture();
     const evidence: CaseEvidence = { drivers, rpcs: [] };
     await phase(info, 'rider-delivery', async () => {
+      if (!rider.recipientOtp || !/^\d{4}$/.test(rider.recipientOtp)) {
+        throw new Error('Missing generated rider recipient identity challenge');
+      }
       await page.goto('/');
       await submitFixturePassword(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
@@ -990,7 +993,7 @@ test.describe('rider delivery proof', () => {
       await expect(routeStop(page, rider)).toBeVisible();
       for (const other of drivers) await expect(routeStop(page, other)).toHaveCount(0);
       await readStop(page, rider, routeStop(page, rider));
-      const { photo, signature } = await captureDeliveryProof(page, handoverMode);
+      const { photo, signature } = await captureDeliveryProof(page, handoverMode, rider.recipientOtp);
       const [response] = await Promise.all([
         page.waitForResponse(rpc(proofRpc)),
         page.getByRole('button', { name: EN_STRINGS.pod.commit, exact: true }).click(),
@@ -1010,11 +1013,12 @@ test.describe('rider delivery proof', () => {
       const persisted = await proofState(rider);
       expect(persisted).toMatchObject({
         status: 'done', outcome: 'delivered', actor_user_id: rider.id,
-        proof: { scan: true, photo: true, sig: true },
+        proof: { scan: true, photo: true, sig: true, otp: true }, has_raw_otp: false,
         task_status: 'completed', shipment_status: 'delivered',
         task_event_id: receipt.task_event_id, decision_log_id: receipt.decision_log_id,
         signature_artifact_id: signature,
       });
+      expect(persisted.otp).toEqual(verifiedRecipientOtp);
       expect(persisted.artifact_ids?.slice().sort()).toEqual([photo, signature].sort());
       evidence.proof = persisted;
 

@@ -186,7 +186,7 @@ async function seed(db, values, stage) {
       shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
-    if (index === 1 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
+    if (index > 0 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
       stage('configure generated recipient identity challenge');
       const recipientOtp = String(randomInt(1000, 10_000));
       const { rowCount } = await db.query(
