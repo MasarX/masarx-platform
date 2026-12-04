@@ -2,45 +2,140 @@ name: Deploy staging
 
 'on':
   push:
-    tags: ['v*-rc.*']
-  workflow_dispatch:
-    inputs:
-      expected_sha:
-        description: Full release candidate commit SHA
-        type: string
-        required: true
+    tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+']
 
 permissions:
   contents: read
+
+concurrency:
+  group: deploy-stg
+  cancel-in-progress: false
+  queue: max
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
-  verify:
+  admit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: stg
+      deployment: false
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      deployments: write
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      target: ${{ steps.target.outputs.binding }}
+      receipt: ${{ steps.receipt.outputs.id }}
+      baseline: ${{ steps.baseline.outputs.sha }}
+    env: &stg-db-env
+      DEPLOY_ENV: stg
+      DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+    steps:
+      - &stg-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release tag and required CI check
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ONLY: 'true'
+        run: bash scripts/deploy/verify-release-tag.sh
+      - name: Guard staging database history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
+          DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
+          DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
+        run: node scripts/deploy/apply-guard.cjs
+      - name: Bind the configured staging project
+        id: target
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/deploy/stg-database.cjs bind
+      - &stg-install-cli
+        name: Install checksum-verified Supabase CLI
+        id: cli
+        run: bash scripts/deploy/stg-database.sh install
+      - name: Resolve the previous release migrations and config inputs
+        id: baseline
+        run: bash scripts/deploy/stg-database.sh previous
+      - name: Validate the linked migration inputs before reset
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
+        run: |
+          bash scripts/deploy/stg-database.sh prepare
+          bash scripts/deploy/stg-database.sh preflight
+      - name: Check empty Storage and record the cleanup obligation
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
+        run: node scripts/deploy/stg-database.cjs open
+
+  reset:
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: stg
+      deployment: false
     permissions:
       contents: read
-      checks: read
-      actions: read
-    uses: ./.github/workflows/verify-release-tag.yml
-    with:
-      candidate_only: true
+      deployments: write
+    env: *stg-db-env
+    steps:
+      - *stg-checkout
+      - *stg-install-cli
+      - name: Restore the admitted baseline and config inputs
+        env:
+          STG_BASELINE_SHA: ${{ needs.admit.outputs.baseline }}
+        run: |
+          : "${STG_BASELINE_SHA:?Missing admitted previous-release baseline}"
+          bash scripts/deploy/stg-database.sh previous
+      - name: Link the migration inputs to the admitted target
+        env: &admitted-db
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          STG_DATABASE_BINDING: ${{ needs.admit.outputs.target }}
+        run: bash scripts/deploy/stg-database.sh prepare
+      - name: Reset staging to an empty database
+        env: &cleanup-db
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          STG_DATABASE_BINDING: ${{ needs.admit.outputs.target }}
+          GH_TOKEN: ${{ github.token }}
+          STG_CLEANUP_ID: ${{ needs.admit.outputs.receipt }}
+        run: bash scripts/deploy/stg-database.sh reset
+      - name: Replay the previous release migrations
+        env: *admitted-db
+        run: bash scripts/deploy/stg-database.sh replay
 
   deploy:
-    needs: verify
+    needs: [admit, reset]
     permissions:
       actions: read
       checks: read
       contents: read
-    concurrency:
-      group: deploy-stg
-      cancel-in-progress: false
-      queue: max
     uses: ./.github/workflows/deploy.yml
     with:
       environment: stg
       mode: deploy
-      expected_sha: ${{ inputs.expected_sha }}
+      expected_sha: ${{ needs.admit.outputs.sha }}
+      stg_database_binding: ${{ needs.admit.outputs.target }}
 
   qualify-landing:
     needs: deploy
@@ -69,3 +164,45 @@ jobs:
         run: |
           printf 'Landing %s (%s), run %s attempt %s\n\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+  backup-restore:
+    needs: [admit, qualify-landing]
+    uses: ./.github/workflows/stg-backup.yml
+    with:
+      expected_sha: ${{ needs.admit.outputs.sha }}
+      stg_database_binding: ${{ needs.admit.outputs.target }}
+
+  wipe:
+    needs: [admit, reset, deploy, qualify-landing, backup-restore]
+    if: ${{ always() && needs.admit.outputs.receipt != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: stg
+      deployment: false
+    permissions:
+      contents: read
+      deployments: write
+    env: *stg-db-env
+    steps:
+      - *stg-checkout
+      - *stg-install-cli
+      - name: Link the database admitted to this run
+        id: link
+        env: *admitted-db
+        run: bash scripts/deploy/stg-database.sh prepare
+      - name: Clear authorized candidate data and settle the cleanup obligation
+        id: wipe
+        if: ${{ always() && steps.link.outcome == 'success' }}
+        env: *cleanup-db
+        run: bash scripts/deploy/stg-database.sh wipe
+      - name: Record the final staging wipe outcome
+        if: always()
+        env:
+          WIPE_OUTCOME: ${{ steps.wipe.outcome }}
+          STG_CLEANUP_ID: ${{ needs.admit.outputs.receipt }}
+        run: |
+          printf 'Final staging database wipe (%s, %s, attempt %s, record %s): %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$STG_CLEANUP_ID" "$WIPE_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$WIPE_OUTCOME" != success ]]; then
+            printf 'Staging remains held until the cleanup obligation is settled.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi

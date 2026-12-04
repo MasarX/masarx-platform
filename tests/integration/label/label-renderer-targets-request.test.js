@@ -27,7 +27,6 @@ if (
   !SUPABASE_ANON_KEY ||
   !STORAGE_ADMIN_KEY
 ) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('label renderer target requests', () => {
     test.skip('skipped: missing env', () => {});
   });

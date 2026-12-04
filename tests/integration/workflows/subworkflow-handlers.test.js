@@ -11,6 +11,7 @@ const pool = new Pool({
 });
 
 const describeIfDb = process.env.DATABASE_URL ? describe : describe.skip;
+// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded subworkflow scheduling polls.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const subWorkflowMigrationSql = readFileSync(
@@ -246,6 +247,7 @@ describeIfDb('Workflow sub-workflow handlers', () => {
     while (['pending', 'waiting'].includes(waitResult.status) && guard-- > 0) {
       if (waitResult.next_run_at) {
         const delayMs = Math.max(50, new Date(waitResult.next_run_at).getTime() - Date.now());
+        // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the next scheduled subworkflow run.
         await sleep(Math.min(delayMs, 1000));
       }
       await client.query(`SELECT progress_workflow_run($1::uuid)`, [parentRunId]);

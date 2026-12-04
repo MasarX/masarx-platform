@@ -489,7 +489,7 @@
         "description": "Authenticate to load your workflow context.",
         "methodLabel": "Sign-in method",
         "emailLabel": "Email",
-        "emailPlaceholder": "lhwmilsokgrmgptsihhuoljt@example.invalid",
+        "emailPlaceholder": "account@example.com",
         "passwordLabel": "Password",
         "submit": "Sign in",
         "submitting": "Signing in...",

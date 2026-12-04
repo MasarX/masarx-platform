@@ -386,5 +386,7 @@ test('production still has its dedicated tagged preflight and backup gate', () =
   expect(runbook).toContain('node scripts/deploy/require-production-preflight.cjs');
   expect(runbook).toContain('node scripts/deploy/check-supabase-backup.cjs');
   expect(workflow('release-on-tag').jobs.verify.uses).toBe('./.github/workflows/verify-release-tag.yml');
-  expect(workflow('verify-release-tag').jobs.verify.steps.some(step => step.run?.includes('require-ci-gate.sh'))).toBe(true);
+  const verifier = workflow('verify-release-tag').jobs.verify.steps.find(step => step.id === 'verify');
+  expect(verifier.run).toBe('bash scripts/deploy/verify-release-tag.sh');
+  expect(source('scripts/deploy/verify-release-tag.sh')).toContain('bash scripts/deploy/require-ci-gate.sh');
 });

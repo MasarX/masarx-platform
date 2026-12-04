@@ -1,4 +1,4 @@
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -36,6 +36,9 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
   Client.mockImplementation(() => db);
   const fetch = jest.spyOn(global, 'fetch').mockImplementation(async (url, request) => {
     const path = new URL(url).pathname;
+    if (path.endsWith('/secrets')) return Response.json([
+      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('stg').digest('hex') },
+    ]);
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
       ({ name: role, api_key: token({ role, ref: projectRef }) })));
     if (path.endsWith('/config/database/pooler')) {
@@ -192,12 +195,24 @@ test('only an opted-in caller can use the synthetic fixture on a bound staging r
     DEPLOY_TARGET_ENV: 'stg',
     GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
     GITHUB_EVENT_NAME: 'push',
+    GITHUB_REPOSITORY: 'fixture/repo',
+    GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/deploy-stg.yml@refs/tags/v1.2.3-rc.1',
+    GITHUB_RUN_ATTEMPT: '1',
+    NEXT_PUBLIC_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
+    STG_DATABASE_BINDING: createHash('sha256').update(projectRef).digest('hex'),
     STG_RELEASE_REF_PATTERN: '^refs/tags/v1[.]2[.]3-rc[.]1$',
   };
   const use = jest.fn();
   await expect(withDevFixture(staging, options, use)).rejects.toMatchObject({ code: EXIT.configuration });
   expect(fetch).not.toHaveBeenCalled();
+  const driftedRef = 'c'.repeat(20);
+  await expect(withDevFixture({
+    ...staging, SUPABASE_PROJECT_REF: driftedRef, NEXT_PUBLIC_SUPABASE_URL: 'https://' + driftedRef + '.supabase.co',
+  }, { ...options, allowStaging: true }, use)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(Client).not.toHaveBeenCalled();
   const receipt = await withDevFixture(staging, { ...options, allowStaging: true }, use);
+  expect(new URL(fetch.mock.calls[0][0]).pathname).toMatch(/\/secrets$/);
   expect(receipt).toMatchObject({ cleanupErrors: [], cleaned: true });
   expect(use).toHaveBeenCalledTimes(1);
 });

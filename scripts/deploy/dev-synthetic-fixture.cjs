@@ -4,6 +4,7 @@ const { join } = require('node:path');
 const supabase = require('../ops/workspace/supabase-api');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
+const { stagingTarget } = require('./stg-database.cjs');
 
 const insertSyntheticShipment = `INSERT INTO public.shipments
   (id, organization_id, client_id, tracking_number, sender_id, recipient_id, service_type, status)
@@ -182,6 +183,9 @@ async function withDevFixture(env, options, use) {
   requireFixture(env.GITHUB_ACTIONS === 'true' && allowedRef
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && supabase.isCanonicalSupabaseProjectRef(projectRef)
     && env.GITHUB_STEP_SUMMARY && !env.SUPABASE_MGMT_URL, exit.configuration);
+  if (allowStaging === true && env.DEPLOY_ENV === 'stg') {
+    await stagingTarget(env).catch(() => { throw new FixtureError(exit.configuration); });
+  }
   mask(env.SUPABASE_ACCESS_TOKEN, exit.configuration);
   mask(env.SUPABASE_DB_PASSWORD, exit.configuration);
   mask(projectRef, exit.configuration);

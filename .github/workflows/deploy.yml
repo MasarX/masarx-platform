@@ -32,6 +32,8 @@ name: Deploy dev
         default: deploy
       expected_sha:
         type: string
+      stg_database_binding:
+        type: string
 
 permissions:
   contents: read
@@ -688,9 +690,14 @@ jobs:
           MARKETING_TURNSTILE_SECRET_KEY: ${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}
           MARKETING_IP_HASH_SALT: ${{ secrets.MARKETING_IP_HASH_SALT }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.DEPLOY_ENV == 'dev' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ env.DEPLOY_ENV == 'stg' && vars.NEXT_PUBLIC_SUPABASE_URL || '' }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
         run: |
           set -euo pipefail
           : "${DEPLOY_ENV:?Deployment environment is required}"
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            node scripts/deploy/stg-database.cjs verify
+          fi
           if [[ ! "$MARKETING_TURNSTILE_SECRET_KEY" =~ [^[:space:]] ]]; then
             echo '::error::MARKETING_TURNSTILE_SECRET_KEY is required for the hosted Landing deploy.' >&2
             exit 1
@@ -1157,6 +1164,7 @@ jobs:
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
           if [[ "$DEPLOY_ENV" == stg ]]; then
             STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs console
+            printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
           fi
 
   console-v2:
@@ -1259,6 +1267,8 @@ jobs:
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
@@ -1380,6 +1390,7 @@ jobs:
           printf '%s' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture
           if [[ "$DEPLOY_ENV" == stg ]]; then
             STG_HEALTH_ORIGIN="$url" node scripts/deploy/stg-health.cjs portal
+            printf 'served_build_marker=%s\n' "$marker" >> "$GITHUB_OUTPUT"
           fi
 
   e2e-report:
@@ -1575,17 +1586,10 @@ jobs:
             node scripts/frontend/prune-landing-previews.js "$RUNNER_TEMP/pages-deploy.ndjson" || echo "::warning::preview prune skipped"
             exit
           fi
-          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/pages-deploy.ndjson" \
+          [[ "$CLOUDFLARE_PAGES_PROJECT_LANDING" =~ ^[a-z0-9-]+$ ]]
           tooling/apps/deploy/node_modules/.bin/wrangler pages deploy "$RUNNER_TEMP/landing-pages" \
-            --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true | tee "$RUNNER_TEMP/pages-deploy.log"
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          urls = re.findall(r'https://[a-zA-Z0-9.-]+\.pages\.dev', Path(os.environ['RUNNER_TEMP'], 'pages-deploy.log').read_text())
-          assert urls, 'Pages did not return a deployment URL'
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'url={urls[0]}\n')
-          PY
+            --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true
+          printf 'url=https://%s.%s.pages.dev\n' "$DEPLOY_ENV" "$CLOUDFLARE_PAGES_PROJECT_LANDING" >> "$GITHUB_OUTPUT"
       - name: Verify that staging serves the archived Landing index
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
         env:
@@ -1596,6 +1600,13 @@ jobs:
             echo '::error::Staging Landing index does not match the archived index.'
             exit 1
           fi
+          archived="$RUNNER_TEMP/landing-pages"
+          curl --fail --silent --show-error --max-time 15 --output "$RUNNER_TEMP/served-tracking" -- "$LANDING_URL/track/"
+          cmp -s "$archived/track/index.html" "$RUNNER_TEMP/served-tracking"
+          for asset in "$archived"/{app,content,runtime}.*.js; do
+            curl --fail --silent --show-error --max-time 15 --output "$RUNNER_TEMP/served-tracking" -- "$LANDING_URL/${asset##*/}"
+            cmp -s "$asset" "$RUNNER_TEMP/served-tracking"
+          done
       - name: Retain the staging Landing archive
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
@@ -1686,6 +1697,11 @@ jobs:
           environment = source['env'][deploy_env]
           config = {key: source[key] for key in ['name', 'main', 'compatibility_date']}
           config['name'] += '-' + deploy_env
+          triggers = source.get('triggers', {})
+          crons = triggers.get('crons')
+          if not isinstance(crons, list) or not crons or any(not isinstance(cron, str) or not cron.strip() for cron in crons):
+              raise SystemExit('::error::Ingress deployment requires a non-empty triggers.crons configuration.')
+          config['triggers'] = triggers
           config['workers_dev'] = environment.get('workers_dev', True)
           config['vars'] = {**source['vars'], **environment['vars']}
           config['vars']['CORS_ALLOW_ORIGIN'] = os.environ['CORS_ALLOW_ORIGIN']
@@ -1722,16 +1738,19 @@ jobs:
           python3 - <<'PY'
           import json, os, re
           from pathlib import Path
-          name = json.loads(Path('tooling/apps/api-ingress-worker/deploy.json').read_text())['name']
+          config = json.loads(Path('tooling/apps/api-ingress-worker/deploy.json').read_text())
+          name = config['name']
           records = Path(os.environ['RUNNER_TEMP'], 'ingress-deploy.ndjson').read_text().splitlines()
           targets = [
               target for entry in map(json.loads, records)
               if entry.get('type') == 'deploy' and entry.get('worker_name') == name
               for target in entry.get('targets', [])
           ]
-          if len(targets) != 1 or not re.fullmatch(rf'https://{re.escape(name)}\.[a-z0-9-]+\.workers\.dev', targets[0]):
-              raise SystemExit('::error::Wrangler staging targets must contain only the Worker workers.dev URL.')
-          url, = targets
+          origins = [target for target in targets if re.fullmatch(rf'https://{re.escape(name)}\.[a-z0-9-]+\.workers\.dev', target)]
+          schedules = [f'schedule: {cron}' for cron in config['triggers']['crons']]
+          if len(origins) != 1 or sorted(targets) != sorted(origins + schedules):
+              raise SystemExit('::error::Wrangler staging targets must match the Worker workers.dev URL and configured schedules.')
+          url, = origins
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'url={url}\n')
           PY
@@ -1877,8 +1896,42 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  stg-release-journeys:
+    needs: [console, console-v2-stg, portal, landing-stg, ingress]
+    if: inputs.environment == 'stg' && inputs.mode == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: stg
+      deployment: false
+    outputs:
+      staging_healthy: ${{ steps.verify-journeys.outcome == 'success' }}
+    steps:
+      - *console-v2-checkout
+      - *console-v2-node
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install lockfile-selected Chromium
+        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - name: Verify signed-in staging journeys and the published tracking result
+        id: verify-journeys
+        env:
+          DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
+          CONSOLE_PREVIEW_ORIGIN: ${{ needs.console.outputs.preview_origin }}
+          PORTAL_PREVIEW_ORIGIN: ${{ needs.portal.outputs.preview_origin }}
+          CONSOLE_BUILD_MARKER: ${{ needs.console.outputs.served_build_marker }}
+          PORTAL_BUILD_MARKER: ${{ needs.portal.outputs.served_build_marker }}
+          STG_CONSOLE_HEALTH_BYPASS: ${{ secrets.STG_CONSOLE_HEALTH_BYPASS }}
+          STG_PORTAL_HEALTH_BYPASS: ${{ secrets.STG_PORTAL_HEALTH_BYPASS }}
+          LANDING_URL: ${{ needs['landing-stg'].outputs.url }}
+        run: node scripts/ci-hosted/stg-journeys.mjs
+
   summary:
-    needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof]
+    needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof, stg-release-journeys]
     if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}
