@@ -5302,7 +5302,7 @@ export function WorkflowTemplateStepsBuilder({
                               tone="warning"
                               className="px-2 py-0.5 text-xs"
                             >
-                              {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                              {t("overlaps.badge", { count: resolvedOverlapCount })}
                             </Badge>
                           </a>
                         ) : (
@@ -5310,7 +5310,7 @@ export function WorkflowTemplateStepsBuilder({
                             tone="warning"
                             className="px-2 py-0.5 text-xs"
                           >
-                            {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                            {t("overlaps.badge", { count: resolvedOverlapCount })}
                           </Badge>
                         )
                       ) : null}

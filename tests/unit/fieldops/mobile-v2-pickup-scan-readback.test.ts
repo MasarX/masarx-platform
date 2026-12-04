@@ -194,6 +194,11 @@ function collectNodeProps(node: React.ReactNode): NodeProps[] {
   if (typeof node === "object" && "props" in node) {
     const props = (node as { readonly props?: NodeProps }).props;
     if (props === undefined) return [];
+    const { MobileV2ScanPolicyFeedback } =
+      require("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback") as typeof import("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback");
+    if (React.isValidElement<Parameters<typeof MobileV2ScanPolicyFeedback>[0]>(node) && node.type === MobileV2ScanPolicyFeedback) {
+      return collectNodeProps(MobileV2ScanPolicyFeedback(node.props));
+    }
     return [props, ...collectNodeProps(props.children)];
   }
   return [];
@@ -219,11 +224,20 @@ describe("pickup detail actions", () => {
     onAddManually?: () => void;
     scanPolicyLoading?: boolean;
     scanPolicyFailed?: boolean;
+    retrying?: boolean;
     onRetryScanPolicy?: () => void;
   }) {
     const { MobileV2PickupDetailScreen } =
       require("../../../apps/fieldops/src/mobile-v2-pickup-detail-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-pickup-detail-screen");
-    return collectNodeProps(MobileV2PickupDetailScreen({ theme: MOBILE_V2_THEMES.hivis, pickup, ...handlers }));
+    const { scanPolicyLoading, scanPolicyFailed, onRetryScanPolicy, retrying, ...actions } = handlers;
+    const scanPolicyNotice = actions.onScanParcel === undefined && (scanPolicyLoading || scanPolicyFailed)
+      ? {
+          status: scanPolicyFailed ? "failed" as const : "pending" as const,
+          onRetry: onRetryScanPolicy ?? (() => {}),
+          retrying: retrying === true,
+        }
+      : undefined;
+    return collectNodeProps(MobileV2PickupDetailScreen({ theme: MOBILE_V2_THEMES.hivis, pickup, scanPolicyNotice, ...actions }));
   }
 
   test("hides Add manually without the manual-entry policy and shows it with", () => {
@@ -242,15 +256,21 @@ describe("pickup detail actions", () => {
   });
 
   // 7da15c7 has none of these catalog keys and renders no reason, so each test below fails there.
-  const reasonTexts = () => [en.scanPolicyLoading, en.scanPolicyFailed, en.scanNotAllowed, en.scanPolicyRetry];
+  const reasonTexts = () => [en.scanPolicyRetrying, en.scanPolicyFailed, en.scanNotAllowed, en.scanPolicyRetry];
   const textNode = (nodes: NodeProps[], text: string) => nodes.find((n) => n.children === text);
 
-  test("says the scan policy is loading, as a polite status, with no retry", () => {
+  test("blocks scans during a pending policy load and offers a polite status and Retry", () => {
     expect(reasonTexts().every((text) => typeof text === "string" && text.length > 0)).toBe(true);
-    const nodes = render({ scanPolicyLoading: true, onRetryScanPolicy: () => {} });
+    const onRetryScanPolicy = jest.fn();
+    const nodes = render({ scanPolicyLoading: true, onRetryScanPolicy });
     expect(textNode(nodes, en.scanParcelBarcode)?.disabled).toBe(true);
-    expect(textNode(nodes, en.scanPolicyLoading)?.politeness).toBe("polite");
-    expect(textNode(nodes, en.scanPolicyRetry)).toBeUndefined();
+    expect(textNode(nodes, "Scan settings unavailable")?.politeness).toBe("polite");
+    const retry = textNode(nodes, "Retry");
+    expect(retry?.disabled).not.toBe(true);
+    retry?.onPress?.();
+    expect(onRetryScanPolicy).toHaveBeenCalledTimes(1);
+    const waiting = render({ scanPolicyLoading: true, retrying: true, onRetryScanPolicy });
+    expect(textNode(waiting, "Retry")?.disabled).toBe(true);
   });
 
   test("says the scan policy failed, as an assertive status, and Retry refetches it", () => {
@@ -296,12 +316,16 @@ describe("pickup scan wiring", () => {
 
   test("scan and manual add open the scan sheet for the pickup; manual add needs the policy", () => {
     expect(screen).toMatch(/onAddManually=\{stopScanModes\.includes\("manual_entry"\) \? \(\) => \{[^}]*setStopScanPickup\(\{ id: p\.id, mode: "manual_entry" \}\);\s*setStopScanSheetOpen\(true\);/);
-    expect(screen).toMatch(/onScanParcel=\{mobileV2StopScanTapTarget\(stopScanModes\) === "scan_sheet" \? \(\) => \{[^}]*setStopScanPickup\(\{ id: p\.id \}\);/);
+    expect(screen).toMatch(/onScanParcel=\{stopScanTarget === "scan_sheet" \? \(\) => \{\s*setStopScanStatus\(null\);\s*setStopScanPickup\(\{ id: p\.id \}\);\s*setStopScanSheetOpen\(true\);\s*\} : undefined\}/);
   });
 
   test("the pickup screen gets the scan policy state and its refetch", () => {
     // 7da15c7 passes neither, so a failed policy load has no Retry.
-    expect(screen).toMatch(/scanPolicyLoading=\{scanPolicyQuery\.isPending\}\s*scanPolicyFailed=\{scanPolicyQuery\.isError\}\s*onRetryScanPolicy=\{\(\) => \{ void scanPolicyQuery\.refetch\(\); \}\}/);
+    const feedback = fs.readFileSync(path.join(__dirname, "../../../apps/fieldops/src/mobile-v2-scan-policy-feedback.tsx"), "utf8");
+    expect(screen).toMatch(/useMobileV2ScanPolicyControls\(scanPolicyQuery, stopScanPlatform, online, scanPolicyScope\);/);
+    expect(screen).toMatch(/scanPolicyNotice=\{scanPolicyNotice\}\s*onAddManually=/);
+    expect(feedback).toMatch(/query\.refetch\(\{ cancelRefetch: false \}\)/);
+    expect(feedback).toMatch(/onPress=\{notice\.onRetry\} disabled=\{notice\.retrying\}/);
   });
 
   test("the pickup write reads back through resolve_fieldops_pickups_v1 and shows its count", () => {
@@ -315,7 +339,7 @@ describe("pickup scan copy", () => {
   test("has Arabic for the new pickup scan text", () => {
     const en = getStrings("en").pickupDetail;
     const ar = getStrings("ar").pickupDetail;
-    for (const key of ["scanPicked", "scanNotCounted", "scanPolicyLoading", "scanPolicyFailed", "scanPolicyRetry", "scanNotAllowed"] as const) {
+    for (const key of ["scanPicked", "scanNotCounted", "scanPolicyRetrying", "scanPolicyFailed", "scanPolicyRetry", "scanNotAllowed"] as const) {
       expect(ar[key]).toMatch(/[؀-ۿ]/);
       expect(ar[key]).not.toBe(en[key]);
     }
