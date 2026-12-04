@@ -79,6 +79,7 @@ const DESIGN_ANCHORS: ReadonlyArray<readonly [string, string]> = Object.freeze([
 test("design — scroll + capture each anchor", async ({ page }) => {
   await page.goto(DESIGN_URL, { waitUntil: "networkidle", timeout: 60_000 });
   // Babel-standalone needs time to compile + render the React canvas.
+  // eslint-disable-next-line no-restricted-syntax -- Design capture needs the separate prototype to render before capture. See #1417.
   await page.waitForTimeout(5000);
   // Block screenshot until every Geist + Geist Mono weight is fully loaded
   // (canvas.html pulls them from Google Fonts via <link>). `.ready` alone
@@ -110,6 +111,7 @@ test("design — scroll + capture each anchor", async ({ page }) => {
       continue;
     }
     await locator.scrollIntoViewIfNeeded({ timeout: 5_000 });
+    // eslint-disable-next-line no-restricted-syntax -- Keep the existing prototype modal capture timing. See #1417.
     await page.waitForTimeout(400);
     // Find the inner phone artboard (380×780 frame). The `ab()` helper
     // typically wraps content in a centered phone card; look for the

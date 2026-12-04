@@ -103,6 +103,7 @@ function openDb() {
       console.warn(
         `[day1-load] runtime db open retry ${attempt}/${DAY1_RUNTIME_DB_CONNECT_RETRY_ATTEMPTS} after max-clients; sleep_ms=${DAY1_RUNTIME_DB_CONNECT_RETRY_SLEEP_MS}`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded load-test database connection attempts.
       sleep(DAY1_RUNTIME_DB_CONNECT_RETRY_SLEEP_MS / 1000);
     }
   }
@@ -151,6 +152,7 @@ function runTeardownQueryWithRetry(text, ...values) {
       console.warn(
         `[day1-load] teardown db retry ${attempt}/${DAY1_TEARDOWN_DB_RETRY_ATTEMPTS} after max-clients; sleep_ms=${DAY1_TEARDOWN_DB_RETRY_SLEEP_MS}`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded load-test fixture cleanup attempts.
       sleep(DAY1_TEARDOWN_DB_RETRY_SLEEP_MS / 1000);
     } finally {
       try {
@@ -456,6 +458,7 @@ export function setup() {
       console.warn(
         `[day1-load] setup db retry ${attempt}/${DAY1_SETUP_DB_RETRY_ATTEMPTS} after max-clients; sleep_ms=${DAY1_SETUP_DB_RETRY_SLEEP_MS}`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded load-test fixture setup attempts.
       sleep(DAY1_SETUP_DB_RETRY_SLEEP_MS / 1000);
     } finally {
       try {
@@ -480,6 +483,7 @@ export default function (data) {
   if (tenants.length === 0) {
     operationErrors.add(1);
     check(false, { 'tenant pool available': () => false });
+    // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated load workload when its fixture is unavailable.
     sleep(Math.max(0.05, DAY1_ITER_SLEEP_MS / 1000));
     return;
   }
@@ -610,6 +614,7 @@ export default function (data) {
             break;
           }
           if (attempt < labelRetryAttempts) {
+            // eslint-disable-next-line no-restricted-syntax -- Apply configured retry spacing in the dedicated label load workload.
             sleep(computeLabelRetrySleepMs(attempt, labelPressurePolicy) / 1000);
           } else {
             logLabelFailure(attempt, response, body);
@@ -633,6 +638,7 @@ export default function (data) {
     }
   }
 
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated load workload at its configured iteration rate.
   sleep(Math.max(0.05, DAY1_ITER_SLEEP_MS / 1000));
 }
 
