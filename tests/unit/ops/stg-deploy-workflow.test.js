@@ -314,8 +314,9 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     for (const file of ['wrangler.toml', 'src/index.mjs']) {
       copyFileSync(join(root, worker, file), join(directory, worker, file));
     }
-    const stgConfig = readFileSync(join(directory, worker, 'wrangler.toml'), 'utf8')
-      .split('[env.stg]')[1].split('[env.stg.vars]')[0];
+    const configPath = join(directory, worker, 'wrangler.toml');
+    const source = readFileSync(configPath, 'utf8');
+    const stgConfig = source.split('[env.stg]')[1].split('[env.stg.vars]')[0];
     expect(stgConfig).not.toMatch(/\b(?:route|routes)\s*=/);
 
     const refs = { dev: 'd'.repeat(20), stg: 's'.repeat(20) };
@@ -340,6 +341,17 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
       expect(existsSync(refusedOutput)).toBe(false);
       expect(existsSync(join(directory, worker, 'deploy.json'))).toBe(false);
     }
+
+    for (const triggers of ['', '[triggers]\ncrons = []\n']) {
+      writeFileSync(configPath, source.replace(/\[triggers\][\s\S]*?(?=\n\[vars\])/, triggers));
+      for (const target of ['dev', 'stg']) {
+        const result = runPython(prepare, prepareEnv(target), directory);
+        expect(result.status).toBe(1);
+        expect(result.stderr.trim()).toBe('::error::Ingress deployment requires a non-empty triggers.crons configuration.');
+        expect(existsSync(join(directory, worker, 'deploy.json'))).toBe(false);
+      }
+    }
+    writeFileSync(configPath, source);
 
     const render = target => {
       const result = runPython(prepare, prepareEnv(target), directory);

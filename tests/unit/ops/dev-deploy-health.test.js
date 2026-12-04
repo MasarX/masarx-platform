@@ -341,6 +341,46 @@ test('restores the replaced Worker version only while the failed candidate is st
 });
 
 test.each([
+  { crons: ['* * * * *'], verified: true },
+  { crons: [], verified: false },
+])('checks the active ingress version and its published cron schedules ($crons)', async ({ crons, verified }) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const key = 'fixture-key';
+  const { env, receipt } = publicationFixture('ingress', {
+    name: 'ingress-dev', previous, candidate, origin, path: '/healthz',
+    previousCrons: [], expectedCrons: ['* * * * *'],
+  }, key);
+  const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
+  const response = result => Response.json({ success: true, result });
+  const schedules = { schedules: crons.map(cron => ({ cron })) };
+  const request = jest.spyOn(global, 'fetch')
+    .mockResolvedValueOnce(response(version(candidate)))
+    .mockResolvedValueOnce(response(schedules));
+  if (verified) {
+    request.mockResolvedValueOnce(new Response('healthy'));
+  } else {
+    request.mockResolvedValueOnce(response(version(candidate)))
+      .mockResolvedValueOnce(response(schedules))
+      .mockResolvedValueOnce(response({}))
+      .mockResolvedValueOnce(response(version(previous)));
+  }
+
+  const log = { log: jest.fn(), error: jest.fn() };
+  await expect(runHealth({
+    ...env, INGRESS_PUBLICATION: receipt,
+    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_API_TOKEN: key,
+  }, log)).resolves.toBe(verified);
+  expect(request.mock.calls.slice(0, 2).map(([url, options]) => [
+    new URL(url).pathname.split('/').slice(-2).join('/'), options.method,
+  ])).toEqual([['ingress-dev/deployments', 'GET'], ['ingress-dev/schedules', 'GET']]);
+  expect(log.log.mock.calls.flat()).toEqual(verified
+    ? ['ingress cron-schedules=verified', 'ingress health=passed']
+    : ['ingress rollback=restored']);
+  expect(log.error.mock.calls.flat()).toEqual(verified ? [] : ['ingress health=failed reason=ingress-schedule-mismatch']);
+});
+
+test.each([
   { previousCrons: [] },
   { previousCrons: ['0 * * * *', '15 * * * *'] },
 ])('restores ingress schedules before rolling back a tagged partial publication ($previousCrons)', async ({ previousCrons }) => {

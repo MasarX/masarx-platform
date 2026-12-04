@@ -125,6 +125,24 @@ async function workerCrons(cf) {
   return schedules.map(({ cron }) => cron).sort();
 }
 
+async function checkIngressSchedules({ candidate, expectedCrons }, cf) {
+  if (!workerVersion.test(candidate) || !expectedCrons?.length) {
+    throw new HealthCheckFailure('missing-ingress-schedule-evidence');
+  }
+  let active;
+  let crons;
+  try {
+    active = await activeWorkerVersion(cf);
+    crons = await workerCrons(cf);
+  } catch {
+    throw new HealthCheckFailure('ingress-schedule-readback-failed');
+  }
+  if (active !== candidate) throw new HealthCheckFailure('ingress-version-mismatch');
+  if (JSON.stringify(crons) !== JSON.stringify(expectedCrons)) {
+    throw new HealthCheckFailure('ingress-schedule-mismatch');
+  }
+}
+
 async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
   const active = await activeWorkerVersion(cf);
   if (active !== previous) {
@@ -152,7 +170,8 @@ async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
 
 async function publishIngress(env) {
   const config = 'tooling/apps/api-ingress-worker/deploy.json';
-  const { name } = JSON.parse(readFileSync(config, 'utf8'));
+  const { name, triggers } = JSON.parse(readFileSync(config, 'utf8'));
+  const expectedCrons = [...triggers.crons].sort();
   if (!name.endsWith('-dev')) throw new Error('Expected dev ingress Worker');
   const token = env.CLOUDFLARE_API_TOKEN;
   const cf = workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token);
@@ -173,7 +192,9 @@ async function publishIngress(env) {
     .map(line => JSON.parse(line)).find(entry => entry.type === 'deploy' && entry.worker_name === name);
   const origin = record?.targets?.find(target => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(target));
   if (workerVersion.test(record?.version_id)) {
-    recordPublication('ingress', { ...publication, candidate: record.version_id, origin, path: '/healthz' }, token, env);
+    recordPublication('ingress', {
+      ...publication, candidate: record.version_id, origin, path: '/healthz', expectedCrons,
+    }, token, env);
   }
   if (deploy.status !== 0 || !origin || !workerVersion.test(record?.version_id)) {
     throw new Error('Dev ingress publication failed');
@@ -213,6 +234,10 @@ async function runHealth(env = process.env, log = console) {
     rollback.push({ surface, publication, restore });
     if (deployFailed) return;
     try {
+      if (surface === 'ingress') {
+        await checkIngressSchedules(publication, workerApi(publication.name, workers.ingress[1], token));
+        log.log('ingress cron-schedules=verified');
+      }
       await checkHealth(publication);
       log.log(`${surface} health=passed`);
     } catch (error) {
