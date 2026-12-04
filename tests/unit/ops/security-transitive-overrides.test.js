@@ -32,7 +32,7 @@ describe('security transitive overrides', () => {
     expect(root.overrides['js-yaml@^4.0.0']).toBe('4.3.2');
     expect(root.overrides['nx@22.7.12']['smol-toml']).toBe('1.9.0');
     expect(root.overrides['fast-uri']).toBe('3.1.9');
-    expect(root.overrides['node-forge']).toBe('1.4.3');
+    expect(root.overrides['node-forge']).toBe('1.4.4');
     expect(root.overrides['zod@^4.0.0']).toBe('4.6.7');
     expect(root.overrides).not.toHaveProperty('zod');
     expect(root.overrides.uuid).toBe('11.1.1');
