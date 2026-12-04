@@ -4,7 +4,6 @@ const { execFileSync } = require('node:child_process');
 const gates = ['typecheck', 'unit', 'ui'];
 const state = value => Object.fromEntries(gates.map(gate => [gate, value]));
 const sharedInputs = [
-  /^\.nvmrc$/,
   /^tests\/integration\//,
   /^(?:\.github|scripts\/ci-hosted|config|packages)\/|(?:^|\/)\.yarn\//,
   /(?:^|\/)(?:[^/]*manifest[^/]*\.(?:jsonc?|ya?ml|toml|xml)|(?:package|project|deno|composer)\.jsonc?|[^/]+\.webmanifest)$/i,
