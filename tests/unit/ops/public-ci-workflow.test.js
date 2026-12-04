@@ -137,8 +137,6 @@ unzip() { printf 'unpacked\n'; }
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
     expect(jobs.unit.strategy.matrix.shard)
       .toBe("${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}");
-    expect(jobs.unit.steps.find(step => step.name === 'Run subject')['timeout-minutes'])
-      .toBe("${{ github.event_name == 'merge_group' && 8 || 5 }}");
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.strategy).toBeUndefined();
     expect(jobs.ui.env?.JEST_SHARD).toBeUndefined();
@@ -468,7 +466,11 @@ unzip() { printf 'unpacked\n'; }
     expect(Object.keys(step_p95_seconds).length).toBeGreaterThan(0);
     for (const [name, stepP95] of Object.entries(step_p95_seconds)) {
       const step = job.steps.find(candidate => candidate.name === name);
-      expect(step['timeout-minutes']).toBe(Math.ceil(stepP95 * 1.25 / 60));
+      const measuredLimit = Math.ceil(stepP95 * 1.25 / 60);
+      const limit = jobId === 'unit' && name === 'Run subject'
+        ? `\${{ github.event_name == 'merge_group' && 8 || ${measuredLimit} }}`
+        : measuredLimit;
+      expect(step['timeout-minutes']).toBe(limit);
     }
   });
 
