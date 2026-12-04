@@ -677,7 +677,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     loaderSessionReady: "جلسة عامل التحميل جاهزة - الرصيف {bay}",
     noActiveShift: "لا توجد وردية سائق نشطة على هذا الجهاز.",
     activeShift: "الوردية نشطة",
-    shiftOpenedAt: "بدأت في",
+    shiftOpenedAt: "بدأت في {time}",
     startShift: "بدء الوردية",
     endShift: "إنهاء الوردية",
     taskVisibility: "ظهور المهام",

@@ -9,7 +9,7 @@ import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type V
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsDateTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
@@ -68,7 +68,7 @@ export interface MobileV2LoaderSessionPanel {
 export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
-  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  /** Organization time zone (`me.timezone` from ui_me_v1) for the shift start time and for dates from 7 days on; UTC when null. */
   readonly timeZone?: string | null;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
@@ -331,7 +331,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     >
                       {props.driverShift.activeOpsSessionId !== null
                         ? shiftOpenedAt
-                          ? t.shiftActiveSince.replace("{time}", () => shiftOpenedAt)
+                          ? t.shiftActiveSince.replace("{time}", () => formatFieldOpsDateTime(shiftOpenedAt, locale, props.timeZone))
                           : t.activeShift
                         : t.noActiveShift}
                     </Text>
