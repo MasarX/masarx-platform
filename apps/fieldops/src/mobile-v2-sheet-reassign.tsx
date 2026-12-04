@@ -5,8 +5,8 @@
 // text reason field is required so dispatch can audit.
 
 import * as React from "react";
-import { formatFieldOpsCount } from "./i18n";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+import { formatFieldOpsCount, formatFieldOpsMessage } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import {
   Pressable,
   Text as NativeText,
@@ -20,6 +20,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { FxAvatar, FxButton, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -78,21 +79,23 @@ export function MobileV2ReassignSheet(
   props: MobileV2ReassignSheetProps,
 ): React.ReactElement {
   const { theme, candidates } = props;
-  const locale = useOptionalMobileV2Theme()?.locale;
+  const strings = useMobileV2Strings();
+  const locale = strings.localeCode;
+  const copy = strings.sheets.reassign;
   const showReason = props.showReason !== false;
   // When the reason field is hidden (design-parity flow), the CTA is gated
   // on driver selection alone — dispatch captures the reason post-handoff.
   const ready =
     props.selectedDriverId !== null &&
     (!showReason || props.reasonText.trim().length > 2);
-  const subtitle = props.subtitle ?? `${props.stopRef} · pick a nearby driver`;
+  const subtitle = props.subtitle ?? copy.subtitle.replace("{stop}", () => props.stopRef);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Reassign stop"
+      title={copy.title}
       subtitle={subtitle}
       style={props.style}
       primary={
@@ -108,9 +111,9 @@ export function MobileV2ReassignSheet(
           icon="user"
           disabled={!ready}
           onPress={props.onConfirm}
-          accessibilityLabel="Send reassignment to dispatch"
+          accessibilityLabel={copy.sendA11y}
         >
-          Send request to dispatch
+          {copy.send}
         </FxButton>
       }
     >
@@ -122,7 +125,7 @@ export function MobileV2ReassignSheet(
               key={d.id}
               onPress={() => props.onSelectDriver(d.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select driver ${d.name}`}
+              accessibilityLabel={formatFieldOpsMessage(locale, copy.selectA11y, { driver: d.name })}
               accessibilityState={{ selected: on }}
               style={{
                 flexDirection: "row",
@@ -155,11 +158,13 @@ export function MobileV2ReassignSheet(
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {d.id} · {d.distanceKm.toFixed(1)} km away · {formatFieldOpsCount(locale, "remainingStops", d.capacityLeft)}
+                  {d.id} · {formatFieldOpsMessage(locale, copy.distance, {
+                    distance: formatNumber(STATIC_NUMERAL_SYSTEM, d.distanceKm, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+                  })} · {formatFieldOpsCount(locale, "remainingStops", d.capacityLeft)}
                 </Text>
               </FxCol>
               <FxChip theme={theme} dense tone="info">
-                ETA +{d.etaMin}m
+                {formatFieldOpsMessage(locale, copy.eta, { minutes: d.etaMin })}
               </FxChip>
             </Pressable>
           );
@@ -177,12 +182,12 @@ export function MobileV2ReassignSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              Reason for reassignment
+              {copy.reasonPrompt}
             </Text>
             <TextInput
               value={props.reasonText}
               onChangeText={props.onReasonChange}
-              placeholder="Why are you handing this off?"
+              placeholder={copy.reasonPlaceholder}
               placeholderTextColor={theme.muted}
               multiline
               numberOfLines={3}
@@ -225,7 +230,7 @@ export function MobileV2ReassignSheet(
               flex: 1,
             }}
           >
-            Dispatch must approve before the customer is notified.
+            {copy.dispatchHint}
           </Text>
         </View>
       ) : null}

@@ -7173,6 +7173,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <MobileV2IncidentSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={incidentSheetOpen}
         onClose={() => {
           setIncidentSheetOpen(false);
@@ -7231,7 +7232,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   incidentStatement,
                 )
               ) {
-                const message = "Incident saved, but latest confirmation did not match yet";
+                const message = strings.sheets.incident.readbackMismatch;
                 setIncidentVerifiedReadback(null);
                 setIncidentReadbackError(message);
                 setToast({
@@ -7245,8 +7246,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 id: `inc-${Date.now()}`,
                 message:
                   picked.severity === "high"
-                    ? "Incident filed - dispatcher paged"
-                    : "Incident report filed",
+                    ? strings.sheets.incident.filedUrgent
+                    : strings.sheets.incident.filed,
                 kind: picked.severity === "high" ? "danger" : "success",
               });
               setIncidentVerifiedReadback(isShowcase ? null : matchedReadback);
@@ -7255,7 +7256,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Incident report failed");
+              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, strings.sheets.incident.failed);
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({
@@ -7318,6 +7319,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <MobileV2DamageHoldSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={damageHoldSheetOpen}
         onClose={() => {
           setDamageHoldSheetOpen(false);

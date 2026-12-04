@@ -13,6 +13,8 @@ import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useMobileV2Strings } from "./mobile-v2-theme-context";
+import { formatFieldOpsMessage } from "./i18n";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -72,14 +74,16 @@ function chipToneForStatus(s: MobileV2PermissionStatus): FxChipTone {
   return s === "granted" ? "success" : s === "pending" ? "warning" : "danger";
 }
 
-function chipLabelForStatus(s: MobileV2PermissionStatus): string {
-  return s === "granted" ? "Granted" : s === "pending" ? "Tap to allow" : "Denied";
+function chipLabelForStatus(s: MobileV2PermissionStatus, copy: { readonly granted: string; readonly pending: string; readonly denied: string }): string {
+  return copy[s];
 }
 
 export function MobileV2PermissionsSheet(
   props: MobileV2PermissionsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const strings = useMobileV2Strings();
+  const copy = strings.sheets.permissions;
   const helperEnabled = props.helperEnabled !== false;
 
   return (
@@ -87,8 +91,8 @@ export function MobileV2PermissionsSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Permissions"
-      subtitle="Required for field work · review or remediate"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
@@ -113,7 +117,7 @@ export function MobileV2PermissionsSheet(
               key={it.id}
               onPress={interactive ? () => props.onRequest(it.id) : undefined}
               accessibilityRole="button"
-              accessibilityLabel={`${it.label} permission · ${chipLabelForStatus(it.status)}`}
+              accessibilityLabel={formatFieldOpsMessage(strings.localeCode, copy.itemA11y, { permission: it.label, status: chipLabelForStatus(it.status, copy) })}
               accessibilityState={{ disabled: !interactive }}
               style={{
                 flexDirection: "row",
@@ -168,11 +172,11 @@ export function MobileV2PermissionsSheet(
                     fontFamily: it.description ? MOBILE_V2_FONT_SANS : MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {it.description ?? (it.required ? "Required" : "Optional")}
+                  {it.description ?? (it.required ? copy.required : copy.optional)}
                 </Text>
               </FxCol>
               <FxChip theme={theme} tone={tone} dense>
-                {chipLabelForStatus(it.status)}
+                {chipLabelForStatus(it.status, copy)}
               </FxChip>
             </Pressable>
           );
@@ -189,7 +193,7 @@ export function MobileV2PermissionsSheet(
                 flex: 1,
               }}
             >
-              Denied permissions can be re-enabled from the device Settings app.
+              {copy.helper}
             </Text>
           </FxRow>
         ) : null}
