@@ -434,6 +434,31 @@ unzip() { printf 'unpacked\n'; }
     ]);
   });
 
+  test('checks the workflow commit immediately after checkout in each public PR code job', () => {
+    const guard = workflow.jobs['append-only'].steps[1];
+    expect(guard).toMatchObject({ id: 'pr-workflow-checkout', if: "github.event_name == 'pull_request'" });
+    expect(guard['continue-on-error']).toBeUndefined();
+    for (const job of ['append-only', 'lint', 'unit', 'ui']) {
+      const [first, second] = workflow.jobs[job].steps;
+      expect(first.uses).toMatch(checkout);
+      expect(second).toEqual(guard);
+    }
+
+    const cwd = path.resolve(workflowDir, '../..');
+    const checkoutHead = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd, encoding: 'utf8', timeout: 5000 });
+    expect(checkoutHead.status).toBe(0);
+    const head = checkoutHead.stdout.trim();
+    const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+    const run = sha => spawnSync(bash, ['--noprofile', '--norc', '-eo', 'pipefail', '-s'], {
+      cwd, input: guard.run, env: { ...process.env, BASH_ENV: '', GITHUB_WORKFLOW_SHA: sha },
+      encoding: 'utf8', timeout: 5000, windowsHide: true,
+    });
+    expect(run(head).status).toBe(0);
+    const mismatch = run('0'.repeat(40));
+    expect(mismatch.status).toBe(1);
+    expect(mismatch.stdout).toContain(`PR checkout ${head} differs from workflow commit`);
+  });
+
   test('binds Auth stack proof scripts to the workflow commit', () => {
     const file = 'console-v2-auth-stack.yml';
     const { steps } = readWorkflow(file).jobs.stack;

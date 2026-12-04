@@ -222,6 +222,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - &verify_pr_workflow_checkout
+        name: Verify PR checkout matches the workflow commit
+        id: pr-workflow-checkout
+        if: github.event_name == 'pull_request'
+        run: |
+          head=$(git rev-parse --verify HEAD)
+          if [[ "$head" != "${GITHUB_WORKFLOW_SHA:?Missing workflow SHA}" ]]; then
+            printf '::error::PR checkout %s differs from workflow commit %s.\n' "$head" "$GITHUB_WORKFLOW_SHA"
+            exit 1
+          fi
       - *timing_begin
       - name: Select affected jobs with base code
         id: changes
@@ -320,6 +330,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Fetch lint base
         if: github.event_name != 'schedule'
@@ -440,6 +451,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Detect subject
         id: subject
@@ -513,6 +525,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Detect Jest subject
         id: jest
