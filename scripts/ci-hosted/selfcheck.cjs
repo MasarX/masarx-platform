@@ -11,7 +11,7 @@ const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select } = require('./changes.cjs');
+const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -362,6 +362,34 @@ assert.deepEqual(changedPaths(base, (command, args) => {
 assert.throws(() => changedPaths('HEAD'));
 assert.throws(() => changedPaths(base, () => Buffer.from('truncated')), /Incomplete/);
 assert.throws(() => changedPaths(base, () => Buffer.from([255, 0])));
+
+const fieldopsSource = 'apps/fieldops/src/mobile-v2-route-screen.tsx';
+const consoleV2Source = 'apps/console-v2/src/synthetic.tsx';
+const fieldopsOnly = [fieldopsSource, 'tests/unit/fieldops/mobile-v2-screen-digits.test.ts', 'DESIGN.md'];
+assert.equal(selectConsoleV2Vitest(fieldopsOnly), false, 'isolated FieldOps diff');
+assert.equal(selectConsoleV2Vitest(), true, 'unavailable diff');
+for (const event of ['merge_group', 'push', 'schedule', 'workflow_dispatch']) {
+  assert.equal(selectConsoleV2Vitest(fieldopsOnly, event), true, event);
+}
+for (const [change, paths] of [
+  ['change Console V2', [consoleV2Source]],
+  ['delete Console V2', ['apps/console-v2/public/removed.svg']],
+  ['rename into Console V2', [fieldopsSource, consoleV2Source]],
+  ['rename out of Console V2', [consoleV2Source, fieldopsSource]],
+]) {
+  const files = changedPaths(base, () => Buffer.from(`${paths.join('\0')}\0`));
+  assert.equal(selectConsoleV2Vitest(files), true, change);
+}
+for (const file of [
+  'apps/console-v2/src/test/setup.ts', 'apps/console-v2/vitest.config.ts',
+  'packages/api/src/synthetic.ts', 'packages/auth/src/synthetic.ts',
+  'packages/config/src/synthetic.ts', 'packages/ui/src/synthetic.ts',
+  'tests/fixtures/carrier/vendor-account.synthetic.json', 'config/tooling/tsconfig.base.json',
+  'scripts/ci-hosted/changes.cjs', 'apps/fieldops/package.json', 'package-lock.json', 'unknown/path.ts',
+]) {
+  assert.equal(selectConsoleV2Vitest([...fieldopsOnly, file]), true, file);
+}
+
 const workflow = "name: synthetic\nenv:\n  NPM_CONFIG_IGNORE_SCRIPTS: 'true'\njobs: {}\n";
 const workflowPath = '.github/workflows/synthetic.yml';
 const publicWorkflow = ['.github/workflows/public-ci.yml', workflow];

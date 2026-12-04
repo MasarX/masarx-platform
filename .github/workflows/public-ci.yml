@@ -217,6 +217,7 @@ jobs:
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
+      console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -542,7 +543,10 @@ jobs:
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Run Console v2 Vitest
         timeout-minutes: 8
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
+        if: >-
+          ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
+          && (env.FULL_CI == 'true' || needs.append-only.result != 'success'
+          || needs.append-only.outputs.console_v2_vitest != 'false') }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
