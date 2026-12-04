@@ -2,8 +2,9 @@
 // display locale. The guard builds the FieldOps program from
 // apps/fieldops/tsconfig.json and, in every .tsx file that reads the display
 // locale, reports a number shown as is: a JSX child, a template or `+` in a JSX
-// child, a text prop, a text property of an object shown later or a `.replace`
-// argument, and String() of a number anywhere except a key, testID or id. A text scan adds toFixed(),
+// child, a text prop, a text-named binding or object property, or a `.replace`
+// argument. It reports String() of a number anywhere except a key, testID or id
+// attribute or property. A text scan adds toFixed(),
 // toLocaleString() and bare counts. On main this fails: the Today screen alone
 // shows seven String() values.
 import { existsSync, readdirSync } from "node:fs";
@@ -19,7 +20,7 @@ const RAW_NUMBER: ReadonlyArray<readonly [string, RegExp]> = [
 ];
 // The text rule already reports these; the typed rule skips them so a site counts once.
 const BARE_LENGTH = /^[\w.?!]+\.length$/;
-const TEXT_PROP = /^(?:title|sub|subtitle|label|message|hint|placeholder|text|caption|value|aria-label|\w+Label|\w+Hint)$/;
+const TEXT_PROP = /^(?:title|sub|subtitle|label|message|hint|placeholder|text|caption|value|aria-label|\w+(?:Label|Hint|Text|Title))$/;
 const ID_NAME = /^(?:key|testID|id)$/;
 const LOCALE_HOOK = /^(?:useMobileV2Theme|useOptionalMobileV2Theme)$/;
 // Without these the checker types their values as `any` and a shown number passes unseen.
@@ -45,6 +46,7 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-v2-loader-today-screen.tsx": { max: 8, item: "#1191 English-only screen" },
   "src/mobile-v2-wallet-screen.tsx": { max: 2, item: "#1191 English-only screen" },
   "src/mobile-v2-preview-gallery.tsx": { max: 3, item: "#1191 English-only audit gallery" },
+  "src/mobile-v2-pre-shift-gate-screen.tsx": { max: 3, item: "#1191 English-only photo cadence and remaining-step messages" },
 };
 
 function parseFieldOpsConfig(): ts.ParsedCommandLine {
@@ -109,14 +111,22 @@ function climb(node: ts.Node): readonly [ts.Node, ts.Node] {
   return [child, parent];
 }
 
+function propertyName(name: ts.PropertyName | ts.JsxAttributeName): string {
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) return name.expression.text;
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : name.getText();
+}
+
 function isShown(node: ts.Node): boolean {
   let [child, parent] = climb(node);
   if (ts.isJsxExpression(parent)) {
     const owner = parent.parent;
-    return ts.isJsxElement(owner) || ts.isJsxFragment(owner) || (ts.isJsxAttribute(owner) && TEXT_PROP.test(owner.name.getText()));
+    return ts.isJsxElement(owner) || ts.isJsxFragment(owner) || (ts.isJsxAttribute(owner) && TEXT_PROP.test(propertyName(owner.name)));
   }
-  // An object built here and shown later, such as a chip `{ label }` or a toast `{ message }`.
-  if (ts.isPropertyAssignment(parent)) return parent.initializer === child && TEXT_PROP.test(parent.name.getText());
+  // Names identify text prepared for display outside the immediate JSX expression.
+  if (ts.isPropertyAssignment(parent)) return parent.initializer === child && TEXT_PROP.test(propertyName(parent.name));
+  if (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) {
+    return parent.initializer === child && ts.isIdentifier(parent.name) && TEXT_PROP.test(parent.name.text);
+  }
   if (ts.isArrowFunction(parent) && parent.body === child) [child, parent] = [parent, parent.parent];
   return ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)
     && parent.expression.name.text === "replace" && parent.arguments[1] === child;
@@ -125,7 +135,7 @@ function isShown(node: ts.Node): boolean {
 function isIdentity(node: ts.Node): boolean {
   const [, parent] = climb(node);
   const owner = ts.isJsxExpression(parent) ? parent.parent : parent;
-  return (ts.isJsxAttribute(owner) || ts.isPropertyAssignment(owner)) && ID_NAME.test(owner.name.getText());
+  return (ts.isJsxAttribute(owner) || ts.isPropertyAssignment(owner)) && ID_NAME.test(propertyName(owner.name));
 }
 
 function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
@@ -202,6 +212,16 @@ const FAILING = [
   "const media = { caption: `${props.done} photos` };",
   "const toast = { message: props.done > 1 ? `${props.done} saved` : props.label };",
   'const cell = { accessibilityLabel: "Stops: " + props.done };',
+  "const subtitle = `${props.done} stops`; <Text>{subtitle}</Text>;",
+  'const statusText = "Stops: " + props.done; <Text>{statusText}</Text>;',
+  "const stepTitle = props.done > 1 ? `${props.done} left` : props.label; <Text>{stepTitle}</Text>;",
+  "function Count({ hint = `${props.done}` } = {}) { return <Text>{hint}</Text>; }",
+  "function Summary(caption = `${props.done} stops`) { return <Text>{caption}</Text>; }",
+  'const icon = { "aria-label": `${props.done} stops` };',
+  "const notice = { 'title': `Stop ${props.done}` };",
+  'const alert = { ["message"]: props.done > 1 ? `${props.done} saved` : props.label };',
+  "const photo = { [`caption`]: `${props.done} photos` };",
+  "const detailsLabel = String(props.done); <Text>{detailsLabel}</Text>;",
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -215,6 +235,12 @@ const PASSING = [
   "<Text>{String(props.label)}</Text>;",
   "const entry = { key: `${props.done}`, id: `stop-${props.done}`, testID: `row-${props.done}` };",
   "const badge = { label: `${format(props.done)}d`, count: props.done };",
+  "const rowKey = `row-${props.done}`;",
+  "const key = `${props.done}`, id = `${props.done}`, testID = `${props.done}`, count = `${props.done}`, index = `${props.done}`;",
+  "const choiceTitle = `${format(props.done)} stops`; <Text>{choiceTitle}</Text>;",
+  "function Summary(caption = format(props.done)) { return <Text>{caption}</Text>; }",
+  'const attributes = { "key": String(props.done), [`id`]: String(props.done), ["testID"]: String(props.done) };',
+  'const label = props.label; const dynamic = { [label]: `${props.done}` };',
 ];
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),
@@ -301,13 +327,12 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
     if (pending) {
       // Exact, so a fixed site lowers the count; on a mismatch every hit is listed.
       expect({ count: hits.length, hits: hits.length === pending.max ? [] : hits }).toEqual({ count: pending.max, hits: [] });
-      return;
     }
     if (!readsDisplayLocale(file)) {
       // A file that never reads the display locale is English-only (#1191); its literals are on the baseline.
       if (hits.length > 0) expect({ hits, baseline: existsSync(resolve(LITERAL_BASELINE, dirname(name), `literal-${basename(name)}.txt`)) }).toEqual({ hits, baseline: true });
       return;
     }
-    expect(hits).toEqual([]);
+    if (!pending) expect(hits).toEqual([]);
   });
 });
