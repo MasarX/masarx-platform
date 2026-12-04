@@ -1014,7 +1014,7 @@ export const handlers = [
       override_of: null,
     }),
   ),
-  http.post('*/rest/v1/rpc/resolve_settings_row_from_policy_context_v1', async ({ request }) => {
+  http.post('*/rest/v1/rpc/resolve_console_settings_v1', async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as {
       p_category?: string;
       p_context?: Record<string, unknown>;

@@ -726,50 +726,6 @@ html.js[data-motion="on"] .compare-card.is-card-visible {
 .x-mark::before { transform: rotate(45deg); }
 .x-mark::after { transform: rotate(-45deg); }
 
-/* --- Logos / Clients --- */
-.logos-row {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  align-items: stretch;
-}
-.client-ref {
-  min-height: 84px;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface-strong);
-  padding: 16px 14px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.client-ref .client-logo {
-  width: auto;
-  max-width: 100%;
-  height: 34px;
-  object-fit: contain;
-}
-.client-ref .client-logo-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 40px;
-  font-size: 16px;
-  font-weight: 900;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-.logo-pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--tint-1); color: var(--muted); font-size: 13px; font-weight: 800; }
-.logos-state {
-  grid-column: 1 / -1;
-  justify-self: center;
-  min-height: 42px;
-  padding-inline: 16px;
-}
-
 /* --- How It Works (3-step horizontal) --- */
 .steps-three {
   display: grid;
@@ -1137,34 +1093,6 @@ html.js[data-motion="on"] .step-connector.is-connector-drawn::after {
   background-size: 100% 100%;
 }
 
-/* --- Infinite logo marquee (C6) --- */
-.logos-marquee {
-  overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  margin-top: 14px;
-}
-.logos-track {
-  display: flex;
-  gap: 12px;
-  width: max-content;
-}
-html[data-motion="on"] .logos-track {
-  animation: marquee var(--marquee-dur, 30s) linear infinite;
-}
-html[dir="rtl"][data-motion="on"] .logos-track {
-  animation-name: marquee-rtl;
-}
-.logos-marquee:hover .logos-track { animation-play-state: paused; }
-@keyframes marquee {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
-}
-@keyframes marquee-rtl {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(50%); }
-}
-
 /* --- Typewriter lifecycle replay (C7) --- */
 .lifecycle-meta[data-typing]::after {
   content: "\2588";
@@ -1338,8 +1266,6 @@ html[data-motion="off"], html[data-motion="off"] *, html[data-motion="off"] *::b
   .badge-row .badge:nth-child(n+3) { display: none; }
   .proof-grid { grid-template-columns: 1fr 1fr; gap: 16px; }
   .footer-bottom { flex-direction: column; gap: 4px; }
-  .client-ref { min-height: 72px; padding: 14px 12px; border-radius: 14px; }
-  .client-ref .client-logo { height: 28px; }
 }
 
 .track-hero {
