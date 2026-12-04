@@ -125,6 +125,7 @@ export async function waitForPrintProgressWidgetSurfaceState(params: {
         return "expanded-terminal";
       }
     }
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the print progress surface.
     await page.waitForTimeout(pollIntervalMs);
   }
 
@@ -167,6 +168,7 @@ export async function clickPrintProgressControl(params: {
       if (!isRetriablePrintProgressControlError(error)) {
         throw error;
       }
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for a successful print control action.
       await page.waitForTimeout(pollIntervalMs);
     }
   }
@@ -332,6 +334,7 @@ export async function runPrintLabelsAction(params: {
       downloadObservedPromise.then((observed) =>
         observed ? ({ kind: "download" as const }) : null
       ),
+      // eslint-disable-next-line no-restricted-syntax -- Bound the download and new-page event race.
       page.waitForTimeout(eventTimeoutMs).then(() => null),
     ]);
     const maybeNewPage = firstEvent?.kind === "page" ? firstEvent.page : null;

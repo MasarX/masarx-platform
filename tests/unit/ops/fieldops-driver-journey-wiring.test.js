@@ -2,7 +2,6 @@ const { existsSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { parse } = require('yaml');
-const { journeyInputs, select } = require('../../../scripts/ci-hosted/changes.cjs');
 
 jest.mock('../../../scripts/utils/load-env.js', () => ({ loadEnv: jest.fn() }));
 
@@ -16,6 +15,7 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   expect(backend.run).toContain('disposable-backend.cjs start --download-signer');
   const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
+  expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
   expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
 
   const env = jest.replaceProperty(process, 'env', { ...journey.env, RUNNER_TEMP: tmpdir() });
@@ -41,167 +41,17 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   }
 });
 
-test('selects the signed-in journey for affected PRs and every merge group', () => {
-  expect(select(['docs/guide.md', 'tests/fieldops-e2e/fieldops-driver-smoke.spec.ts']).signed_in_browser).toBe(true);
-  expect(select(['scripts/ops/workspace/edge-db-jwt.js']).signed_in_browser).toBe(true);
-  expect(select(['docs/guide.md', 'apps/portal/package.json']).signed_in_browser).toBe(true);
-  expect(select(['docs/guide.md']).signed_in_browser).toBe(false);
-  expect(select(['scripts/ops/workspace/edge-db-jwt.js.bak']).signed_in_browser).toBe(false);
-  expect(select([], 'merge_group').signed_in_browser).toBe(true);
-  expect(select().signed_in_browser).toBe(true);
-});
-
-test('pins every signed-in driver journey selection path', () => {
-  expect(journeyInputs.signed_in_browser).toEqual([
-    '.github/workflows/public-ci.yml',
-    '.nvmrc',
-    '.npmrc',
-    'apps/console-v2/package.json',
-    'config/ci/cloud-pool-db-local.json',
-    'config/ci/deploy-cli-contract.json',
-    'config/ci/hosted-integration-images.json',
-    'config/ci/hosted-supabase-images.json',
-    'config/ci/nightly-target.json',
-    'config/edge/',
-    'deno.lock',
-    'package.json',
-    'package-lock.json',
-    'packages/',
-    'scripts/ci/nightly-local.cjs',
-    'scripts/ci-hosted/backend.cjs',
-    'scripts/ci-hosted/changes.cjs',
-    'scripts/ci-hosted/diagnostics.cjs',
-    'scripts/ci-hosted/disposable-backend.cjs',
-    'scripts/ci-hosted/docker-images.cjs',
-    'scripts/ci-hosted/images.cjs',
-    'scripts/ci-hosted/integration.cjs',
-    'scripts/ci-hosted/integration-timings.json',
-    'scripts/ci-hosted/jest.cjs',
-    'scripts/ci-hosted/pgtap.cjs',
-    'scripts/ci-hosted/pgtap-exceptions.cjs',
-    'scripts/ci-hosted/pgtap-timings.json',
-    'scripts/ci-hosted/process.cjs',
-    'scripts/ci-hosted/stack-diagnostics.cjs',
-    'scripts/ci-hosted/target-policy.cjs',
-    'scripts/ci-hosted/tasks.cjs',
-    'scripts/ops/ci/cloud-pool-db-local.js',
-    'scripts/ops/ci/require-cli-version.js',
-    'scripts/ops/ci/supabase-cli-asset.js',
-    'scripts/ops/db-connect-smoke.js',
-    'scripts/ops/workspace/edge-db-jwt.js',
-    'scripts/ops/workspace/preview-supabase-config.js',
-    'scripts/ops/workspace/supabase-api.js',
-    'scripts/ops/workspace/trace-log.js',
-    'scripts/tests/bootstrap/lib/integration-fixtures.js',
-    'scripts/utils/',
-    'supabase/config.toml',
-    'supabase/functions/',
-    'supabase/migrations/',
-    'tests/fixtures/builders/hosts.js',
-    'tests/fixtures/carrier/vendor-account.synthetic.json',
-    'tests/integration/helpers/',
-    'tests/utils/',
-    'tsconfig.base.json',
-    '.github/actions/ci-workspace-dependencies/',
-    '.github/workflows/signed-in-browser.yml',
-    'scripts/edge/functions-registry.js',
-    'playwright.fieldops.config.ts',
-    'tsconfig.json',
-    'tests/e2e/utils/',
-    'apps/console/',
-    'apps/portal/',
-    'apps/shared/',
-    'apps/fieldops/',
-    'config/ci/fieldops-android.json',
-    'config/ci/mobile-fieldops-release-env-contract.json',
-    'scripts/ci-hosted/fieldops-case-evidence.cjs',
-    'scripts/ci-hosted/fieldops-fixture.cjs',
-    'scripts/frontend/prepare-map-worker.js',
-    'scripts/ops/ci/github-api.js',
-    'scripts/ops/fieldops-release-contract.js',
-    'scripts/ops/mobile/',
-    'scripts/ops/workspace/bounded-sync-command.js',
-    'scripts/ops/workspace/docker-runtime/git-metadata.js',
-    'config/ci/deploy-surfaces.json',
-    'config/dev/sweep-roles.json',
-    'scripts/frontend/serve-landing.js',
-    'scripts/ops/ci/release-verify-preview.js',
-    'scripts/ops/ci/deploy-surface-registry.js',
-    'scripts/ops/ci/stage-contract.js',
-    'scripts/ops/preview/shared.js',
-    'scripts/ops/vercel/fieldops-dev-hosting.js',
-    'scripts/ops/workspace/with-full-preview-stack.js',
-    'tests/fieldops-e2e/',
-  ]);
-});
-
-test('pins every Android persisted-writes selection path', () => {
-  expect(journeyInputs.fieldops_android_detox_writes).toEqual([
-    '.github/workflows/public-ci.yml',
-    '.nvmrc',
-    '.npmrc',
-    'apps/console-v2/package.json',
-    'config/ci/cloud-pool-db-local.json',
-    'config/ci/deploy-cli-contract.json',
-    'config/ci/hosted-integration-images.json',
-    'config/ci/hosted-supabase-images.json',
-    'config/ci/nightly-target.json',
-    'config/edge/',
-    'deno.lock',
-    'package.json',
-    'package-lock.json',
-    'packages/',
-    'scripts/ci/nightly-local.cjs',
-    'scripts/ci-hosted/backend.cjs',
-    'scripts/ci-hosted/changes.cjs',
-    'scripts/ci-hosted/diagnostics.cjs',
-    'scripts/ci-hosted/disposable-backend.cjs',
-    'scripts/ci-hosted/docker-images.cjs',
-    'scripts/ci-hosted/images.cjs',
-    'scripts/ci-hosted/integration.cjs',
-    'scripts/ci-hosted/integration-timings.json',
-    'scripts/ci-hosted/jest.cjs',
-    'scripts/ci-hosted/pgtap.cjs',
-    'scripts/ci-hosted/pgtap-exceptions.cjs',
-    'scripts/ci-hosted/pgtap-timings.json',
-    'scripts/ci-hosted/process.cjs',
-    'scripts/ci-hosted/stack-diagnostics.cjs',
-    'scripts/ci-hosted/target-policy.cjs',
-    'scripts/ci-hosted/tasks.cjs',
-    'scripts/ops/ci/cloud-pool-db-local.js',
-    'scripts/ops/ci/require-cli-version.js',
-    'scripts/ops/ci/supabase-cli-asset.js',
-    'scripts/ops/db-connect-smoke.js',
-    'scripts/ops/workspace/edge-db-jwt.js',
-    'scripts/ops/workspace/preview-supabase-config.js',
-    'scripts/ops/workspace/supabase-api.js',
-    'scripts/ops/workspace/trace-log.js',
-    'scripts/tests/bootstrap/lib/integration-fixtures.js',
-    'scripts/utils/',
-    'supabase/config.toml',
-    'supabase/functions/',
-    'supabase/migrations/',
-    'tests/fixtures/builders/hosts.js',
-    'tests/fixtures/carrier/vendor-account.synthetic.json',
-    'tests/integration/helpers/',
-    'tests/utils/',
-    'tsconfig.base.json',
-    'apps/fieldops/',
-    'config/ci/fieldops-android.json',
-    'config/ci/mobile-fieldops-release-env-contract.json',
-    'scripts/ci-hosted/fieldops-case-evidence.cjs',
-    'scripts/ci-hosted/fieldops-fixture.cjs',
-    'scripts/frontend/prepare-map-worker.js',
-    'scripts/ops/ci/github-api.js',
-    'scripts/ops/fieldops-release-contract.js',
-    'scripts/ops/mobile/',
-    'scripts/ops/workspace/bounded-sync-command.js',
-    'scripts/ops/workspace/docker-runtime/git-metadata.js',
-    '.github/workflows/fieldops-android-detox.yml',
-    'apps/console/package.json',
-    'apps/portal/package.json',
-    'tests/e2e/fieldops-e2e-detox/',
-  ]);
+test('includes the signed-in journey and both Android lanes in the full CI gate', () => {
+  const { jobs } = parse(read('.github/workflows/public-ci.yml'));
+  const signedIn = jobs['signed-in-browser'];
+  const android = jobs['fieldops-android-detox'];
+  expect(signedIn.uses).toBe('./.github/workflows/signed-in-browser.yml');
+  expect(android.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
+  expect(android.with).toEqual({ run_smoke: true, run_writes: true });
+  for (const name of ['signed-in-browser', 'fieldops-android-detox']) {
+    expect(jobs[name].if).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
+    expect(jobs['ci-gate'].needs).toContain(name);
+  }
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {
