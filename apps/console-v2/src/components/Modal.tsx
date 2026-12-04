@@ -11,9 +11,10 @@
 // - Backdrop click + Esc both close (Radix Dialog handles both).
 // - Open/close are controlled. Imperative use: `useModal()` in
 //   src/hooks/useOverlay.ts.
-// - Focus trap + focus-on-mount + focus-restore-on-close are now correct
-//   (Radix Dialog's FocusScope manages them).
-import { useEffect, useState, type ReactNode } from 'react';
+// - Focus trap + focus-on-mount come from Radix Dialog's FocusScope. On close,
+//   Radix only refocuses a `Dialog.Trigger`, which this controlled Modal has
+//   none of, so the Modal returns focus to the element that had it on open.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 
 export interface ModalProps {
@@ -27,6 +28,7 @@ export interface ModalProps {
 
 export function Modal({ open, title, children, footer, onClose, className }: ModalProps) {
   const [mounted, setMounted] = useState(false);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (open) {
       const id = requestAnimationFrame(() => setMounted(true));
@@ -52,6 +54,18 @@ export function Modal({ open, title, children, footer, onClose, className }: Mod
           <Dialog.Content
             className={modalClasses}
             aria-label={typeof title === 'string' ? title : undefined}
+            onOpenAutoFocus={() => {
+              // Runs before Radix moves focus inside, so this is the opener.
+              returnFocusRef.current = document.activeElement as HTMLElement | null;
+            }}
+            onCloseAutoFocus={(event) => {
+              const opener = returnFocusRef.current;
+              returnFocusRef.current = null;
+              if (opener && opener !== document.body && opener.isConnected) {
+                event.preventDefault();
+                opener.focus();
+              }
+            }}
           >
             {title != null ? (
               <header className="modal__header">

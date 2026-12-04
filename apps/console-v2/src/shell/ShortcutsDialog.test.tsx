@@ -15,16 +15,17 @@ vi.mock('@tanstack/react-router', async () => {
 
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
+import type { IdentityProviderMockValue } from '@/lib/identity';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import en from '@/lib/seed-raw/i18n/areas/en/shell';
 import ar from '@/lib/seed-raw/i18n/areas/ar/shell';
 import { AppShell } from './AppShell';
 
-const IDENTITY = {
+const IDENTITY: IdentityProviderMockValue = {
   capabilities: ['all'],
   user: { access_scope_type: 'tenant', access_scope_id: null, organization_id: 'org_test' },
-  scope: { tenant: { id: 'org_test', label: 'Test Logistics', rank: 2 as const } },
+  scope: { tenant: { id: 'org_test', label: 'Test Logistics', rank: 2 } },
 };
 
 describe.each([
