@@ -23,7 +23,8 @@ function select(files, event = 'pull_request') {
     else if (/^(?:supabase|tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
       || /^scripts\/frontend\/(?:design-speed-budgets\.cjs|(?:build|serve)-landing\.js)$/.test(file)
       || /^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)
-      || file === 'playwright.landing.config.ts') affected.unit = true;
+      || file === 'playwright.landing.config.ts'
+      || file === 'playwright.fieldops.config.ts') affected.unit = true;
     else return state(true);
   }
   return affected;
