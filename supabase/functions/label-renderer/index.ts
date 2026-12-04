@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
+import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
 type PdfModule = typeof import("npm:pdf-lib@1.17.1");
 type PDFDocument = import("npm:pdf-lib@1.17.1").PDFDocument;
 let PDFDocument: PdfModule["PDFDocument"];
@@ -7,7 +8,7 @@ let StandardFonts: PdfModule["StandardFonts"];
 let degrees: PdfModule["degrees"];
 let qrcode: typeof import("npm:qrcode-generator@1.5.2").default;
 let bwip: typeof import("npm:bwip-js@4.11.2").default;
-let fontkit: typeof import("npm:@pdf-lib/fontkit@1.1.1").default;
+let fontkit: Parameters<PDFDocument["registerFontkit"]>[0];
 let bidi: ReturnType<typeof import("npm:bidi-js@1.1.0").default>;
 let rendererDepsPromise: Promise<void> | undefined;
 
@@ -17,7 +18,7 @@ const ensureRendererDeps = (): Promise<void> => {
     rendererDepsPromise = Promise.all([
       import("npm:pdf-lib@1.17.1"),
       import("npm:qrcode-generator@1.5.2"),
-      import("npm:@pdf-lib/fontkit@1.1.1"),
+      import("npm:fontkit@2.0.4"),
       import("npm:bidi-js@1.1.0"),
       import("npm:bwip-js@4.11.2"),
     ]).then(([pdf, qr, fonts, bidiModule, bwipModule]) => {
@@ -28,13 +29,13 @@ const ensureRendererDeps = (): Promise<void> => {
       degrees = pdf.degrees;
       qrcode = qr.default;
       bwip = bwipModule.default;
-      fontkit = fonts.default;
+      fontkit = createPdfFontkit(fonts.create);
       bidi = loadedBidi;
     });
   }
   return rendererDepsPromise;
 };
-import { canonicalStorageKey, classifyError, logStructured, parseStorageObjectUrl, readEnv } from "./_shared/mod.mjs";
+import { canonicalStorageKey, classifyError, logStructured, parseStorageObjectUrl, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
 import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
@@ -5979,13 +5980,15 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  let corsHeaders: Record<string, string> = {};
+  const corsHeaders: Record<string, string> = {};
   try {
-    ({ headers: corsHeaders } = resolveCorsPolicy(req, {
+    const correlationId = resolveCorrelationId(req);
+    corsHeaders["x-correlation-id"] = correlationId;
+    Object.assign(corsHeaders, resolveCorsPolicy(req, {
       hostedAllowedOrigins: readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS"),
       localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
       allowedMethods: "POST, OPTIONS",
-    }));
+    }).headers);
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
@@ -6027,11 +6030,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
         headers: { "content-type": "application/json" },
       }), corsHeaders);
     }
-
-    const correlationId =
-      req.headers.get("x-correlation-id") && req.headers.get("x-correlation-id")!.trim() !== ""
-        ? req.headers.get("x-correlation-id")!
-        : crypto.randomUUID();
 
     const integration = INTERNAL_INTEGRATION;
 
@@ -6227,6 +6225,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     }), corsHeaders);
   } catch (err) {
+    corsHeaders["x-correlation-id"] ??= resolveCorrelationId();
     try {
       logRenderer("error", "request_failed", { error: err });
     } catch {

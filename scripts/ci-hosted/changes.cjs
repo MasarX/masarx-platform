@@ -44,7 +44,8 @@ if (require.main === module) {
   let files;
   try { files = changedPaths(process.argv[2]); }
   catch { console.error('Changed paths unavailable; running all light checks.'); }
-  for (const [gate, enabled] of Object.entries(select(files, process.env.GITHUB_EVENT_NAME))) {
+  const selected = select(files, process.env.GITHUB_EVENT_NAME);
+  for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
 }
