@@ -668,7 +668,7 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
   const returnedId = 'RTO-' + driver.routeStopId.slice(0, 8);
   const customer = driver.trackingNumber;
 
-  observeRpcs(page, evidence);
+  observeRpcs(page, evidence, 'a');
   await phase(info, 'return-received', async () => {
     const db = disposableDatabase();
     await db.connect();
