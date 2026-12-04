@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { decision_log } from '../../src/lib/seed-raw/decisions.js';
 
 // The Console V2 core screens and browser variants for the #301 checks: the axe pass
 // (core-screens.a11y.spec.ts) and the runtime conformance checks (core-screens.conformance.a11y.spec.ts).
@@ -18,6 +19,9 @@ export const VARIANTS = [
   { id: 'light-ar-1440', theme: 'light', locale: 'ar', width: 1440, height: 900 },
   { id: 'light-en-390', theme: 'light', locale: 'en', width: 390, height: 844 },
 ] as const;
+
+// The decision the status bar shows last: streamEvidence replays the newest seed entries oldest first.
+const [newestDecision] = decision_log;
 
 export type Variant = { id: string; theme: string; locale: string; width: number; height: number };
 
@@ -41,28 +45,9 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   // Screens show a loading StateView before their data arrives; measure the loaded screen, not the placeholder.
   await expect(page.locator('main .state--loading')).toHaveCount(0, { timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  // Content keeps arriving after that: the status bar replays the seed evidence entries 80 ms apart,
-  // starting 200 ms after it mounts, and secondary queries (map labels) render later. Measure only once
-  // no node or text has changed for 250 ms, longer than either gap; a page still changing after 5 s fails.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        const observer = new MutationObserver(() => {
-          clearTimeout(quiet);
-          quiet = setTimeout(settle, 250);
-        });
-        const settle = () => {
-          observer.disconnect();
-          clearTimeout(deadline);
-          resolve();
-        };
-        let quiet = setTimeout(settle, 250);
-        const deadline = setTimeout(() => {
-          observer.disconnect();
-          clearTimeout(quiet);
-          reject(new Error('the screen was still changing after 5 s'));
-        }, 5_000);
-        observer.observe(document.body, { subtree: true, childList: true, characterData: true });
-      })
-  );
+  // Content keeps arriving after that, so wait for both end states: the status bar's seed evidence replay
+  // shows its newest decision, and main is no longer busy with a read (secondary queries such as the map
+  // labels render when theirs finish).
+  await expect(page.locator('.status-evidence time')).toHaveAttribute('datetime', newestDecision.timestamp);
+  await expect(page.locator('main#main')).toHaveAttribute('aria-busy', 'false');
 }

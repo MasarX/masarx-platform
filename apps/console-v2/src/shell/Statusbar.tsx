@@ -320,7 +320,7 @@ export function Statusbar({
     if (!latest) return null;
     return (
       <span className="status-evidence__text">
-        <span className="mono">{fmtTime(latest.timestamp)}</span>
+        <time className="mono" dateTime={latest.timestamp}>{fmtTime(latest.timestamp)}</time>
         {' · '}
         <span className="ev-cat">{formatDecisionCategory(latest.decision_category, undefined, t)}</span>
         {' · '}
