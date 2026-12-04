@@ -15,6 +15,7 @@ import * as React from "react";
 import { I18nManager, Platform, View } from "react-native";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import type { MobileDisplayPolicy } from "./mobile-shell-display";
 import { ThemeContext as ShellThemeContext } from "./mobile-theme-context";
 import {
@@ -263,6 +264,11 @@ export function useMobileV2RouteDensity(
  */
 export function useOptionalMobileV2Theme(): MobileV2ThemeContextValue | null {
   return React.useContext(MobileV2ThemeContext);
+}
+
+/** The FieldOps catalog for the display locale; English outside a provider. */
+export function useMobileV2Strings(): FieldOpsStrings {
+  return getStrings(resolveLocaleCode(useOptionalMobileV2Theme()?.locale));
 }
 
 // Exposed for advanced consumers (e.g. a Tweaks panel) that need access to

@@ -1548,4 +1548,31 @@ export const AR_STRINGS: FieldOpsStrings = {
       barcode_unreadable: "الباركود غير مقروء",
     },
   },
+  // #1530: titles, subtitles, prompts and action labels of the V2 sheets.
+  sheets: {
+    outboxCount: "صندوق الصادر: {count}",
+    noteRequired: "يجب إدخال ملاحظة قبل تسجيل هذا الإجراء.",
+    notePlaceholder: "أضف ملاحظة قصيرة",
+    pickupFailureNote: {
+      prompt: "ماذا حدث عند الاستلام؟",
+      placeholder: "أضف تفاصيل تعذّر الاستلام",
+      confirm: "تسجيل التعذّر",
+    },
+    holdDestroy: {
+      title: "إتلاف الطرد؟",
+      subtitle: "لا يمكن استرداد {hold}",
+      prompt: "لماذا يُتلف هذا الطرد؟",
+      placeholder: "اذكر سبب قرار الحجز هذا",
+      confirm: "إتلاف الطرد",
+    },
+    filters: {
+      activeCount: "{count, plural, zero {# عوامل تصفية مفعّلة} one {# عامل تصفية مفعّل} two {# عاملا تصفية مفعّلان} few {# عوامل تصفية مفعّلة} many {# عامل تصفية مفعّلًا} other {# عامل تصفية مفعّل}}",
+      clear: "مسح",
+      clearA11y: "مسح كل عوامل التصفية",
+      apply: "تطبيق",
+      applyA11y: "تطبيق عوامل التصفية",
+      reattempt: "إعادة المحاولة",
+    },
+    savedViewSummary: "مجمّعة حسب {group} · الترتيب {sort}",
+  },
 };

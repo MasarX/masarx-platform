@@ -1552,6 +1552,33 @@ export const EN_STRINGS = {
       barcode_unreadable: "Barcode unreadable",
     },
   },
+  // #1530: titles, subtitles, prompts and action labels of the V2 sheets.
+  sheets: {
+    outboxCount: "Outbox: {count}",
+    noteRequired: "A note is required before this action can be recorded.",
+    notePlaceholder: "Add a short note",
+    pickupFailureNote: {
+      prompt: "What happened at pickup?",
+      placeholder: "Add the pickup failure details",
+      confirm: "Record failure",
+    },
+    holdDestroy: {
+      title: "Destroy parcel?",
+      subtitle: "{hold} cannot be recovered",
+      prompt: "Why is this parcel being destroyed?",
+      placeholder: "Describe the reason for this hold decision",
+      confirm: "Destroy parcel",
+    },
+    filters: {
+      activeCount: "{count} active",
+      clear: "Clear",
+      clearA11y: "Clear all filters",
+      apply: "Apply",
+      applyA11y: "Apply filters",
+      reattempt: "Re-attempt",
+    },
+    savedViewSummary: "Grouped by {group} · Sort {sort}",
+  },
 } as const;
 
 type Localized<T> = T extends (...args: infer Args) => infer Result
