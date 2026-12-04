@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL TIME ZONE 'UTC';
-SELECT plan(5);
+SELECT plan(7);
 
 CREATE TEMP TABLE wake_readback_fixture AS
 SELECT gen_random_uuid() AS org_id, gen_random_uuid() AS provider_id,
@@ -25,7 +25,8 @@ CROSS JOIN LATERAL (VALUES
   (gen_random_uuid(), 'relay', interval '2 hours')
 ) j(id, lane, age);
 
-UPDATE cron_config SET last_run_at = now() - interval '3 minutes'
+UPDATE cron_config
+SET enabled = false, interval_seconds = 55, last_run_at = now() - interval '3 minutes'
 WHERE worker_name = 'outbound_wake_relay';
 
 INSERT INTO audit_table_changes (organization_id, schema_name, table_name, op, pk, row_old, row_new, created_at)
@@ -41,13 +42,34 @@ CROSS JOIN LATERAL (VALUES
   (f.inline_id, 'pending_edge', NULL, 'in_progress_edge', f.lease_token, interval '2 minutes')
 ) a(job, prior_status, prior_token, status, token, age);
 
+-- Roll back the duplicate and the read-only setting together before checking the saved report.
+SAVEPOINT readback;
+INSERT INTO outbound_calls (call_type, target_type, target_id, method, url, status, context)
+SELECT o.call_type, o.target_type, o.target_id, o.method, o.url, o.status, o.context
+FROM outbound_calls o JOIN wake_readback_fixture f ON f.relay_id = o.id;
+SET LOCAL transaction_read_only = on;
 \ir ../../../scripts/deploy/dev-outbound-wake-readback.sql
-SELECT is(:'outbound_wake_readback_report'::jsonb->'scheduler', (
-  SELECT jsonb_build_object('enabled', enabled, 'interval_seconds', interval_seconds, 'last_run_at', last_run_at)
-  FROM cron_config WHERE worker_name = 'outbound_wake_relay'
-), 'reports the configured admission stamp and cadence');
-SELECT ok(:'outbound_wake_readback_report'::jsonb @> '{"matching_jobs":1,"job":{"status":"completed","has_lease":false}}',
+ROLLBACK TO SAVEPOINT readback;
+RELEASE SAVEPOINT readback;
+SELECT ok(:'outbound_wake_readback_report'::jsonb @> '{"matching_jobs":2,"job":null}'
+  AND :'outbound_wake_readback_report'::jsonb->'transitions' = '[]'::jsonb, 'duplicate matches emit no job evidence');
+
+SAVEPOINT readback;
+SET LOCAL transaction_read_only = on;
+\ir ../../../scripts/deploy/dev-outbound-wake-readback.sql
+ROLLBACK TO SAVEPOINT readback;
+RELEASE SAVEPOINT readback;
+SELECT is(jsonb_typeof(:'outbound_wake_readback_report'::jsonb->'scheduler'), 'object',
+  'reports a scheduler object when the relay is configured');
+SELECT is(:'outbound_wake_readback_report'::jsonb->'scheduler', jsonb_build_object(
+  'enabled', false, 'interval_seconds', 55, 'last_run_at', now() - interval '3 minutes'
+), 'reports the fixture admission stamp and cadence');
+SELECT is(:'outbound_wake_readback_report'::jsonb->'matching_jobs', '1'::jsonb,
   'selects only the recent relay job for the exact probe run');
+SELECT is(:'outbound_wake_readback_report'::jsonb->'job', jsonb_build_object(
+  'status', 'completed', 'created_at', now() - interval '10 minutes', 'scheduled_at', now() - interval '10 minutes',
+  'completed_at', now() - interval '1 minute', 'lease_expires_at', NULL, 'has_lease', false
+), 'reports only the allowed job fields');
 SELECT is(:'outbound_wake_readback_report'::jsonb->'transitions', jsonb_build_array(
   jsonb_build_object('created_at', now() - interval '2 minutes', 'prior_status', 'pending_edge',
     'status', 'in_progress_edge', 'prior_scheduled_at', now() - interval '10 minutes', 'had_lease', false, 'has_lease', true),
@@ -55,15 +77,12 @@ SELECT is(:'outbound_wake_readback_report'::jsonb->'transitions', jsonb_build_ar
     'status', 'completed', 'prior_scheduled_at', now() - interval '10 minutes', 'had_lease', true, 'has_lease', false)
 ), 'reports the exact job lease and completion in order without raw audit values');
 
-INSERT INTO outbound_calls (call_type, target_type, target_id, method, url, status, context)
-SELECT o.call_type, o.target_type, o.target_id, o.method, o.url, o.status, o.context
-FROM outbound_calls o JOIN wake_readback_fixture f ON f.relay_id = o.id;
-\ir ../../../scripts/deploy/dev-outbound-wake-readback.sql
-SELECT ok(:'outbound_wake_readback_report'::jsonb @> '{"matching_jobs":2,"job":null}'
-  AND :'outbound_wake_readback_report'::jsonb->'transitions' = '[]'::jsonb, 'duplicate matches emit no job evidence');
-
 \set probe_run '880000-2'
+SAVEPOINT readback;
+SET LOCAL transaction_read_only = on;
 \ir ../../../scripts/deploy/dev-outbound-wake-readback.sql
+ROLLBACK TO SAVEPOINT readback;
+RELEASE SAVEPOINT readback;
 SELECT ok(:'outbound_wake_readback_report'::jsonb @> '{"matching_jobs":0,"job":null}'
   AND :'outbound_wake_readback_report'::jsonb->'transitions' = '[]'::jsonb, 'a different run emits no job evidence');
 

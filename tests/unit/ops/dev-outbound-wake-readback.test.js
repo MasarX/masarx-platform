@@ -25,10 +25,19 @@ test('runs the DEV-only diagnostic in a bounded read-only transaction and valida
     '  readout="$(jq -sce -f ' + filter + ' <<< "$readout" 2>/dev/null)" || unreadable evidence-format',
     '  printf \'%s\\n\' "$readout" | tee -a "$GITHUB_STEP_SUMMARY"',
   ].join('\n'));
-  const sql = read(sqlPath).replace(/^\s*--.*$/gm, '').replace(/\\gset\s*$/, '');
-  const statements = sql.replace(/'(?:''|[^'])*'/g, '').trim();
+  const sql = read(sqlPath).replace(/\\gset\s*$/, '');
+  // Reject remaining delimiters so unsupported quoting or nested comments cannot hide calls.
+  const statements = sql.replace(/--[^\r\n]*|\/\*(?:(?!\/\*|\*\/)[\s\S])*\*\/|'(?:''|[^'\\])*'/g, ' ').trim();
+  expect(statements).not.toMatch(/['"$]|\/\*|\*\//);
   expect(statements).toMatch(/^WITH bounds AS\b/);
   expect(statements).not.toMatch(/[;\\]|\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|GRANT|REVOKE|MERGE|TRUNCATE|COPY|CALL|DO|INTO|LOCK)\b|\bFOR\s+(?:KEY\s+)?SHARE\b/i);
+  // AS, WHERE and AND introduce parenthesized SQL clauses.
+  const functions = [...statements.matchAll(/\b([a-z_]\w*(?:\s*\.\s*[a-z_]\w*)*)\s*\(/gi)]
+    .map(([, name]) => name.toLowerCase())
+    .filter(name => !['as', 'where', 'and'].includes(name));
+  expect(new Set(functions)).toEqual(new Set([
+    'statement_timestamp', 'jsonb_build_object', 'count', 'to_jsonb', 'jsonb_agg', 'coalesce', 'greatest',
+  ]));
 });
 
 const queuedAt = '2000-01-01T00:00:00+00:00';
@@ -80,13 +89,25 @@ test.each([
 
 test.each([
   ['multiple reports', JSON.stringify(report) + '\n' + JSON.stringify(report)],
+  ['an extra report field', JSON.stringify({ ...report, headers: 'fixture' })],
   ['an extra scheduler field', JSON.stringify({ ...report, scheduler: { ...report.scheduler, notes: 'fixture' } })],
+  ['an extra job field', JSON.stringify({ ...report, job: { ...report.job, notes: 'fixture' } })],
   ['a missing job field', JSON.stringify({ ...report, job: { ...report.job, has_lease: undefined } })],
   ['an unexpected job state', JSON.stringify({ ...report, job: { ...report.job, status: 'fixture' } })],
   ['a timestamp with a trailing newline', JSON.stringify({ ...report, observed_at: completedAt + '\n' })],
+  ['an extra transition field', JSON.stringify({
+    ...report, transitions: [{ ...report.transitions[0], audit_id: 'fixture' }, report.transitions[1]],
+  })],
+  ['an unexpected transition status', JSON.stringify({
+    ...report, transitions: [{ ...report.transitions[0], status: 'fixture' }, report.transitions[1]],
+  })],
+  ['an unexpected previous transition status', JSON.stringify({
+    ...report, transitions: [{ ...report.transitions[0], prior_status: 'fixture' }, report.transitions[1]],
+  })],
   ['a lease value in any transition', JSON.stringify({
     ...report, transitions: [report.transitions[0], { ...report.transitions[1], has_lease: 'fixture' }],
   })],
+  ['a unique match without job evidence', JSON.stringify({ ...report, job: null })],
   ['an ambiguous result with job evidence', JSON.stringify({ ...report, matching_jobs: 2 })],
   ['too many transitions', JSON.stringify({ ...report, transitions: Array(51).fill(report.transitions[0]) })],
 ])('rejects %s without publishing any report', (_name, input) => {
