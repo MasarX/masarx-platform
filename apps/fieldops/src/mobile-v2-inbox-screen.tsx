@@ -75,6 +75,8 @@ export interface MobileV2InboxScreenProps {
   readonly onSelectQuickReply?: (id: string) => void;
   /** Display language for notification ages; English when omitted. */
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -111,8 +113,8 @@ function resolveCategorySoft(theme: MobileV2Theme, tone: FxChipTone): { bg: stri
   }
 }
 
-function formatAge(atMs: number, locale: string | undefined): string {
-  return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, locale) : "—";
+function formatAge(atMs: number, locale: string | undefined, timeZone: string | null | undefined): string {
+  return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, locale, timeZone) : "—";
 }
 
 function formatChatTime(atMs: number): string {
@@ -134,6 +136,8 @@ function NotificationRow(props: {
   readonly theme: MobileV2Theme;
   readonly notif: MobileV2InboxNotification;
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly onPress?: () => void;
 }): React.ReactElement {
   const { theme: t, notif } = props;
@@ -187,7 +191,7 @@ function NotificationRow(props: {
               fontFamily: MOBILE_V2_FONT_MONO,
             }}
           >
-            {formatAge(notif.atMs, props.locale)}
+            {formatAge(notif.atMs, props.locale, props.timeZone)}
           </Text>
         </FxRow>
         <Text
@@ -401,6 +405,7 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
                 theme={theme}
                 notif={n}
                 locale={props.locale}
+                timeZone={props.timeZone}
                 onPress={() => props.onSelectNotification?.(n.id)}
               />
             ))}

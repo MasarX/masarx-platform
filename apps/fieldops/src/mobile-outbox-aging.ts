@@ -1,3 +1,8 @@
+import { formatRelativeAge as formatSharedRelativeAge } from "@masarx/mobile-core";
+import { resolveLocaleCode } from "./i18n";
+import { readTimeZone } from "./mobile-v2-reschedule-policy";
+import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+
 export type OutboxEntryLike = {
   id: string;
   rpc: string;
@@ -213,5 +218,30 @@ export function pickDeadEntriesForPurge(
   return candidates.slice(0, batchSize).map((c) => c.entry);
 }
 
-// One renderer for the shared relative-time rule on FieldOps (#1453).
-export { formatRelativeAge } from "@masarx/mobile-core";
+/**
+ * The one FieldOps renderer of the shared relative-time rule (#1453). Counts and the 7-day date take the digits of
+ * the FieldOps numeral policy (bare `ar` gives Arabic-Indic, `ar_AE` Latin), and the date uses the organization time
+ * zone (`me.timezone`; UTC when the organization has none, as the server defaults it), never the device zone.
+ * An input this device's Intl rejects never throws: the zone reads UTC and the language its FieldOps language.
+ */
+export function formatRelativeAge(
+  agoMs: number,
+  locale: string | undefined,
+  timeZone: string | null | undefined,
+  nowMs: number = Date.now()
+): string {
+  // The server accepts any zone in its own time zone data, which an older phone's ICU may not know; "" is not a zone.
+  return formatSharedRelativeAge(agoMs, toFieldOpsIntlLocale(locale), nowMs, readTimeZone(timeZone) ?? "UTC");
+}
+
+// A tag Intl rejects (for example one that already carries a `-u-` extension) falls back to its FieldOps language.
+function toFieldOpsIntlLocale(locale: string | undefined): string {
+  const withDigits = (tag: string) => `${tag.replace(/_/g, "-")}-u-nu-${resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, tag)}`;
+  const tag = (locale ?? "").trim() || "en";
+  try {
+    new Intl.NumberFormat(withDigits(tag));
+    return withDigits(tag);
+  } catch {
+    return withDigits(resolveLocaleCode(tag));
+  }
+}

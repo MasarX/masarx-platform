@@ -273,32 +273,35 @@ describe("formatRelativeAge", () => {
   afterEach(() => jest.useRealTimers());
 
   test("zero and negative intervals are 'now'", () => {
-    expect(formatRelativeAge(0)).toBe("now");
-    expect(formatRelativeAge(-5_000)).toBe("now");
-    expect(formatRelativeAge(30 * 1_000)).toBe("now");
+    expect(formatRelativeAge(0, "en", "Asia/Riyadh")).toBe("now");
+    expect(formatRelativeAge(-5_000, "en", "Asia/Riyadh")).toBe("now");
+    expect(formatRelativeAge(30 * 1_000, "en", "Asia/Riyadh")).toBe("now");
   });
 
   test("minutes band", () => {
-    expect(formatRelativeAge(1 * MINUTE)).toBe("1m ago");
-    expect(formatRelativeAge(3 * MINUTE)).toBe("3m ago");
-    expect(formatRelativeAge(59 * MINUTE)).toBe("59m ago");
+    expect(formatRelativeAge(1 * MINUTE, "en", "Asia/Riyadh")).toBe("1m ago");
+    expect(formatRelativeAge(3 * MINUTE, "en", "Asia/Riyadh")).toBe("3m ago");
+    expect(formatRelativeAge(59 * MINUTE, "en", "Asia/Riyadh")).toBe("59m ago");
   });
 
   test("hours band", () => {
-    expect(formatRelativeAge(1 * HOUR)).toBe("1h ago");
-    expect(formatRelativeAge(2 * HOUR)).toBe("2h ago");
-    expect(formatRelativeAge(12 * HOUR)).toBe("12h ago");
-    expect(formatRelativeAge(23 * HOUR + 59 * MINUTE)).toBe("23h ago");
+    expect(formatRelativeAge(1 * HOUR, "en", "Asia/Riyadh")).toBe("1h ago");
+    expect(formatRelativeAge(2 * HOUR, "en", "Asia/Riyadh")).toBe("2h ago");
+    expect(formatRelativeAge(12 * HOUR, "en", "Asia/Riyadh")).toBe("12h ago");
+    expect(formatRelativeAge(23 * HOUR + 59 * MINUTE, "en", "Asia/Riyadh")).toBe("23h ago");
   });
 
   test("days band rounds down", () => {
-    expect(formatRelativeAge(1 * DAY)).toBe("1d ago");
-    expect(formatRelativeAge(2 * DAY + 3 * HOUR)).toBe("2d ago");
-    expect(formatRelativeAge(10 * DAY, "en", NOW, "UTC")).toBe("Apr 11, 2026");
+    expect(formatRelativeAge(DAY - 1, "en", "Asia/Riyadh")).toBe("23h ago");
+    expect(formatRelativeAge(1 * DAY, "en", "Asia/Riyadh")).toBe("yesterday");
+    expect(formatRelativeAge(DAY - 1, "ar", "Asia/Riyadh")).toBe("قبل ٢٣ ساعة");
+    expect(formatRelativeAge(1 * DAY, "ar", "Asia/Riyadh")).toBe("أمس");
+    expect(formatRelativeAge(2 * DAY + 3 * HOUR, "en", "Asia/Riyadh")).toBe("2d ago");
+    expect(formatRelativeAge(10 * DAY, "en", "UTC", NOW)).toBe("Apr 11, 2026");
   });
 
   test("non-finite input is 'now'", () => {
-    expect(formatRelativeAge(Number.NaN)).toBe("now");
-    expect(formatRelativeAge(Number.POSITIVE_INFINITY)).toBe("now");
+    expect(formatRelativeAge(Number.NaN, "en", "Asia/Riyadh")).toBe("now");
+    expect(formatRelativeAge(Number.POSITIVE_INFINITY, "en", "Asia/Riyadh")).toBe("now");
   });
 });

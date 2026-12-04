@@ -4709,6 +4709,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2MoreScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             activeThemeKey={ctx.themeKey}
             availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
@@ -4907,6 +4908,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 <MobileV2SupervisorScreen
                   theme={ctx.theme}
                   locale={ctx.locale}
+                  timeZone={props.timeZone}
                   supervisorName={liveSupervisorQueue.supervisorName}
                   queue={liveSupervisorQueue.queue}
                   activeId={activeId}
@@ -5855,6 +5857,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2LookupScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             records={liveLookup.records}
             recent={[...lookupRecentExtras, ...liveLookup.recent]}
             query={lookupQuery}

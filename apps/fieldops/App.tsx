@@ -13,7 +13,8 @@ import { buildMobileMapListEntries, buildMobileRealMapModel } from "./src/mobile
 import { assertMobileCommandSelection, hasMobileCommandDisabledState, validateMobileComposerNumberValue,
   isMobileOutboxSyncBatchSuccessful, describeMobileActionReceiptStatus, formatMobileActionReceipt,
   describeMobileOutboxEntry, type MobileActionReceipt } from "./src/mobile-action-feedback";
-import { formatRelativeAge, normalizeOutboxDisplay } from "@masarx/mobile-core";
+import { normalizeOutboxDisplay } from "@masarx/mobile-core";
+import { formatRelativeAge } from "./src/mobile-outbox-aging";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
@@ -1258,12 +1259,13 @@ function formatConnectivitySummary(input: {
   outboxCount: number;
   lastSyncSuccessAt: string | null;
   locale: MobileLocaleMode;
+  timeZone: string | null | undefined;
 }): string {
   if (input.status === "online") {
     if (!input.lastSyncSuccessAt) return "Healthy connection";
     const lastSyncMs = Date.parse(input.lastSyncSuccessAt);
     if (!Number.isFinite(lastSyncMs)) return "Healthy connection";
-    const time = formatRelativeAge(Date.now() - lastSyncMs, input.locale);
+    const time = formatRelativeAge(Date.now() - lastSyncMs, input.locale, input.timeZone);
     return getFieldOpsStrings(input.locale).shell.lastSync.replace("{time}", () => time);
   }
   if (input.status === "offline") {
@@ -2822,8 +2824,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         outboxCount,
         lastSyncSuccessAt,
         locale: selectedLocaleMode,
+        timeZone: ctx.me.timezone,
       }),
-    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
+    [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
   const shouldShowConnectivityBanner =
     connectivityStatus === "offline" ||
