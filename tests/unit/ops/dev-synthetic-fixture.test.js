@@ -1,10 +1,13 @@
 const { randomUUID } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 
 jest.mock('pg', () => ({ Client: jest.fn() }));
 
 const { Client } = require('pg');
 const { withDevFixture } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
-const { EXIT } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
+const { EXIT, main: runLabelProbe } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
 
 const projectRef = 'a'.repeat(20);
 const env = {
@@ -64,7 +67,7 @@ afterEach(() => {
   Client.mockReset();
 });
 
-test.each([
+const databaseStageFailures = [
   ['pooler-api', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
     ({ name: role, api_key: token({ role, ref: projectRef }) }))))
     .mockResolvedValueOnce(new Response(null, { status: 403 }))],
@@ -72,7 +75,9 @@ test.each([
     ({ name: role, api_key: token({ role, ref: projectRef }) }))))
     .mockResolvedValueOnce(Response.json([]))],
   ['pooler-connect', ({ db }) => db.connect.mockRejectedValueOnce(new Error(randomUUID()))],
-])('reports a database setup failure at %s before creating a fixture', async (stage, fail) => {
+];
+
+test.each(databaseStageFailures)('reports a database setup failure at %s before creating a fixture', async (stage, fail) => {
   const fixture = provider();
   fail(fixture);
   const use = jest.fn();
@@ -84,6 +89,25 @@ test.each([
   }
   expect(fixture.options.seedUser).not.toHaveBeenCalled();
   expect(use).not.toHaveBeenCalled();
+});
+
+test.each(databaseStageFailures)('prints the label probe stage %s to stderr and the job summary', async (stage, fail) => {
+  const fixture = provider();
+  fail(fixture);
+  const dir = mkdtempSync(join(tmpdir(), 'label-probe-database-'));
+  const summary = join(dir, 'summary');
+  const reportError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(runLabelProbe({ ...env, GITHUB_STEP_SUMMARY: summary })).resolves.toBe(EXIT.database);
+    const lines = [
+      'LABEL_PROBE_ERROR code=12',
+      'LABEL_PROBE_DATABASE stage=' + stage,
+    ];
+    expect(reportError.mock.calls).toEqual(lines.map(line => [line]));
+    expect(readFileSync(summary, 'utf8')).toBe(lines.join('\n') + '\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('creates a masked, confirmed synthetic account and verifies cleanup after successful use', async () => {

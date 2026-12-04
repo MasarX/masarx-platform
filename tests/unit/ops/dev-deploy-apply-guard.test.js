@@ -160,8 +160,8 @@ test.each([
 });
 
 test.each(['main', 'dev'])('a later failed rerun on %s takes precedence over a newer successful dispatch', async branch => {
-  const dispatch = { id: 43, run_attempt: 1 };
-  const push = { id: 42, run_attempt: 2 };
+  const dispatch = { id: 43, run_attempt: 1, status: 'completed', updated_at: '2026-01-01T00:02:00Z' };
+  const push = { id: 42, run_attempt: 2, status: 'completed', updated_at: '2026-01-01T00:03:00Z' };
   const runs = branch === 'main' ? { main: [dispatch, push], dev: [] } : { main: [dispatch], dev: [push] };
   const { result, decisions, get } = await fixture({
     env: { GITHUB_RUN_ID: '44', DEV_DB_REARMED_AT: '2026-01-01T00:01:00Z' },
@@ -177,6 +177,24 @@ test.each(['main', 'dev'])('a later failed rerun on %s takes precedence over a n
   expect(get).toHaveBeenCalledWith('/actions/jobs/422', 1);
 });
 
+test('reads only runs that can change the latest database apply across both branches', async () => {
+  const oldRuns = Array.from({ length: 100 }, (_, index) => ({
+    id: 100 + index, run_attempt: 1, status: 'completed', updated_at: failedAt,
+  }));
+  const successful = { id: 41, run_attempt: 1, status: 'completed', updated_at: latest };
+  const tied = { id: 42, run_attempt: 1, status: 'completed', updated_at: later };
+  const { result, decisions, get } = await fixture({
+    history: {
+      runs: { main: [successful, ...oldRuns.slice(0, 50)], dev: [tied, ...oldRuns.slice(50)] },
+      jobs: { 411: { completed_at: later }, 421: { conclusion: 'failure', completed_at: later } },
+    },
+  });
+  expect(result).toBe('refused');
+  expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
+  expect(get.mock.calls.filter(([, attempts]) => attempts === 1).map(([endpoint]) => endpoint.split('?')[0]))
+    .toEqual(['/check-suites/141/check-runs', '/actions/jobs/411', '/check-suites/142/check-runs', '/actions/jobs/421']);
+});
+
 test.each([
   ['success ties failure', { conclusion: 'failure', completed_at: later }, 'refused',
     'G2: previous apply failed at run 42; re-arm required'],
@@ -190,6 +208,20 @@ test.each([
     'G2: previous apply failed at run 42; re-arm required'],
   ['empty steps on a failed job', { conclusion: 'failure', completed_at: latest, steps: [] }, 'refused',
     'G2: previous apply failed at run 42; re-arm required'],
+  ['cancelled with null runner fields and no steps', {
+    conclusion: 'cancelled', completed_at: latest, steps: [], runner_id: null, runner_name: null,
+  }, 'allow', 'G2: previous apply at run 41 concluded success'],
+  ['cancelled with no runner and a queue timestamp', {
+    conclusion: 'cancelled', completed_at: latest, started_at: later, steps: [], runner_id: 0, runner_name: '',
+  }, 'allow', 'G2: previous apply at run 41 concluded success'],
+  ['cancelled with no steps recorded after a runner was assigned', {
+    conclusion: 'cancelled', completed_at: latest, steps: [], runner_id: 27, runner_name: 'fixture-runner',
+  }, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
+  ['cancelled with missing runner metadata', { conclusion: 'cancelled', completed_at: latest, steps: [] },
+    'refused', 'G2: previous apply failed at run 42; re-arm required'],
+  ['cancelled with missing steps and no runner', {
+    conclusion: 'cancelled', completed_at: latest, steps: undefined, runner_id: null, runner_name: null,
+  }, 'refused', 'G2: previous apply failed at run 42; re-arm required'],
   ['malformed steps on a failed job after re-arm', { conclusion: 'failure', completed_at: latest, steps: {} }, 'allow',
     'G2: re-armed after run 42', { DEV_DB_REARMED_AT: '2026-01-01T00:00:03Z' }],
 ])('%s', async (_label, job, expected, decision, env = {}) => {

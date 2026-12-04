@@ -178,16 +178,16 @@ async function run(env) {
   return { pdfBytes: result, renderDiagnostic, cleaned, errors: [...errors, ...cleanupErrors], fixtureError: error };
 }
 
-async function main() {
-  const summary = process.env.GITHUB_STEP_SUMMARY;
+async function main(env) {
+  const summary = env.GITHUB_STEP_SUMMARY;
   const evidence = [];
   let errors = [];
   let fixtureError;
   let renderDiagnostic;
   try {
-    const result = await run(process.env);
+    const result = await run(env);
     ({ errors, renderDiagnostic, fixtureError } = result);
-    if (result.pdfBytes) evidence.push(`LABEL_PROBE status=200 pdf_bytes=${result.pdfBytes} sha=${process.env.GITHUB_SHA}`);
+    if (result.pdfBytes) evidence.push(`LABEL_PROBE status=200 pdf_bytes=${result.pdfBytes} sha=${env.GITHUB_SHA}`);
     if (result.cleaned) evidence.push('LABEL_PROBE_CLEANUP rows=0');
   } catch (error) {
     fixtureError = error;
@@ -208,9 +208,9 @@ async function main() {
       errors.push(EXIT.unexpected);
     }
   }
-  process.exitCode = errors.at(-1) ?? 0;
+  return errors.at(-1) ?? 0;
 }
 
-if (require.main === module) void main();
+if (require.main === module) main(process.env).then(code => { process.exitCode = code; });
 
-module.exports = { checkPreview, renderPreview, EXIT };
+module.exports = { checkPreview, renderPreview, main, EXIT };

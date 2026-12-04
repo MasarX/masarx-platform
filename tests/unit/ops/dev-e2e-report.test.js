@@ -30,16 +30,23 @@ test.each([
     DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: "${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' }}",
     DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: "${{ secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}",
   });
-  const result = spawnSync('bash', ['--noprofile', '--norc', '-c', step.run], {
-    encoding: 'utf8',
-    env: {
-      ...process.env, GITHUB_STEP_SUMMARY: '/dev/stdout',
-      DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: String(console),
-      DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: String(portal),
-    },
-  });
-  expect(result.status).toBe(missing.length ? 1 : 0);
-  expect(result.stdout.match(/^DEV_\w+_HEALTH_BYPASS$/gm) ?? []).toEqual(missing);
+  const dir = mkdtempSync(join(tmpdir(), 'dev-preview-access-'));
+  const summary = join(dir, 'summary');
+  try {
+    writeFileSync(summary, '');
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', step.run], {
+      encoding: 'utf8',
+      env: {
+        ...process.env, GITHUB_STEP_SUMMARY: summary,
+        DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: String(console),
+        DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: String(portal),
+      },
+    });
+    expect(result.status).toBe(missing.length ? 1 : 0);
+    expect(readFileSync(summary, 'utf8').match(/^DEV_\w+_HEALTH_BYPASS$/gm) ?? []).toEqual(missing);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {

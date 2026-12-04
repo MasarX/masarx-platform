@@ -5,12 +5,7 @@ set -euo pipefail
 repo="repos/$GITHUB_REPOSITORY"
 run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
 jobs_endpoint="$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
-read_jobs=(gh api --paginate --slurp "$jobs_endpoint")
-if [[ "${1:-}" == dev-deploy ]]; then
-  read_jobs=(timeout 20s bash -c 'gh "$@"' _ "${read_jobs[@]:1}")
-fi
-if ! jobs="$("${read_jobs[@]}")"; then
-  [[ "${1:-}" == dev-deploy ]] || exit 1
+if ! jobs="$(timeout 20s bash -c 'gh "$@"' _ api --paginate --slurp "$jobs_endpoint")"; then
   # The completed workflow event confirms failure even if GitHub cannot list jobs.
   jobs='[]'
 fi
@@ -92,7 +87,7 @@ case "${1:-}" in
       .[].jobs[] | select(.conclusion | IN("failure", "timed_out", "cancelled"))
       | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end) as $job
       | "- `\($job)` (\(.conclusion))"
-    ' <<< "$jobs")"
+    ' <<< "$jobs")" || failures=
     ;;
   *) exit 2 ;;
 esac

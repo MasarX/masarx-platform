@@ -223,6 +223,29 @@ test.each([
   expect(result.stdout).toContain(details);
 });
 
+test('reports failed anonymous and signed-in DEV journeys', () => {
+  const result = runReporter({ conclusion: 'failure', jobs: [
+    { name: 'e2e-report', conclusion: 'failure',
+      steps: [{ name: 'Require scoped DEV preview access', number: 2, conclusion: 'failure' }] },
+    { name: 'signed-in-journeys', conclusion: 'timed_out' },
+  ] });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('- `e2e-report` / step 2 (Require scoped DEV preview access)');
+  expect(result.stdout).toContain('- `signed-in-journeys` / step unavailable');
+});
+
+test('posts the DEV run and attempt when job formatting fails', () => {
+  const result = runReporter({ conclusion: 'failure', jobs: [
+    { name: 'database', conclusion: 'failure', steps: ['invalid-step'] },
+  ] });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues\n');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
+  expect(result.stdout).not.toContain('invalid-step');
+});
+
 test('updates the existing deploy Bug when a failed run has no job metadata', () => {
   const issues = [{ user: { login: 'github-actions[bot]' }, body: '<!-- masarx-dev-deploy-failure -->', number: 1565 }];
   const result = runReporter({ conclusion: 'failure', jobsReadFails: true, issues });
