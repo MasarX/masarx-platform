@@ -698,28 +698,23 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['ci-gate'].needs).toContain('append-only');
   });
 
-  test('uses the base diff for PR language exclusions and scans both languages on full events', () => {
+  test('scans both required CodeQL categories on pull requests and full events', () => {
     const codeql = readWorkflow('codeql.yml');
-    const { changes, analyze } = codeql.jobs;
+    const { analyze } = codeql.jobs;
+    expect(codeql.on.pull_request).toEqual({
+      branches: ['main'],
+      types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+    });
     expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
     expect(codeql.concurrency.group).toBe('codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
     expect(codeql.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
-    expect(changes.if).toBe("github.event_name == 'pull_request' && !github.event.pull_request.draft");
-    expect(changes.steps[1].run).toContain('git show "$base:scripts/ci-hosted/changes.cjs"');
-    expect(changes.outputs).toEqual({
-      javascript: "${{ steps.changes.outputs.codeql_javascript }}",
-      actions: "${{ steps.changes.outputs.codeql_actions }}",
-    });
-    expect(analyze.needs).toBe('changes');
-    expect(analyze.if).toContain("!cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)");
+    expect(codeql.jobs.changes).toBeUndefined();
+    expect(analyze.needs).toBeUndefined();
+    expect(analyze.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
     expect(analyze.strategy.matrix).toEqual({
       language: ['javascript-typescript', 'actions'],
-      exclude: [
-        { language: "${{ needs.changes.outputs.javascript == 'false' && 'javascript-typescript' || 'unused' }}" },
-        { language: "${{ needs.changes.outputs.actions == 'false' && 'actions' || 'unused' }}" },
-      ],
     });
     expect(analyze.strategy['max-parallel']).toBe("${{ github.event_name == 'pull_request' && 1 || 2 }}");
     expect(analyze.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
