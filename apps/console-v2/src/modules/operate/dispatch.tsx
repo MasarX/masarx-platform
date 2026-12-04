@@ -95,7 +95,7 @@ import {
   type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -216,6 +216,7 @@ interface DispatchRefreshSnapshot {
 export function routeStopLoadScanStatus(
   stop: Pick<RouteStopRow, 'load_scan_count' | 'load_scan_status' | 'last_load_scanned_at'>,
   t: Translate = englishT,
+  tCount: ReturnType<typeof useI18n>['tCount'] = (path, count) => fill(t(`${path}.other`), { count }),
 ): { label: string; tone: ChipKind; scannedAt: string | null } {
   const count = Number(stop.load_scan_count ?? 0);
   const rawStatus = String(stop.load_scan_status ?? '').trim().toLowerCase();
@@ -223,10 +224,10 @@ export function routeStopLoadScanStatus(
   const last = stop.last_load_scanned_at ?? null;
 
   if (rawStatus.includes('duplicate')) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.duplicateCount'), { n: count }) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
   }
   if (rawStatus.includes('scanned') || rawStatus.includes('clear') || count > 0) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.scannedCount'), { n: count }) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
   }
   if (rawStatus.includes('unexpected')) {
     return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', scannedAt: last };
@@ -1312,7 +1313,7 @@ const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
-  const { t, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
@@ -1679,15 +1680,17 @@ export function DispatchModule() {
     [assignmentByRunId],
   );
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('route_stop') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
     const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
     setSelectedStops(new Set([stop.id]));
-  }, [stops]);
+  }, [focusParam, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
@@ -2697,7 +2700,7 @@ export function DispatchModule() {
           .sort((a, b) => a.sequence_order - b.sequence_order)
           .map((stop) => {
             const shipment = activeShipmentCodById.get(stop.shipment_id);
-            const scan = routeStopLoadScanStatus(stop, t);
+            const scan = routeStopLoadScanStatus(stop, t, tCount);
             return (
               <div
                 key={stop.id}
@@ -4087,7 +4090,7 @@ export function DispatchModule() {
                             departureConfirmedAt: activeDepartureConfirmedAt,
                             pending: transitionTaskMutation.isPending,
                           }, t);
-                          const loadScan = routeStopLoadScanStatus(s, t);
+                          const loadScan = routeStopLoadScanStatus(s, t, tCount);
                           const deliveryOption = routeStopDeliveryOption(s, t);
                           return (
                             <tr

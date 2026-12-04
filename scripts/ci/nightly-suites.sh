@@ -239,7 +239,9 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
-      run_browser 'Landing E2E' landing npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs || :
+      landing_report=ci-reports/landing.json
+      PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$landing_report" run_suite 'Landing E2E' red "$landing_report" \
+        npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs --forbid-only --retries=0 || :
     fi
   fi
 fi
