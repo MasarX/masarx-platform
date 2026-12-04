@@ -206,7 +206,7 @@ describe.each(locales)("label designer copy in $name", ({ locale, catalog }) => 
       result = null;
       onerror: (() => void) | null = null;
       onload: (() => void) | null = null;
-      readAsDataURL() { setTimeout(() => this.onerror?.(), 0); }
+      readAsDataURL() { queueMicrotask(() => this.onerror?.()); }
     }
     globalThis.FileReader = FailingReader as unknown as typeof FileReader;
     try {

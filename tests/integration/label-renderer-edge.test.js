@@ -14,14 +14,12 @@ loadEnv();
 // Core requirements
 const coreMissing = skipIfMissing(['SUPABASE_URL', 'DATABASE_URL'], 'label-renderer edge e2e');
 if (coreMissing) {
-  // eslint-disable-next-line jest/no-disabled-tests
   test.skip('Skipping label-renderer edge e2e due to missing core env', () => {});
 }
 
 // Honour live-test toggle to avoid hitting edge runtime when LIVE flags are off.
 const labelsEdgeEnabled = process.env.RUN_LABELS_WEBHOOK_TESTS === 'true';
 if (!labelsEdgeEnabled) {
-  // eslint-disable-next-line jest/no-disabled-tests
   test.skip('Skipping label-renderer edge e2e (RUN_LABELS_WEBHOOK_TESTS!=true)', () => {});
 }
 
@@ -32,7 +30,6 @@ const isLocalEnv =
   (process.env.DATABASE_URL || '').includes('localhost');
 const localEdgeEnabled = process.env.RUN_LOCAL_EDGE_TESTS === 'true';
 if (isLocalEnv && !localEdgeEnabled) {
-  // eslint-disable-next-line jest/no-disabled-tests
   test.skip('Skipping label-renderer edge e2e in local env (RUN_LOCAL_EDGE_TESTS!=true)', () => {});
 }
 
@@ -52,7 +49,6 @@ const shouldRunLabelEdge =
   !coreMissing && labelsEdgeEnabled && (!isLocalEnv || localEdgeEnabled) && STORAGE_ADMIN_KEY;
 
 if (!shouldRunLabelEdge) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('Label renderer edge function', () => {
     test('skipped: label-renderer edge e2e not enabled for this env', () => {});
   });
@@ -324,6 +320,7 @@ describe('Label renderer edge function', () => {
           if (rows.length === 0) {
             break;
           }
+          // eslint-disable-next-line no-restricted-syntax -- Space bounded attempts to clean up renderer test data.
           await new Promise((resolve) => setTimeout(resolve, 200));
         }
       };
@@ -341,6 +338,7 @@ describe('Label renderer edge function', () => {
           if (rows.length === 0) {
             break;
           }
+          // eslint-disable-next-line no-restricted-syntax -- Space bounded attempts to clean up renderer test data.
           await new Promise((resolve) => setTimeout(resolve, 200));
         }
       };
@@ -365,6 +363,7 @@ describe('Label renderer edge function', () => {
             break;
           } catch (error) {
             if (attempt === 4) throw error;
+            // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for cleanup readback.
             await new Promise((resolve) => setTimeout(resolve, 250));
           }
         }

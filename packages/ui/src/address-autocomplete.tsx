@@ -154,7 +154,7 @@ export function AddressAutocomplete({
         </p>
       ) : null}
       {!fetchSuggestions ? (
-        <p className="text-[10px] text-ui-muted/50">
+        <p className="text-xs text-ui-muted">
           {t("manualEntry")}
         </p>
       ) : null}

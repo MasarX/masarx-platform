@@ -429,7 +429,7 @@ export function ResourceDetail({
             <div className="mt-1 text-ui-muted">{primaryRecordDescription}</div>
           ) : null}
           {primaryInternalId ? (
-            <div className="mt-1 text-[11px] text-ui-muted">{primaryInternalId}</div>
+            <div className="mt-1 text-xs text-ui-muted">{primaryInternalId}</div>
           ) : null}
         </div>
       ) : null}
@@ -447,7 +447,7 @@ export function ResourceDetail({
           >
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-ui-muted">
               <span>{section.label}</span>
-              <span className="text-[10px] text-ui-muted">
+              <span className="text-xs text-ui-muted">
                 {section.entries.length}
               </span>
             </summary>
@@ -472,7 +472,7 @@ export function ResourceDetail({
                     </dd>
                   )}
                   {entry.hint ? (
-                    <div className="mt-1 text-[11px] text-ui-muted">{entry.hint}</div>
+                    <div className="mt-1 text-xs text-ui-muted">{entry.hint}</div>
                   ) : null}
                   {entry.mediaEntries.length > 0 ? (
                     <div className="mt-2 space-y-2">
