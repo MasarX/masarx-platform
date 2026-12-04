@@ -127,6 +127,9 @@ async function writes(organizationId, driver) {
         (SELECT count(*)::int FROM public.ops_sessions
           WHERE organization_id = $1 AND actor_user_id = $2 AND device_id IN (SELECT id FROM devices)
             AND session_type = 'driver_shift' AND closed_at IS NULL) AS active_shift,
+        (SELECT count(*)::int FROM public.ops_sessions
+          WHERE organization_id = $1 AND actor_user_id = $2 AND device_id IN (SELECT id FROM devices)
+            AND session_type = 'driver_shift' AND status = 'closed' AND closed_at IS NOT NULL) AS closed_shift,
         (SELECT count(*)::int FROM public.location_pings
           WHERE organization_id = $1 AND actor_user_id = $2) AS locations,
         (SELECT count(*)::int FROM public.location_pings
@@ -193,7 +196,7 @@ describe('FieldOps Android disposable fixture', () => {
     expect((await writes(organizationId, allowed)).devices).toBe(1);
   });
 
-  fixtureCase('driver-shift', 'persists the driver shift with enforcement off', async stage => {
+  fixtureCase('driver-shift', 'persists shift start and end with enforcement off', async stage => {
     await signIn(allowed, stage);
     stage('shift-baseline');
     const baseline = await writes(organizationId, allowed);
@@ -206,6 +209,20 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(by.text(/^Shift active since .+$/));
     stage('shift-readback', 'toBe');
     expect((await writes(organizationId, allowed)).active_shift).toBe(baseline.active_shift + 1);
+
+    const endShiftId = 'mobile-v2-end-driver-shift';
+    const endShift = by.id(endShiftId);
+    await scrollTo(endShift, stage, 'end-shift-control', endShiftId);
+    stage('end-shift', 'tap', endShiftId);
+    await element(endShift).tap();
+    stage('shift-closed', 'toBeVisible');
+    await visible(by.text('No active driver shift on this device.'));
+    stage('shift-close-readback', 'toMatchObject');
+    expect(await writes(organizationId, allowed)).toMatchObject({
+      active_shift: baseline.active_shift,
+      closed_shift: baseline.closed_shift + 1,
+      sessions: baseline.sessions + 1,
+    });
   });
 
   fixtureCase('route-location', 'persists the assigned route location with enforcement off', async (stage, diagnostics, readRpcs) => {

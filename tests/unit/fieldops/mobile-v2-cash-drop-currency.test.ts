@@ -9,7 +9,6 @@ import {
 } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
 import { projectMobileV2SyncQueueEntries } from "../../../apps/fieldops/src/mobile-v2-connectivity";
 import {
-  formatMobileV2CurrencyCompact,
   resolveMobileV2CodHandover,
 } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import {
@@ -88,10 +87,10 @@ test("the Arabic latest-handoff card renders the stored AED in its own direction
     lastHandoff: mapFieldopsCashDropEnvelope(readback).lastDrop ?? null,
   }));
 
-  const amounts = screen.getAllByText(formatMobileV2CurrencyCompact(100, "AED"));
+  const amounts = screen.getAllByText("١٠٠ د.إ");
   expect(amounts).toHaveLength(2);
   expect(amounts.map((amount) => amount.getAttribute("dir"))).toEqual(["ltr", "ltr"]);
-  expect(screen.queryByText(formatMobileV2CurrencyCompact(100, "SAR"))).toBeNull();
+  expect(screen.queryByText("١٠٠ ﷼")).toBeNull();
 });
 
 test("new AED entries replay through v2 and previously queued entries replay through v1", async () => {

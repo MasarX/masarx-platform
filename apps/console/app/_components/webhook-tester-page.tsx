@@ -4,17 +4,14 @@ import { useTranslations } from "next-intl";
 import { PageContainer, PageHeader } from "@masarx/ui/client";
 import { WebhookTester } from "../../../../packages/ui/src/integrations/webhook-tester";
 
-async function previewWebhook() {
-  return {
-    status: 0,
-    statusText: "Preview only",
-    body: "Webhook delivery is unavailable on this page. No request was sent.",
-    durationMs: 0,
-  };
-}
-
 export function WebhookTesterPage() {
   const t = useTranslations("webhookTester");
+  const previewWebhook = async () => ({
+    status: 0,
+    statusText: t("previewStatus"),
+    body: t("previewBody"),
+    durationMs: 0,
+  });
   return (
     <PageContainer className="space-y-6">
       <PageHeader title={t("title")} description={t("description")} />

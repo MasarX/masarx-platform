@@ -90,6 +90,7 @@ t: ContextHealthTranslator): ContextHealthCheck[] {
         capabilitiesCount > 0
           ? t("healthChecks.capabilities.detail", {
               count: capabilitiesLabel,
+              grantCount: String(hasWildcardCapability ? 0 : capabilitiesCount),
             })
           : t("healthChecks.capabilities.missing"),
     },

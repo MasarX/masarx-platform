@@ -23,6 +23,7 @@ import {
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
+import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -45,10 +46,7 @@ export interface MobileV2PickupDetailScreenProps {
   readonly onWhatsApp?: () => void;
   readonly onNote?: () => void;
   readonly onScanParcel?: () => void;
-  /** #678: scan policy state, shown as the reason when `onScanParcel` is unset. */
-  readonly scanPolicyLoading?: boolean;
-  readonly scanPolicyFailed?: boolean;
-  readonly onRetryScanPolicy?: () => void;
+  readonly scanPolicyNotice?: MobileV2ScanPolicyNotice;
   readonly onAddManually?: () => void;
   readonly onConfirm?: () => void;
   readonly onFail?: () => void;
@@ -105,8 +103,6 @@ export function MobileV2PickupDetailScreen(
   const pct = pickup.expectedQty > 0 ? Math.round((pickup.picked / pickup.expectedQty) * 100) : 0;
   const remaining = Math.max(0, pickup.expectedQty - pickup.picked);
   const canCapture = pickup.status === "pending";
-  const scanPolicyLoading = props.scanPolicyLoading === true;
-  const scanPolicyFailed = props.scanPolicyFailed === true;
   const canCommit = pickup.expectedQty > 0 && pickup.picked >= pickup.expectedQty && pickup.status === "pending";
   const catalogReasonLabel = pickup.failureReason ? failureReasons[pickup.failureReason] : undefined;
   const failureReasonLabel = pickup.failureReason
@@ -427,25 +423,18 @@ export function MobileV2PickupDetailScreen(
             {strings.pickupDetail.scanParcelBarcode}
           </FxButton>
 
-          {/* #678: why the scan button is disabled, as the POD handover card does it: one status line that
-              stays mounted from loading to failed, so the change is announced once. */}
           {canCapture && props.onScanParcel === undefined ? (
-            <FxCol gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.lg }}>
-              <StatusText
-                style={{ fontFamily: MOBILE_V2_FONT_SANS, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body }}
-                politeness={!scanPolicyLoading && scanPolicyFailed ? "assertive" : "polite"}
-              >
-                {scanPolicyLoading
-                  ? strings.pickupDetail.scanPolicyLoading
-                  : scanPolicyFailed
-                    ? strings.pickupDetail.scanPolicyFailed
-                    : strings.pickupDetail.scanNotAllowed}
-              </StatusText>
-              {!scanPolicyLoading && scanPolicyFailed && props.onRetryScanPolicy !== undefined ? (
-                <FxButton theme={theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetryScanPolicy}>
-                  {strings.pickupDetail.scanPolicyRetry}
-                </FxButton>
-              ) : null}
+            <FxCol style={{ marginTop: MOBILE_V2_SPACING.lg }}>
+              {props.scanPolicyNotice === undefined ? (
+                <StatusText
+                  style={{ fontFamily: MOBILE_V2_FONT_SANS, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body }}
+                  politeness="polite"
+                >
+                  {strings.pickupDetail.scanNotAllowed}
+                </StatusText>
+              ) : (
+                <MobileV2ScanPolicyFeedback theme={theme} locale={props.locale} notice={props.scanPolicyNotice} />
+              )}
             </FxCol>
           ) : null}
 

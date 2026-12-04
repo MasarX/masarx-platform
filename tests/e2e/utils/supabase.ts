@@ -53,6 +53,7 @@ function isTransientNetworkError(error: unknown, depth = 0): boolean {
 }
 
 function sleep(ms: number) {
+  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded authentication retries.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -91,6 +92,7 @@ async function withRetry<T>(fn: () => Promise<T>, config: RetryConfig): Promise<
       const exponent = Math.min(attempt - 1, 6);
       const delayMs = Math.min(config.maxDelayMs, config.baseDelayMs * Math.pow(2, exponent));
       const jitterMs = Math.floor(Math.random() * 250);
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded authentication retries.
       await sleep(delayMs + jitterMs);
     }
   }

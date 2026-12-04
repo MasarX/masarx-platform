@@ -88,7 +88,7 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     }
     expect(screen.getAllByText(text(req, 'create.title')).length).toBeGreaterThan(0);
     expect(screen.getByPlaceholderText(text(req, 'fields.trackingNumberPlaceholder'))).toBeInTheDocument();
-    expect(screen.getByText(text(req, 'ledger.description').replace('{count}', '0'))).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar' ? 'محمّل من pickup_requests. عدد الصفوف في هذه الصفحة: 0.' : 'Loaded from pickup_requests. 0 rows on this page.')).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(view.container);
     view.unmount();
   }));
@@ -103,7 +103,8 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     expect(screen.getByText(text(req, 'blocked.title'))).toBeInTheDocument();
     // ContextNotice wraps the action in its own "next step" sentence.
     expect(view.container.textContent).toContain(text(req, 'blocked.action'));
-    expect(screen.getByText(text(req, 'blocked.capabilityDenied').replace('{capability}', 'shipments.write'))).toBeInTheDocument();
+    expect(screen.getByText(text(catalog.ui.common, 'capabilityDeniedWithKey').replace('{capability}', locale === 'ar' ? '\u2066shipments.write\u2069' : 'shipments.write'))).toBeInTheDocument();
+    if (locale === 'ar') expect(view.container.textContent).toContain('\u2066shipments.write\u2069');
     for (const path of ['ledger.noOrigin', 'ledger.noWindow', 'fields.boxCount', 'ledger.routeRun', 'ledger.failedAt', 'ledger.failureReason']) {
       expect(screen.getByText(text(req, path))).toBeInTheDocument();
     }
@@ -131,7 +132,7 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     for (const path of ['eyebrow', 'title', 'description', 'ledger.title', 'ledger.noTimestamp', 'ledger.organization']) {
       expect(screen.getAllByText(text(fail, path)).length).toBeGreaterThan(0);
     }
-    expect(screen.getByText(text(fail, 'ledger.description').replace('{count}', '1'))).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar' ? 'محمّل من pickup_failures. 1 صف في هذه الصفحة.' : 'Loaded from pickup_failures. 1 row on this page.')).toBeInTheDocument();
     expect(screen.getByText(locale === 'ar' ? 'مهمتا متابعة' : '2 follow-up tasks')).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(view.container);
     view.unmount();

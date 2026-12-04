@@ -1,11 +1,7 @@
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
+import { anonymousSpecs } from "./scripts/ci-hosted/dev-e2e-previews.cjs";
 import base from "./playwright.config";
-
-const anonymousSpecs: Record<string, string> = {
-  console: "console-public-auth.spec.ts",
-  portal: "portal-public-auth.spec.ts",
-};
 
 for (const key of ["CONSOLE_BASE_URL", "PORTAL_BASE_URL"]) {
   const url = new URL(process.env[key] || "about:blank");
@@ -32,8 +28,11 @@ export default defineConfig({
   reporter: [["./scripts/ci-hosted/dev-e2e-reporter.cjs", {
     specs: Object.values(anonymousSpecs),
     reportPath: join(process.env.RUNNER_TEMP, "dev-e2e-report.json"),
-    summaryPath: process.env.GITHUB_STEP_SUMMARY,
+    summaryPath: join(process.env.RUNNER_TEMP, "dev-e2e-summary.md"),
   }]],
-  use: { trace: "off", screenshot: "off", video: "off" },
+  use: {
+    trace: "off", screenshot: "off", video: "off",
+    ...(process.env.E2E_PREVIEW_COOKIE_FILE && { storageState: process.env.E2E_PREVIEW_COOKIE_FILE }),
+  },
   projects,
 });
