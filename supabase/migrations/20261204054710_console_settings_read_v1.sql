@@ -98,7 +98,7 @@ BEGIN
     ) THEN
       PERFORM public.upsert_settings_value_v1(
         policy.category, 'global', NULL, policy.default_value::jsonb,
-        'migration:20261203175426_console_settings_read_v1.sql', 1, 'Register Console V2 settings defaults'
+        'migration:20261204054710_console_settings_read_v1.sql', 1, 'Register Console V2 settings defaults'
       );
     END IF;
   END LOOP;
