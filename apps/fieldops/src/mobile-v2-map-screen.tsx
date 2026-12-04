@@ -30,7 +30,7 @@ import {
   type MobileMapPolicy,
 } from "./mobile-shell-policy";
 import { MobileV2FxMap } from "./mobile-v2-fx-map";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import {
   formatMobileV2MapLocationChipLabel,
   formatMobileV2MapLocationCoordinateLine,
@@ -436,7 +436,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ flexShrink: 1 }}>
                   {active.cod > 0 ? (
                     <FxChip theme={theme} tone={codCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
-                      {codCurrency === null ? strings.eor.cashUnassigned
+                      {codCurrency === null ? formatMobileV2UnrecordedCod(active.cod, props.locale)
                         : formatMobileV2CurrencyCompact(active.cod, codCurrency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}

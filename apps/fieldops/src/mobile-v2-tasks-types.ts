@@ -4,7 +4,7 @@
 // grouping without rendering JSX.
 
 import { getStrings, resolveLocaleCode } from "./i18n";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 
 export type MobileV2TaskUrgency = "now" | "today" | "later";
 
@@ -227,7 +227,7 @@ export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale = "en"): 
     const strings = getStrings(resolveLocaleCode(locale));
     const currency = deriveMobileV2TaskCodCurrency(task);
     return currency === null
-      ? strings.eor.cashUnassigned
+      ? formatMobileV2UnrecordedCod(cod, locale)
       : strings.taskControls.codAmount.replace("{amount}", () =>
           formatMobileV2CurrencyCompact(cod, currency, { grouped: false, locale }));
   }

@@ -23,7 +23,7 @@ import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxChipButton, FxRow, FxStatusDot } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
@@ -245,7 +245,7 @@ function StopRow(props: {
               </FxChip>
               {stop.cod > 0 ? (
                 <FxChip theme={t} tone={codCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
-                  {codCurrency === null ? strings.eor.cashUnassigned
+                  {codCurrency === null ? formatMobileV2UnrecordedCod(stop.cod, props.locale)
                     : formatMobileV2CurrencyCompact(stop.cod, codCurrency, { grouped: false, locale: props.locale, exact: true })}
                 </FxChip>
               ) : null}
@@ -263,7 +263,7 @@ function StopRow(props: {
           ) : null}
           {stop.cod > 0 && codCurrency === null ? (
             <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.sm }}>
-              {compact ? strings.eor.cashUnassigned + " · " : null}
+              {compact ? formatMobileV2UnrecordedCod(stop.cod, props.locale) + " · " : null}
               {strings.pod.currencyRecovery}
             </Text>
           ) : null}

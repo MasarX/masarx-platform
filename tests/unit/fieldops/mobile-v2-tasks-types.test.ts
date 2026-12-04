@@ -322,8 +322,8 @@ describe("deriveMobileV2TaskMetaLabel", () => {
   });
 
   test("COD labels use the recorded currency and app locale", () => {
-    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }))).toBe("Currency not recorded");
-    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }), "ar-SA")).toBe("لم تُسجَّل العملة");
+    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }))).toBe("320 · Currency not recorded");
+    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }), "ar-SA")).toBe("٣٢٠ · لم تُسجَّل العملة");
     expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320, cod_currency: "BHD" }), "ar-SA"))
       .toBe("٣٢٠ د.ب دفع عند الاستلام");
   });

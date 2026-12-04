@@ -63,6 +63,11 @@ export function formatMobileV2Amount(
   });
 }
 
+export function formatMobileV2UnrecordedCod(amount: number, locale = "en"): string {
+  const status = getStrings(resolveLocaleCode(locale)).eor.cashUnassigned;
+  return `${formatMobileV2Amount(amount, locale, { exact: true, useGrouping: false })} · ${status}`;
+}
+
 /**
  * Plain compact form used by chips / inline contexts where a full
  * Intl.NumberFormat string is too long (e.g. "12,345 ﷼"). The symbol

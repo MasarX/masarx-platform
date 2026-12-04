@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import * as React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
 import { MOBILE_V2_POD_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
@@ -146,44 +146,58 @@ const recorded: MobileV2RouteStop = {
 const rows = [unrecorded, recorded];
 
 const localeCases = [
-  ["en-SA", "Currency not recorded", "Ask dispatch to record the currency before collecting cash.", "70 د.ب"],
-  ["ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.", "٧٠ د.ب"],
+  ["en-SA", "Currency not recorded", "Ask dispatch to record the currency before collecting cash.", "70 د.ب", "42.5"],
+  ["ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.", "٧٠ د.ب", "٤٢٫٥"],
 ] as const;
 
-test.each(localeCases)("Route shows the resolved currency and unrecorded recovery in %s", (locale, status, recovery, amount) => {
+test.each(localeCases)("Route shows the resolved currency and unrecorded recovery in %s", (locale, status, recovery, amount, unrecordedAmount) => {
   const view = { id: "route", name: "Test view", emoji: "", builtin: true };
-  render(React.createElement(MobileV2RouteScreen, {
+  const props = {
     theme, locale, activeView: view, views: [view], rows, totalStops: rows.length,
-    searchValue: "", density: "comfy", sortLabel: "Route", groupLabel: "", filterCount: 0, dirty: false,
-  }));
+    searchValue: "", sortLabel: "Route", groupLabel: "", filterCount: 0, dirty: false,
+  };
+  const route = render(React.createElement(MobileV2RouteScreen, { ...props, density: "comfy" }));
 
-  expect(screen.getByText(status)).toBeTruthy();
+  const unrecordedLabel = `${unrecordedAmount} · ${status}`;
+  expect(screen.getByText(unrecordedLabel)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
   expect(screen.queryByText(/﷼/)).toBeNull();
+
+  route.rerender(React.createElement(MobileV2RouteScreen, { ...props, density: "compact" }));
+  expect(screen.getByText(`${unrecordedLabel} · ${recovery}`)).toBeTruthy();
 });
 
-test.each(localeCases)("Today excludes unrecorded COD from totals and shows the reason in %s", (locale, status, recovery, amount) => {
+test.each(localeCases)("Today excludes unrecorded COD from totals and shows the reason in %s", (locale, status, recovery, amount, unrecordedAmount) => {
   const summary = projectMobileV2TodaySummary(rows);
   expect(summary).toMatchObject({ codExpected: 70, codCurrency: "BHD", codUnrecordedCount: 1 });
-  render(React.createElement(MobileV2TodayScreen, { theme, locale, blockers: [], ...summary }));
+  const today = render(React.createElement(MobileV2TodayScreen, { theme, locale, blockers: [], ...summary }));
 
-  expect(screen.getByText(status)).toBeTruthy();
+  const unrecordedLabel = `${unrecordedAmount} · ${status}`;
+  expect(screen.getByText(unrecordedLabel)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
   expect(screen.getByText(locale.startsWith("ar")
     ? "التوقفات التي لم تُسجَّل عملتها مستبعدة من الإجماليات."
     : "Stops with unrecorded currency are excluded from totals.")).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
   expect(screen.queryByText(/﷼|112\.5|١١٢٫٥/)).toBeNull();
+
+  today.rerender(React.createElement(MobileV2TodayScreen, {
+    theme, locale, blockers: [], ...projectMobileV2TodaySummary([unrecorded]),
+  }));
+  const codDue = getStrings(resolveLocaleCode(locale)).today.codDue;
+  expect(within(screen.getByText(codDue).parentElement!).getByText("—")).toBeTruthy();
+  expect(screen.getByText(unrecordedLabel)).toBeTruthy();
 });
 
-test.each(localeCases)("Map shows the active stop's resolved currency or unrecorded recovery in %s", (locale, status, recovery, amount) => {
+test.each(localeCases)("Map shows the active stop's resolved currency or unrecorded recovery in %s", (locale, status, recovery, amount, unrecordedAmount) => {
   const base = { theme, locale, routeId: "TEST-ROUTE", pendingCount: 2, distanceLeftKm: 0,
     alerts: [], upcoming: [], followEnabled: false, trafficEnabled: false };
   const tree = render(React.createElement(MobileV2MapScreen, {
     ...base, active: { ...unrecorded, etaMin: 0, distanceKm: 0 },
   }));
-  expect(screen.getByText(status)).toBeTruthy();
+  const unrecordedLabel = `${unrecordedAmount} · ${status}`;
+  expect(screen.getByText(unrecordedLabel)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
   expect(screen.queryByText(/﷼/)).toBeNull();
 
@@ -191,7 +205,7 @@ test.each(localeCases)("Map shows the active stop's resolved currency or unrecor
     ...base, active: { ...recorded, etaMin: 0, distanceKm: 0 },
   }));
   expect(screen.getByText(amount)).toBeTruthy();
-  expect(screen.queryByText(status)).toBeNull();
+  expect(screen.queryByText((value) => value.includes(status))).toBeNull();
 });
 
 test.each(localeCases)("COD ledger excludes an unrecorded collection from handover in %s", (locale, status, _recovery, amount) => {
@@ -293,7 +307,7 @@ test.each([
   expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });
 
-test.each(localeCases)("Tasks use the app language for unrecorded COD and resolved amounts in %s", (locale, status, _recovery, amount) => {
+test.each(localeCases)("Tasks use the app language for unrecorded COD and resolved amounts in %s", (locale, status, _recovery, amount, unrecordedAmount) => {
   const tasks = rows.map((row) => parseMobileV2Task({
     task_id: row.id, type: "delivery", title: row.customer, urgency: "today",
     route: "/mobile/stop/test", cta: "Open", tone: "neutral", priority: 10,
@@ -304,7 +318,7 @@ test.each(localeCases)("Tasks use the app language for unrecorded COD and resolv
     viewMode: "list", onViewModeChange: noop, onTaskPress: noop,
   }));
   const label = locale.startsWith("ar") ? amount + " دفع عند الاستلام" : amount + " COD";
-  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(`${unrecordedAmount} · ${status}`)).toBeTruthy();
   expect(screen.getByText(label)).toBeTruthy();
   expect(screen.queryByText(/﷼/)).toBeNull();
 });

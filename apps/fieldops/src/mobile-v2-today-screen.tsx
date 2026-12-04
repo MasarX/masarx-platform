@@ -11,7 +11,7 @@ import Svg, { Circle } from "react-native-svg";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -338,7 +338,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 </FxChip>
                 {props.activeStop.cod > 0 ? (
                   <FxChip theme={theme} tone={activeCodCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
-                    {activeCodCurrency === null ? strings.eor.cashUnassigned
+                    {activeCodCurrency === null ? formatMobileV2UnrecordedCod(props.activeStop.cod, locale)
                       : formatMobileV2CurrencyCompact(props.activeStop.cod, activeCodCurrency, { locale })}
                   </FxChip>
                 ) : null}
