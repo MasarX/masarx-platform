@@ -115,18 +115,19 @@ have matching test signatures and forwards the job-local API port with `adb reve
 The test APKs and the fixture connection and credential files stay in the job.
 
 Each fixture case starts at native sign-in after a fresh app install and uses its own database baseline.
-The shared fixture uses the versioned onboarding RPCs to submit synthetic document,
-vehicle, photo, cleaning, and pre-shift records. It verifies both drivers' readiness
-through the authenticated onboarding readback.
+The shared fixture uses the versioned onboarding RPCs and authenticated readback
+to complete and verify the first driver's readiness during job setup.
 Detox signs in as generated drivers. It checks persisted registration, shift, location,
 and parcel scan writes with enforcement off. The location case accepts the Android foreground
 permission prompt and supplies a generated fix through a separate fixture APK using the same
 Google Play services location client as Expo. It verifies the visible confirmation, one successful
 location write request, and the persisted route-stop row. The fixture APK stays in the emulator job.
-The suite then enables enforcement for the generated
-tenant, starts a fresh app install and checks that the emulator receives the native-device
-refusal and leaves the second driver's writes unchanged. The backend helper verifies the
-effective policy. The workflow uploads the case outcomes and redacted failure messages,
+The suite then enables and verifies enforcement for the generated tenant. With
+the second driver's pre-shift checks still incomplete, it verifies the readiness
+prompt, the separate device-registration refusal, the disabled Start shift
+control, and unchanged device, session, location, and scan counts. It completes
+and verifies the second driver's onboarding before repeating the refusal and
+persistence checks from a fresh app install. The workflow uploads the case outcomes and redacted failure messages,
 Detox logs, and captured Android view hierarchies. The native and browser journeys
 share the case record format. Native records identify the first failing stage and
 matcher and can report RPC status codes from the disposable gateway. The smoke job includes failure
