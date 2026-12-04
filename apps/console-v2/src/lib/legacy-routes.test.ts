@@ -5,9 +5,12 @@ import { describe, expect, it } from 'vitest';
 import {
   buildLegacyConsoleHostRedirects,
   LEGACY_RESOURCE_REDIRECTS,
+  readLegacyRecord,
+  readLegacyResourceFocus,
   resolveLegacyConsoleLocation,
   resolveLegacyConsoleResourceRoute,
   resolveLegacyConsoleRoute,
+  type LegacyConsoleResource,
 } from './legacy-routes';
 
 describe('resolveLegacyConsoleResourceRoute', () => {
@@ -123,12 +126,42 @@ describe('resolveLegacyConsoleRoute', () => {
 });
 
 const here = dirname(fileURLToPath(import.meta.url));
-const legacyFiles = readdirSync(join(here, '../../../console/app'), { recursive: true }).map(
+const legacyFiles = readdirSync(join(here, '../../../console/app'), { encoding: 'utf8', recursive: true }).map(
   (file) => file.split(sep).join('/'),
 );
 const legacyOrigin = 'https://console-v2.example';
 const hostRedirects = buildLegacyConsoleHostRedirects(legacyOrigin);
-const resourceKeys = Object.keys(LEGACY_RESOURCE_REDIRECTS);
+const resourceKeys = Object.keys(LEGACY_RESOURCE_REDIRECTS) as LegacyConsoleResource[];
+const nativeTables = new Map<LegacyConsoleResource, string>([
+  ['baskets', 'baskets'],
+  ['branches', 'branches'],
+  ['clients', 'clients'],
+  ['drivers', 'driver_directory'],
+  ['recipients', 'recipients'],
+  ['senders', 'senders'],
+  ['service_offerings', 'service_offering_directory'],
+  ['service_offering_directory', 'service_offering_directory'],
+  ['shipments', 'shipments'],
+  ['users', 'users'],
+  ['vehicles', 'vehicle_directory'],
+  ['zones', 'zones'],
+]);
+const tableAliases = new Map<LegacyConsoleResource, string>([
+  ['bindings', 'workflow_bindings'],
+  ['decisions', 'decision_log'],
+  ['imports', 'tabular_import_runs'],
+  ['ledger', 'finance_events_ledger'],
+  ['mapping', 'mapping_configs'],
+  ['route-plans', 'route_plans'],
+  ['runs', 'workflow_runs'],
+  ['templates', 'workflow_templates'],
+  ['tenant-signup-requests', 'tenant_signup_requests'],
+]);
+const listOnlyResources = new Set<LegacyConsoleResource>([
+  'alerts', 'amend-cancel', 'audit', 'bank-recon', 'billing', 'cod', 'config', 'dispatch',
+  'disputes', 'driver-applications', 'exceptions', 'feature-flags', 'intake', 'integrations',
+  'marketplace', 'pickups', 'reporting', 'review-queue', 'traces', 'warehouse',
+]);
 const childFocusResources = new Set([
   'basket_items',
   'basket_transitions',
@@ -191,27 +224,64 @@ describe('Next.js Console route inventory', () => {
     expect(existsSync(v2RouteFile(target)), `No V2 route file for ${target}`).toBe(true);
   });
 
-  it.each(resourceKeys)('keeps %s record focus on all three legacy entry paths', (resource) => {
+  it.each(resourceKeys)('opens %s from both record query forms on all three entry paths', (resource) => {
     const resourcePage = `/resources/${resource}`;
     const prefixedPage = `/console${resourcePage}`;
-    const target = resolveLegacyConsoleResourceRoute(resource);
-    const needsResource = childFocusResources.has(resource);
-    const query = '?focus=Record%2B1&q=first&q=second';
-    const search = needsResource
-      ? `?q=first&q=second&legacy_resource=${resource}&legacy_focus=Record%2B1`
-      : query;
+    const target = resolveLegacyConsoleResourceRoute(resource)!;
+    const nativeTable = nativeTables.get(resource);
+    const hasRecord = !listOnlyResources.has(resource);
+    const isChild = childFocusResources.has(resource);
+    const entry = LEGACY_RESOURCE_REDIRECTS[resource];
+    const actualTable = typeof entry === 'string' ? null : entry.table ?? resource;
+    const expectedTable = hasRecord ? nativeTable ?? tableAliases.get(resource) ?? resource : null;
+    expect(actualTable).toBe(expectedTable);
 
     for (const suffix of ['', '/sample-subpage']) {
       const path = resourcePage + suffix;
       const hostPath = new URL(findHostRedirect(path)!.destination).pathname;
-      expect(hostPath).toBe(needsResource ? prefixedPage : target);
+      expect(hostPath).toBe(prefixedPage);
       expect(resolveLegacyConsoleRoute(path)).toBe(target);
-      expect(resolveLegacyConsoleLocation(path, query)).toEqual({ to: target, search });
-      expect(resolveLegacyConsoleLocation(prefixedPage + suffix, query)).toEqual({ to: target, search });
 
-      const fromHost = resolveLegacyConsoleLocation(hostPath, query) ?? { to: hostPath, search: query };
-      expect(fromHost).toEqual({ to: target, search });
+      for (const query of [
+        '?focus=Record%2B1&q=first&q=second',
+        '?id=Record%2B1&detail_open=1&q=first&q=second',
+      ]) {
+        for (const from of [path, prefixedPage + suffix, hostPath]) {
+          const resolved = resolveLegacyConsoleLocation(from, query);
+          expect(resolved?.to).toBe(target);
+          const params = new URLSearchParams(resolved?.search);
+          expect(params.getAll('q')).toEqual(['first', 'second']);
+          expect(params.has('id') || params.has('detail_open')).toBe(false);
+          expect(params.get('focus')).toBe(nativeTable ? 'Record+1' : null);
+          expect(readLegacyResourceFocus(params, target)).toEqual(isChild ? { resource, id: 'Record+1' } : null);
+          expect(readLegacyRecord(params, target)).toEqual(
+            hasRecord && !nativeTable && !isChild ? { table: expectedTable, id: 'Record+1' } : null,
+          );
+        }
+      }
     }
+  });
+
+  it('retains the route run when a bookmark uses the old operations workspace', () => {
+    const path = '/operations/routes/route_runs';
+    const rule = findHostRedirect(path)!;
+    expect(new URL(rule.destination).pathname).toBe('/console/resources/route_runs');
+    const resolved = resolveLegacyConsoleLocation(path, '?id=run-1&detail_open=1')!;
+    expect(resolved.to).toBe('/operate/dispatch');
+    expect(readLegacyRecord(new URLSearchParams(resolved.search), resolved.to)).toEqual({
+      table: 'route_runs', id: 'run-1',
+    });
+  });
+
+  it('respects a closed legacy detail and prefers explicit focus when both IDs exist', () => {
+    const path = '/resources/zone_districts';
+    expect(resolveLegacyConsoleLocation(path, '?id=hidden&detail_open=0&q=kept')).toEqual({
+      to: '/network/zones', search: '?q=kept',
+    });
+    const opened = resolveLegacyConsoleLocation(path, '?id=older&focus=selected')!;
+    const params = new URLSearchParams(opened.search);
+    expect(readLegacyRecord(params, opened.to)).toEqual({ table: 'zone_districts', id: 'selected' });
+    expect(readLegacyRecord(params, '/network/branches')).toBeNull();
   });
 
   it('keeps the query as supplied when a child resource link has no focus', () => {
@@ -233,9 +303,7 @@ describe('Next.js Console route inventory', () => {
     ['/overview', '/'],
     ['/integrations/plugins/new', '/integrations/plugin-studio'],
     ['/integrations/plugins/example/versions/v1', '/integrations/catalog'],
-    ['/operations/routes/route_runs', '/operate/dispatch'],
-    ['/resources/shipments', '/operate/shipments'],
-    ['/resources/warehouse_transfers', '/platform/warehouse'],
+    ['/signin', '/login'],
     ['/resources/unknown-resource', '/'],
   ])('resolves %s before dynamic fallbacks when paths overlap', (source, target) => {
     expect(resolveLegacyConsoleRoute(source)).toBe(target);

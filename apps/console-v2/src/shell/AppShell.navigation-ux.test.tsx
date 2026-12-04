@@ -1,5 +1,5 @@
 import { act } from 'react';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,6 +19,7 @@ vi.mock('@tanstack/react-router', async () => {
     useLocation: () => ({
       pathname: routerMocks.pathname,
       search: routerMocks.search,
+      searchStr: routerMocks.search,
     }),
     useRouter: () => ({ navigate: routerMocks.navigate }),
   };
@@ -26,6 +27,7 @@ vi.mock('@tanstack/react-router', async () => {
 
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
+import { resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import { AppShell } from './AppShell';
@@ -53,6 +55,28 @@ describe('AppShell navigation permission UX', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { columns: [{ key: 'name', label: 'Name' }] },
+    { select: ['id', 'name', 'metadata'] },
+  ])('reads the bookmarked record and displays its configured scalar fields (%j)', async (display) => {
+    const target = resolveLegacyConsoleLocation('/resources/zone_districts', '?id=district-1&detail_open=1')!;
+    routerMocks.pathname = target.to;
+    routerMocks.search = target.search;
+    const read = vi.spyOn(api, 'ui_get_resource_v1').mockResolvedValue({
+      id: 'district-1', name: 'Central district', metadata: { diagnostic: 'Hidden payload' },
+    });
+    vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+      zone_districts: { label: 'Zone district', ...display },
+    });
+
+    renderWithProviders(<AppShell />, { capabilities: ['zones.read'] });
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zone district' });
+    expect(await within(dialog).findByText('Central district')).toBeInTheDocument();
+    expect(read).toHaveBeenCalledWith('zone_districts', 'district-1');
+    expect(dialog).not.toHaveTextContent('Hidden payload');
   });
 
   it('keeps module navigation selectable while disabling missing-capability command actions', async () => {

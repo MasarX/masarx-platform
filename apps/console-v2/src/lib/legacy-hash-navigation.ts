@@ -1,8 +1,8 @@
-import { resolveLegacyConsoleLocation } from './legacy-routes';
+import { resolveLegacyConsoleLocation, type LegacyRedirectPath } from './legacy-routes';
 import { ROUTE_TITLES, type RoutePath } from './route-meta';
 
 export interface ConsoleNavigationTarget {
-  to: RoutePath;
+  to: RoutePath | LegacyRedirectPath;
   search: Record<string, string>;
 }
 

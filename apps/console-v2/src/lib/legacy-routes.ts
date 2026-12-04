@@ -1,98 +1,106 @@
-import type { RoutePath } from './route-meta';
+import type { FileRouteTypes } from '../routeTree.gen';
 import { trimTrailingSlashes } from './trim-trailing-slashes.ts';
 
-type LegacyResourceRedirect = RoutePath | { withResourceFocus: RoutePath };
+export type LegacyRedirectPath = FileRouteTypes['to'];
+
+type RecordFocus = 'native' | 'related' | 'drawer';
+type ResourceDestination = { to: LegacyRedirectPath; focus: RecordFocus; table?: string };
+type LegacyResourceRedirect = LegacyRedirectPath | ResourceDestination;
+
+function record(to: LegacyRedirectPath, focus: RecordFocus = 'drawer', table?: string): ResourceDestination {
+  return { to, focus, table };
+}
 
 export const LEGACY_RESOURCE_REDIRECTS = {
-  addresses: '/network/geocoding',
-  api_call_log: '/insights/api-gateway',
-  api_route_packs: '/insights/api-gateway',
-  api_routes: '/insights/api-gateway',
-  shipments: '/operate/shipments',
-  shipment_actions: { withResourceFocus: '/operate/shipments' },
-  shipment_boxes: { withResourceFocus: '/operate/shipments' },
-  shipment_reference_numbers: { withResourceFocus: '/operate/shipments' },
-  baskets: '/operate/baskets',
-  basket_items: { withResourceFocus: '/operate/baskets' },
-  basket_transitions: { withResourceFocus: '/operate/baskets' },
+  addresses: record('/network/geocoding'),
+  api_call_log: record('/insights/api-gateway'),
+  api_route_packs: record('/insights/api-gateway'),
+  api_routes: record('/insights/api-gateway'),
+  shipments: record('/operate/shipments', 'native'),
+  shipment_actions: record('/operate/shipments', 'related'),
+  shipment_boxes: record('/operate/shipments', 'related'),
+  shipment_reference_numbers: record('/operate/shipments', 'related'),
+  baskets: record('/operate/baskets', 'native'),
+  basket_items: record('/operate/baskets', 'related'),
+  basket_transitions: record('/operate/baskets', 'related'),
   dispatch: '/operate/dispatch',
-  'route-plans': '/operate/route-plans',
-  route_plans: '/operate/route-plans',
-  route_stops: '/operate/dispatch',
-  route_runs: '/operate/dispatch',
-  routes: '/operate/dispatch',
+  'route-plans': record('/operate/route-plans', 'drawer', 'route_plans'),
+  route_plans: record('/operate/route-plans'),
+  route_stops: record('/operate/dispatch'),
+  route_runs: record('/operate/dispatch'),
+  routes: record('/operate/dispatch'),
   'amend-cancel': '/operate/amend-cancel',
   exceptions: '/operate/exceptions',
   pickups: '/operate/pickups',
-  return_to_branch_shipments: '/operate/returned-to-branch',
-  scan_events: { withResourceFocus: '/operate/shipments' },
-  drivers: '/operate/fleet/drivers',
-  vehicles: '/operate/fleet/vehicles',
+  return_to_branch_shipments: record('/operate/returned-to-branch'),
+  scan_events: record('/operate/shipments', 'related'),
+  drivers: record('/operate/fleet/drivers', 'native', 'driver_directory'),
+  vehicles: record('/operate/fleet/vehicles', 'native', 'vehicle_directory'),
   'driver-applications': '/operate/fleet/driver-applications',
-  branches: '/network/branches',
-  hubs: '/network/branches',
-  zones: '/network/zones',
-  zone_districts: '/network/zones',
-  partners: '/network/partners',
+  branches: record('/network/branches', 'native'),
+  hubs: record('/network/branches'),
+  zones: record('/network/zones', 'native'),
+  zone_districts: record('/network/zones'),
+  partners: record('/network/partners'),
   marketplace: '/network/marketplace',
-  clients: '/customers/clients',
-  senders: '/customers/senders',
-  recipients: '/customers/recipients',
-  lookup_definitions: '/catalog/lookups',
-  lookup_values: '/catalog/lookups',
-  service_offerings: '/catalog/service-offerings',
-  service_offering_directory: '/catalog/service-offerings',
-  service_levels: '/catalog/service-offerings',
-  operation_templates: '/workflows/templates',
-  providers: '/integrations/catalog',
-  settlements: '/finance/settlements',
+  clients: record('/customers/clients', 'native'),
+  senders: record('/customers/senders', 'native'),
+  recipients: record('/customers/recipients', 'native'),
+  lookup_definitions: record('/catalog/lookups'),
+  lookup_values: record('/catalog/lookups'),
+  service_offerings: record('/catalog/service-offerings', 'native', 'service_offering_directory'),
+  service_offering_directory: record('/catalog/service-offerings', 'native'),
+  service_levels: record('/catalog/service-offerings'),
+  operation_templates: record('/workflows/templates'),
+  providers: record('/integrations/catalog'),
+  settlements: record('/finance/settlements'),
   cod: '/finance/cod',
-  ledger: '/finance/ledger',
+  ledger: record('/finance/ledger', 'drawer', 'finance_events_ledger'),
   'bank-recon': '/finance/bank-recon',
   disputes: '/finance/disputes',
   billing: '/finance/billing',
-  templates: '/workflows/templates',
-  workflow_templates: '/workflows/templates',
-  workflow_template_steps: '/workflows/templates',
-  runs: '/workflows/runs',
-  workflow_runs: '/workflows/runs',
-  workflow_run_steps: '/workflows/runs',
-  bindings: '/workflows/bindings',
+  templates: record('/workflows/templates', 'drawer', 'workflow_templates'),
+  workflow_templates: record('/workflows/templates'),
+  workflow_template_steps: record('/workflows/templates'),
+  runs: record('/workflows/runs', 'drawer', 'workflow_runs'),
+  workflow_runs: record('/workflows/runs'),
+  workflow_run_steps: record('/workflows/runs'),
+  bindings: record('/workflows/bindings', 'drawer', 'workflow_bindings'),
   'review-queue': '/workflows/review-queue',
-  manual_review_tasks: '/workflows/review-queue',
+  manual_review_tasks: record('/workflows/review-queue'),
   integrations: '/integrations/catalog',
-  mapping: '/integrations/mapping',
-  mapping_configs: '/integrations/mapping',
-  field_mappings: '/integrations/mapping',
+  mapping: record('/integrations/mapping', 'drawer', 'mapping_configs'),
+  mapping_configs: record('/integrations/mapping'),
+  field_mappings: record('/integrations/mapping'),
   intake: '/integrations/intake',
-  webhook_inbox: '/integrations/intake',
-  webhook_log: '/integrations/intake',
-  webhook_response_events: '/integrations/intake',
-  webhook_response_history: '/integrations/intake',
-  webhook_sources: '/integrations/sources',
+  webhook_inbox: record('/integrations/intake'),
+  webhook_log: record('/integrations/intake'),
+  webhook_response_events: record('/integrations/intake'),
+  webhook_response_history: record('/integrations/intake'),
+  webhook_sources: record('/integrations/sources'),
   reporting: '/insights/reporting',
-  decisions: '/insights/decisions',
-  decision_log: '/insights/decisions',
+  decisions: record('/insights/decisions', 'drawer', 'decision_log'),
+  decision_log: record('/insights/decisions'),
   traces: '/insights/traces',
   audit: '/insights/audit',
   config: '/platform/config',
-  settings_category_registry: '/platform/config',
-  settings_resolution_log: '/insights/resolutions',
-  organizations: '/platform/organizations',
-  'tenant-signup-requests': '/platform/organizations',
-  tenant_signup_requests: '/platform/organizations',
-  users: '/platform/users',
-  user_devices: '/platform/mobile-policy',
-  imports: '/platform/imports',
-  labels: { withResourceFocus: '/platform/labels' },
-  label_design_tokens: '/platform/labels',
-  label_jobs: { withResourceFocus: '/platform/labels' },
-  label_sections: '/platform/labels',
-  label_template_validation: '/platform/labels',
+  settings_category_registry: record('/platform/config'),
+  settings_resolution_log: record('/insights/resolutions'),
+  organizations: record('/platform/organizations'),
+  'tenant-signup-requests': record('/platform/organizations', 'drawer', 'tenant_signup_requests'),
+  tenant_signup_requests: record('/platform/organizations'),
+  users: record('/platform/users', 'native'),
+  user_devices: record('/platform/mobile-policy'),
+  imports: record('/platform/imports', 'drawer', 'tabular_import_runs'),
+  labels: record('/platform/labels', 'related'),
+  label_design_tokens: record('/platform/labels'),
+  label_jobs: record('/platform/labels', 'related'),
+  label_sections: record('/platform/labels'),
+  label_template_validation: record('/platform/labels'),
   warehouse: '/platform/warehouse',
-  handling_units: '/platform/warehouse',
-  warehouse_transfer_items: '/platform/warehouse',
-  warehouse_transfers: '/platform/warehouse',
+  handling_units: record('/platform/warehouse'),
+  warehouse_transfer_items: record('/platform/warehouse'),
+  warehouse_transfers: record('/platform/warehouse'),
   alerts: '/platform/alerts',
   'feature-flags': '/platform/feature-flags',
 } as const satisfies Record<string, LegacyResourceRedirect>;
@@ -181,16 +189,22 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/workflows/templates': '/workflows/templates',
   '/workflows/templates/:template_id': '/workflows/templates',
   '/workflows/templates/new': '/workflows/templates',
-} as const satisfies Record<string, RoutePath>;
+} as const satisfies Record<string, LegacyRedirectPath>;
 
-type LegacyPageRedirect = { to: RoutePath; focusResource?: string };
+type LegacyPageRedirect = { to: LegacyRedirectPath; resource?: LegacyConsoleResource };
 
 const exactPageRedirects = new Map<string, LegacyPageRedirect>();
 const parameterizedRedirects: [string, LegacyPageRedirect][] = [];
-for (const [resource, entry] of Object.entries(LEGACY_RESOURCE_REDIRECTS)) {
-  const redirect = typeof entry === 'string' ? { to: entry } : { to: entry.withResourceFocus, focusResource: resource };
+for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS) as LegacyConsoleResource[]) {
+  const entry = LEGACY_RESOURCE_REDIRECTS[resource];
+  const redirect = { to: typeof entry === 'string' ? entry : entry.to, resource };
   exactPageRedirects.set(RESOURCE_PAGE_PATTERN.replace(':resource', resource), redirect);
   parameterizedRedirects.push([RESOURCE_SUBPAGE_PATTERN.replace(':resource', resource), redirect]);
+  for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
+    if (to === redirect.to && source.endsWith('/:resource')) {
+      exactPageRedirects.set(source.replace(':resource', resource), redirect);
+    }
+  }
 }
 
 for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
@@ -200,11 +214,11 @@ for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
 
 const routePatterns = parameterizedRedirects.map(([source, redirect]) => [source.split('/'), redirect] as const);
 
-export function resolveLegacyConsoleResourceRoute(resource: string): RoutePath | null {
+export function resolveLegacyConsoleResourceRoute(resource: string): LegacyRedirectPath | null {
   const key = resource.trim().toLowerCase() as LegacyConsoleResource;
   if (!Object.hasOwn(LEGACY_RESOURCE_REDIRECTS, key)) return null;
   const entry = LEGACY_RESOURCE_REDIRECTS[key];
-  return typeof entry === 'string' ? entry : entry.withResourceFocus;
+  return typeof entry === 'string' ? entry : entry.to;
 }
 
 function matchLegacyConsoleRoute(path: string): LegacyPageRedirect | null {
@@ -220,34 +234,60 @@ function matchLegacyConsoleRoute(path: string): LegacyPageRedirect | null {
   return redirect && redirect.to !== pathname ? redirect : null;
 }
 
-export function resolveLegacyConsoleRoute(path: string): RoutePath | null {
+export function resolveLegacyConsoleRoute(path: string): LegacyRedirectPath | null {
   return matchLegacyConsoleRoute(path)?.to ?? null;
 }
 
 export function resolveLegacyConsoleLocation(path: string, search: string) {
   const redirect = matchLegacyConsoleRoute(path);
   if (!redirect) return null;
-  const { to, focusResource } = redirect;
-  if (!focusResource) return { to, search };
+  const { to, resource } = redirect;
+  if (!resource) return { to, search };
 
   const params = new URLSearchParams(search);
-  const focus = params.get('focus')?.trim();
-  if (!focus) return { to, search };
+  if (!params.has('focus') && !params.has('id')) return { to, search };
 
-  params.delete('focus');
-  params.set('legacy_resource', focusResource);
-  params.set('legacy_focus', focus);
-  return { to, search: `?${params}` };
+  const focus = params.get('focus')?.trim()
+    || (params.get('detail_open') !== '0' ? params.get('id')?.trim() : undefined);
+  params.delete('id');
+  params.delete('detail_open');
+  params.delete('detail_layout');
+  params.delete('legacy_resource');
+  params.delete('legacy_focus');
+
+  const entry = LEGACY_RESOURCE_REDIRECTS[resource];
+  if (focus && typeof entry !== 'string' && entry.focus === 'native') {
+    params.set('focus', focus);
+  } else {
+    params.delete('focus');
+    if (focus && typeof entry !== 'string') {
+      params.set('legacy_resource', resource);
+      params.set('legacy_focus', focus);
+    }
+  }
+  return { to, search: params.size ? `?${params}` : '' };
 }
 
-export function readLegacyResourceFocus(params: URLSearchParams | null, to: RoutePath) {
+function readResourceTarget(params: URLSearchParams | null, to: string) {
   const resource = params?.get('legacy_resource') as LegacyConsoleResource | null | undefined;
   if (!resource || !Object.hasOwn(LEGACY_RESOURCE_REDIRECTS, resource)) return null;
   const entry = LEGACY_RESOURCE_REDIRECTS[resource];
-  if (typeof entry === 'string' || entry.withResourceFocus !== to) return null;
+  if (typeof entry === 'string' || entry.to !== to) return null;
 
   const id = (params?.get('legacy_focus') ?? params?.get('focus'))?.trim() || undefined;
-  return { resource, id };
+  return { resource, entry, id };
+}
+
+export function readLegacyResourceFocus(params: URLSearchParams | null, to: LegacyRedirectPath) {
+  const target = readResourceTarget(params, to);
+  if (target?.entry.focus !== 'related') return null;
+  return { resource: target.resource, id: target.id };
+}
+
+export function readLegacyRecord(params: URLSearchParams, to: string) {
+  const target = readResourceTarget(params, to);
+  if (target?.entry.focus !== 'drawer' || !target.id) return null;
+  return { table: target.entry.table ?? target.resource, id: target.id };
 }
 
 export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
@@ -256,9 +296,9 @@ export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
     throw new Error('CONSOLE_V2_ORIGIN must be an HTTPS origin for legacy console redirects.');
   }
   return [...exactPageRedirects, ...parameterizedRedirects].map(([source, redirect]) => {
-    // Use the V2 resource route to interpret a child ID with its resource context.
-    const target = redirect.focusResource
-      ? `/console${RESOURCE_PAGE_PATTERN.replace(':resource', redirect.focusResource)}`
+    // Next forwards the original query to the V2 route that interprets record IDs.
+    const target = redirect.resource
+      ? `/console${RESOURCE_PAGE_PATTERN.replace(':resource', redirect.resource)}`
       : redirect.to;
 
     return {

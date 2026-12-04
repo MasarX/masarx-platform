@@ -113,8 +113,7 @@ test("the opted-in Console host redirects legacy pages with their query and leav
         ["/overview", "/"],
         ["/operations/customer-shipment-changes", "/support/cases"],
         ["/operations/public-tracking-requests", "/support/cases"],
-        ["/resources/shipments", "/operate/shipments"],
-        ["/resources/shipments/new", "/operate/shipments"],
+        ["/signin", "/login"],
         ["/integrations/plugins/new", "/integrations/plugin-studio"],
         ["/integrations/plugins/demo/versions/v1", "/integrations/catalog"],
       ];
@@ -127,13 +126,20 @@ test("the opted-in Console host redirects legacy pages with their query and leav
         assert.deepEqual({ ...result.parsedDestination.query }, query);
       }
       const { LEGACY_RESOURCE_REDIRECTS } = require("./apps/console-v2/src/lib/legacy-routes.ts");
-      for (const [resource, entry] of Object.entries(LEGACY_RESOURCE_REDIRECTS)) {
+      for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS)) {
         const source = "/resources/" + resource;
-        const { rule, params } = match(source);
-        const query = { focus: "record+1", q: ["first", "second"] };
-        const destination = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
-        assert.equal(rule.destination, origin + (typeof entry === "string" ? entry : "/console" + source));
-        assert.deepEqual({ ...destination.parsedDestination.query }, query);
+        for (const path of [source, source + "/sample-subpage"]) {
+          const { rule, params } = match(path);
+          assert.equal(rule.destination, origin + "/console" + source);
+          assert.equal(rule.permanent, false);
+          for (const query of [
+            { focus: "record+1", q: ["first", "second"] },
+            { id: "record+1", detail_open: "1", q: ["first", "second"] },
+          ]) {
+            const destination = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
+            assert.deepEqual({ ...destination.parsedDestination.query }, query);
+          }
+        }
       }
       assert.equal(match("/fieldops").rule.destination, "/fieldops/");
       assert.equal(routes.rewrites.beforeFiles[0].destination, "/fieldops/index.html");
