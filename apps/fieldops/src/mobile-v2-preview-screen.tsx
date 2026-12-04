@@ -3107,7 +3107,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setDamageHoldReadbackPending(true);
           try {
             // The stop-detail refetch reloads the stop, but parcel status comes only from
-            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1801).
+            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1767).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
