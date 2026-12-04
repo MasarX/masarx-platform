@@ -51,9 +51,9 @@ afterEach(() => {
   for (const container of containers.splice(0)) container.remove();
 });
 
-async function renderLayout(signedIn: boolean) {
+async function renderLayout(signedIn: boolean, email: string | null = "sender@example.test") {
   const context = jest.fn().mockResolvedValue({ me: {
-    user: { id: "user-1", email: "sender@example.test", user_type: "sender_user" },
+    user: { id: "user-1", email, user_type: "sender_user" },
     org: { id: "org-1", name: "Sender organization" },
     access_scope: { scope_type: "sender", scope_id: "scope-sender", scope_label: null },
     capabilities: [], settings_resolution_id: null,
@@ -87,6 +87,11 @@ test("signed-in access details live in the user menu and the page comes first", 
   expect(within(menu).getByTestId("ui-context-strip-sign-out")).toHaveAttribute(
     "href", expect.stringContaining("/auth/sign-out"),
   );
+});
+
+test("an account with no email gets no trigger label, so the shell shows the menu title, never the id", async () => {
+  const dom = await renderLayout(true, null);
+  expect(dom.getByTestId("shell-user-menu")).toHaveAttribute("data-label", "");
 });
 
 test("signed-out pages get no user menu and no access details", async () => {

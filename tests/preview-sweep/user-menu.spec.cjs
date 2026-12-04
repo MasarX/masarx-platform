@@ -18,38 +18,67 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
+async function openShell(browser, app, theme, size, account) {
+  const baseURL = origin(ports[app]);
+  const context = await browser.newContext({
+    baseURL, viewport: viewports[size], colorScheme: theme, reducedMotion: 'reduce',
+    locale, deviceScaleFactor: 1, hasTouch: size === 'phone', serviceWorkers: 'block',
+  });
+  await context.route('**/*', route =>
+    allowedOrigins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+  await context.addCookies([{
+    url: baseURL, name: 'sb-' + loopback.split('.')[0] + '-auth-token',
+    value: 'base64-' + Buffer.from(JSON.stringify(account.session)).toString('base64url'),
+  }]);
+  const page = await context.newPage();
+  await page.goto('/resources/shipments', { waitUntil: 'domcontentloaded' });
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('lang', locale);
+  await expect(root).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
+  await expect(root).toHaveAttribute('data-theme', theme);
+  return { context, page };
+}
+
 for (const app of ['console', 'portal']) {
+  const role = app === 'portal' ? 'sender_user' : 'dispatcher';
+
+  test(['user menu without email', app, locale].join(' '), async ({ browser }) => {
+    const account = fixture.session(role, 'empty', null);
+    account.release();
+    let context;
+    try {
+      let page;
+      ({ context, page } = await openShell(browser, app, 'light', 'phone', account));
+      // No email: the trigger shows the menu title and never the user id.
+      const trigger = page.getByRole('main').getByTestId(app + '-app-shell-account-open');
+      await expect(trigger).toHaveAccessibleName(copy.title);
+      await expect(trigger).toHaveText(copy.title);
+      await expect(trigger.locator('[data-evidence-mask]')).toHaveCount(0);
+      expect(await trigger.getAttribute('aria-label')).not.toContain(account.session.user.id);
+    } finally {
+      account.dispose();
+      await context?.close();
+    }
+  });
+
   for (const theme of ['light', 'dark']) {
     for (const [size, viewport] of Object.entries(viewports)) {
       test(['user menu', app, locale, theme, size].join(' '), async ({ browser }) => {
-        const baseURL = origin(ports[app]);
-        const account = fixture.session(app === 'portal' ? 'sender_user' : 'dispatcher', 'empty');
+        const account = fixture.session(role, 'empty');
         account.release();
-        const context = await browser.newContext({
-          baseURL, viewport, colorScheme: theme, reducedMotion: 'reduce',
-          locale, deviceScaleFactor: 1, hasTouch: size === 'phone', serviceWorkers: 'block',
-        });
+        let context;
         try {
-          await context.route('**/*', route =>
-            allowedOrigins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
-          await context.addCookies([{
-            url: baseURL, name: 'sb-' + loopback.split('.')[0] + '-auth-token',
-            value: 'base64-' + Buffer.from(JSON.stringify(account.session)).toString('base64url'),
-          }]);
-          const page = await context.newPage();
-          await page.goto('/resources/shipments', { waitUntil: 'domcontentloaded' });
-          const root = page.locator('html');
-          await expect(root).toHaveAttribute('lang', locale);
-          await expect(root).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
-          await expect(root).toHaveAttribute('data-theme', theme);
+          let page;
+          ({ context, page } = await openShell(browser, app, theme, size, account));
 
           // The page, not the access details, is the first block after the toolbar.
           const main = page.getByRole('main');
           const trigger = main.getByTestId(app + '-app-shell-account-open');
           await expect(trigger).toBeVisible();
-          await expect(trigger).toHaveAccessibleName(copy.open.replace('{user}', account.session.user.id));
+          const { email } = account.session.user;
+          await expect(trigger).toHaveAccessibleName(copy.open.replace('{user}', email));
           const identity = trigger.locator('[data-evidence-mask="context-identity"]');
-          await expect(identity).toHaveText(account.session.user.id);
+          await expect(identity).toHaveText(email);
           await assertMasksUncovered(identity);
           await expect(page.locator('[data-testid^="ui-context-strip-"]')).toHaveCount(0);
           const firstBlock = main.locator(':scope > div').last().locator(':scope > *').first();
@@ -83,7 +112,7 @@ for (const app of ['console', 'portal']) {
           await expect(trigger).toBeFocused();
         } finally {
           account.dispose();
-          await context.close();
+          await context?.close();
         }
       });
     }

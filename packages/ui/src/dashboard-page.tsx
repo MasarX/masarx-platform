@@ -589,7 +589,7 @@ export async function DashboardPage({
               {t("identityTitle")}
             </div>
             <div className="mt-2 text-sm font-semibold text-ui-ink">
-              {formatValue(me.user?.email ?? me.user?.id, t)}
+              {formatValue(me.user?.email, t)}
             </div>
             <div className="mt-2 text-xs text-ui-muted">
               {t("identityRole", { role: formatValue(me.user?.user_type, t) })}

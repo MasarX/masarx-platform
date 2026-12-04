@@ -69,6 +69,7 @@ describe.each(["en", "ar"])("shared shell user menu (%s)", (locale) => {
 
     const trigger = screen.getByTestId("portal-app-shell-account-open");
     expect(trigger).toHaveAccessibleName(copy.title);
+    expect(trigger).toHaveTextContent(copy.title);
     expect(trigger.querySelector("[data-evidence-mask]")).toBeNull();
   });
 });
