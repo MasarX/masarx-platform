@@ -11,17 +11,23 @@ import * as React from "react";
 import { act, render } from "@testing-library/react";
 
 import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import type { MobileV2NavigationItem, MobileV2NavigationSection } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import type { MobileV2TodayScreenProps } from "../../../apps/fieldops/src/mobile-v2-today-screen";
 
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
+const navigationFixtureModule = "../../../apps/fieldops/src/fixtures/mobile-v2-nav-fixtures";
 const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
 
 type NavItem = { readonly id: string; readonly label: string };
 type ShellProps = {
   readonly children?: React.ReactNode;
   readonly sub?: string;
-  readonly tabs: { readonly onPressTab: (item: NavItem) => void };
+  readonly tabs: {
+    readonly activeItemId: string;
+    readonly visibleSections: ReadonlyArray<MobileV2NavigationSection>;
+    readonly onPressTab: (item: NavItem) => void;
+  };
 };
 type AnyElement = React.ReactElement<Record<string, unknown>>;
 
@@ -59,6 +65,27 @@ beforeAll(() => {
   jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
     createFieldOpsStorage: () => ({ getItem: async () => null, setItem: async () => undefined }),
   }));
+  jest.doMock(navigationFixtureModule, () => {
+    const actual = jest.requireActual(navigationFixtureModule) as typeof import("../../../apps/fieldops/src/fixtures/mobile-v2-nav-fixtures");
+    // Supply the registered driver Today tab, which the showcase fixture omits.
+    const today: MobileV2NavigationItem = {
+      id: "mobile-today",
+      label: "Today",
+      labelAr: "اليوم",
+      href: "/mobile/today",
+      capability: "tasks.read",
+      icon: "calendar",
+      roles: ["driver"],
+      defaultHome: false,
+      disabledReason: null,
+    };
+    return {
+      ...actual,
+      MOBILE_V2_PREVIEW_NAV: actual.MOBILE_V2_PREVIEW_NAV.map((section) =>
+        section.id === "v2-home" ? { ...section, items: [...section.items, today] } : section,
+      ),
+    };
+  });
   jest.doMock(themeContextModule, () => {
     const actual = jest.requireActual(themeContextModule) as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
     const { MOBILE_V2_THEMES } = jest.requireActual("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");
@@ -142,8 +169,15 @@ test.each([
   const { MobileV2TodayScreen } =
     require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
   const view = render(React.createElement(MobileV2PreviewScreen));
-  act(() => latestShell().tabs.onPressTab({ id: "mobile-today", label: "Today" }));
-  const today = findTodayScreen(latestShell().children, MobileV2TodayScreen);
+  const { tabs } = latestShell();
+  const todayTab = tabs.visibleSections
+    .flatMap((section) => section.items)
+    .find((item) => item.id === "mobile-today");
+  if (todayTab === undefined) throw new Error("Expected Today in the preview navigation");
+  act(() => tabs.onPressTab(todayTab));
+  const shell = latestShell();
+  expect(shell.tabs.activeItemId).toBe(todayTab.id);
+  const today = findTodayScreen(shell.children, MobileV2TodayScreen);
   if (today === undefined) throw new Error("Expected the Today screen");
   expect(today.props.etaFinish).toBe(finish);
   expect(today.props.activeStop?.sla).toBe(activeSla);
