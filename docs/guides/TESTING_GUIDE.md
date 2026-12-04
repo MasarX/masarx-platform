@@ -98,8 +98,10 @@ then installs both APKs and checks that a clean launch using the system theme op
 the native sign-in screen. Its record includes the stored theme mode or its absence
 and the emulator's night-mode setting.
 
-The signed-in job starts and seeds the [shared disposable backend](#disposable-backend-for-signed-in-journeys)
-before building FieldOps with the usual Android release bundle and Detox instrumentation tasks.
+The signed-in job boots the Android emulator while it starts and seeds the
+[shared disposable backend](#disposable-backend-for-signed-in-journeys).
+The job logs separate timings for startup and boot. Both must succeed before FieldOps
+builds the Android release bundle and Detox instrumentation with that backend's public configuration.
 The job reports available disk blocks, inodes and memory before Gradle and again on failure.
 Gradle failures include a bounded, redacted diagnostic with the exception causes.
 The APKs embed the generated public fixture config. The job checks that both APKs
@@ -333,8 +335,10 @@ connection file, including the seeded accounts and records.
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
 and parcel scans in the exported FieldOps web app. Its run artifact contains
-commit-bound case records and desktop and phone screenshots in light and
-dark. Journey diagnostics record allowlisted RPC names, HTTP statuses and
+commit-bound case records and desktop and phone screenshots of the signed-in
+Tasks view in English and Arabic, in light and dark. The Arabic capture checks
+the assigned task and mirrored row layout.
+Journey diagnostics record allowlisted RPC names, HTTP statuses and
 database error codes. Failed assertions record their matcher and sanitized
 values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the

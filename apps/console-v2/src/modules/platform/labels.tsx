@@ -993,6 +993,7 @@ function LabelDesignDraftsPanel({
     );
   }
   if (draftsQuery.isLoading) return <StateView kind="loading" />;
+  if (draftsQuery.isError) return <StateView kind="error" onRetry={() => { void draftsQuery.refetch(); }} />;
   if (drafts.length === 0) {
     return (
       <StateView
@@ -1097,6 +1098,7 @@ function LabelRendererReadinessCard({
   isLoading,
   isError,
   error,
+  onRetry,
   canRecordCertification,
   isRecordingCertification,
   onRecordCertification,
@@ -1105,6 +1107,7 @@ function LabelRendererReadinessCard({
   isLoading: boolean;
   isError: boolean;
   error?: unknown;
+  onRetry: () => void;
   canRecordCertification: boolean;
   isRecordingCertification: boolean;
   onRecordCertification: (args: {
@@ -1133,6 +1136,7 @@ function LabelRendererReadinessCard({
           kind="error"
           title={t('platformLabels.labelRendererReadinessCard.rendererReadinessDidNot')}
           hint={t('platformLabels.labelRendererReadinessCard.theLabelRendererStatus')}
+          onRetry={onRetry}
         />
       </div>
     );
@@ -1528,6 +1532,17 @@ export function LabelsModule() {
     : designScopeType === 'sender'
       ? senderScopeQuery.isLoading
       : false;
+  const designScopeQuery = designScopeType === 'client'
+    ? clientScopeQuery
+    : designScopeType === 'sender'
+      ? senderScopeQuery
+      : null;
+  const designReadFailed = labelTypesQuery.isError || Boolean(designScopeQuery?.isError);
+  const targetQuery = targetLabelType === 'warehouse_transfer'
+    ? warehouseTransfersQuery
+    : targetLabelType === 'handling_unit'
+      ? handlingUnitsQuery
+      : routeRunsQuery;
   const designScopeKey = designScopeReady && designScopeId ? `${designScopeType}:${designScopeId}` : null;
   const directoryById = useMemo(() => {
     const m = new Map<string, LabelTemplateDirectoryRow>();
@@ -2086,7 +2101,7 @@ export function LabelsModule() {
               disabled={!activeTenantId || designScopeType !== 'client' || clientScopeOptions.length === 0}
             >
               {clientScopeOptions.length === 0 ? (
-                <option value="">{t('platformLabels.labelsModule.noClientsVisible')}</option>
+                <option value="">{clientScopeQuery.isError ? t('states.error.title') : t('platformLabels.labelsModule.noClientsVisible')}</option>
               ) : clientScopeOptions.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.sub ? `${option.label} - ${option.sub}` : option.label}
@@ -2105,7 +2120,7 @@ export function LabelsModule() {
               disabled={!activeTenantId || designScopeType !== 'sender' || senderScopeOptions.length === 0}
             >
               {senderScopeOptions.length === 0 ? (
-                <option value="">{t('platformLabels.labelsModule.noSendersVisible')}</option>
+                <option value="">{senderScopeQuery.isError ? t('states.error.title') : t('platformLabels.labelsModule.noSendersVisible')}</option>
               ) : senderScopeOptions.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.sub ? `${option.label} - ${option.sub}` : option.label}
@@ -2114,12 +2129,22 @@ export function LabelsModule() {
             </select>
           </div>
         </div>
+        {designReadFailed ? (
+          <StateView
+            kind="error"
+            onRetry={() => {
+              if (labelTypesQuery.isError) void labelTypesQuery.refetch();
+              if (designScopeQuery?.isError) void designScopeQuery.refetch();
+            }}
+          />
+        ) : null}
         {designScopeReady ? (
           <LabelRendererReadinessCard
             readiness={rendererReadinessQuery.data ?? null}
             isLoading={rendererReadinessQuery.isLoading}
             isError={rendererReadinessQuery.isError}
             error={rendererReadinessQuery.error}
+            onRetry={() => { void rendererReadinessQuery.refetch(); }}
             canRecordCertification={canWriteDesign}
             isRecordingCertification={recordPrinterCertification.isPending}
             onRecordCertification={async ({ evidenceReference, printerModel, testArtifactRef }) => {
@@ -2253,7 +2278,7 @@ export function LabelsModule() {
               disabled={!activeTenantId || targetLabelOptions.length === 0 || requestTargetLabel.isPending}
             >
               {targetLabelOptions.length === 0 ? (
-                <option value="">{fill(t('platformLabels.labelsModule.noTargetsVisible'), { value: String(targetLabelTargetTypeLabel(targetLabelType).toLowerCase()) })}</option>
+                <option value="">{targetQuery.isError ? t('states.error.title') : fill(t('platformLabels.labelsModule.noTargetsVisible'), { value: String(targetLabelTargetTypeLabel(targetLabelType).toLowerCase()) })}</option>
               ) : targetLabelOptions.map((option) => (
                 <option key={`${option.type}:${option.id}`} value={option.id}>
                   {option.label}
@@ -2304,11 +2329,15 @@ export function LabelsModule() {
         {targetLabelError ? (
           <StateView kind="error" title={t('platformLabels.labelsModule.targetLabelRequestFailed')} hint={targetLabelError} />
         ) : null}
+        {targetQuery.isError ? (
+          <StateView kind="error" onRetry={() => { void targetQuery.refetch(); }} />
+        ) : null}
         {artifactsQuery.isError ? (
           <StateView
             kind="error"
             title={t('platformLabels.labelsModule.targetLabelFilesDid')}
             hint={t('platformLabels.labelsModule.theLabelFileList')}
+            onRetry={() => { void artifactsQuery.refetch(); }}
           />
         ) : null}
       </div>
@@ -2395,6 +2424,7 @@ export function LabelsModule() {
           kind="error"
           title={t('platformLabels.labelsModule.labelTemplateDirectoryDid')}
           hint={t('platformLabels.labelsModule.theTemplateDirectoryCould')}
+          onRetry={() => { void directoryQuery.refetch(); }}
         />
       ) : (
         <DataTable<LabelSpec>
@@ -2447,6 +2477,7 @@ export function LabelsModule() {
           kind="error"
           title={t('platformLabels.labelsModule.printQueueDidNot')}
           hint={t('platformLabels.labelsModule.thePrintQueueCould')}
+          onRetry={() => { void jobsQuery.refetch(); }}
         />
       ) : (
         <>
@@ -2455,6 +2486,7 @@ export function LabelsModule() {
             kind="error"
             title={t('platformLabels.labelsModule.shipmentLabelsDidNot')}
             hint={t('platformLabels.labelsModule.reprintActionsRequireActive')}
+            onRetry={() => { void labelsQuery.refetch(); }}
           />
         ) : null}
         {latestOpenablePrintJob ? (

@@ -312,7 +312,8 @@ export function LabelDesignComposer({
   const canMutateDesign = canWrite && hasLabelTypes;
   const writeDeniedMessage = t('writeDenied');
   const availableAssets = assetsQuery.data?.assets ?? [];
-  const assetReadbackConfirmed = assetReadback
+  // A failed catalog read cannot confirm an upload or a removal.
+  const assetReadbackConfirmed = assetReadback && !assetsQuery.isError
     ? assetReadback.action === 'deleted'
       ? !availableAssets.some((asset) => asset.path === assetReadback.path)
       : availableAssets.some((asset) => asset.path === assetReadback.path)
@@ -768,7 +769,9 @@ export function LabelDesignComposer({
             </>
           ) : null}
         </div>
-        {!fieldCatalogQuery.isLoading && fieldCatalogCount === 0 ? (
+        {fieldCatalogQuery.isError ? (
+          <StateView kind="error" onRetry={() => { void fieldCatalogQuery.refetch(); }} />
+        ) : !fieldCatalogQuery.isLoading && fieldCatalogCount === 0 ? (
           <StateView
             kind="error"
             title={t('missingFields')}
@@ -852,11 +855,15 @@ export function LabelDesignComposer({
             </div>
             <div className="field">
               <label className="field__label">{t('assetCatalog')}</label>
-              <div className="state__hint mono" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
-                {assetsQuery.isLoading
-                  ? t('loadingAssets')
-                  : t('assetsAvailable', { count: availableAssets.length })}
-              </div>
+              {assetsQuery.isError ? (
+                <StateView kind="error" onRetry={() => { void assetsQuery.refetch(); }} />
+              ) : (
+                <div className="state__hint mono" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
+                  {assetsQuery.isLoading
+                    ? t('loadingAssets')
+                    : t('assetsAvailable', { count: availableAssets.length })}
+                </div>
+              )}
             </div>
           </div>
           <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
@@ -964,6 +971,15 @@ export function LabelDesignComposer({
         </div>
       </div>
       <div data-testid="label-design-preview-workbench" style={{ marginBottom: '10px' }}>
+        {shipmentQuery.isError || boxQuery.isError ? (
+          <StateView
+            kind="error"
+            onRetry={() => {
+              if (shipmentQuery.isError) void shipmentQuery.refetch();
+              if (boxQuery.isError) void boxQuery.refetch();
+            }}
+          />
+        ) : null}
         <PreviewPanel
           prefix="label-design-shared-preview"
           isBusy={isBusy}
@@ -991,52 +1007,56 @@ export function LabelDesignComposer({
             <Chip label={currentDraft?.id ? t('draftId', { id: currentDraft.id }) : t('saveBeforePreview')} size="xs" kind={currentDraft?.id ? 'good' : 'warn'} />
             <Chip label={selectedPreviewShipmentId ? t('shipmentId', { id: selectedPreviewShipmentId }) : t('shipmentRequired')} size="xs" kind={selectedPreviewShipmentId ? 'good' : 'warn'} />
           </div>
-          <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
-            <div className="field">
-              <label htmlFor={`${fieldId}-effective-design`} className="field__label">{t('effectiveDesign')}</label>
-              <textarea
-                id={`${fieldId}-effective-design`}
-                aria-label={t('effectiveDesign')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.design?.value ?? {})}
-              />
+          {effectiveConfigQuery.isError ? (
+            <StateView kind="error" onRetry={() => { void effectiveConfigQuery.refetch(); }} />
+          ) : (
+            <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-design`} className="field__label">{t('effectiveDesign')}</label>
+                <textarea
+                  id={`${fieldId}-effective-design`}
+                  aria-label={t('effectiveDesign')}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.design?.value ?? {})}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-render-policy`} className="field__label">{t('effectiveRenderPolicy')}</label>
+                <textarea
+                  id={`${fieldId}-effective-render-policy`}
+                  aria-label={t('effectiveRenderPolicy')}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.renderPolicy?.value ?? {})}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-print-profile`} className="field__label">{t('effectivePrintProfile')}</label>
+                <textarea
+                  id={`${fieldId}-effective-print-profile`}
+                  aria-label={t('effectivePrintProfile')}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.printProfile?.value ?? {})}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-media-catalog`} className="field__label">{t('effectiveMediaCatalog')}</label>
+                <textarea
+                  id={`${fieldId}-effective-media-catalog`}
+                  aria-label={t('effectiveMediaCatalog')}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.mediaCatalog?.value ?? {})}
+                />
+              </div>
             </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-effective-render-policy`} className="field__label">{t('effectiveRenderPolicy')}</label>
-              <textarea
-                id={`${fieldId}-effective-render-policy`}
-                aria-label={t('effectiveRenderPolicy')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.renderPolicy?.value ?? {})}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-effective-print-profile`} className="field__label">{t('effectivePrintProfile')}</label>
-              <textarea
-                id={`${fieldId}-effective-print-profile`}
-                aria-label={t('effectivePrintProfile')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.printProfile?.value ?? {})}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-effective-media-catalog`} className="field__label">{t('effectiveMediaCatalog')}</label>
-              <textarea
-                id={`${fieldId}-effective-media-catalog`}
-                aria-label={t('effectiveMediaCatalog')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.mediaCatalog?.value ?? {})}
-              />
-            </div>
-          </div>
+          )}
         </div>
       </div>
       {error ? (
