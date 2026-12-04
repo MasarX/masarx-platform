@@ -4,10 +4,11 @@ import { render, screen } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
 import { MOBILE_V2_POD_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
+import { MobileV2CashDropScreen } from "../../../apps/fieldops/src/mobile-v2-cash-drop-screen";
 import { MobileV2CodLedgerScreen, projectMobileV2CodLedgerTotals } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
 import { MobileV2MapScreen } from "../../../apps/fieldops/src/mobile-v2-map-screen";
 import { MobileV2RouteScreen, type MobileV2RouteStop } from "../../../apps/fieldops/src/mobile-v2-route-screen";
-import { projectMobileV2TodaySummary } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { mapFieldopsCashDropEnvelope, parseMobileV2StopDetailEnvelope, projectMobileV2TodaySummary } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { getStrings, resolveLocaleCode } from "../../../apps/fieldops/src/i18n";
 import { MobileV2TasksScreen } from "../../../apps/fieldops/src/mobile-v2-tasks-screen";
 import { parseMobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
@@ -78,10 +79,10 @@ test.each([
     theme,
     locale,
     terminalState: "done",
-    stop: {
+    stop: parseMobileV2StopDetailEnvelope({
       ...MOBILE_V2_PREVIEW_STOP,
-      hazards: [{ label: "Collect 42.50 SAR", icon: "shield", tone: "accent" }],
-      proofChecklist: [{ key: "cod", label: "Collect COD 42.50 SAR", status: "done" }],
+      hazards: [{ key: "cod", label: "Collect 42.50", icon: "shield", tone: "accent" }],
+      proofChecklist: [{ key: "cod", label: "Collect COD 42.50", status: "done" }],
       cod: { amount: 42.5, currency: null },
       paymentCollection: {
         outcome: "collected",
@@ -90,15 +91,17 @@ test.each([
         collectedAmount: 42.5,
         tenderedAmount: 50,
         changeDueAmount: 7.5,
-        currency: null,
         source: "shipment_action",
       },
-    },
+    }),
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(stopRecovery)).toBeTruthy();
   expect(screen.getAllByText(amount)).toHaveLength(2);
-  expect(screen.queryByText(/42\.50 SAR/)).toBeNull();
+  const strings = getStrings(resolveLocaleCode(locale));
+  expect(screen.getByRole("button", { name: `${strings.stop.codCollection}, ${strings.home.counter_done}` })).toBeTruthy();
+  expect(screen.queryByText(/^Collect (?:COD )?42/)).toBeNull();
+  expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });
 
 test.each([
@@ -200,6 +203,52 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
   const handOver = getStrings(resolveLocaleCode(locale)).codLedgerCard.handOverLabel;
   expect(screen.getByRole("button", { name: handOver }).getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByText(/﷼/)).toBeNull();
+});
+
+test.each([
+  ["en-SA", "Currency not recorded", "Ask dispatch to resolve the missing collection currency.", "42.5"],
+  ["ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع معالجة غياب عملة التحصيل.", "٤٢٫٥"],
+] as const)("cash drop and ledger block handover when every collection is unrecorded in %s", (locale, status, recovery, amount) => {
+  const cashDrop = mapFieldopsCashDropEnvelope({
+    expected_sar: 0,
+    expected_currency: null,
+    route_cash_totals: [{ currency: null, collected_amount: 42.5 }],
+    safe_location: "Test safe",
+    latest_drop: null,
+  });
+  expect(cashDrop.expectedCurrency).toBeNull();
+  expect(cashDrop.routeCashTotals).toEqual([{ currency: null, collectedAmount: 42.5 }]);
+  const cash = render(React.createElement(MobileV2CashDropScreen, {
+    theme, locale,
+    expectedSar: cashDrop.expectedSar,
+    currency: cashDrop.expectedCurrency ?? null,
+    unrecordedAmount: cashDrop.routeCashTotals?.[0]?.collectedAmount,
+    safeLocation: cashDrop.safeLocation,
+    countedSar: 42.5,
+    supervisorName: "Test supervisor",
+    photoCaptured: true,
+    onCountedChange: noop,
+    onSupervisorChange: noop,
+    onSubmit: jest.fn(),
+    onCapturePhoto: jest.fn(),
+  }));
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText(recovery)).toBeTruthy();
+  expect(screen.getByText(amount)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Submit cash drop|Capture envelope photo/ })).toBeNull();
+  expect(screen.queryByText(/SAR|﷼|variance/i)).toBeNull();
+  cash.unmount();
+
+  const stops = [{ ...unrecorded, amount: unrecorded.cod, currency: null, state: "paid" as const }];
+  expect(projectMobileV2CodLedgerTotals(stops, null)).toEqual([]);
+  render(React.createElement(MobileV2CodLedgerScreen, {
+    theme, locale, stops, collected: 0, expected: 0, currency: null, hasUnrecordedCash: true, onHandOver: jest.fn(),
+  }));
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(screen.getByText((value) => value.includes(recovery))).toBeTruthy();
+  const handOver = getStrings(resolveLocaleCode(locale)).codLedgerCard.handOverLabel;
+  expect(screen.getByRole("button", { name: handOver }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });
 
 test.each(localeCases)("Tasks use the app language for unrecorded COD and resolved amounts in %s", (locale, status, _recovery, amount) => {

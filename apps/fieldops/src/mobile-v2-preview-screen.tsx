@@ -286,7 +286,6 @@ import {
   formatMobileV2Amount,
   formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
-  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
@@ -1358,21 +1357,29 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       ? buildMobileV2CodLedgerStops(routeRpc.data.rows)
       : EMPTY_MOBILE_V2_COD_LEDGER_STOPS;
   }, [isShowcase, routeRpc.data?.rows, SAMPLE_COD_LEDGER.stops]);
-  // #600: totals per currency. A mixed route has no single expected or
-  // collected sum; the screen shows one line per currency instead. With no
-  // route data there are no stops, so the empty fallback currency is unused.
   const liveCodLedgerTotals = projectMobileV2CodLedgerTotals(
     liveCodLedgerStops,
-    SAMPLE_COD_LEDGER.currency,
+    isShowcase ? SAMPLE_COD_LEDGER.currency : null,
   );
   const liveCodLedgerMixed = liveCodLedgerTotals.length > 1;
   const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
-  const liveCashDropCurrency = liveCodLedgerSingle?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const routeCashTotals = liveCashDrop.routeCashTotals ?? [];
+  const unrecordedCashAmount = routeCashTotals.find((total) => total.currency === null)?.collectedAmount;
+  const liveHasUnrecordedCash = unrecordedCashAmount !== undefined ||
+    liveCodLedgerStops.some((stop) => stop.state === "paid" && stop.currency === null);
+  const liveCashDropMixed = liveCodLedgerMixed || routeCashTotals.filter((total) => total.currency !== null).length > 1;
+  const ledgerHasOnlyUnrecordedStops = liveCodLedgerStops.length > 0 && liveCodLedgerTotals.length === 0;
+  const liveCashDropCurrency = isShowcase
+    ? SAMPLE_COD_LEDGER.currency
+    : liveHasUnrecordedCash || liveCashDropMixed || ledgerHasOnlyUnrecordedStops
+      ? null
+      : liveCashDrop.expectedCurrency === undefined
+        ? liveCodLedgerSingle?.currency ?? null
+        : liveCashDrop.expectedCurrency;
+  const liveCodLedgerCurrency = liveCodLedgerSingle?.currency ??
+    (liveCodLedgerStops.length === 0 ? liveCashDropCurrency : null);
   const latestDrop = liveCashDrop.lastDrop;
-  const sameCurrencyDrop = latestDrop &&
-    (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === liveCashDropCurrency
-      ? latestDrop
-      : null;
+  const sameCurrencyDrop = latestDrop?.currency === liveCodLedgerCurrency ? latestDrop : null;
   const liveCodLedgerRouteExpected = liveCodLedgerSingle?.expected ?? 0;
   const liveCodLedgerRoutePaid = liveCodLedgerSingle?.collected ?? 0;
   const liveCodLedgerExpected = isShowcase
@@ -1661,14 +1668,25 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           onRetry: () => { void profileRpc.refetch(); },
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
-  const liveCodLedgerCurrency = isShowcase
-    ? SAMPLE_COD_LEDGER.currency
-    : liveCashDropCurrency;
-  const ledgerAmount = (amount: number, currency: string) =>
-    formatMobileV2Amount(amount, localeCode) + " " + currency;
+  const ledgerAmount = (amount: number, currency: string | null) =>
+    [formatMobileV2Amount(amount, localeCode), currency].filter(Boolean).join(" ");
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
+  const ledgerCurrencyUnrecorded = ledgerHasOnlyUnrecordedStops ||
+    (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
+  const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
+    ? strings.eor.cashUnassigned
+    : strings.cashDrop.ledgerSubtitle
+        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
+        .replace("{amount}", () => liveCodLedgerExpectedLabel);
+  const liveCashDropHeaderLabel = liveCashDropCurrency === null
+    ? liveCashDropMixed && !liveHasUnrecordedCash
+      ? strings.eor.cashCurrencyUnavailable
+      : strings.eor.cashUnassigned
+    : strings.cashDrop.expectedAmount.replace("{amount}", () =>
+        formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode }),
+      );
 
   // ---------------------------------------------------------------------
   // Write-side mutations — one hook per RPC shipped in
@@ -3375,7 +3393,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     capture?: MobileV2CashDropPhotoCapture,
   ): Promise<void> => {
     const countedSar = cashCountedEffective;
-    if (countedSar === null) return;
+    if (countedSar === null || liveCashDropCurrency === null) return;
     setCashPhotoCaptureBusy(true);
     setCashPhotoCaptureError(null);
     try {
@@ -4402,9 +4420,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
-                          ? strings.cashDrop.ledgerSubtitle
-                              .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
-                              .replace("{amount}", () => liveCodLedgerExpectedLabel)
+                          ? liveCodLedgerSubtitle
                         : activeTabId === "mobile-settlements"
                           ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
                         : activeTabId === "mobile-eor"
@@ -4606,14 +4622,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           ) : activeTabId === "mobile-cash-drop" ? (
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {strings.cashDrop.expectedAmount.replace("{amount}", () =>
-                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })
-              )}
+              {liveCashDropHeaderLabel}
             </FxChip>
             )
           ) : activeTabId === "mobile-cod-ledger" ? (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
+              {ledgerCurrencyUnrecorded
+                ? strings.eor.cashUnassigned
+                : strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
@@ -5137,11 +5153,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             stops={liveCodLedgerStops}
             lastHandoff={liveCashDrop.lastDrop ?? null}
             currency={liveCodLedgerCurrency}
+            hasUnrecordedCash={liveHasUnrecordedCash}
             onHandOver={() => {
-              const handover = resolveMobileV2CodHandover(liveCodLedgerTotals, {
-                amount: liveCodLedgerExpected,
-                currency: liveCodLedgerCurrency,
-              });
+              if (liveHasUnrecordedCash) return;
+              const handover = liveCashDropCurrency === null
+                ? null
+                : resolveMobileV2CodHandover(liveCodLedgerTotals, {
+                    amount: liveCodLedgerExpected,
+                    currency: liveCashDropCurrency,
+                  });
               if (handover === null) {
                 setToast({
                   id: `cod-handoff-mixed-${Date.now()}`,
@@ -5224,6 +5244,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             safeLocation={liveCashDrop.safeLocation}
             lastDrop={liveCashDrop.lastDrop ?? null}
             currency={liveCashDropCurrency}
+            mixedCurrencies={liveCashDropMixed && !liveHasUnrecordedCash}
+            unrecordedAmount={unrecordedCashAmount}
             photoCaptured={cashPhotoArtifactId !== null || cashPhotoCaptured}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
@@ -5241,15 +5263,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onCapturePhoto={registerCashDropArtifact}
             onSubmit={() => {
               const countedSar = cashCountedEffective;
-              if (countedSar === null) return;
-              if (liveCodLedgerMixed) {
-                setToast({
-                  id: `cd-mixed-${Date.now()}`,
-                  message: strings.liveReads.codMixedCurrencyHandover,
-                  kind: "warning",
-                });
-                return;
-              }
+              if (countedSar === null || liveCashDropCurrency === null) return;
               signCashDropMutation.mutate(
                 {
                   p_expected_amount: liveCashDrop.expectedSar,
@@ -5471,7 +5485,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             latestReturn={returnsLatestReadback}
             returningStopId={returningStopId}
             codCollected={liveReturns.codCollected}
-            currency={liveReturns.currency ?? "SAR"}
+            currency={liveReturns.currency}
             onMarkReturned={(id) => {
               const beforeWrite = liveReturns.failed.find((s) => s.id === id) ?? null;
               setReturningStopId(id);

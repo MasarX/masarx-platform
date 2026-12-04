@@ -1489,6 +1489,7 @@ function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
       visible={p.visible}
       onClose={p.onClose}
       expectedSar={0}
+      currency={MOBILE_V2_PREVIEW_COD_LEDGER.currency}
       countedValue={counted}
       onCountedChange={setCounted}
       requirePhoto

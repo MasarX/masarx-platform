@@ -81,7 +81,7 @@ export function formatMobileV2Amount(
  */
 export function formatMobileV2CurrencyCompact(
   amount: number,
-  currency: string,
+  currency: string | null | undefined,
   options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -91,7 +91,7 @@ export function formatMobileV2CurrencyCompact(
     useGrouping: options?.grouped !== false,
     exact: options?.exact,
   });
-  return `${value} ${sym}`;
+  return sym === "" ? value : `${value} ${sym}`;
 }
 
 /** A COD amount in one currency. */
@@ -113,8 +113,6 @@ export function totalMobileV2CodByCurrency(
   }
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }
-
-export const MOBILE_V2_LEGACY_CASH_DROP_CURRENCY = "SAR";
 
 interface MobileV2CodHandover {
   readonly amount: number;

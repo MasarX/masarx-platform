@@ -21,7 +21,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(145);
+SELECT plan(147);
 
 WITH named_first_tenant AS (
   SELECT o.id
@@ -909,6 +909,22 @@ BEGIN
      WHERE t.task_id = 'stop:' || v_stop_cod::text),
     'BHD', 'route task currency uses the active payment policy ahead of the recorded shipment value'
   );
+  v_stop_detail := public.resolve_fieldops_stop_detail_v1(v_stop_cod, 'driver', '{}'::jsonb);
+  PERFORM ok(
+    v_stop_detail #>> '{cod,currency}' = 'BHD'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'hazards') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect ', v_stop_detail #>> '{cod,amount}', ' BHD')
+    )
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'proofChecklist') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect COD ', v_stop_detail #>> '{cod,amount}', ' BHD')
+        AND item->>'status' = 'pending'
+    ),
+    'stop detail uses the policy currency in both rollback-compatible COD labels'
+  );
   PERFORM public.upsert_settings_value_v1(
     'cod_policy', 'tenant', v_org,
     (SELECT cached_value || '{"enabled":false,"currency":"SAR"}'::jsonb FROM public.settings
@@ -953,6 +969,22 @@ BEGIN
         AND t.sub NOT LIKE '%SAR%'
     ),
     'route task keeps the COD amount without projecting a guessed currency'
+  );
+  v_stop_detail := public.resolve_fieldops_stop_detail_v1(v_stop_cod, 'driver', '{}'::jsonb);
+  PERFORM ok(
+    v_stop_detail #>> '{cod,currency}' IS NULL
+    AND v_stop_detail::text NOT LIKE '%SAR%'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'hazards') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect ', v_stop_detail #>> '{cod,amount}')
+    )
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'proofChecklist') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect COD ', v_stop_detail #>> '{cod,amount}')
+    ),
+    'stop detail preserves both COD labels without guessing SAR'
   );
 
   PERFORM throws_ok(
@@ -1437,9 +1469,10 @@ BEGIN
   PERFORM is(
     jsonb_build_object(
       'expected_sar', v_cash_drop_readback->'expected_sar',
+      'expected_currency', v_cash_drop_readback->'expected_currency',
       'route_cash_totals', v_cash_drop_readback->'route_cash_totals'
     ),
-    '{"expected_sar":0,"route_cash_totals":[{"currency":null,"collected_amount":42.50}]}'::jsonb,
+    '{"expected_sar":0,"expected_currency":null,"route_cash_totals":[{"currency":null,"collected_amount":42.50}]}'::jsonb,
     'resolve_fieldops_cash_drop_v1 preserves the exact unrecorded collection without attributing it'
   );
 

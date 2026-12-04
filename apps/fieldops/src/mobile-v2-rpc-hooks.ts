@@ -112,6 +112,8 @@ type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
 
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
+  readonly expectedCurrency?: string | null;
+  readonly routeCashTotals?: ReadonlyArray<{ readonly currency: string | null; readonly collectedAmount: number }>;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
 }
@@ -334,7 +336,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 
 // ---------------------------------------------------------------------------
@@ -2403,8 +2405,7 @@ export function mobileV2CashDropMatchesWrite(
     latestDrop.decisionLogId === write.decision_log_id &&
     latestDrop.expectedSar === expectedSar &&
     latestDrop.actualSar === actualSar &&
-    (write.currency === undefined ||
-      (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === write.currency) &&
+    (write.currency === undefined || latestDrop.currency === write.currency) &&
     latestDrop.varianceSar === actualSar - expectedSar &&
     (
       expectedPhotoId === null ||
@@ -2427,7 +2428,7 @@ export interface UseFieldopsReturnsOptions {
     readonly returned: ReadonlyArray<MobileV2ReturnsRtoStop>;
     /** Cash collected today (currency-agnostic raw amount). */
     readonly codCollected: number;
-    /** ISO currency code (default SAR if absent). */
+    /** Recorded ISO currency code, if present. */
     readonly currency?: string;
   };
 }
@@ -2486,7 +2487,6 @@ export function mapFieldopsReturnsEnvelope(
     failed: parseMobileV2ReturnsList(r.failed, parseMobileV2ReturnsFailedStop),
     returned: parseMobileV2ReturnsList(r.returned, parseMobileV2ReturnsReturnedStop),
     codCollected,
-    // An absent currency stays absent; the screen applies its display default.
     ...(typeof r.currency === "string" && r.currency.length > 0 ? { currency: r.currency } : {}),
   });
 }
@@ -2721,8 +2721,26 @@ export function mapFieldopsCashDropEnvelope(
   if (r === null || expectedSar === null || typeof r.safe_location !== "string") {
     throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
   }
+  const expectedCurrency = r.expected_currency;
+  if (expectedCurrency != null && (typeof expectedCurrency !== "string" || !/^[A-Z]{3}$/.test(expectedCurrency))) {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
+  const routeCashTotals = r.route_cash_totals;
+  if (routeCashTotals !== undefined && !Array.isArray(routeCashTotals)) {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
   return Object.freeze({
     expectedSar,
+    ...(expectedCurrency === undefined ? {} : { expectedCurrency }),
+    routeCashTotals: (routeCashTotals ?? []).map((value) => {
+      const total = asRecord(value);
+      const currency = total?.currency;
+      const collectedAmount = parseFiniteNumber(total?.collected_amount);
+      if (collectedAmount === null || (currency !== null && (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)))) {
+        throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+      }
+      return Object.freeze({ currency, collectedAmount });
+    }),
     safeLocation: r.safe_location,
     lastDrop: parseCashDropLastDrop(r.latest_drop),
   });

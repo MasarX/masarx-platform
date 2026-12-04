@@ -12,6 +12,7 @@ BEGIN
       ('public.assert_route_stop_completion_payload_v1(uuid,text,jsonb)', 'af43456f01cd4b071feabc3ddba295e343c0d23163950f10d623866262c611c0'),
       ('public.submit_fieldops_proof_v1(uuid,text,jsonb,uuid)', 'fe9a63301f722d7fb2647a250d417f484f661a79005520b2a1418ef87e210c87'),
       ('public.resolve_fieldops_tasks_v1(text,jsonb)', 'e5f5ded8f58389628a139cce7b76e5e7923cb312fb672a52c27b0bc58e293c45'),
+      ('public.resolve_fieldops_cash_drop_v1(text,jsonb)', '9a85662bb318babdca7ca0151379f31b7499bd0e39113f696aa3fcc117d8bbc2'),
       ('public.resolve_fieldops_stop_detail_v1(uuid,text,jsonb)', '22af040ef1eb0c00eac0fa01df3a3b362f1853970ca716fdeae82c6922725861')
     ) AS expected(signature, digest)
     LEFT JOIN pg_catalog.pg_proc AS routine ON routine.oid = to_regprocedure(expected.signature)
@@ -1647,6 +1648,28 @@ BEGIN
 
   IF jsonb_typeof(v_envelope->'cod') = 'object' THEN
     v_envelope := jsonb_set(v_envelope, '{cod,currency}', COALESCE(to_jsonb(v_cod_currency), 'null'::jsonb), TRUE);
+
+    -- The base envelope has one accent shield chip for COD. Keep the label
+    -- for previous app releases and add a key for localized rendering.
+    SELECT jsonb_set(v_envelope, '{hazards}', COALESCE(jsonb_agg(
+      CASE WHEN hazard.value->>'tone' = 'accent' AND hazard.value->>'icon' = 'shield'
+        THEN hazard.value || jsonb_build_object(
+          'key', 'cod', 'label', concat_ws(' ', 'Collect', v_cod_amount, v_cod_currency)
+        )
+        ELSE hazard.value
+      END ORDER BY hazard.ordinality), '[]'::jsonb), FALSE)
+    INTO v_envelope
+    FROM jsonb_array_elements(v_envelope->'hazards') WITH ORDINALITY AS hazard(value, ordinality);
+
+    SELECT jsonb_set(v_envelope, '{proofChecklist}', COALESCE(jsonb_agg(
+      CASE WHEN checkpoint.value->>'key' = 'cod'
+        THEN checkpoint.value || jsonb_build_object(
+          'label', concat_ws(' ', 'Collect COD', v_cod_amount, v_cod_currency)
+        )
+        ELSE checkpoint.value
+      END ORDER BY checkpoint.ordinality), '[]'::jsonb), FALSE)
+    INTO v_envelope
+    FROM jsonb_array_elements(v_envelope->'proofChecklist') WITH ORDINALITY AS checkpoint(value, ordinality);
   END IF;
 
   v_expected_text := COALESCE(v_payment->>'expected_amount', '');
@@ -2059,6 +2082,201 @@ BEGIN
   ELSE
     RETURN;
   END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.resolve_fieldops_cash_drop_v1(
+  p_active_role TEXT DEFAULT 'driver',
+  p_context JSONB DEFAULT '{}'::jsonb
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_org UUID;
+  v_policy JSONB;
+  v_safe TEXT;
+  v_latest_drop JSONB := NULL;
+  v_expected_sar INT := 0;
+  v_requested_route_run_id UUID;
+  v_route_run_id UUID;
+  v_route_cash_totals JSONB := '[]'::jsonb;
+  v_has_unrecorded BOOLEAN;
+  v_route_expected NUMERIC := 0;
+  v_route_currency_count BIGINT := 0;
+  v_expected_currency TEXT;
+  v_tz TEXT := 'Asia/Riyadh';
+  v_loc JSONB;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'resolve_fieldops_cash_drop_v1 requires authenticated user'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_org := public.current_user_org_id();
+  IF v_org IS NULL THEN
+    RETURN jsonb_build_object(
+      'expected_sar', 0,
+      'expected_currency', NULL,
+      'route_cash_totals', v_route_cash_totals,
+      'safe_location', '-',
+      'latest_drop', NULL
+    );
+  END IF;
+
+  BEGIN
+    SELECT policy.value INTO v_policy
+    FROM public.resolve_settings_row_from_policy_context_v1(
+      'mobile_cash_policy',
+      jsonb_build_object('organization_id', v_org)
+    ) AS policy;
+  EXCEPTION WHEN OTHERS THEN
+    v_policy := '{}'::jsonb;
+  END;
+
+  v_safe := COALESCE(v_policy->>'safe_location', 'Hub safe');
+
+  IF COALESCE(v_policy->>'default_expected_sar', '') ~ '^[0-9]+$' THEN
+    v_expected_sar := (v_policy->>'default_expected_sar')::int;
+  END IF;
+
+  BEGIN
+    SELECT public.resolve_settings('localization_policy', 'tenant', v_org)
+      INTO v_loc;
+    IF v_loc IS NULL THEN
+      SELECT public.resolve_settings('localization_policy', 'global', NULL)
+        INTO v_loc;
+    END IF;
+    IF v_loc IS NOT NULL AND v_loc ? 'timezone' THEN
+      v_tz := COALESCE(NULLIF(v_loc->>'timezone', ''), v_tz);
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
+
+  BEGIN
+    v_requested_route_run_id := NULLIF(p_context->>'route_run_id', '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    v_requested_route_run_id := NULL;
+  END;
+
+  IF v_requested_route_run_id IS NOT NULL THEN
+    SELECT rr.id
+      INTO v_route_run_id
+      FROM public.route_runs rr
+     WHERE rr.id = v_requested_route_run_id
+       AND rr.organization_id = v_org
+       AND rr.driver_user_id = v_user_id
+     LIMIT 1;
+  END IF;
+
+  IF v_route_run_id IS NULL THEN
+    SELECT rr.id
+      INTO v_route_run_id
+      FROM public.route_runs rr
+     WHERE rr.organization_id = v_org
+       AND rr.driver_user_id = v_user_id
+       AND (
+         rr.status IN ('in_progress', 'completed', 'planned', 'active')
+         OR rr.planned_date = (now() AT TIME ZONE v_tz)::date
+         OR rr.created_at::date = (now() AT TIME ZONE v_tz)::date
+       )
+     ORDER BY
+       CASE rr.status
+         WHEN 'in_progress' THEN 0
+         WHEN 'active' THEN 1
+         WHEN 'planned' THEN 2
+         WHEN 'completed' THEN 3
+         ELSE 4
+       END,
+       rr.updated_at DESC,
+       rr.created_at DESC
+     LIMIT 1;
+  END IF;
+
+  IF v_route_run_id IS NOT NULL THEN
+    SELECT CASE WHEN count(*) = 1 THEN min(collected_amount) END,
+           CASE WHEN count(*) = 1 THEN min(currency) END,
+           count(*),
+           COALESCE(jsonb_agg(to_jsonb(totals) ORDER BY currency)
+             FILTER (WHERE collected_amount IS NOT NULL), '[]'::jsonb),
+           bool_or(currency IS NULL)
+      INTO v_route_expected, v_expected_currency, v_route_currency_count,
+           v_route_cash_totals, v_has_unrecorded
+    FROM public.fieldops_cash_drop_route_totals_v1(v_org, v_route_run_id) AS totals;
+
+    IF v_has_unrecorded THEN
+      v_expected_sar := 0;
+    ELSIF v_route_expected > 0 THEN
+      v_expected_sar := round(v_route_expected)::int;
+    END IF;
+  END IF;
+
+  -- With no route currencies, use the same configured currency as the signer.
+  IF v_route_currency_count = 0 THEN
+    SELECT upper(btrim(policy.value->>'iso_code')) INTO v_expected_currency
+    FROM public.resolve_settings_row_from_policy_context_v1(
+      'tenant_currency', jsonb_build_object('organization_id', v_org)
+    ) AS policy;
+  END IF;
+
+  SELECT jsonb_build_object(
+           'decision_log_id', dl.id,
+           'state', dl.decision_outcome,
+           'currency', COALESCE(dl.decision_inputs->>'currency', 'SAR'),
+           'expected_sar', CASE
+             WHEN COALESCE(dl.decision_inputs->>'expected_sar', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN round((dl.decision_inputs->>'expected_sar')::numeric)::int
+             ELSE 0
+           END,
+           'actual_sar', CASE
+             WHEN COALESCE(dl.decision_inputs->>'actual_sar', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN round((dl.decision_inputs->>'actual_sar')::numeric)::int
+             ELSE 0
+           END,
+           'variance_sar', CASE
+             WHEN COALESCE(dl.decision_inputs->>'variance_sar', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN round((dl.decision_inputs->>'variance_sar')::numeric)::int
+             ELSE 0
+           END,
+           'supervisor_name', NULLIF(dl.decision_inputs->>'supervisor_name', ''),
+           'photo_id', NULLIF(dl.decision_inputs->>'photo_id', ''),
+           'photo_artifact_registered', photo.id IS NOT NULL,
+           'photo_storage_key', photo.storage_key,
+           'submitted_at', dl.timestamp
+         )
+    INTO v_latest_drop
+    FROM public.decision_log dl
+    LEFT JOIN LATERAL (
+      SELECT a.id, a.storage_key
+        FROM public.artifacts a
+       WHERE a.organization_id = dl.organization_id
+         AND a.storage_bucket = 'fieldops-evidence'
+         AND a.id = CASE
+           WHEN COALESCE(dl.decision_inputs->>'photo_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+             THEN (dl.decision_inputs->>'photo_id')::uuid
+           ELSE NULL
+         END
+       LIMIT 1
+    ) photo ON TRUE
+   WHERE dl.organization_id = v_org
+     AND dl.decision_category = 'fieldops_cash_drop'
+     AND dl.performed_by_system = 'fieldops_mobile_v2'
+     AND dl.decision_inputs->>'actor_user_id' = v_user_id::text
+   ORDER BY dl.timestamp DESC, dl.id DESC
+   LIMIT 1;
+
+  RETURN jsonb_build_object(
+    'expected_sar', v_expected_sar,
+    'expected_currency', CASE WHEN v_expected_currency ~ '^[A-Z]{3}$' THEN v_expected_currency END,
+    'route_cash_totals', v_route_cash_totals,
+    'safe_location', v_safe,
+    'latest_drop', v_latest_drop
+  );
 END;
 $$;
 

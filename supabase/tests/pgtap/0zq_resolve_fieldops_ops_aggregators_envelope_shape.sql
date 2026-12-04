@@ -272,8 +272,8 @@ SELECT is(
 
 SELECT bag_eq(
   $$ SELECT k FROM jsonb_object_keys(api.resolve_fieldops_cash_drop_v1()) k $$,
-  $$ VALUES ('expected_sar'),('safe_location'),('latest_drop'),('route_cash_totals') $$,
-  'cash_drop envelope keys include legacy fields and the route cash totals'
+  $$ VALUES ('expected_sar'),('expected_currency'),('safe_location'),('latest_drop'),('route_cash_totals') $$,
+  'cash_drop envelope keys include legacy fields, the handover currency and route cash totals'
 );
 
 -- ===========================================================================

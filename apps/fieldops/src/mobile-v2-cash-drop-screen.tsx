@@ -5,8 +5,7 @@
 // when counted ≠ expected (supervisor name + envelope photo capture),
 // and submit CTA that flips success ↔ primary based on variance.
 //
-// Variance gating is policy-driven via mobile_cash_policy: callers
-// supply expectedSar (resolver output) so no SAR is hardcoded.
+// The cash-drop resolver supplies the expected amount and currency.
 
 import * as React from "react";
 import { redactDisplayErrorText } from "./mobile-display-error";
@@ -26,7 +25,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -37,8 +36,8 @@ import {
 import {
   applyMobileV2CashAdjust,
   computeMobileV2CashVariance,
+  formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
-  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
 } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
@@ -73,13 +72,10 @@ export interface MobileV2CashDropScreenProps {
   readonly supervisorName: string;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
-  /**
-   * ISO currency code resolved upstream from `mobile_cash_policy`. The
-   * screen does not embed a literal currency symbol — per AGENTS.md the
-   * symbol comes from `formatMobileV2CurrencyCompact` keyed by this code.
-   * Defaults to "SAR" for backward compat.
-   */
-  readonly currency?: string;
+  /** The currency eligible for handover, or null while signing is blocked. */
+  readonly currency: string | null;
+  readonly mixedCurrencies?: boolean;
+  readonly unrecordedAmount?: number;
   /** When true, an envelope photo has been captured (variance approval). */
   readonly photoCaptured?: boolean;
   readonly photoArtifactId?: string | null;
@@ -126,13 +122,13 @@ export function MobileV2CashDropScreen(
   props: MobileV2CashDropScreenProps,
 ): React.ReactElement {
   const { theme, expectedSar, countedSar } = props;
-  const copy = getStrings(resolveLocaleCode(props.locale)).cashDrop;
+  const locale = resolveLocaleCode(props.locale);
+  const strings = getStrings(locale);
+  const copy = strings.cashDrop;
+  const currency = props.currency;
   const notCounted = countedSar === null;
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
-  // Zero-hardcoding: currency symbol resolved through the centralized
-  // formatter keyed by the ladder-resolved currency code (default SAR).
-  const currency = props.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
-  const lastDropCurrency = props.lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const lastDropCurrency = props.lastDrop?.currency;
   const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
@@ -204,104 +200,125 @@ export function MobileV2CashDropScreen(
           paddingBottom: 96,
         }}
       >
-        {/* Chrome hero: counted */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 22,
-            padding: MOBILE_V2_SPACING["3xl"],
-          }}
-        >
-          <FxCol gap={MOBILE_V2_SPACING.xs}>
-            <Text
+        {currency === null ? (
+          <FxCard theme={theme}>
+            <FxCol gap={MOBILE_V2_SPACING.sm}>
+              <Text style={{ color: theme.ink, writingDirection: resolveDirectionForLocale(locale), fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
+                {props.mixedCurrencies ? strings.eor.cashCurrencyUnavailable : strings.eor.cashUnassigned}
+              </Text>
+              {props.unrecordedAmount === undefined ? null : (
+                <Text style={{ color: theme.ink }}>
+                  {formatMobileV2Amount(props.unrecordedAmount, locale, { exact: true })}
+                </Text>
+              )}
+              <Text style={{ color: theme.ink, writingDirection: resolveDirectionForLocale(locale) }}>
+                {props.mixedCurrencies ? strings.liveReads.codMixedCurrencyHandover : strings.stop.collectionCurrencyRecovery}
+              </Text>
+            </FxCol>
+          </FxCard>
+        ) : (
+          <>
+            {/* Chrome hero: counted */}
+            <View
               style={{
-                fontSize: 11,
-                color: theme.onChrome,
-                opacity: 0.7,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_SANS,
+                backgroundColor: theme.chrome,
+                borderRadius: 22,
+                padding: MOBILE_V2_SPACING["3xl"],
               }}
             >
-              Counted
-            </Text>
-            <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
-              <Text
-                style={{
-                  fontSize: 46,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  color: theme.onChrome,
-                  letterSpacing: -1.5,
-                }}
-              >
-                {countedSar ?? "—"}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 14,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  paddingBottom: 6,
-                }}
-              >
-                {currencySuffix}
-              </Text>
-            </FxRow>
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.onChrome,
-                opacity: 0.7,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              Expected {formatMobileV2CurrencyCompact(expectedSar, currency)} · variance{" "}
-              {notCounted ? "—" : `${variance >= 0 ? "+" : ""}${variance}`}
-            </Text>
-          </FxCol>
-        </View>
+              <FxCol gap={MOBILE_V2_SPACING.xs}>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: theme.onChrome,
+                    opacity: 0.7,
+                    letterSpacing: 0.6,
+                    textTransform: "uppercase",
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                  }}
+                >
+                  Counted
+                </Text>
+                <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
+                  <Text
+                    style={{
+                      fontSize: 46,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      color: theme.onChrome,
+                      letterSpacing: -1.5,
+                    }}
+                  >
+                    {countedSar === null ? "—" : formatMobileV2Amount(countedSar, locale)}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      color: theme.onChrome,
+                      opacity: 0.6,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      paddingBottom: 6,
+                    }}
+                  >
+                    {currencySuffix}
+                  </Text>
+                </FxRow>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: theme.onChrome,
+                    opacity: 0.7,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                  }}
+                >
+                  Expected {formatMobileV2CurrencyCompact(expectedSar, currency, { locale })} · variance{" "}
+                  {notCounted ? "—" : formatMobileV2Amount(variance, locale, { signDisplay: "always" })}
+                </Text>
+              </FxCol>
+            </View>
 
-        {/* Adjust counted */}
-        <FxCard theme={theme} padding={14}>
-          <Text
-            style={[
-              SECTION_HEAD_STYLE,
-              { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
-            ]}
-          >
-            Adjust counted
-          </Text>
-          <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
-            {ADJUST_DELTAS.map((d) => (
-              <FxButton
-                key={d}
-                theme={theme}
-                variant="soft"
-                size="sm"
-                onPress={() =>
-                  props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, d))
-                }
-                accessibilityLabel={`Adjust counted by ${d}`}
+            {/* Adjust counted */}
+            <FxCard theme={theme} padding={14}>
+              <Text
+                style={[
+                  SECTION_HEAD_STYLE,
+                  { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
+                ]}
               >
-                {d > 0 ? `+${d}` : `${d}`}
+                Adjust counted
+              </Text>
+              <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
+                {ADJUST_DELTAS.map((d) => (
+                  <FxButton
+                    key={d}
+                    theme={theme}
+                    variant="soft"
+                    size="sm"
+                    onPress={() =>
+                      props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, d))
+                    }
+                    accessibilityLabel={`Adjust counted by ${d}`}
+                  >
+                    {d > 0 ? `+${d}` : `${d}`}
+                  </FxButton>
+                ))}
+              </FxRow>
+              <FxButton
+                theme={theme}
+                variant="ghost"
+                size="sm"
+                full
+                onPress={() => props.onCountedChange(expectedSar)}
+                accessibilityLabel="Reset counted to expected"
+                style={{ marginTop: MOBILE_V2_SPACING.md }}
+              >
+                Reset to expected
               </FxButton>
-            ))}
-          </FxRow>
-          <FxButton
-            theme={theme}
-            variant="ghost"
-            size="sm"
-            full
-            onPress={() => props.onCountedChange(expectedSar)}
-            accessibilityLabel="Reset counted to expected"
-            style={{ marginTop: MOBILE_V2_SPACING.md }}
-          >
-            Reset to expected
-          </FxButton>
-        </FxCard>
+            </FxCard>
+
+          </>
+        )}
 
         {props.lastDrop ? (
           <FxCard theme={theme} padding={14}>
@@ -336,7 +353,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatMobileV2CurrencyCompact(props.lastDrop.actualSar, lastDropCurrency)} {" "}
+                  {formatMobileV2CurrencyCompact(props.lastDrop.actualSar, lastDropCurrency, { locale })} {" "}
                   {formatCashDropState(props.lastDrop.state)}
                 </Text>
                 <Text
@@ -346,7 +363,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Expected {formatMobileV2CurrencyCompact(props.lastDrop.expectedSar, lastDropCurrency)}
+                  Expected {formatMobileV2CurrencyCompact(props.lastDrop.expectedSar, lastDropCurrency, { locale })}
                   {" "}variance {props.lastDrop.varianceSar >= 0 ? "+" : ""}
                   {props.lastDrop.varianceSar}
                 </Text>
@@ -377,7 +394,7 @@ export function MobileV2CashDropScreen(
         ) : null}
 
         {/* Variance card */}
-        {hasVariance ? (
+        {currency !== null && hasVariance ? (
           <View
             style={{
               borderRadius: 18,
@@ -527,9 +544,8 @@ export function MobileV2CashDropScreen(
 
         {/* Submit — P1 audit fix: when variance is non-zero, both
             supervisor name AND envelope photo are required before submit
-            is enabled. This prevents a driver from submitting a +500 SAR
-            variance without sign-off. */}
-        {(() => {
+            is enabled. */}
+        {currency !== null && (() => {
           const submitBlocked =
             hasVariance &&
             (props.supervisorName.trim().length === 0 || props.photoCaptured !== true);
@@ -543,9 +559,9 @@ export function MobileV2CashDropScreen(
                 icon="check"
                 disabled={submitBlocked || notCounted}
                 onPress={props.onSubmit}
-                accessibilityLabel={`Submit cash drop${countedSar === null ? "" : ` ${formatMobileV2CurrencyCompact(countedSar, currency)}`}`}
+                accessibilityLabel={`Submit cash drop${countedSar === null ? "" : ` ${formatMobileV2CurrencyCompact(countedSar, currency, { locale })}`}`}
               >
-                Submit drop{countedSar === null ? "" : ` · ${formatMobileV2CurrencyCompact(countedSar, currency)}`}
+                Submit drop{countedSar === null ? "" : ` · ${formatMobileV2CurrencyCompact(countedSar, currency, { locale })}`}
               </FxButton>
               {notCounted ? (
                 <Text

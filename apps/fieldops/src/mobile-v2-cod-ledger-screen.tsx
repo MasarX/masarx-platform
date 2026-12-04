@@ -14,7 +14,7 @@ import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, res
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -54,7 +54,7 @@ export interface MobileV2CodLedgerCurrencyTotals {
  */
 export function projectMobileV2CodLedgerTotals(
   stops: ReadonlyArray<MobileV2CodLedgerStop>,
-  currency: string,
+  currency: string | null,
 ): ReadonlyArray<MobileV2CodLedgerCurrencyTotals> {
   const entry = (s: MobileV2CodLedgerStop) => ({
     currency: s.currency === undefined ? currency : s.currency,
@@ -98,8 +98,9 @@ export interface MobileV2CodLedgerScreenProps {
   readonly codTotals?: ReadonlyArray<MobileV2CodLedgerCurrencyTotals>;
   readonly stops: ReadonlyArray<MobileV2CodLedgerStop>;
   readonly lastHandoff?: MobileV2CashDropLastDrop | null;
-  /** ISO currency code (defaults to "SAR"). */
-  readonly currency?: string;
+  /** Recorded ISO currency code for the single-currency summary. */
+  readonly currency?: string | null;
+  readonly hasUnrecordedCash?: boolean;
   readonly onHandOver?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -113,14 +114,14 @@ export function MobileV2CodLedgerScreen(
 ): React.ReactElement {
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
-  const lastHandoffCurrency = lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
-  const currency = props.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
-  const unrecorded = props.stops.filter((stop) => stop.amount > 0 && stop.currency === null);
-  const unrecordedPaid = unrecorded.some((stop) => stop.state === "paid");
+  const lastHandoffCurrency = lastHandoff?.currency;
+  const currency = props.currency ?? null;
+  const unrecorded = stops.filter((stop) => stop.amount > 0 && (stop.currency === null || (stop.currency === undefined && currency === null)));
+  const unrecordedPaid = props.hasUnrecordedCash === true || unrecorded.some((stop) => stop.state === "paid");
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const amount = (value: number) => formatMobileV2Amount(value, locale);
-  const money = (value: number, code: string, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale, exact });
+  const money = (value: number, code: string | null | undefined, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale, exact });
   const signed = (value: number, code?: string) =>
     (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
   const copy = strings.codLedgerCard;
@@ -145,7 +146,7 @@ export function MobileV2CodLedgerScreen(
           variance: signed(v, t.currency),
         };
       })
-    : [{ key: currency, collected: amount(collected), expected: amount(expected), variance: signed(variance) }];
+    : [{ key: currency ?? "total", collected: amount(collected), expected: amount(expected), variance: signed(variance) }];
   type HeroLine = (typeof heroLines)[number];
   const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
     heroLines.map((l) => (
@@ -393,7 +394,9 @@ export function MobileV2CodLedgerScreen(
                   {/* Design ScrCOD (flow-pod.jsx:308) renders the per-stop
                       amount as a grouped value + ﷼
                       (`{s.cod.toLocaleString()} ﷼`). */}
-                  {s.currency === null ? strings.eor.cashUnassigned : money(s.amount, s.currency ?? currency, true)}
+                  {s.currency === null || (s.currency === undefined && currency === null)
+                    ? strings.eor.cashUnassigned
+                    : money(s.amount, s.currency ?? currency, true)}
                 </Text>
               </View>
             );
@@ -414,7 +417,7 @@ export function MobileV2CodLedgerScreen(
           backgroundColor: theme.bg,
         }}
       >
-        {unrecorded.length > 0 ? (
+        {unrecorded.length > 0 || unrecordedPaid ? (
           <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginBottom: MOBILE_V2_SPACING.md }}>
             {strings.today.codExcluded} {strings.stop.collectionCurrencyRecovery}
           </Text>
@@ -456,7 +459,7 @@ export function MobileV2CodLedgerScreen(
           size="lg"
           icon="check-double"
           onPress={props.onHandOver}
-          disabled={unrecordedPaid}
+          disabled={unrecordedPaid || (currency === null && !mixed)}
           accessibilityLabel={copy.handOverLabel}
         >
           {copy.handOver}

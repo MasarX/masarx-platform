@@ -56,6 +56,7 @@ export type MobileV2StopChipTone =
   | "info";
 
 export interface MobileV2StopHazardChip {
+  readonly key?: string;
   readonly label: string;
   readonly tone: MobileV2StopChipTone;
   readonly icon?: "alert" | "shield" | "info" | "flame" | "wifi-off";
@@ -538,7 +539,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   const tokens = chipToneToTokens(theme, h.tone);
                   return (
                     <View
-                      key={h.label}
+                      key={h.key ?? h.label}
                       style={{
                         backgroundColor: tokens.bg,
                         borderColor: tokens.border,
@@ -561,7 +562,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                           letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
                         }}
                       >
-                        {h.tone === "accent" && h.label.startsWith("Collect ") ? strings.stop.codCollection : h.label}
+                        {h.key === "cod" ? strings.stop.codCollection : h.label}
                       </Text>
                     </View>
                   );
@@ -591,7 +592,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             is its own bordered surface built by `FxStat` (icon box +
             caps label + 16px mono value), not an `FxMetric` inside an
             `FxCard`. COD intentionally not rendered here; it surfaces
-            above in the hazard ribbon as "Collect X ﷼" so the driver
+            above in the hazard ribbon so the driver
             sees a single canonical COD affordance. Tone mirrors the
             design: ETA = warning when running late into the morning
             window (etaMin>0 && window<'12:00') else accent; Distance
