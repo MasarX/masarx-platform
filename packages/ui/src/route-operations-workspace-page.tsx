@@ -1547,7 +1547,7 @@ export async function RouteOperationsWorkspacePage({
                         <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                           <td className="px-3 py-2 align-top">
                             <div className="font-medium text-ui-ink">{entry.label}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                            <div className="mt-0.5 font-mono text-xs text-ui-muted">
                               {entry.key}
                             </div>
                           </td>
@@ -1745,7 +1745,7 @@ export async function RouteOperationsWorkspacePage({
                         <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                           <td className="px-3 py-2 align-top">
                             <div className="font-medium text-ui-ink">{entry.label}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                            <div className="mt-0.5 font-mono text-xs text-ui-muted">
                               {entry.key}
                             </div>
                           </td>
@@ -1832,7 +1832,7 @@ export async function RouteOperationsWorkspacePage({
                       <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                         <td className="px-3 py-2 align-top">
                           <div className="font-medium text-ui-ink">{entry.label}</div>
-                          <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                          <div className="mt-0.5 font-mono text-xs text-ui-muted">
                             {entry.key}
                           </div>
                         </td>
@@ -2108,7 +2108,7 @@ export async function RouteOperationsWorkspacePage({
                         <tr key={entry.key} className="border-b border-ui-border/40 last:border-b-0">
                           <td className="px-3 py-2 align-top">
                             <div className="font-medium text-ui-ink">{entry.label}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-ui-muted">
+                            <div className="mt-0.5 font-mono text-xs text-ui-muted">
                               {entry.key}
                             </div>
                           </td>
@@ -2207,7 +2207,7 @@ export async function RouteOperationsWorkspacePage({
                         <span>{entry.disabledReason}</span>
                       ) : null}
                       {entry.capability ? (
-                        <span className="font-mono text-[10px]">{entry.capability}</span>
+                        <span className="font-mono text-xs">{entry.capability}</span>
                       ) : null}
                       {entry.workflowCommandCount > 0 ? (
                         <span>

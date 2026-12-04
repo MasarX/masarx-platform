@@ -26,10 +26,10 @@ export const NodeHandle = React.memo(function NodeHandle({
       type={type}
       position={resolvedPosition}
       className={[
-        "!h-3 !w-3 !rounded-full !border-2 !bg-white dark:!bg-gray-900",
-        "!border-gray-300 dark:!border-gray-600",
-        "group-hover:!border-blue-400 dark:group-hover:!border-blue-500",
-        "hover:!scale-[1.3] hover:!border-blue-500 hover:!bg-blue-50 dark:hover:!bg-blue-900/50",
+        "!h-3 !w-3 !rounded-full !border-2 !bg-ui-surface",
+        "!border-ui-muted",
+        "group-hover:!border-ui-accent",
+        "hover:!scale-[1.3] hover:!border-ui-accent hover:!bg-ui-accent-soft",
         "!transition-all !duration-150",
         "!shadow-sm",
         visible
