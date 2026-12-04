@@ -9,19 +9,21 @@ const { getDevWebAlias } = require('../ops/vercel/validate-build.js');
 
 const surfaces = ['console', 'portal'];
 
+class ServedBuildError extends Error {}
+
 async function readServedSha(origin, marker, runId, expectedSha, request = fetch) {
   if (!/^\d+$/.test(runId || '') || !/^[a-f0-9]{40}$/.test(expectedSha || '') ||
       !/^_next\/static\/dev-build-\d+-[1-9]\d*\.txt$/.test(marker || '') ||
       !marker.startsWith('_next/static/dev-build-' + runId + '-')) {
-    throw new Error('Invalid DEV build binding');
+    throw new ServedBuildError('Invalid DEV build binding');
   }
 
   const response = await request(new URL('/' + marker, origin), {
     redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
   });
-  if (response.status !== 200) throw new Error('DEV build marker unavailable');
+  if (response.status !== 200) throw new ServedBuildError('DEV build marker unavailable');
   const body = await response.text();
-  if (body !== expectedSha + '\n') throw new Error('DEV build marker mismatch');
+  if (body !== expectedSha + '\n') throw new ServedBuildError('DEV build marker mismatch');
   return body.trim();
 }
 
@@ -105,4 +107,4 @@ async function main(env) {
 
 if (require.main === module) main(process.env);
 
-module.exports = { readServedSha, run, main, runPublishedJourneys };
+module.exports = { readServedSha, run, main, runPublishedJourneys, ServedBuildError };

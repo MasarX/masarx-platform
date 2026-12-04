@@ -28,7 +28,7 @@ import {
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
-import { formatUiError } from "./utils";
+import { formatCapabilityDenied, formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildLookupFriendlyLabel, resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { createUiTranslator } from "./i18n";
@@ -199,7 +199,7 @@ export async function PickupRequestsPage({
           <ContextNotice
             title={t("blocked.title")}
             action={t("blocked.action")}
-            detail={me ? t("blocked.capabilityDenied", { capability: "shipments.write" }) : pickupErrorText("session")}
+            detail={me ? formatCapabilityDenied("shipments.write", t("blocked.title")) : pickupErrorText("session")}
             testId={`${testIdPrefix}-blocked`}
           />
         ) : (

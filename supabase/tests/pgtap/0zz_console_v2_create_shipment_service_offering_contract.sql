@@ -4,7 +4,21 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(10);
+SELECT plan(17);
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.default_shipment_cod_currency_v1()', 'EXECUTE')
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_proc AS p, LATERAL aclexplode(p.proacl) AS acl
+    WHERE p.oid = 'public.default_shipment_cod_currency_v1()'::regprocedure AND acl.grantee = 0
+  ),
+  'the column default is inaccessible to anon and PUBLIC'
+);
+SELECT ok(
+  has_function_privilege('authenticated', 'public.default_shipment_cod_currency_v1()', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.default_shipment_cod_currency_v1()', 'EXECUTE'),
+  'both existing shipment writer roles can evaluate the column default'
+);
 
 CREATE OR REPLACE FUNCTION pg_temp.exercise_console_v2_create_shipment_service_offering_contract()
 RETURNS SETOF TEXT
@@ -29,6 +43,8 @@ DECLARE
   v_created_shipment UUID;
   v_created_run UUID;
   v_reject_state TEXT;
+  v_recorded_currency TEXT;
+  v_expected_currency TEXT;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -187,6 +203,9 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', TRUE);
   PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
+  PERFORM public.upsert_settings_value_v1(
+    'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP shipment COD currency'
+  );
 
   RETURN NEXT ok(
     EXISTS (
@@ -409,6 +428,53 @@ BEGIN
          AND wrs.handler_key = 'shipment_create'
     ),
     'created shipment workflow records shipment_create handler lineage'
+  );
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+  EXECUTE 'SET LOCAL ROLE service_role';
+  INSERT INTO public.shipments (organization_id, client_id, sender_id, service_type, tracking_number, status, cod_amount)
+  VALUES (v_org, v_client, v_sender, 'delivery', 'PGTAP-COD-DEFAULT', 'pending', 14)
+  RETURNING cod_currency INTO v_recorded_currency;
+  RETURN NEXT is(v_recorded_currency, 'AED', 'service inserts use the global COD currency');
+
+  INSERT INTO public.shipments (
+    organization_id, client_id, sender_id, service_type, tracking_number, status, cod_amount, cod_currency
+  ) VALUES (v_org, v_client, v_sender, 'delivery', 'PGTAP-COD-NULL', 'pending', 14, NULL)
+  RETURNING cod_currency INTO v_recorded_currency;
+  RETURN NEXT is(v_recorded_currency, NULL::text, 'an explicit null in a direct insert stays unrecorded');
+  EXECUTE 'SET LOCAL ROLE postgres';
+
+  FOREACH v_expected_currency IN ARRAY ARRAY['AED', NULL]::text[] LOOP
+    IF v_expected_currency IS NULL THEN
+      DELETE FROM public.settings
+       WHERE category = 'tenant_currency' AND scope_type = 'global' AND scope_id IS NULL;
+    END IF;
+    PERFORM set_config('request.jwt.claim.sub', v_ops::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    PERFORM set_config(
+      'request.jwt.claims',
+      jsonb_build_object('role', 'authenticated', 'sub', v_ops, 'organization_id', v_org, 'access_scope_type', 'tenant')::text,
+      true
+    );
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    v_create_result := api.ui_create_shipment_v1(
+      v_client, v_sender, 'delivery', NULL, 'PGTAP-COD-' || COALESCE(v_expected_currency, 'MISSING'), NULL, 'pending',
+      jsonb_build_object('service_offering_id', v_offering, 'recipient_id', v_recipient, 'cod_amount', 14)
+    );
+    EXECUTE 'SET LOCAL ROLE postgres';
+    RETURN NEXT is(
+      (SELECT jsonb_build_array(s.cod_amount, s.cod_currency) FROM public.shipments AS s
+       WHERE s.id = (v_create_result->>'shipment_id')::uuid AND s.client_id = v_client),
+      jsonb_build_array(14, v_expected_currency),
+      'authenticated intake records ' || COALESCE(v_expected_currency, 'no currency when the global setting is absent')
+    );
+  END LOOP;
+
+  RETURN NEXT is(
+    (SELECT cod_currency FROM public.shipments WHERE id = v_created_shipment AND client_id = v_client),
+    'SAR', 'prior explicit shipment currency stays recorded after the global setting changes'
   );
 END;
 $function$;
