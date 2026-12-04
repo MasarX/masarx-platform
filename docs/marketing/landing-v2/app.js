@@ -1038,10 +1038,15 @@
     driverDocumentsToken = token;
     driverDocumentsReview = review;
     driverDocumentsForm.hidden = false;
+    const lang = root.lang || 'en';
     const addFile = (type, index) => {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      title.textContent = type || getText('driver_documents_file', root.lang || 'en');
+      const labelType = type === 'license' ? 'driver_license' : type.trim();
+      title.textContent = type
+        ? getText(`driver_documents_label_${labelType}`, lang) || getText('driver_documents_file_numbered', lang)
+          .replace('{number}', new Intl.NumberFormat(lang).format(index + 1))
+        : getText('driver_documents_file', lang);
       const input = document.createElement('input');
       input.type = 'file'; input.name = 'document_file_' + index; input.id = 'driver-return-file-' + index;
       input.required = true; input.dataset.documentType = type;
@@ -1052,7 +1057,7 @@
     if (!types.length) {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      title.textContent = getText('driver_documents_type', root.lang || 'en');
+      title.textContent = getText('driver_documents_type', lang);
       const input = document.createElement('input');
       input.name = 'document_type'; input.id = 'driver-return-type'; input.required = true; input.maxLength = 100;
       label.htmlFor = input.id; label.append(title, input); driverDocumentsFields.append(label);
@@ -3093,10 +3098,6 @@
     return maybeLeaflet && typeof maybeLeaflet.map === 'function' ? maybeLeaflet : null;
   }
 
-  function formatMapCoord(value) {
-    return asFiniteNumber(value, 0).toFixed(5);
-  }
-
   function setMapStatus(keyOrText = '', tone = 'neutral', options = {}) {
     if (!trackMapStatus) return;
     const lang = root.lang || 'en';
@@ -3170,7 +3171,12 @@
     }).addTo(map);
 
     // Leaflet corners are physical; keep zoom at inline-start so the map toggle (inline-end) never covers it in RTL.
-    L.control.zoom({ position: root.dir === 'rtl' ? 'topright' : 'topleft' }).addTo(map);
+    const lang = root.lang || 'en';
+    L.control.zoom({
+      position: root.dir === 'rtl' ? 'topright' : 'topleft',
+      zoomInTitle: getText('track_location_map_zoom_in', lang),
+      zoomOutTitle: getText('track_location_map_zoom_out', lang),
+    }).addTo(map);
     map.attributionControl.setPrefix(false);
     map.setView([mapRuntime.defaultLat, mapRuntime.defaultLng], mapRuntime.defaultZoom);
     map.on('click', (event) => {
@@ -3204,13 +3210,8 @@
     trackMapConfirmEls.forEach((btn) => {
       btn.hidden = !pin;
       btn.disabled = !pin;
+      // Command button: keeps its data-i18n name and no aria-pressed; the map status announces success (#1621).
       btn.classList.toggle('is-confirmed', Boolean(pin && state.mapPinConfirmed));
-      btn.setAttribute('aria-pressed', pin && state.mapPinConfirmed ? 'true' : 'false');
-      const lang = root.lang || 'en';
-      btn.textContent = getText(
-        pin && state.mapPinConfirmed ? 'track_location_map_confirmed_cta' : 'track_location_map_confirm',
-        lang
-      ) || '';
     });
     trackMapLocateEls.forEach((btn) => {
       btn.disabled = state.mapLocateInFlight;
@@ -3222,9 +3223,14 @@
         trackMapValue.textContent = getText('track_location_map_empty', lang) || '';
       } else {
         const template = getText('track_location_map_value', lang) || 'Pin: {lat}, {lng}';
-        trackMapValue.textContent = template
-          .replace('{lat}', formatMapCoord(pin.lat))
-          .replace('{lng}', formatMapCoord(pin.lng));
+        const formatter = new Intl.NumberFormat(lang, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+        const coordinates = { '{lat}': formatter.format(pin.lat), '{lng}': formatter.format(pin.lng) };
+        trackMapValue.replaceChildren(...template.split(/(\{lat\}|\{lng\})/).map((part) => {
+          if (!Object.hasOwn(coordinates, part)) return part;
+          const bdi = document.createElement('bdi');
+          bdi.textContent = coordinates[part];
+          return bdi;
+        }));
       }
     }
     Object.values(mapControllers).forEach((controller) => {

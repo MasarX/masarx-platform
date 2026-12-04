@@ -38,10 +38,11 @@ function canBindPort(port) {
     server.listen(port, '0.0.0.0', () => server.close(error => error ? reject(error) : resolve(true)));
   });
 }
-async function hostedStackPorts(probe = canBindPort, withMail = false) {
+async function hostedStackPorts(probe = canBindPort, withMail = false, signal) {
   // Keep Docker's published ports away from the default Linux ephemeral range.
   const ports = [];
   for (let port = HOSTED_PORT_MIN; port <= HOSTED_PORT_MAX; port++) {
+    signal?.throwIfAborted();
     if (await probe(port)) ports.push(port);
     if (ports.length === (withMail ? 4 : 3)) {
       const [shadowPort, apiPort, dbPort, mailPort] = ports;
@@ -50,10 +51,10 @@ async function hostedStackPorts(probe = canBindPort, withMail = false) {
   }
   throw new Error(`Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`);
 }
-async function installHostedCli(checked, env, temp, bin) {
+async function installHostedCli(checked, env, temp, bin, signal = AbortSignal.timeout(120000)) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
-  const response = await fetch(asset.download_url, { signal: AbortSignal.timeout(120000) });
+  const response = await fetch(asset.download_url, { signal });
   if (!response.ok) throw new Error('Supabase CLI public asset download failed');
   const archive = Buffer.from(await response.arrayBuffer());
   if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) throw new Error('Supabase CLI checksum mismatch');
@@ -505,7 +506,7 @@ function imagePreflight(text, event, now = new Date(), ref = process.env.GITHUB_
   console.log('::warning title=Unpinned qualification only::Protected main permits temporary tag pulls; this is not digest-pinned acceptance.');
   return { qualificationOnly: true };
 }
-async function imageGuard(pins, file, env, initContainer) {
+async function imageGuard(pins, file, env, initContainer, timeout = 10000) {
   const policyFile = `${file}.policy.json`;
   const host = env.DOCKER_HOST || 'unix:///var/run/docker.sock';
   if (!host.startsWith('unix://')) throw new Error('Digest guard requires the hosted Unix Docker socket');
@@ -513,16 +514,18 @@ async function imageGuard(pins, file, env, initContainer) {
   const args = [file, host.slice(7), policyFile];
   if (initContainer) args.push(initContainer);
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  let timer;
   try {
     const port = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Digest guard startup timed out')), 10000);
+      timer = setTimeout(() => reject(new DOMException('Digest guard startup timed out', 'TimeoutError')), timeout);
       child.once('error', reject); child.once('exit', () => reject(new Error('Digest guard exited')));
-      child.once('message', message => { clearTimeout(timer); resolve(message.port); });
+      child.once('message', message => resolve(message.port));
     });
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid image guard port');
     return { child, policyFile, env: { ...env, DOCKER_HOST: `tcp://127.0.0.1:${port}`, DOCKER_TLS_VERIFY: '', DOCKER_CERT_PATH: '',
       SUPABASE_INTERNAL_IMAGE_REGISTRY: 'public.ecr.aws' } };
   } catch (error) { child.kill(); throw error; }
+  finally { clearTimeout(timer); }
 }
 async function verifyHostedDatabaseInit(checked, env, container) {
   const pid1 = (await checked('docker', ['exec', container, 'cat', '/proc/1/comm'], env, 10000, { quiet: true })).trim();
