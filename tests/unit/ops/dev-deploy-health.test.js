@@ -341,43 +341,63 @@ test('restores the replaced Worker version only while the failed candidate is st
 });
 
 test.each([
-  { crons: ['* * * * *'], verified: true },
-  { crons: [], verified: false },
-])('checks the active ingress version and its published cron schedules ($crons)', async ({ crons, verified }) => {
+  { failure: null },
+  { failure: 'ingress-schedule-mismatch', publishedCrons: [] },
+  { failure: 'ingress-version-mismatch', otherVersionActive: true },
+  { failure: 'ingress-schedule-readback-failed', schedulesUnavailable: true },
+  { failure: 'missing-ingress-schedule-evidence', missingEvidence: true },
+])('checks the active ingress version and its published cron schedules ($failure)', async ({
+  failure, publishedCrons = ['* * * * *'], otherVersionActive, schedulesUnavailable, missingEvidence,
+}) => {
   const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
   const candidate = previous.replaceAll('a', 'b');
+  const active = otherVersionActive ? previous.replaceAll('a', 'c') : candidate;
   const key = 'fixture-key';
+  const account = 'a'.repeat(32);
   const { env, receipt } = publicationFixture('ingress', {
     name: 'ingress-dev', previous, candidate, origin, path: '/healthz',
-    previousCrons: [], expectedCrons: ['* * * * *'],
+    previousCrons: publishedCrons,
+    expectedCrons: missingEvidence ? undefined : ['* * * * *'],
   }, key);
   const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
   const response = result => Response.json({ success: true, result });
-  const schedules = { schedules: crons.map(cron => ({ cron })) };
-  const request = jest.spyOn(global, 'fetch')
-    .mockResolvedValueOnce(response(version(candidate)))
-    .mockResolvedValueOnce(response(schedules));
+  const schedules = { schedules: publishedCrons.map(cron => ({ cron })) };
+  const { cloudflareApi } = require('../../../config/ci/managed-hosting.json');
+  const script = `${cloudflareApi}/accounts/${account}/workers/scripts/ingress-dev`;
+  const verified = failure === null;
+  const requests = missingEvidence ? [] : [
+    [`${script}/deployments`, 'GET', response(version(active))],
+    [`${script}/schedules`, 'GET', schedulesUnavailable ? new Response(responseBody, { status: 503 }) : response(schedules)],
+  ];
   if (verified) {
-    request.mockResolvedValueOnce(new Response('healthy'));
+    requests.push([`${origin}/healthz`, 'GET', new Response('healthy')]);
   } else {
-    request.mockResolvedValueOnce(response(version(candidate)))
-      .mockResolvedValueOnce(response(schedules))
-      .mockResolvedValueOnce(response({}))
-      .mockResolvedValueOnce(response(version(previous)));
+    requests.push([`${script}/deployments`, 'GET', response(version(active))]);
+    if (!otherVersionActive) {
+      requests.push(
+        [`${script}/schedules`, 'GET', response(schedules)],
+        [`${script}/deployments`, 'POST', response({})],
+        [`${script}/deployments`, 'GET', response(version(previous))],
+      );
+    }
   }
+  const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+  for (const [, , result] of requests) request.mockResolvedValueOnce(result);
 
   const log = { log: jest.fn(), error: jest.fn() };
   await expect(runHealth({
     ...env, INGRESS_PUBLICATION: receipt,
-    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_API_TOKEN: key,
+    CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: key,
   }, log)).resolves.toBe(verified);
-  expect(request.mock.calls.slice(0, 2).map(([url, options]) => [
-    new URL(url).pathname.split('/').slice(-2).join('/'), options.method,
-  ])).toEqual([['ingress-dev/deployments', 'GET'], ['ingress-dev/schedules', 'GET']]);
+  expect(request.mock.calls.map(([url, { method = 'GET' }]) => [String(url), method]))
+    .toEqual(requests.map(([url, method]) => [url, method]));
   expect(log.log.mock.calls.flat()).toEqual(verified
     ? ['ingress cron-schedules=verified', 'ingress health=passed']
-    : ['ingress rollback=restored']);
-  expect(log.error.mock.calls.flat()).toEqual(verified ? [] : ['ingress health=failed reason=ingress-schedule-mismatch']);
+    : otherVersionActive ? [] : ['ingress rollback=restored']);
+  expect(log.error.mock.calls.flat()).toEqual([
+    ...(verified ? [] : [`ingress health=failed reason=${failure}`]),
+    ...(otherVersionActive ? ['ingress rollback=failed'] : []),
+  ]);
 });
 
 test.each([
