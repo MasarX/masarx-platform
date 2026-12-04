@@ -15,6 +15,14 @@ export const EN_STRINGS = {
     },
     routeReview: "Route run awaiting review",
     routeWithDate: "{status} · {date}",
+    incidentTypes: {
+      collision: "Vehicle collision",
+      medical: "Medical emergency",
+      theft: "Theft or robbery",
+      damage: "Vehicle damage",
+      complaint: "Customer complaint",
+      breakdown: "Vehicle breakdown",
+    },
     incidentSeverity: "Severity: {severity}",
     incidentSeverityUnavailable: "Severity unavailable",
     severity: {

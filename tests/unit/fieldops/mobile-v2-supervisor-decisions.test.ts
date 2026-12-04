@@ -172,9 +172,9 @@ test("formats the queue age with Arabic-Indic digits", () => {
 });
 
 test.each([
-  ["en", /^Route run pending review · Nov 17, 2026$/, "Severity: Medium"],
-  ["ar-SA", /^جولة المسار بانتظار المراجعة · ١٧ .+ ٢٠٢٦$/, "درجة الخطورة: متوسطة"],
-] as const)("localizes route and incident details after a fresh queue read in %s", async (locale, routeDetail, severityLabel) => {
+  ["en", "Route run pending review", /^Route run pending review · Nov 17, 2026$/, "Vehicle breakdown", "Severity: Medium"],
+  ["ar-SA", "جولة المسار بانتظار المراجعة", /^جولة المسار بانتظار المراجعة · ١٧ .+ ٢٠٢٦$/, "عطل في المركبة", "درجة الخطورة: متوسطة"],
+] as const)("localizes route and incident details after a fresh queue read in %s", async (locale, routeStatus, routeDetail, incidentLabel, severityLabel) => {
   const route = {
     id: "run:fixture",
     kind: "route_change",
@@ -222,9 +222,29 @@ test.each([
   expect(screen.getByText(route.ref)).toBeTruthy();
   expect(screen.queryByText(route.detail)).toBeNull();
 
+  const dateFormat = jest.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+    throw new RangeError("Unsupported Intl options");
+  });
+  try {
+    rerender(React.createElement(MobileV2SupervisorScreen, props));
+    expect(screen.getByText(routeStatus)).toBeTruthy();
+    expect(screen.queryByText(routeDetail)).toBeNull();
+  } finally {
+    dateFormat.mockRestore();
+  }
+
   rerender(React.createElement(MobileV2SupervisorScreen, { ...props, activeId: incident.id }));
-  expect(screen.getByText("breakdown · " + severityLabel + " · " + statement, {
+  expect(screen.getByText(incidentLabel + " · " + severityLabel + " · " + statement, {
     normalizer: (text) => text,
   })).toBeTruthy();
   expect(screen.queryByText(incident.detail)).toBeNull();
+
+  const customType = "custom_policy_type";
+  rerender(React.createElement(MobileV2SupervisorScreen, {
+    ...props,
+    activeId: incident.id,
+    queue: [route, { ...incident, incidentType: customType }],
+  }));
+  expect(screen.getByText(severityLabel + " · " + statement, { normalizer: (text) => text })).toBeTruthy();
+  expect(screen.queryByText(new RegExp(customType))).toBeNull();
 });

@@ -21,8 +21,8 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { getStrings, resolveLocaleCode, type FieldOpsStrings, type LocaleCode } from "./i18n";
-import { formatNumber, resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+import { formatFieldOpsPlannedDate, getStrings, resolveLocaleCode, type FieldOpsStrings, type LocaleCode } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
 import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
 import { createFieldOpsText } from "./mobile-v2-text";
@@ -207,26 +207,16 @@ function formatQueueDetail(
   if (item.kind === "route_change" && typeof item.routeStatus === "string") {
     const label = copy.routeStatus[item.routeStatus as keyof typeof copy.routeStatus];
     const status = typeof label === "string" ? label : copy.routeReview;
-    if (!item.plannedDate) return status;
-    // The RPC returns a calendar date. UTC keeps the same day on every device.
-    const date = new Date(item.plannedDate + "T00:00:00Z");
-    if (!Number.isFinite(date.getTime())) return status;
-    const formattedDate = new Intl.DateTimeFormat(locale, {
-      calendar: "gregory",
-      timeZone: "UTC",
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
-    }).format(date);
-    return copy.routeWithDate.replace("{status}", status).replace("{date}", formattedDate);
+    const date = formatFieldOpsPlannedDate(item.plannedDate, locale);
+    return date ? copy.routeWithDate.replace("{status}", status).replace("{date}", date) : status;
   }
   if (item.kind === "incident" && typeof item.severity === "string") {
     const label = copy.severity[item.severity as keyof typeof copy.severity];
     const severity = typeof label === "string"
       ? copy.incidentSeverity.replace("{severity}", label)
       : copy.incidentSeverityUnavailable;
-    return [item.incidentType, severity, item.statement].filter(Boolean).join(" · ");
+    const type = copy.incidentTypes[item.incidentType as keyof typeof copy.incidentTypes];
+    return [typeof type === "string" ? type : null, severity, item.statement].filter(Boolean).join(" · ");
   }
   return item.detail;
 }
