@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(9);
+SELECT plan(10);
 
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
@@ -84,6 +84,7 @@ SELECT bag_eq(
 
 -- Exercise the report with synthetic ACLs without changing extension privileges.
 -- PostgreSQL rejects regrole constants in view definitions.
+SET LOCAL ROLE postgres;
 CREATE TEMP VIEW pg_class AS
 SELECT oid, relnamespace, ARRAY[
   '=a/postgres'::aclitem,
@@ -116,7 +117,8 @@ SELECT is((
 ]'::jsonb, 'catalog report labels each PUBLIC grantor and excludes named grantees');
 
 SELECT is((
-  SELECT jsonb_agg(grant_row ORDER BY (grant_row->>'grantee') COLLATE "C")
+  SELECT jsonb_agg(grant_row - 'migration_role_is_grantor_member' - 'migration_role_can_set_grantor'
+    ORDER BY (grant_row->>'grantee') COLLATE "C")
   FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
   CROSS JOIN LATERAL jsonb_array_elements(entry->'usage_grants') AS grants(grant_row)
   WHERE entry->>'schema_name' = 'net'
@@ -127,6 +129,15 @@ SELECT is((
   {"grantee":"other","grantor":"postgres","is_grantable":false},
   {"grantee":"service_role","grantor":"postgres","is_grantable":false}
 ]'::jsonb, 'catalog report labels each schema USAGE entry and its grant option');
+
+SELECT is((
+  SELECT jsonb_build_array(grant_row->'migration_role_is_grantor_member',
+    grant_row->'migration_role_can_set_grantor')
+  FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'schemas') AS report(entry)
+  CROSS JOIN LATERAL jsonb_array_elements(entry->'usage_grants') AS grants(grant_row)
+  WHERE entry->>'schema_name' = 'net'
+    AND grant_row->>'grantee' = 'other' AND grant_row->>'grantor' = 'postgres'
+), '[true,true]'::jsonb, 'catalog report identifies the fixture session role as its own grantor');
 
 SELECT * FROM finish();
 ROLLBACK;

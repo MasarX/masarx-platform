@@ -19,10 +19,12 @@ def schema_role:
   IN("postgres", "supabase_admin", "anon", "authenticated", "service_role", "other");
 
 def usage_grant:
-  type == "object" and keys == ["grantee", "grantor", "is_grantable"]
+  type == "object"
+  and keys == ["grantee", "grantor", "is_grantable", "migration_role_can_set_grantor",
+    "migration_role_is_grantor_member"]
   and (.grantee | IN("PUBLIC", "anon", "authenticated", "service_role", "other"))
   and (.grantor | schema_role)
-  and (.is_grantable | type == "boolean");
+  and all(.is_grantable, .migration_role_can_set_grantor, .migration_role_is_grantor_member; type == "boolean");
 
 def schema:
   type == "object"

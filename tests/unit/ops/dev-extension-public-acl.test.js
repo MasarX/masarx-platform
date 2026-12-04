@@ -46,8 +46,14 @@ const catalog = {
       migration_role_is_owner_member: true,
       migration_role_usage_grant_option: true,
       usage_grants: [
-        { grantee: 'PUBLIC', grantor: 'postgres', is_grantable: false },
-        { grantee: 'other', grantor: 'supabase_admin', is_grantable: true },
+        {
+          grantee: 'PUBLIC', grantor: 'postgres', is_grantable: false,
+          migration_role_is_grantor_member: false, migration_role_can_set_grantor: false,
+        },
+        {
+          grantee: 'other', grantor: 'supabase_admin', is_grantable: true,
+          migration_role_is_grantor_member: true, migration_role_can_set_grantor: false,
+        },
       ],
     },
   ],
@@ -111,6 +117,10 @@ testJq.each([
   ['unlisted schema grantee', input => { input.schemas[1].usage_grants[0].grantee = 'fixture_role'; }],
   ['unlisted schema grantor', input => { input.schemas[1].usage_grants[0].grantor = 'fixture_role'; }],
   ['non-boolean grant option', input => { input.schemas[1].usage_grants[0].is_grantable = 'true'; }],
+  ['missing grantor membership flag', input => { delete input.schemas[1].usage_grants[0].migration_role_is_grantor_member; }],
+  ['non-boolean grantor membership flag', input => { input.schemas[1].usage_grants[0].migration_role_is_grantor_member = 'false'; }],
+  ['missing grantor role selection flag', input => { delete input.schemas[1].usage_grants[0].migration_role_can_set_grantor; }],
+  ['non-boolean grantor role selection flag', input => { input.schemas[1].usage_grants[0].migration_role_can_set_grantor = 'false'; }],
   ['duplicate extension', input => { input.extensions[1].extension_name = 'pg_cron'; }],
   ['invalid extension version', input => { input.extensions[1].version = '0.19.5\n'; }],
   ['invalid routine name', input => { input.net_routines[0].routine_name = 'fixture_invoker\n'; }],

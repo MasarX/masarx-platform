@@ -48,7 +48,9 @@ WITH targets (relation_name) AS (
           ELSE 'other'
         END,
         'grantor', r.label,
-        'is_grantable', a.is_grantable
+        'is_grantable', a.is_grantable,
+        'migration_role_is_grantor_member', pg_has_role(current_user, a.grantor, 'MEMBER'),
+        'migration_role_can_set_grantor', pg_has_role(current_user, a.grantor, 'SET')
       ) ORDER BY a.grantee, a.grantor)
       FROM aclexplode(n.nspacl) AS a
       LEFT JOIN role_labels AS g ON g.oid = a.grantee
