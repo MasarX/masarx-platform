@@ -4,15 +4,28 @@ SET LOCAL lock_timeout = '30s';
 INSERT INTO public.lookup_values (
   lookup_definition_id, value, label, description, status, metadata
 )
-SELECT ld.id, v.value, v.label, v.description, 'active', v.metadata
+SELECT ld.id, 'fieldops_approvals.decide', 'Decide FieldOps approvals',
+  'Record decisions and clarification answers for tenant FieldOps approvals.',
+  'active', '{"resource":"fieldops_approvals","action":"decide"}'::jsonb
+FROM public.lookup_definitions ld
+WHERE ld.category = 'rbac_permission'
+ON CONFLICT (lookup_definition_id, value) DO NOTHING;
+
+INSERT INTO public.lookup_definitions (category, description, owner_role, approval_policy, is_mutable)
+VALUES ('fieldops_supervisor_decision_action', 'FieldOps approvals decision action.', 'engineering', 'tier_1', FALSE)
+ON CONFLICT (category) DO NOTHING;
+
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, status, metadata)
+SELECT ld.id, v.value, v.label, v.description, 'active', '{}'::jsonb
 FROM public.lookup_definitions ld
 JOIN (VALUES
-  ('rbac_permission', 'fieldops_approvals.decide', 'Decide FieldOps approvals',
-   'Record decisions and clarification answers for tenant FieldOps approvals.',
-   '{"resource":"fieldops_approvals","action":"decide"}'::jsonb),
+  ('fieldops_supervisor_decision_action', 'approve', 'Approve', NULL),
+  ('fieldops_supervisor_decision_action', 'clarify', 'Request clarification', NULL),
+  ('fieldops_supervisor_decision_action', 'answer', 'Record clarification answer', NULL),
+  ('fieldops_supervisor_decision_action', 'reject', 'Reject', NULL),
   ('decision_category', 'fieldops_supervisor_decision', 'FieldOps supervisor decision',
-   'Audit a FieldOps approvals decision, clarification request or answer.', '{}'::jsonb)
-) AS v(category, value, label, description, metadata) ON v.category = ld.category
+   'Audit a FieldOps approvals decision, clarification request or answer.')
+) AS v(category, value, label, description) ON v.category = ld.category
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
 INSERT INTO public.rbac_role_templates (key, name, description, metadata)
@@ -24,7 +37,7 @@ SELECT t.id, p.id
 FROM public.rbac_role_templates t
 JOIN public.lookup_definitions ld ON ld.category = 'rbac_permission'
 JOIN public.lookup_values p ON p.lookup_definition_id = ld.id AND p.value = 'fieldops_approvals.decide'
-WHERE t.key = 'supervisor'
+WHERE t.key IN ('supervisor', 'super_admin')
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
 INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)
@@ -41,10 +54,18 @@ CREATE TABLE public.fieldops_supervisor_decisions (
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   resource_type TEXT NOT NULL,
   resource_id UUID NOT NULL,
-  action TEXT NOT NULL CHECK (action IN ('approve', 'clarify', 'answer', 'reject')),
+  action TEXT NOT NULL,
   decision_log_id UUID NOT NULL,
   PRIMARY KEY (organization_id, resource_type, resource_id)
 );
+
+INSERT INTO public.lookup_column_contracts (table_schema, table_name, column_name, lookup_category)
+VALUES ('public', 'fieldops_supervisor_decisions', 'action', 'fieldops_supervisor_decision_action')
+ON CONFLICT ON CONSTRAINT lookup_column_contracts_unique DO NOTHING;
+
+CREATE OR REPLACE TRIGGER trg_lookup_contract_56d63096c225
+BEFORE INSERT OR UPDATE OF action ON public.fieldops_supervisor_decisions
+FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
 
 ALTER TABLE public.fieldops_supervisor_decisions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.fieldops_supervisor_decisions FROM PUBLIC, anon, authenticated, service_role;
