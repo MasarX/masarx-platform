@@ -44,6 +44,7 @@ function armTimeoutAfterConnectRecorded(socket, connectRecorded) {
   jest.spyOn(socket, 'setTimeout').mockImplementationOnce((timeoutMs) => {
     // Start the idle timer when the fixture can actually withhold a response.
     connectRecorded.then(() => {
+      // eslint-disable-next-line no-restricted-syntax -- Arm the socket response deadline only after the proxy records CONNECT.
       if (!socket.destroyed) setTimeout(timeoutMs);
     });
     return socket;

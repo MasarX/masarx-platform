@@ -17,7 +17,7 @@
 --   - decision_log row written    (11)
 --   - required-field validation   (11)
 --   - cross-tenant / extra guard  (2: auth-OTP missing employee, reschedule cross-tenant stop)
---   plan(101) — 9 RPC families × 11 + 2 extra guards
+--   plan(107) — includes the FieldOps sign-in refusal checks.
 --
 -- All in one transaction; ROLLBACK at end keeps the test DB clean.
 
@@ -25,7 +25,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(101);
+SELECT plan(108);
 
 -- ===========================================================================
 -- A) Existence — public.*
@@ -253,6 +253,7 @@ DECLARE
   v_org    UUID := gen_random_uuid();
   v_org_b  UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid();
+  v_auth_session UUID := gen_random_uuid();
   v_other_driver UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
   v_client_b UUID := gen_random_uuid();
@@ -554,7 +555,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config('request.jwt.claims',
-    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated')::text,
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', v_auth_session)::text,
     true);
 
   ----------------------------------------------------------------------------
@@ -574,9 +575,14 @@ BEGIN
 
   SELECT id INTO v_log_id FROM public.decision_log
    WHERE id = (v_resp->>'decision_log_id')::uuid
-     AND decision_category = 'fieldops_auth_otp';
+     AND decision_category = 'fieldops_auth_otp'
+     AND resource_id = v_driver
+     AND decision_inputs @> jsonb_build_object(
+       'employee_id', 'EMP-1234',
+       'auth_session_sha256', encode(sha256(convert_to(v_auth_session::text, 'UTF8')), 'hex')
+     );
   PERFORM ok(v_log_id IS NOT NULL,
-    'submit_fieldops_auth_otp_v1: decision_log row written');
+    'the sign-in decision records the caller and challenge context');
 
   PERFORM throws_ok(
     format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
@@ -585,6 +591,69 @@ BEGIN
     NULL,
     'submit_fieldops_auth_otp_v1: invalid OTP format raises 22023'
   );
+
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
+           'EMP-1234', reverse('123456'), v_k_otp_bad),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'an incorrect sign-in code gets the generic refusal'
+  );
+
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, NULL, %L::uuid)',
+           'EMP-1234', v_k_otp_bad),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a missing sign-in code gets the generic refusal'
+  );
+
+  PERFORM is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND correlation_id = v_k_otp_bad
+       AND decision_category = 'fieldops_auth_otp'),
+    0::bigint,
+    'refused sign-in requests leave no decision'
+  );
+
+  -- A key that already succeeded must not stand in for the code.
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
+           'EMP-1234', reverse('123456'), v_k_otp),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a reused idempotency key with a wrong sign-in code gets the generic refusal'
+  );
+
+  PERFORM throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, NULL, %L::uuid)',
+           'EMP-1234', v_k_otp),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a reused idempotency key without a sign-in code gets the generic refusal'
+  );
+
+  PERFORM is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND correlation_id = v_k_otp
+       AND decision_category = 'fieldops_auth_otp'),
+    1::bigint,
+    'refusals on a reused key leave its one decision unchanged'
+  );
+
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', gen_random_uuid())::text,
+    true);
+  v_resp2 := public.submit_fieldops_auth_otp_v1('EMP-1234', '123456', v_k_otp);
+  PERFORM ok(
+    v_resp2->>'state' = 'authenticated'
+      AND v_resp2->>'decision_log_id' IS NOT NULL
+      AND v_resp2->>'decision_log_id' <> v_resp->>'decision_log_id',
+    'a different verified sign-in session gets its own decision for the same key'
+  );
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', v_auth_session)::text,
+    true);
 
   -- "cross-tenant" for auth-OTP = no org context (already covered by E
   -- unauth above on auth side; here we re-assert the missing-employee

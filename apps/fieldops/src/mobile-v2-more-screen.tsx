@@ -25,6 +25,8 @@ import {
   type MobileV2Theme,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
+import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
+import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -42,6 +44,8 @@ export interface MobileV2DriverShiftPanel {
   readonly isMutating: boolean;
   // null: the More screen shows the catalog device readiness for canStart.
   readonly readinessLabel: string | null;
+  // Set after a refused start or end; shown in the active language instead of readinessLabel.
+  readonly errorCode?: MobileV2SessionMessageCode | null;
   readonly deviceRegistrationFailed?: boolean;
   readonly onStartShift?: () => void;
   readonly onEndShift?: () => void;
@@ -56,6 +60,7 @@ export interface MobileV2LoaderSessionPanel {
   readonly canStart: boolean;
   readonly isMutating: boolean;
   readonly readinessLabel: string;
+  readonly errorCode?: MobileV2SessionMessageCode | null;
   readonly onStartSession?: () => void;
 }
 
@@ -114,7 +119,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const t = strings.more;
-  const readinessText = (status: string): string => t.readiness.replace("{status}", () => status);
+  const readinessText = (status: string, errorCode?: MobileV2SessionMessageCode | null): string => {
+    const shown = errorCode != null ? getMobileV2SessionMessage(t, errorCode) : status;
+    return t.readiness.replace("{status}", () => shown);
+  };
   const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
@@ -334,6 +342,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       {readinessText(
                         props.driverShift.readinessLabel ??
                           (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
+                        props.driverShift.errorCode,
                       )}
                     </Text>
                   </FxCol>
@@ -442,7 +451,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {readinessText(props.loaderSession.readinessLabel)}
+                      {readinessText(props.loaderSession.readinessLabel, props.loaderSession.errorCode)}
                     </Text>
                   </FxCol>
                   <FxStatusDot
@@ -454,7 +463,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                   {props.loaderSession.bay !== null ? (
                     <FxChip theme={theme} tone="info" dense mono>
-                      {strings.loaderScan.bay.replace("{bay}", () => props.loaderSession!.bay ?? "")}
+                      {strings.loaderScan.bay.replace("{bay}", () => formatMobileV2Bay(props.loaderSession!.bay ?? "", props.locale))}
                     </FxChip>
                   ) : null}
                   {props.loaderSession.waveLabel !== null ? (

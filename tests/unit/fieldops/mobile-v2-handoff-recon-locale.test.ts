@@ -33,15 +33,15 @@ function renderRecords(locale: LocaleCode, timeZone: string, submittedAt: string
   return { ledger: ledger.container.textContent, eor: eor.container.textContent };
 }
 
-test.each(["en", "ar"] as const)("both %s readbacks display the app zone across a DST boundary", (locale) => {
-  // Select a zone different from the host even when CI itself runs in New York.
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone === "America/New_York" ? "Asia/Tokyo" : "America/New_York";
-  const clock = new Intl.DateTimeFormat(locale, {
-    timeZone, hour: "2-digit", minute: "2-digit", numberingSystem: locale === "ar" ? "arab" : "latn",
-  });
-  for (const instant of ["2026-03-08T06:45:00Z", "2026-03-08T07:15:00Z"]) {
-    const { ledger, eor } = renderRecords(locale, timeZone, instant);
-    const expected = clock.format(new Date(instant));
+test.each([
+  ["2026-03-08T06:45:00Z", "1:45 AM", "١:٤٥ ص"],
+  ["2026-03-08T07:15:00Z", "3:15 AM", "٣:١٥ ص"],
+  ["2026-03-08T17:45:00Z", "1:45 PM", "١:٤٥ م"],
+  ["2026-03-08T05:00:00Z", "12:00 AM", "١٢:٠٠ ص"],
+  ["2026-03-08T16:00:00Z", "12:00 PM", "١٢:٠٠ م"],
+] as const)("both readbacks show %s in the app zone in English and Arabic", (instant, en, ar) => {
+  for (const [locale, expected] of [["en", en], ["ar", ar]] as const) {
+    const { ledger, eor } = renderRecords(locale, "America/New_York", instant);
     expect(ledger).toContain(expected);
     expect(eor).toContain(expected);
   }

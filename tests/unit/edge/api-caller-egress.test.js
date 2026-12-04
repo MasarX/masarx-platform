@@ -284,6 +284,7 @@ describe('api-caller bounded egress', () => {
   test('keeps one deadline active through response-body consumption', async () => {
     const slowBody = new ReadableStream({
       start(controller) {
+        // eslint-disable-next-line no-restricted-syntax -- Simulate a late egress response body so the timeout is exercised.
         setTimeout(() => {
           controller.enqueue(new TextEncoder().encode('late'));
           controller.close();
