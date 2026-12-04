@@ -5,7 +5,9 @@ const { createHash } = require('node:crypto');
 const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
-const { countHostedJobs, workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
+const {
+  countHostedJobs, matrixAxisWidth, workflowEvents,
+} = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
@@ -24,7 +26,8 @@ describe('public CI workflow contract', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(readyTypes);
     expect(workflow.on.merge_group.types).toContain('checks_requested');
-    expect(workflow.on.push).toEqual({ branches: ['main'] });
+    expect(workflow.on.push).toBeUndefined();
+    expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
@@ -78,22 +81,35 @@ describe('public CI workflow contract', () => {
     const use = workflow.jobs.unit.steps.find(step => step.name === 'Install pinned Deno').uses;
     expect(use).toBe('./.github/actions/pinned-deno');
     const action = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', use, 'action.yml'), 'utf8'));
-    const [pin, restore, verify, save] = action.runs.steps;
+    const [pin, verified] = action.runs.steps;
     expect(pin.run).toContain('bash scripts/edge/install-pinned-deno.sh --print-sha256');
-    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
-    expect(restore.with).toEqual({
+    expect(verified.uses).toBe('./.github/actions/ci-verified-cache');
+    expect(verified.with).toEqual({
       path: '${{ runner.temp }}/deno.zip',
       key: 'deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}',
+      run: 'bash scripts/edge/install-pinned-deno.sh',
+      warm: '${{ inputs.save }}',
     });
-    expect(verify.run).toBe('bash scripts/edge/install-pinned-deno.sh');
-    expect(verify.if).toBeUndefined();
     expect(action.inputs.save.default).toBe('false');
+
+    const helper = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', verified.uses, 'action.yml'), 'utf8'));
+    const [policy, restore, verify, save] = helper.runs.steps;
+    expect(policy.env.WARM).toBe("${{ inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}");
+    expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    expect(restore.with).toEqual({
+      path: '${{ inputs.path }}',
+      key: '${{ inputs.key }}',
+      'lookup-only': "${{ inputs.lookup-only == 'true' && steps.policy.outputs.warm == 'true' }}",
+    });
+    expect(verify.env.VERIFIED_CACHE_COMMAND).toBe('${{ inputs.run }}');
+    expect(verify.run).toBe('bash -euo pipefail -c "$VERIFIED_CACHE_COMMAND"');
+    expect(verify.if).toBeUndefined();
     expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
     expect(save.with).toEqual({
       path: restore.with.path,
       key: '${{ steps.archive.outputs.cache-primary-key }}',
     });
-    expect(save.if).toBe("inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'");
+    expect(save.if).toBe("steps.policy.outputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true' && steps.archive.outputs.cache-primary-key != ''");
   });
 
   test.each([
@@ -175,7 +191,7 @@ unzip() { printf 'unpacked\n'; }
     const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
       .map(([file]) => file));
     for (const file of prWorkflows) {
-      for (const { if: condition, uses, strategy } of Object.values(workflows.get(file).jobs)) {
+      for (const [id, { if: condition, uses, strategy }] of Object.entries(workflows.get(file).jobs)) {
         const runsOnPr = condition !== fullEvent;
         if (runsOnPr && uses?.startsWith('./.github/workflows/')) prWorkflows.add(path.basename(uses));
         const limit = strategy?.['max-parallel'];
@@ -183,21 +199,67 @@ unzip() { printf 'unpacked\n'; }
           expect(limit).toBeUndefined();
           continue;
         }
-        const fullWidth = Object.values(strategy.matrix).reduce((width, axis) => width * axis.length, 1);
+        const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`);
         expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
       }
     }
   });
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
-    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch']
+    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 7, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
     for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+  });
+
+  test('keeps landing specs on the hosted test timeout and logs the active case', () => {
+    const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
+    const configModule = { exports: {} };
+    runInNewContext(fs.readFileSync(configFile, 'utf8'), {
+      module: configModule,
+      __dirname: path.dirname(configFile),
+      process: { env: { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' } },
+      require: name => name === '@playwright/test' ? { defineConfig: config => config } : require(name),
+    });
+    const config = configModule.exports;
+    expect(config.timeout).toBe(60_000);
+    expect(config.reporter).toEqual([
+      ['list', { printFailuresInline: true }],
+      ['./playwright.landing-progress.cjs'],
+      ['json'],
+    ]);
+
+    const timeoutOverrides = fs.readdirSync(config.testDir)
+      .filter(file => file.endsWith('.ts'))
+      .filter(file => /\btest\.(?:setTimeout|slow)\s*\(/.test(
+        fs.readFileSync(path.join(config.testDir, file), 'utf8'),
+      ));
+    expect(timeoutOverrides).toEqual([]);
+
+    const Reporter = require(path.resolve(path.dirname(configFile), config.reporter[1][0]));
+    const reporter = new Reporter();
+    const testCase = {
+      location: { file: path.resolve('tests/landing-e2e/example.spec.ts'), line: 12, column: 5 },
+      titlePath: () => ['', 'landing', 'example.spec.ts', 'public tracking', 'checks keyboard focus'],
+    };
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const worker = { parallelIndex: 1 };
+      reporter.onTestBegin(testCase, worker);
+      reporter.onStepBegin(testCase, worker, { category: 'test.step', title: 'Tab through results' });
+      reporter.onStepBegin(testCase, worker, { category: 'pw:api', title: 'keyboard.press' });
+      const file = path.join('tests', 'landing-e2e', 'example.spec.ts');
+      expect(log.mock.calls).toEqual([
+        [`[landing worker 1] START ${file}:12:5 › public tracking › checks keyboard focus`],
+        ['[landing worker 1] STEP Tab through results'],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
@@ -218,7 +280,7 @@ unzip() { printf 'unpacked\n'; }
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     expect(workflow.jobs.lint.if).toBe(workflow.jobs['append-only'].if);
-    for (const id of ['unit', 'ui', 'dependency-review']) {
+    for (const id of ['unit', 'ui']) {
       expect(workflow.jobs[id].needs).toBe('append-only');
       expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
     }
@@ -293,7 +355,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
@@ -302,6 +364,17 @@ unzip() { printf 'unpacked\n'; }
       );
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+  });
+
+  test('skips Console V2 Vitest only on a successful light selection with an explicit false output', () => {
+    const { jobs } = workflow;
+    const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
+    expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
+    expect(step.if).toBe(
+      "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
+      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
+      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
+    );
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
@@ -390,7 +463,10 @@ unzip() { printf 'unpacked\n'; }
 
     const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
     expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
-    expect(warmer.steps.at(-1)).toMatchObject({ uses: setup, with: { warm: 'true' } });
+    const browserWarm = warmer.steps.find(step => step.uses === setup);
+    expect(browserWarm).toMatchObject({ uses: setup, with: { warm: 'true' } });
+    expect(warmer.steps.indexOf(browserWarm)).toBeLessThan(warmer.steps.findIndex(step =>
+      step.uses === './.github/actions/ci-chromium-dependencies'));
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {
@@ -448,7 +524,6 @@ unzip() { printf 'unpacked\n'; }
     'build-console',
     'build-portal-landing',
     'e2e',
-    'dependency-review',
   ])('sets %s job and step limits from the measured completion-delay sample', jobId => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
     const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[jobId];
@@ -478,7 +553,6 @@ unzip() { printf 'unpacked\n'; }
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
     expect(command).toContain("if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':");
-    expect(command).toContain("if name == 'dependency-review' and os.environ['DEPENDENCY_REVIEW_REQUESTED'] != 'true':");
     expect(command).toContain("'ui': ('ui', 'typecheck')");
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
@@ -508,8 +582,7 @@ unzip() { printf 'unpacked\n'; }
     const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
     function check({ draft = false, full = false, overrides = {}, missing }, expected) {
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' } };
-      if (full) needs['dependency-review'] = { result: 'skipped' };
-      else for (const name of fullJobs) needs[name] = { result: 'skipped' };
+      if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
@@ -521,7 +594,6 @@ unzip() { printf 'unpacked\n'; }
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
           AFFECTED_REQUESTED: String(!full),
-          DEPENDENCY_REVIEW_REQUESTED: String(!full),
           VISUAL_REQUESTED: 'false',
           GITHUB_STEP_SUMMARY: '',
         },
@@ -638,17 +710,48 @@ unzip() { printf 'unpacked\n'; }
     expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(screen));
   });
 
-  test('reviews pull request dependencies at high severity with a read-only token', () => {
-    const review = workflow.jobs['dependency-review'];
-    expect(review.needs).toBe('append-only');
-    expect(review.if).toBe("github.event_name == 'pull_request' && !cancelled() && needs.append-only.result != 'skipped'");
-    expect(review.permissions).toEqual({ contents: 'read' });
-    expect(review.steps).toEqual([{
+  test('reviews pull request dependencies at high severity inside the required append-only job', () => {
+    const appendOnly = workflow.jobs['append-only'];
+    const review = appendOnly.steps.find(step => step.name === 'Review dependency changes');
+    const privacy = appendOnly.steps.find(step => step.name === 'Check candidate commits and added content');
+    expect(appendOnly.steps.indexOf(privacy)).toBeLessThan(appendOnly.steps.indexOf(review));
+    expect(appendOnly.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
+    expect(review).toEqual({
       name: 'Review dependency changes',
+      if: "github.event_name == 'pull_request' && !cancelled()",
       'timeout-minutes': 1,
       uses: expect.stringMatching(/^actions\/dependency-review-action@[a-f0-9]{40}$/),
       with: { 'fail-on-severity': 'high' },
-    }]);
-    expect(workflow.jobs['ci-gate'].steps[0].env.DEPENDENCY_REVIEW_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
+    });
+    expect(workflow.jobs['ci-gate'].needs).toContain('append-only');
+  });
+
+  test('scans both required CodeQL categories on pull requests and full events', () => {
+    const codeql = readWorkflow('codeql.yml');
+    const { analyze } = codeql.jobs;
+    expect(codeql.on.pull_request).toEqual({
+      branches: ['main'],
+      types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+    });
+    expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
+    expect(codeql.on.push.branches).toEqual(['main']);
+    expect(codeql.on.schedule).toHaveLength(1);
+    expect(codeql.concurrency.group).toBe('codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
+    expect(codeql.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(codeql.jobs.changes).toBeUndefined();
+    expect(analyze.needs).toBeUndefined();
+    expect(analyze.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
+    expect(analyze.strategy.matrix).toEqual({
+      language: ['javascript-typescript', 'actions'],
+    });
+    expect(analyze.strategy['max-parallel']).toBe("${{ github.event_name == 'pull_request' && 1 || 2 }}");
+    expect(analyze.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
+      .toBe('/language:${{ matrix.language }}');
+  });
+
+  test('routes the Console V2 Worker check from build and imported workspace inputs', () => {
+    const paths = readWorkflow('verify-console-v2-worker.yml').on.pull_request.paths;
+    expect(paths.indexOf('apps/console-v2/**')).toBeLessThan(paths.indexOf('!apps/console-v2/scripts/lint-capabilities.mjs'));
+    expect(paths).toEqual(expect.arrayContaining(['packages/api/**', 'packages/auth/**', 'packages/config/**', 'packages/ui/**']));
   });
 });

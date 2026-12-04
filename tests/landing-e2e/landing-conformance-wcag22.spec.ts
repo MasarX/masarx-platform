@@ -349,7 +349,6 @@ async function longMotion(page: Page) {
 for (const screenId of Object.keys(PAGES) as ScreenId[]) {
   test.describe(screenId, () => {
     test.beforeEach(async ({ page }) => {
-      test.setTimeout(240_000);
       await page.setViewportSize(DESKTOP);
       await page.emulateMedia({ reducedMotion: "reduce" });
       if (screenId === "public-tracking") await mockTracking(page);
@@ -390,9 +389,9 @@ for (const screenId of Object.keys(PAGES) as ScreenId[]) {
         await page.setViewportSize(size);
         for (const target of PAGES[screenId]) {
           for (const stage of STAGES[screenId]) {
-            await open(page, target, stage);
             const where = at(target, stage, `@${size.width}`);
-            const stops = await tabWalk(page);
+            await test.step(`Open ${where}`, () => open(page, target, stage));
+            const stops = await test.step(`Tab through ${where}`, () => tabWalk(page));
             evidence[where] = stops.length;
             stops.filter((s) => s.hidden).forEach((s) => failures.push(`${where}: focused ${s.path} is entirely hidden`));
           }

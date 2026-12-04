@@ -40,10 +40,11 @@ function integrationEdgeEnvironment(apiPort) {
   } };
 }
 
-function integrationFunctionConfig() {
+function integrationFunctionConfig(only) {
   const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
   // The disposable stack exercises the same public entry points as local development.
-  return planDeploy(loadRegistry(), 'dev').noVerifyJwt.flatMap(({ name }) => {
+  const functions = planDeploy(loadRegistry(), 'dev').noVerifyJwt;
+  return functions.filter(({ name }) => !only || name === only).flatMap(({ name }) => {
     if (!/^[a-z0-9_-]+$/.test(name)) throw new Error('Invalid hosted Edge function name');
     return ['[functions.' + name + ']', 'verify_jwt = false'];
   });

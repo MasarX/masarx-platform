@@ -62,6 +62,7 @@ Native tool routes (mobile `href`)
     - Settlement list cards are surface-aware (status/expected/counted) using dynamic key extraction.
   - `/mobile/more` (policy controls for visibility, route view, diagnostics, and safety summaries)
     - After opening a driver shift, the app confirms it through `api.read_driver_shift_session_v1` before storing and displaying the active shift. The RPC returns the caller's own open shift only when the requested device matches the recorded binding. Shift closure still uses the generic session readback.
+    - The active shift card shows the start date and time in the selected app language and the display time zone from `ui_me_v1`, through the shared FieldOps time formatter. An invalid start time or zone shows the catalog "unavailable" text.
     - Diagnostics mode may apply a temporary platform override (`android`/`ios`/`scanner`) for QA parity checks; runtime platform remains the default when override is off.
     - Includes connectivity + outbox summary with explicit sync action (`Sync now`) for offline-first operational clarity.
     - Diagnostics mode also shows recent outbox RPC entries so queued/failed actions remain observable without switching screens.

@@ -82,7 +82,9 @@ import {
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+  toMobileV2SystemChrome,
 } from "./mobile-v2-display-prefs";
+import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 import {
   MOBILE_V2_SPACING,
   MOBILE_V2_THEME_KEYS,
@@ -2604,13 +2606,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         },
         onError: (err) => {
           setPodReadbackPending(false);
-          // #984: a handover or signature refusal gets its translated recovery
-          // text; a refused mode also reloads the list to choose again.
+          // #984, #1757: a known refusal gets its translated recovery text, any
+          // other error the translated generic one; a refused mode also
+          // reloads the list to choose again.
           const refusal = resolveMobileV2PodProofRefusal(err, strings.pod);
           if (refusal?.kind === "handover_mode") void handoverModeRows.refetch();
           setToast({
             id: `pod-err-${Date.now()}`,
-            message: refusal?.message ?? formatMobileV2UserError(err, "Delivery proof failed"),
+            message: refusal?.message ?? strings.pod.proofFailed,
             kind: "danger",
           });
         },
@@ -4719,6 +4722,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2MoreScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             activeThemeKey={ctx.themeKey}
             availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
@@ -7924,13 +7928,21 @@ export interface MobileV2NativeShellProps {
   readonly displayPolicy?: MobileDisplayPolicy;
 }
 
-/** Status bar contrast: the V2 theme once loaded, the app theme before that. */
+/**
+ * System chrome (#1440): the status bar, and on web the browser theme-color,
+ * follow the V2 theme once loaded. Before that the status bar follows the app
+ * theme. On web this reports the V2 colour to App.tsx MobileThemeBoot, the one
+ * theme-color writer (null while the V2 theme loads, so nothing is written);
+ * unmounting hands the theme-color back to the app theme.
+ */
 function MobileV2NativeStatusBar(props: {
   readonly selectedThemeMode?: MobileThemeMode;
   readonly appliedTheme?: AppliedTheme;
 }): React.ReactElement {
   const { isHydrated, themeKey } = useMobileV2Theme();
-  if (isHydrated) return <StatusBar style={themeKey === "dark" ? "light" : "dark"} />;
+  const chrome = toMobileV2SystemChrome(themeKey);
+  useReportMobileWebThemeColor(isHydrated ? chrome.webThemeColor : null);
+  if (isHydrated) return <StatusBar style={chrome.statusBarStyle} />;
   if (props.selectedThemeMode === "system" || props.appliedTheme === undefined) return <StatusBar style="auto" />;
   return <StatusBar style={props.appliedTheme === "dark" ? "light" : "dark"} />;
 }
