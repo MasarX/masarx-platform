@@ -136,6 +136,10 @@ const messages = {
       pin: 'Pin sidebar open',
       pinTitle: 'Pin (⌘\\)',
     },
+    shortcuts: {
+      toggleNav: 'Pin or unpin the sidebar',
+      help: 'Show keyboard shortcuts',
+    },
     drawer: {
       newTab: 'Open in new tab',
       newTabTitle: 'Open in new tab (⌘/Ctrl + click on expand)',

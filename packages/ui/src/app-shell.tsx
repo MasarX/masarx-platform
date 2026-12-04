@@ -317,7 +317,7 @@ function AppShellLayout({
 
   return (
     <div
-      className="relative h-screen overflow-hidden bg-ui-paper text-ui-ink"
+      className="relative min-h-screen bg-ui-paper text-ui-ink lg:h-screen lg:overflow-hidden"
       style={layoutStyle}
     >
       <nav aria-label={t("skipToContent")}>
@@ -349,7 +349,8 @@ function AppShellLayout({
       </Drawer>
       <div
         className={cn(
-          "relative mx-auto flex h-full w-full flex-col gap-6 px-4 py-6 lg:flex-row lg:gap-0 lg:px-0 lg:py-0",
+          // Below lg the document scrolls and the page gets the width; lg keeps the fixed frame (#433).
+          "relative mx-auto flex w-full flex-col gap-3 px-3 py-3 sm:gap-6 sm:px-4 sm:py-6 lg:h-full lg:flex-row lg:gap-0 lg:px-0 lg:py-0",
           activeLayout === "contained"
             ? "max-w-[var(--ui-layout-max-width)]"
             : "max-w-none"
@@ -421,10 +422,17 @@ function AppShellLayout({
           id="main-content"
           tabIndex={-1}
           className={cn(
-            "flex-1 min-w-0 min-h-0 flex flex-col rounded-xl bg-ui-surface p-6 shadow-soft motion-safe:animate-fade-up lg:rounded-none lg:shadow-none lg:px-10 lg:pb-0 lg:pt-10"
+            "flex-1 min-w-0 min-h-0 flex flex-col motion-safe:animate-fade-up sm:rounded-xl sm:bg-ui-surface sm:p-6 sm:shadow-soft lg:rounded-none lg:shadow-none lg:p-10 lg:pb-0"
           )}
         >
-          <div className="mb-4 shrink-0 flex items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2">
+          <div
+            className={cn(
+              "mb-4 shrink-0 items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2 has-[nav]:flex",
+              accountMenu ? "flex" : "hidden",
+              showMainToggles && "lg:flex"
+            )}
+            data-testid={`${testIdPrefix}-app-shell-toolbar`}
+          >
             <AppShellBreadcrumbs />
             <div className="ms-auto flex min-w-0 items-center gap-2">
               {showMainToggles ? (
@@ -457,7 +465,10 @@ function AppShellLayout({
             </div>
           </div>
           {/* At lg the scroll area runs to the window edge, so content is never clipped above it. */}
-          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden lg:pb-10">
+          <div
+            className="flex-1 min-w-0 min-h-0 overflow-x-clip lg:overflow-x-hidden lg:overflow-y-auto lg:pb-10"
+            data-testid={`${testIdPrefix}-app-shell-content`}
+          >
             {children}
           </div>
         </main>

@@ -102,6 +102,8 @@ create_fixture_network() {
 
 start_local_stack() {
   local settings setting project
+  # The isolated npm environment disables lifecycle hooks that copy shared Edge modules.
+  npm run edge:sync-shared || return
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1
@@ -239,7 +241,9 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
-      run_browser 'Landing E2E' landing npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs || :
+      landing_report=ci-reports/landing.json
+      PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$landing_report" run_suite 'Landing E2E' red "$landing_report" \
+        npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs --forbid-only --retries=0 || :
     fi
   fi
 fi

@@ -15,12 +15,14 @@
 | Webhook intake to workflow linkage | `npm run test:pgtap` | `supabase/tests/pgtap/004_webhook_intake.sql` |
 | Worker progression respects throttle + run stewardship | `npm run test:integration` | `tests/integration/workflow-intake.test.js` |
 
+The default database jobs spread their starts across minutes while keeping their cadence. The worker registry and sweeper policy supply the reconciler's schedules. [Worker cron pgTAP coverage](../../../supabase/tests/pgtap/028_worker_cron_ticks.sql) checks both sources, the fixed schedules and the peak number of starts in a minute.
+
 ## Manual SQL Snippets
 
 ```sql
-SELECT worker_key, cron_expression, enabled
-FROM worker_registry
-ORDER BY worker_key;
+SELECT worker_name, schedule, is_active
+FROM public.worker_registry
+ORDER BY worker_name;
 
 SELECT id, workflow_status, context
 FROM workflow_runs
