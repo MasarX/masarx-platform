@@ -7,6 +7,7 @@ name: Verify prebuilt packages
       - .github/workflows/deploy.yml
       - .github/workflows/verify-prebuilt.yml
       - scripts/ops/vercel/validate-build.js
+      - 'scripts/ci-hosted/checkout-tree.sh'
       - tests/unit/ops/vercel-build-validation.test.js
       - tooling/apps/deploy/**
       - package.json
@@ -37,6 +38,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         with:
           node-version: '24.22.1'
@@ -119,3 +123,8 @@ jobs:
           path: ci-reports/prebuilt/
           if-no-files-found: warn
           retention-days: 1
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi

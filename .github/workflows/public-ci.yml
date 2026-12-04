@@ -63,6 +63,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - &timing_begin
         name: Mark prepare timing boundary
         id: timing_prepare
@@ -130,6 +133,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -152,6 +160,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Detect subject
         id: subject
@@ -209,6 +220,11 @@ jobs:
           message="pgTAP shard ${PGTAP_SHARD} summary upload failed. See the upload step for details."
           echo "::warning::$message"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   append-only:
     name: Append-only migrations
@@ -225,6 +241,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Select affected jobs with base code
         id: changes
@@ -274,7 +293,7 @@ jobs:
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
-          node --test scripts/ci-hosted/integration.test.cjs
+          node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/checkout-tree.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
@@ -290,7 +309,7 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Last step: it fetches the full commit history without file contents and checks out the candidate head.
+      # Screen candidate commits without switching the workflow checkout.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -306,8 +325,15 @@ jobs:
           for file in privacy-check.cjs target-policy.cjs; do
             git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"
           done
-          git checkout --quiet --detach "$PRIVACY_HEAD"
-          node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          candidate=$(mktemp -d "$RUNNER_TEMP/privacy-candidate.XXXXXX")
+          git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"
+          trap 'git worktree remove --force "$candidate"' EXIT
+          (cd "$candidate" && node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   lint:
     name: Lint
@@ -322,6 +348,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Fetch lint base
         if: github.event_name != 'schedule'
@@ -430,6 +459,11 @@ jobs:
         env:
           MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
         run: node scripts/ci-hosted/tasks.cjs lint
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -443,6 +477,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Detect subject
         id: subject
@@ -504,6 +541,11 @@ jobs:
     env:
       HOSTED_JEST_LANE: unit
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   ui:
     name: Ui Jest
@@ -517,6 +559,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Detect Jest subject
         id: jest
@@ -650,6 +695,11 @@ jobs:
       HOSTED_JEST_LANE: ui
       FULL_CI: *full_ci
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   build-console:
     name: Build (console)
@@ -662,6 +712,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Detect console subject
         id: subject
@@ -709,6 +762,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   build-portal-landing:
     name: Build (portal and landing)
@@ -721,6 +779,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Detect build subjects
         id: subject
@@ -762,6 +823,11 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
         run: node scripts/ci-hosted/tasks.cjs build landing
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   e2e:
     name: Landing and Console V2 browser tests
@@ -776,6 +842,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Detect landing browser subject
         id: subject
@@ -854,6 +923,11 @@ jobs:
         run: |
           printf '%s\n' 'SKIPPED_BY_DESIGN: full Console/Portal/FieldOps E2E has no proven secret-free local fixture/auth contract.'
           printf '%s\n' 'Landing live edge intake remains excluded by its existing opt-in test flag; synthetic intake is the covered contract.'
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   signed-in-browser:
     name: Signed-in browser journeys
@@ -882,6 +956,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *timing_begin
       - name: Enable manual subject
         id: subject
@@ -911,6 +988,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   dependency-review:
     name: Dependency review

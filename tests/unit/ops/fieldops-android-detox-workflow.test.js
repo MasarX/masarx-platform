@@ -31,11 +31,12 @@ test('both Detox legs restore exact shared SDK pins and save verified misses onl
   }
   for (const [jobId, jobPackages] of [['detox', smokePackages], ['fixture-detox', packages]]) {
     const steps = workflow.jobs[jobId].steps;
-    const installsAt = 2 + jobPackages.length;
+    const restoresAt = 3;
+    const installsAt = restoresAt + jobPackages.length;
     expect(steps[installsAt]).toEqual(install);
     expect(steps.filter(step => step.uses?.startsWith('actions/cache/'))).toHaveLength(2 * jobPackages.length);
     for (const [index, prefix] of jobPackages.entries()) {
-      const restore = steps[2 + index];
+      const restore = steps[restoresAt + index];
       const save = steps[installsAt + 1 + index];
       const stepId = 'sdk_' + prefix.toLowerCase();
       const sha = '${{ env.' + prefix + '_SHA1 }}';

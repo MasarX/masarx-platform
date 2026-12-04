@@ -25,6 +25,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Record source checkout
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -104,3 +107,8 @@ jobs:
           if-no-files-found: ${{ steps.journey.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Guard source checkout
+        if: always()
+        shell: bash
+        run: >-
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
