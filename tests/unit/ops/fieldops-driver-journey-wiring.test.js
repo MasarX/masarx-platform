@@ -39,6 +39,18 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   }
 });
 
+test('the signed-in workflow selects Console V2 live readiness and uploads its results', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = workflow.jobs.fieldops;
+  const readiness = steps.find((step) => step.id === 'console_readiness');
+  expect(readiness.env.E2E_CONSOLE_LIVE).toBe('1');
+  expect(readiness.run).toContain('node scripts/ci-hosted/console-v2-readiness-fixture.cjs');
+  expect(readiness.run).toContain('test -c scripts/ci-hosted/playwright.console-live.config.cjs');
+  const upload = steps.find((step) => step.name === 'Upload Console V2 readiness results');
+  expect(upload.if).toContain("steps.console_readiness.outcome == 'failure'");
+  expect(upload.with.path).toBe('${{ runner.temp }}/console-v2-readiness.json');
+});
+
 test('includes the signed-in journey and both Android lanes in the full CI gate', () => {
   const { jobs } = parse(read('.github/workflows/public-ci.yml'));
   const signedIn = jobs['signed-in-browser'];

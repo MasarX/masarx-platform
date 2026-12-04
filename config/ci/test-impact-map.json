@@ -118,6 +118,19 @@
       "propagates_to": []
     },
     {
+      "id": "console-v2-browser",
+      "include_re": [
+        "^apps/console-v2/",
+        "^scripts/ci-hosted/(?:console-v2-readiness-(?:fixture|report)|playwright\\.console-(?:hosted|live\\.config)|dev-e2e-reporter|deny-egress|disposable-backend)\\.cjs$",
+        "^\\.github/workflows/signed-in-browser\\.yml$"
+      ],
+      "exclude_re": [],
+      "required_suites": [
+        "browser_e2e"
+      ],
+      "propagates_to": []
+    },
+    {
       "id": "db",
       "include_re": [
         "^supabase/(?:schemas?/|schema\\.sql$|seed/)",

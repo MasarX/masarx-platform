@@ -10,6 +10,7 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
+const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
 const { run } = require('./process.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
@@ -42,11 +43,19 @@ async function stop(workdir) {
   console.log('Disposable backend teardown: PASS');
 }
 
-async function start(workdir) {
+async function start(workdir, edgeFunction) {
   const pins = require('../../config/ci/hosted-supabase-images.json');
   assert(completePins(pins), 'Database image pins are incomplete');
-  const rest = require('../../config/ci/hosted-integration-images.json').find(pin => pin.role === 'postgrest');
-  assert(rest, 'PostgREST image pin is missing');
+  const serviceRoles = edgeFunction ? ['postgrest', 'edge-runtime'] : ['postgrest'];
+  const integrationPins = require('../../config/ci/hosted-integration-images.json')
+    .filter(pin => serviceRoles.includes(pin.role));
+  assert.equal(integrationPins.length, serviceRoles.length, 'Required integration image pin is missing');
+  if (edgeFunction) {
+    assert.match(edgeFunction, /^[a-z0-9_-]+$/);
+    const { noVerifyJwt } = planDeploy(loadRegistry(), 'dev');
+    assert(noVerifyJwt.some(({ name }) => name === edgeFunction), 'Invalid disposable Edge function');
+  }
+  const stackPins = [...pins, ...integrationPins];
   const { exclude, psqlClientMajor } = loadLaneConfig();
   const { major } = readSupabaseConfig();
   assert.equal(String(major), String(psqlClientMajor));
@@ -65,7 +74,7 @@ async function start(workdir) {
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
     await Promise.all([
       installHostedCli(quiet, env, workdir, bin),
-      prepareImages([...pins, rest], { env, checked: quiet, timed: (_, action) => action(),
+      prepareImages(stackPins, { env, checked: quiet, timed: (_, action) => action(),
         summary: {}, dockerRoot, quiet: true }),
     ]);
     step = 'stack configuration';
@@ -73,11 +82,15 @@ async function start(workdir) {
     const cliBaseEnv = { ...env, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
       'site_url = "http://127.0.0.1:8081"', `jwt_secret = "${jwtSecret}"`,
+      ...(edgeFunction ? [
+        '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
+        '[functions.' + edgeFunction + ']', 'verify_jwt = false',
+      ] : []),
     ]);
     await quiet('docker', ['network', 'create', '--opt',
       'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project]);
     fs.writeFileSync(path.join(workdir, 'network'), '');
-    guard = await imageGuard([...pins, rest], path.join(workdir, 'image-pins.json'), cliBaseEnv, databaseContainer);
+    guard = await imageGuard(stackPins, path.join(workdir, 'image-pins.json'), cliBaseEnv, databaseContainer);
     const cliRun = (args, timeout) => quiet(cli, [...args, '--workdir', workdir], guard.env, timeout);
     const launch = (excluded) => cliRun(['start', '--network-id', project, '-x', excluded.join(',')], 360_000);
     const status = async () => JSON.parse(await cliRun(['status', '-o', 'json']));
@@ -118,9 +131,15 @@ async function start(workdir) {
     } finally {
       await db.end();
     }
-    step = 'PostgREST stack start';
+    if (edgeFunction) {
+      step = 'Edge preparation';
+      await quiet('npm', ['run', 'edge:sync-shared']);
+      const source = path.resolve('supabase', 'functions', edgeFunction);
+      fs.cpSync(source, path.join(workdir, 'supabase', 'functions', edgeFunction), { recursive: true });
+    }
+    step = 'API stack start';
     await cliRun(['stop'], 120_000);
-    await launch(exclude.filter(service => service !== 'postgrest'));
+    await launch(exclude.filter(service => !serviceRoles.includes(service)));
     checkDockerBindings(project, dockerQuery);
     const { DATABASE_URL, DATABASE_URL_DIRECT, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } =
       stackEnvironment(await status());
@@ -159,7 +178,7 @@ async function main() {
   'Disposable backend requires a Linux GitHub-hosted job');
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
   const command = process.argv[2];
-  if (command === 'start') await start(workdir);
+  if (command === 'start') await start(workdir, process.argv[3]);
   else if (command === 'stop') await stop(workdir);
   else throw new Error('Expected start or stop');
 }

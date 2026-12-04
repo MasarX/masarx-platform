@@ -156,11 +156,19 @@ function ciCoverage(files, quarantine) {
     addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
+  const signedIn = workflow('signed-in-browser');
   const fieldopsJourney = 'playwright.fieldops.config.ts';
-  const journey = ciStep(workflow('signed-in-browser'), 'fieldops',
+  const journey = ciStep(signedIn, 'fieldops',
     `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
   // The hosted mode covers this spec. The default mode still has its own inventory.
   addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const consoleLive = 'scripts/ci-hosted/playwright.console-live.config.cjs';
+  const consoleReadiness = ciStep(signedIn, 'fieldops',
+    'node node_modules/@playwright/test/cli.js test -c ' + consoleLive);
+  addFiles(covered, playwrightFiles(consoleLive, { ...process.env, ...consoleReadiness.env, RUNNER_TEMP: os.tmpdir() }));
+  covered.add(consoleLive);
+  // The local entry point provisions its own inputs and selects the same tagged cases.
+  addScripts(workspace + '/package.json', ['test:e2e:console:live', 'test:e2e:console:live:local']);
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');

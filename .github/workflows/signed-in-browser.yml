@@ -35,7 +35,15 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
-          node scripts/ci-hosted/disposable-backend.cjs start
+          node scripts/ci-hosted/disposable-backend.cjs start label-designer-assets
+      - name: Install lockfile-selected Chromium
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+      - name: Report Chromium install failure
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
+        run: |
+          echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
+          exit 1
       - name: Seed generated drivers and read back the tenant attestation policy
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
@@ -73,14 +81,6 @@ jobs:
           }
           console.log('FieldOps export bound the disposable public backend configuration');
           NODE
-      - name: Install lockfile-selected Chromium
-        id: chromium
-        uses: ./.github/actions/ci-chromium
-      - name: Report Chromium install failure
-        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
-        run: |
-          echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
-          exit 1
       - name: Run the FieldOps driver journey
         id: journey
         if: steps.chromium.outcome == 'success'
@@ -90,6 +90,22 @@ jobs:
         run: |
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
             sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'
+      - name: Run Console V2 live-readiness and Label Designer
+        id: console_readiness
+        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        env:
+          E2E_CONSOLE_LIVE: '1'
+          VITE_USE_SEED: 'false'
+          VITE_SENTRY_DSN: ''
+        run: |
+          export E2E_CONSOLE_AUTH_MANIFEST="$RUNNER_TEMP/disposable-backend/console-v2-readiness-auth.json"
+          node scripts/ci-hosted/console-v2-readiness-fixture.cjs
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
+          export VITE_SUPABASE_URL="$SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY
+          npm exec --offline --yes=false --workspace @masarx/console-v2 -- vite build --logLevel error
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/playwright.console-live.config.cjs
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
@@ -102,5 +118,14 @@ jobs:
             ${{ runner.temp }}/fieldops-journey-evidence/*.png
             ${{ runner.temp }}/fieldops-journey-evidence/*.json
           if-no-files-found: ${{ steps.journey.outcome == 'success' && 'error' || 'warn' }}
+          retention-days: 1
+          include-hidden-files: false
+      - name: Upload Console V2 readiness results
+        if: ${{ !cancelled() && (steps.console_readiness.outcome == 'success' || steps.console_readiness.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: console-v2-readiness-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/console-v2-readiness.json
+          if-no-files-found: ${{ steps.console_readiness.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
