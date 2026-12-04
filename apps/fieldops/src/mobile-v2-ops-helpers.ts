@@ -6,6 +6,10 @@
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
+export function normalizeHubPickupCode(value: string): string {
+  return value.replace(/[٠-٩۰-۹]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(digit) % 10));
+}
+
 /**
  * Format an amount + currency code into a locale-aware string. Per the
  * MasarX AGENTS.md zero-hardcoding rule, screens must never embed the
