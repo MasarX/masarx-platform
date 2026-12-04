@@ -17,7 +17,6 @@ name: Verify Console V2 Worker
       - scripts/deploy/dev-sweep-role.cjs
       - scripts/deploy/dev-synthetic-fixture.cjs
       - scripts/ops/vercel/validate-build.js
-      - 'scripts/ci-hosted/checkout-tree.sh'
       - tooling/apps/console-v2-worker/**
       - tooling/apps/deploy/**
       - .nvmrc
@@ -48,11 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
         with:
           node-version-file: .nvmrc
@@ -68,8 +63,3 @@ jobs:
           export VITE_SUPABASE_ANON_KEY="$(node -p "['sb', 'publishable', require('node:crypto').randomUUID()].join('_')")"
           node scripts/deploy/console-v2-dev.mjs build
           node scripts/deploy/console-v2-dev.mjs bundle
-      - name: Guard source checkout
-        if: always()
-        shell: bash
-        run: >-
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi

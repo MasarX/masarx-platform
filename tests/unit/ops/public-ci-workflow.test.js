@@ -21,16 +21,6 @@ const downloadArtifact = /^actions\/download-artifact@/i;
 const sameRun = '${{ github.run_id }}';
 const sameRepository = '${{ github.repository }}';
 
-function artifactSourceAllowed(step) {
-  // PR workflows declare artifact transfers through the pinned action.
-  if (/\bgh\s+run\s+download\b|\/actions\/(?:artifacts\b|runs\/[^\r\n]+\/artifacts\b)/.test(step.run ?? '')) {
-    return false;
-  }
-  if (!downloadArtifact.test(step.uses ?? '')) return true;
-  const { 'run-id': run, repository } = step.with ?? {};
-  return [undefined, sameRun].includes(run) && [undefined, sameRepository].includes(repository);
-}
-
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
@@ -158,8 +148,8 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.strategy).toBeUndefined();
     expect(jobs.ui.env?.JEST_SHARD).toBeUndefined();
-    expect(jobs.ui.steps.at(-2).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
-    expect(jobs.ui.steps.at(-2).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+    expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
+    expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
     const consoleSteps = jobs['build-console'].steps;
     const legacyBuildIndex = consoleSteps.findIndex(step => step.name === 'Build present console');
     const liveBuildIndex = consoleSteps.findIndex(step => step.name === 'Build Console V2 in live mode');
@@ -172,7 +162,7 @@ unzip() { printf 'unpacked\n'; }
     expect(consoleSteps[budgetIndex]?.run).toBe('npm run check:bundle-size --workspace @masarx/console-v2');
     expect(liveBuildIndex).toBeGreaterThan(legacyBuildIndex);
     expect(budgetIndex).toBeGreaterThan(liveBuildIndex);
-    const [portalBuild, landingInstall, landingBuild] = jobs['build-portal-landing'].steps.slice(-4, -1);
+    const [portalBuild, landingInstall, landingBuild] = jobs['build-portal-landing'].steps.slice(-3);
     expect(portalBuild.run).toBe('node scripts/ci-hosted/tasks.cjs build apps/portal');
     expect(landingInstall).toMatchObject({
       id: 'landing_install',
@@ -248,127 +238,206 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('allows artifact downloads from this run and repository only', () => {
-    const action = { uses: 'actions/download-artifact@pin' };
-    expect(artifactSourceAllowed(action)).toBe(true);
-    expect(artifactSourceAllowed({ ...action, with: { 'run-id': sameRun, repository: sameRepository } })).toBe(true);
-    expect(artifactSourceAllowed({ ...action, with: { 'run-id': 123 } })).toBe(false);
-    expect(artifactSourceAllowed({ ...action, with: { 'run-id': sameRun, repository: 'another/repository' } })).toBe(false);
-    expect(artifactSourceAllowed({ run: 'gh run download 123 --name scripts' })).toBe(false);
-    expect(artifactSourceAllowed({ run: 'gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/123/zip"' })).toBe(false);
-    expect(artifactSourceAllowed({ run: 'gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts"' })).toBe(false);
+  test('parses workflow YAML and requires a step list for each runner job', () => {
+    for (const [file, { jobs }] of readWorkflows()) {
+      for (const [id, job] of Object.entries(jobs)) {
+        const location = file + '/' + id;
+        if (job.uses) {
+          expect({ location, steps: job.steps }).toEqual({ location, steps: undefined });
+        } else {
+          expect({ location, steps: Array.isArray(job.steps) }).toEqual({ location, steps: true });
+        }
+      }
+    }
   });
 
-  test('requires a checkout record and final guard in PR workflows', () => {
+  function checkoutSource(step) {
+    const { ref, repository, path } = step.with ?? {};
+    return { ref, repository, path, if: step.if };
+  }
+
+  test.each([
+    { ref: '${{ github.event.pull_request.head.sha }}' },
+    { ref: '${{ github.head_ref }}' },
+    { ref: '${{ github.event.pull_request.base.sha }}' },
+    { ref: '${{ env.CHECKOUT_REF }}' },
+    { repository: 'example/other' },
+    { path: 'second-checkout' },
+  ])('requires an exception for checkout inputs %j', inputs => {
+    expect(checkoutSource({})).toEqual({});
+    expect(checkoutSource({ with: inputs })).not.toEqual({});
+  });
+
+  function sameRunArtifact(step) {
+    const { 'run-id': run, repository } = step.with ?? {};
+    return [undefined, sameRun].includes(run) && [undefined, sameRepository].includes(repository);
+  }
+
+  function inlineArtifactDownload(run) {
+    return shellLines(run ?? '').some(line => (
+      /\bgh\b.*\brun[ \t]+download\b|\/actions\/(?:artifacts\b|runs\/[^/\s]+\/artifacts\b)/.test(line)
+    ));
+  }
+
+  test('allows artifact downloads from this run and repository only', () => {
+    expect(sameRunArtifact({})).toBe(true);
+    expect(sameRunArtifact({ with: { 'run-id': sameRun, repository: sameRepository } })).toBe(true);
+    expect(sameRunArtifact({ with: { 'run-id': 123 } })).toBe(false);
+    expect(sameRunArtifact({ with: { 'run-id': sameRun, repository: 'another/repository' } })).toBe(false);
+    expect(inlineArtifactDownload('gh run download 123 --name scripts')).toBe(true);
+    expect(inlineArtifactDownload('gh -R example/other run download 123')).toBe(true);
+    expect(inlineArtifactDownload('gh --repo example/other run download 123')).toBe(true);
+    expect(inlineArtifactDownload('gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/123/zip"')).toBe(true);
+    expect(inlineArtifactDownload('gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts"')).toBe(true);
+  });
+
+  test('keeps PR workflow scripts on the merge checkout and names trusted exceptions', () => {
     const workflows = readWorkflows();
-    const prWorkflows = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
+    const prFiles = new Set([...workflows].filter(([, { on }]) => workflowEvents(on).includes('pull_request'))
       .map(([file]) => file));
+    for (const file of prFiles) {
+      for (const job of Object.values(workflows.get(file).jobs)) {
+        if (job.uses?.startsWith('./.github/workflows/') && job.if !== fullEvent) prFiles.add(path.basename(job.uses));
+      }
+    }
+    const files = new Set(prFiles);
     const localActions = new Set();
+    const prActions = new Set();
     const externalActions = [
       'actions/cache/restore', 'actions/cache/save', 'actions/checkout', 'actions/dependency-review-action',
       'actions/download-artifact', 'actions/setup-java', 'actions/setup-node', 'actions/upload-artifact',
       'github/codeql-action/analyze', 'github/codeql-action/init',
     ];
-    const otherCheckouts = {};
-    const guardExceptions = new Set([
-      // This maintenance job runs only on push and schedule. Its job condition is pinned below.
-      'codeql.yml/cache-maintenance',
-      // The ready-PR verdict runs exclusively from the trusted base. Its separate database checkout is for full runs.
-      'public-ci.yml/ci-gate',
-    ]);
-    const signedApkDownload = 'fieldops-android-detox.yml/detox/Download signed FieldOps APK pair';
-    const inspectSteps = (scope, steps, jobCondition, composite = false) => {
-      const checkouts = steps.filter(step => checkout.test(step.uses ?? ''));
-      if (checkouts.length && !guardExceptions.delete(scope)) {
-        expect(composite).toBe(false);
-        const first = checkouts[0].with?.path;
-        const script = first ? first + '/scripts/ci-hosted/checkout-tree.sh' : 'scripts/ci-hosted/checkout-tree.sh';
-        const directories = checkouts.map(step => step.with?.path ?? '.');
-        expect(new Set(directories).size).toBe(directories.length);
-        for (const [index, step] of checkouts.entries()) {
-          const directory = directories[index];
-          expect(directory).toMatch(/^(?:\.|[\w-]+)$/);
-          expect(steps[steps.indexOf(step) + 1]).toEqual({
-            name: 'Record source checkout',
-            shell: 'bash',
-            run: 'bash "$GITHUB_WORKSPACE/' + script + '" record ' + directory,
-          });
-        }
-        expect(steps.at(-1)).toEqual({
-          name: 'Guard source checkout',
-          if: 'always()',
-          shell: 'bash',
-          run: 'if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then '
-            + 'bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify ' + directories.join(' ') + '; fi',
-        });
-      }
+    const checkoutExceptions = {
+      // Cache maintenance is limited to push and schedule by its asserted job condition.
+      'codeql.yml/cache-maintenance/0': { ref: 'refs/heads/main' },
+      // The PR workflow's own code lives here. It runs against the separate pinned subject.
+      'console-v2-auth-stack.yml/stack/workflow': { path: 'workflow' },
+      // The pinned qualification subject supplies schema, configuration and locked dependencies.
+      'console-v2-auth-stack.yml/stack/candidate': { path: 'candidate', ref: '${{ steps.pin.outputs.sha }}' },
+      // Load verdict policy from the trusted target base so the candidate cannot change its own gate.
+      'public-ci.yml/ci-gate/verdict-checkout': {
+        ref: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}',
+        if: "${{ !cancelled() && steps.verdict-base.outcome == 'success' }}",
+      },
+      // The database inventory is only needed for full runs. DATABASE_REQUESTED is asserted below.
+      'public-ci.yml/ci-gate/database-checkout': {
+        ref: '${{ github.sha }}',
+        if: "${{ always() && env.DATABASE_REQUESTED == 'true' }}",
+      },
+    };
+    const baseReads = {
+      // The PR cannot change which of its own jobs run.
+      'public-ci.yml/append-only/changes': [
+        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||',
+      ],
+      // The PR cannot change the enforcement of append-only migrations or install policy.
+      'public-ci.yml/append-only/Migrations are append-only': [
+        'node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base" || result=$?',
+      ],
+      'public-ci.yml/append-only/Check candidate install policy with base code': [
+        'node scripts/ci-hosted/base-guard.cjs install-policy.cjs',
+      ],
+      // The tests use the trusted harness to prevent the candidate from changing how its checks run.
+      'public-ci.yml/unit/Run subject': ['node scripts/ci-hosted/base-guard.cjs jest.cjs unit'],
+      'public-ci.yml/ui/Run subject': ['node scripts/ci-hosted/base-guard.cjs jest.cjs ui'],
+      // The target base owns the scanner. Its dependency list stays in the extraction loop.
+      'public-ci.yml/append-only/Check candidate commits and added content': [
+        'git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"',
+      ],
+    };
+    const checkouts = {};
+    const reads = {};
+    const beforeCheckout = [];
+    const nondefaultDirectories = [];
+    const directDownloads = [];
+    const inspectSteps = (scope, steps, runsOnPr, composite = false) => {
+      let checkoutSeen = false;
+      let onlyNamedCheckouts = Object.keys(checkoutExceptions).some(location => location.startsWith(scope + '/'));
       for (const [index, step] of steps.entries()) {
-        const { ref, repository, path: directory } = step.with ?? {};
-        const location = scope + '/' + (step.id ?? step.name ?? directory ?? index);
+        const location = scope + '/' + (step.id ?? step.name ?? step.with?.path ?? index);
         if (step.uses?.startsWith('./')) {
-          localActions.add(step.uses);
+          (runsOnPr ? prActions : localActions).add(step.uses);
         } else if (step.uses) {
-          const action = /^([\w./-]+)@[0-9a-f]{40}$/i.exec(step.uses)?.[1].toLowerCase();
-          expect(externalActions).toContain(action);
-          if (action === 'actions/checkout' &&
-              (repository !== undefined || ![undefined, '${{ github.sha }}', '${{ github.workflow_sha }}'].includes(ref))) {
-            expect(otherCheckouts[location]).toBeUndefined();
-            otherCheckouts[location] = { ref, repository, directory, if: jobCondition };
+          expect(externalActions).toContain(/^([\w./-]+)@[0-9a-f]{40}$/i.exec(step.uses)?.[1].toLowerCase());
+        }
+        if (checkout.test(step.uses ?? '')) {
+          expect(composite).toBe(false);
+          checkoutSeen = true;
+          if (runsOnPr) {
+            if (Object.hasOwn(checkoutExceptions, location)) {
+              expect(checkouts[location]).toBeUndefined();
+              checkouts[location] = checkoutSource(step);
+            } else {
+              expect({ location, source: checkoutSource(step), onlyNamedCheckouts })
+                .toEqual({ location, source: {}, onlyNamedCheckouts: false });
+              onlyNamedCheckouts = true;
+            }
           }
         }
-        if (location === signedApkDownload) {
-          // Full-suite smoke consumes only the receipt-bound pair from the signed Android build.
-          expect(downloadArtifact.test(step.uses ?? '')).toBe(true);
-          expect(jobCondition).toMatch(/^github\.event_name != 'pull_request' && /);
-          expect(step.with).toEqual({
-            name: '${{ steps.build.outputs.name }}',
-            'run-id': '${{ steps.build.outputs.run }}',
-            'github-token': '${{ github.token }}',
-            path: '${{ env.FIELDOPS_DETOX_APK_DIR }}',
-          });
-        } else {
-          expect({ location, allowed: artifactSourceAllowed(step) }).toEqual({ location, allowed: true });
+        if (!runsOnPr) continue;
+        if (downloadArtifact.test(step.uses ?? '')) {
+          expect({ location, allowed: sameRunArtifact(step) }).toEqual({ location, allowed: true });
+        }
+        if (inlineArtifactDownload(step.run)) directDownloads.push(location);
+        if (step.run || step.uses?.startsWith('./')) {
+          if (!checkoutSeen && !composite) beforeCheckout.push(location);
+          if (step['working-directory'] !== undefined) nondefaultDirectories.push(location);
+        }
+        // Inventory literal base-code reads in YAML without interpreting shell scripts.
+        const commands = shellLines(step.run ?? '')
+          .filter(line => /\bgit\b.*\bshow\b|\bnode\b.*\bbase-guard\.cjs\b/.test(line));
+        if (commands.length) {
+          expect(reads[location]).toBeUndefined();
+          reads[location] = commands;
         }
       }
     };
-    for (const file of prWorkflows) {
-      for (const [jobId, job] of Object.entries(workflows.get(file).jobs)) {
+    for (const file of files) {
+      const definition = workflows.get(file);
+      const runsOnPr = prFiles.has(file);
+      if (runsOnPr) expect(definition.defaults?.run?.['working-directory']).toBeUndefined();
+      for (const [jobId, job] of Object.entries(definition.jobs)) {
         if (job.uses) {
           // A local reusable workflow comes from the same commit as its caller.
           expect(job.uses).toMatch(/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/);
-          prWorkflows.add(path.basename(job.uses));
+          files.add(path.basename(job.uses));
+        } else {
+          if (runsOnPr) expect(job.defaults?.run?.['working-directory']).toBeUndefined();
+          inspectSteps(file + '/' + jobId, job.steps, runsOnPr);
         }
-        inspectSteps(file + '/' + jobId, job.steps ?? [], job.if);
       }
     }
-    for (const use of localActions) {
+    const inspectAction = (use, runsOnPr) => {
       expect(use).toMatch(/^\.(?:\/\.?[\w-][\w.-]*)+$/);
       const directory = path.resolve(workflowDir, '../..', use);
       const yml = path.join(directory, 'action.yml');
       const action = yaml.parse(fs.readFileSync(fs.existsSync(yml) ? yml : path.join(directory, 'action.yaml'), 'utf8'));
-      if (action.runs.using === 'composite') inspectSteps(use, action.runs.steps, undefined, true);
+      if (action.runs.using === 'composite') inspectSteps(use, action.runs.steps, runsOnPr, true);
+    };
+    for (const use of prActions) inspectAction(use, true);
+    for (const use of localActions) {
+      if (!prActions.has(use)) inspectAction(use, false);
     }
-    expect([...guardExceptions]).toEqual([]);
-    expect(otherCheckouts).toEqual({
-      // This main checkout is for cache maintenance on push and schedule only.
-      'codeql.yml/cache-maintenance/0': {
-        ref: 'refs/heads/main', if: "always() && (github.event_name == 'schedule' || github.event_name == 'push')",
-      },
-      // The pinned Auth candidate supplies the schema, configuration and locked dependencies under test.
-      'console-v2-auth-stack.yml/stack/candidate': {
-        ref: '${{ steps.pin.outputs.sha }}', directory: 'candidate', if: '${{ !github.event.pull_request.draft }}',
-      },
-      // The target base owns the verdict policy.
-      'public-ci.yml/ci-gate/verdict-checkout': {
-        ref: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}', if: 'always()',
-      },
-    });
+    expect(checkouts).toEqual(checkoutExceptions);
+    expect(reads).toEqual(baseReads);
+    expect(directDownloads).toEqual([]);
+    // These two inline verdict steps check job results and the base SHA without repository files.
+    expect(beforeCheckout.sort()).toEqual([
+      'public-ci.yml/ci-gate/Require the complete producer set',
+      'public-ci.yml/ci-gate/verdict-base',
+    ]);
+    // Both proof commands name the driver in the first checkout explicitly (asserted below).
+    expect(nondefaultDirectories).toEqual([
+      'console-v2-auth-stack.yml/stack/proof',
+      'console-v2-auth-stack.yml/stack/timeout-proof',
+    ]);
   });
 
   test('binds Auth stack proof scripts to the workflow commit', () => {
     const file = 'console-v2-auth-stack.yml';
     const { steps } = readWorkflow(file).jobs.stack;
-    expect(steps.find(step => step.with?.path === 'workflow').with.ref).toBe('${{ github.workflow_sha }}');
+    expect(steps.find(step => step.with?.path === 'workflow').with.ref).toBeUndefined();
     expect(steps.find(step => step.id === 'pin').run)
       .toContain('[[ "$(git -C workflow rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]');
     const pullRequestFields = [...workflowSource(file).matchAll(/\bgithub\.event\.pull_request(?:\.(\w+)|\[['"](\w+)['"]\])/g)]
@@ -396,7 +465,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('runs the renderer driver from the workflow tree', () => {
     const { steps } = readWorkflow('renderer-upgrade-rehearsal.yml').jobs.rehearsal;
-    expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBe('${{ github.workflow_sha }}');
+    expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBeUndefined();
     // sync-shared.js and worker bundles from the tagged release and base are subjects of the upgrade rehearsal.
     expect(steps.find(step => step.id === 'rehearse').run).toBe('node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs');
   });
@@ -512,7 +581,18 @@ unzip() { printf 'unpacked\n'; }
       + "github.event.workflow_run.event == 'workflow_dispatch' && "
       + "github.event.workflow_run.head_repository.full_name == github.repository))"
     );
-    const build = detox.jobs.detox.steps.find(step => step.id === 'build');
+    const smoke = detox.jobs.detox.steps;
+    const build = smoke.find(step => step.id === 'build');
+    const downloads = smoke.filter(step => downloadArtifact.test(step.uses ?? ''));
+    expect(downloads.map(step => ({ name: step.name, with: step.with }))).toEqual([{
+      name: 'Download signed FieldOps APK pair',
+      with: {
+        name: '${{ steps.build.outputs.name }}',
+        'run-id': '${{ steps.build.outputs.run }}',
+        'github-token': '${{ github.token }}',
+        path: '${{ env.FIELDOPS_DETOX_APK_DIR }}',
+      },
+    }]);
     expect(build.env.PRODUCER_RUN).toBe('${{ github.event.workflow_run.id }}');
     expect(build.run).toContain(
       'repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=1',
@@ -759,6 +839,8 @@ unzip() { printf 'unpacked\n'; }
       'persist-credentials': false,
     });
     expect(baseCheckout.with.ref).toBe(base.env.VERDICT_BASE);
+    expect(baseCheckout.if).toBe('${{ !cancelled() && steps.verdict-base.outcome == \'success\' }}');
+    expect(verdict.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
     expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
     expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);
     const setupNode = gate.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
@@ -792,9 +874,9 @@ unzip() { printf 'unpacked\n'; }
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)
       .toBe("env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'");
-    expect(ui.steps.at(-2).if)
+    expect(ui.steps.at(-1).if)
       .toBe("${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}");
-    expect(ui.steps.at(-2)['continue-on-error']).toBeUndefined();
+    expect(ui.steps.at(-1)['continue-on-error']).toBeUndefined();
   });
 
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {

@@ -36,11 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         env:
           # Use full analysis to avoid saving an overlay-base cache for every main commit.
@@ -51,11 +47,6 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
         with:
           category: /language:${{ matrix.language }}
-      - name: Guard source checkout
-        if: always()
-        shell: bash
-        run: >-
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   cache-maintenance:
     name: Cap Actions cache usage

@@ -69,9 +69,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - &restore_sdk_emulator
         name: Restore pinned Android SDK emulator archive
         id: sdk_emulator
@@ -268,11 +265,6 @@ jobs:
           path: ${{ runner.temp }}/fieldops-emulator.log
           retention-days: 1
           if-no-files-found: ignore
-      - name: Guard source checkout
-        if: always()
-        shell: bash
-        run: >-
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi
 
   fixture-detox:
     name: FieldOps Android persisted writes
@@ -290,9 +282,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - *restore_sdk_emulator
       - *restore_sdk_system_image
       - name: Restore pinned Android SDK platform archive
@@ -389,8 +378,3 @@ jobs:
         if: always() && steps.backend.outcome != 'skipped'
         run: node scripts/ci-hosted/disposable-backend.cjs stop
       - *upload_emulator_log
-      - name: Guard source checkout
-        if: always()
-        shell: bash
-        run: >-
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi

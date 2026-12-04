@@ -12,7 +12,6 @@ name: Renderer upgrade rehearsal
       - '.github/workflows/renderer-upgrade-rehearsal.yml'
       - 'config/ci/hosted-integration-images.json'
       - 'scripts/ci-hosted/renderer-upgrade-rehearsal.cjs'
-      - 'scripts/ci-hosted/checkout-tree.sh'
 
 permissions:
   contents: read
@@ -32,12 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/scripts/ci-hosted/checkout-tree.sh" record .
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -56,8 +51,3 @@ jobs:
           path: ${{ runner.temp }}/renderer-upgrade.json
           if-no-files-found: error
           retention-days: 7
-      - name: Guard source checkout
-        if: always()
-        shell: bash
-        run: >-
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify .; fi

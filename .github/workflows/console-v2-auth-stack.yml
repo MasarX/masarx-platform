@@ -6,7 +6,6 @@ name: Console V2 Auth stack proof
     paths:
       - '.github/workflows/console-v2-auth*.yml'
       - 'scripts/ci-hosted/console-v2-auth-qualification.cjs'
-      - 'scripts/ci-hosted/checkout-tree.sh'
       - 'scripts/ci-hosted/backend.cjs'
       - 'scripts/ci-hosted/docker-images.cjs'
       - 'scripts/ci-hosted/images.cjs'
@@ -40,12 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.workflow_sha }}
           path: workflow
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/workflow/scripts/ci-hosted/checkout-tree.sh" record workflow
       - name: Read the qualification's exact candidate pin
         id: pin
         shell: bash
@@ -61,9 +56,6 @@ jobs:
           ref: ${{ steps.pin.outputs.sha }}
           path: candidate
           persist-credentials: false
-      - name: Record source checkout
-        shell: bash
-        run: bash "$GITHUB_WORKSPACE/workflow/scripts/ci-hosted/checkout-tree.sh" record candidate
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: candidate/.nvmrc
@@ -120,8 +112,3 @@ jobs:
           path: ${{ runner.temp }}/console-auth-timeout/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
           if-no-files-found: error
           retention-days: 1
-      - name: Guard source checkout
-        if: always()
-        shell: bash
-        run: >-
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then bash "$RUNNER_TEMP/checkout-tree/guard.sh" verify workflow candidate; fi
