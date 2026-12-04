@@ -307,7 +307,6 @@ assert.equal(prAdmission.planned, 11);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
-  './.github/workflows/public-ci.yml': 17,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-deploy-bug.yml': 1,
@@ -333,7 +332,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, push: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 

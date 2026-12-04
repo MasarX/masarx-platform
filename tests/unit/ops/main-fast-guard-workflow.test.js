@@ -8,7 +8,7 @@ const workflow = yaml.parse(fs.readFileSync(workflowPath, 'utf8'));
 describe('main fast guard', () => {
   test('coalesces every main push without joining other workflow triggers', () => {
     expect(workflow.on).toEqual({ push: { branches: ['main'] } });
-    expect(workflow.concurrency).toEqual({ group: 'main-fast-guard', 'cancel-in-progress': true });
+    expect(workflow.concurrency).toEqual({ group: 'main-fast-guard-${{ github.ref }}', 'cancel-in-progress': true });
     expect(workflow.permissions).toEqual({ contents: 'read' });
   });
 

@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: main-fast-guard
+  group: main-fast-guard-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
