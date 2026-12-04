@@ -88,6 +88,10 @@ function relativeFile(file, root) {
 function milliseconds(value) {
   return Number.isFinite(value) ? value : null;
 }
+function suiteRuntimeMs({ startTime, endTime }) {
+  // Jest 29 assigns the same report-time timestamp to skipped suites and suites with execution errors.
+  return Number.isFinite(startTime) && Number.isFinite(endTime) && endTime > startTime ? endTime - startTime : null;
+}
 function resultDetails(report, verdict, result, root) {
   const snapshot = report?.snapshot || {};
   const suites = Array.isArray(report?.testResults) ? report.testResults : [];
@@ -101,20 +105,15 @@ function resultDetails(report, verdict, result, root) {
       uncheckedKeysByFile: (snapshot.uncheckedKeysByFile || []).map(row => ({ file: relativeFile(row.filePath, root), keys: (row.keys || []).map(key => sanitize(key)) })) },
     duplicateIdentities: [...(verdict?.duplicates || [])],
     suites: suites.map(suite => {
-      const start = milliseconds(suite.startTime);
-      const end = milliseconds(suite.endTime);
+      const runtime = suiteRuntimeMs(suite);
       const failedWithoutFailedTests = suite.status === 'failed' && !suite.assertionResults?.some(test => test.status === 'failed');
-      // Jest 29 JSON omits runtime and gives skipped or load-error suites placeholder timestamps.
-      const hasMeasuredTimes = !suite.testExecError && !failedWithoutFailedTests && suite.status !== 'skipped'
-        && start !== null && end !== null;
       return {
         file: relativeFile(suite.name, root), status: suite.status,
         failureMessage: sanitize(suite.message || suite.failureMessage || ''),
-        suiteLoadError: suite.testExecError ? sanitize(suite.testExecError.stack || suite.testExecError.message || String(suite.testExecError))
-          : failedWithoutFailedTests ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
-        runtime: hasMeasuredTimes ? end - start : null,
-        start: hasMeasuredTimes ? start : null,
-        end: hasMeasuredTimes ? end : null,
+        suiteLoadError: failedWithoutFailedTests ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
+        runtime,
+        start: runtime === null ? null : suite.startTime,
+        end: runtime === null ? null : suite.endTime,
         tests: (suite.assertionResults || []).map(test => ({
           id: identity(path.relative(root, suite.name).split(path.sep).join('/'), test.fullName),
           fullName: sanitize(test.fullName), status: test.status,
@@ -210,4 +209,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (error) { console.error(sanitize(error.message)); process.exitCode = 1; }
 }
-module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, expectedForFiles, relativeFile, resultDetails };
+module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };

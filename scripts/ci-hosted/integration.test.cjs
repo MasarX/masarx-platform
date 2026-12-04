@@ -188,6 +188,8 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
     throw failure;
   }, () => 1234, raw);
   assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: 10 }]);
+  report.testResults[0].endTime = report.testResults[0].startTime;
+  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: null }]);
   failure.failure.timeout = true;
   await assert.rejects(invoke, failure);
   failure.failure.timeout = false;

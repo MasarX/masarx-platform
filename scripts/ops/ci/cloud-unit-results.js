@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { suiteRuntimeMs } = require('../../ci-hosted/jest.cjs');
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
@@ -21,7 +22,9 @@ function junit(results, errors = []) {
       return `<testcase classname="${xml(suite.name)}" name="${xml(test.fullName)}" time="${(test.duration || 0) / 1000}">${detail}</testcase>`;
     });
     if (runtimeError) body.push(`<testcase name="suite execution"><error>${xml(suite.message)}</error></testcase>`);
-    return `<testsuite name="${xml(suite.name)}" tests="${cases.length + Number(runtimeError)}" failures="${failures}" errors="${Number(runtimeError)}" skipped="${skipped}" time="${Math.max(0, (suite.endTime || 0) - (suite.startTime || 0)) / 1000}">${body.join('')}</testsuite>`;
+    const runtime = suiteRuntimeMs(suite);
+    const time = runtime === null ? '' : ` time="${runtime / 1000}"`;
+    return `<testsuite name="${xml(suite.name)}" tests="${cases.length + Number(runtimeError)}" failures="${failures}" errors="${Number(runtimeError)}" skipped="${skipped}"${time}>${body.join('')}</testsuite>`;
   });
   if (errors.length) suites.push(`<testsuite name="shard integrity" tests="${errors.length}" failures="${errors.length}">${errors.map(error => `<testcase name="result contract"><failure>${xml(error)}</failure></testcase>`).join('')}</testsuite>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>${suites.join('')}</testsuites>\n`;
