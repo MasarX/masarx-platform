@@ -222,6 +222,8 @@ for (const [expected, files] of [
     'docs/marketing/landing-v2/index.html', 'scripts/frontend/serve-landing.js',
     'scripts/frontend/build-landing.js', 'scripts/frontend/design-speed-budgets.cjs',
     'tests/landing-e2e/synthetic.spec.ts', 'playwright.landing.config.ts',
+    'tests/e2e/fieldops-e2e-detox/fixture.e2e.js', 'tests/fieldops-e2e/synthetic.js',
+    'playwright.fieldops.config.ts',
     'tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js',
   ]],
   [allLightChecks, [
@@ -230,7 +232,6 @@ for (const [expected, files] of [
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
-    'tests/e2e/fieldops-e2e-detox/fixture.e2e.js', 'tests/fieldops-e2e/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
     'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',

@@ -28,7 +28,7 @@ it("renders all six fallback columns and escaped text without map policy", async
   const view = renderWithIntl(await TrackingMapPage(props));
   expect(screen.getByTestId("console-tracking-map-ready")).toBeInTheDocument();
   expect(screen.getAllByRole("columnheader")).toHaveLength(6);
-  expect(screen.getByRole("table")).toHaveAccessibleName("Shipment locations — 1 locations on this page");
+  expect(screen.getByRole("table")).toHaveAccessibleName("Shipment locations — 1 location on this page");
   expect(screen.getByText("<script>x</script>")).toBeInTheDocument();
   expect(view.container.querySelector("script")).toBeNull();
   expect(policy).not.toHaveBeenCalled();

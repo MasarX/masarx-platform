@@ -186,7 +186,9 @@ test.describe("portal onboarding readiness", () => {
       ).first();
       await expect(findingsSummary).toBeVisible();
       await expect(findingsSummary).toContainText(
-        `${blockingFindings.length} onboarding readiness blocker(s) remain for this scope.`,
+        blockingFindings.length === 1
+          ? "1 onboarding readiness blocker remains for this scope."
+          : `${blockingFindings.length} onboarding readiness blockers remain for this scope.`,
       );
       for (const finding of blockingFindings.slice(0, 2)) {
         if (finding.message) {

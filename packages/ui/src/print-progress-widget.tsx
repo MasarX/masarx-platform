@@ -165,8 +165,7 @@ export function resolvePrintProgressWidgetStateLabel(
 
 export function resolvePrintProgressWidgetTitle(selectionCount: number) {
   const t = createUiTranslator("ui.resourceActions");
-  if (selectionCount === 1) return t("printProgress.titleSingle");
-  return t("printProgress.titleMulti", { count: selectionCount });
+  return t("printProgress.selectionTitle", { count: selectionCount });
 }
 
 export function resolvePrintProgressWidgetHelperText(params: {
