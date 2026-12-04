@@ -1,7 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL TIME ZONE 'UTC';
-
 SELECT no_plan();
 
 CREATE FUNCTION pg_temp.fieldops_stop_state_matrix() RETURNS SETOF TEXT
@@ -15,6 +14,7 @@ DECLARE
   other_driver UUID := gen_random_uuid();
   foreign_driver UUID := gen_random_uuid();
   dispatcher UUID := gen_random_uuid();
+  supervisor UUID := gen_random_uuid();
   run UUID := gen_random_uuid();
   skipped_run UUID := gen_random_uuid();
   shipment UUID;
@@ -39,21 +39,19 @@ BEGIN
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
   SELECT id, tenant, id || '@example.test', 'Stop fixture', user_type, 'active', 'tenant'
   FROM (VALUES (driver, org, 'fieldops_money_driver'), (other_driver, org, 'driver'),
-    (foreign_driver, other_org, 'driver'), (dispatcher, org, 'ops_admin')) a(id, tenant, user_type);
+    (foreign_driver, other_org, 'driver'), (dispatcher, org, 'ops_admin'), (supervisor, org, 'driver')) a(id, tenant, user_type);
   INSERT INTO public.clients (id, organization_id, name, slug, status)
   VALUES (client, org, 'Fixture client', 'pgt-closeout-' || client, 'active');
   INSERT INTO public.branches (id, organization_id, name, code, timezone)
   VALUES (branch, org, 'Fixture branch', 'PGT-' || left(branch::text, 8), 'UTC');
-
-  PERFORM public.provision_rbac_roles_from_templates_v1(org, ARRAY['driver'], driver);
+  PERFORM public.provision_rbac_roles_from_templates_v1(org, ARRAY['driver', 'supervisor'], driver);
   INSERT INTO public.rbac_roles (organization_id, key, name) VALUES (org, 'dispatcher', 'Dispatcher');
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
   SELECT org, a.id, r.id
-  FROM (VALUES (driver, 'driver'), (other_driver, 'driver'), (dispatcher, 'dispatcher')) a(id, role_key)
+  FROM (VALUES (driver, 'driver'), (other_driver, 'driver'), (dispatcher, 'dispatcher'), (supervisor, 'supervisor')) a(id, role_key)
   JOIN public.rbac_roles r ON r.organization_id = org AND r.key = a.role_key;
   INSERT INTO public.mobile_v2_active_role (user_id, organization_id, role_key)
-  VALUES (dispatcher, org, 'dispatcher');
-
+  VALUES (dispatcher, org, 'dispatcher'), (supervisor, org, 'supervisor');
   policy := public.resolve_settings_merged('access_control_policy', 'tenant', org);
   SELECT version INTO STRICT policy_schema FROM public.schema_registry
   WHERE category = 'access_control_policy' AND is_active ORDER BY version DESC LIMIT 1;
@@ -62,13 +60,10 @@ BEGIN
   policy := jsonb_set(policy, '{assignments}', (policy->'assignments') || jsonb_build_object(
     'user_id', COALESCE(policy #> '{assignments,user_id}', '{}') || jsonb_build_object(dispatcher::text, '["closeout_reader"]'::jsonb)));
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', org, policy, policy_schema, 'Stop closeout fixture');
-
-  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date)
-  VALUES (run, org, branch, driver, 'in_progress', scan_at::date),
-    (gen_random_uuid(), org, branch, other_driver, 'in_progress', scan_at::date);
-
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, ended_at)
-  VALUES (skipped_run, org, branch, driver, 'completed', recorded_at::date, recorded_at);
+  VALUES (run, org, branch, driver, 'in_progress', scan_at::date, NULL),
+    (gen_random_uuid(), org, branch, other_driver, 'in_progress', scan_at::date, NULL),
+    (skipped_run, org, branch, driver, 'completed', recorded_at::date, recorded_at);
 
   FOR fixture IN SELECT * FROM (VALUES
     ('pending', 'open', NULL, NULL, NULL), ('done', 'delivered', 'delivered', NULL, NULL),
@@ -103,7 +98,6 @@ BEGIN
         CASE WHEN fixture.state IN ('delivered', 'partial') THEN 'delivered' ELSE 'pending' END,
         CASE WHEN fixture.state IN ('delivered', 'partial') THEN recorded_at END),
       (sibling, shipment, org, client, 2, tracking || ':2', 'pending', NULL);
-
     IF fixture.state = 'skipped' THEN
       UPDATE public.route_runs SET metadata = jsonb_build_object(
         'route_closeout', jsonb_build_object('remaining_stop_ids', jsonb_build_array(stop))) WHERE id = skipped_run;
@@ -145,8 +139,7 @@ BEGIN
     (driver, 'driver', 'authenticated', TRUE), (dispatcher, 'dispatcher', 'authenticated', TRUE),
     (other_driver, 'other route', 'authenticated', FALSE), (foreign_driver, 'other tenant', 'authenticated', FALSE),
     (NULL::uuid, 'anonymous', 'anon', FALSE)
-  ) a(id, label, db_role, can_read)
-  LOOP
+  ) a(id, label, db_role, can_read) LOOP
     PERFORM set_config('request.jwt.claim.sub', COALESCE(actor.id::text, ''), true);
     PERFORM set_config('request.jwt.claim.role', actor.db_role, true);
     PERFORM set_config('request.jwt.claims', jsonb_strip_nulls(jsonb_build_object(
@@ -154,10 +147,8 @@ BEGIN
       'organization_id', CASE WHEN actor.id = foreign_driver THEN other_org WHEN actor.id IS NOT NULL THEN org END,
       'access_scope_type', CASE WHEN actor.id IS NOT NULL THEN 'tenant' END))::text, true);
     EXECUTE format('SET LOCAL ROLE %I', actor.db_role);
-
     FOR fixture IN SELECT * FROM jsonb_to_recordset(cases)
-      f(id UUID, state TEXT, reason_code TEXT, closed_at TEXT, box UUID, source TEXT)
-    LOOP
+      f(id UUID, state TEXT, reason_code TEXT, closed_at TEXT, box UUID, source TEXT) LOOP
       IF NOT actor.can_read THEN
         RETURN NEXT throws_ok(format('SELECT api.resolve_fieldops_stop_detail_v1(%L)', fixture.id),
           '42501', NULL, actor.label || ' cannot read ' || fixture.state || ' stop or parcels');
@@ -221,9 +212,20 @@ BEGIN
     END LOOP;
     RESET ROLE;
   END LOOP;
+
+  PERFORM set_config('request.jwt.claim.sub', supervisor::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', supervisor, 'role', 'authenticated')::text, true);
+  FOR fixture IN SELECT * FROM (VALUES ('clarify', TRUE), ('approve', FALSE), ('reject', FALSE)) f(action, visible) LOOP
+    INSERT INTO public.route_runs (organization_id, status) VALUES (org, 'pending_review') RETURNING id INTO run;
+    SET LOCAL ROLE authenticated;
+    PERFORM api.submit_fieldops_supervisor_decision_v1('run:' || run, fixture.action, 'Review fixture', gen_random_uuid());
+    RETURN NEXT is(EXISTS (SELECT 1 FROM api.resolve_fieldops_tasks_v1('supervisor') t
+      WHERE t.task_id = 'run:' || run), fixture.visible, 'Supervisor task visibility after ' || fixture.action);
+    RESET ROLE;
+  END LOOP;
 END;
 $test$;
-
 SELECT ok(NOT has_function_privilege('anon', 'api.resolve_fieldops_tasks_v1(text,jsonb)', 'EXECUTE'),
   'Anonymous callers cannot read the task list');
 SELECT * FROM pg_temp.fieldops_stop_state_matrix();
