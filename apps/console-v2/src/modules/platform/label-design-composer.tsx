@@ -8,7 +8,7 @@ import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
-import { fillNodes, useI18n } from '@/lib/i18n';
+import { fillNodes, resolveIntlLocale, useI18n } from '@/lib/i18n';
 import {
   useCreateLabelDesignDraft,
   useDeleteLabelDesignerAsset,
@@ -241,8 +241,8 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const { locale, fmtList } = useI18n();
-  const t = createUiTranslator('ui.labelDesigner.studio', { locale });
+  const { locale, fmtList, fmtNumber } = useI18n();
+  const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
   const validateDraft = useValidateLabelDesignDraft();
@@ -729,7 +729,7 @@ export function LabelDesignComposer({
                 size="xs"
               />
               {publishedReadback.version ? (
-                <Chip label={t('version', { version: publishedReadback.version })} size="xs" />
+                <Chip label={t('version', { version: fmtNumber(publishedReadback.version) })} size="xs" />
               ) : null}
             </>
           ) : null}
@@ -761,8 +761,8 @@ export function LabelDesignComposer({
           {visualSummary ? (
             <>
               <Chip label={t('template', { key: visualSummary.templateKey })} size="xs" />
-              <Chip label={t('blocks', { count: visualSummary.blocks.length })} size="xs" />
-              <Chip label={t('assets', { count: visualSummary.assetsCount })} size="xs" />
+              <Chip label={t('blocks', { count: fmtNumber(visualSummary.blocks.length) })} size="xs" />
+              <Chip label={t('assets', { count: fmtNumber(visualSummary.assetsCount) })} size="xs" />
             </>
           ) : null}
         </div>
@@ -791,6 +791,7 @@ export function LabelDesignComposer({
           draftEditorError={error}
           fieldCatalogJson={fieldCatalogJson}
           assets={availableAssets}
+          formatNumber={fmtNumber}
           onDraftSelection={selectSharedDraft}
           onDraftNameChange={setDraftName}
           onLabelTypeChange={changeLabelType}

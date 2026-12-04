@@ -108,6 +108,7 @@ async function waitForWorkflowRunTerminal(queryable, workflowRunId, options = {}
     }
 
     const sleepMs = Math.max(1, resolveSleepMs(pollIntervalMs, lastProgress));
+    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the expected workflow run state.
     await delay(Math.min(sleepMs, remainingMs), undefined, { ref: false });
   }
 

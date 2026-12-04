@@ -6,9 +6,9 @@ const messages: CatalogShape<typeof English> = {
   dispatch: {
     listSeparator: '، ',
     loadScan: {
-      duplicateCount: 'مكرر ×{n}',
+      duplicateCount: { other: 'مكرر ×{count}' },
       duplicate: 'مكرر',
-      scannedCount: 'ممسوح ×{n}',
+      scannedCount: { other: 'ممسوح ×{count}' },
       scanned: 'ممسوح',
       unexpected: 'غير متوقع',
       missing: 'مفقود',
