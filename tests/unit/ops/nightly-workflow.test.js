@@ -155,11 +155,12 @@ test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a boun
 });
 
 test.each([
-  ['nightly', 'Nightly full suite failed', '<!-- masarx-nightly-full-suite-failure -->', undefined],
-  ['renderer-upgrade-rehearsal', 'Renderer upgrade rehearsal failed',
+  ['nightly', 'the jobs read fails', 'Nightly full suite failed', '<!-- masarx-nightly-full-suite-failure -->', undefined],
+  ['renderer-upgrade-rehearsal', 'the jobs read fails', 'Renderer upgrade rehearsal failed',
     '<!-- masarx-renderer-upgrade-rehearsal-failure -->', undefined],
-  ['nightly', 'Nightly full suite failed', '<!-- masarx-nightly-full-suite-failure -->', { jobs: ['invalid-job'] }],
-])('reports %s when job details are unavailable', (file, title, marker, jobs) => {
+  ['nightly', 'job details are malformed', 'Nightly full suite failed',
+    '<!-- masarx-nightly-full-suite-failure -->', { jobs: ['invalid-job'] }],
+])('reports %s when %s', (file, _scenario, title, marker, jobs) => {
   const result = reportScheduledFailure(`.github/workflows/${file}.yml`, jobs, []);
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('repos/example/repo/issues\n');

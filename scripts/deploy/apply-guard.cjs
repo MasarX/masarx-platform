@@ -8,6 +8,7 @@ const legacyDeploy = 'Apply migrations and deploy registered edge functions';
 const defaultHistoryDays = '30';
 const deploymentBranches = ['main', 'dev'];
 const devWorkflow = 'deploy.yml';
+const activeStatuses = ['queued', 'in_progress', 'waiting', 'pending', 'requested'];
 const shaPattern = /^[0-9a-f]{40}$/;
 class HistoryLimitError extends Error {}
 
@@ -67,7 +68,7 @@ async function mainTip(get) {
   return tip;
 }
 
-async function* databaseJobs(get, env, run, isTag, latestCompletedAt) {
+async function* databaseApplies(get, env, run, isTag, latestCompletedAt) {
   const { id, run_attempt: currentAttempt } = run;
   const ownRun = String(id) === env.GITHUB_RUN_ID;
   const attemptLimit = ownRun ? Number(env.GITHUB_RUN_ATTEMPT) - 1 : currentAttempt;
@@ -82,6 +83,12 @@ async function* databaseJobs(get, env, run, isTag, latestCompletedAt) {
     throw new Error(`Invalid ${environment} deploy run identity`);
   }
   const incompleteHistory = `Incomplete ${environment} database check history`;
+  const unknownApply = reason => {
+    // The last update of a completed run bounds when any of its jobs could have finished.
+    const completedAt = Date.parse(run.updated_at);
+    if (run.status !== 'completed' || !Number.isFinite(completedAt)) throw new Error(reason);
+    return { conclusion: 'incomplete', completedAt, reason };
+  };
   const readChecks = async name => {
     const query = `check_name=${encodeURIComponent(name)}&filter=all&per_page=100`;
     const result = await get(`/check-suites/${suite}/check-runs?${query}`, 1);
@@ -99,27 +106,32 @@ async function* databaseJobs(get, env, run, isTag, latestCompletedAt) {
 
   // A workflow can fail after a successful database apply. Read the database check across every attempt.
   const checks = await readChecks(checkName);
-  if (checks.length === 0 && run.status === 'completed'
-      && (currentAttempt > 1 || !['cancelled', 'skipped'].includes(run.conclusion))) {
+  if (checks.length === 0) {
+    if (currentAttempt === 1 && activeStatuses.includes(run.status)) return;
+    if (run.status === 'completed' && currentAttempt === 1
+        && ['cancelled', 'skipped', 'startup_failure'].includes(run.conclusion)) return;
     // Tag verification can skip the reusable deploy job before GitHub creates any of its child checks.
-    if (isTag) {
+    if (isTag && run.status === 'completed') {
       const callers = await readChecks('deploy');
       if (new Set(callers.map(check => check.id)).size === currentAttempt && callers.length === currentAttempt
           && callers.every(check => check.status === 'completed' && check.conclusion === 'skipped')) return;
     }
-    throw new Error(incompleteHistory);
+    yield unknownApply(incompleteHistory);
+    return;
   }
 
   for (const check of checks) {
-    if (run.status !== 'completed' && ['queued', 'in_progress', 'waiting', 'pending', 'requested'].includes(check.status)) {
-      continue;
-    }
+    if (run.status !== 'completed' && activeStatuses.includes(check.status)) continue;
     if (check.status !== 'completed' || typeof check.conclusion !== 'string') {
-      throw new Error(`Unknown ${environment} database check result`);
+      yield unknownApply(`Unknown ${environment} database check result`);
+      continue;
     }
     if (check.conclusion === 'skipped') continue;
     const completedAt = Date.parse(check.completed_at);
-    if (!Number.isFinite(completedAt)) throw new Error('Invalid database completion time');
+    if (!Number.isFinite(completedAt)) {
+      yield unknownApply('Invalid database completion time');
+      continue;
+    }
     if (completedAt < latestCompletedAt) continue;
 
     const job = await get(`/actions/jobs/${check.id}`, 1);
@@ -129,7 +141,26 @@ async function* databaseJobs(get, env, run, isTag, latestCompletedAt) {
         || job.run_attempt < 1 || job.run_attempt > currentAttempt) {
       throw new Error(`${environment} database job does not match its check`);
     }
-    if (job.run_attempt <= attemptLimit) yield job;
+    if (job.run_attempt > attemptLimit) continue;
+    if ([null, 0].includes(job.runner_id) && [null, ''].includes(job.runner_name)
+        && Array.isArray(job.steps) && job.steps.length === 0) continue;
+
+    // Missing or malformed step records cannot rule out an apply attempt or confirm that it finished.
+    const steps = Array.isArray(job.steps) && job.steps.length && job.steps.every(step => typeof step?.name === 'string')
+      ? job.steps : undefined;
+    const marker = steps?.find(step => step.name === attemptMarker);
+    const completion = steps?.find(step => step.name === completionMarker);
+    const legacy = steps?.find(step => step.name === legacyDeploy);
+    // Cancellation can prevent the marker from running after the combined step starts.
+    const attempted = !steps || ['success', 'cancelled', 'timed_out'].includes(legacy?.conclusion)
+      || marker?.conclusion === 'success' || (!marker && legacy?.conclusion === 'failure');
+    const completed = completion?.conclusion === 'success';
+    if (!attempted && !completed) continue;
+
+    // Older runs with identified apply steps have only the combined job conclusion as evidence.
+    const incomplete = completion || !steps;
+    const conclusion = completed ? 'success' : (incomplete ? 'incomplete' : job.conclusion);
+    yield { conclusion, completedAt };
   }
 }
 
@@ -190,28 +221,11 @@ async function evaluate(get, env, record) {
     for await (const run of pages(get, `${workflow}?${branchFilter}created=${created}`, 'workflow_runs')) {
       // A completed run cannot contain a job that finished after the run was updated.
       if (latest && run.status === 'completed' && Date.parse(run.updated_at) < latest.completedAt) continue;
-      for await (const job of databaseJobs(get, env, run, isTag, latest?.completedAt)) {
-        if (job.conclusion === 'cancelled' && [null, 0].includes(job.runner_id)
-            && [null, ''].includes(job.runner_name) && Array.isArray(job.steps) && job.steps.length === 0) continue;
-        // Missing step data cannot rule out an apply attempt or confirm that it finished.
-        const steps = Array.isArray(job.steps) && job.steps.length ? job.steps : undefined;
-        const marker = steps?.find(step => step.name === attemptMarker);
-        const completion = steps?.find(step => step.name === completionMarker);
-        const legacy = steps?.find(step => step.name === legacyDeploy);
-        // Cancellation can prevent the marker from running after the combined step starts.
-        const attempted = !steps || ['success', 'cancelled', 'timed_out'].includes(legacy?.conclusion)
-          || marker?.conclusion === 'success' || (!marker && legacy?.conclusion === 'failure');
-        const completed = completion?.conclusion === 'success';
-        if (!attempted && !completed) continue;
-
-        // Older runs with identified apply steps have only the combined job conclusion as evidence.
-        const incomplete = completion || !steps;
-        const conclusion = completed ? 'success' : (incomplete ? 'incomplete' : job.conclusion);
-        const completedAt = Date.parse(job.completed_at);
-        if (!Number.isFinite(completedAt)) throw new Error('Invalid database completion time');
+      for await (const apply of databaseApplies(get, env, run, isTag, latest?.completedAt)) {
+        const { conclusion, completedAt } = apply;
         if (!latest || completedAt > latest.completedAt ||
             (completedAt === latest.completedAt && conclusion !== 'success')) {
-          latest = { id: run.id, conclusion, completedAt };
+          latest = { id: run.id, ...apply };
         }
       }
     }
@@ -221,6 +235,7 @@ async function evaluate(get, env, record) {
   } else if (latest.conclusion === 'success') {
     record(`G2: previous apply at run ${latest.id} concluded success`);
   } else {
+    if (latest.reason) record(`G2: ${latest.reason} at run ${latest.id}`);
     const rearmed = isTag ? env.DB_REARMED_AT : env.DEV_DB_REARMED_AT;
     const rearmedAt = Date.parse(rearmed);
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(rearmed ?? '') ||

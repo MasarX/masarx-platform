@@ -78,6 +78,7 @@ function githubFetch(devConclusion, stgConclusion, jobOverride = {}) {
       const run = history.find(row => row.id + 10 === Number(suite));
       expect(searchParams.get('check_name')).toBe(run.name);
       expect(searchParams.get('filter')).toBe('all');
+      if (run.conclusion === 'startup_failure') return Response.json({ total_count: 0, check_runs: [] });
       const { id, head_sha, name, status, conclusion, completed_at } = jobFor(run);
       return Response.json({ total_count: 1, check_runs: [{
         id, head_sha, name, status, conclusion, completed_at,
@@ -131,15 +132,26 @@ test('DEV history ignores staging and retains its exact push output under tag-on
 
 test('staging fails closed when a database job does not match its check', async () => {
   const fetchRequest = githubFetch('success', 'success', { run_id: 1 });
-  await expect(guard({ ...env, ...stgEnv }, fetchRequest)).resolves.toBe(1);
+  await expect(guard({ ...env, ...stgEnv, DB_REARMED_AT: daysAgo(1) }, fetchRequest)).resolves.toBe(1);
   expect(summary()).toContain('staging database job does not match its check');
   expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
 });
 
 test.each([
-  ['skipped', 0, 'G2: no previous apply found'],
-  ['failure', 1, 'Incomplete staging database check history'],
-])('handles a failed tag verification when the deploy caller is %s', async (conclusion, status, decision) => {
+  ['a failed job without a runner', 'failure', { runner_id: 0, runner_name: '', steps: [] }],
+  ['a startup failure before jobs were created', 'startup_failure', {}],
+])('staging ignores %s', async (_label, conclusion, jobOverride) => {
+  const fetchRequest = githubFetch('success', conclusion, jobOverride);
+  await expect(guard({ ...env, ...stgEnv }, fetchRequest)).resolves.toBe(0);
+  expect(summary()).toContain('G2: no previous apply found');
+  expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
+});
+
+test.each([
+  ['skipped', undefined, 0, 'G2: no previous apply found'],
+  ['failure', undefined, 1, 'G2: previous apply failed at run 2; re-arm required'],
+  ['failure', daysAgo(1), 0, 'G2: re-armed after run 2'],
+])('handles a failed tag verification with a %s caller and re-arm %s', async (conclusion, rearmedAt, status, decision) => {
   const baseFetch = githubFetch('success', 'failure');
   const fetchRequest = jest.fn(async url => {
     const { pathname, searchParams } = new URL(url);
@@ -153,8 +165,9 @@ test.each([
       app: { slug: 'github-actions' }, check_suite: { id: 12 },
     }] });
   });
-  await expect(guard({ ...env, ...stgEnv }, fetchRequest)).resolves.toBe(status);
+  await expect(guard({ ...env, ...stgEnv, DB_REARMED_AT: rearmedAt }, fetchRequest)).resolves.toBe(status);
   expect(summary()).toContain(decision);
+  expect(summary().includes('Incomplete staging database check history')).toBe(conclusion === 'failure');
   expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(status === 0);
 });
 
