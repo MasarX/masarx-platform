@@ -217,6 +217,7 @@ interface DispatchRefreshSnapshot {
 export function routeStopLoadScanStatus(
   stop: Pick<RouteStopRow, 'load_scan_count' | 'load_scan_status' | 'last_load_scanned_at'>,
   t: Translate = englishT,
+  tCount: ReturnType<typeof useI18n>['tCount'] = (path, count) => fill(t(`${path}.other`), { count }),
 ): { label: string; tone: ChipKind; scannedAt: string | null } {
   const count = Number(stop.load_scan_count ?? 0);
   const rawStatus = String(stop.load_scan_status ?? '').trim().toLowerCase();
@@ -224,10 +225,10 @@ export function routeStopLoadScanStatus(
   const last = stop.last_load_scanned_at ?? null;
 
   if (rawStatus.includes('duplicate')) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.duplicateCount'), { n: count }) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
   }
   if (rawStatus.includes('scanned') || rawStatus.includes('clear') || count > 0) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.scannedCount'), { n: count }) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
   }
   if (rawStatus.includes('unexpected')) {
     return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', scannedAt: last };
@@ -1314,7 +1315,7 @@ const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
   const fieldId = useId();
-  const { t, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
   const { scope, user } = useIdentity();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
@@ -2699,7 +2700,7 @@ export function DispatchModule() {
           .sort((a, b) => a.sequence_order - b.sequence_order)
           .map((stop) => {
             const shipment = activeShipmentCodById.get(stop.shipment_id);
-            const scan = routeStopLoadScanStatus(stop, t);
+            const scan = routeStopLoadScanStatus(stop, t, tCount);
             return (
               <div
                 key={stop.id}
@@ -4108,7 +4109,7 @@ export function DispatchModule() {
                             departureConfirmedAt: activeDepartureConfirmedAt,
                             pending: transitionTaskMutation.isPending,
                           }, t);
-                          const loadScan = routeStopLoadScanStatus(s, t);
+                          const loadScan = routeStopLoadScanStatus(s, t, tCount);
                           const deliveryOption = routeStopDeliveryOption(s, t);
                           const start = s.planned_window_start_at
                             ? fmtTime(s.planned_window_start_at, HOUR_MINUTE)

@@ -42,6 +42,7 @@ async function queryWithRetry(runner, text, values, options = {}) {
       if (attempt >= maxAttempts || !isRetryablePolicyError(err)) {
         throw err;
       }
+      // eslint-disable-next-line no-restricted-syntax -- Back off between the bounded policy request attempts.
       await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
     }
   }
