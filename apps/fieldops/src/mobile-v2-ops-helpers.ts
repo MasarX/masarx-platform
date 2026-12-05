@@ -46,6 +46,37 @@ export function formatMobileV2Currency(
   return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
 }
 
+/** Isolate a mixed-direction display value from the surrounding text. */
+export function isolateFieldOpsValue(value: string): string {
+  return "\u2068" + value + "\u2069";
+}
+
+/** Short form of a saved decision or photo ID. */
+export function shortFieldOpsId(value: string): string {
+  return value.length <= 8 ? value : value.slice(0, 8);
+}
+
+/**
+ * State label and decision line of a saved cash drop. The cash drop and COD
+ * ledger screens show the same record, so both resolve it here. Each screen
+ * passes its own time text until #1653 settles the time format.
+ */
+export function resolveSavedCashDropLines(
+  drop: { readonly state: string; readonly decisionLogId: string },
+  time: string,
+  locale?: string,
+): { readonly state: string; readonly decision: string } {
+  const copy = getStrings(resolveLocaleCode(locale)).codLedgerCard;
+  return {
+    state: Object.hasOwn(copy.handoffStates, drop.state)
+      ? copy.handoffStates[drop.state as keyof typeof copy.handoffStates]
+      : copy.savedState,
+    decision: copy.decisionSaved
+      .replace("{id}", () => shortFieldOpsId(drop.decisionLogId))
+      .replace("{time}", () => time),
+  };
+}
+
 /**
  * Four places cover ISO currency minor units without displaying floating-point
  * noise in totals. `exact` keeps every digit of a saved amount instead.

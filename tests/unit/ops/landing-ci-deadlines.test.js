@@ -1,0 +1,97 @@
+'use strict';
+
+jest.mock('node:child_process', () => ({ ...jest.requireActual('node:child_process'), spawn: jest.fn() }));
+
+const { spawn, spawnSync } = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { PassThrough } = require('node:stream');
+const { runLandingE2e } = require('../../../scripts/ci-hosted/tasks.cjs');
+
+const cli = require.resolve('@playwright/test/cli');
+const config = require.resolve('../../../scripts/ci-hosted/playwright.landing.config.cjs');
+const reporter = require.resolve('../../../scripts/ci-hosted/playwright.landing-progress.cjs');
+
+test.each([
+  {
+    reason: 'WORKER SHUTDOWN TIMEOUT (last completed)',
+    spec: `
+      const test = base.extend({
+        stalledWorker: [async ({}, use) => {
+          await use();
+          // Block the heartbeat during teardown, with a finite fallback if Playwright misses it.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+        }, { scope: 'worker' }],
+      });
+      test('finishes before worker shutdown stalls', ({ stalledWorker }) => {});
+    `,
+    title: 'finishes before worker shutdown stalls',
+  },
+  {
+    reason: 'SUITE TIMEOUT (active)',
+    spec: `
+      base('stalls with a step open', async () => {
+        await base.step('Wait for the fixture', () => new Promise(() => {}));
+      });
+    `,
+    title: 'stalls with a step open › Wait for the fixture',
+  },
+])('reports a real Playwright deadline as $reason', ({ reason, spec, title }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'landing-ci-deadlines-'));
+  try {
+    const configFile = path.join(dir, 'playwright.config.cjs');
+    const testModule = JSON.stringify(require.resolve('@playwright/test'));
+    writeFileSync(path.join(dir, 'stalled.spec.js'), `const { test: base } = require(${testModule});\n${spec}`);
+    writeFileSync(configFile, `
+      const hosted = require(${JSON.stringify(config)});
+      process.env.PWTEST_CHILD_PROCESS_TIMEOUT = String(Number(process.env.PWTEST_CHILD_PROCESS_TIMEOUT) / 30);
+      module.exports = { ...hosted, testDir: __dirname, outputDir: 'results', webServer: undefined,
+        globalTimeout: hosted.globalTimeout / 20, reporter: [[${JSON.stringify(reporter)}]] };
+    `);
+    const env = { ...process.env };
+    delete env.JEST_WORKER_ID;
+    delete env.PLAYWRIGHT_JSON_OUTPUT_NAME;
+    const result = spawnSync(process.execPath, [cli, 'test', '-c', configFile], {
+      cwd: dir, env, encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/START stalled\.spec\.js:\d+:\d+ › /);
+    expect(result.stderr).toMatch(/stalled\.spec\.js:\d+:\d+ › /);
+    expect(result.stderr).toContain(reason);
+    expect(result.stderr).toContain(title);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test('terminates a hung Playwright process inside the hosted step limit without retrying', async () => {
+  jest.useFakeTimers();
+  const child = Object.assign(new EventEmitter(), {
+    pid: 1234, stdout: new PassThrough(), stderr: new PassThrough(), kill: jest.fn(),
+  });
+  const killGroup = jest.spyOn(process, 'kill').mockReturnValue(true);
+  const killSignals = process.platform === 'win32' ? child.kill : killGroup;
+  const killArgs = signal => process.platform === 'win32' ? [signal] : [-child.pid, signal];
+  spawn.mockReturnValueOnce(child);
+  try {
+    const failure = expect(runLandingE2e()).rejects.toThrow('Process exceeded 165000ms');
+    expect(spawn).toHaveBeenCalledWith(process.execPath, [
+      cli, 'test', '-c', 'scripts/ci-hosted/playwright.landing.config.cjs',
+    ], expect.any(Object));
+    await jest.advanceTimersByTimeAsync(164_999);
+    expect(killSignals).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(killSignals).toHaveBeenNthCalledWith(1, ...killArgs('SIGTERM'));
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(killSignals).toHaveBeenNthCalledWith(2, ...killArgs('SIGKILL'));
+    child.emit('close', null, 'SIGKILL');
+    await failure;
+    expect(spawn).toHaveBeenCalledTimes(1);
+  } finally {
+    killGroup.mockRestore();
+    jest.useRealTimers();
+  }
+});

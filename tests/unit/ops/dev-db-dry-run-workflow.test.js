@@ -263,7 +263,7 @@ test('starts the proof with the measured live SHA when the publication matches',
     .mockResolvedValueOnce(jsonResponse([
       { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
     ]))
-    .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: 'fixture.pooler.supabase.com' }]));
+    .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') }]));
   const runTests = jest.fn().mockReturnValue({ status: 0 });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
   try {
@@ -278,6 +278,21 @@ test('starts the proof with the measured live SHA when the publication matches',
   expect(runTests).toHaveBeenCalledWith('npm', expect.any(Array), expect.objectContaining({
     env: expect.objectContaining({ API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: publicationSha }),
   }));
+});
+
+test.each([
+  [['nonregional', 'pooler', 'supabase', 'com'].join('.')],
+  [['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') + '.example.invalid'],
+])('refuses an invalid DEV pooler before running the API proof (%s)', async host => {
+  const request = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
+    .mockResolvedValueOnce(jsonResponse([
+      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
+    ]))
+    .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: host }]));
+  const runTests = jest.fn();
+  await expect(run(rerun, request, runTests)).rejects.toThrow('DEV API proof database pooler is absent or invalid');
+  expect(runTests).not.toHaveBeenCalled();
 });
 
 test.each([

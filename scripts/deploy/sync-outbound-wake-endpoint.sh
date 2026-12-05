@@ -49,9 +49,7 @@ sync_endpoint() (
     printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
       curl --fail --silent --max-time 20 --header @- \
         "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/database/pooler" |
-      jq -ers 'select(length == 1) | .[0] | map(select(.database_type == "PRIMARY"))
-        | select(length == 1) | .[0].db_host | strings
-        | select(test("\\Aaws-[0-9]+-[a-z0-9-]+\\.pooler\\.supabase\\.com\\z"))' 2>/dev/null
+      node scripts/utils/supabase-pooler.js primary
   )" || return 1
   relay_temp="$(mktemp -d 2>/dev/null)" || return 1
   ca_file="$(dirname -- "${BASH_SOURCE[0]}")/../../config/certs/supabase-prod-ca-2021.crt"

@@ -1,6 +1,37 @@
 # Workflow: Load & Performance Validation
 
-## Objective
+## Hosted runs
+
+[Load performance](../../../.github/workflows/load-performance.yml) runs daily
+on the default branch and via **Run workflow**. For a release candidate, select
+its branch or tag in the manual dispatch. The [full hosted CI suite](../../../DELIVERY.md#checks)
+runs these scenarios in the existing database-build job, including on merge groups.
+
+The hosted job starts a disposable Supabase stack from the tested commit,
+verifies loopback bindings and generates fixtures for the SQL, webhook, gateway,
+onboarding and label-rendering scenarios. The k6 PostgreSQL driver uses the
+disposable stack's plain loopback database connection. The API gateway scenario
+measures the accepted response using a reserved upstream domain. The
+[performance profile](../../../config/ci/load-performance.json) pins the k6
+and PostgreSQL extension releases and defines the fixed iteration, concurrency
+and HTTP rate budgets. The runner checks release module checksums before building
+and verifies the linked modules against those pins.
+
+The profile records the p95 ceilings in milliseconds. The k6 scripts also
+enforce their own thresholds, including their p99 limits where declared. The
+hosted comparison requires every iteration to complete and every assertion to
+pass. Download the commit-bound `load-performance-*` artifact for the observed
+p95 values, the configured ceilings and the failure list for each scenario.
+Webhook ingest and optional Day 1 tenant teardown remove the provider and
+plugin resources created by the test tenant's onboarding. Cleanup removes the
+routes identified by that tenant's plugin bindings and their empty route packs
+before removing the providers and the tenant.
+Record the first successful run and its measurements in
+[#135](https://github.com/MasarX/masarx-platform/issues/135) before the first
+production release.
+
+## Operator runs
+
 
 Validate partition routing and core write performance under realistic load, with
 thresholds driven by environment and Supabase tier. Defaults target a "strict"
@@ -11,12 +42,6 @@ profile; free-tier runs can relax via env without changing code.
 ```bash
 node scripts/data/seed-test-data.js 10000  # ensures realistic dataset
 npm run test:load:cloud                   # Docker/xk6 based load test (cloud DB)
-```
-
-If Docker is blocked locally, dispatch the load workflow in CI and pass a ref:
-
-```bash
-gh workflow run "Weekly Load Test" -f ref=<branch-or-sha>
 ```
 
 ## What the Script Does
