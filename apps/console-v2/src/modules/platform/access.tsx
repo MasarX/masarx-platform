@@ -23,7 +23,7 @@
 // the typed query/API/data-source hooks. `provision_rbac_roles_from_templates_v1`
 // remains the template provisioning path.
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { ScopePill } from '@/components/ScopePill';
 import { Dot } from '@/components/Dot';
@@ -375,6 +375,7 @@ function RbacRoleEditorBody({
   existing?: RbacRoleRow;
   onDraftChange: (draft: RbacRoleEditorDraft) => void;
 }) {
+  const fieldId = useId();
   const { t } = useI18n();
   const editing = Boolean(existing);
   const [keyManuallyEdited, setKeyManuallyEdited] = useState(editing);
@@ -407,8 +408,9 @@ function RbacRoleEditorBody({
         {t('platformAccess.rbacRoleEditorBody.savesATenantScoped')}
       </p>
       <div className="field">
-        <label className="field__label">{t('platformAccess.rbacRoleEditorBody.name')}</label>
+        <label htmlFor={`${fieldId}-name`} className="field__label">{t('platformAccess.rbacRoleEditorBody.name')}</label>
         <input
+          id={`${fieldId}-name`}
           type="text"
           value={draft.name}
           data-testid="rbac-role-editor-name"
@@ -432,8 +434,9 @@ function RbacRoleEditorBody({
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('platformAccess.rbacRoleEditorBody.customRoleSlug')}</label>
+        <label htmlFor={`${fieldId}-custom-role-slug`} className="field__label">{t('platformAccess.rbacRoleEditorBody.customRoleSlug')}</label>
         <input
+          id={`${fieldId}-custom-role-slug`}
           type="text"
           value={draft.key}
           placeholder={t('platformAccess.rbacRoleEditorBody.dispatchLead2')}
@@ -452,8 +455,9 @@ function RbacRoleEditorBody({
         </small>
       </div>
       <div className="field">
-        <label className="field__label">{t('platformAccess.rbacRoleEditorBody.description')}</label>
+        <label htmlFor={`${fieldId}-description`} className="field__label">{t('platformAccess.rbacRoleEditorBody.description')}</label>
         <input
+          id={`${fieldId}-description`}
           type="text"
           value={draft.description}
           data-testid="rbac-role-editor-description"
@@ -549,6 +553,7 @@ function accessTabs(t: Translate): Array<{ key: AccessTabKey; label: string }> {
 // -----------------------------------------------------------------------------
 
 export function AccessModule() {
+  const fieldId = useId();
   const t = useT();
   const { user, scope, capabilities, hasCapability } = useIdentity();
   const myCaps = useMemo(() => new Set(capabilities), [capabilities]);
@@ -786,8 +791,9 @@ export function AccessModule() {
             {t('platformAccess.accessModule.submitsAScopedTime')}
           </p>
           <div className="field">
-            <label className="field__label">{t('platformAccess.accessModule.scope')}</label>
+            <label htmlFor={`${fieldId}-scope`} className="field__label">{t('platformAccess.accessModule.scope')}</label>
             <select
+              id={`${fieldId}-scope`}
               className="field"
               defaultValue={scopeType}
               onChange={(e) => {
@@ -802,7 +808,7 @@ export function AccessModule() {
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{t('platformAccess.accessModule.durationHours')}</label>
+            <label htmlFor={`${fieldId}-duration-hours`} className="field__label">{t('platformAccess.accessModule.durationHours')}</label>
             {grantPolicy ? null : (
               <Chip
                 label={t('platformAccess.accessModule.accessRequestPolicyMissing')}
@@ -812,6 +818,7 @@ export function AccessModule() {
               />
             )}
             <input
+              id={`${fieldId}-duration-hours`}
               type="number"
               defaultValue={durationHours}
               min={1}
@@ -822,8 +829,9 @@ export function AccessModule() {
             />
           </div>
           <div className="field">
-            <label className="field__label">{t('platformAccess.accessModule.justification')}</label>
+            <label htmlFor={`${fieldId}-justification`} className="field__label">{t('platformAccess.accessModule.justification')}</label>
             <input
+              id={`${fieldId}-justification`}
               type="text"
               placeholder={t('platformAccess.accessModule.requiredForIncidentResponse')}
               onChange={(e) => {
@@ -935,8 +943,9 @@ export function AccessModule() {
             </div>
           ) : null}
           <div className="field">
-            <label className="field__label">{t('platformAccess.accessModule.decisionNotes')}</label>
+            <label htmlFor={`${fieldId}-decision-notes`} className="field__label">{t('platformAccess.accessModule.decisionNotes')}</label>
             <input
+              id={`${fieldId}-decision-notes`}
               type="text"
               placeholder={approving ? t('platformAccess.accessModule.approvedForCurrentOperations') : t('platformAccess.accessModule.deniedWithReason')}
               data-testid="access-request-review-notes"
@@ -1126,8 +1135,9 @@ export function AccessModule() {
           </p>
           {hasUsers ? (
             <div className="field">
-              <label className="field__label">{t('platformAccess.accessModule.user')}</label>
+              <label htmlFor={`${fieldId}-user`} className="field__label">{t('platformAccess.accessModule.user')}</label>
               <select
+                id={`${fieldId}-user`}
                 defaultValue={userId}
                 data-testid="rbac-grant-user-id"
                 onChange={(e) => {
@@ -1149,8 +1159,9 @@ export function AccessModule() {
             />
           )}
           <div className="field">
-            <label className="field__label">{t('platformAccess.accessModule.role')}</label>
+            <label htmlFor={`${fieldId}-role`} className="field__label">{t('platformAccess.accessModule.role')}</label>
             <select
+              id={`${fieldId}-role`}
               defaultValue={roleId}
               data-testid="rbac-grant-role-select"
               onChange={(e) => {
@@ -1228,8 +1239,9 @@ export function AccessModule() {
             {t('platformAccess.accessModule.revokesTheSelectedAssignment')}
           </p>
           <div className="field">
-            <label className="field__label">{t('platformAccess.accessModule.reason')}</label>
+            <label htmlFor={`${fieldId}-reason`} className="field__label">{t('platformAccess.accessModule.reason')}</label>
             <input
+              id={`${fieldId}-reason`}
               type="text"
               placeholder={t('platformAccess.accessModule.noLongerRequired')}
               data-testid="rbac-revoke-reason"

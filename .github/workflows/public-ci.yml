@@ -66,7 +66,6 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &timing_begin
@@ -163,7 +162,6 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -226,8 +224,10 @@ jobs:
 
   append-only:
     name: Append-only migrations
-    if: &ready_ci github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
+      pr_base: ${{ steps.pr-base.outputs.base }}
+      pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
@@ -237,9 +237,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - &verify_pr_workflow_checkout
+        name: Verify PR checkout matches the workflow commit
+        id: pr-workflow-checkout
+        if: github.event_name == 'pull_request'
+        run: |
+          head=$(git rev-parse --verify HEAD)
+          if [[ "$head" != "${GITHUB_WORKFLOW_SHA:?Missing workflow SHA}" ]]; then
+            printf '::error::PR checkout %s differs from workflow commit %s.\n' "$head" "$GITHUB_WORKFLOW_SHA"
+            exit 1
+          fi
+      - name: Require the current pull request target
+        id: pr-base
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
+        run: |
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          base=$(git rev-parse --verify 'HEAD^1^{commit}') || fail 'The event merge has no first parent.'
+          target_ref="refs/heads/$PR_TARGET"
+          git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
+          target=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
+            fail 'Could not verify the current pull request target.'
+          [[ "$target" == "$base"$'\t'"$target_ref" ]] ||
+            fail 'The GitHub merge checkout is behind the current target. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+          printf 'base=%s\nattempt=%s\n' "$base" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - *timing_begin
       - name: Select affected jobs with base code
         id: changes
@@ -305,39 +329,51 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Fetch full history without file contents and leave the checkout at the candidate head.
+      # Screen candidate commits without switching the workflow checkout.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          PRIVACY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PRIVACY_BASE: ${{ steps.pr-base.outputs.base || github.event.merge_group.base_sha }}
           PRIVACY_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
-          git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
-          git checkout --quiet --detach "$PRIVACY_HEAD"
-          node scripts/ci-hosted/privacy-check.cjs "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
+            git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          fi
+          # The target base owns the scanner. The proposed commits are its inputs.
+          scanner=$(mktemp -d "$RUNNER_TEMP/privacy-check.XXXXXX")
+          for file in privacy-check.cjs target-policy.cjs; do
+            git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"
+          done
+          candidate=$(mktemp -d "$RUNNER_TEMP/privacy-candidate.XXXXXX")
+          git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"
+          trap 'git worktree remove --force "$candidate"' EXIT
+          (cd "$candidate" && node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
       - name: Review dependency changes
-        if: github.event_name == 'pull_request' && !cancelled()
+        if: github.event_name == 'pull_request' && !cancelled() && steps.pr-base.outputs.base != ''
         timeout-minutes: 1
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
         with:
           fail-on-severity: high
+          base-ref: ${{ steps.pr-base.outputs.base }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
 
   lint:
     name: Lint
-    if: *ready_ci
+    needs: append-only
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      LOCAL_GATE_BASE_SHA: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Fetch lint base
         if: github.event_name != 'schedule'
@@ -452,15 +488,15 @@ jobs:
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 11
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 13 || 11 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Detect subject
         id: subject
@@ -477,7 +513,7 @@ jobs:
         run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
         if: steps.subject.outputs.present == 'true'
         id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
@@ -523,7 +559,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -532,15 +568,15 @@ jobs:
   ui:
     name: Ui Jest
     needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Detect Jest subject
         id: jest
@@ -688,7 +724,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -747,7 +782,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -802,7 +836,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -908,7 +941,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -953,6 +985,7 @@ jobs:
     env:
       DATABASE_REQUESTED: *full_ci
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+      VERDICT_BASE: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
     steps:
       - name: Require the complete producer set
         env:
@@ -1007,25 +1040,60 @@ jobs:
         id: verdict-base
         if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:
-          VERDICT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PR_PIN_ATTEMPT: ${{ needs.append-only.outputs.pr_pin_attempt }}
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
         run: |
-          if [[ ! "$VERDICT_BASE" =~ ^[a-f0-9]{40}$ ]]; then
-            echo '::error::Missing or invalid review verdict base SHA'
-            exit 1
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          [[ "$VERDICT_BASE" =~ ^[a-f0-9]{40}$ ]] || fail 'Missing or invalid review verdict base SHA.'
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            [[ "$PR_PIN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail 'Missing pull request checkout attempt.'
+            # A partial re-run may reuse producer results and must keep their tree.
+            if [[ "$PR_PIN_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+              target_ref="refs/heads/$PR_TARGET"
+              git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
+              repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+              refresh_error='Could not verify the target of the re-run. If the target is unchanged and the failure was temporary, use Re-run all jobs. If the target moved, ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+              target=$(git ls-remote --exit-code --refs "$repo_url" "$target_ref") || fail "$refresh_error"
+              read -r target_sha _ <<< "$target"
+              [[ "$target_sha" =~ ^[a-f0-9]{40}$ && "$target" == "$target_sha"$'\t'"$target_ref" ]] ||
+                fail "$refresh_error"
+              if [[ "$target_sha" != "$VERDICT_BASE" ]]; then
+                comparison="$RUNNER_TEMP/verdict-target.git"
+                git init --quiet --bare "$comparison" || fail "$refresh_error"
+                git -C "$comparison" fetch --quiet --no-tags --depth=1 --filter=blob:none \
+                  "$repo_url" "$VERDICT_BASE" "$target_sha" || fail "$refresh_error"
+                # The database coverage helpers run only outside pull_request.
+                status=0
+                git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
+                  .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs || status=$?
+                if [[ "$status" == '1' ]]; then
+                  fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+                fi
+                [[ "$status" == '0' ]] || fail "$refresh_error"
+              fi
+            fi
           fi
       - name: Check out the base review verdict policy and helper
         id: verdict-checkout
         if: ${{ !cancelled() && steps.verdict-base.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          ref: ${{ env.VERDICT_BASE }}
           persist-credentials: false
           fetch-depth: 1
       - name: Require the critical-change review verdict
+        id: review-verdict
         if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci-hosted/review-verdict.cjs
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            # The trusted helper binds its checkout and package-script diff to the event's base field.
+            verdict_event="$RUNNER_TEMP/verdict-event.json"
+            jq --arg base "$VERDICT_BASE" '.pull_request.base.sha = $base' "$GITHUB_EVENT_PATH" > "$verdict_event"
+            export GITHUB_EVENT_PATH="$verdict_event"
+          fi
+          node scripts/ci-hosted/review-verdict.cjs
       # Run the trusted review verdict before checking out the candidate's database report code.
       - name: Check out the database coverage inventory
         id: database-checkout
