@@ -494,18 +494,40 @@ assert.equal(
 const docsLintRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hosted-docs-ssot-selfcheck-'));
 try {
   const registry = path.join(docsLintRoot, DEFAULT_CONFIG_PATH);
+  const { agentsMaxBytes, docs: criticalDocs } = require('../../config/docs/ssot-critical-docs.json');
   fs.mkdirSync(path.dirname(registry), { recursive: true });
-  fs.writeFileSync(registry, JSON.stringify({ docs: [] }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: [] }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['critical_docs_registry_empty']);
 
   const docs = ['DELIVERY.md', 'DESIGN.md'].map(doc => ({ path: doc, checkLinks: true }));
   for (const doc of docs) fs.writeFileSync(path.join(docsLintRoot, doc.path), '# Fixture\n');
-  fs.writeFileSync(registry, JSON.stringify({ docs }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [
     'missing_required_link_check "AGENTS.md"',
     'missing_required_link_check "docs/guides/TESTING_GUIDE.md"',
     'missing_required_link_check "docs/guides/LOCAL_SETUP.md"',
   ]);
+
+  for (const doc of criticalDocs) {
+    const file = path.join(docsLintRoot, doc.path);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '# Fixture\n');
+  }
+  const agentsPath = path.join(docsLintRoot, 'AGENTS.md');
+  const atLimit = 'x'.repeat(agentsMaxBytes);
+  const overLimit = '\u00e9' + 'x'.repeat(agentsMaxBytes - 1);
+  const sizeIssue = `AGENTS.md: ${agentsMaxBytes + 1} bytes exceeds the ${agentsMaxBytes}-byte limit`;
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: criticalDocs }));
+  fs.writeFileSync(agentsPath, atLimit);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, []);
+  fs.writeFileSync(agentsPath, overLimit);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [sizeIssue]);
+
+  fs.writeFileSync(agentsPath, atLimit);
+  for (const invalidLimit of [undefined, String(agentsMaxBytes), 0, -1, 1.5]) {
+    fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes: invalidLimit, docs: criticalDocs }));
+    assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['agentsMaxBytes: expected a positive integer']);
+  }
 } finally {
   fs.rmSync(docsLintRoot, { recursive: true, force: true });
 }
