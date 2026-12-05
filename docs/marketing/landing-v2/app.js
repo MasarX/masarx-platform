@@ -1,5 +1,4 @@
 (() => {
-  const CLIENT_FETCH_TIMEOUT_MS = 10_000;
   const DRIVER_STATUS_TOKEN_STORAGE_KEY = 'masarx_driver_status_token_v1';
 
   const cfg = window.MASARX_LANDING;
@@ -195,7 +194,6 @@
   const runtimeHrefEls = [...document.querySelectorAll('[data-runtime-href]')];
   const trackHrefEls = [...document.querySelectorAll('[data-track-href]')];
   const homeHrefEls = [...document.querySelectorAll('[data-home-href]')];
-  const clientsRow = document.querySelector('[data-clients-row]');
   const contactForm = document.querySelector('[data-contact-form]');
   const contactStatus = document.querySelector('[data-contact-status]');
   const tenantSignupStatus = document.querySelector('[data-tenant-signup-status]');
@@ -356,8 +354,6 @@
       driver: { widgetId: null, token: '' },
       tracking: { widgetId: null, token: '' },
     },
-    latestClients: [],
-    clientsStateKey: '',
     contactInFlight: false,
     driverSignupInFlight: false,
     driverStatusLookupInFlight: false,
@@ -658,187 +654,6 @@
     });
   }
 
-  // --- Client logos ---
-
-  function installClientLogoFallbacks(scope = document) {
-    const logoEls = [...scope.querySelectorAll('img.client-logo')];
-    if (!logoEls.length) return;
-
-    const lang = root.lang || 'en';
-    const logoSuffix = getText('logos_logo_suffix', lang) || 'logo';
-
-    logoEls.forEach((img) => {
-      if (img.dataset.fallbackBound === '1') return;
-      img.dataset.fallbackBound = '1';
-
-      img.addEventListener('error', () => {
-        const fallbackLabel = String(
-          img.dataset.fallback
-          || img.alt
-          || 'Client'
-        )
-          .replace(/\s+logo$/i, '')
-          .trim() || 'Client';
-
-        const fallback = document.createElement('div');
-        fallback.className = 'client-logo client-logo-fallback';
-        fallback.setAttribute('role', 'img');
-        fallback.setAttribute('aria-label', `${fallbackLabel} ${logoSuffix}`.trim());
-        fallback.textContent = fallbackLabel;
-
-        img.replaceWith(fallback);
-      }, { once: true });
-    });
-  }
-
-  function normalizeClientLogoUrl(value) {
-    const raw = typeof value === 'string' ? value.trim() : '';
-    if (!raw) return '';
-    if (raw.startsWith('/')) return raw;
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
-    } catch {
-      // ignore
-    }
-    return '';
-  }
-
-  function parseClientRecords(value) {
-    if (!Array.isArray(value)) return [];
-    const seen = new Set();
-    const out = [];
-
-    value.forEach((item) => {
-      if (!item || typeof item !== 'object') return;
-      const name = String(item.name || '').trim();
-      if (!name) return;
-      const key = name.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-
-      out.push({
-        name,
-        logoUrl: normalizeClientLogoUrl(item.logo_url || item.logoUrl),
-      });
-    });
-
-    return out;
-  }
-
-  function renderClientsState(key) {
-    if (!clientsRow) return;
-    state.clientsStateKey = key;
-    clientsRow.innerHTML = '';
-
-    const pill = document.createElement('div');
-    pill.className = 'logo-pill logos-state';
-    pill.textContent = getText(key, root.lang || 'en') || '';
-    clientsRow.appendChild(pill);
-  }
-
-  function buildClientCard(client, hidden = false) {
-    const card = document.createElement('article');
-    card.className = 'client-ref';
-    card.setAttribute('title', client.name);
-    if (hidden) card.setAttribute('aria-hidden', 'true');
-
-    if (client.logoUrl) {
-      const img = document.createElement('img');
-      img.className = 'client-logo';
-      img.src = client.logoUrl;
-      img.alt = `${client.name} logo`;
-      img.dataset.fallback = client.name;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      card.appendChild(img);
-    } else {
-      const fallback = document.createElement('div');
-      fallback.className = 'client-logo client-logo-fallback';
-      fallback.setAttribute('role', 'img');
-      fallback.setAttribute('aria-label', `${client.name} ${(getText('logos_logo_suffix', root.lang || 'en') || 'logo')}`.trim());
-      fallback.textContent = client.name;
-      card.appendChild(fallback);
-    }
-
-    return card;
-  }
-
-  function renderClientsRow(clients) {
-    if (!clientsRow) return;
-    clientsRow.innerHTML = '';
-
-    if (!Array.isArray(clients) || !clients.length) {
-      renderClientsState('logos_unavailable');
-      return;
-    }
-
-    // C6: Build as infinite marquee when enough clients
-    if (clients.length >= 3 && isMotionOn()) {
-      const marquee = document.createElement('div');
-      marquee.className = 'logos-marquee';
-      const track = document.createElement('div');
-      track.className = 'logos-track';
-      // Duration scales with number of items
-      const dur = Math.max(20, clients.length * 5);
-      track.style.setProperty('--marquee-dur', `${dur}s`);
-
-      // Duplicate cards for seamless loop
-      for (let copy = 0; copy < 2; copy++) {
-        clients.forEach((client) => track.appendChild(buildClientCard(client, copy > 0)));
-      }
-
-      marquee.appendChild(track);
-      clientsRow.appendChild(marquee);
-    } else {
-      const frag = document.createDocumentFragment();
-      clients.forEach((client) => frag.appendChild(buildClientCard(client)));
-      clientsRow.appendChild(frag);
-    }
-
-    installClientLogoFallbacks(clientsRow);
-  }
-
-  function refreshClientsUiForLang() {
-    if (!clientsRow) return;
-    if (state.latestClients.length) {
-      renderClientsRow(state.latestClients);
-      return;
-    }
-    if (state.clientsStateKey) renderClientsState(state.clientsStateKey);
-  }
-
-  function resolveClientsEndpoint() {
-    const explicit = typeof runtime.clientsEndpoint === 'string' ? runtime.clientsEndpoint.trim() : '';
-    if (explicit) return explicit;
-
-    const contactEndpoint = resolveContactEndpoint();
-    if (!contactEndpoint) return '';
-
-    if (contactEndpoint.startsWith('/')) {
-      const pathname = contactEndpoint.split(/[?#]/, 1)[0];
-      return `${pathname.replace(/\/+$/g, '')}/clients`;
-    }
-    try {
-      const url = new URL(contactEndpoint);
-      url.pathname = `${url.pathname.replace(/\/+$/g, '')}/clients`;
-      return url.toString();
-    } catch {
-      return '';
-    }
-  }
-
-  function resolveClientsRequestUrl(endpoint, lang) {
-    try {
-      const url = endpoint.startsWith('http') ? new URL(endpoint) : new URL(endpoint, window.location.origin);
-      if (!url.searchParams.has('locale')) url.searchParams.set('locale', lang);
-      if (!endpoint.startsWith('http') && endpoint.startsWith('/')) return `${url.pathname}${url.search}`;
-      return url.toString();
-    } catch {
-      return endpoint;
-    }
-  }
-
   async function readJsonSafe(res) {
     if (!res) return null;
     try {
@@ -864,51 +679,6 @@
     headers.apikey = apiKey;
     headers.authorization = `Bearer ${apiKey}`;
     return headers;
-  }
-
-  async function loadClients() {
-    if (!clientsRow) return;
-
-    const endpoint = resolveClientsEndpoint();
-    if (!endpoint) {
-      state.latestClients = [];
-      renderClientsState('logos_unavailable');
-      return;
-    }
-
-    renderClientsState('logos_loading');
-
-    const ctrl = new AbortController();
-    const timeoutId = window.setTimeout(() => ctrl.abort(), CLIENT_FETCH_TIMEOUT_MS);
-
-    try {
-      const lang = root.lang || 'en';
-      const response = await fetch(resolveClientsRequestUrl(endpoint, lang), {
-        method: 'GET',
-        mode: 'cors',
-        credentials: 'omit',
-        headers: withPublicEdgeHeaders({
-          accept: 'application/json',
-        }),
-        signal: ctrl.signal,
-      });
-
-      if (!response.ok) {
-        state.latestClients = [];
-        renderClientsState('logos_unavailable');
-        return;
-      }
-
-      const payload = await readJsonSafe(response);
-      const clients = parseClientRecords(payload?.clients);
-      state.latestClients = clients;
-      renderClientsRow(clients);
-    } catch {
-      state.latestClients = [];
-      renderClientsState('logos_unavailable');
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
   }
 
   // --- Contact form ---
@@ -1913,22 +1683,16 @@
   }
 
   function formatDateRange(startAt, endAt, fallbackDate) {
-    if (!startAt && !endAt && !fallbackDate) return getText('track_not_available', root.lang || 'en') || '';
-    if (!startAt && !endAt) return formatDate(fallbackDate);
-    try {
-      const formatter = new Intl.DateTimeFormat(root.lang || 'en', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
-      const startLabel = startAt ? formatter.format(new Date(startAt)) : '';
-      const endLabel = endAt ? formatter.format(new Date(endAt)) : '';
-      return [startLabel, endLabel].filter(Boolean).join(' - ');
-    } catch {
-      return formatDate(fallbackDate || startAt || endAt);
-    }
+    const label = formatTrackingTimeRange(startAt || endAt, endAt || startAt, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      calendar: 'gregory',
+      hour12: true,
+    });
+    return label || formatDate(fallbackDate || startAt || endAt);
   }
 
   function saveTrackingSession(token) {
@@ -2041,13 +1805,11 @@
     if (trackShipmentCarrierRef) trackShipmentCarrierRef.textContent = shipment.carrier_reference_number || (getText('track_not_available', root.lang || 'en') || '');
     if (trackShipmentStatus) trackShipmentStatus.textContent = resolveTrackingValueLabel('status', shipment.status);
     if (trackShipmentService) trackShipmentService.textContent = shipment.service_type ? resolveTrackingValueLabel('service', shipment.service_type) : (getText('track_not_available', root.lang || 'en') || '');
-    if (trackShipmentPromise) {
-      trackShipmentPromise.textContent = formatDateRange(
-        shipment.promised_window_start_at,
-        shipment.promised_window_end_at,
-        shipment.promised_delivery_date
-      );
-    }
+    setBdiText(trackShipmentPromise, formatDateRange(
+      shipment.promised_window_start_at,
+      shipment.promised_window_end_at,
+      shipment.promised_delivery_date
+    ));
     if (trackShipmentCreated) trackShipmentCreated.textContent = formatDate(shipment.created_at);
     if (trackRecipientName) trackRecipientName.textContent = recipient.name || '';
     if (trackRecipientPhone) trackRecipientPhone.textContent = recipient.phone || '';
@@ -2146,9 +1908,7 @@
     if (!startAt || !endAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return '';
     try {
       const formatter = new Intl.DateTimeFormat(root.lang || 'en', options);
-      return typeof formatter.formatRange === 'function'
-        ? formatter.formatRange(start, end)
-        : `${formatter.format(start)} – ${formatter.format(end)}`;
+      return formatter.formatRange(start, end);
     } catch {
       return '';
     }
@@ -3785,7 +3545,6 @@
 
     applyTrackLinks();
     applyHomeLinks();
-    refreshClientsUiForLang();
     refreshTrackingUiForLang();
     refreshTrackingRequestsLinks();
     setDriverReviewNote(state.driverReviewNote);
@@ -3944,8 +3703,6 @@
     if (key === 'docsUrl' || key === 'appUrl') el.style.display = 'none';
   });
 
-  installClientLogoFallbacks(document);
-  loadClients();
   ensureTurnstile();
 
   if (contactForm) {
