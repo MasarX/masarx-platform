@@ -42,7 +42,7 @@ describe('legacy hash navigation bridge', () => {
       search: {},
     });
     expect(resolveLegacyHashNavigation('/console/operations/customer-shipment-changes?focus=SHP-1')).toEqual({
-      to: '/operate/amend-cancel',
+      to: '/support/cases',
       search: { focus: 'SHP-1' },
     });
   });

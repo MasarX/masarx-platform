@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { getVerifiedAccessToken, normalizeAppBasePath, validateTrustedBrowserRequest } from "@masarx/auth";
+import { readInviteConsoleBase } from "../../../../shared/tenant-user-invite-origin";
 import { createTenantUserInviteProviderClient } from "../../../../shared/tenant-user-invite-provider";
 
 type JsonRecord = Record<string, unknown>;
@@ -40,13 +41,10 @@ async function readInviteBody(request: Request): Promise<string | null> {
 
 function callbackUrl() {
   // Never accept a browser-supplied redirect or derive it from forwarded Host headers.
-  const url = new URL(process.env.CONSOLE_BASE_URL || "");
-  if (url.protocol !== "https:" || url.username || url.password
-      || /^(localhost$|127\.|\[?::1\]?$)/i.test(url.hostname)) {
-    throw new Error("invite_callback_unavailable");
-  }
+  const { url, disposableCallback } = readInviteConsoleBase();
   const appBasePath = normalizeAppBasePath(process.env.NEXT_PUBLIC_APP_BASE_PATH);
   const callback = new URL(`${appBasePath === "/" ? "" : appBasePath}/auth/invite-confirm`, url.origin).toString();
+  if (disposableCallback?.href === callback) return callback;
   // The recovery template recognizes only these owner-managed Console origins from the existing Auth URL policies.
   if (!["https://vtgspxqkvhurpwtxnnyvhjzw.example.invalid/auth/invite-confirm", "https://unjijvxjrwurjgsnokovrvom.example.invalid/auth/invite-confirm",
     "https://vkhyghkwqoksmtxwrkgqyyxk.example.invalid/auth/invite-confirm"].includes(callback)) {
@@ -95,8 +93,8 @@ export async function POST(request: Request) {
   // Fail before claiming dispatch if server configuration is unavailable.
   try {
     if (record(prepared).provider_state === "ready") {
-      admin = createTenantUserInviteProviderClient();
       redirectTo = callbackUrl();
+      admin = createTenantUserInviteProviderClient();
     }
   } catch {
     return response(503, { ok: false, code: "invite_configuration_unavailable", request_id: requestId });

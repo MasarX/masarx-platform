@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -44,7 +45,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
   });
   const module = { exports: {} };
   // Expose private functions only in the test copy; unchanged production still loads for the red wave.
-  const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
+  const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, logRenderer, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
   const compiled = ts.transpileModule(source, {
     fileName: filename,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -64,6 +65,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './_shared/cors.mjs': { ...cors, resolveCorsPolicy },
     './_shared/pdf-fontkit.mjs': pdfFontkit,
     './error-response.mjs': errorResponse,
+    './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
     '../_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
@@ -550,10 +552,14 @@ describe('label renderer response privacy', () => {
     expect(JSON.stringify(rpc.mock.calls)).not.toContain(upstreamText);
   });
 
-  test.each(['embedded font', 'encoder error'])('renders the Arabic label fixture with %s', async result => {
+  test.each(['embedded font', 'embedding error', 'save error', 'encoder error'])(
+    'handles the Arabic label fixture with %s', async result => {
     const pdf = require('pdf-lib');
     const fontkit = require('fontkit');
-    const fontBytes = fs.readFileSync(require.resolve('@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff'));
+    const fontFile = result === 'encoder error'
+      ? '@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff2'
+      : '@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff';
+    const fontBytes = fs.readFileSync(require.resolve(fontFile));
     const orgId = '22d717aa-49fc-4ac2-9bd2-b100fd7a3d11';
     const requestId = '3907cb15-6dba-4564-b5b8-c35cdd974376';
     const fontAsset = `${orgId}/arabic-label.woff`;
@@ -567,15 +573,29 @@ describe('label renderer response privacy', () => {
         label_render_policy: { arabic: { enabled: true, direction: 'rtl', font_asset_regular: fontAsset } },
       },
     };
-    const encodeFailure = jest.fn(() => { throw new RangeError(upstreamText); });
-    const fontModule = result === 'embedded font' ? fontkit : {
+    const fail = jest.fn(() => { throw new RangeError(upstreamText); });
+    const createSubset = jest.fn();
+    const fontModule = {
       create(bytes) {
+        if (result === 'embedding error') fail();
         const font = fontkit.create(bytes);
-        const createSubset = font.createSubset.bind(font);
-        font.createSubset = () => Object.assign(createSubset(), { encode: encodeFailure });
+        const makeSubset = font.createSubset.bind(font);
+        font.createSubset = () => {
+          createSubset();
+          return Object.assign(makeSubset(), { encode: fail });
+        };
         return font;
       },
     };
+    const pdfModule = rendererPdfModule(pdf);
+    if (result === 'save error') {
+      const create = pdfModule.PDFDocument.create;
+      pdfModule.PDFDocument.create = async () => {
+        const doc = await create();
+        doc.save = async () => fail();
+        return doc;
+      };
+    }
     const storage = jest.fn(async url => url.endsWith(fontAsset) ? new Response(fontBytes) : Response.json({}));
     const renderer = loadRenderer({
       env: { ...env, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
@@ -588,7 +608,7 @@ describe('label renderer response privacy', () => {
         },
         from: () => ({ insert: async () => success() }),
       },
-      pdfModule: rendererPdfModule(pdf),
+      pdfModule,
       bidiModule: require('bidi-js'),
       fontModule,
       fetch: storage,
@@ -602,13 +622,16 @@ describe('label renderer response privacy', () => {
     const body = await response.json();
     const upload = storage.mock.calls.find(([, options]) => options.method === 'PUT');
     expect(response.status).toBe(200);
-    if (result === 'encoder error') {
-      expect(response.headers.get('x-correlation-id')).toBe(requestId);
-      expect(encodeFailure).toHaveBeenCalledTimes(1);
+    expect(response.headers.get('x-correlation-id')).toBe(requestId);
+    expect(createSubset).toHaveBeenCalledTimes(result === 'encoder error' ? 1 : 0);
+    if (result !== 'embedded font') {
+      expect(fail).toHaveBeenCalledTimes(1);
       expectSafe({ statusCode: response.status, body }, 200, {
         status: 'failed', reason: 'label_render_failed', error_class: 'unknown',
       });
       expect(upload).toBeUndefined();
+      const preflight = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, { method: 'OPTIONS' }));
+      expect(preflight.status).toBe(204);
       return;
     }
 
@@ -625,10 +648,16 @@ describe('label renderer response privacy', () => {
     const descendant = arabicFont.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict);
     const descriptor = descendant.lookup(PDFName.of('FontDescriptor'), PDFDict);
     const embedded = descriptor.lookup(PDFName.of('FontFile2'), PDFRawStream);
-    expect(fontkit.create(decodePDFRawStream(embedded).decode()).numGlyphs).toBeGreaterThan(2);
+    const embeddedBytes = Buffer.from(decodePDFRawStream(embedded).decode());
+    expect(embeddedBytes.readUInt32BE(0)).toBe(0x00010000);
+    const fixtureFont = fontkit.create(fontBytes);
+    expect(fontkit.create(embeddedBytes).numGlyphs).toBe(fixtureFont.numGlyphs);
+    const text = fixtureFont.layout('سم').glyphs
+      .map(glyph => glyph.id.toString(16).padStart(4, '0')).join('').toUpperCase();
     const stream = page.lookup(PDFName.of('Contents'), PDFArray).lookup(0, PDFRawStream);
     const operators = Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii').split('\n');
     expect(operators.some(line => line.startsWith(`${arabicFontName} `) && line.endsWith(' Tf'))).toBe(true);
+    expect(operators).toContain(`<${text}> Tj`);
   });
 });
 
@@ -723,5 +752,62 @@ describe('label renderer lazy dependency startup', () => {
     }
     visit(ast);
     expect(creates).toHaveLength(4);
+  });
+});
+
+describe('label renderer structured error logging', () => {
+  test.each([
+    ['upstream fetch failed', 'external_dependency'],
+    ['request timed out', 'timeout'],
+    ['unauthorized storage call', 'auth'],
+  ])('drops free-form error text and logs only error_type for %s', (prefix, expectedType) => {
+    const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
+    const jobId = randomUUID();
+    const syntheticPath = ['', 'srv', 'fixture', randomUUID(), 'template.pdf'].join('/');
+    const syntheticCred = [
+      ['Bear', 'er'].join(''),
+      [['ey', 'J0eXAi'].join(''), randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', '')].join('.'),
+    ].join(' ');
+    const failure = new Error(`${prefix} reading ${syntheticPath} (${syntheticCred})`);
+
+    renderer.api.logRenderer('error', 'template_asset_download_failed', {
+      job_id: jobId,
+      error: failure,
+    });
+
+    expect(renderer.logStructured).toHaveBeenCalledTimes(1);
+    const [level, event, context] = renderer.logStructured.mock.calls[0];
+    expect(level).toBe('error');
+    expect(event).toBe('label_renderer.template_asset_download_failed');
+    expect(context).toEqual({
+      service: 'label-renderer',
+      job_id: jobId,
+      error_type: expectedType,
+    });
+    expect(context).not.toHaveProperty('error');
+    expect(context).not.toHaveProperty('message');
+    expect(context).not.toHaveProperty('stack');
+    const serialized = JSON.stringify(context);
+    expect(serialized).not.toContain(syntheticPath);
+    expect(serialized).not.toContain(syntheticCred);
+    expect(serialized).not.toContain(failure.message);
+    expect(serialized).not.toContain(failure.stack);
+  });
+
+  test('omits error_type when logRenderer is called without an error', () => {
+    const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
+    const jobId = randomUUID();
+
+    renderer.api.logRenderer('warn', 'template_snapshot_fallback', { job_id: jobId });
+
+    expect(renderer.logStructured).toHaveBeenCalledTimes(1);
+    const [level, event, context] = renderer.logStructured.mock.calls[0];
+    expect(level).toBe('warn');
+    expect(event).toBe('label_renderer.template_snapshot_fallback');
+    expect(context).toEqual({ service: 'label-renderer', job_id: jobId });
+    expect(context).not.toHaveProperty('error_type');
+    expect(context).not.toHaveProperty('error');
   });
 });

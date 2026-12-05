@@ -1289,7 +1289,7 @@
       "errors": {
         "loadContext": "تعذر تحميل سياق عمليات المسارات.",
         "loadRegistry": "تعذر تحميل سجل واجهة المستخدم لعمليات المسارات.",
-        "loadCommands": "Unable to load workflow command registry for route operations."
+        "loadCommands": "تعذر تحميل سجل أوامر سير العمل لعمليات المسارات."
       },
       "unavailable": {
         "title": "عمليات المسارات غير متاحة.",
@@ -1307,16 +1307,16 @@
         "section": "قسم الملاحة",
         "fallbackSection": "كل الأقسام (احتياطي)",
         "countValue": "{count, plural, zero {# مسارات} one {# مسار} two {# مساران} few {# مسارات} many {# مسارًا} other {# مسار}}",
-        "timelineLanes": "Timeline-ready lanes",
-        "mapLanes": "Map-ready lanes",
-        "dispatchLanes": "Dispatch-ready lanes",
-        "timeWindowLanes": "Time-window lanes",
-        "capacityLanes": "Capacity lanes",
-        "skillLanes": "Skill-aware lanes",
-        "podLanes": "PoD-ready lanes",
-        "customerActionLanes": "Customer-action lanes",
-        "workflowEnabledLanes": "Workflow-enabled lanes",
-        "workflowCommands": "Workflow commands"
+        "timelineLanes": "مسارات الجدول الزمني",
+        "mapLanes": "مسارات الخريطة",
+        "dispatchLanes": "مسارات التوزيع",
+        "timeWindowLanes": "مسارات النوافذ الزمنية",
+        "capacityLanes": "مسارات السعة",
+        "skillLanes": "مسارات المهارات",
+        "podLanes": "مسارات إثبات التسليم",
+        "customerActionLanes": "مسارات إجراءات العملاء",
+        "workflowEnabledLanes": "المسارات المفعّل بها سير العمل",
+        "workflowCommands": "أوامر سير العمل"
       },
       "lanes": {
         "title": "مسارات العمليات",
@@ -1329,8 +1329,8 @@
         "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
         "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق.",
         "laneCommands": "{count} {count, plural, zero {أوامر سير عمل} one {أمر سير عمل} two {أمرا سير عمل} few {أوامر سير عمل} many {أمر سير عمل} other {أمر سير عمل}}",
-        "openLane": "Open lane",
-        "openLaneCommands": "Open workflows ({count})"
+        "openLane": "فتح المسار",
+        "openLaneCommands": "فتح سير العمل ({count})"
       },
       "selected": {
         "title": "مساحة المسار النشط",
@@ -1342,81 +1342,81 @@
         "invalidDetail": "المورد \"{resourceKey}\" غير مهيأ في مساحة العمل هذه."
       },
       "monitor": {
-        "title": "Route monitor presets",
-        "description": "Open timeline/map/dispatch lanes quickly and launch recovery workflows.",
-        "emptyTitle": "No monitor presets available yet.",
+        "title": "إعدادات مراقبة المسار الجاهزة",
+        "description": "افتح مسارات الجدول الزمني والخريطة والتوزيع بسرعة وشغّل مسارات الاسترداد.",
+        "emptyTitle": "لا توجد إعدادات مراقبة جاهزة متاحة بعد.",
         "workflowCoverage": "رُبط {lanes} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}} بأوامر سير العمل ({commands, plural, zero {# أوامر} one {# أمر} two {# أمران} few {# أوامر} many {# أمرًا} other {# أمر}}).",
-        "commandRegistryWarning": "Command registry unavailable for route monitor presets ({detail}).",
-        "timelineLane": "Open timeline lane",
-        "mapLane": "Open map lane",
-        "dispatchLane": "Open dispatch lane",
-        "planningLane": "Open planning lane",
-        "riskLane": "Open late-risk lane",
-        "runDispatchWorkflows": "Run dispatch workflows",
+        "commandRegistryWarning": "سجل الأوامر غير متاح لإعدادات مراقبة المسار الجاهزة ({detail}).",
+        "timelineLane": "فتح مسار الجدول الزمني",
+        "mapLane": "فتح مسار الخريطة",
+        "dispatchLane": "فتح مسار التوزيع",
+        "planningLane": "فتح مسار التخطيط",
+        "riskLane": "فتح مسار مخاطر التأخير",
+        "runDispatchWorkflows": "تشغيل سير عمل التوزيع",
         "workflowCount": "{count} {count, plural, zero {أوامر سير عمل} one {أمر سير عمل} two {أمرا سير عمل} few {أوامر سير عمل} many {أمر سير عمل} other {أمر سير عمل}}",
-        "commandCatalog": "Open command catalog",
-        "commandHint": "Run route-monitor workflows from registered commands.",
+        "commandCatalog": "فتح كتالوج الأوامر",
+        "commandHint": "شغّل سير عمل مراقبة المسار من الأوامر المسجّلة.",
         "signals": {
-          "enabled": "Enabled",
-          "missing": "Not mapped"
+          "enabled": "مفعّل",
+          "missing": "غير مربوط"
         }
       },
       "constraints": {
-        "title": "Constraint controls",
-        "description": "Review route planning constraints and launch settings/workflow requests.",
-        "emptyTitle": "No constraint controls available yet.",
+        "title": "ضوابط القيود",
+        "description": "راجع قيود تخطيط المسارات وأنشئ طلبات الإعدادات أو سير العمل.",
+        "emptyTitle": "لا توجد ضوابط قيود متاحة بعد.",
         "coverage": "{timeWindows, plural, zero {# مسارات بنوافذ زمنية} one {# مسار بنافذة زمنية} two {# مساران بنوافذ زمنية} few {# مسارات بنوافذ زمنية} many {# مسارًا بنافذة زمنية} other {# مسار بنافذة زمنية}} • {capacity, plural, zero {# مسارات بقيود السعة} one {# مسار بقيد السعة} two {# مساران بقيود السعة} few {# مسارات بقيود السعة} many {# مسارًا بقيد السعة} other {# مسار بقيد السعة}} • {skills, plural, zero {# مسارات تراعي المهارات} one {# مسار يراعي المهارات} two {# مساران يراعيان المهارات} few {# مسارات تراعي المهارات} many {# مسارًا يراعي المهارات} other {# مسار يراعي المهارات}} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}.",
-        "timeWindows": "Open time-window lane",
-        "capacity": "Open capacity lane",
-        "skills": "Open skill lane",
-        "runPlanningWorkflows": "Run planning workflows",
-        "openSettingsRequests": "Open settings requests",
-        "openSettingsHint": "Submit route constraint changes through approval workflow requests.",
-        "commandCatalog": "Open command catalog",
-        "commandHint": "Run route planning workflows from registered commands.",
+        "timeWindows": "فتح مسار النوافذ الزمنية",
+        "capacity": "فتح مسار السعة",
+        "skills": "فتح مسار المهارات",
+        "runPlanningWorkflows": "تشغيل سير عمل التخطيط",
+        "openSettingsRequests": "فتح طلبات الإعدادات",
+        "openSettingsHint": "أرسل تغييرات قيود المسار عبر طلبات موافقة سير العمل.",
+        "commandCatalog": "فتح كتالوج الأوامر",
+        "commandHint": "شغّل سير عمل تخطيط المسارات من الأوامر المسجّلة.",
         "columns": {
-          "lane": "Lane",
-          "timeWindows": "Time windows",
-          "capacity": "Capacity",
-          "skills": "Skills",
-          "workflows": "Workflows",
-          "actions": "Actions"
+          "lane": "المسار",
+          "timeWindows": "النوافذ الزمنية",
+          "capacity": "السعة",
+          "skills": "المهارات",
+          "workflows": "سير العمل",
+          "actions": "الإجراءات"
         }
       },
       "experience": {
-        "title": "PoD and customer controls",
-        "description": "Review proof-of-delivery evidence and customer self-service coverage from registry lanes.",
-        "emptyTitle": "No PoD or customer-control lanes available yet.",
+        "title": "ضوابط إثبات التسليم والعملاء",
+        "description": "راجع أدلة إثبات التسليم وتغطية الخدمة الذاتية للعملاء من مسارات السجل.",
+        "emptyTitle": "لا توجد مسارات لإثبات التسليم أو ضوابط العملاء متاحة بعد.",
         "coverage": "{pod, plural, zero {# مسارات لإثبات التسليم} one {# مسار لإثبات التسليم} two {# مساران لإثبات التسليم} few {# مسارات لإثبات التسليم} many {# مسارًا لإثبات التسليم} other {# مسار لإثبات التسليم}} • {customer, plural, zero {# مسارات لإجراءات العملاء} one {# مسار لإجراءات العملاء} two {# مساران لإجراءات العملاء} few {# مسارات لإجراءات العملاء} many {# مسارًا لإجراءات العملاء} other {# مسار لإجراءات العملاء}} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}.",
-        "openPodLane": "Open PoD lane",
-        "openCustomerLane": "Open customer-action lane",
-        "runPodWorkflows": "Run PoD workflows",
-        "runCustomerWorkflows": "Run customer workflows",
-        "openTracking": "Open tracking workspace",
-        "openTrackingHint": "Review customer-facing tracking and self-service actions.",
-        "commandCatalog": "Open command catalog",
-        "commandHint": "Run PoD and customer workflows from registered commands.",
+        "openPodLane": "فتح مسار إثبات التسليم",
+        "openCustomerLane": "فتح مسار إجراءات العملاء",
+        "runPodWorkflows": "تشغيل سير عمل إثبات التسليم",
+        "runCustomerWorkflows": "تشغيل سير عمل العملاء",
+        "openTracking": "فتح مساحة التتبع",
+        "openTrackingHint": "راجع التتبع المخصّص للعملاء وإجراءات الخدمة الذاتية.",
+        "commandCatalog": "فتح كتالوج الأوامر",
+        "commandHint": "شغّل سير عمل إثبات التسليم والعملاء من الأوامر المسجّلة.",
         "columns": {
-          "lane": "Lane",
-          "pod": "PoD evidence",
-          "customer": "Customer actions",
-          "workflows": "Workflows",
-          "actions": "Actions"
+          "lane": "المسار",
+          "pod": "أدلة إثبات التسليم",
+          "customer": "إجراءات العملاء",
+          "workflows": "سير العمل",
+          "actions": "الإجراءات"
         }
       },
       "board": {
-        "title": "Dispatch board matrix",
-        "description": "Lane-by-lane signal matrix for route monitoring and dispatch coverage.",
-        "emptyTitle": "No dispatch board lanes available.",
+        "title": "مصفوفة لوحة التوزيع",
+        "description": "مصفوفة إشارات لكل مسار لمراقبة المسارات وتغطية التوزيع.",
+        "emptyTitle": "لا توجد مسارات متاحة للوحة التوزيع.",
         "columns": {
-          "lane": "Lane",
-          "timeline": "Timeline",
-          "map": "Map",
-          "dispatch": "Dispatch",
-          "risk": "Late risk",
-          "planning": "Planning",
-          "workflows": "Workflows",
-          "actions": "Actions"
+          "lane": "المسار",
+          "timeline": "الجدول الزمني",
+          "map": "الخريطة",
+          "dispatch": "التوزيع",
+          "risk": "مخاطر التأخير",
+          "planning": "التخطيط",
+          "workflows": "سير العمل",
+          "actions": "الإجراءات"
         }
       }
     },
@@ -2068,65 +2068,65 @@
             "value": "{percent}%"
           },
           "connect": {
-            "start": "Drag to connect",
+            "start": "اسحب للربط",
             "target": "اربط بهذه الخطوة",
             "mode": {
               "badge": "جارٍ الربط",
               "label": "من {value}. اختر خطوة الهدف.",
               "cancel": "إلغاء"
             },
-            "clear": "Disconnect",
+            "clear": "فصل الربط",
             "clearConfirm": {
-              "title": "Disconnect routing?",
-              "description": "This removes the next step link for this workflow step. You can reconnect at any time.",
-              "confirm": "Disconnect",
-              "cancel": "Cancel"
+              "title": "فصل التوجيه؟",
+              "description": "يؤدي هذا إلى إزالة رابط الخطوة التالية لهذه الخطوة في سير العمل. يمكنك إعادة الربط في أي وقت.",
+              "confirm": "فصل الربط",
+              "cancel": "إلغاء"
             },
             "toast": {
-              "errorTitle": "Connect steps",
-              "missingTargetOperation": "Target step is missing an operation name.",
-              "connected": "Connected next operation to {value}.",
-              "cleared": "Next operation routing cleared.",
-              "ambiguous": "Multiple steps share this operation name; routing may be ambiguous."
+              "errorTitle": "ربط الخطوات",
+              "missingTargetOperation": "الخطوة المستهدفة تفتقد اسم العملية.",
+              "connected": "تم ربط العملية التالية بـ {value}.",
+              "cleared": "تم مسح توجيه العملية التالية.",
+              "ambiguous": "تشترك عدة خطوات في اسم العملية هذا؛ قد يكون التوجيه غير محدد."
             }
           },
           "runPreview": {
-            "label": "Run preview",
+            "label": "معاينة التشغيل",
             "selectHint": "اختر تشغيلًا لمعاينة تنفيذ الخطوة.",
             "stepMissing": "لم يتم العثور على خطوة تشغيل مطابقة لهذه الخطوة ضمن التشغيل المحدد.",
             "lastError": "آخر خطأ",
             "operationResult": "نتيجة العملية",
             "raw": "بيانات خطوة التشغيل الخام",
-            "none": "No run selected",
+            "none": "لم يتم تحديد تشغيل",
             "option": "#{index} · {status} · {id}",
-            "unknownStatus": "unknown",
-            "openRun": "Open run",
-            "loading": "Loading run steps…",
-            "unavailable": "Run steps unavailable.",
+            "unknownStatus": "غير معروف",
+            "openRun": "فتح التشغيل",
+            "loading": "جارٍ تحميل خطوات التشغيل…",
+            "unavailable": "خطوات التشغيل غير متاحة.",
             "errors": {
-              "loadSteps": "Unable to load run steps."
+              "loadSteps": "تعذر تحميل خطوات التشغيل."
             }
           },
           "runInspector": {
-            "open": "Inspect",
-            "title": "Run inspector",
-            "description": "Inspect the selected run timeline, outputs, and step errors.",
-            "selected": "Selected run",
-            "createdAt": "Created: {value}",
-            "loading": "Loading run details…",
-            "empty": "Select a run to inspect.",
+            "open": "فحص",
+            "title": "فاحص التشغيل",
+            "description": "افحص الجدول الزمني للتشغيل المحدد والمخرجات وأخطاء الخطوات.",
+            "selected": "التشغيل المحدد",
+            "createdAt": "تاريخ الإنشاء: {value}",
+            "loading": "جارٍ تحميل تفاصيل التشغيل…",
+            "empty": "اختر تشغيلًا لفحصه.",
             "provenance": {
               "title": "منشأ التشغيل",
               "description": "اعرف ما الذي شغّل هذا التشغيل وتتبع مصدره.",
               "triggeredVia": "تم التشغيل عبر",
               "sources": {
                 "manual": "يدوي",
-                "webhook": "Webhook",
+                "webhook": "ويب هوك (Webhook)",
                 "schedule": "جدولة",
                 "scheduleManual": "جدولة (يدوي)",
                 "workflowRunTrigger": "مشغّل تشغيل سير عمل",
                 "unknown": "غير معروف",
-                "api": "API",
+                "api": "واجهة برمجة التطبيقات (API)",
                 "worker": "عامل",
                 "task": "مهمة"
               },
@@ -2156,13 +2156,13 @@
               }
             },
             "outputs": {
-              "title": "Outputs",
-              "empty": "No outputs detected yet.",
-              "unavailable": "Run outputs unavailable.",
-              "open": "Open"
+              "title": "المخرجات",
+              "empty": "لم يتم رصد مخرجات بعد.",
+              "unavailable": "مخرجات التشغيل غير متاحة.",
+              "open": "فتح"
             },
             "logs": {
-              "title": "Run logs",
+              "title": "سجلات التشغيل",
               "summary": {
                 "stepsLabel": "الخطوات",
                 "issuesLabel": "الأخطاء"
@@ -2177,13 +2177,13 @@
                 "replayModalDescription": "إعادة تشغيل الخطوات الفاشلة باستخدام إعدادات جاهزة."
               },
               "tabs": {
-                "simple": "Simple",
-                "advanced": "Advanced"
+                "simple": "بسيط",
+                "advanced": "متقدم"
               },
               "filters": {
-                "searchPlaceholder": "Search steps",
-                "statusLabel": "Status",
-                "statusAll": "All"
+                "searchPlaceholder": "ابحث في الخطوات",
+                "statusLabel": "الحالة",
+                "statusAll": "الكل"
               },
               "actions": {
                 "copyJson": "نسخ JSON",
@@ -2193,8 +2193,8 @@
                 "downloadFailedTitle": "فشل التنزيل."
               },
               "empty": {
-                "title": "No steps yet",
-                "description": "This run has not recorded any step activity."
+                "title": "لا توجد خطوات بعد",
+                "description": "لم يسجّل هذا التشغيل أي نشاط للخطوات بعد."
               },
               "emptyNoMatches": {
                 "title": "لا توجد نتائج",
@@ -2209,41 +2209,41 @@
                 "description": "لم يتم تسجيل أي نشاط للخطوة المحددة في هذا التشغيل."
               },
               "step": {
-                "statusLabel": "Status",
-                "durationLabel": "Duration",
-                "attemptLabel": "Attempt",
-                "decisionLogLabel": "Decision log",
-                "openDecisionLog": "Open decision log",
-                "resultLabel": "Result (redacted)",
-                "metadataLabel": "Metadata (redacted)",
-                "errorLabel": "Error",
-                "notesLabel": "Notes",
-                "timestampsLabel": "Timestamps",
-                "enqueuedAtLabel": "Enqueued",
-                "startedAtLabel": "Started",
-                "completedAtLabel": "Completed",
+                "statusLabel": "الحالة",
+                "durationLabel": "المدة",
+                "attemptLabel": "المحاولة",
+                "decisionLogLabel": "سجل القرارات",
+                "openDecisionLog": "فتح سجل القرارات",
+                "resultLabel": "النتيجة (مخفية جزئيًا)",
+                "metadataLabel": "البيانات الوصفية (مخفية جزئيًا)",
+                "errorLabel": "الخطأ",
+                "notesLabel": "الملاحظات",
+                "timestampsLabel": "الطوابع الزمنية",
+                "enqueuedAtLabel": "أُضيف إلى القائمة",
+                "startedAtLabel": "بدأ في",
+                "completedAtLabel": "اكتمل في",
                 "replayFromStep": "إعادة التشغيل من هذه الخطوة",
                 "replayModalTitle": "إعادة تشغيل سير العمل من خطوة فاشلة",
                 "replayModalDescription": "ابدأ تشغيلًا جديدًا باستخدام حمولة التشغيل الحالية مع تسجيل سياق الإعادة للخطوة الفاشلة المحددة."
               }
             },
             "steps": {
-              "title": "Steps",
-              "empty": "No run steps were found.",
-              "index": "Step {index}",
-              "stepFallback": "Workflow step"
+              "title": "الخطوات",
+              "empty": "لم يتم العثور على خطوات للتشغيل.",
+              "index": "الخطوة {index}",
+              "stepFallback": "خطوة سير عمل"
             },
             "errors": {
-              "loadRun": "Unable to load run detail."
+              "loadRun": "تعذر تحميل تفاصيل التشغيل."
             }
           },
           "status": {
-            "pending": "Pending",
-            "inProgress": "In progress",
-            "completed": "Completed",
-            "failed": "Failed",
-            "skipped": "Skipped",
-            "unknown": "Status: {value}"
+            "pending": "قيد الانتظار",
+            "inProgress": "قيد التنفيذ",
+            "completed": "مكتمل",
+            "failed": "فشل",
+            "skipped": "تم التخطي",
+            "unknown": "الحالة: {value}"
           }
         },
         "views": {
@@ -2401,7 +2401,7 @@
           "view": "عرض",
           "next": "التالي: {value}",
           "badges": {
-            "enabled": "enabled={value}"
+            "enabled": "مفعّل={value}"
           },
           "toast": {
             "saved": "تم حفظ ترتيب الخطوات.",

@@ -29,7 +29,7 @@
 // now > sla_due_at). The same helper drives the queue chip and the KPI
 // counter so there is a single source of truth.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -3428,6 +3428,7 @@ function NewCaseForm({
   onCancel: () => void;
   onCreated?: (res: unknown) => void;
 }) {
+  const fieldId = useId();
   const { t } = useI18n();
   // CLAIM-SUPPORT-CASES / Phase C6 — canonical create_support_case_v1 RPC.
   // The form keeps the demo's slim shape; in production a wider form would
@@ -3489,8 +3490,9 @@ function NewCaseForm({
         {t('supportCases.newCaseForm.opensANewSupport')}
       </p>
       <div className="field">
-        <label className="field__label">{t('supportCases.newCaseForm.subject')}</label>
+        <label htmlFor={`${fieldId}-subject`} className="field__label">{t('supportCases.newCaseForm.subject')}</label>
         <input
+          id={`${fieldId}-subject`}
           type="text"
           value={subject}
           placeholder={t('supportCases.newCaseForm.customerReportedPickupDelay')}
@@ -3499,8 +3501,9 @@ function NewCaseForm({
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('supportCases.newCaseForm.priority')}</label>
+        <label htmlFor={`${fieldId}-priority`} className="field__label">{t('supportCases.newCaseForm.priority')}</label>
         <select
+          id={`${fieldId}-priority`}
           value={priority}
           onChange={(e) => setPriority(e.target.value)}
           data-testid="support-new-priority"
@@ -3517,8 +3520,9 @@ function NewCaseForm({
         </select>
       </div>
       <div className="field">
-        <label className="field__label">{t('supportCases.newCaseForm.channel')}</label>
+        <label htmlFor={`${fieldId}-channel`} className="field__label">{t('supportCases.newCaseForm.channel')}</label>
         <select
+          id={`${fieldId}-channel`}
           value={channel}
           onChange={(e) => setChannel(e.target.value)}
           data-testid="support-new-channel"

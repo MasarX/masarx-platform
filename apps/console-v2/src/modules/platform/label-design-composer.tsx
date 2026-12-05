@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent as ReactDragEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createUiTranslator } from '@masarx/ui/i18n';
 import { DraftWorkflow } from '@masarx/ui/label-designer/draft-workflow';
 import { PreviewPanel } from '@masarx/ui/label-designer/preview-panel';
@@ -243,6 +243,7 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
+  const fieldId = useId();
   const { locale, t: appT, fmtNumber } = useI18n();
   const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
   const fmtList = useFmtList();
@@ -747,9 +748,9 @@ export function LabelDesignComposer({
         />
       ) : null}
       <div className="field">
-        <label className="field__label">{t('changeReason')}</label>
+        <label htmlFor={`${fieldId}-change-reason`} className="field__label">{t('changeReason')}</label>
         <input
-          aria-label={t('changeReason')}
+          id={`${fieldId}-change-reason`}
           type="text"
           value={changeReason}
           disabled={!canWrite || isBusy}
@@ -841,8 +842,9 @@ export function LabelDesignComposer({
           </div>
           <div className="form-grid form-grid--2">
             <div className="field">
-              <label className="field__label">{t('imageUpload')}</label>
+              <label htmlFor={`${fieldId}-image-upload`} className="field__label">{t('imageUpload')}</label>
               <input
+                id={`${fieldId}-image-upload`}
                 aria-label={t('uploadLabelAsset')}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -868,9 +870,9 @@ export function LabelDesignComposer({
           </div>
           <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
             <div className="field">
-              <label className="field__label">{t('pastedFileName')}</label>
+              <label htmlFor={`${fieldId}-pasted-file-name`} className="field__label">{t('pastedFileName')}</label>
               <input
-                aria-label={t('pastedFileName')}
+                id={`${fieldId}-pasted-file-name`}
                 type="text"
                 value={pastedAssetName}
                 onChange={(event) => setPastedAssetName(event.target.value)}
@@ -878,9 +880,9 @@ export function LabelDesignComposer({
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('pastedDataUrl')}</label>
+              <label htmlFor={`${fieldId}-pasted-data-url`} className="field__label">{t('pastedDataUrl')}</label>
               <textarea
-                aria-label={t('pastedDataUrl')}
+                id={`${fieldId}-pasted-data-url`}
                 rows={3}
                 value={pastedAssetDataUrl}
                 onChange={(event) => setPastedAssetDataUrl(event.target.value)}
@@ -1010,9 +1012,9 @@ export function LabelDesignComposer({
           ) : (
             <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
               <div className="field">
-                <label className="field__label">{t('effectiveDesign')}</label>
+                <label htmlFor={`${fieldId}-effective-design`} className="field__label">{t('effectiveDesign')}</label>
                 <textarea
-                  aria-label={t('effectiveDesign')}
+                  id={`${fieldId}-effective-design`}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1020,9 +1022,9 @@ export function LabelDesignComposer({
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('effectiveRenderPolicy')}</label>
+                <label htmlFor={`${fieldId}-effective-render-policy`} className="field__label">{t('effectiveRenderPolicy')}</label>
                 <textarea
-                  aria-label={t('effectiveRenderPolicy')}
+                  id={`${fieldId}-effective-render-policy`}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1030,9 +1032,9 @@ export function LabelDesignComposer({
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('effectivePrintProfile')}</label>
+                <label htmlFor={`${fieldId}-effective-print-profile`} className="field__label">{t('effectivePrintProfile')}</label>
                 <textarea
-                  aria-label={t('effectivePrintProfile')}
+                  id={`${fieldId}-effective-print-profile`}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1040,9 +1042,9 @@ export function LabelDesignComposer({
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('effectiveMediaCatalog')}</label>
+                <label htmlFor={`${fieldId}-effective-media-catalog`} className="field__label">{t('effectiveMediaCatalog')}</label>
                 <textarea
-                  aria-label={t('effectiveMediaCatalog')}
+                  id={`${fieldId}-effective-media-catalog`}
                   className="mono"
                   rows={8}
                   readOnly

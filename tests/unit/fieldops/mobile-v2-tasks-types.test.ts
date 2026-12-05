@@ -321,8 +321,11 @@ describe("deriveMobileV2TaskMetaLabel", () => {
     );
   });
 
-  test("COD currency defaults to SAR when absent", () => {
-    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }))).toBe("320 ﷼ COD");
+  test("COD labels use the recorded currency and app locale", () => {
+    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }))).toBe("320 · Currency not recorded");
+    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320 }), "ar-SA")).toBe("٣٢٠ · لم تُسجَّل العملة");
+    expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 320, cod_currency: "BHD" }), "ar-SA"))
+      .toBe("٣٢٠ د.ب دفع عند الاستلام");
   });
 
   test("box count is used when there is no COD (singular vs plural)", () => {

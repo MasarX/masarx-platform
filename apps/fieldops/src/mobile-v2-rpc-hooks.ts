@@ -112,6 +112,8 @@ type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
 
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
+  readonly expectedCurrency?: string | null;
+  readonly routeCashTotals?: ReadonlyArray<{ readonly currency: string | null; readonly collectedAmount: number }>;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
 }
@@ -334,7 +336,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { MOBILE_V2_LEGACY_CASH_DROP_CURRENCY, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 
 // ---------------------------------------------------------------------------
@@ -1461,8 +1463,6 @@ export interface MobileV2RouteEnvelope {
   readonly routeId: string | null;
   readonly routeRunId: string | null;
   readonly manifestSummary: MobileV2RouteManifestSummary | null;
-  /** COD currency of the route's stops (live `meta.cod_currency`). */
-  readonly currency: string;
   /** #600: the Today screen's values, projected from the same route read. */
   readonly today: MobileV2TodaySummary;
 }
@@ -1471,18 +1471,17 @@ export interface MobileV2RouteEnvelope {
  * Project the Today summary from the live route rows. No live resolver
  * gives a finish ETA or route distance yet, so ETA is the last open
  * stop's ETA and distance stays `null` (shown as a dash). COD is totalled
- * per currency (a row without its own currency uses `currency`); when open
- * stops mix currencies there is no single total, so `codExpected` is
- * `null` and `codTotals` holds one total per currency.
+ * by recorded currency. When open stops mix currencies, `codTotals` holds
+ * one total per currency. Unrecorded COD is counted separately.
  */
 export function projectMobileV2TodaySummary(
   rows: ReadonlyArray<MobileV2RouteStop>,
-  currency: string,
 ): MobileV2TodaySummary {
   const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
   const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
   const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
-  const codTotals = totalMobileV2CodByCurrency(open.map((r) => ({ currency: r.codCurrency ?? currency, amount: r.cod })));
+  const codTotals = totalMobileV2CodByCurrency(open.map((r) => ({ currency: r.codCurrency ?? null, amount: r.cod })));
+  const codUnrecordedCount = open.filter((r) => r.cod > 0 && r.codCurrency == null).length;
   const mixed = codTotals.length > 1;
   const single = mixed ? undefined : codTotals[0];
   return Object.freeze({
@@ -1494,7 +1493,8 @@ export function projectMobileV2TodaySummary(
     etaFinish: lastEta === "—" ? "" : lastEta,
     distanceKm: null,
     codExpected: mixed ? null : (single?.amount ?? 0),
-    codCurrency: single?.currency ?? currency,
+    codCurrency: single?.currency ?? null,
+    ...(codUnrecordedCount > 0 ? { codUnrecordedCount } : {}),
     ...(mixed ? { codTotals } : {}),
     activeStop: active === null
       ? null
@@ -1899,7 +1899,6 @@ export function fieldopsRouteQuery(
         options.preferredRouteRunId ?? null,
       );
       const { stopTasks, routeRunId, routeId } = routeSelection;
-      const currency = stopTasks.length > 0 ? deriveMobileV2TaskCodCurrency(stopTasks[0]) : "SAR";
       if (stopTasks.length === 0) {
         return Object.freeze({
           rows: Object.freeze([]),
@@ -1907,8 +1906,7 @@ export function fieldopsRouteQuery(
           routeId: null,
           routeRunId: null,
           manifestSummary: null,
-          currency,
-          today: projectMobileV2TodaySummary([], currency),
+          today: projectMobileV2TodaySummary([]),
         });
       }
       const projectEta = createMobileV2RouteEta(locale, timeZone);
@@ -1925,8 +1923,7 @@ export function fieldopsRouteQuery(
         routeId,
         routeRunId,
         manifestSummary,
-        currency,
-        today: projectMobileV2TodaySummary(rows, currency),
+        today: projectMobileV2TodaySummary(rows),
       });
     }),
   };
@@ -2408,8 +2405,7 @@ export function mobileV2CashDropMatchesWrite(
     latestDrop.decisionLogId === write.decision_log_id &&
     latestDrop.expectedSar === expectedSar &&
     latestDrop.actualSar === actualSar &&
-    (write.currency === undefined ||
-      (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === write.currency) &&
+    (write.currency === undefined || latestDrop.currency === write.currency) &&
     latestDrop.varianceSar === actualSar - expectedSar &&
     (
       expectedPhotoId === null ||
@@ -2432,7 +2428,7 @@ export interface UseFieldopsReturnsOptions {
     readonly returned: ReadonlyArray<MobileV2ReturnsRtoStop>;
     /** Cash collected today (currency-agnostic raw amount). */
     readonly codCollected: number;
-    /** ISO currency code (default SAR if absent). */
+    /** Recorded ISO currency code, if present. */
     readonly currency?: string;
   };
 }
@@ -2491,7 +2487,6 @@ export function mapFieldopsReturnsEnvelope(
     failed: parseMobileV2ReturnsList(r.failed, parseMobileV2ReturnsFailedStop),
     returned: parseMobileV2ReturnsList(r.returned, parseMobileV2ReturnsReturnedStop),
     codCollected,
-    // An absent currency stays absent; the screen applies its display default.
     ...(typeof r.currency === "string" && r.currency.length > 0 ? { currency: r.currency } : {}),
   });
 }
@@ -2726,8 +2721,26 @@ export function mapFieldopsCashDropEnvelope(
   if (r === null || expectedSar === null || typeof r.safe_location !== "string") {
     throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
   }
+  const expectedCurrency = r.expected_currency;
+  if (expectedCurrency != null && (typeof expectedCurrency !== "string" || !/^[A-Z]{3}$/.test(expectedCurrency))) {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
+  const routeCashTotals = r.route_cash_totals;
+  if (routeCashTotals !== undefined && !Array.isArray(routeCashTotals)) {
+    throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+  }
   return Object.freeze({
     expectedSar,
+    ...(expectedCurrency === undefined ? {} : { expectedCurrency }),
+    routeCashTotals: (routeCashTotals ?? []).map((value) => {
+      const total = asRecord(value);
+      const currency = total?.currency;
+      const collectedAmount = parseFiniteNumber(total?.collected_amount);
+      if (collectedAmount === null || (currency !== null && (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)))) {
+        throw mobileV2MalformedPayload("resolve_fieldops_cash_drop_v1");
+      }
+      return Object.freeze({ currency, collectedAmount });
+    }),
     safeLocation: r.safe_location,
     lastDrop: parseCashDropLastDrop(r.latest_drop),
   });
@@ -3520,7 +3533,7 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
           return typeof c.amount === "number" && Number.isFinite(c.amount)
             ? Object.freeze({
                 amount: c.amount,
-                currency: typeof c.currency === "string" && c.currency.length > 0 ? c.currency : "SAR",
+                currency: asNonEmpty(c.currency),
               })
             : undefined;
         })()
@@ -3553,7 +3566,7 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
             collectedAmount,
             tenderedAmount,
             changeDueAmount,
-            currency: typeof p.currency === "string" && p.currency.length > 0 ? p.currency : "SAR",
+            currency: asNonEmpty(p.currency),
             source: typeof p.source === "string" && p.source.length > 0
               ? p.source
               : "resolve_fieldops_stop_detail_v1",

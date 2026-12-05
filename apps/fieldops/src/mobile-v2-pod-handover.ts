@@ -42,7 +42,7 @@ export interface MobileV2PodProofRefusal {
 
 // The server gives these refusals no code of their own, so they are told
 // apart by text. The recipient-code text is the contract pinned by
-// supabase/tests/pgtap/0zr_fieldops_mobile_v2_write_rpcs_pack.sql:726,899,905,943,949;
+// supabase/tests/pgtap/0zr_fieldops_mobile_v2_write_rpcs_pack.sql;
 // #1771 adds stable codes, and this resolver switches to them when it lands.
 const MOBILE_V2_POD_SIGNATURE_REFUSAL = /signature|\bsig\b/i;
 const MOBILE_V2_POD_RECIPIENT_CODE_REFUSAL = "submit_fieldops_proof_v1: otp POD proof did not match backend OTP";
