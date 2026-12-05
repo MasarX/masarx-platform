@@ -291,6 +291,7 @@ test('DEV browser report uses the locked install policy and uploads only the red
   });
   const stepIndex = name => job.steps.findIndex(step => step.name === name);
   expect(stepIndex('Require scoped DEV preview access')).toBeLessThan(stepIndex('Install locked dependencies'));
+  expect(stepIndex('Install lockfile-selected Chromium')).toBeLessThan(stepIndex('Verify and open the two DEV preview sessions'));
   expect(stepIndex('Verify and open the two DEV preview sessions')).toBeLessThan(stepIndex('Run anonymous Console and Portal specs'));
   expect(job.steps.find(step => step.id === 'report').if)
     .toBe("${{ !cancelled() && steps.previews.outcome == 'success' }}");
@@ -300,11 +301,16 @@ test('DEV browser report uses the locked install policy and uploads only the red
   expect(actions.map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     expect.stringMatching(/^actions\/setup-node@[a-f0-9]{40}$/),
+    './.github/actions/ci-chromium-dependencies',
     expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
   ]);
   expect(actions[1].with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
-  expect(actions[2].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
-  expect(actions[2].with).toEqual({
+  expect(actions[2]).toEqual({
+    name: 'Install lockfile-selected Chromium',
+    uses: './.github/actions/ci-chromium-dependencies',
+  });
+  expect(actions[3].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
+  expect(actions[3].with).toEqual({
     name: 'dev-e2e-playwright-report',
     path: '${{ runner.temp }}/dev-e2e-report.json',
     'if-no-files-found': 'error',

@@ -75,7 +75,10 @@ SELECT ok(
 -- 7) Projection: insert a freelancer_driver application + a non-driver
 --    application (filtered out) + a pending request older than 7 days
 --    (sla_breach=TRUE), then verify counters and booleans + filter.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org           UUID := '00000000-0000-0000-0000-00000029c001';
   v_reviewer      UUID := '00000000-0000-0000-0000-00000029c002';
@@ -187,7 +190,7 @@ BEGIN
     FROM public.v_driver_application_directory
    WHERE id = v_app_pending;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_other_count = 0
       AND v_review_label IS NULL
       AND v_caps = 2
@@ -205,6 +208,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

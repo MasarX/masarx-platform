@@ -23,6 +23,7 @@ type Driver = {
   trackingNumber: string;
   parcels: { id: string; barcode: string }[];
 } & Credentials;
+type Loader = Credentials & { bay: string };
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
 type HandoverMode = { id: string; label: string; value: string };
@@ -75,6 +76,7 @@ const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
+  loader: Loader;
   rider: Driver;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
@@ -291,6 +293,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan', ...proofCases);
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
+        recordCase(project.name, 'loader-session', 'BLOCKED', 'sign-in', undefined, 'loader');
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
     }
@@ -508,6 +511,104 @@ function disposableDatabase() {
     connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
   });
 }
+
+test.describe('warehouse loader', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('select the loader role and reopen its persisted warehouse session', {
+    tag: [hosted, '@loader-session'],
+  }, async ({ page }, info) => {
+    const { drivers, loader, organizationId } = fixture();
+    await phase(info, 'loader-session', async () => {
+      await page.goto('/');
+      await submitFixturePassword(page, loader);
+      const openMore = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+      await openMore('More');
+      const chooseRole = (role: string) => page.getByRole('button', { name: `Switch to ${role}`, exact: true });
+      await expect(chooseRole('loader')).toBeVisible();
+      await expect(chooseRole('driver')).toHaveCount(0);
+      await expect(chooseRole('rider')).toHaveCount(0);
+      await expect(chooseRole('supervisor')).toHaveCount(0);
+      const [selected] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')),
+        chooseRole('loader').click(),
+      ]);
+      expect(selected.ok(), 'loader role selection succeeded').toBe(true);
+      expect(await selected.json()).toMatchObject({
+        ok: true, active_role: 'loader', organization_id: organizationId,
+      });
+
+      const start = page.getByTestId('mobile-v2-start-loader-session');
+      await expect(start).toBeEnabled();
+      const [opened] = await Promise.all([
+        page.waitForResponse(rpc('open_ops_session_v1')), start.click(),
+      ]);
+      expect(opened.ok(), 'warehouse scan session opened').toBe(true);
+      const session = await responseRow(opened);
+      const sessionId = session?.ops_session_id;
+      expect(sessionId).toMatch(opaqueId);
+      await expect(page.getByText(sessionId, { exact: true })).toBeVisible();
+
+      const [roleRead] = await Promise.all([
+        page.waitForResponse(rpc('auth_get_active_role_v1')), page.reload(),
+      ]);
+      expect(roleRead.ok(), 'persisted role read succeeded').toBe(true);
+      expect(await roleRead.json()).toMatchObject({ active_role: 'loader', assigned_roles: ['loader'] });
+      await openMore('More');
+      await expect(page.getByText(sessionId, { exact: true })).toBeVisible();
+      await expect(start).toBeDisabled();
+
+      const db = disposableDatabase();
+      await db.connect();
+      try {
+        const { rows } = await db.query(
+          `SELECT s.id, s.actor_user_id, s.organization_id, d.user_id AS device_owner,
+                  s.status, s.session_type, s.metadata->>'bay' AS bay
+             FROM public.ops_sessions s JOIN public.user_devices d
+               ON d.id = s.device_id AND d.organization_id = s.organization_id
+            WHERE s.id = $1`,
+          [sessionId],
+        );
+        expect(rows).toEqual([{
+          id: sessionId, actor_user_id: loader.id, organization_id: organizationId, device_owner: loader.id,
+          status: 'open', session_type: 'warehouse_scan', bay: loader.bay,
+        }]);
+      } finally {
+        await db.end();
+      }
+
+      mkdirSync(artifactDir(), { recursive: true });
+      const viewport = page.viewportSize()!;
+      for (const [language, more, strings] of [
+        ['en', 'More', EN_STRINGS], ['ar', 'المزيد', AR_STRINGS],
+      ] as const) {
+        if (language === 'ar') {
+          await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+          await page.reload();
+          await openMore(more);
+        }
+        for (const theme of ['light', 'dark'] as const) {
+          const themeLabel = strings.more.themeA11y.replace('{theme}', strings.more.themeNames[theme]);
+          await page.getByRole('button', { name: themeLabel, exact: true }).click();
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          for (const [size, dimensions] of [
+            ['desktop', viewport], ['phone', { width: 390, height: 844 }],
+          ] as const) {
+            await page.setViewportSize(dimensions);
+            const active = page.getByText(strings.more.loaderSessionActive, { exact: true });
+            await active.scrollIntoViewIfNeeded();
+            await expect(active).toBeInViewport();
+            await page.screenshot({
+              path: join(artifactDir(), `loader-session-${size}-${theme}-${language}.png`),
+              animations: 'disabled',
+            });
+          }
+        }
+      }
+    }, { drivers, rpcs: [] }, 'loader');
+  });
+});
 
 async function recordStopDetailCatalog() {
   const db = disposableDatabase();
