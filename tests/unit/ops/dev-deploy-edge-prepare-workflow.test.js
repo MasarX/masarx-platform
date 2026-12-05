@@ -65,7 +65,7 @@ test.each([
     git('commit', '--quiet', '-m', 'isolated change');
     const output = path.join(cwd, 'output');
     fs.writeFileSync(output, '');
-    const detect = ci.jobs.lint.steps.find(step => step.id === 'edge_prep_inputs');
+    const detect = ci.jobs.unit.steps.find(step => step.id === 'edge_prep_inputs');
     execFileSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', detect.run], {
       cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', LOCAL_GATE_BASE_SHA: base, GITHUB_OUTPUT: output },
     });
