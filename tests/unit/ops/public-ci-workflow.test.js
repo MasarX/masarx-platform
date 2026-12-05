@@ -505,7 +505,10 @@ unzip() { printf 'unpacked\n'; }
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
       'visual-baselines': { 'Regenerate visual baselines': gate },
-      fieldops: { 'Run the FieldOps driver journey': gate },
+      fieldops: {
+        'Run the FieldOps driver journey': gate,
+        'Run the Portal sender journeys': '${{ !cancelled() && steps.backend.outcome == \'success\' && ' + gate + ' }}',
+      },
     };
     expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))
       .map(([name]) => name).sort()).toEqual(Object.keys(gatedSteps).sort());

@@ -444,6 +444,16 @@ route stop, the driver-scoped returns list and the linked audit decision after
 reload. It captures the returned list in English and Arabic on desktop and
 phone in light and dark.
 
+The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against the disposable backend. Sign-in uses generated sender accounts. The
+test searches by reference, checks the returned shipment and status, and
+verifies another sender's reference returns an empty result. The Portal
+journey artifact contains masked screenshots from the Arabic, right-to-left
+run on desktop and phone in light and dark. A failed signed-in case records its
+checkpoint, completed checks and locator observations, with a masked screenshot
+when Chromium can capture it. The nightly workflow runs this case through the
+hosted job, which provisions the exact sender accounts.
+
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
