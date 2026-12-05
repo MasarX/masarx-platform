@@ -79,13 +79,13 @@ describe('env-isolation-lint', () => {
     const compiled = compileRegistry(registry);
     const extraKeyPolicy = compileExtraKeyPolicy({
       allow_extra_keys_by_environment_patterns: [
-        { env_name_pattern: '^db-dev$', vars: ['VERIFY_CORE_ALLOW_EXTENDED_SUITES'], secrets: [] },
+        { env_name_pattern: '^db-dev$', vars: ['EXAMPLE_EXTRA_VARIABLE'], secrets: [] },
       ],
     });
 
     const map = buildEnvPolicyMap(compiled, { extraKeyPolicy });
     const dbDev = map.get('db-dev');
     expect(dbDev).toBeTruthy();
-    expect(dbDev.allowedVarsRaw).toContain('VERIFY_CORE_ALLOW_EXTENDED_SUITES');
+    expect(dbDev.allowedVarsRaw).toContain('EXAMPLE_EXTRA_VARIABLE');
   });
 });

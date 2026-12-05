@@ -319,8 +319,9 @@ async function main() {
     if (isCloudMode) {
       print('\nCloud environment verification succeeded.', 'green');
       print('\nNext steps:', 'cyan');
-      print('  1. Dry-run migrations against cloud: npm run db:push:dry');
-      print('  2. Run cloud verify: npm run verify:cloud:core');
+      print('  1. Follow docs/guides/MIGRATION_GUIDE.md to prepare and verify migrations.');
+      print('  2. Open a pull request for hosted verification.');
+      print('     On an authorized runner, use npm run ci:local:strict as described in docs/guides/TESTING_GUIDE.md#hosted-suite-coverage.');
       print('  3. Monitor Supabase logs for runtime issues.');
     } else {
       print('\nYour local environment is ready for development!', 'green');
