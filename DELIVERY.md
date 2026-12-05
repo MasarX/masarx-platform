@@ -307,11 +307,11 @@ When GitHub reruns only the failed API caller proof job, the proof verifies the 
 
 Failed probes log the surface and a safe reason such as an HTTP status, timeout or rejected redirect.
 
-The normal DEV deploy from `main` publishes the ingress Worker and applies the [minute Cron Trigger](tooling/apps/api-ingress-worker/wrangler.toml) after merge. Cloudflare can take up to 15 minutes to propagate the change. The trigger signals the existing outbound Edge relay for recovery. The database still gates wakes and the trusted worker still leases due jobs. After DEV deploy, verify a synthetic due job reaches leased completion from a scheduled invocation before removing the SQL sweep. A relay acknowledgement only confirms receipt. Verify a post-commit trigger at the inline cadence before removing inline wakes.
+The normal DEV deploy from `main` publishes the ingress Worker and applies the [minute Cron Trigger](tooling/apps/api-ingress-worker/wrangler.toml) after merge. Cloudflare can take up to 15 minutes to propagate the change. The trigger signals the existing outbound Edge relay for recovery. The database still gates wakes and the trusted worker still leases due jobs. [Attribute a scheduled leased completion on DEV](#attribute-a-scheduled-outbound-wake) before applying the migration that removes the sweep's HTTP call. The database sweep keeps its cadence and reports blocked relay policy or stale recovery admission with due work through `ops_alerts`. The staleness window uses `ops_queue_health_policy.worker_health.max_staleness_minutes`. Verify a post-commit trigger at the inline cadence before removing inline wakes.
 
 A failed database gate blocks the dependent publishers. On a deploy or health failure after publication begins, the workflow uses the recorded previous deployment to restore the Console and Portal aliases and the Console V2 and ingress Worker versions. It checks which version is serving before writing. For Worker rollbacks, it confirms the restored version at 100% traffic by the deployment ID returned by Cloudflare. The run remains failed. A failed first publication has no previous version to restore. Landing preview aliases lack a provider rollback, and the database, Edge secrets and Edge Functions apply in separate steps that can persist after failure. The follow-ups are to qualify redeploying the retained Landing artifact and to rehearse recovery for interrupted backend publication. [Landing artifact #483](https://github.com/MasarX/masarx-platform/issues/483) · [Edge rehearsal #935](https://github.com/MasarX/masarx-platform/issues/935)
 
-Cloudflare stores Cron Triggers separately from Worker versions. DEV ingress rollback restores and reads back the saved schedule set before restoring the previous Worker version. An empty set removes every trigger added by that deploy. The DEV post-deploy check confirms the published Worker version is active and Cloudflare reports the configured schedule set. Global propagation can take up to 15 minutes. The staging ingress uses the same trigger. For a manual staging rollback, restore and verify the previous schedules before rolling back the Worker version. [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/) · [Worker rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
+Cloudflare stores Cron Triggers separately from Worker versions. DEV ingress rollback restores and reads back the saved schedule set before restoring the previous Worker version. An empty set removes every trigger added by that deploy. The DEV post-deploy check confirms the published Worker version is active and Cloudflare reports the configured schedule set. Global propagation can take up to 15 minutes. The staging ingress uses the same trigger. For a manual staging rollback, restore and verify the previous schedules before rolling back the Worker version. After the sweep stops sending HTTP, the rollback target must serve the scheduled handler with the minute trigger, including during an application rollback to v0.1.0. Verify that rollback target before applying the cutover migration. [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/) · [Worker rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
 
 The [failure reporter](.github/workflows/dev-deploy-bug.yml) opens a `bug` issue owned by MasarX Delivery or adds the run and failed steps to the open issue when a dev deployment from a push to `main` fails. It also reports cancelled runs with a timed-out job or a failed `dev-health` job. If the reporter cannot read the cancellation cause from Actions, it files a Bug with that gap. A run cancelled solely because a newer run superseded it files nothing when Actions provides enough detail to classify it.
 
@@ -366,6 +366,33 @@ The v0.2.0 production deploy plan uses the same renderer signing key derivation 
 - Each production deploy requires the owner's explicit approval. Production deployments are paused until the production deploy gate is ready. Verify a production backup before every production deploy. Keep the previous version ready, check health after deploy and roll back immediately on failure.
 - Use the [production release runbook](docs/ops/production-release.md) for the managed database setup, backup check, approval preflight and artifact promotion.
 - Gap: No production rollback command or production deploy audit row is defined.
+
+### Attribute a scheduled outbound wake
+
+Use an already queued synthetic job on the verified target. In DEV, collect the evidence while the SQL recovery wake still runs. Keep this evidence pass read-only and use the database admission and audit timestamps in UTC.
+
+1. In Cloudflare Cron Events, read the ingress Worker's deployed version, configured trigger and successful scheduled event. In Supabase Function Edge logs, filter `POST /functions/v1/outbound-wake` and use `user_agent`, `content_length`, the HTTP status and request timing. A successful scheduled event must contain a single matching bodyless POST acknowledged with HTTP 202. The SQL sweep sends JSON with a `pg_net/` user agent. Use `request.search` in the API Gateway logs to identify inline wakes (`inline=1`). [Cloudflare Cron Events](https://developers.cloudflare.com/workers/configuration/cron-triggers/) · [Supabase log fields](https://supabase.com/docs/guides/observability/log-field-reference) · [pg_net user agent](https://github.com/supabase/pg_net/blob/698fb055f666366a78c112b0578b0a5652ddbcfa/src/core.c)
+2. Read the admission stamp and exact synthetic job before and after the event. Verify the job starts due and unleased. Set `proof_job_id`, `proof_start_utc` and `proof_end_utc` in `psql` to scope the read-back. The audit shows the lease and its completion after the live row clears the token.
+
+   ```sql
+   BEGIN READ ONLY;
+   SET LOCAL statement_timeout = '8s';
+   SELECT last_run_at, interval_seconds FROM public.cron_config
+   WHERE worker_name = 'outbound_wake_relay';
+   SELECT status, scheduled_at, lease_expires_at, now() AS observed_at
+   FROM public.outbound_calls WHERE id = :'proof_job_id'::uuid;
+   SELECT created_at, row_old->>'status' AS prior_status, row_new->>'status' AS status,
+          row_old->>'edge_lease_token' IS NOT NULL AS had_lease,
+          row_new->>'edge_lease_token' IS NOT NULL AS has_lease
+   FROM public.audit_table_changes
+   WHERE schema_name = 'public' AND table_name = 'outbound_calls' AND op = 'UPDATE'
+     AND pk->>'id' = (:'proof_job_id'::uuid)::text
+     AND created_at BETWEEN :'proof_start_utc'::timestamptz AND :'proof_end_utc'::timestamptz
+   ORDER BY created_at;
+   ROLLBACK;
+   ```
+
+3. In the gateway logs, take the admission time from the scheduled-mode admission RPC. Corroborate it with `last_run_at` when the stored stamp still belongs to that admission. Require the admission to follow the identified scheduler request and precede the job's `in_progress_edge` audit event, followed by `completed` from a held lease. Check both the scheduled and inline admission RPCs and `POST /functions/v1/api-caller` in the gateway logs. The scheduler must be the sole possible source of the admission, and the resulting API caller invocation must be the sole invocation able to take that lease. Check overlapping requests as well as requests started during the window. Keep the cutover held if any source, timestamp or lease is ambiguous. Record the Worker version, scheduled event UTC, classified request, admission and lease/completion UTCs on [#1581](https://github.com/MasarX/masarx-platform/issues/1581).
 
 ### Staging deploys
 
