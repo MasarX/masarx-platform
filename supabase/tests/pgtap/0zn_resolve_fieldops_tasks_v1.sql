@@ -184,7 +184,10 @@ SELECT ok(
 -- (d) Functional behaviour with seeded data
 -- ----------------------------------------------------------------------------
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_id UUID := gen_random_uuid();
   v_user_id UUID := gen_random_uuid();
@@ -360,35 +363,35 @@ BEGIN
   SELECT COUNT(*) INTO v_driver_count
     FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
    WHERE t.task_id = 'stop:' || v_stop_id::text;
-  PERFORM ok(v_driver_count = 1, 'driver sees their assigned delivery stop');
+  RETURN NEXT ok(v_driver_count = 1, 'driver sees their assigned delivery stop');
 
   -- (d2) Driver does NOT see the unassigned pickup stop
   SELECT COUNT(*) INTO v_driver_count
     FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
    WHERE t.task_id = 'stop:' || v_pickup_stop_id::text;
-  PERFORM ok(v_driver_count = 0, 'driver does NOT see unassigned pickup stop');
+  RETURN NEXT ok(v_driver_count = 0, 'driver does NOT see unassigned pickup stop');
 
   -- (d3) Driver task envelope shape
   SELECT * INTO v_first_task
     FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
    WHERE t.task_id = 'stop:' || v_stop_id::text
    LIMIT 1;
-  PERFORM ok(v_first_task.code LIKE 'PGTAP-%', 'driver task code = shipment tracking_number');
-  PERFORM ok(v_first_task.urgency = 'now', 'driver stop within 60min -> urgency=now');
-  PERFORM ok(v_first_task.priority = 80, 'priority forwarded from shipments.priority_score');
-  PERFORM ok(v_first_task.area = 'Olaya', 'area pulled from route_stops.metadata');
-  PERFORM ok(v_first_task.route = '/mobile/stop/' || v_stop_id::text, 'driver task route href correct');
-  PERFORM ok(
+  RETURN NEXT ok(v_first_task.code LIKE 'PGTAP-%', 'driver task code = shipment tracking_number');
+  RETURN NEXT ok(v_first_task.urgency = 'now', 'driver stop within 60min -> urgency=now');
+  RETURN NEXT ok(v_first_task.priority = 80, 'priority forwarded from shipments.priority_score');
+  RETURN NEXT ok(v_first_task.area = 'Olaya', 'area pulled from route_stops.metadata');
+  RETURN NEXT ok(v_first_task.route = '/mobile/stop/' || v_stop_id::text, 'driver task route href correct');
+  RETURN NEXT ok(
     abs((v_first_task.meta->>'destination_latitude')::numeric - 24.7136) < 0.000001
     AND abs((v_first_task.meta->>'destination_longitude')::numeric - 46.6753) < 0.000001,
     'driver task route-map metadata includes PostGIS geocode coordinates'
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_first_task.meta->>'short_national_address',
     'TEST0000',
     'driver task route-map metadata includes Saudi short national address'
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_first_task.meta->>'geocoding_provider',
     'pgtap-fieldops-geocode',
     'driver task route-map metadata includes geocoding provider lineage'
@@ -399,16 +402,16 @@ BEGIN
     FROM public.resolve_fieldops_tasks_v1('driver', '{}'::jsonb) t
    WHERE t.task_id = 'stop:' || v_driver_pickup_stop_id::text
    LIMIT 1;
-  PERFORM is(
+  RETURN NEXT is(
     v_driver_pickup_task.title,
     'PGTAP-PICKUP-CLIENT-REF',
     'driver pickup task title uses shipment client reference'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     v_driver_pickup_task.code LIKE 'PGTAP-PU-TRACK-%',
     'driver pickup task code keeps shipment tracking number'
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_driver_pickup_task.meta->>'client_reference_number',
     'PGTAP-PICKUP-CLIENT-REF',
     'driver pickup task metadata includes shipment client reference'
@@ -419,18 +422,18 @@ BEGIN
   SELECT COUNT(*) INTO v_loader_count
     FROM public.resolve_fieldops_tasks_v1('loader', '{}'::jsonb) t
    WHERE t.task_id = 'stop:' || v_pickup_stop_id::text;
-  PERFORM ok(v_loader_count = 1, 'loader sees pickup stop');
+  RETURN NEXT ok(v_loader_count = 1, 'loader sees pickup stop');
 
   -- (d5) Supervisor sees pending_review run
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_supervisor_id)::text, TRUE);
   SELECT COUNT(*) INTO v_supervisor_count
     FROM public.resolve_fieldops_tasks_v1('supervisor', '{}'::jsonb) t
    WHERE t.task_id = 'run:' || v_review_run_id::text;
-  PERFORM ok(v_supervisor_count = 1, 'supervisor sees pending_review run');
+  RETURN NEXT ok(v_supervisor_count = 1, 'supervisor sees pending_review run');
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_user_id)::text, TRUE);
   -- (d6) Invalid role is denied.
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_tasks_v1(''unknown_role_xyz'', ''{}''::jsonb)',
     '42501', NULL, 'unknown role is denied'
   );
@@ -439,14 +442,17 @@ BEGIN
   SELECT COUNT(*) INTO v_driver_count
     FROM public.resolve_fieldops_tasks_v1('  DRIVER ', '{}'::jsonb) t
    WHERE t.task_id = 'stop:' || v_stop_id::text;
-  PERFORM ok(v_driver_count = 1, 'role normalisation: trim + lowercase -> driver');
+  RETURN NEXT ok(v_driver_count = 1, 'role normalisation: trim + lowercase -> driver');
 
   PERFORM set_config('request.jwt.claims', '', TRUE);
 
   -- The surrounding pgTAP transaction rolls back these rows. Avoid explicit
   -- cleanup here because tenant onboarding triggers may create scoped sender
   -- rows whose RLS delete policy differs from this test's read persona.
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -108,7 +108,10 @@ BEGIN
 END $$;
 
 -- As admin (no roles assigned yet), warehouse_locations insert should fail (requires agreements.write).
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_admin UUID := current_setting('test.enterprise_ops.admin_user_id')::uuid;
   v_org UUID := current_setting('test.enterprise_ops.org_id')::uuid;
@@ -119,7 +122,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_admin::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.warehouse_locations (id, organization_id, branch_id, code, name, location_type)
       VALUES (%L::uuid, %L::uuid, %L::uuid, 'stg-1', 'Stage 1', 'stage')
@@ -127,10 +130,16 @@ BEGIN
     '42501',
     'new row violates row-level security policy for table "warehouse_locations"'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- Assign agreements_admin to admin; warehouse_locations insert should succeed.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_admin UUID := current_setting('test.enterprise_ops.admin_user_id')::uuid;
   v_org UUID := current_setting('test.enterprise_ops.org_id')::uuid;
@@ -151,14 +160,20 @@ BEGIN
   INSERT INTO public.warehouse_locations (id, organization_id, branch_id, code, name, location_type)
   VALUES (v_loc, v_org, v_branch, 'stg-1', 'Stage 1', 'stage');
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.warehouse_locations WHERE id = v_loc) = 1,
     'warehouse_locations insert allowed with agreements.write'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- As admin without fleet.read, driver_documents for other users should be filtered out by RLS.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_admin UUID := current_setting('test.enterprise_ops.admin_user_id')::uuid;
   v_org UUID := current_setting('test.enterprise_ops.org_id')::uuid;
@@ -169,14 +184,20 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_admin::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.driver_documents WHERE id = v_doc AND organization_id = v_org AND user_id = v_driver) = 0,
     'driver_documents hidden from tenant users without fleet.read'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 -- As driver, self documents should be visible even without fleet.read.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_4()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_driver UUID := current_setting('test.enterprise_ops.driver_user_id')::uuid;
   v_doc UUID := current_setting('test.enterprise_ops.doc_id')::uuid;
@@ -185,14 +206,20 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.driver_documents WHERE id = v_doc) = 1,
     'driver_documents visible to the owning driver (self access)'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_4();
 
 -- Assign fleet_manager to admin; driver_documents for other users should be visible.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_5()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_admin UUID := current_setting('test.enterprise_ops.admin_user_id')::uuid;
   v_org UUID := current_setting('test.enterprise_ops.org_id')::uuid;
@@ -210,14 +237,20 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_admin::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.driver_documents WHERE id = v_doc AND organization_id = v_org AND user_id = v_driver) = 1,
     'driver_documents visible with fleet.read'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_5();
 
 -- As tenant user without fleet.write, vehicle_events insert should fail.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_6()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_driver UUID := current_setting('test.enterprise_ops.driver_user_id')::uuid;
   v_org UUID := current_setting('test.enterprise_ops.org_id')::uuid;
@@ -228,7 +261,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.vehicle_events (id, organization_id, vehicle_id, event_type, occurred_at, odometer_km)
       VALUES (%L::uuid, %L::uuid, %L::uuid, 'odometer', now(), 123)
@@ -236,10 +269,16 @@ BEGIN
     '42501',
     'new row violates row-level security policy for table "vehicle_events"'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_6();
 
 -- As admin with fleet.write, vehicle_events insert should succeed.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_7()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_admin UUID := current_setting('test.enterprise_ops.admin_user_id')::uuid;
   v_org UUID := current_setting('test.enterprise_ops.org_id')::uuid;
@@ -253,11 +292,14 @@ BEGIN
   INSERT INTO public.vehicle_events (id, organization_id, vehicle_id, event_type, occurred_at, odometer_km)
   VALUES (v_event, v_org, v_vehicle, 'odometer', now(), 123);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.vehicle_events WHERE id = v_event) = 1,
     'vehicle_events insert allowed with fleet.write'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_7();
 
 SELECT finish();
 ROLLBACK;
