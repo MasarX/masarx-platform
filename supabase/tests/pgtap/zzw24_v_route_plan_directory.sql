@@ -67,7 +67,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert plan with branch + run + stop, verify counters resolve.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000024e000';
   v_client UUID := '00000000-0000-0000-0000-00000024e001';
@@ -152,7 +155,7 @@ BEGIN
   FROM public.v_route_plan_directory
   WHERE id = v_plan;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_branch_label = 'W24 RPD Branch'
       AND v_branch_code = 'w24-rpd'
       AND v_wave_label = 'W24 · Wave 1'
@@ -165,8 +168,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) Projection: planned route-plan inputs.stops count before route_runs exist.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000024d000';
   v_client UUID := '00000000-0000-0000-0000-00000024d001';
@@ -224,7 +232,7 @@ BEGIN
     FROM public.v_route_plan_directory
    WHERE id = v_plan;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_run_count = 0
       AND v_stop_count = 2,
     'v_route_plan_directory counts route_plans.inputs.stops before route_runs are materialized'
@@ -232,9 +240,14 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks_2();
+
 -- 9) Negative path: applied_at populated flips is_applied to TRUE; drivers_notified_count
 -- counts DISTINCT actor_user_id on driver_notified events.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000024f000';
   v_branch UUID := '00000000-0000-0000-0000-00000024f001';
@@ -293,13 +306,15 @@ BEGIN
     FROM public.v_route_plan_directory
    WHERE id = v_plan;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_is_applied = TRUE
       AND v_drivers_notified = 2,
     'v_route_plan_directory derives is_applied (applied_at IS NOT NULL) and drivers_notified_count (DISTINCT actor_user_id over driver_notified events)'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 SELECT * FROM finish();
 ROLLBACK;
