@@ -85,6 +85,13 @@ function relativeFile(file, root) {
   const relative = path.relative(root, file || root).split(path.sep).join('/');
   return sanitize(relative.startsWith('../') || path.isAbsolute(relative) ? `[external]/${path.basename(file)}` : relative);
 }
+function milliseconds(value) {
+  return Number.isFinite(value) ? value : null;
+}
+function suiteRuntimeMs({ startTime, endTime }) {
+  // Jest 29 assigns the same report-time timestamp to skipped suites and suites with execution errors.
+  return Number.isFinite(startTime) && Number.isFinite(endTime) && endTime > startTime ? endTime - startTime : null;
+}
 function resultDetails(report, verdict, result, root) {
   const snapshot = report?.snapshot || {};
   const suites = Array.isArray(report?.testResults) ? report.testResults : [];
@@ -97,17 +104,24 @@ function resultDetails(report, verdict, result, root) {
       filesRemovedList: (snapshot.filesRemovedList || []).map(file => relativeFile(file, root)),
       uncheckedKeysByFile: (snapshot.uncheckedKeysByFile || []).map(row => ({ file: relativeFile(row.filePath, root), keys: (row.keys || []).map(key => sanitize(key)) })) },
     duplicateIdentities: [...(verdict?.duplicates || [])],
-    suites: suites.map(suite => ({
-      file: relativeFile(suite.name, root), status: suite.status,
-      failureMessage: sanitize(suite.message || suite.failureMessage || ''),
-      suiteLoadError: suite.testExecError ? sanitize(suite.testExecError.stack || suite.testExecError.message || String(suite.testExecError))
-        : suite.status === 'failed' && !suite.assertionResults?.some(test => test.status === 'failed') ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
-      tests: (suite.assertionResults || []).map(test => ({
-        id: identity(path.relative(root, suite.name).split(path.sep).join('/'), test.fullName),
-        fullName: sanitize(test.fullName), status: test.status,
-        failureMessages: (test.failureMessages || []).map(message => sanitize(message)),
-      })),
-    })),
+    suites: suites.map(suite => {
+      const runtime = suiteRuntimeMs(suite);
+      const failedWithoutFailedTests = suite.status === 'failed' && !suite.assertionResults?.some(test => test.status === 'failed');
+      return {
+        file: relativeFile(suite.name, root), status: suite.status,
+        failureMessage: sanitize(suite.message || suite.failureMessage || ''),
+        suiteLoadError: failedWithoutFailedTests ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
+        runtime,
+        start: runtime === null ? null : suite.startTime,
+        end: runtime === null ? null : suite.endTime,
+        tests: (suite.assertionResults || []).map(test => ({
+          id: identity(path.relative(root, suite.name).split(path.sep).join('/'), test.fullName),
+          fullName: sanitize(test.fullName), status: test.status,
+          failureMessages: (test.failureMessages || []).map(message => sanitize(message)),
+          duration: milliseconds(test.duration),
+        })),
+      };
+    }),
   };
 }
 function main() {
@@ -195,4 +209,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (error) { console.error(sanitize(error.message)); process.exitCode = 1; }
 }
-module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, expectedForFiles, relativeFile, resultDetails };
+module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };
