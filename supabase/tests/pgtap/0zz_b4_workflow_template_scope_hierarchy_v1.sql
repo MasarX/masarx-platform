@@ -4,7 +4,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(19);
 
-DO $test$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $test$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_foreign_org UUID := gen_random_uuid();
@@ -63,53 +66,53 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(NOT public.workflow_template_scope_allowed('global', NULL), 'unauthenticated caller is denied');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('global', NULL), 'unauthenticated caller is denied');
   SELECT count(*) INTO v_count FROM public.workflow_templates WHERE id IN (
     v_global_template, v_tenant_template, v_foreign_tenant_template, v_client_template,
     v_sibling_client_template, v_sender_template, v_sibling_sender_template
   );
-  PERFORM is(v_count, 0, 'unauthenticated RLS read returns no fixture rows');
+  RETURN NEXT is(v_count, 0, 'unauthenticated RLS read returns no fixture rows');
   EXECUTE 'RESET ROLE';
 
   PERFORM set_config('request.jwt.claim.sub', v_platform_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.workflow_template_scope_allowed('tenant', v_foreign_org), 'platform caller can access foreign tenant scope');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('tenant', v_foreign_org), 'platform caller can access foreign tenant scope');
   SELECT count(*) INTO v_count FROM public.workflow_templates WHERE id IN (
     v_global_template, v_tenant_template, v_foreign_tenant_template, v_client_template,
     v_sibling_client_template, v_sender_template, v_sibling_sender_template
   );
-  PERFORM is(v_count, 7, 'platform RLS read sees every fixture scope');
+  RETURN NEXT is(v_count, 7, 'platform RLS read sees every fixture scope');
   EXECUTE 'RESET ROLE';
 
   PERFORM set_config('request.jwt.claim.sub', v_tenant_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.workflow_template_scope_allowed('tenant', v_org), 'tenant caller sees own tenant');
-  PERFORM ok(public.workflow_template_scope_allowed('client', v_client), 'tenant caller sees own client descendant');
-  PERFORM ok(public.workflow_template_scope_allowed('sender', v_sender), 'tenant caller sees own sender descendant');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('client', v_foreign_client), 'tenant caller cannot see foreign client');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('tenant', v_org), 'tenant caller sees own tenant');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('client', v_client), 'tenant caller sees own client descendant');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('sender', v_sender), 'tenant caller sees own sender descendant');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('client', v_foreign_client), 'tenant caller cannot see foreign client');
   SELECT count(*) INTO v_count FROM public.workflow_templates WHERE id IN (
     v_global_template, v_tenant_template, v_foreign_tenant_template, v_client_template,
     v_sibling_client_template, v_sender_template, v_sibling_sender_template
   );
-  PERFORM is(v_count, 6, 'tenant RLS read sees global plus its complete hierarchy only');
+  RETURN NEXT is(v_count, 6, 'tenant RLS read sees global plus its complete hierarchy only');
   EXECUTE 'RESET ROLE';
 
   PERFORM set_config('request.jwt.claim.sub', v_client_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.workflow_template_scope_allowed('client', v_client), 'client caller sees exact client');
-  PERFORM ok(public.workflow_template_scope_allowed('sender', v_sender), 'client caller sees direct-child sender');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('sender', v_sibling_sender), 'client caller cannot see sibling sender');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('tenant', v_org), 'client caller cannot see tenant scope');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('client', v_client), 'client caller sees exact client');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('sender', v_sender), 'client caller sees direct-child sender');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('sender', v_sibling_sender), 'client caller cannot see sibling sender');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('tenant', v_org), 'client caller cannot see tenant scope');
   SELECT count(*) INTO v_count FROM public.workflow_templates WHERE id IN (
     v_global_template, v_tenant_template, v_foreign_tenant_template, v_client_template,
     v_sibling_client_template, v_sender_template, v_sibling_sender_template
   );
-  PERFORM is(v_count, 3, 'client RLS read sees global, exact client, and direct-child sender');
+  RETURN NEXT is(v_count, 3, 'client RLS read sees global, exact client, and direct-child sender');
   v_result := public.ui_set_workflow_template_status_v1(
     v_client_template, 'draft', 'verify exact client access');
-  PERFORM ok(v_result @> '{"changed":false}'::jsonb,
+  RETURN NEXT ok(v_result @> '{"changed":false}'::jsonb,
     'client lifecycle seam admits an exact-client no-op');
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.ui_set_workflow_template_status_v1(%L::uuid,%L,%L)',
       v_sibling_client_template, 'draft', 'verify sibling denial'),
@@ -119,16 +122,18 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', v_sender_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.workflow_template_scope_allowed('sender', v_sender), 'sender caller sees exact sender');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('sender', v_sibling_sender), 'sender caller cannot see sibling sender');
+  RETURN NEXT ok(public.workflow_template_scope_allowed('sender', v_sender), 'sender caller sees exact sender');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('sender', v_sibling_sender), 'sender caller cannot see sibling sender');
   SELECT count(*) INTO v_count FROM public.workflow_templates WHERE id IN (
     v_global_template, v_tenant_template, v_foreign_tenant_template, v_client_template,
     v_sibling_client_template, v_sender_template, v_sibling_sender_template
   );
-  PERFORM is(v_count, 2, 'sender RLS read sees global and exact sender only');
+  RETURN NEXT is(v_count, 2, 'sender RLS read sees global and exact sender only');
   EXECUTE 'RESET ROLE';
 END;
 $test$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

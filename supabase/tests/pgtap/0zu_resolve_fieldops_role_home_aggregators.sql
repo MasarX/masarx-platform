@@ -48,7 +48,10 @@ SELECT function_returns('public', 'resolve_fieldops_profile_v1',          ARRAY[
 -- Security: public.* are SECURITY DEFINER (org-scope enforced inside body).
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   fns TEXT[] := ARRAY[
     'resolve_fieldops_loader_today_v1',
@@ -66,15 +69,21 @@ BEGIN
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public' AND p.proname = f
     LIMIT 1;
-    PERFORM ok(is_def, 'public.' || f || ' is SECURITY DEFINER');
+    RETURN NEXT ok(is_def, 'public.' || f || ' is SECURITY DEFINER');
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- ===========================================================================
 -- Grants: anon must NOT execute; authenticated + service_role must.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   fns TEXT[] := ARRAY[
     'resolve_fieldops_loader_today_v1',
@@ -101,37 +110,46 @@ BEGIN
       AND g.routine_name = f
       AND g.privilege_type = 'EXECUTE';
 
-    PERFORM ok(COALESCE(has_anon, false) = false, 'public.' || f || ' has no anon EXECUTE grant');
-    PERFORM ok(COALESCE(has_auth, false) = true,  'public.' || f || ' has authenticated EXECUTE grant');
+    RETURN NEXT ok(COALESCE(has_anon, false) = false, 'public.' || f || ' has no anon EXECUTE grant');
+    RETURN NEXT ok(COALESCE(has_auth, false) = true,  'public.' || f || ' has authenticated EXECUTE grant');
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- ===========================================================================
 -- Unauthenticated callers are rejected with SQLSTATE 42501.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'anon', true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_loader_today_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_rider_today_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_supervisor_queue_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_profile_v1()',
     '42501'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 -- ===========================================================================
 -- Envelope shape — when a resolver runs with a user that has no org
@@ -140,7 +158,10 @@ END $$;
 -- exist so the FE hook contract is structurally stable.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_4()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_loader JSONB;
   v_rider JSONB;
@@ -154,25 +175,25 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
 
   v_loader := public.resolve_fieldops_loader_today_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_loader ? 'live_routes' AND v_loader ? 'total_parcels'
       AND v_loader ? 'scanned_parcels' AND v_loader ? 'drivers'
       AND v_loader ? 'quick_actions',
     'loader_today envelope carries the canonical keys'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_loader->'quick_actions') = 'array'
       AND jsonb_array_length(v_loader->'quick_actions') = 6,
     'loader_today quick_actions is a 6-tile navigation array'
   );
 
   v_rider := public.resolve_fieldops_rider_today_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_rider ? 'earnings_today' AND v_rider ? 'trips_completed'
       AND v_rider ? 'active' AND v_rider ? 'upcoming',
     'rider_today envelope carries the canonical keys'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_rider->>'active') IS NULL
       AND jsonb_typeof(v_rider->'upcoming') = 'array'
       AND jsonb_array_length(v_rider->'upcoming') = 0,
@@ -180,25 +201,28 @@ BEGIN
   );
 
   v_sup := public.resolve_fieldops_supervisor_queue_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_sup ? 'supervisor_name' AND v_sup ? 'queue' AND v_sup ? 'active_id',
     'supervisor_queue envelope carries the canonical keys'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_sup->'queue') = 'array',
     'supervisor_queue queue is a jsonb array'
   );
 
   v_profile := public.resolve_fieldops_profile_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_profile ? 'name' AND v_profile ? 'badge',
     'profile envelope carries the canonical name + badge keys'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_profile->>'name') IS NULL AND (v_profile->>'badge') IS NULL,
     'profile returns a null identity envelope when the caller has no org context'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_4();
 
 SELECT * FROM finish();
 ROLLBACK;

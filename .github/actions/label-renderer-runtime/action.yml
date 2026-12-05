@@ -16,6 +16,9 @@ runs:
     - name: Restore exact runtime digest
       id: archive
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
       with:
         path: ${{ runner.temp }}/label-renderer-runtime
         key: ${{ steps.runtime.outputs.key }}

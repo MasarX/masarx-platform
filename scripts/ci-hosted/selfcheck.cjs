@@ -11,7 +11,7 @@ const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select } = require('./changes.cjs');
+const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -233,12 +233,16 @@ for (const [expected, files] of [
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
-    'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
+    'scripts/ci-hosted/portal-shipment-detail-fixture.cjs', 'tests/e2e/sender-shipment-detail.spec.ts',
+    '.gitattributes', '.nvmrc', '.npmrc', 'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
   ]],
   [['unit', 'ui'], ['tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx']],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
-  [[], ['tests/speed-e2e/synthetic.spec.ts']],
+  [[], [
+    'tests/speed-e2e/console-v2-speed-p75.spec.ts', 'tests/speed-e2e/portal-speed-p75.spec.ts',
+    'tests/speed-e2e/measure-speed.ts', 'tests/speed-e2e/synthetic.spec.ts',
+  ]],
 ]) {
   for (const file of files) {
     assert.deepEqual(affected([file]), expected, file);
@@ -285,7 +289,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 20;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -303,20 +307,49 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-assert.equal(prAdmission.planned, 11);
+assert.equal(prAdmission.planned, 10);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
-  './.github/workflows/public-ci.yml': 17,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
+  './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
-assert.deepEqual(prAdmission.mergeGroup, { workflow: './.github/workflows/public-ci.yml', perBuild: 17 });
+assert.deepEqual(prAdmission.mergeGroup, {
+  workflows: {
+    './.github/workflows/codeql.yml': 2,
+    './.github/workflows/public-ci.yml': 17,
+  },
+  perBuild: 19,
+});
+
+for (const [file, { on }] of Object.entries(hostedWorkflows)) {
+  if (!workflowEvents(on).includes('push')) continue;
+  const push = on.push ?? {};
+  // Reserve capacity when a GitHub branch filter uses syntax that path.matchesGlob cannot evaluate.
+  const matchesMain = (pattern, mayMatch) => /[+?\\]/.test(pattern)
+    ? mayMatch : path.posix.matchesGlob('main', pattern);
+  const mainPush = push.branches
+    ? push.branches.reduce((included, pattern) => {
+      const excluded = pattern.startsWith('!');
+      const glob = excluded ? pattern.slice(1) : pattern;
+      return matchesMain(glob, !excluded) ? !excluded : included;
+    }, false)
+    : push['branches-ignore']
+      ? !push['branches-ignore'].some(pattern => matchesMain(pattern, false))
+      : !push.tags && !push['tags-ignore'];
+  if (mainPush) assert.ok(Object.hasOwn(prAdmission.reserve, file), 'Main push workflow missing from the runner reserve: ' + file);
+}
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 19, push: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
+
+const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ index: 3 }] };
+assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);
+assert.throws(() => countHostedJobs({ shard: { strategy: { matrix: syntheticMatrix } } }, 'pull_request'),
+  /include can add jobs/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };
@@ -348,6 +381,34 @@ assert.deepEqual(changedPaths(base, (command, args) => {
 assert.throws(() => changedPaths('HEAD'));
 assert.throws(() => changedPaths(base, () => Buffer.from('truncated')), /Incomplete/);
 assert.throws(() => changedPaths(base, () => Buffer.from([255, 0])));
+
+const fieldopsSource = 'apps/fieldops/src/mobile-v2-route-screen.tsx';
+const consoleV2Source = 'apps/console-v2/src/synthetic.tsx';
+const fieldopsOnly = [fieldopsSource, 'tests/unit/fieldops/mobile-v2-screen-digits.test.ts', 'DESIGN.md'];
+assert.equal(selectConsoleV2Vitest(fieldopsOnly), false, 'isolated FieldOps diff');
+assert.equal(selectConsoleV2Vitest(), true, 'unavailable diff');
+for (const event of ['merge_group', 'push', 'schedule', 'workflow_dispatch']) {
+  assert.equal(selectConsoleV2Vitest(fieldopsOnly, event), true, event);
+}
+for (const [change, paths] of [
+  ['change Console V2', [consoleV2Source]],
+  ['delete Console V2', ['apps/console-v2/public/removed.svg']],
+  ['rename into Console V2', [fieldopsSource, consoleV2Source]],
+  ['rename out of Console V2', [consoleV2Source, fieldopsSource]],
+]) {
+  const files = changedPaths(base, () => Buffer.from(`${paths.join('\0')}\0`));
+  assert.equal(selectConsoleV2Vitest(files), true, change);
+}
+for (const file of [
+  'apps/console-v2/src/test/setup.ts', 'apps/console-v2/vitest.config.ts',
+  'packages/api/src/synthetic.ts', 'packages/auth/src/synthetic.ts',
+  'packages/config/src/synthetic.ts', 'packages/ui/src/synthetic.ts',
+  'tests/fixtures/carrier/vendor-account.synthetic.json', 'config/tooling/tsconfig.base.json',
+  'scripts/ci-hosted/changes.cjs', 'apps/fieldops/package.json', 'package-lock.json', 'unknown/path.ts',
+]) {
+  assert.equal(selectConsoleV2Vitest([...fieldopsOnly, file]), true, file);
+}
+
 const workflow = "name: synthetic\nenv:\n  NPM_CONFIG_IGNORE_SCRIPTS: 'true'\njobs: {}\n";
 const workflowPath = '.github/workflows/synthetic.yml';
 const publicWorkflow = ['.github/workflows/public-ci.yml', workflow];
@@ -433,18 +494,40 @@ assert.equal(
 const docsLintRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hosted-docs-ssot-selfcheck-'));
 try {
   const registry = path.join(docsLintRoot, DEFAULT_CONFIG_PATH);
+  const { agentsMaxBytes, docs: criticalDocs } = require('../../config/docs/ssot-critical-docs.json');
   fs.mkdirSync(path.dirname(registry), { recursive: true });
-  fs.writeFileSync(registry, JSON.stringify({ docs: [] }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: [] }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['critical_docs_registry_empty']);
 
   const docs = ['DELIVERY.md', 'DESIGN.md'].map(doc => ({ path: doc, checkLinks: true }));
   for (const doc of docs) fs.writeFileSync(path.join(docsLintRoot, doc.path), '# Fixture\n');
-  fs.writeFileSync(registry, JSON.stringify({ docs }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [
     'missing_required_link_check "AGENTS.md"',
     'missing_required_link_check "docs/guides/TESTING_GUIDE.md"',
     'missing_required_link_check "docs/guides/LOCAL_SETUP.md"',
   ]);
+
+  for (const doc of criticalDocs) {
+    const file = path.join(docsLintRoot, doc.path);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '# Fixture\n');
+  }
+  const agentsPath = path.join(docsLintRoot, 'AGENTS.md');
+  const atLimit = 'x'.repeat(agentsMaxBytes);
+  const overLimit = '\u00e9' + 'x'.repeat(agentsMaxBytes - 1);
+  const sizeIssue = `AGENTS.md: ${agentsMaxBytes + 1} bytes exceeds the ${agentsMaxBytes}-byte limit`;
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: criticalDocs }));
+  fs.writeFileSync(agentsPath, atLimit);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, []);
+  fs.writeFileSync(agentsPath, overLimit);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [sizeIssue]);
+
+  fs.writeFileSync(agentsPath, atLimit);
+  for (const invalidLimit of [undefined, String(agentsMaxBytes), 0, -1, 1.5]) {
+    fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes: invalidLimit, docs: criticalDocs }));
+    assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['agentsMaxBytes: expected a positive integer']);
+  }
 } finally {
   fs.rmSync(docsLintRoot, { recursive: true, force: true });
 }

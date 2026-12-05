@@ -19,7 +19,10 @@ SELECT ok((SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid 
 SELECT ok((SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'calendar_events'), 'RLS enabled on calendar_events');
 SELECT ok((SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'branch_memberships'), 'RLS enabled on branch_memberships');
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_org2 UUID := gen_random_uuid();
@@ -105,7 +108,7 @@ BEGIN
   INSERT INTO public.service_offerings (service_level_id, branch_id, zone_id, effective_from, effective_to, priority, is_active)
   VALUES (v_level, v_branch_base, NULL, v_now, v_now + interval '1 day', 0, TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.service_offerings (service_level_id, branch_id, effective_from, priority, is_active)
       VALUES (%L::uuid, %L::uuid, now(), 0, true)
@@ -130,20 +133,20 @@ BEGIN
    LIMIT 1;
 
   PERFORM set_config('platform.now_override', v_in::text, true);
-  PERFORM is(
+  RETURN NEXT is(
     public.resolve_branch_id_for_zone(v_zone)::text,
     v_branch_override::text,
     'resolve_branch_id_for_zone prefers active branch_coverage_windows over branch_zones'
   );
 
   PERFORM set_config('platform.now_override', v_out::text, true);
-  PERFORM is(
+  RETURN NEXT is(
     public.resolve_branch_id_for_zone(v_zone)::text,
     v_branch_base::text,
     'resolve_branch_id_for_zone falls back to baseline branch_zones outside window'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_coverage_windows (branch_id, zone_id, effective_from, effective_to, priority, is_active)
       VALUES (%L::uuid, %L::uuid, %L::timestamptz, %L::timestamptz, 5, true)
@@ -156,7 +159,7 @@ BEGIN
     )
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_coverage_windows (branch_id, zone_id, effective_from, priority, is_active)
       VALUES (%L::uuid, %L::uuid, now(), 0, true)
@@ -173,12 +176,12 @@ BEGIN
   INSERT INTO public.branch_capacity_windows (branch_id, zone_id, service_level_id, effective_from, priority, capacity, is_active)
   VALUES (v_branch_base, v_zone, v_level, v_now, 0, jsonb_build_object('max_stops', 10), TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.branch_capacity_windows WHERE branch_id = v_branch_base) = 1,
     'branch_capacity_windows insert succeeds'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_capacity_windows (branch_id, zone_id, service_level_id, effective_from, priority, capacity, is_active)
       VALUES (%L::uuid, %L::uuid, %L::uuid, now(), 0, '{}'::jsonb, true)
@@ -191,7 +194,7 @@ BEGIN
     )
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_capacity_windows (branch_id, service_level_id, effective_from, priority, capacity, is_active)
       VALUES (%L::uuid, %L::uuid, now(), 0, '{}'::jsonb, true)
@@ -208,7 +211,7 @@ BEGIN
   INSERT INTO public.calendar_events (organization_id, branch_id, event_type, starts_at, ends_at, is_active)
   VALUES (v_org, v_branch_base, 'holiday', v_now, v_now + interval '2 hours', TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.calendar_events (organization_id, branch_id, event_type, starts_at, ends_at, is_active)
       VALUES (%L::uuid, %L::uuid, 'holiday', now(), now() + interval '1 hour', true)
@@ -225,7 +228,7 @@ BEGIN
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, is_active)
   VALUES (v_branch_base, v_user, 'cashier', TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_memberships (branch_id, user_id, role_key, is_active)
       VALUES (%L::uuid, %L::uuid, 'cashier', true)
@@ -243,7 +246,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.service_levels (organization_id, key, name, is_active)
       VALUES (%L::uuid, 'premium', 'Premium', true)
@@ -252,7 +255,7 @@ BEGIN
     'new row violates row-level security policy for table "service_levels"'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_coverage_windows (branch_id, zone_id, effective_from, effective_to, priority, is_active)
       VALUES (%L::uuid, %L::uuid, %L::timestamptz, %L::timestamptz, 0, true)
@@ -281,18 +284,21 @@ BEGIN
 
   INSERT INTO public.service_levels (organization_id, key, name, is_active)
   VALUES (v_org, 'premium', 'Premium', TRUE);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.service_levels WHERE organization_id = v_org AND key = 'premium') = 1,
     'RBAC: agreements_admin can write service_levels'
   );
 
   INSERT INTO public.branch_coverage_windows (branch_id, zone_id, effective_from, effective_to, priority, is_active)
   VALUES (v_branch_base, v_zone, v_now + interval '2 days', v_now + interval '2 days 1 hour', 0, TRUE);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.branch_coverage_windows WHERE branch_id = v_branch_base AND zone_id = v_zone AND effective_from >= v_now + interval '2 days') = 1,
     'RBAC: agreements_admin can write branch_coverage_windows'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 
