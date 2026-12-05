@@ -211,13 +211,15 @@ describe('Next.js Console route inventory', () => {
 
   it.each(pages)('maps %s to an existing V2 route on both hosts', (file) => {
     const source = legacySource(file);
-    const path = source.replace(/:[^/]+/g, 'sample-id');
+    const path = source === '/resources/:resource'
+      ? '/resources/shipments'
+      : source.replace(/:[^/]+/g, 'sample-id');
     const rule = findHostRedirect(path);
     expect(rule, `No host redirect for ${source}`).toBeDefined();
 
     const hostPath = new URL(rule!.destination).pathname;
     const target = resolveLegacyConsoleRoute(hostPath) ?? hostPath;
-    const [, section, resource] = source.split('/');
+    const [, section, resource] = path.split('/');
     const resourceTarget = section === 'resources' ? resolveLegacyConsoleResourceRoute(resource) : null;
     if (resourceTarget) expect(target).toBe(resourceTarget);
     expect(resolveLegacyConsoleRoute(path) ?? path).toBe(target);
@@ -304,14 +306,16 @@ describe('Next.js Console route inventory', () => {
     ['/integrations/plugins/new', '/integrations/plugin-studio'],
     ['/integrations/plugins/example/versions/v1', '/integrations/catalog'],
     ['/signin', '/login'],
-    ['/resources/unknown-resource', '/'],
   ])('resolves %s before dynamic fallbacks when paths overlap', (source, target) => {
     expect(resolveLegacyConsoleRoute(source)).toBe(target);
     expect(findHostRedirect(source)?.destination).toBe(legacyOrigin + target);
   });
 
-  it('leaves subpages of unknown resources unmapped', () => {
-    const path = '/resources/unknown-resource/sample-subpage';
+  it.each([
+    '/resources/unknown-resource',
+    '/resources/unknown-resource/sample-subpage',
+    '/console/resources/unknown-resource',
+  ])('leaves %s unmapped', (path) => {
     expect(findHostRedirect(path)).toBeUndefined();
     expect(resolveLegacyConsoleRoute(path)).toBeNull();
   });

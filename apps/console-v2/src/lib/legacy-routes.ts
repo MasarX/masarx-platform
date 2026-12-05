@@ -173,7 +173,6 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/organizations/requests': '/platform/organizations',
   '/overview': '/',
   '/reporting': '/insights/reporting',
-  [RESOURCE_PAGE_PATTERN]: '/',
   '/security/audit-logs': '/insights/audit',
   '/security/token-rotation': '/platform/access',
   '/settings/request': '/platform/config',
