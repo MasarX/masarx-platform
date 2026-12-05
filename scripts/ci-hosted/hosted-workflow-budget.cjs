@@ -2,12 +2,22 @@
 
 const { execFileSync } = require('node:child_process');
 
-function matrixAxisWidth(matrix, id) {
-  const axes = Object.entries(matrix ?? {}).filter(([axis]) => axis !== 'include' && axis !== 'exclude');
-  if (!axes.length || axes.some(([, values]) => !Array.isArray(values) || !values.length)) {
-    throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
+function matrixAxisValues(axis, event) {
+  if (typeof axis !== 'string') return axis;
+  const choice = /^\$\{\{ fromJSON\(github\.event_name == '([a-z_]+)' && '(\[[^']*\])' \|\| '(\[[^']*\])'\) \}\}$/.exec(axis);
+  if (!choice) return undefined;
+  const [, matchingEvent, matching, defaultValues] = choice;
+  return JSON.parse(event === matchingEvent ? matching : defaultValues);
+}
+
+function matrixAxisWidth(matrix, id, event) {
+  const axes = Object.entries(matrix ?? {})
+    .filter(([axis]) => axis !== 'include' && axis !== 'exclude')
+    .map(([, values]) => matrixAxisValues(values, event));
+  if (!axes.length || axes.some(values => !Array.isArray(values) || !values.length)) {
+    throw new Error(`Cannot count hosted CI matrix for ${id}: expected literal or event-selected axes`);
   }
-  return axes.reduce((product, [, values]) => product * values.length, 1);
+  return axes.reduce((product, values) => product * values.length, 1);
 }
 
 function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
@@ -26,7 +36,7 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
     if (Object.hasOwn(matrix ?? {}, 'include')) {
       throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
-    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id);
+    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id, event);
 
     if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
       throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);

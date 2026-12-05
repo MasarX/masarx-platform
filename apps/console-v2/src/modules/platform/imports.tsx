@@ -31,7 +31,7 @@
 // shape one-to-one (no FE-fictional columns). Production cutover is a
 // single getSupabaseClient() branch flip in ui_list_resource_v1.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { ScopePill } from '@/components/ScopePill';
 import { Button } from '@/components/Button';
@@ -999,6 +999,7 @@ function ImportSubmitPanel({
   onRunStarted?: (run: TabularImportRunRow, result: ResourceImportStudioStartResult) => void;
   organizationId?: string | null;
 }) {
+  const fieldId = useId();
   const { t, fmtNumber } = useI18n();
   const [kind, setKind] = useState('shipments');
   const [source, setSource] = useState(defaultImportSource);
@@ -1550,8 +1551,9 @@ function ImportSubmitPanel({
             t('platformImports.importSubmitPanel.prepareAFileTo3')
           )}
         </div>
-        <label className="mono">{t('platformImports.importSubmitPanel.availableProfiles')}</label>
+        <label htmlFor={`${fieldId}-available-profiles`} className="mono">{t('platformImports.importSubmitPanel.availableProfiles')}</label>
         <select
+          id={`${fieldId}-available-profiles`}
           className="dt-inline-input"
           value={selectedProfileId}
           aria-label={t('platformImports.importSubmitPanel.availableMappingProfile')}
@@ -1580,11 +1582,11 @@ function ImportSubmitPanel({
             <option value="">{t('platformImports.importSubmitPanel.noReusableProfile')}</option>
           )}
         </select>
-        <label className="mono">{t('platformImports.importSubmitPanel.profileAction')}</label>
+        <label htmlFor={`${fieldId}-profile-action`} className="mono">{t('platformImports.importSubmitPanel.profileAction')}</label>
         <select
+          id={`${fieldId}-profile-action`}
           className="dt-inline-input"
           value={profileMode}
-          aria-label={t('platformImports.importSubmitPanel.profileAction')}
           data-testid="resource-import-studio-profile-action"
           disabled={!prepared}
           onChange={(e) => {
@@ -1604,11 +1606,11 @@ function ImportSubmitPanel({
             {t('platformImports.importSubmitPanel.updateSelectedMappingProfile')}
           </option>
         </select>
-        <label className="mono">{t('platformImports.importSubmitPanel.profileName')}</label>
+        <label htmlFor={`${fieldId}-profile-name`} className="mono">{t('platformImports.importSubmitPanel.profileName')}</label>
         <input
+          id={`${fieldId}-profile-name`}
           className="dt-inline-input"
           value={saveProfileName}
-          aria-label={t('platformImports.importSubmitPanel.profileName')}
           data-testid="resource-import-studio-profile-name"
           disabled={!prepared || profileMode === 'none'}
           placeholder={t('platformImports.importSubmitPanel.requiredWhenSavingOr')}
@@ -1990,6 +1992,7 @@ function ImportFileRunDrawerBody({
 // ---------- Module ----------
 
 export function ImportsModule() {
+  const fieldId = useId();
   const { t, fmtNumber, fmtDateTime } = useI18n();
   const jobColumns = useMemo(() => importJobColumns(t), [t]);
   const runColumns = useMemo(() => fileRunColumns(t), [t]);
@@ -2297,11 +2300,11 @@ export function ImportsModule() {
               marginTop: 8,
             }}
           >
-            <label className="mono">{t('platformImports.importsModule.kind')}</label>
+            <label htmlFor={`${fieldId}-kind`} className="mono">{t('platformImports.importsModule.kind')}</label>
             <select
+              id={`${fieldId}-kind`}
               className="dt-inline-input"
               defaultValue={kind}
-              aria-label={t('platformImports.importsModule.kind')}
               onChange={(e) => {
                 kind = e.target.value;
               }}
@@ -2312,11 +2315,11 @@ export function ImportsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('platformImports.importsModule.source')}</label>
+            <label htmlFor={`${fieldId}-source`} className="mono">{t('platformImports.importsModule.source')}</label>
             <select
+              id={`${fieldId}-source`}
               className="dt-inline-input"
               defaultValue={source}
-              aria-label={t('platformImports.importsModule.source')}
               onChange={(e) => {
                 source = e.target.value;
               }}
@@ -2327,13 +2330,13 @@ export function ImportsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('platformImports.importsModule.rowCount')}</label>
+            <label htmlFor={`${fieldId}-row-count`} className="mono">{t('platformImports.importsModule.rowCount')}</label>
             <input
+              id={`${fieldId}-row-count`}
               className="dt-inline-input"
               type="number"
               min={0}
               placeholder={t('platformImports.importsModule.optional')}
-              aria-label={t('platformImports.importsModule.rowCount')}
               onChange={(e) => {
                 rowCountRaw = e.target.value;
               }}

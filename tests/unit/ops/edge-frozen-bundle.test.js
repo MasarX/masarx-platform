@@ -50,9 +50,12 @@ test('stages only the frozen Edge entry point and its verified digest', () => {
   expect(fs.readFileSync(path.join(workdir, entry), 'utf8')).toBe(bundle);
   const digest = createHash('sha256').update(bundle).digest('hex');
   const config = fs.readFileSync(path.join(workdir, 'supabase/config.toml'));
+  const lock = fs.readFileSync(path.join(workdir, 'deno.lock'));
+  expect(lock).toEqual(fs.readFileSync(path.resolve(__dirname, '../../../deno.lock')));
+  const lockDigest = createHash('sha256').update(lock).digest('hex');
   const configDigest = createHash('sha256').update(config).digest('hex');
   expect(fs.readFileSync(path.join(workdir, 'SHA256SUMS'), 'utf8')).toBe(
-    `${digest}  ${entry}\n${configDigest}  supabase/config.toml\n`,
+    `${digest}  ${entry}\n${lockDigest}  deno.lock\n${configDigest}  supabase/config.toml\n`,
   );
 });
 
