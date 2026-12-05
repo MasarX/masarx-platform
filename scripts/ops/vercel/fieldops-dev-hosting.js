@@ -8,10 +8,10 @@ const REQUIRED_FILES = [
   'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'register-sw.js', 'sw.js',
 ];
 
-function isFieldopsDevHosting({ env, workspace }) {
+function isLegacyFieldopsDevHosting(env) {
   if (env.NEXT_PUBLIC_FIELDOPS_DEV_HOSTING !== '1') return false;
-  if (workspace !== '@masarx/console' || env.MASARX_VERCEL_STAGE !== 'dev') {
-    throw new Error('FieldOps hosting is restricted to Console DEV.');
+  if (env.MASARX_VERCEL_STAGE !== 'dev') {
+    throw new Error('Legacy FieldOps hosting is restricted to DEV.');
   }
   return true;
 }
@@ -22,6 +22,7 @@ function fieldopsBuildEnv(env) {
     NEXT_PUBLIC_APP_BASE_PATH: FIELDOPS_BASE_PATH,
     NEXT_PUBLIC_SUPABASE_URL: env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY,
+    EXPO_NO_DOTENV: '1',
     EXPO_NO_TELEMETRY: '1',
   };
 }
@@ -114,12 +115,7 @@ function clearFieldopsOutput({ cwd, fsImpl = fs }) {
   }
 }
 
-function exportFieldopsDev({ cwd, env, spawnSyncImpl = spawnSync, fsImpl = fs }) {
-  cwd = path.resolve(cwd);
-  validateFieldopsDevConfig({ cwd, env, spawnSyncImpl });
-  const exportDir = path.join(cwd, 'apps', 'console', 'public', 'fieldops');
-  // This is generated output owned by this build, never a shared cache or source tree.
-  clearFieldopsOutput({ cwd, fsImpl });
+function buildFieldopsWeb({ cwd, env, exportDir, spawnSyncImpl, fsImpl }) {
   const result = spawnSyncImpl(process.execPath, [
     path.join(cwd, 'scripts', 'ops', 'mobile', 'run-fieldops-expo.js'),
     'export', '--platform', 'web', '--output-dir', exportDir, '--max-workers', '1',
@@ -130,6 +126,21 @@ function exportFieldopsDev({ cwd, env, spawnSyncImpl = spawnSync, fsImpl = fs })
   });
   if (result.error || result.status !== 0) throw new Error('FieldOps DEV web export failed.');
   validateFieldopsExport(exportDir, fsImpl);
+}
+
+function exportFieldopsWeb({ cwd, env, exportDir, spawnSyncImpl = spawnSync, fsImpl = fs }) {
+  validateFieldopsDevConfig({ cwd, env, spawnSyncImpl });
+  if (fsImpl.existsSync(exportDir)) throw new Error('FieldOps web output already exists.');
+  buildFieldopsWeb({ cwd, env, exportDir, spawnSyncImpl, fsImpl });
+}
+
+function exportFieldopsDev({ cwd, env, spawnSyncImpl = spawnSync, fsImpl = fs }) {
+  cwd = path.resolve(cwd);
+  validateFieldopsDevConfig({ cwd, env, spawnSyncImpl });
+  const exportDir = path.join(cwd, 'apps', 'console', 'public', 'fieldops');
+  // This is generated output owned by this build, never a shared cache or source tree.
+  clearFieldopsOutput({ cwd, fsImpl });
+  buildFieldopsWeb({ cwd, env, exportDir, spawnSyncImpl, fsImpl });
   // The Next adapter consumes root public beside the existing root .next mirror.
   const rootPublicDir = path.join(cwd, 'public', 'fieldops');
   fsImpl.mkdirSync(path.dirname(rootPublicDir), { recursive: true });
@@ -139,7 +150,7 @@ function exportFieldopsDev({ cwd, env, spawnSyncImpl = spawnSync, fsImpl = fs })
 }
 
 function retainFieldopsDevExport({ cwd, env, spawnSyncImpl = spawnSync, fsImpl = fs }) {
-  if (!isFieldopsDevHosting({ env, workspace: '@masarx/console' })) {
+  if (!isLegacyFieldopsDevHosting(env)) {
     throw new Error('FieldOps export retention requires Console DEV hosting.');
   }
   const runId = String(env.GITHUB_RUN_ID || '');
@@ -224,4 +235,7 @@ function retainFieldopsDevExport({ cwd, env, spawnSyncImpl = spawnSync, fsImpl =
     archive_sha256: archive.sha256, file_count: manifest.export.file_count, total_bytes: manifest.export.total_bytes };
 }
 
-module.exports = { retainFieldopsDevExport, FIELDOPS_BASE_PATH, isFieldopsDevHosting, validateFieldopsDevConfig, validateFieldopsExport, clearFieldopsOutput, exportFieldopsDev };
+module.exports = {
+  retainFieldopsDevExport, FIELDOPS_BASE_PATH, isLegacyFieldopsDevHosting, validateFieldopsDevConfig,
+  validateFieldopsExport, clearFieldopsOutput, exportFieldopsDev, exportFieldopsWeb,
+};

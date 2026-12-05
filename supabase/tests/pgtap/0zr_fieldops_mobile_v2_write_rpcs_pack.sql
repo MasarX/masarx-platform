@@ -21,7 +21,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(133);
+SELECT plan(147);
 
 WITH named_first_tenant AS (
   SELECT o.id
@@ -914,6 +914,101 @@ BEGIN
     'resolve_fieldops_tasks_v1 exposes done status, CTA, and tone for Route tab readback'
   );
 
+  -- Sender onboarding materializes a COD policy that outranks the tenant policy.
+  PERFORM public.upsert_settings_value_v1(
+    'cod_policy', 'sender', v_sender,
+    (SELECT cached_value || '{"enabled":true,"currency":"BHD"}'::jsonb FROM public.settings
+     WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
+    1, 'pgTAP active policy supplies the collection currency'
+  );
+  RETURN NEXT is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, 'KWD')->>'currency',
+    'BHD', 'closeout preserves the active payment policy override'
+  );
+  UPDATE public.shipments SET cod_currency = 'KWD' WHERE id = v_ship_cod AND client_id = v_client;
+  RETURN NEXT is(
+    (SELECT t.meta->>'cod_currency' FROM public.resolve_fieldops_tasks_v1('driver') t
+     WHERE t.task_id = 'stop:' || v_stop_cod::text),
+    'BHD', 'route task currency uses the active payment policy ahead of the recorded shipment value'
+  );
+  v_stop_detail := public.resolve_fieldops_stop_detail_v1(v_stop_cod, 'driver', '{}'::jsonb);
+  RETURN NEXT ok(
+    v_stop_detail #>> '{cod,currency}' = 'BHD'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'hazards') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect ', v_stop_detail #>> '{cod,amount}', ' BHD')
+    )
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'proofChecklist') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect COD ', v_stop_detail #>> '{cod,amount}', ' BHD')
+        AND item->>'status' = 'pending'
+    ),
+    'stop detail uses the policy currency in both rollback-compatible COD labels'
+  );
+  PERFORM public.upsert_settings_value_v1(
+    'cod_policy', 'sender', v_sender,
+    (SELECT cached_value || '{"enabled":false,"currency":"SAR"}'::jsonb FROM public.settings
+     WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
+    1, 'pgTAP disabled policy cannot supply collection currency'
+  );
+  PERFORM public.upsert_settings_value_v1(
+    'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP default collection currency'
+  );
+  RETURN NEXT is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, NULL)->>'currency',
+    'AED', 'closeout uses the global currency when the shipment and payment policy have no currency'
+  );
+  RETURN NEXT is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, 'KWD')->>'currency',
+    'KWD', 'closeout keeps the recorded shipment currency ahead of the global default'
+  );
+  RETURN NEXT is(
+    (SELECT t.meta->>'cod_currency' FROM public.resolve_fieldops_tasks_v1('driver') t
+     WHERE t.task_id = 'stop:' || v_stop_cod::text),
+    'KWD', 'route task currency uses the recorded shipment ahead of the global default'
+  );
+  UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship_cod AND client_id = v_client;
+  RETURN NEXT is(
+    (SELECT t.meta->>'cod_currency' FROM public.resolve_fieldops_tasks_v1('driver') t
+     WHERE t.task_id = 'stop:' || v_stop_cod::text),
+    'AED', 'route task currency uses the shared global default for an unrecorded shipment'
+  );
+  DELETE FROM public.settings
+   WHERE category = 'tenant_currency' AND scope_type = 'global' AND scope_id IS NULL;
+  UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship_cod AND client_id = v_client;
+  RETURN NEXT is(
+    public.resolve_route_stop_payment_terms_v1(v_org, v_client, v_sender, NULL, 42.50, NULL)->>'currency',
+    NULL::text, 'payment terms leave currency unrecorded when configuration is absent'
+  );
+  RETURN NEXT ok(
+    EXISTS (
+      SELECT 1 FROM public.resolve_fieldops_tasks_v1('driver') t
+      WHERE t.task_id = 'stop:' || v_stop_cod::text
+        AND (t.meta->>'cod_amount')::numeric = 42.50
+        AND t.meta->>'cod_currency' IS NULL
+        AND t.sub NOT LIKE '%SAR%'
+    ),
+    'route task keeps the COD amount without projecting a guessed currency'
+  );
+  v_stop_detail := public.resolve_fieldops_stop_detail_v1(v_stop_cod, 'driver', '{}'::jsonb);
+  RETURN NEXT ok(
+    v_stop_detail #>> '{cod,currency}' IS NULL
+    AND v_stop_detail::text NOT LIKE '%SAR%'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'hazards') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect ', v_stop_detail #>> '{cod,amount}')
+    )
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_stop_detail->'proofChecklist') item
+      WHERE item->>'key' = 'cod'
+        AND item->>'label' = concat('Collect COD ', v_stop_detail #>> '{cod,amount}')
+    ),
+    'stop detail preserves both COD labels without guessing SAR'
+  );
+
   RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
            v_stop_cod, 'delivered', jsonb_build_object('otp_code', reverse('4821')), v_idem_proof_refused),
@@ -997,6 +1092,15 @@ BEGIN
     (v_resp ? 'shipment_action_id') AND (v_resp->>'workflow_status') = 'completed',
     'submit_fieldops_proof_v1 COD path returns canonical closeout readback'
   );
+  RETURN NEXT is(
+    (SELECT sa.payment_currency FROM public.shipment_actions AS sa
+     WHERE sa.id = (v_resp->>'shipment_action_id')::uuid AND sa.shipment_id = v_ship_cod),
+    NULL::text, 'delivered cash is stored without a guessed currency'
+  );
+  RETURN NEXT is(
+    (SELECT collected_amount FROM public.fieldops_cash_drop_route_totals_v1(v_org, v_run) WHERE currency IS NULL),
+    42.50::numeric, 'collected cash reaches the unrecorded route currency bucket'
+  );
   RETURN NEXT ok(
     EXISTS (
       SELECT 1
@@ -1044,6 +1148,20 @@ BEGIN
     ),
     'resolve_fieldops_stop_detail_v1 exposes committed COD proof for same-context readback'
   );
+  PERFORM public.upsert_settings_value_v1(
+    'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP later default after recorded proof'
+  );
+  RETURN NEXT ok(
+    EXISTS (
+      SELECT 1 FROM public.resolve_fieldops_tasks_v1('driver') t
+      WHERE t.task_id = 'stop:' || v_stop_cod::text
+        AND t.meta->>'route_stop_status' = 'done'
+        AND t.meta->>'cod_currency' IS NULL
+    ),
+    'route task keeps the saved collection currency unrecorded after configuration changes'
+  );
+  DELETE FROM public.settings
+   WHERE category = 'tenant_currency' AND scope_type = 'global' AND scope_id IS NULL;
   RETURN NEXT ok(
     v_stop_detail #>> '{paymentCollection,outcome}' = 'collected'
     AND (v_stop_detail #>> '{paymentCollection,expectedAmount}')::numeric = 42.50
@@ -1052,6 +1170,10 @@ BEGIN
     AND (v_stop_detail #>> '{paymentCollection,changeDueAmount}')::numeric = 7.50
     AND v_stop_detail #>> '{paymentCollection,source}' = 'shipment_action',
     'resolve_fieldops_stop_detail_v1 exposes COD collection amounts for same-screen native readback'
+  );
+  RETURN NEXT ok(
+    v_stop_detail #>> '{paymentCollection,currency}' IS NULL AND v_stop_detail #>> '{cod,currency}' IS NULL,
+    'completed-stop readback presents the collection without a guessed currency'
   );
 
   RETURN NEXT throws_ok(
@@ -1367,9 +1489,13 @@ BEGIN
     jsonb_build_object('route_run_id', v_run)
   );
   RETURN NEXT is(
-    (v_cash_drop_readback->>'expected_sar')::int,
-    43,
-    'resolve_fieldops_cash_drop_v1 derives expected_sar from canonical COD payment collection'
+    jsonb_build_object(
+      'expected_sar', v_cash_drop_readback->'expected_sar',
+      'expected_currency', v_cash_drop_readback->'expected_currency',
+      'route_cash_totals', v_cash_drop_readback->'route_cash_totals'
+    ),
+    '{"expected_sar":0,"expected_currency":null,"route_cash_totals":[{"currency":null,"collected_amount":42.50}]}'::jsonb,
+    'resolve_fieldops_cash_drop_v1 preserves the exact unrecorded collection without attributing it'
   );
 
   v_resp := public.sign_fieldops_cash_drop_v1(100, 100, NULL, NULL, v_idem_cash);

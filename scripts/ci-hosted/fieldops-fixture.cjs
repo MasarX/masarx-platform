@@ -5,6 +5,7 @@ const { randomBytes, randomInt, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
+const { failureClass } = require('./diagnostics.cjs');
 
 const reason = 'scanner_unavailable';
 // The V2 shell uses the policy hook and the incident-types hook for these categories.
@@ -52,7 +53,7 @@ async function createFieldOpsAccount(service, fullName) {
   return { id: data.user.id, fullName, email, password };
 }
 
-async function seed(db, values, stage) {
+async function seed(db, values, stage, browser) {
   const { createClient } = require('@supabase/supabase-js');
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
@@ -67,16 +68,18 @@ async function seed(db, values, stage) {
   });
   stage('create generated Auth accounts');
   const drivers = [];
-  for (const label of ['A', 'B']) {
+  for (const label of browser ? ['A', 'B', 'Failed Delivery'] : ['A', 'B']) {
     drivers.push(await createFieldOpsAccount(service, 'Synthetic Driver ' + label));
   }
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
   const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
   assert.equal(actors.driverUserId, drivers[0].id);
-  await createUser(db, organizationId, drivers[1].email, {
-    id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
-  });
+  for (const driver of drivers.slice(1)) {
+    await createUser(db, organizationId, driver.email, {
+      id: driver.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: driver.fullName,
+    });
+  }
   stage('seed generated warehouse operator');
   const loader = await createFieldOpsAccount(service, 'Synthetic Loader');
   loader.bay = 'CI-BAY-' + randomUUID().slice(0, 8).toUpperCase();
@@ -138,35 +141,41 @@ async function seed(db, values, stage) {
   );
   assert.equal(modeCount, 1);
 
-  stage('seed generated rider role');
-  const rider = await createFieldOpsAccount(service, 'Synthetic Rider');
-  const riderPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Rider');
-  const riders = [rider, riderPickup];
-  for (const account of riders) {
-    await createUser(db, organizationId, account.email, {
-      id: account.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: account.fullName,
+  let rider;
+  let riderPickup;
+  let otherPickup;
+  if (browser) {
+    stage('seed generated rider role');
+    rider = await createFieldOpsAccount(service, 'Synthetic Rider');
+    riderPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Rider');
+    const riders = [rider, riderPickup];
+    for (const account of riders) {
+      await createUser(db, organizationId, account.email, {
+        id: account.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: account.fullName,
+      });
+    }
+    const { rowCount: riderAssignments } = await db.query(
+      `WITH role AS (
+         INSERT INTO public.rbac_roles (organization_id, key, name)
+         VALUES ($1, 'rider', 'Rider')
+         RETURNING id
+       )
+       INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+       SELECT $1, assignee.user_id, role.id, $3
+       FROM role CROSS JOIN unnest($2::uuid[]) AS assignee(user_id)`,
+      [organizationId, riders.map(account => account.id), operatorUserId],
+    );
+    assert.equal(riderAssignments, riders.length);
+
+    stage('seed unrelated pickup assignee');
+    otherPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Assignee');
+    await createUser(db, organizationId, otherPickup.email, {
+      id: otherPickup.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: otherPickup.fullName,
     });
   }
-  const { rowCount: riderAssignments } = await db.query(
-    `WITH role AS (
-       INSERT INTO public.rbac_roles (organization_id, key, name)
-       VALUES ($1, 'rider', 'Rider')
-       RETURNING id
-     )
-     INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
-     SELECT $1, assignee.user_id, role.id, $3
-     FROM role CROSS JOIN unnest($2::uuid[]) AS assignee(user_id)`,
-    [organizationId, riders.map(account => account.id), operatorUserId],
-  );
-  assert.equal(riderAssignments, riders.length);
 
-  stage('seed unrelated pickup assignee');
-  const otherPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Assignee');
-  await createUser(db, organizationId, otherPickup.email, {
-    id: otherPickup.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: otherPickup.fullName,
-  });
-
-  for (const [index, driver] of [...drivers, ...riders, otherPickup].entries()) {
+  const assignedDrivers = browser ? [...drivers, rider, riderPickup, otherPickup] : drivers;
+  for (const [index, driver] of assignedDrivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
@@ -235,7 +244,7 @@ async function seed(db, values, stage) {
       driver.recipientOtp = recipientOtp;
     }
   }
-  stage('verify effective stop parcel scan policy for both drivers');
+  stage('verify effective stop parcel scan policy for each generated driver');
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
     const { rows: [resolved] } = await db.query(
@@ -247,9 +256,11 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
+  const [driverA, driverB, failedDeliveryDriver] = drivers;
   return {
-    organizationId, branchId, operatorUserId, drivers, loader, policies, handoverMode, rider, riderPickup,
-    otherPickup: { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId },
+    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode,
+    failedDeliveryDriver, rider, riderPickup,
+    otherPickup: otherPickup ? { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId } : undefined,
   };
 }
 
@@ -340,18 +351,23 @@ async function attestation(db, mode, fixture) {
 
 async function main() {
   const [command, mode] = process.argv.slice(2);
-  const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
-  const values = connection();
-  process.env.DATABASE_URL = values.DATABASE_URL;
-  const { Client } = require('pg');
-  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+  const action = ['seed', 'onboard', 'attestation'].includes(command) ? command : 'command';
   let stage = 'connect to disposable fixture';
-  await db.connect();
+  let db;
   try {
+    const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
+    const values = connection();
+    process.env.DATABASE_URL = values.DATABASE_URL;
+    const { Client } = require('pg');
+    const client = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+    await client.connect();
+    db = client;
+    stage = 'begin transaction';
     await db.query('BEGIN');
     if (command === 'seed') {
       assert(!fs.existsSync(file), 'FieldOps fixture already exists');
-      const fixture = await seed(db, values, value => { stage = value; });
+      assert(mode === undefined || mode === 'browser');
+      const fixture = await seed(db, values, value => { stage = value; }, mode === 'browser');
       stage = 'commit generated fixtures';
       await db.query('COMMIT');
       fs.writeFileSync(file, JSON.stringify(fixture), { mode: 0o600, flag: 'wx' });
@@ -379,17 +395,18 @@ async function main() {
       console.log(`FieldOps tenant attestation: ${mode} for ${ingestRpcs.join(', ')}`);
     }
   } catch (error) {
-    const code = /^[A-Z0-9]{5}$/.test(error.code) ? ` (${error.code})` : '';
-    throw new Error(stage + ' failed' + code);
+    const cause = typeof error?.severity === 'string' && /^[A-Z0-9]{5}$/.test(error.code)
+      ? `SQLSTATE ${error.code}` : failureClass(error);
+    console.error(`FieldOps fixture: ${action}: ${stage} failed: ${cause}`);
+    process.exitCode = 1;
   } finally {
-    await db.end();
+    await db?.end();
   }
 }
 
+module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };
+
 if (require.main === module) main().catch(error => {
-  console.error('FieldOps fixture: ' + (error.message.endsWith(' failed') || / failed \([A-Z0-9]{5}\)$/.test(error.message)
-    ? error.message : 'invalid disposable connection or fixture command'));
+  console.error('FieldOps fixture: cleanup failed: ' + failureClass(error));
   process.exitCode = 1;
 });
-
-module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };

@@ -243,10 +243,23 @@ function runLint(opts = {}) {
   if (!Array.isArray(docs) || docs.length === 0) {
     return { issues: ['critical_docs_registry_empty'], configPath };
   }
-  if (configPath === path.resolve(rootDir, DEFAULT_CONFIG_PATH)) {
+  const defaultRegistry = configPath === path.resolve(rootDir, DEFAULT_CONFIG_PATH);
+  if (defaultRegistry) {
     for (const requiredDoc of REQUIRED_DOCS) {
       if (!docs.some(entry => entry?.path === requiredDoc && entry.checkLinks === true)) {
         issues.push(`missing_required_link_check "${requiredDoc}"`);
+      }
+    }
+  }
+  if (defaultRegistry || Object.hasOwn(config, 'agentsMaxBytes')) {
+    const { agentsMaxBytes } = config;
+    if (!Number.isSafeInteger(agentsMaxBytes) || agentsMaxBytes < 1) {
+      issues.push('agentsMaxBytes: expected a positive integer');
+    } else {
+      // CI checks out the candidate tree (PR merge ref or merge group), so this is the file that would land.
+      const size = fs.statSync(path.join(rootDir, 'AGENTS.md'), { throwIfNoEntry: false })?.size;
+      if (size > agentsMaxBytes) {
+        issues.push(`AGENTS.md: ${size} bytes exceeds the ${agentsMaxBytes}-byte limit`);
       }
     }
   }

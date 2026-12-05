@@ -876,7 +876,7 @@ describe("mobile shell surface helpers", () => {
 
     expect(settlement).toEqual({
       id: "stl-cod-1",
-      title: "Settlement stl-cod-1",
+      title: null,
       status: "open",
       currency: "SAR",
       expected: 220,

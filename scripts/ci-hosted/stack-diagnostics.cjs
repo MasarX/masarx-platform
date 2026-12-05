@@ -10,7 +10,8 @@ const belongsToStack = (row, project) => String(row.Names || '').split(',').some
   || String(row.Labels || '').split(',').includes(`com.supabase.cli.project=${project}`);
 const isGitHubHosted = env => env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted';
 const isHostedPgtap = env => isGitHubHosted(env) && Boolean(env.PGTAP_SHARD);
-const needsHostedDatabaseInit = env => isGitHubHosted(env) && (Boolean(env.PGTAP_SHARD) || env.GITHUB_JOB === 'database-build');
+const needsHostedDatabaseInit = env => isGitHubHosted(env) &&
+  (Boolean(env.PGTAP_SHARD) || ['database-build', 'database-replay-build'].includes(env.GITHUB_JOB));
 
 async function captureDatabaseLog({ project, env, logFile, execute = run }) {
   const secrets = environmentSecrets(env);
@@ -137,6 +138,24 @@ async function captureIntegrationEdge({ project, env, since, stopEvents, execute
     ...history, edgeLogs, gatewayLogs };
 }
 
+async function captureLabelRenderLogs({ project, env, request, execute = run }) {
+  const services = integrationServices(project);
+  const secrets = environmentSecrets(env);
+  const since = new Date(Date.parse(request.startedAt) - 1000).toISOString();
+  const until = new Date(Date.parse(request.endedAt) + 1000).toISOString();
+  const options = { env, timeout: 5000, quiet: true, includeStderr: true, printQuietFailure: false };
+  const read = async container => {
+    try {
+      return { output: sanitize(await execute('docker', ['logs', '--since', since, '--until', until, '--timestamps', container],
+        options), secrets) };
+    } catch (error) {
+      return { error: sanitize(error.message, secrets) };
+    }
+  };
+  const [edge, gateway] = await Promise.all([read(services.edge), read(services.gateway)]);
+  return { since, until, edge, gateway };
+}
+
 async function collectStackDiagnostics({ project, env, dockerRoot, imagePolicy = {}, logFile, execute = run }) {
   const report = { containers: [], logs: [], unhealthy: [], errors: [], imagePolicy };
   const secrets = environmentSecrets(env);
@@ -191,5 +210,6 @@ async function collectStackDiagnostics({ project, env, dockerRoot, imagePolicy =
   return report;
 }
 
-module.exports = { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
+module.exports = { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices,
+  observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   imagePrefix, belongsToStack, isHostedPgtap, needsHostedDatabaseInit };

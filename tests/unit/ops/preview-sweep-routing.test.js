@@ -32,7 +32,7 @@ function loadSweepConfig(event, overrides, check) {
 }
 
 test.each(['merge_group', 'push', 'schedule', 'workflow_dispatch'])(
-  'loads capture and Console journey modes for %s without a pull request payload',
+  'loads all preview modes for %s without a pull request payload',
   event => {
     loadSweepConfig(event, { SWEEP_LOCALE: 'ar' }, load => {
       expect(load().testDir).toBe(resolve(__dirname, '../../../tests/preview-sweep'));
@@ -40,12 +40,23 @@ test.each(['merge_group', 'push', 'schedule', 'workflow_dispatch'])(
     loadSweepConfig(event, { SWEEP_CONSOLE_JOURNEYS: '1' }, load => {
       expect(load().testDir).toBe(resolve(__dirname, '../../../tests/e2e'));
     });
+    loadSweepConfig(event, {
+      SWEEP_PORTAL_JOURNEYS: '1',
+      SUPABASE_URL: 'http://127.0.0.1:54321',
+      SUPABASE_ANON_KEY: 'listing-only',
+    }, load => {
+      const config = load();
+      expect(config.testDir).toBe(resolve(__dirname, '../../../tests/e2e'));
+      expect(config.testMatch).toBe('**/portal-tracking-flow.spec.ts');
+      expect(config.projects).toHaveLength(4);
+    });
   },
 );
 
 test.each([
   { GITHUB_ACTIONS: 'false' },
   { GITHUB_EVENT_NAME: 'pull_request' },
+  { GITHUB_EVENT_NAME: 'pull_request', SWEEP_PORTAL_JOURNEYS: '1' },
   { RUNNER_ENVIRONMENT: 'local' },
   { RUNNER_TEMP: '' },
   { SWEEP_LOCALE: '' },
@@ -117,7 +128,7 @@ test('requires full CI and an installed workspace for preview capture', () => {
   const { env, steps } = jobs.ui;
   expect(env.FULL_CI).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
   expect(steps.find(step => step.id === 'chromium').if)
-    .toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+    .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   expect(steps.find(step => step.id === 'preview-sweep').if)
     .toBe("${{ !cancelled() && steps.chromium.outcome == 'success' }}");
 });

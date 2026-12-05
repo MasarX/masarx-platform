@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isBuiltin } = require('node:module');
+const { isBuiltin, createRequire } = require('node:module');
+const { randomBytes } = require('node:crypto');
+const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
 const { migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
@@ -13,16 +15,47 @@ const { checkInstallPolicy } = require('./install-policy.cjs');
 const { loadExceptions, assessFile, exceptionEvidence } = require('./pgtap-exceptions.cjs');
 const { prepareImages } = require('./images.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
-const { captureDatabaseLog, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
+const { captureDatabaseLog, captureLabelRenderLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
 const { migrationIssues, discardedTapResults, invocation, lintResult } = require('./db-lint.cjs');
 const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConfig, writePsqlWrapper } = require('../ops/ci/cloud-pool-db-local.js');
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
 const { rollbackBatches, rollbackChecks, runRollbackSuite } = require('./rollback.cjs');
+const { migrationDigest, writeManifest, verifyReplayArtifact } = require('./database-replay.cjs');
 
 const shardIndices = Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1);
 const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
+
+async function checkReplayArtifact(temp) {
+  const directory = path.join(temp, 'database-replay');
+  fs.mkdirSync(directory);
+  const files = ['01_first.sql', '02_second.sql'];
+  for (const file of files) fs.writeFileSync(path.join(directory, file), 'select 1;\n');
+  const binding = { commit: 'a'.repeat(40), runId: '42', migrations: migrationDigest(directory, files),
+    image: 'sha256:' + 'b'.repeat(64) };
+  const archive = path.join(directory, 'postgres.tar.gz');
+  fs.writeFileSync(archive, 'synthetic archive');
+  const digest = await writeManifest(directory, binding);
+  await verifyReplayArtifact(directory, binding, digest);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, commit: 'c'.repeat(40) }, digest), /commit mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, runId: '43' }, digest), /runId mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, image: 'sha256:' + 'd'.repeat(64) }, digest), /image mismatch/);
+  assert.notEqual(migrationDigest(directory, [...files].reverse()), binding.migrations);
+  fs.appendFileSync(path.join(directory, files[0]), 'select 2;\n');
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, migrations: migrationDigest(directory, files) }, digest),
+    /migrations mismatch/);
+  fs.appendFileSync(archive, 'tampered');
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
+  const manifest = path.join(directory, 'manifest.json');
+  fs.unlinkSync(manifest);
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), { code: 'ENOENT', path: manifest });
+  const tamperedDigest = await writeManifest(directory, binding);
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
+  fs.unlinkSync(archive);
+  await assert.rejects(verifyReplayArtifact(directory, binding, tamperedDigest), { code: 'ENOENT', path: archive });
+  console.log('PASS: database replay rejects missing files and mismatched commit, run, image, migrations and archive bytes');
+}
 
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
@@ -36,7 +69,7 @@ async function checkDatabaseLog(temp) {
     const job = workflow.split(`\n  ${jobId}:\n`)[1]?.split(/\n  \S/)[0] || '';
     const jobTimeoutMinutes = Number(job.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
     assert.equal(pgtapDeadline(shardStartedAt, String(jobStartedAt)), jobStartedAtMs + jobTimeoutMinutes * 60000 - 120000, jobId);
-    assert.match(job, /steps:\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
+    assert.match(job, /steps:(?: &database_build_steps)?\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
     assert.match(job, /id: qualification\n +if: steps\.subject\.outputs\.present == 'true'\n +run: node scripts\/ci-hosted\/backend\.cjs\n/, jobId);
     if (!/^      PGTAP_SHARD:/m.test(job)) hostedBuilds.push(jobId);
     assert.match(job, /- name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n +uses: actions\/upload-artifact@[a-f0-9]{40}/, jobId);
@@ -56,8 +89,8 @@ async function checkDatabaseLog(temp) {
   const qualify = backend.split('async function qualify(')[1].split('function saveFailure(')[0];
   const parallel = backend.split('async function runHostedShard(')[1].split('async function recordMigrationDeadlock(')[0];
   assert.match(qualify,
-    /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*needsHostedDatabaseInit\(process\.env\);/,
-    'hosted qualification evaluates the database init classifier');
+    /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*\(performance\s*\|\|\s*needsHostedDatabaseInit\(process\.env\)\);/,
+    'pinned performance and classified hosted database jobs enable database init');
   assert.match(qualify,
     /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined\);/,
     'the classifier controls the init container passed to the image guard');
@@ -65,14 +98,27 @@ async function checkDatabaseLog(temp) {
     /if\s*\(useDatabaseInit\)\s*\{\s*summary\.databasePid1\s*=\s*await timed\('database-init',\s*\(\)\s*=>\s*verifyHostedDatabaseInit\(checked,\s*env,\s*databaseContainer\)\);\s*\}/,
     'the classifier controls the database PID 1 verification');
   assert(loadLaneConfig().exclude.includes('postgrest'), 'PostgREST is excluded during migration replay');
+  assert.match(qualify, /if \(!restoreReplay\) await timed\('migrations'/, 'only fresh databases replay migrations');
+  assert.match(qualify, /if \(restoreReplay && shard\.startsWith\('1\/'\)\) \{[\s\S]*?await timed\('database-replay-inventory', \(\) => verifyReplayInventoryGuard\(stackAdmin\)\);/,
+    'inventory fixtures run on one restored shard');
+  assert.match(qualify, /if \(restoreReplay\) await timed\('database-replay-service-bootstrap'/,
+    'restored shards verify the shard JWT against both services');
+  const replayExportIndex = qualify.indexOf("await timed('database-replay-export'");
+  const performanceIndex = qualify.indexOf("await timed('performance'");
+  assert(replayExportIndex !== -1 && replayExportIndex < performanceIndex,
+    'seal the replay artifact before the performance run writes fixtures');
   let previousIndex = -1;
   for (const step of [
+    "await timed('database-replay-verify'",
+    "await timed('database-replay-restore'",
     "await startStack('stack-start', lane.exclude)",
     "await timed('migrations'",
     "throw new Error('Applied migration stamps do not match the complete source inventory')",
+    "await timed('database-replay-inventory'",
     "await timed('integration-stack-stop'",
     'const integrationExclude = lane.exclude.filter(service => !Object.hasOwn(integrationImages, service))',
     "await startStack('integration-stack-start', integrationExclude)",
+    "await timed('database-replay-service-bootstrap'",
     'await timed(`pgtap:',
     'await timed(`integration:',
   ]) {
@@ -334,6 +380,149 @@ async function checkImages(pins) {
   console.log('PASS: exact registry hosts, bounded same-registry digest pulls and verified image IDs');
 }
 
+async function checkDisposableFailures(inChild = false) {
+  const secret = inChild ? process.env.FIXTURE_VALUE : randomBytes(12).toString('base64url');
+  const derived = Buffer.from(secret).toString('base64url');
+  const hidden = `fixture output from ?value=${secret}&derived=${derived} failed`;
+  const fault = details => Object.assign(new Error(hidden), details);
+  const ports = { apiPort: 15421, dbPort: 15422 };
+  const values = {
+    DATABASE_URL: `postgresql://postgres:${secret}@127.0.0.1:${ports.dbPort}/postgres`,
+    DATABASE_URL_DIRECT: `postgresql://postgres:${secret}@127.0.0.1:${ports.dbPort}/postgres`,
+    SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+    SUPABASE_ANON_KEY: secret, SUPABASE_SERVICE_ROLE_KEY: derived,
+  };
+  const fixtureEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: '/fixture',
+    FIXTURE_VALUE: secret };
+  const fixtureFs = {
+    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, existsSync: () => false, readdirSync: () => [],
+    readFileSync(file) {
+      if (file.endsWith('project')) return 'journey-' + '0'.repeat(16);
+      if (file.endsWith('connection.env')) return Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n');
+      return '{"denied":0}';
+    },
+  };
+  const backend = {
+    ...require('./backend.cjs'),
+    completePins: () => true, hostedStackPorts: async () => ports, installHostedCli: async () => {},
+    writeHostedStackConfig() {}, imageGuard: async () => ({ env: {}, child: { kill() {} }, policyFile: 'fixture' }),
+    migrationInventory: () => [], verifyHostedDatabaseInit: async () => {}, disableHostedAutovacuum: async () => {}, configureHostedDatabase: async () => {},
+  };
+  const flags = { status: null, signal: 'SIGTERM' };
+  const fetchOk = async () => new Response();
+  const settings = { loadLaneConfig: () => ({ exclude: ['postgrest'], psqlClientMajor: 17 }),
+    readSupabaseConfig: () => ({ major: 17 }) };
+  const stack = { stackEnvironment: data => data, checkDockerBindings() {} };
+  const cliRun = async (_command, args) => args[0] === 'status' ? JSON.stringify(values) : '';
+  class Client {
+    async connect() {}
+    async query(sql) {
+      if (sql.startsWith('SELECT to_regclass')) return { rows: [{ history: null }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }
+    async end() {}
+  }
+  function evaluate(file, command, { dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
+    const filename = path.join(__dirname, file);
+    const fallback = createRequire(filename);
+    const module = { exports: {} };
+    const processStub = { cwd: process.cwd, argv: ['node', filename, command], platform: 'linux', env: { ...fixtureEnv } };
+    const errors = [];
+    const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': { prepareImages: async () => {} },
+      './process.cjs': { run: cliRun }, '../ci/nightly-local.cjs': stack, '../ops/ci/cloud-pool-db-local.js': settings,
+      '../ops/workspace/edge-db-jwt.js': { isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
+    const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
+    if (command) requireStub.main = module;
+    if (useProcess) process.argv = processStub.argv;
+    const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
+      module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
+      console: useProcess ? console : { log() {}, error(line) { errors.push(line); } },
+    }, { filename });
+    return { run, errors, processStub, exports: module.exports };
+  }
+  async function expectFailure(file, command, expected, options) {
+    const { run, errors, processStub } = evaluate(file, command, options);
+    await run;
+    assert.equal(processStub.exitCode, 1);
+    assert.equal(errors.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
+    const prefix = file === 'disposable-backend.cjs' ? 'Disposable backend: ' : 'FieldOps fixture: ';
+    assert.deepEqual(errors, expected.map(line => prefix + line));
+  }
+  const withBackend = overrides => ({ './backend.cjs': { ...backend, ...overrides } });
+  const withRun = execute => ({ './process.cjs': { async run(command, args, options) {
+    await execute(command, args, options);
+    return cliRun(command, args);
+  } } });
+  const installer = fetch => evaluate('backend.cjs', null, { fetch }).exports.installHostedCli;
+  const pins = require('../../config/ci/hosted-supabase-images.json').concat(require('../../config/ci/hosted-integration-images.json'));
+  const [first, second] = pins;
+  const prepare = {
+    './images.cjs': { prepareImages },
+    ...withBackend({ installHostedCli: installer(async () => new Response(hidden, { status: 503 })) }),
+    './process.cjs': { async run(command, args, options) {
+      if (command === 'docker' && args[0] === 'pull') {
+        if (args.at(-1).includes(first.image + '@')) {
+          return run(process.execPath, ['-e', "process.stdout.write(process.env.FIXTURE_VALUE); process.stderr.write(Buffer.from(process.env.FIXTURE_VALUE).toString('base64url')); process.exitCode = 19;"],
+            { ...options, env: { ...options.env, FIXTURE_VALUE: secret } });
+        }
+        if (args.at(-1).includes(second.image + '@')) throw fault(flags);
+      }
+      if (args[0] === 'image') return pins.find(pin => args.at(-1).endsWith(pin.image + '@' + pin.digest)).image_id;
+      return cliRun(command, args);
+    } },
+  };
+  if (inChild) {
+    await evaluate('disposable-backend.cjs', 'start', { dependencies: prepare, useProcess: true }).run;
+    return;
+  }
+  // Capture the OS process streams, including output written by the real process helper.
+  const child = spawnSync(process.execPath, [__filename, '--disposable-failure-fixture'], {
+    encoding: 'utf8', timeout: 15_000, env: { ...fixtureEnv, PATH: process.env.PATH, HOME: process.env.HOME },
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 1);
+  const output = child.stdout + child.stderr;
+  assert.equal([secret, derived, '?value=', 'fixture output from'].some(value => output.includes(value)), false,
+    'disposable backend leaked a synthetic value into process output');
+  assert.equal(child.stdout, '');
+  assert.deepEqual(child.stderr.trim().split('\n'), [
+    'Disposable backend: prepare: CLI install failed: HTTP 503',
+    `Disposable backend: prepare: image ${first.image} failed: docker exit 19`,
+    `Disposable backend: prepare: image ${second.image} failed: docker signal SIGTERM`,
+  ]);
+  for (const [step, cause, options] of [
+    ['prepare: configuration', 'validation failed', { dependencies: withBackend({ completePins: () => false }) }],
+    ['prepare: workspace', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, mkdirSync() { throw fault({ code: 'EACCES' }); } } } }],
+    ['prepare: ports', 'port exhaustion', { dependencies: withBackend({ hostedStackPorts: () => hostedStackPorts(async () => false) }) }],
+    ['prepare: Docker data root', 'docker exit 1', { dependencies: withRun(() => { throw fault({ status: 1 }); }) }],
+    ['prepare: CLI install', 'checksum mismatch', { dependencies: withBackend({ installHostedCli: installer(async () => new Response(hidden)) }) }],
+    ['prepare: CLI install', 'timeout', { dependencies: withBackend({ installHostedCli: installer(async () => { throw fault({ name: 'TimeoutError' }); }) }) }],
+    ['start: stack configuration', 'ENOSPC', { dependencies: withBackend({ writeHostedStackConfig() { throw fault({ code: 'ENOSPC' }); } }) }],
+    ['start: database stack', 'supabase signal SIGTERM', { dependencies: withRun((_, args) => { if (args[0] === 'start') throw fault(flags); }) }],
+    ['start: database stack', 'docker exit 4', { dependencies: {
+      '../ci/nightly-local.cjs': { ...stack, checkDockerBindings(_, query) { query('docker', ['ps']); } },
+      'node:child_process': { execFileSync(_, __, options) {
+        assert.equal(options.stdio?.join(','), 'ignore,pipe,pipe');
+        throw fault({ status: 4, stderr: Buffer.from(hidden) });
+      } },
+    } }],
+    ['start: from-zero migration replay', 'supabase timeout', { dependencies: withRun((_, args) => { if (args[0] === 'migration') throw fault({ code: 'ETIMEDOUT' }); }) }],
+    ['start: PostgREST stack', 'supabase exit 23', { dependencies: withRun((_, args) => { if (args[0] === 'stop') throw fault({ status: 23 }); }) }],
+    ['start: Auth and REST health', 'HTTP 502', { fetch: async () => new Response(hidden, { status: 502 }) }],
+    ['start: connection binding', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, writeFileSync(file) {
+      if (file.endsWith('connection.env')) throw fault({ code: 'EACCES' });
+    } } } }],
+  ]) {
+    await expectFailure('disposable-backend.cjs', 'start', [`${step} failed: ${cause}`], options);
+  }
+  await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
+    dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
+  });
+  await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: begin transaction failed: SQLSTATE 57P01'], {
+    dependencies: { pg: { Client: class extends Client { async query() { throw fault({ code: '57P01', severity: 'FATAL' }); } } } },
+  });
+}
+
 async function main() {
   const waited = [];
   const settings = ['on', 'off'];
@@ -415,6 +604,7 @@ async function main() {
   const originalSummary = process.env.GITHUB_STEP_SUMMARY;
   try {
     await checkDatabaseLog(temp);
+    await checkReplayArtifact(temp);
     const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:synthetic-password@127.0.0.1:${dbPort}/postgres`,
       SYNTHETIC_TOKEN: 'synthetic-hidden', PATH: process.env.PATH };
     const command = invocation(lintEnv);
@@ -715,6 +905,30 @@ async function main() {
     assert.equal(migrationIssues([migration, migration], {}).some(message => message.includes('duplicate')), true);
     const pins = JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
     assert.equal(completePins(pins), true);
+    const gateway = 'supabase_kong_synthetic';
+    const body = Buffer.from(JSON.stringify({ Image: 'supabase/kong:2.8.1', Env: ['KONG_DATABASE=off'] }));
+    const kongConfig = JSON.parse(rewrite('POST', '/containers/create?name=' + gateway, body, pins, undefined, gateway).body);
+    assert.equal(kongConfig.Env[0], 'KONG_DATABASE=off');
+    assert.match(kongConfig.Env[1], /upstream_status=\$upstream_status upstream_response_time=\$upstream_response_time/);
+    assert.equal(kongConfig.Env[2], 'KONG_NGINX_PROXY_ACCESS_LOG=/dev/stdout ci_label if=$http_x_masarx_test_request_id');
+    assert.deepEqual(JSON.parse(rewrite('POST', '/containers/create?name=other', body, pins, undefined, gateway).body).Env,
+      ['KONG_DATABASE=off']);
+
+    const labelLogs = await captureLabelRenderLogs({
+      project: 'synthetic', env: { SYNTHETIC_TOKEN: 'redact-me-synthetic' },
+      request: { startedAt: '2026-12-01T00:00:01.000Z', endedAt: '2026-12-01T00:00:02.000Z' },
+      execute: async (command, args, options) => {
+        assert.equal(command, 'docker');
+        assert.deepEqual(args.slice(0, -1), ['logs', '--since', '2026-12-01T00:00:00.000Z',
+          '--until', '2026-12-01T00:00:03.000Z', '--timestamps']);
+        assert.equal(options.includeStderr, true);
+        if (args.at(-1) === gateway) return 'label_render status=503 upstream_status=503 upstream_response_time=0.010';
+        assert.equal(args.at(-1), 'supabase_edge_runtime_synthetic');
+        return 'first worker line redact-me-synthetic\nworker boot error\n';
+      },
+    });
+    assert.equal(labelLogs.edge.output, 'first worker line [REDACTED]\nworker boot error\n');
+    assert.match(labelLogs.gateway.output, /upstream_status=503 upstream_response_time=0.010/);
     const pin = pins.find(row => row.role === 'database');
     const traced = imageRequest('GET', '/v1.51/images/public.ecr.aws%2Fsupabase%2Fpostgres%3Aother/json', Buffer.alloc(0), pins);
     assert.equal(traced.reviewed, true);
@@ -771,6 +985,7 @@ async function main() {
     assert.equal(wrapper.includes(`public.ecr.aws/${pin.image}@${pin.digest}`), true);
     assert.equal(wrapper.includes('-v "$PWD:$PWD"'), true);
     await checkImages(pins);
+    await checkDisposableFailures();
     const exception = checkExceptions(temp);
     const Module = require('node:module');
     const originalLoad = Module._load;
@@ -831,4 +1046,5 @@ async function main() {
   }
   console.log('PASS: bounded retries, complete redacted errors, migration watchdog and deterministic from-zero pgTAP shards');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const verification = process.argv[2] === '--disposable-failure-fixture' ? checkDisposableFailures(true) : main();
+verification.catch(error => { console.error(error); process.exitCode = 1; });

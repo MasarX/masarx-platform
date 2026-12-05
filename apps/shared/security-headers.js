@@ -229,8 +229,19 @@ function buildStaticSecurityHeaders() {
   return buildBaseSecurityHeaders();
 }
 
+function buildFieldopsSecurityHeaders(options) {
+  return [
+    ...buildSecurityHeaders({ ...options, nodeEnv: "production", sameOriginWorkers: true })
+      .map((header) => header.key === "Permissions-Policy"
+        ? { ...header, value: "camera=(self), microphone=(), geolocation=(self)" }
+        : header),
+    { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
+  ];
+}
+
 module.exports = {
   buildCsp,
+  buildFieldopsSecurityHeaders,
   buildSecurityHeaders,
   buildStaticSecurityHeaders,
   isLoopbackHostname,
