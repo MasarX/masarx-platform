@@ -7,7 +7,7 @@ const net = require('node:net');
 const { fork } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
-const { sanitize, environmentSecrets } = require('./diagnostics.cjs');
+const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
@@ -49,15 +49,28 @@ async function hostedStackPorts(probe = canBindPort, withMail = false, signal) {
       return { shadowPort, apiPort, dbPort, ...(withMail ? { mailPort } : {}) };
     }
   }
-  throw new Error(`Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`);
+  throw new ClassifiedFailure(
+    `Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`,
+    'port exhaustion',
+  );
 }
 async function installHostedCli(checked, env, temp, bin, signal = AbortSignal.timeout(120000)) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
-  const response = await fetch(asset.download_url, { signal });
-  if (!response.ok) throw new Error('Supabase CLI public asset download failed');
-  const archive = Buffer.from(await response.arrayBuffer());
-  if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) throw new Error('Supabase CLI checksum mismatch');
+  let archive;
+  try {
+    const response = await fetch(asset.download_url, { signal });
+    if (!response.ok) {
+      throw new ClassifiedFailure('Supabase CLI public asset download failed', `HTTP ${response.status}`);
+    }
+    archive = Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    throw error;
+  }
+  if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) {
+    throw new ClassifiedFailure('Supabase CLI checksum mismatch', 'checksum mismatch');
+  }
   const archivePath = path.join(temp, 'cli.tar.gz');
   fs.writeFileSync(archivePath, archive, { mode: 0o600 });
   await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);

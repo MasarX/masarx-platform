@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isBuiltin } = require('node:module');
+const { isBuiltin, createRequire } = require('node:module');
+const { randomBytes } = require('node:crypto');
+const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
 const { migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
@@ -332,6 +334,149 @@ async function checkImages(pins) {
   assert.throws(() => create('ghcr.io/' + pin.image + '@sha256:' + '0'.repeat(64)));
   assert.throws(() => create(pin.image_id, [{ ...bound[0], runtimeId: 'sha256:' + '0'.repeat(64) }]));
   console.log('PASS: exact registry hosts, bounded same-registry digest pulls and verified image IDs');
+}
+
+async function checkDisposableFailures(inChild = false) {
+  const secret = inChild ? process.env.FIXTURE_VALUE : randomBytes(12).toString('base64url');
+  const derived = Buffer.from(secret).toString('base64url');
+  const hidden = `fixture output from ?value=${secret}&derived=${derived} failed`;
+  const fault = details => Object.assign(new Error(hidden), details);
+  const ports = { apiPort: 15421, dbPort: 15422 };
+  const values = {
+    DATABASE_URL: `postgresql://postgres:${secret}@127.0.0.1:${ports.dbPort}/postgres`,
+    DATABASE_URL_DIRECT: `postgresql://postgres:${secret}@127.0.0.1:${ports.dbPort}/postgres`,
+    SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+    SUPABASE_ANON_KEY: secret, SUPABASE_SERVICE_ROLE_KEY: derived,
+  };
+  const fixtureEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: '/fixture',
+    FIXTURE_VALUE: secret };
+  const fixtureFs = {
+    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, existsSync: () => false, readdirSync: () => [],
+    readFileSync(file) {
+      if (file.endsWith('project')) return 'journey-' + '0'.repeat(16);
+      if (file.endsWith('connection.env')) return Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n');
+      return '{"denied":0}';
+    },
+  };
+  const backend = {
+    ...require('./backend.cjs'),
+    completePins: () => true, hostedStackPorts: async () => ports, installHostedCli: async () => {},
+    writeHostedStackConfig() {}, imageGuard: async () => ({ env: {}, child: { kill() {} }, policyFile: 'fixture' }),
+    migrationInventory: () => [], verifyHostedDatabaseInit: async () => {}, disableHostedAutovacuum: async () => {}, configureHostedDatabase: async () => {},
+  };
+  const flags = { status: null, signal: 'SIGTERM' };
+  const fetchOk = async () => new Response();
+  const settings = { loadLaneConfig: () => ({ exclude: ['postgrest'], psqlClientMajor: 17 }),
+    readSupabaseConfig: () => ({ major: 17 }) };
+  const stack = { stackEnvironment: data => data, checkDockerBindings() {} };
+  const cliRun = async (_command, args) => args[0] === 'status' ? JSON.stringify(values) : '';
+  class Client {
+    async connect() {}
+    async query(sql) {
+      if (sql.startsWith('SELECT to_regclass')) return { rows: [{ history: null }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }
+    async end() {}
+  }
+  function evaluate(file, command, { dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
+    const filename = path.join(__dirname, file);
+    const fallback = createRequire(filename);
+    const module = { exports: {} };
+    const processStub = { cwd: process.cwd, argv: ['node', filename, command], platform: 'linux', env: { ...fixtureEnv } };
+    const errors = [];
+    const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': { prepareImages: async () => {} },
+      './process.cjs': { run: cliRun }, '../ci/nightly-local.cjs': stack, '../ops/ci/cloud-pool-db-local.js': settings,
+      '../ops/workspace/edge-db-jwt.js': { isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
+    const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
+    if (command) requireStub.main = module;
+    if (useProcess) process.argv = processStub.argv;
+    const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
+      module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
+      console: useProcess ? console : { log() {}, error(line) { errors.push(line); } },
+    }, { filename });
+    return { run, errors, processStub, exports: module.exports };
+  }
+  async function expectFailure(file, command, expected, options) {
+    const { run, errors, processStub } = evaluate(file, command, options);
+    await run;
+    assert.equal(processStub.exitCode, 1);
+    assert.equal(errors.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
+    const prefix = file === 'disposable-backend.cjs' ? 'Disposable backend: ' : 'FieldOps fixture: ';
+    assert.deepEqual(errors, expected.map(line => prefix + line));
+  }
+  const withBackend = overrides => ({ './backend.cjs': { ...backend, ...overrides } });
+  const withRun = execute => ({ './process.cjs': { async run(command, args, options) {
+    await execute(command, args, options);
+    return cliRun(command, args);
+  } } });
+  const installer = fetch => evaluate('backend.cjs', null, { fetch }).exports.installHostedCli;
+  const pins = require('../../config/ci/hosted-supabase-images.json').concat(require('../../config/ci/hosted-integration-images.json'));
+  const [first, second] = pins;
+  const prepare = {
+    './images.cjs': { prepareImages },
+    ...withBackend({ installHostedCli: installer(async () => new Response(hidden, { status: 503 })) }),
+    './process.cjs': { async run(command, args, options) {
+      if (command === 'docker' && args[0] === 'pull') {
+        if (args.at(-1).includes(first.image + '@')) {
+          return run(process.execPath, ['-e', "process.stdout.write(process.env.FIXTURE_VALUE); process.stderr.write(Buffer.from(process.env.FIXTURE_VALUE).toString('base64url')); process.exitCode = 19;"],
+            { ...options, env: { ...options.env, FIXTURE_VALUE: secret } });
+        }
+        if (args.at(-1).includes(second.image + '@')) throw fault(flags);
+      }
+      if (args[0] === 'image') return pins.find(pin => args.at(-1).endsWith(pin.image + '@' + pin.digest)).image_id;
+      return cliRun(command, args);
+    } },
+  };
+  if (inChild) {
+    await evaluate('disposable-backend.cjs', 'start', { dependencies: prepare, useProcess: true }).run;
+    return;
+  }
+  // Capture the OS process streams, including output written by the real process helper.
+  const child = spawnSync(process.execPath, [__filename, '--disposable-failure-fixture'], {
+    encoding: 'utf8', timeout: 15_000, env: { ...fixtureEnv, PATH: process.env.PATH, HOME: process.env.HOME },
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 1);
+  const output = child.stdout + child.stderr;
+  assert.equal([secret, derived, '?value=', 'fixture output from'].some(value => output.includes(value)), false,
+    'disposable backend leaked a synthetic value into process output');
+  assert.equal(child.stdout, '');
+  assert.deepEqual(child.stderr.trim().split('\n'), [
+    'Disposable backend: prepare: CLI install failed: HTTP 503',
+    `Disposable backend: prepare: image ${first.image} failed: docker exit 19`,
+    `Disposable backend: prepare: image ${second.image} failed: docker signal SIGTERM`,
+  ]);
+  for (const [step, cause, options] of [
+    ['prepare: configuration', 'validation failed', { dependencies: withBackend({ completePins: () => false }) }],
+    ['prepare: workspace', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, mkdirSync() { throw fault({ code: 'EACCES' }); } } } }],
+    ['prepare: ports', 'port exhaustion', { dependencies: withBackend({ hostedStackPorts: () => hostedStackPorts(async () => false) }) }],
+    ['prepare: Docker data root', 'docker exit 1', { dependencies: withRun(() => { throw fault({ status: 1 }); }) }],
+    ['prepare: CLI install', 'checksum mismatch', { dependencies: withBackend({ installHostedCli: installer(async () => new Response(hidden)) }) }],
+    ['prepare: CLI install', 'timeout', { dependencies: withBackend({ installHostedCli: installer(async () => { throw fault({ name: 'TimeoutError' }); }) }) }],
+    ['start: stack configuration', 'ENOSPC', { dependencies: withBackend({ writeHostedStackConfig() { throw fault({ code: 'ENOSPC' }); } }) }],
+    ['start: database stack', 'supabase signal SIGTERM', { dependencies: withRun((_, args) => { if (args[0] === 'start') throw fault(flags); }) }],
+    ['start: database stack', 'docker exit 4', { dependencies: {
+      '../ci/nightly-local.cjs': { ...stack, checkDockerBindings(_, query) { query('docker', ['ps']); } },
+      'node:child_process': { execFileSync(_, __, options) {
+        assert.equal(options.stdio?.join(','), 'ignore,pipe,pipe');
+        throw fault({ status: 4, stderr: Buffer.from(hidden) });
+      } },
+    } }],
+    ['start: from-zero migration replay', 'supabase timeout', { dependencies: withRun((_, args) => { if (args[0] === 'migration') throw fault({ code: 'ETIMEDOUT' }); }) }],
+    ['start: PostgREST stack', 'supabase exit 23', { dependencies: withRun((_, args) => { if (args[0] === 'stop') throw fault({ status: 23 }); }) }],
+    ['start: Auth and REST health', 'HTTP 502', { fetch: async () => new Response(hidden, { status: 502 }) }],
+    ['start: connection binding', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, writeFileSync(file) {
+      if (file.endsWith('connection.env')) throw fault({ code: 'EACCES' });
+    } } } }],
+  ]) {
+    await expectFailure('disposable-backend.cjs', 'start', [`${step} failed: ${cause}`], options);
+  }
+  await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
+    dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
+  });
+  await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: begin transaction failed: SQLSTATE 57P01'], {
+    dependencies: { pg: { Client: class extends Client { async query() { throw fault({ code: '57P01', severity: 'FATAL' }); } } } },
+  });
 }
 
 async function main() {
@@ -771,6 +916,7 @@ async function main() {
     assert.equal(wrapper.includes(`public.ecr.aws/${pin.image}@${pin.digest}`), true);
     assert.equal(wrapper.includes('-v "$PWD:$PWD"'), true);
     await checkImages(pins);
+    await checkDisposableFailures();
     const exception = checkExceptions(temp);
     const Module = require('node:module');
     const originalLoad = Module._load;
@@ -831,4 +977,5 @@ async function main() {
   }
   console.log('PASS: bounded retries, complete redacted errors, migration watchdog and deterministic from-zero pgTAP shards');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const verification = process.argv[2] === '--disposable-failure-fixture' ? checkDisposableFailures(true) : main();
+verification.catch(error => { console.error(error); process.exitCode = 1; });
