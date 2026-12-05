@@ -36,13 +36,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
           node scripts/ci-hosted/disposable-backend.cjs start --download-signer
-      - name: Seed generated drivers and read back the tenant attestation policy
+      - name: Seed and onboard generated drivers with verified attestation policy
         env:
           FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed browser
           node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
+          node scripts/ci-hosted/fieldops-fixture.cjs onboard
       - name: Export the FieldOps web app
         env:
           EXPO_NO_DOTENV: '1'
