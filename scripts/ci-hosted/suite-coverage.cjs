@@ -191,8 +191,17 @@ function ciCoverage(files, quarantine) {
     addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
+  const signedInBrowser = workflow('signed-in-browser');
+  const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalJourney = ciStep(signedInBrowser, 'fieldops',
+    'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
+  addFiles(covered, playwrightFiles(portalConfig, {
+    ...sweepEnv, ...portalJourney.env, GITHUB_EVENT_NAME: 'merge_group',
+    SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
+    SUPABASE_ANON_KEY: 'listing-only',
+  }));
   const fieldopsJourney = 'playwright.fieldops.config.ts';
-  const journey = ciStep(workflow('signed-in-browser'), 'fieldops',
+  const journey = ciStep(signedInBrowser, 'fieldops',
     `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
   // The hosted mode covers this spec. The default mode still has its own inventory.
   addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));

@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
-const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
+const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
@@ -525,7 +525,10 @@ async function imageGuard(pins, file, env, initContainer, timeout = 10000) {
   if (!host.startsWith('unix://')) throw new Error('Digest guard requires the hosted Unix Docker socket');
   fs.writeFileSync(file, JSON.stringify(pins), { mode: 0o600 });
   const args = [file, host.slice(7), policyFile];
-  if (initContainer) args.push(initContainer);
+  if (initContainer) {
+    args.push(initContainer);
+    if (isHostedPgtap(env)) args.push(integrationServices(initContainer.slice('supabase_db_'.length)).gateway);
+  }
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   let timer;
   try {
@@ -619,6 +622,7 @@ async function qualify(diagnostic) {
   fs.mkdirSync(bin);
   const project = `hosted-${crypto.randomBytes(8).toString('hex')}`;
   const databaseContainer = `supabase_db_${project}`;
+  const labelRenderFailureFile = path.join(temp, 'label-renderer-failure.json');
   const stackNetwork = performance ? project : nightlyNetwork;
   let performanceNetworkCreated = false;
   const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
@@ -934,7 +938,8 @@ async function qualify(diagnostic) {
         await integrationAdmin("NOTIFY pgrst, 'reload schema'");
         await timed(`integration:${shard}`, async () => {
           const chosen = integrationShardFiles(shard);
-          const files = await runIntegration(chosen, env, checked, remaining, path.join(temp, 'integration-jest.json'));
+          const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
+            checked, remaining, path.join(temp, 'integration-jest.json'));
           summary.integrationFiles = files;
           const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
           const verdict = integrationCoverage([{ shard, integration: 'passed', integrationFiles: files }], chosen, entries);
@@ -975,6 +980,14 @@ async function qualify(diagnostic) {
       diagnostic.integrationEdge = await captureIntegrationEdge({ project, env, since: integrationStackStartedAt,
         stopEvents: stopIntegrationEdgeEvents }).catch(() => null);
       console.log(`Integration Edge diagnostics: ${JSON.stringify(diagnostic.integrationEdge)}`);
+      if (fs.existsSync(labelRenderFailureFile)) {
+        try {
+          const request = JSON.parse(fs.readFileSync(labelRenderFailureFile, 'utf8'));
+          diagnostic.labelRenderFailure = { request, logs: await captureLabelRenderLogs({ project, env, request }) };
+        } catch (diagnosticError) {
+          diagnostic.labelRenderFailure = { error: sanitize(diagnosticError.message, environmentSecrets(env)) };
+        }
+      }
       saveFailure(diagnostic, error, environmentSecrets(env));
     } else if (started && ['stack-start', 'integration-stack-start'].includes(diagnostic.stage)) {
       diagnostic.startupDiagnostics = await stage(summary, 'stack-diagnostics', () => collectStackDiagnostics({
