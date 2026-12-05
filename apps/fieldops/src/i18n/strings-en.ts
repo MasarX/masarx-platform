@@ -1584,6 +1584,27 @@ export const EN_STRINGS = {
       barcode_unreadable: "Barcode unreadable",
     },
   },
+  // The Intl locale of visible lists, and the CLDR "unit" separators the web prints for it, used where Hermes has no Intl.ListFormat.
+  listFormat: {
+    locale: "en",
+    pair: ", ",
+    separator: ", ",
+  },
+  driverApplicationStatus: {
+    pending: "Status update pending.",
+    approvedReady: "Approved. Profile handoff is ready. Check your invite email, then sign in.",
+    approvedPreparing: "Approved. Invite handoff is still being prepared.",
+    rejected: "Rejected. Review the decision details below.",
+    documentsRequested: "More documents requested: {list}. Check your application email.",
+    documentsRequestedUnnamed: "More documents requested. Check your application email.",
+    underReview: "Under review. You can check this status again from this screen.",
+  },
+  vehiclePhotos: {
+    missingAngles: "Capture required angles before submit: {list}",
+  },
+  pushDigest: {
+    title: "{count} new alerts",
+  },
 } as const;
 
 type Localized<T> = T extends (...args: infer Args) => infer Result

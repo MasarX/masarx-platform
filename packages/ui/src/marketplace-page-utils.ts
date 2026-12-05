@@ -1,4 +1,5 @@
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
+import { joinUiFields } from "./i18n";
 
 export function marketplaceReferenceLabel(kind: string, value: unknown, label: unknown) {
   return stringValue(label) ?? (buildLookupFriendlyLabel(kind, value) || null);
@@ -34,5 +35,6 @@ export function jsonTextareaValue(value: unknown, fallback = "{}") {
 export { parseJsonValue } from "./json-field";
 
 export function marketplaceOrganizationLabel(...values: unknown[]) {
-  return Array.from(new Set(values.map(stringValue).filter(Boolean))).join(" | ") || null;
+  // The names of one organization are distinct fields, not a list.
+  return joinUiFields(Array.from(new Set(values.map(stringValue).filter((value): value is string => Boolean(value)))), " | ") || null;
 }

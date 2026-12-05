@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { Button } from "./button";
 import { Input } from "./input";
 import { Select } from "./select";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import {
   Modal,
   ModalClose,
@@ -619,8 +619,8 @@ export function WorkflowRunTriggersPanel(props: WorkflowRunTriggersPanelProps) {
     const targetTemplate = targetTemplateId ? templateById.get(targetTemplateId) : null;
 
     const statuses = normalizeStringArray(row.source_statuses);
-    const statusesSummary = (statuses.length ? statuses : ["completed"])
-      .map((value) => statusesByValue.get(value) ?? value).join(", ");
+    const statusesSummary = formatUiList((statuses.length ? statuses : ["completed"])
+      .map((value) => statusesByValue.get(value) ?? value));
     const createdAt = formatResourceValue(row.created_at, { renderType: "datetime" });
     const updatedAt = formatResourceValue(row.updated_at, { renderType: "datetime" });
 

@@ -1584,4 +1584,24 @@ export const AR_STRINGS: FieldOpsStrings = {
       barcode_unreadable: "الباركود غير مقروء",
     },
   },
+  listFormat: {
+    locale: "ar",
+    pair: " و",
+    separator: "، و",
+  },
+  driverApplicationStatus: {
+    pending: "تحديث الحالة قيد الانتظار.",
+    approvedReady: "تمت الموافقة. ملفك الشخصي جاهز للتسليم. افتح بريد الدعوة، ثم سجّل الدخول.",
+    approvedPreparing: "تمت الموافقة. ما زلنا نجهّز الدعوة.",
+    rejected: "مرفوض. راجع تفاصيل القرار أدناه.",
+    documentsRequested: "طُلبت مستندات إضافية: {list}. راجع بريد طلبك.",
+    documentsRequestedUnnamed: "طُلبت مستندات إضافية. راجع بريد طلبك.",
+    underReview: "قيد المراجعة. يمكنك التحقق من الحالة مجددًا من هذه الشاشة.",
+  },
+  vehiclePhotos: {
+    missingAngles: "التقط الزوايا المطلوبة قبل الإرسال: {list}",
+  },
+  pushDigest: {
+    title: "تنبيهات جديدة: {count}",
+  },
 };

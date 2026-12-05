@@ -31,7 +31,7 @@ import {
   DropdownSeparator,
   DropdownTrigger,
 } from "./dropdown";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import {
   buildScopeMeta,
   reportUiEvent,
@@ -2881,7 +2881,7 @@ export function BulkActions({
               data-testid={resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-feedback` : undefined}
               className="space-y-1 text-sm">
               <p>{actionFeedback.actionLabel}: {actionFeedback.detail}</p>
-              <p>{t("feedback.selectedIds", { ids: actionFeedback.selectedIds.join(", ") })}</p>
+              <p>{t("feedback.selectedIds", { ids: formatUiList(actionFeedback.selectedIds) })}</p>
               {actionFeedback.resultStatus ? <p>{t("feedback.resultStatus", { status: actionFeedback.resultStatus })}</p> : null}
               {actionFeedback.workflowRunId ? <p>{t("feedback.workflowRunId", { id: actionFeedback.workflowRunId })}</p> : null}
               {actionFeedback.correlationId ? <p>{t("feedback.correlationId", { id: actionFeedback.correlationId })}</p> : null}

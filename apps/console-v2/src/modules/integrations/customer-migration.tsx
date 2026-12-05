@@ -148,7 +148,7 @@ function statusTone(status: string) {
 }
 
 export function CustomerMigrationModule() {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const canReadPlugin = useCapability(CAP.INTEGRATION_PLUGINS_READ);
   const canWritePlugin = useCapability(CAP.INTEGRATION_PLUGINS_WRITE);
   const canTestPlugin = useCapability(CAP.INTEGRATION_PLUGINS_TEST);
@@ -476,8 +476,8 @@ export function CustomerMigrationModule() {
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.recipients'), { value: String(summaryValue(result?.result_summary, 'imported_recipients')) })}</p>
             <p>
               {fill(t('integrationsCustomerMigration.customerMigrationModule.importedRecipients'), { value: String(importedRecipients.length > 0
-                ? importedRecipients.map((recipient) => recipient.name ?? recipient.id).join(', ')
-                : result?.imported_recipient_ids?.join(', ') || t('integrationsCustomerMigration.customerMigrationModule.notCreated')) })}
+                ? fmtList(importedRecipients.map((recipient) => recipient.name ?? recipient.id))
+                : fmtList(result?.imported_recipient_ids ?? []) || t('integrationsCustomerMigration.customerMigrationModule.notCreated')) })}
             </p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.validationErrors'), { value: String(summaryValue(result?.validation_summary, 'errors')) })}</p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.redactedFields'), { value: String(summaryValue(result?.redaction_summary, 'secret_fields_redacted')) })}</p>

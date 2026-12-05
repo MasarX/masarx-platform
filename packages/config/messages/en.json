@@ -1921,6 +1921,7 @@
           "editTitle": "Edit schedule trigger",
           "timezoneDefault": "default timezone",
           "unknownTime": "unknown time",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "Recurring shipments",
             "reserveDescription": "This workflow template already reserves a shipment id and tracking number before create_shipment runs.",

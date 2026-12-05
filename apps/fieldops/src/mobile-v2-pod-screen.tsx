@@ -32,7 +32,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
@@ -448,7 +448,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   const artifactGateHint = React.useMemo(() => {
     const missing = isFinalStep ? allMissingArtifactMethods : activeMissingArtifactMethods;
     if (missing.length === 0) return null;
-    const missingList = missing.map((method) => strings.pod[POD_METHOD_LABEL_KEY[method]]).join(", ");
+    const missingList = formatFieldOpsList(missing.map((method) => strings.pod[POD_METHOD_LABEL_KEY[method]]), strings);
     return (isFinalStep ? strings.pod.gateFinal : strings.pod.gateStep).replace("{list}", () => missingList);
   }, [activeMissingArtifactMethods, allMissingArtifactMethods, isFinalStep, strings]);
   const scanGateHint = React.useMemo(() => {
@@ -819,7 +819,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                         }}
                       >
                         {strings.pod.missing.replace("{items}", () =>
-                          submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]).join(", "))}
+                          formatFieldOpsList(submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]), strings))}
                       </Text>
                     ) : null}
                   </FxCol>
@@ -982,7 +982,7 @@ function PodHandoverCard(props: {
             {props.selected !== null ? (
               <StatusText style={textStyle} politeness="polite">
                 {pod.handoverRequires.replace("{list}", () =>
-                  props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]).join(", "))}
+                  formatFieldOpsList(props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]), props.strings))}
               </StatusText>
             ) : null}
           </View>

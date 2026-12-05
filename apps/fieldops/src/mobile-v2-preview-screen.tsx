@@ -518,7 +518,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -3954,7 +3954,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     }, {});
     const missing = requiredAngles.filter((angle) => anglePaths[angle] === undefined);
     if (missing.length > 0) {
-      setVehiclePhotosReadbackError(`Capture required angles before submit: ${missing.join(", ")}`);
+      setVehiclePhotosReadbackError(strings.vehiclePhotos.missingAngles.replace("{list}", () => formatFieldOpsList(missing, strings)));
       return;
     }
     submitVehiclePhotosMutation.mutate(
@@ -4017,6 +4017,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     latestVehiclePhotoReadback?.anglePaths,
     liveVehicleAngles,
     onboardingReadbackRpc,
+    strings,
     submitVehiclePhotosMutation,
     vehiclePhotoArtifacts,
   ]);

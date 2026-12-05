@@ -1,6 +1,6 @@
 import * as React from "react";
 import { createUiClient } from "@masarx/api";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, joinUiFields } from "./i18n";
 import { formatReferenceValue, isUuidValue } from "./resource-utils";
 import { formatUiError } from "./utils";
 
@@ -58,7 +58,7 @@ function resolveOptionLabel(record: Record<string, unknown>, config: ResourceLoo
     .filter((entry): entry is string => Boolean(entry))
     .filter((entry) => !isRawLookupLabel(entry, id));
   if (labelParts.length > 0) {
-    return labelParts.join(" | ");
+    return joinUiFields(labelParts, " | ");
   }
   const name = normalizeOptionText(record.name);
   if (name && !isRawLookupLabel(name, id)) return name;
