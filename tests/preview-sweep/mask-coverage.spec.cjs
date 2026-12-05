@@ -19,6 +19,13 @@ test.describe('capture masks must be fully visible and uncovered', () => {
     await assertMasksUncovered(page.locator('#m'));
   });
 
+  test('a rounded-full pill passes uncovered and fails when its top edge sits under the sticky header', async ({ page }) => {
+    await page.setContent(shell('<div id="m" style="margin:12px;width:120px;height:24px;border-radius:9999px;background:#eef">REF-123</div><div style="height:3000px"></div>'));
+    await assertMasksUncovered(page.locator('#m'));
+    await page.evaluate(() => window.scrollTo(0, 22));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_COVERED');
+  });
+
   test('a mask scrolled under the sticky header fails', async ({ page }) => {
     await page.setContent(shell('<p id="m" style="margin:0;height:20px">id</p><div style="height:3000px"></div>'));
     await page.evaluate(() => window.scrollTo(0, 50));
