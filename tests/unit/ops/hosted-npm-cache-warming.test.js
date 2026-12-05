@@ -12,7 +12,7 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   const workflow = yaml.parse(read(warmFile));
   const ci = yaml.parse(read('.github/workflows/public-ci.yml'));
   const writer = workflow.jobs.warm;
-  const reader = ci.jobs.lint;
+  const reader = ci.jobs.unit;
   const writerSetup = writer.steps.find(step => step.id === 'node');
   const readerSetup = reader.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
   const writerInstall = writer.steps.find(step => step.name === 'Populate the workspace and npm caches');

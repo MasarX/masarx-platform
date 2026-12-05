@@ -1,8 +1,8 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const os = require('node:os');
 const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
@@ -117,7 +117,12 @@ describe('public CI workflow contract', () => {
     const runUnit = unit.find(step => step.name === 'Run subject');
     expect(installDeno.uses).toBe('./.github/actions/pinned-deno');
     expect(installDeno.with).toBeUndefined();
-    expect(installDeno.if).toBe(runUnit.if);
+    expect(installDeno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
+    expect(runUnit.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}");
+    const edgePrep = unit.find(step => step.id === 'edge_prep');
+    expect(edgePrep.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");
+    expect(edgePrep.run).not.toContain('deno.zip');
+    expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(edgePrep));
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(runUnit));
     const appendOnly = workflow.jobs['append-only'].steps;
     const installPolicy = appendOnly.find(step => step.name === 'Check candidate install policy with base code');
@@ -200,14 +205,36 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('keeps full unit coverage, one UI job and grouped app checks', () => {
+  test('keeps full Unit Jest coverage and groups app checks with two non-cancelling Ui Jest shards', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
     expect(jobs.unit.strategy.matrix.shard)
       .toBe("${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}");
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
-    expect(jobs.ui.strategy).toBeUndefined();
-    expect(jobs.ui.env?.JEST_SHARD).toBeUndefined();
+    expect(jobs.ui.name).toBe('Ui Jest (' + shard + ')');
+    expect(jobs.ui.strategy['fail-fast']).toBe(false);
+    expect(jobs.ui.strategy.matrix.shard).toEqual([1, 2]);
+    expect(jobs.ui.env.JEST_SHARD).toBe(shard);
+    expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
+    expect(jobs.ui['timeout-minutes']).toBe(27);
+    const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
+    expect(config).toContain('testEnvironment: "jsdom"');
+    expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
+    const run = jobs.ui.steps.find(step => step.name === 'Run subject');
+    const upload = jobs.ui.steps.find(step => step.name === 'Upload ui-summary');
+    expect(run.env.UI_JEST_PROGRESS).toBe('1');
+    expect(run['timeout-minutes']).toBeLessThan(jobs.ui['timeout-minutes']);
+    const capture = jobs.ui.steps.find(step => step.name === 'Check proposed test-result capture');
+    expect(capture['timeout-minutes']).toBe(5);
+    expect(upload.if).toBe("${{ always() && env.UI_REQUESTED == 'true' }}");
+    expect(upload.with.name).toBe('${{ env.JEST_ARTIFACT_NAME }}');
+    expect(jobs.ui.env.JEST_ARTIFACT_NAME).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
+    expect(jobs.ui.steps.indexOf(upload)).toBeLessThan(jobs.ui.steps.findIndex(step => step.id === 'chromium'));
+    expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}");
+    expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
+      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
     expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
     expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
     const consoleSteps = jobs['build-console'].steps;
@@ -259,14 +286,19 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
-    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']
-      .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 18, schedule: 19, workflow_dispatch: 20 });
-    expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
+    const readCalledWorkflow = name => readWorkflow(path.basename(name));
+    const ciCounts = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_call', 'workflow_dispatch']
+      .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
+    const nightly = readWorkflow('nightly.yml');
+    const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
+      .map(event => [event, countHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
+    expect(ciCounts).toEqual({ pull_request: 6, merge_group: 18, schedule: 19, workflow_call: 19, workflow_dispatch: 20 });
+    expect(nightlyCounts).toEqual({ schedule: 20, workflow_dispatch: 20 });
+    expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(20);
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   });
 
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
@@ -322,7 +354,7 @@ unzip() { printf 'unpacked\n'; }
     const draftGuards = {
       'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
-      'public-ci.yml': ['append-only', 'lint'],
+      'public-ci.yml': ['append-only', 'unit'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
       'verify-console-v2-worker.yml': ['console-v2-worker'],
       'verify-prebuilt.yml': ['prebuilt'],
@@ -335,10 +367,10 @@ unzip() { printf 'unpacked\n'; }
       expect(definition.on.pull_request.types).toEqual(readyTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
-    expect(workflow.jobs.lint.needs).toBe('append-only');
-    expect(workflow.jobs.lint.if).toBe(
-      "${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}",
-    );
+    for (const id of ['unit', 'ui']) {
+      expect(workflow.jobs[id].needs).toBe('append-only');
+      expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
+    }
     expect(readWorkflow('codeql.yml').jobs['cache-maintenance'].if)
       .toBe("always() && (github.event_name == 'schedule' || github.event_name == 'push')");
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
@@ -591,8 +623,9 @@ unzip() { printf 'unpacked\n'; }
         'git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"',
       ],
     });
-    // The verdict checks and database timestamps use inline commands without repository files.
+    // These inline commands need no repository files before checkout.
     expect(beforeCheckout.sort()).toEqual([
+      'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
       'public-ci.yml/ci-gate/Require the complete producer set',
       'public-ci.yml/ci-gate/verdict-base',
       'public-ci.yml/database-build/Record database job start',
@@ -610,7 +643,7 @@ unzip() { printf 'unpacked\n'; }
     const guard = workflow.jobs['append-only'].steps[1];
     expect(guard).toMatchObject({ id: 'pr-workflow-checkout', if: "github.event_name == 'pull_request'" });
     expect(guard['continue-on-error']).toBeUndefined();
-    for (const job of ['append-only', 'lint', 'unit', 'ui']) {
+    for (const job of ['append-only', 'unit', 'ui']) {
       const [first, second] = workflow.jobs[job].steps;
       expect(first.uses).toMatch(checkout);
       expect(second).toEqual(guard);
@@ -813,25 +846,28 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
-    const whitespace = jobs.lint.steps.find(step => step.name === 'Check changed-line whitespace');
-    expect(whitespace.if).toBe("github.event_name == 'pull_request'");
+    const whitespace = jobs.unit.steps.find(step => step.name === 'Check changed-line whitespace');
+    expect(whitespace.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
     expect(whitespace.run).toBe('git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
     expect(whitespace['continue-on-error']).toBeUndefined();
-    const format = jobs.lint.steps.find(step => step.name === 'Check changed Console V2 formatting');
-    expect(format.if).toBe("github.event_name == 'pull_request'");
+    expect(jobs.unit.steps.indexOf(whitespace)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
+    const format = jobs.unit.steps.find(step => step.name === 'Check changed Console V2 formatting');
+    expect(format.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
     expect(format['continue-on-error']).toBeUndefined();
-    expect(jobs.lint.steps.indexOf(format)).toBeGreaterThan(jobs.lint.steps.findIndex(step => step.id === 'install'));
-    const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
+    expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
+    expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
+    const affected = { ui: ['ui', 'typecheck'] };
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-base.outputs.base }}',
       pr_pin_attempt: '${{ steps.pr-base.outputs.attempt }}',
     });
     expect(jobs['append-only'].steps[2].id).toBe('pr-base');
     expect(jobs['append-only'].steps[2].if).toBe("github.event_name == 'pull_request'");
-    expect(jobs.lint.env.LOCAL_GATE_BASE_SHA).toBe(
+    expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBe(
       '${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}',
     );
     expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'typecheck', 'ui', 'unit']);
+    expect(jobs['append-only'].outputs.unit).toBe('${{ steps.changes.outputs.unit }}');
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
@@ -972,12 +1008,12 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('skips Console V2 Vitest only on a successful light selection with an explicit false output', () => {
+  test('runs Console V2 Vitest on Ui Jest shard 1 and honors explicit light selection', () => {
     const { jobs } = workflow;
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
     expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
     expect(step.if).toBe(
-      "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
+      "${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
       + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
       + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
     );
@@ -1028,7 +1064,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('shares the locked workspace setup and keeps visual prerequisites first', () => {
     const { jobs } = workflow;
-    for (const name of ['lint', 'unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines']) {
+    for (const name of ['unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines']) {
       const setup = jobs[name].steps.find(step => step.uses?.startsWith('actions/setup-node@'));
       const install = jobs[name].steps.find(step => step.id === 'install');
       expect(setup.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
@@ -1137,6 +1173,46 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
+  test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
+    const { jobs } = workflow;
+    expect(jobs.lint).toBeUndefined();
+    expect(jobs.unit.needs).toBe('append-only');
+    expect(jobs.unit.if).toBe(
+      "${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || "
+      + "(!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}",
+    );
+    expect(jobs.unit.env.UNIT_REQUESTED)
+      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}");
+    expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("env.UNIT_REQUESTED == 'true'");
+    expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
+    const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
+    expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
+    expect(inventory.if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
+    const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
+    expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
+    expect(jobs.unit.env.UI_REQUESTED).toBe(jobs['ci-gate'].env.UI_REQUESTED);
+    const upload = jobs.unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory');
+    expect(upload.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}");
+    expect(upload.with).toMatchObject({
+      name: 'ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}',
+      path: 'ci-reports/ui-inventory.json',
+      'if-no-files-found': 'error',
+    });
+    expect(jobs.unit.steps.indexOf(upload)).toBeGreaterThan(jobs.unit.steps.indexOf(inventory));
+    expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+    const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
+    expect(summary.env).toMatchObject({
+      UNIT: '${{ steps.jest_gate.outcome }}',
+      WHITESPACE: '${{ steps.whitespace.outcome }}',
+      CONSOLE_V2_FORMAT: '${{ steps.console_v2_format.outcome }}',
+      LINT: '${{ steps.lint_run.outcome }}',
+    });
+    expect(jobs['ci-gate'].needs).toContain('unit');
+    expect(jobs['ci-gate'].steps[0].run).not.toContain("'unit': ('unit',)");
+  });
+
   test('sets the ci-gate timeout from its measured p95', () => {
     const { jobs } = require('../../../.github/ci-timings.json');
     expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
@@ -1144,7 +1220,6 @@ unzip() { printf 'unpacked\n'; }
 
   test.each([
     'append-only',
-    'lint',
     'unit',
     'ui',
     'build-console',
@@ -1154,12 +1229,22 @@ unzip() { printf 'unpacked\n'; }
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
     const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[jobId];
     const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
+    const runtimeMinutes = runtimeP95 / 60;
+    const lint = allowance.jobs.lint;
+    let projectedMinutes = runtimeMinutes;
+    if (jobId === 'unit') {
+      // Shard 1 runs both workloads. Use their recorded standalone timings until it is sampled.
+      const unit = jobs.unit;
+      const lintRuntime = Math.max(lint.merge_group.runtime_p95_seconds, lint.pull_request.runtime_p95_seconds) / 60;
+      projectedMinutes = Math.max(runtimeMinutes, unit.pre_lint_unit_sample.p95_minutes)
+        + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
+    }
     const p95 = Math.max(
       jobs[jobId].p95_minutes ?? 0,
       jobs[jobId].completion_delay_sample?.p95_minutes ?? 0,
       (merge_group?.elapsed_p95_seconds ?? 0) / 60,
       pull_request.elapsed_p95_seconds / 60,
-      (runtimeP95 + allowance.max_delay_seconds) / 60,
+      projectedMinutes + allowance.max_delay_seconds / 60,
     );
     const job = workflow.jobs[jobId];
     const jobLimit = Math.ceil(p95 * 1.25);
@@ -1168,7 +1253,10 @@ unzip() { printf 'unpacked\n'; }
     const singleShard = allowance.jobs[jobId].merge_group_single_shard;
     expect(job['timeout-minutes']).toBe(jobId === 'unit'
       ? mergeGroupLimit(
-        Math.max(singleShard.combined_elapsed_p95_seconds, singleShard.runtime_p95_seconds + allowance.max_delay_seconds),
+        Math.max(
+          singleShard.combined_elapsed_p95_seconds,
+          singleShard.runtime_p95_seconds + lint.merge_group.runtime_p95_seconds + allowance.max_delay_seconds,
+        ),
         jobLimit,
       )
       : jobLimit);
@@ -1180,6 +1268,13 @@ unzip() { printf 'unpacked\n'; }
         ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
         : stepLimit);
     }
+  });
+
+  test('sets the Lint step limit on Unit Jest shard 1 from the measured Lint step', () => {
+    const { completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const lint = workflow.jobs.unit.steps.find(step => step.id === 'lint_run');
+    expect(lint.name).toBe('Run lint');
+    expect(lint['timeout-minutes']).toBe(Math.ceil(allowance.jobs.lint.step_p95_seconds[lint.name] * 1.25 / 60));
   });
 
   test('requires every producer and rejects unexpected skips', () => {
@@ -1242,7 +1337,7 @@ unzip() { printf 'unpacked\n'; }
         .toEqual({ status: expected, error: undefined, stderr: '' });
     }
     check({ draft: true }, 0);
-    check({ draft: true, overrides: { lint: { result: 'success' } } }, 1);
+    check({ draft: true, overrides: { unit: { result: 'success' } } }, 1);
     check({}, 0);
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);
@@ -1250,7 +1345,8 @@ unzip() { printf 'unpacked\n'; }
     check({ overrides: {
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
-    } }, 0);
+    } }, 1);
+    check({ overrides: { 'append-only': { result: 'success', outputs: { unit: 'false' } } } }, 0);
     check({ full: true }, 0);
     for (const name of fullJobs) {
       check({ full: true, overrides: { [name]: { result: 'skipped' } } }, 1);
@@ -1352,7 +1448,7 @@ unzip() { printf 'unpacked\n'; }
     const baseOnly = path.join(consoleDir, 'src', 'base-only.ts');
     const githubEnv = path.join(fixture, 'github-env');
     const git = args => execFileSync('git', args, { cwd: fixture });
-    const { steps } = workflow.jobs.lint;
+    const { steps } = workflow.jobs.unit;
     const run = (name, base) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', steps.find(step => step.name === name).run], {
       cwd: shallow,
       encoding: 'utf8',
@@ -1367,7 +1463,7 @@ unzip() { printf 'unpacked\n'; }
     try {
       const checkout = steps.find(step => step.uses?.startsWith('actions/checkout@'));
       expect(checkout.with.ref).toBeUndefined();
-      expect(checkout.with['fetch-depth']).toBe(1);
+      expect(checkout.with['fetch-depth']).toBe(2);
       git(['init', '--quiet']);
       const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
       const commit = [...identity, 'commit', '--quiet'];
@@ -1436,6 +1532,58 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
+  test('rejects incomplete or invalid Ui Jest shard reports even when the matrix reports success', () => {
+    const gate = workflow.jobs['ci-gate'];
+    const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
+    expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
+    const code = check.run.split('\n').slice(1, -2).join('\n');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
+    const sha = 'a'.repeat(40);
+    const execute = () => spawnSync('python3', ['-I', '-c', code], {
+      cwd, encoding: 'utf8', env: { ...process.env, UI_SHARD_COUNT: '2', GITHUB_RUN_ID: '1', GITHUB_SHA: sha },
+    });
+    const reports = path.join(cwd, 'ci-reports', 'ui-result');
+    const first = 'tests/ui/first.test.tsx';
+    const second = 'tests/ui/second.test.tsx';
+    const omitted = 'tests/ui/omitted.test.tsx';
+    function writeInventory(files, inventorySha = sha) {
+      const directory = path.join(reports, 'ui-summary-inventory-1-1');
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'ui-inventory.json'), JSON.stringify({ sha: inventorySha, files }));
+    }
+    function writeShard(index, file, ok = true, attempt = 1) {
+      const directory = path.join(reports, 'ui-summary-' + index + '-1-' + attempt);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'jest-results.ui.' + index + '-of-2.json'),
+        JSON.stringify({ lane: 'ui', shard: index + '/2', sha, ok, suites: [{ file }] }));
+      fs.writeFileSync(path.join(directory, 'ui-progress.jsonl'),
+        ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
+    }
+    try {
+      writeShard(1, first);
+      expect(execute().stderr).toContain('Missing Ui Jest report for shard 2/2');
+      writeShard(2, first);
+      expect(execute().stderr).toContain('Empty or overlapping Ui Jest results for shard 2/2');
+      writeShard(2, second);
+      expect(execute().stderr).toContain('Missing Ui Jest suite inventory');
+      writeInventory([first, second], 'b'.repeat(40));
+      expect(execute().stderr).toContain('Invalid Ui Jest suite inventory');
+      writeInventory([first, second, omitted]);
+      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 0 unexpected');
+      writeInventory([first, omitted]);
+      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 1 unexpected');
+      writeInventory([first, second]);
+      expect(execute().status).toBe(0);
+      fs.writeFileSync(path.join(reports, 'ui-summary-2-1-1', 'ui-progress.jsonl'), '');
+      expect(execute().stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
+      writeShard(2, second, false, 2);
+      expect(execute().stderr).toContain('Invalid Ui Jest report for shard 2/2');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('requires full-suite database coverage inside ci-gate after the trusted review verdict', () => {
     const gate = workflow.jobs['ci-gate'];
     const base = gate.steps.find(step => step.id === 'verdict-base');
@@ -1468,13 +1616,25 @@ unzip() { printf 'unpacked\n'; }
     expect(setupNode.with.cache).toBeUndefined();
     expect(gate.env.DATABASE_PRESENT).toBe('${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}');
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
-    for (const step of downloads) {
-      expect(step.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
-    }
     expect(downloads.map(step => step.with.pattern)).toEqual([
+      'ui-summary-*-${{ github.run_id }}-*',
       'backend-summary-${{ github.run_id }}-*',
       'pgtap-summary-*-${{ github.run_id }}-*',
     ]);
+    const [uiDownload, ...databaseDownloads] = downloads;
+    for (const step of databaseDownloads) {
+      expect(step.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
+    }
+    expect(uiDownload).toEqual({
+      name: 'Download Ui Jest inventory and shard summaries',
+      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}",
+      uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
+      with: {
+        pattern: 'ui-summary-*-${{ github.run_id }}-*',
+        path: 'ci-reports/ui-result',
+        'merge-multiple': false,
+      },
+    });
     const aggregate = gate.steps.at(-1);
     expect(aggregate.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' }}");
     expect(aggregate['continue-on-error']).toBeUndefined();
@@ -1493,7 +1653,7 @@ unzip() { printf 'unpacked\n'; }
     expect(ui.env.UI_REQUESTED)
       .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}");
     expect(detect.if)
-      .toBe("${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)
       .toBe("env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'");
