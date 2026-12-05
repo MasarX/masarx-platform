@@ -1,0 +1,43 @@
+name: Load performance
+
+'on':
+  schedule:
+    - cron: '43 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  ENV_FILE: /dev/null
+  ENV_FILE_APPEND: '0'
+  ENV_FILE_OVERRIDE: '0'
+
+jobs:
+  load-performance:
+    name: k6 performance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pgtap-images
+      - name: Run disposable k6 scenarios
+        run: node scripts/ci-hosted/backend.cjs performance
+      - name: Upload performance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-reports/load-performance.json
+            ci-reports/backend.json
+          if-no-files-found: error
+          retention-days: 30
