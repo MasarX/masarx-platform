@@ -6,6 +6,9 @@ name: Cancel superseded merge-group CI
 
 permissions: {}
 
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
 concurrency:
   # Use the same key as public-ci only when the queue discarded this exact combined tree.
   group: >-
