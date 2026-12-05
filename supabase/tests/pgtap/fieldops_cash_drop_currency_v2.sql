@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(35);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -276,6 +276,8 @@ SELECT * FROM pg_temp.run_checks();
 
 SELECT is(current_setting('pgtap.cash_drop_empty')::jsonb->'route_cash_totals',
   '[]'::jsonb, 'an empty route has no cash-drop collection buckets');
+SELECT is(current_setting('pgtap.cash_drop_empty')::jsonb->>'expected_currency',
+  'AED', 'the cash-drop readback uses the configured handover currency when the route has no COD');
 SELECT is(current_setting('pgtap.eor_cash_empty')::jsonb #> '{recon,route_cash_totals}',
   '[]'::jsonb, 'end-of-route totals exclude collections from a different route');
 SELECT is(current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',

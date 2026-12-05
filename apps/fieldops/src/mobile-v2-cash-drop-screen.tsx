@@ -5,8 +5,7 @@
 // when counted ≠ expected (supervisor name + envelope photo capture),
 // and submit CTA that flips success ↔ primary based on variance.
 //
-// Variance gating is policy-driven via mobile_cash_policy: callers
-// supply expectedSar (resolver output) so no SAR is hardcoded.
+// The cash-drop resolver supplies the expected amount and currency.
 
 import * as React from "react";
 import {
@@ -25,7 +24,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -76,13 +75,11 @@ export interface MobileV2CashDropScreenProps {
   readonly supervisorName: string;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
-  /**
-   * ISO currency code resolved upstream from `mobile_cash_policy`. The
-   * screen does not embed a literal currency symbol — per AGENTS.md the
-   * symbol comes from `formatMobileV2CurrencyCompact` keyed by this code.
-   * Defaults to "SAR" for backward compat.
-   */
-  readonly currency?: string;
+  /** Live mode passes the signing currency or null when signing is blocked. */
+  readonly currency?: string | null;
+  readonly mixedCurrencies?: boolean;
+  readonly hasUnrecordedCash?: boolean;
+  readonly unrecordedAmount?: number;
   /** When true, an envelope photo has been captured (variance approval). */
   readonly photoCaptured?: boolean;
   readonly photoArtifactId?: string | null;
@@ -123,9 +120,9 @@ export function MobileV2CashDropScreen(
   const copy = strings.cashDrop;
   const notCounted = countedSar === null;
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
-  // Zero-hardcoding: currency symbol resolved through the centralized
-  // formatter keyed by the ladder-resolved currency code (default SAR).
-  const currency = props.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const { currency = MOBILE_V2_LEGACY_CASH_DROP_CURRENCY } = props;
+  const showVariance = currency !== null && hasVariance;
+  const showEvidenceCapture = showVariance || props.hasUnrecordedCash === true;
   const signedAmount = (amount: number) =>
     isolateFieldOpsValue(formatMobileV2Amount(amount === 0 ? 0 : amount, locale, { signDisplay: "always", useGrouping: false, exact: true }));
   const currencyAmount = (amount: number, code: string) =>
@@ -134,14 +131,13 @@ export function MobileV2CashDropScreen(
     copy.expectedAndVariance
       .replace("{expected}", () => currencyAmount(expected, code))
       .replace("{variance}", () => difference === null ? isolateFieldOpsValue("—") : signedAmount(difference));
-  const submitLabel = countedSar === null ? copy.submit
+  const submitLabel = currency === null || countedSar === null ? copy.submit
     : copy.submitWithAmount.replace("{amount}", () => currencyAmount(countedSar, currency));
   const lastDropCurrency = lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const savedLines = lastDrop
     ? resolveSavedCashDropLines(lastDrop, formatCashDropSubmittedAt(lastDrop.submittedAt, strings.eor.justNow), locale)
     : null;
   const savedPhotoId = lastDrop?.photoArtifactRegistered === true ? lastDrop.photoId : null;
-  const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -211,108 +207,128 @@ export function MobileV2CashDropScreen(
           paddingBottom: 96,
         }}
       >
-        {/* Chrome hero: counted */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 22,
-            padding: MOBILE_V2_SPACING["3xl"],
-          }}
-        >
-          <FxCol gap={MOBILE_V2_SPACING.xs}>
-            <Text
+        {currency === null ? (
+          <FxCard theme={theme}>
+            <FxCol gap={MOBILE_V2_SPACING.sm}>
+              <Text style={{ color: theme.ink, writingDirection: resolveDirectionForLocale(locale), fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
+                {props.mixedCurrencies ? strings.eor.cashCurrencyUnavailable : strings.eor.cashUnassigned}
+              </Text>
+              {props.unrecordedAmount === undefined ? null : (
+                <Text style={{ color: theme.ink }}>
+                  {formatMobileV2Amount(props.unrecordedAmount, locale, { exact: true })}
+                </Text>
+              )}
+              <Text style={{ color: theme.ink, writingDirection: resolveDirectionForLocale(locale) }}>
+                {props.mixedCurrencies ? strings.liveReads.codMixedCurrencyHandover : copy.currencyRequiredToSign}
+              </Text>
+            </FxCol>
+          </FxCard>
+        ) : (
+          <>
+            {/* Chrome hero: counted */}
+            <View
               style={{
-                fontSize: 11,
-                color: theme.onChrome,
-                opacity: 0.7,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_SANS,
+                backgroundColor: theme.chrome,
+                borderRadius: 22,
+                padding: MOBILE_V2_SPACING["3xl"],
               }}
             >
-              {copy.counted}
-            </Text>
-            <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
-              <Text
-                style={{
-                  fontSize: 46,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  color: theme.onChrome,
-                  letterSpacing: -1.5,
-                }}
-              >
-                {countedSar === null ? "—" : isolateFieldOpsValue(
-                  formatMobileV2Amount(countedSar, locale, { exact: true, useGrouping: false }),
-                )}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 14,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  paddingBottom: 6,
-                }}
-              >
-                {isolateFieldOpsValue(currencySuffix)}
-              </Text>
-            </FxRow>
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.onChrome,
-                opacity: 0.7,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {expectedAndVariance(expectedSar, notCounted ? null : variance, currency)}
-            </Text>
-          </FxCol>
-        </View>
-
-        {/* Adjust counted */}
-        <FxCard theme={theme} padding={14}>
-          <Text
-            style={[
-              SECTION_HEAD_STYLE,
-              { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
-            ]}
-          >
-            {copy.adjustCounted}
-          </Text>
-          <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
-            {ADJUST_DELTAS.map((delta) => {
-              const amount = signedAmount(delta);
-              return (
-                <FxButton
-                  key={delta}
-                  theme={theme}
-                  variant="soft"
-                  size="sm"
-                  onPress={() =>
-                    props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, delta))
-                  }
-                  accessibilityLabel={copy.adjustCountedBy.replace("{delta}", () => amount)}
+              <FxCol gap={MOBILE_V2_SPACING.xs}>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: theme.onChrome,
+                    opacity: 0.7,
+                    letterSpacing: 0.6,
+                    textTransform: "uppercase",
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                  }}
                 >
-                  {amount}
-                </FxButton>
-              );
-            })}
-          </FxRow>
-          <FxButton
-            theme={theme}
-            variant="ghost"
-            size="sm"
-            full
-            onPress={() => props.onCountedChange(expectedSar)}
-            accessibilityLabel={copy.resetToExpected}
-            style={{ marginTop: MOBILE_V2_SPACING.md }}
-          >
-            {copy.resetToExpected}
-          </FxButton>
-        </FxCard>
+                  {copy.counted}
+                </Text>
+                <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
+                  <Text
+                    style={{
+                      fontSize: 46,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      color: theme.onChrome,
+                      letterSpacing: -1.5,
+                    }}
+                  >
+                    {countedSar === null ? "—" : isolateFieldOpsValue(
+                      formatMobileV2Amount(countedSar, locale, { exact: true, useGrouping: false }),
+                    )}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      color: theme.onChrome,
+                      opacity: 0.6,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      paddingBottom: 6,
+                    }}
+                  >
+                    {isolateFieldOpsValue(formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency)}
+                  </Text>
+                </FxRow>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: theme.onChrome,
+                    opacity: 0.7,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                  }}
+                >
+                  {expectedAndVariance(expectedSar, notCounted ? null : variance, currency)}
+                </Text>
+              </FxCol>
+            </View>
+
+            {/* Adjust counted */}
+            <FxCard theme={theme} padding={14}>
+              <Text
+                style={[
+                  SECTION_HEAD_STYLE,
+                  { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
+                ]}
+              >
+                {copy.adjustCounted}
+              </Text>
+              <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
+                {ADJUST_DELTAS.map((delta) => {
+                  const amount = signedAmount(delta);
+                  return (
+                    <FxButton
+                      key={delta}
+                      theme={theme}
+                      variant="soft"
+                      size="sm"
+                      onPress={() =>
+                        props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, delta))
+                      }
+                      accessibilityLabel={copy.adjustCountedBy.replace("{delta}", () => amount)}
+                    >
+                      {amount}
+                    </FxButton>
+                  );
+                })}
+              </FxRow>
+              <FxButton
+                theme={theme}
+                variant="ghost"
+                size="sm"
+                full
+                onPress={() => props.onCountedChange(expectedSar)}
+                accessibilityLabel={copy.resetToExpected}
+                style={{ marginTop: MOBILE_V2_SPACING.md }}
+              >
+                {copy.resetToExpected}
+              </FxButton>
+            </FxCard>
+          </>
+        )}
 
         {lastDrop && savedLines ? (
           <FxCard theme={theme} padding={14}>
@@ -386,64 +402,67 @@ export function MobileV2CashDropScreen(
           </FxCard>
         ) : null}
 
-        {/* Variance card */}
-        {hasVariance ? (
+        {showEvidenceCapture ? (
           <View
             style={{
               borderRadius: 18,
-              borderColor: theme.warning,
+              borderColor: showVariance ? theme.warning : theme.border,
               borderWidth: 1,
-              backgroundColor: theme.warningSoft,
+              backgroundColor: showVariance ? theme.warningSoft : theme.surface,
               padding: 14,
             }}
           >
-            <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
-              <FxIcon name="alert" size={20} color={theme.warning} />
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
+            {showVariance ? (
+              <>
+                <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
+                  <FxIcon name="alert" size={20} color={theme.warning} />
+                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                        color: theme.warning,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                      }}
+                    >
+                      {copy.approvalRequired}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        color: theme.warning,
+                        opacity: 0.85,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                      }}
+                    >
+                      {copy.approvalInstructions}
+                    </Text>
+                  </FxCol>
+                </FxRow>
+                <TextInput
+                  value={props.supervisorName}
+                  onChangeText={props.onSupervisorChange}
+                  placeholder={copy.supervisorName}
+                  placeholderTextColor={theme.muted}
+                  autoCapitalize="words"
+                  returnKeyType="done"
+                  maxLength={64}
+                  accessibilityLabel={copy.supervisorName}
                   style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderColor: theme.warning,
+                    borderWidth: 1,
+                    borderRadius: 10,
                     fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: theme.warning,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    marginTop: MOBILE_V2_SPACING.md,
+                    backgroundColor: theme.surface,
+                    color: theme.ink,
                   }}
-                >
-                  {copy.approvalRequired}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.warning,
-                    opacity: 0.85,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {copy.approvalInstructions}
-                </Text>
-              </FxCol>
-            </FxRow>
-            <TextInput
-              value={props.supervisorName}
-              onChangeText={props.onSupervisorChange}
-              placeholder={copy.supervisorName}
-              placeholderTextColor={theme.muted}
-              autoCapitalize="words"
-              returnKeyType="done"
-              maxLength={64}
-              accessibilityLabel={copy.supervisorName}
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-                borderColor: theme.warning,
-                borderWidth: 1,
-                borderRadius: 10,
-                fontSize: 13,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                marginTop: MOBILE_V2_SPACING.md,
-                backgroundColor: theme.surface,
-                color: theme.ink,
-              }}
-            />
+                />
+              </>
+            ) : null}
             <FxButton
               theme={theme}
               variant="soft"
@@ -453,7 +472,7 @@ export function MobileV2CashDropScreen(
               disabled={captureBusy || props.onCapturePhoto === undefined}
               onPress={() => { void handlePhotoPress(); }}
               accessibilityLabel={captureLabel}
-              style={{ marginTop: MOBILE_V2_SPACING.sm }}
+              style={showVariance ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}
             >
               {captureLabel}
             </FxButton>
@@ -538,9 +557,8 @@ export function MobileV2CashDropScreen(
 
         {/* Submit — P1 audit fix: when variance is non-zero, both
             supervisor name AND envelope photo are required before submit
-            is enabled. This prevents a driver from submitting a +500 SAR
-            variance without sign-off. */}
-        {(() => {
+            is enabled. */}
+        {currency !== null && (() => {
           const submitBlocked =
             hasVariance &&
             (props.supervisorName.trim().length === 0 || props.photoCaptured !== true);

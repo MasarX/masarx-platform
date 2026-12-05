@@ -94,6 +94,11 @@ export function formatMobileV2Amount(
   });
 }
 
+export function formatMobileV2UnrecordedCod(amount: number, locale = "en"): string {
+  const status = getStrings(resolveLocaleCode(locale)).eor.cashUnassigned;
+  return `${formatMobileV2Amount(amount, locale, { exact: true, useGrouping: false })} · ${status}`;
+}
+
 /**
  * Plain compact form used by chips / inline contexts where a full
  * Intl.NumberFormat string is too long (e.g. "12,345 ﷼"). The symbol
@@ -112,7 +117,7 @@ export function formatMobileV2Amount(
  */
 export function formatMobileV2CurrencyCompact(
   amount: number,
-  currency: string,
+  currency: string | null | undefined,
   options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -122,7 +127,7 @@ export function formatMobileV2CurrencyCompact(
     useGrouping: options?.grouped !== false,
     exact: options?.exact,
   });
-  return `${value} ${sym}`;
+  return sym === "" ? value : `${value} ${sym}`;
 }
 
 /** A COD amount in one currency. */
@@ -133,14 +138,14 @@ export interface MobileV2CodTotal {
 
 /**
  * #600: total COD per currency, in first-seen order. Amounts in different
- * currencies are never added together; non-positive amounts are skipped.
+ * currencies are never added together. Unrecorded currencies and non-positive amounts are skipped.
  */
 export function totalMobileV2CodByCurrency(
-  entries: ReadonlyArray<MobileV2CodTotal>,
+  entries: ReadonlyArray<{ readonly currency: string | null; readonly amount: number }>,
 ): ReadonlyArray<MobileV2CodTotal> {
   const byCurrency = new Map<string, number>();
   for (const e of entries) {
-    if (e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
+    if (e.currency !== null && e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
   }
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }
