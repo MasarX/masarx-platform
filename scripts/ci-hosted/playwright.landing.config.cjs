@@ -11,7 +11,11 @@ module.exports = defineConfig({
   timeout: 60000,
   expect: { timeout: 10000 },
   projects: [{ name: 'landing' }],
-  reporter: [['list']],
+  reporter: [
+    ['list', { printFailuresInline: true }],
+    ['./playwright.landing-progress.cjs'],
+    ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : []),
+  ],
   outputDir: path.join(root, 'test-results/landing'),
   use: {
     baseURL: 'http://127.0.0.1:3333',

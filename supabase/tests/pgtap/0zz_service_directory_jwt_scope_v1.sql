@@ -16,7 +16,10 @@ EXCEPTION WHEN others THEN
 END;
 $function$;
 
-DO $test$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $test$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_foreign_org UUID := gen_random_uuid();
@@ -113,7 +116,7 @@ BEGIN
         INTO v_owned_id, v_foreign_id;
 
       v_list := public.ui_list_resource_v1(v_resource, '{}'::jsonb, 200, 0, NULL);
-      PERFORM ok(
+      RETURN NEXT ok(
         v_list->'items' @> jsonb_build_array(jsonb_build_object('id', v_owned_id::TEXT))
         AND NOT (v_list->'items' @> jsonb_build_array(jsonb_build_object('id', v_foreign_id::TEXT))),
         format('%s scope sees owned but not foreign %s rows', v_context.scope_type, v_resource)
@@ -143,14 +146,14 @@ BEGIN
     'api.service_offering_directory'
   ]
   LOOP
-    PERFORM is(
+    RETURN NEXT is(
       pg_temp.capture_directory_sqlstate(format('SELECT 1 FROM %s LIMIT 1', v_resource)),
       '42501',
       format('authenticated cannot directly read %s', v_resource)
     );
   END LOOP;
 
-  PERFORM is(
+  RETURN NEXT is(
     pg_temp.capture_directory_sqlstate(
       $sql$SELECT public.ui_list_resource_v1('service_level_directory', '{}'::jsonb, 1, 0, NULL)$sql$
     ),
@@ -160,6 +163,8 @@ BEGIN
   EXECUTE 'RESET ROLE';
 END;
 $test$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

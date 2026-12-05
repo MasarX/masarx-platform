@@ -2,6 +2,14 @@
 
 const { execFileSync } = require('node:child_process');
 
+function matrixAxisWidth(matrix, id) {
+  const axes = Object.entries(matrix ?? {}).filter(([axis]) => axis !== 'include' && axis !== 'exclude');
+  if (!axes.length || axes.some(([, values]) => !Array.isArray(values) || !values.length)) {
+    throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
+  }
+  return axes.reduce((product, [, values]) => product * values.length, 1);
+}
+
 const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
 const booleanInput = condition => /^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)$/.exec(conditionText(condition));
 
@@ -36,15 +44,11 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
 
     const matrix = job.strategy?.matrix;
-    let legs = 1;
-    if (matrix !== undefined) {
-      const axes = Object.entries(matrix ?? {});
-      if (!axes.length || axes.some(([axis, values]) =>
-        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
-        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
-      }
-      legs = axes.reduce((product, [, values]) => product * values.length, 1);
+    // Exclusions can only lower the width. Inclusions can add jobs beyond the static axes.
+    if (Object.hasOwn(matrix ?? {}, 'include')) {
+      throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
+    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id);
 
     if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
       throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
@@ -130,11 +134,10 @@ const workflowPath = name => `./.github/workflows/${name}.yml`;
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
-  [workflowPath('public-ci')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
+  [workflowPath('main-fast-guard')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
-const mainCiWorkflow = workflowPath('public-ci');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
@@ -146,7 +149,15 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     path, width(reserveWorkflows, path, 'push', excluded),
   ]));
   reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
-  const mergeGroup = { workflow: mainCiWorkflow, perBuild: width(reserveWorkflows, mainCiWorkflow, 'merge_group') };
+  const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
+    .filter(([, workflow]) => workflowEvents(workflow.on).includes('merge_group'))
+    .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
+  const mergeGroupWidths = Object.values(mergeGroupWorkflows);
+  if (!mergeGroupWidths.length) throw new Error('No workflow matches the merge_group event');
+  const mergeGroup = {
+    workflows: mergeGroupWorkflows,
+    perBuild: mergeGroupWidths.reduce((total, jobs) => total + jobs, 0),
+  };
 
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
@@ -179,5 +190,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
 };

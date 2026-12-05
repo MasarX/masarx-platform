@@ -686,14 +686,25 @@ async function qualify(diagnostic) {
         await checked('npm', ['run', 'edge:sync-shared'], env);
         await checked('npm', ['run', 'edge:prepare-resource-import-exceljs'], env);
         fs.cpSync('supabase/functions', path.join(sb, 'functions'), { recursive: true });
+        const simulator = path.join(sb, 'functions', 'ci-provider-simulator');
+        fs.mkdirSync(simulator);
+        fs.copyFileSync(path.join('tests', 'integration', 'helpers', 'ci-provider-simulator.mjs'), path.join(simulator, 'index.ts'));
       });
     }
     summary.stackPorts = await hostedStackPorts(canBindPort, disposableShard);
     const { apiPort, dbPort, mailPort } = summary.stackPorts;
     const edge = disposableShard ? integrationEdgeEnvironment(apiPort) : undefined;
-    const edgeRuntimeEnv = edge && { ...edge.vars, RUST_LOG: 'info,deno::cache::cache_db=trace' };
+    const edgeRuntimeEnv = edge && {
+      ...edge.vars,
+      DEPLOY_ENV: 'ci',
+      EDGE_ENVIRONMENT: 'ci',
+      GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
+      RUNNER_ENVIRONMENT: process.env.RUNNER_ENVIRONMENT,
+      CI_SIMULATED_PROVIDER_URL: 'https://simulated-provider.test/outbound',
+      RUST_LOG: 'info,deno::cache::cache_db=trace',
+    };
     if (edge) {
-      Object.assign(env, edge.vars);
+      Object.assign(env, edge.vars, { CI_SIMULATED_PROVIDER_URL: edgeRuntimeEnv.CI_SIMULATED_PROVIDER_URL });
       // The Edge worker reaches Kong on the stack network.
       cliEnv = { ...cliEnv, ...edgeRuntimeEnv, EDGE_SUPABASE_URL: 'http://kong:8000',
         SUPABASE_AUTH_JWT_SECRET: edge.jwtSecret };
@@ -703,7 +714,9 @@ async function qualify(diagnostic) {
       ...(edge ? ['jwt_secret = "env(SUPABASE_AUTH_JWT_SECRET)"',
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
         '[edge_runtime.secrets]', ...Object.keys(edgeRuntimeEnv).map(name => `${name} = "env(${name})"`),
-        ...integrationFunctionConfig(), '[local_smtp]', 'enabled = true', `port = ${mailPort}`] : []),
+        ...integrationFunctionConfig(),
+        '[functions.ci-provider-simulator]', 'verify_jwt = false',
+        '[local_smtp]', 'enabled = true', `port = ${mailPort}`] : []),
     ]);
     const startStack = (name, excludedServices) => {
       const exclude = excludedServices.join(',');

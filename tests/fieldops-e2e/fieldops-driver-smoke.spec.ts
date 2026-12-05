@@ -23,6 +23,7 @@ type Driver = {
   trackingNumber: string;
   parcels: { id: string; barcode: string }[];
 } & Credentials;
+type Loader = Credentials & { bay: string };
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
 type HandoverMode = { id: string; label: string; value: string };
@@ -46,6 +47,7 @@ const proofCases = ['proof-denied', 'proof-persist'] as const;
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
+  'resolve_fieldops_returns_v1', 'mark_fieldops_return_received_v1',
   'register_mobile_artifact_v1', proofRpc,
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
@@ -73,6 +75,7 @@ const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
+  loader: Loader;
   rider: Driver;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
@@ -284,10 +287,12 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
   } catch (error) {
     for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
       const cases = ['route-isolation', 'stop-readback', 'design-capture'];
+      cases.push('return-received');
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan', ...proofCases);
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
+        recordCase(project.name, 'loader-session', 'BLOCKED', 'sign-in', undefined, 'loader');
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
     }
@@ -506,6 +511,104 @@ function disposableDatabase() {
   });
 }
 
+test.describe('warehouse loader', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('select the loader role and reopen its persisted warehouse session', {
+    tag: [hosted, '@loader-session'],
+  }, async ({ page }, info) => {
+    const { drivers, loader, organizationId } = fixture();
+    await phase(info, 'loader-session', async () => {
+      await page.goto('/');
+      await submitFixturePassword(page, loader);
+      const openMore = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+      await openMore('More');
+      const chooseRole = (role: string) => page.getByRole('button', { name: `Switch to ${role}`, exact: true });
+      await expect(chooseRole('loader')).toBeVisible();
+      await expect(chooseRole('driver')).toHaveCount(0);
+      await expect(chooseRole('rider')).toHaveCount(0);
+      await expect(chooseRole('supervisor')).toHaveCount(0);
+      const [selected] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')),
+        chooseRole('loader').click(),
+      ]);
+      expect(selected.ok(), 'loader role selection succeeded').toBe(true);
+      expect(await selected.json()).toMatchObject({
+        ok: true, active_role: 'loader', organization_id: organizationId,
+      });
+
+      const start = page.getByTestId('mobile-v2-start-loader-session');
+      await expect(start).toBeEnabled();
+      const [opened] = await Promise.all([
+        page.waitForResponse(rpc('open_ops_session_v1')), start.click(),
+      ]);
+      expect(opened.ok(), 'warehouse scan session opened').toBe(true);
+      const session = await responseRow(opened);
+      const sessionId = session?.ops_session_id;
+      expect(sessionId).toMatch(opaqueId);
+      await expect(page.getByText(sessionId, { exact: true })).toBeVisible();
+
+      const [roleRead] = await Promise.all([
+        page.waitForResponse(rpc('auth_get_active_role_v1')), page.reload(),
+      ]);
+      expect(roleRead.ok(), 'persisted role read succeeded').toBe(true);
+      expect(await roleRead.json()).toMatchObject({ active_role: 'loader', assigned_roles: ['loader'] });
+      await openMore('More');
+      await expect(page.getByText(sessionId, { exact: true })).toBeVisible();
+      await expect(start).toBeDisabled();
+
+      const db = disposableDatabase();
+      await db.connect();
+      try {
+        const { rows } = await db.query(
+          `SELECT s.id, s.actor_user_id, s.organization_id, d.user_id AS device_owner,
+                  s.status, s.session_type, s.metadata->>'bay' AS bay
+             FROM public.ops_sessions s JOIN public.user_devices d
+               ON d.id = s.device_id AND d.organization_id = s.organization_id
+            WHERE s.id = $1`,
+          [sessionId],
+        );
+        expect(rows).toEqual([{
+          id: sessionId, actor_user_id: loader.id, organization_id: organizationId, device_owner: loader.id,
+          status: 'open', session_type: 'warehouse_scan', bay: loader.bay,
+        }]);
+      } finally {
+        await db.end();
+      }
+
+      mkdirSync(artifactDir(), { recursive: true });
+      const viewport = page.viewportSize()!;
+      for (const [language, more, strings] of [
+        ['en', 'More', EN_STRINGS], ['ar', 'المزيد', AR_STRINGS],
+      ] as const) {
+        if (language === 'ar') {
+          await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+          await page.reload();
+          await openMore(more);
+        }
+        for (const theme of ['light', 'dark'] as const) {
+          const themeLabel = strings.more.themeA11y.replace('{theme}', strings.more.themeNames[theme]);
+          await page.getByRole('button', { name: themeLabel, exact: true }).click();
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          for (const [size, dimensions] of [
+            ['desktop', viewport], ['phone', { width: 390, height: 844 }],
+          ] as const) {
+            await page.setViewportSize(dimensions);
+            const active = page.getByText(strings.more.loaderSessionActive, { exact: true });
+            await active.scrollIntoViewIfNeeded();
+            await expect(active).toBeInViewport();
+            await page.screenshot({
+              path: join(artifactDir(), `loader-session-${size}-${theme}-${language}.png`),
+              animations: 'disabled',
+            });
+          }
+        }
+      }
+    }, { drivers, rpcs: [] }, 'loader');
+  });
+});
+
 async function recordStopDetailCatalog() {
   const db = disposableDatabase();
   await db.connect();
@@ -643,6 +746,111 @@ test('a denied parcel leaves the UI and persisted state unchanged', { tag: [host
     expect(after).toEqual(before);
     await visibleParcels(page, after);
     expect(await ledger(driver, other)).toEqual(priorLedger);
+  }, evidence);
+});
+
+test('a returned stop and its audit record persist after reload', { tag: hosted }, async ({ page }, info) => {
+  const { drivers, organizationId } = fixture();
+  const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
+  const returnsRpc = rpc('resolve_fieldops_returns_v1');
+  const openReturns = async (locale: LocaleCode) => {
+    const menuLabel = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).shell.openMenu;
+    await page.getByRole('button', { name: menuLabel, exact: true }).click();
+    await page.getByRole('link', { name: locale === 'ar' ? 'المرتجعات' : 'Returns', exact: true }).click();
+  };
+  const returnedId = 'RTO-' + driver.routeStopId.slice(0, 8);
+  const customer = driver.trackingNumber;
+
+  observeRpcs(page, evidence);
+  await phase(info, 'return-received', async () => {
+    const db = disposableDatabase();
+    await db.connect();
+    try {
+      const stopKey = [driver.routeStopId, driver.routeRunId, organizationId];
+      const { rows: [before] } = await db.query(
+        'SELECT metadata FROM public.route_stops WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+        stopKey,
+      );
+      expect(before).toBeDefined();
+
+      // Supply an assigned failed stop, then restore the shared route fixture for the other cases.
+      try {
+        const { rowCount } = await db.query(
+          'UPDATE public.route_stops SET metadata = COALESCE(metadata, \'{}\'::jsonb) || $4::jsonb'
+            + ' WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+          [...stopKey, { status: 'failed', customer_name: customer, parcels: driver.parcels.length }],
+        );
+        expect(rowCount).toBe(1);
+
+        const [initial] = await Promise.all([page.waitForResponse(returnsRpc), readTasks(page)]);
+        expect(initial.ok()).toBe(true);
+        expect((await initial.json()).failed).toContainEqual(expect.objectContaining({
+          id: driver.routeStopId, customer, parcels: driver.parcels.length,
+        }));
+
+        const dark = info.project.name.endsWith('-dark');
+        await page.getByRole('tab', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
+        await openReturns('en');
+        const [saved] = await Promise.all([
+          page.waitForResponse(rpc('mark_fieldops_return_received_v1')),
+          page.getByRole('button', { name: 'Mark ' + customer + ' returned', exact: true }).click(),
+        ]);
+        expect(saved.ok()).toBe(true);
+        const result = await responseRow(saved);
+        expect(result).toMatchObject({
+          ok: true, state: 'rto', stop_id: driver.routeStopId, decision_log_id: expect.stringMatching(opaqueId),
+        });
+        evidence.proof = result;
+
+        // Finish the current page's returns read before matching the reload's RPC.
+        await expect(page.getByText('Latest return saved', { exact: true })).toBeVisible();
+
+        mkdirSync(artifactDir(), { recursive: true });
+        for (const locale of ['en', 'ar'] as const) {
+          if (locale === 'ar') {
+            await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+          }
+          const [reloaded] = await Promise.all([page.waitForResponse(returnsRpc), page.reload()]);
+          expect(reloaded.ok()).toBe(true);
+          const state = await reloaded.json();
+          expect(state.failed).not.toContainEqual(expect.objectContaining({ id: driver.routeStopId }));
+          expect(state.returned).toContainEqual(expect.objectContaining({
+            id: returnedId, stop_id: driver.routeStopId, customer, parcels: driver.parcels.length,
+          }));
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await openReturns(locale);
+          const row = page.getByText(new RegExp('^' + returnedId));
+          await expect(row).toBeVisible();
+          await row.scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: join(artifactDir(), info.project.name + '-return-received-' + locale + '.png'),
+            animations: 'disabled',
+          });
+        }
+
+        const { rows } = await db.query(
+          "SELECT rs.metadata->>'status' AS status, dl.decision_outcome AS outcome,"
+            + " dl.decision_inputs->>'actor_user_id' AS actor_user_id,"
+            + " dl.decision_inputs->>'previous_status' AS previous_status"
+            + ' FROM public.route_stops rs JOIN public.decision_log dl'
+            + ' ON dl.organization_id = rs.organization_id AND dl.resource_id = rs.id'
+            + " WHERE rs.id = $1 AND rs.route_run_id = $2 AND rs.organization_id = $3"
+            + " AND dl.id = $4 AND dl.resource_type = 'route_stop'"
+            + " AND dl.decision_category = 'fieldops_return_received' AND dl.decision_point = 'mark_return_received'",
+          [...stopKey, result.decision_log_id],
+        );
+        expect(rows).toEqual([{ status: 'rto', outcome: 'rto', actor_user_id: driver.id, previous_status: 'failed' }]);
+      } finally {
+        await db.query(
+          'UPDATE public.route_stops SET metadata = $4 WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+          [...stopKey, before.metadata],
+        );
+      }
+    } finally {
+      await db.end();
+    }
   }, evidence);
 });
 

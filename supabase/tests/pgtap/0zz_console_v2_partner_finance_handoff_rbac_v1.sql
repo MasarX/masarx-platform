@@ -130,16 +130,22 @@ SELECT ok(
   'provisioned ops_admin role receives network and marketplace capabilities'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '11e390a1-90e8-4b2f-8cdd-0101f001cf01'::uuid;
   v_user UUID := '11e390a1-90e8-4b2f-8cdd-0101f001cf02'::uuid;
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.user_has_capability_v1('marketplace.read', 'tenant', v_org), 'ops_admin can read marketplace participants');
+  RETURN NEXT ok(public.user_has_capability_v1('marketplace.read', 'tenant', v_org), 'ops_admin can read marketplace participants');
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 
