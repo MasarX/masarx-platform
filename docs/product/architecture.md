@@ -44,6 +44,10 @@ Key principles:
 - Dynamic: All behavior via settings, templates, mappings, and handler registry - zero hardcoding.
 - Secure: RLS on multi-tenant and system tables; edge uses SECURITY DEFINER RPCs; storage buckets private.
 
+## SQL outbound requests
+
+Standalone requests from `dispatch_api_request_v1` enter `outbound_calls` and become visible to the leased Edge worker after commit. `call_api` and `call_api_wait` still return the Edge dispatch envelope when configured for an existing-job handoff. Their standalone path returns a polling receipt without waiting inside the transaction. Use `check_async_response(request_id)` for completion. Results for positive legacy request IDs remain readable during the transport overlap. [Cutover plan](https://github.com/MasarX/masarx-platform/issues/1581)
+
 ## Engine-First Triggers
 
 - **Inbound**: `webhook_inbox` rows always start workflows (intake template) before any other mutation.
