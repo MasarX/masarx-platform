@@ -33,6 +33,7 @@ type TableToolbarProps = {
   variant?: "standalone" | "embedded";
   testIdPrefix?: string;
   actionSlot?: ReactNode;
+  hideSearchDebounce?: boolean;
 };
 
 export function TableToolbar({
@@ -63,8 +64,9 @@ export function TableToolbar({
   variant = "standalone",
   testIdPrefix,
   actionSlot,
+  hideSearchDebounce = false,
 }: TableToolbarProps) {
-  const showDebounceSelect = searchDebounceOptions.length > 1;
+  const showDebounceSelect = !hideSearchDebounce && searchDebounceOptions.length > 1;
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "";
   const searchTestId = resolvedTestIdPrefix
     ? `${resolvedTestIdPrefix}-table-search`

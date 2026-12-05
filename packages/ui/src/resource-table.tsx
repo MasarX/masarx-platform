@@ -137,6 +137,7 @@ type ResourceTableProps = {
   clientPagination?: ClientPaginationConfig | null;
   onCreateRow?: () => void;
   toolbarAction?: React.ReactNode;
+  hideSearchDebounce?: boolean;
   /**
    * When provided, called instead of router.replace() for server-mode table
    * interactions (sort, filter, page size, pagination mode). This allows the
@@ -174,6 +175,7 @@ export function ResourceTable({
   clientPagination,
   onCreateRow,
   toolbarAction,
+  hideSearchDebounce = false,
   onServerNavigate,
 }: ResourceTableProps) {
   const router = useRouter();
@@ -1624,6 +1626,7 @@ export function ResourceTable({
             variant="embedded"
             testIdPrefix={tableTestIdPrefix}
             actionSlot={toolbarAction}
+            hideSearchDebounce={hideSearchDebounce}
           />
         }
       />
