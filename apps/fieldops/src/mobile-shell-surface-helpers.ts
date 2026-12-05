@@ -3,6 +3,8 @@ import type {
   MobileCommunicationPolicy,
   MobilePlatform,
 } from "./mobile-shell-policy";
+import type { MobileLocaleMode } from "./mobile-shell-display";
+import { formatMobileV2Amount, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -32,7 +34,7 @@ export type AddressFieldSnapshot = {
 
 export type SettlementSnapshot = {
   id: string;
-  title: string;
+  title: string | null;
   status: string;
   currency: string;
   expected: number | null;
@@ -713,8 +715,8 @@ export function extractSettlementSnapshot(
 
   const id =
     pickAnyTextFromRecords(records, ["id", "settlement_id", "batch_id"]) ?? fallbackId;
-  const title =
-    pickAnyTextFromRecords(records, ["title", "name", "label"]) ?? `Settlement ${id}`;
+  // The record's own title, or null; formatSettlementLabels owns the catalog fallback.
+  const title = pickAnyTextFromRecords(records, ["title", "name", "label"]) ?? null;
   const status = pickAnyTextFromRecords(records, ["status", "state"]) ?? "open";
   const currency = pickAnyTextFromRecords(records, ["currency", "currency_code"]) ?? "SAR";
 
@@ -728,6 +730,32 @@ export function extractSettlementSnapshot(
     variance,
     windowStartAt: typeof detail.window_start_at === "string" ? detail.window_start_at.trim() || null : null,
     windowEndAt: typeof detail.window_end_at === "string" ? detail.window_end_at.trim() || null : null,
+  };
+}
+
+/** A settlement amount as the legacy screens show it: code, then the locale's digits. */
+export function formatSettlementAmount(currency: string, value: number, locale: MobileLocaleMode): string {
+  const text = `${currency} ${formatMobileV2Amount(value, locale, { exact: true, useGrouping: false })}`;
+  return locale === "ar" ? isolateFieldOpsValue(text) : text;
+}
+
+type SettlementStateCopy = { readonly states: Readonly<Record<string, string>>; readonly otherState: string };
+
+/** Catalog label for a `settlement_status` code; a code outside the catalog reads as the other-status label. */
+export function formatSettlementState(status: string, copy: SettlementStateCopy): string {
+  return Object.hasOwn(copy.states, status) ? copy.states[status]! : copy.otherState;
+}
+
+/** Title and state label for a settlement: the record's own title, else the catalog template. */
+export function formatSettlementLabels(
+  settlement: Pick<SettlementSnapshot, "id" | "title" | "status">,
+  copy: SettlementStateCopy & { readonly titleWithId: string },
+  locale: MobileLocaleMode,
+): { title: string; status: string } {
+  const id = locale === "ar" ? isolateFieldOpsValue(settlement.id) : settlement.id;
+  return {
+    title: settlement.title ?? copy.titleWithId.replace("{id}", () => id),
+    status: formatSettlementState(settlement.status, copy),
   };
 }
 
