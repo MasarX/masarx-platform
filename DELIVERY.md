@@ -362,6 +362,8 @@ The deploy workflow uses the shared builder to assemble the Edge bundles it uplo
 
 Renderer jobs queued during the database-to-Edge rollout keep their request IDs. The database releases an older HTTP worker's lease before dispatch. If an upgraded worker reaches the v0.1.0 renderer during an interrupted upload or rollback, the worker recognizes the pre-dispatch role rejection and asks the database to defer the job until its lease deadline. Once both Edge functions are compatible, the worker resumes each queued render or print with a fresh lease.
 
+Inline outbound handoffs reserve a two-second coalescing window in the job transaction. The database emits a fixed response hint only when it reserves a wake. The webhook receiver, API gateway, API caller and label renderer use that hint to signal the existing inline Edge relay after their producer RPCs return. The relay spends each committed reservation once and the worker leases jobs through the existing queue. A direct SQL producer with a caller can send the same empty relay signal after commit, as the DEV outbound probe does. The minute wake recovers due jobs if signaling fails, during an Edge version rollback, and for database-only producers.
+
 Before retiring pg_net, fence each legacy request writer, including the SQL sweep and inline wake producers. Then run the [drain readout](scripts/deploy/pg-net-drain-status.sql) with the normal maintenance role and the verified target connection.
 
 ```sh

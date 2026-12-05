@@ -64,6 +64,11 @@ function runProbe(env = {}) {
 curl() {
   case "$*" in
     */config/database/pooler) cat >/dev/null; printf '[{"database_type":"PRIMARY","db_host":"%s"}]\n' "$MOCK_POOLER" ;;
+    *'/outbound-wake?inline=1')
+      [[ "$*" == *"$EXPECTED_BASE/outbound-wake?inline=1" && "$*" == *'--request POST'* &&
+         "$*" == *'--data {}'* && "$*" != *'Authorization'* ]] || return 103
+      printf '%s' "$WAKE_STATUS"
+      ;;
     *--output*) ;;
     *) exit 91 ;;
   esac
@@ -80,11 +85,14 @@ psql() {
     [[ "$(grep -Fc '\set lane relay' <<< "$sql")" == 1 ]] || return 94
     [[ "$(grep -Fc '\set lane inline' <<< "$sql")" == "$EXPECTED_INLINE" ]] || return 95
     [[ "$(grep -Fc 'COMMIT;' <<< "$sql")" == "$((EXPECTED_INLINE + 2))" ]] || return 96
+    [[ "$(grep -A3 '^COMMIT;' <<< "$sql" | grep -Fc '\echo inline_committed')" == "$((EXPECTED_INLINE + 1))" &&
+       "$sql" == *'x-masarx-inline-outbound-wake'* ]] || return 104
     [[ "$sql" == *public.dispatch_outbound_call_inline* && "$sql" == *'probe_marker'* ]] || return 97
     [[ "$sql" == *'/outbound-probe-ack'* && "$sql" != *'INSERT INTO public.outbound_calls'* ]] || return 98
     [[ "$sql" == *'mapping_config_id, handler_key)'* && "$sql" == *"'outbound_http')"* ]] || return 100
     [[ "$sql" == *"value->'enabled' = 'true'::jsonb"* && "$sql" == *"'poll_max_seconds', 0"* ]] || return 101
     grep -Fq "\\echo $SETUP_STAGE" <<< "$sql" || return 102
+    [[ "$SETUP_STAGE" != complete ]] || printf 'inline_committed\n'
     printf 'ready\n%s\n' "$SETUP_STAGE"
     if [[ "$SETUP_STAGE" == fixture || "$SETUP_STAGE" == handoff ]]; then
       printf '%s\n' "$EXPECTED_BASE"
@@ -107,7 +115,7 @@ source scripts/deploy/dev-outbound-probe.sh
       SUPABASE_ACCESS_TOKEN: 'access-fixture', SUPABASE_DB_PASSWORD: 'password-fixture',
       MOCK_POOLER: ['aws-0-ci', 'pooler', 'supabase', 'com'].join('.'),
       EXPECTED_BASE: 'https://' + [fixtureRef, 'supabase', 'co'].join('.') + '/functions/v1',
-      EXPECTED_INLINE: '20', METRICS: completedMetrics, SETUP_STAGE: 'complete', AFTER_WAIT: completedMetrics,
+      EXPECTED_INLINE: '20', METRICS: completedMetrics, SETUP_STAGE: 'complete', AFTER_WAIT: completedMetrics, WAKE_STATUS: '202',
       ...env,
     },
     encoding: 'utf8', timeout: 10000, windowsHide: true,
@@ -138,6 +146,11 @@ test.each([
   ['leased calls fail closed at the proxy', '21|0|21|0|0|0|0|||||18|1|1|1'],
 ])('returns aggregate metrics and fails on %s', (_label, metrics) => {
   expect(runProbe({ METRICS: metrics, AFTER_WAIT: metrics })).toEqual({ status: 1, stdout: output(metrics), stderr: '' });
+});
+
+test('requires the inline relay to acknowledge a signal after the inline commits', () => {
+  expect(runProbe({ WAKE_STATUS: '302' }))
+    .toEqual({ status: 1, stdout: output(completedMetrics, 'inline_wake'), stderr: '' });
 });
 
 test('waits for pending work to complete before reporting', () => {

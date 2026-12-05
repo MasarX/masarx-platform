@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
+import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
 import { preparePdfFont } from "./font-asset.ts";
 type PdfModule = typeof import("npm:pdf-lib@1.17.1");
 type PDFDocument = import("npm:pdf-lib@1.17.1").PDFDocument;
@@ -432,19 +433,21 @@ if (!SUPABASE_URL || STORAGE_AUTH_CANDIDATES.length === 0) {
   logRenderer("error", "storage_config_missing");
 }
 
+const fetchRendererRpc = createInlineWakeRpcFetch(SUPABASE_URL, "label-renderer");
 let supabase = null as ReturnType<typeof createClient> | null;
 if (SUPABASE_URL) {
   if (SUPABASE_ANON_KEY && EDGE_DB_JWT) {
     supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: { persistSession: false },
       db: { schema: "api" },
-      global: { headers: { Authorization: `Bearer ${EDGE_DB_JWT}` } },
+      global: { headers: { Authorization: `Bearer ${EDGE_DB_JWT}` }, fetch: fetchRendererRpc },
     });
   } else if (!EDGE_REQUIRE_DB_JWT && SUPABASE_SERVICE_OR_EDGE_KEY) {
     logRenderer("warn", "database_jwt_fallback");
     supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_OR_EDGE_KEY, {
       auth: { persistSession: false },
       db: { schema: "api" },
+      global: { fetch: fetchRendererRpc },
     });
   }
 }
