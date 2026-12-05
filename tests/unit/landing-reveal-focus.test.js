@@ -10,10 +10,20 @@ const LANDING_DIR = path.join(REPO_ROOT, 'docs', 'marketing', 'landing-v2');
 const INDEX_HTML = fs.readFileSync(path.join(LANDING_DIR, 'index.html'), 'utf8');
 const APP_CSS = fs.readFileSync(path.join(LANDING_DIR, 'app.css'), 'utf8');
 
-function extractBodyHtml(html) {
-  const match = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  if (!match) throw new Error('Landing index.html is missing a <body> element');
-  return match[1].replace(/<script\b[\s\S]*?<\/script>/gi, '');
+function mountLandingBody(extraBodyHtml = '') {
+  const parser = new window.DOMParser();
+  const parsed = parser.parseFromString(INDEX_HTML, 'text/html');
+  parsed.querySelectorAll('script').forEach((node) => node.remove());
+  document.body.replaceChildren(
+    ...Array.from(parsed.body.childNodes, (node) => document.importNode(node, true)),
+  );
+  if (extraBodyHtml) {
+    const extra = parser.parseFromString(extraBodyHtml, 'text/html');
+    extra.querySelectorAll('script').forEach((node) => node.remove());
+    document.body.append(
+      ...Array.from(extra.body.childNodes, (node) => document.importNode(node, true)),
+    );
+  }
 }
 
 describe('landing reveal sections on keyboard focus (#1888)', () => {
@@ -76,7 +86,7 @@ describe('landing reveal sections on keyboard focus (#1888)', () => {
     document.documentElement.dataset.variant = 'ai';
     document.documentElement.dataset.theme = 'light';
     delete document.documentElement.dataset.motion;
-    document.body.innerHTML = `${extractBodyHtml(INDEX_HTML)}${extraBodyHtml}`;
+    mountLandingBody(extraBodyHtml);
 
     window.MASARX_RUNTIME = {};
     window.MASARX_LANDING = undefined;
