@@ -6,9 +6,6 @@ const messages = {
     description: 'MasarX Console V2 · {page}',
     // A path with no title: the segment from the URL, title-cased.
     unknownPage: '{segment}',
-    legacyRecordTitle: 'Record details',
-    legacyRecordId: 'Record ID',
-    legacyRecordUnavailable: 'This record is unavailable.',
     domains: {
       operate: 'Operate',
       workflows: 'Workflows',

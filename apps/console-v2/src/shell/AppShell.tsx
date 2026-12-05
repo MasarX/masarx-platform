@@ -15,10 +15,8 @@ import { NotifsPanel } from './NotifsPanel';
 import { UserMenuDrawer } from './UserMenuDrawer';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { AppGuard } from './AppGuard';
-import { LegacyRecordDrawer } from './LegacyRecordDrawer';
 import { isConsoleAuthRoute } from '@/lib/auth';
 import { resolveLegacyHashNavigation } from '@/lib/legacy-hash-navigation';
-import { readLegacyRecord, resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 import { usePalette, type OpenPaletteOptions } from '@/hooks/useOverlay';
 import { formatCapabilityRequirement } from '@/lib/capabilities';
 import { useIdentity } from '@/lib/identity';
@@ -107,9 +105,6 @@ export function AppShell({
 }: AppShellProps) {
   const location = useLocation();
   const router = useRouter();
-  const { pathname, searchStr, hash } = location;
-  const legacyRecord = readLegacyRecord(new URLSearchParams(searchStr), pathname);
-  const mainRef = useRef<HTMLElement>(null);
   const [navPinned, setNavPinned] = useState<boolean>(() => readBoolFromStorage(NAV_PIN_KEY, false));
   // Phone drawer state is view-only, so a narrow window never rewrites the desktop pin preference.
   const [isPhone, setIsPhone] = useState<boolean>(() => window.matchMedia?.(PHONE_QUERY).matches ?? false);
@@ -159,10 +154,15 @@ export function AppShell({
   }, [router]);
 
   useEffect(() => {
-    const target = resolveLegacyConsoleLocation(pathname, searchStr);
-    if (!target) return;
-    router.history.replace(`${target.to}${target.search}${hash ? `#${hash}` : ''}`);
-  }, [pathname, searchStr, hash, router]);
+    const rawPath = `${window.location.pathname}${window.location.search}`;
+    const target = resolveLegacyHashNavigation(rawPath);
+    if (!target || target.to === location.pathname) return;
+    void router.navigate({
+      to: target.to as never,
+      search: target.search as never,
+      replace: true,
+    });
+  }, [location.pathname, location.search, router]);
 
   // At phone width the sidenav is a drawer over the page: it starts closed and closes on navigation.
   useEffect(() => {
@@ -469,23 +469,9 @@ export function AppShell({
           />
         ) : null}
 
-        <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite">
+        <main id="main" className="main" tabIndex={-1} aria-live="polite">
           <div className="main__inner">
             <Outlet />
-            {legacyRecord ? (
-              <LegacyRecordDrawer
-                table={legacyRecord.table}
-                id={legacyRecord.id}
-                returnFocusRef={mainRef}
-                onClose={() => {
-                  const params = new URLSearchParams(searchStr);
-                  params.delete('legacy_resource');
-                  params.delete('legacy_focus');
-                  const query = params.size ? `?${params}` : '';
-                  router.history.replace(`${pathname}${query}${hash ? `#${hash}` : ''}`);
-                }}
-              />
-            ) : null}
           </div>
         </main>
 

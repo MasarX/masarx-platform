@@ -849,15 +849,6 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
     !JSON.stringify(step).includes('secrets.DEV_SWEEP_JOURNEY_PASSWORDS'))).toBe(true);
 });
 
-test('the Next.js Console build binds redirect origins to their own environments', () => {
-  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-  const { env } = jobs.console.steps.find(step => step.name === 'Build prebuilt app');
-  expect(env.CONSOLE_V2_LEGACY_REDIRECTS).toBe('${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}');
-  expect(env.CONSOLE_V2_ORIGIN).toBe(
-    "${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}",
-  );
-});
-
 const dispatcherCredentialDiagnostic =
   'The DEV dispatcher did not render a shipment from the live API. Stage: sweep dispatcher credentials (DEV_DISPATCHER_UNVERIFIED, check failed).';
 

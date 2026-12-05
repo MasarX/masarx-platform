@@ -1,14 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import { proxy } from "../../../apps/console/proxy";
 
-const environmentKeys = ["NEXT_PUBLIC_FIELDOPS_DEV_HOSTING", "MASARX_VERCEL_STAGE", "NEXT_PUBLIC_SUPABASE_URL", "NODE_ENV", "CONSOLE_V2_LEGACY_REDIRECTS"];
+const environmentKeys = ["NEXT_PUBLIC_FIELDOPS_DEV_HOSTING", "MASARX_VERCEL_STAGE", "NEXT_PUBLIC_SUPABASE_URL", "NODE_ENV"];
 let previousEnvironment: Record<string, string | undefined>;
 beforeEach(() => {
   previousEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
-  delete process.env.CONSOLE_V2_LEGACY_REDIRECTS;
   process.env.NODE_ENV = "production";
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://backend.example";
 });
@@ -87,77 +84,6 @@ test("Next validates the scoped directory rewrite and preserves ordinary Console
   expect(destination.parsedDestination.query.q).toBe("fixture");
   const rewriteRegex = new RegExp(buildCustomRoute("rewrite", routes.rewrites.beforeFiles[0]).regex);
   expect(rewriteRegex.test("/fieldops/")).toBe(true);
-});
-
-test("the opted-in Console host redirects legacy pages with their query and leaves FieldOps and handlers in place", () => {
-  // Load the build configuration using Node's native TypeScript loader.
-  execFileSync(process.execPath, ["-e", `
-    const assert = require("node:assert/strict");
-    const loadConfig = require("./apps/console/next.config.js");
-    const loadCustomRoutes = require("next/dist/lib/load-custom-routes").default;
-    const { getPathMatch } = require("next/dist/shared/lib/router/utils/path-match");
-    const { prepareDestination } = require("next/dist/shared/lib/router/utils/prepare-destination");
-    async function verify() {
-      const config = await loadConfig("phase-production-server", {});
-      const routes = await loadCustomRoutes({ ...config, basePath: "", assetPrefix: "", trailingSlash: false, experimental: {} });
-      const match = (pathname) => {
-        for (const rule of routes.redirects) {
-          const params = getPathMatch(rule.source, { strict: true })(pathname);
-          if (params) return { rule, params };
-        }
-      };
-      const origin = "https://console-v2.example";
-      const cases = [
-        ["/", "/"],
-        ["/dashboard", "/"],
-        ["/overview", "/"],
-        ["/operations/customer-shipment-changes", "/support/cases"],
-        ["/operations/public-tracking-requests", "/support/cases"],
-        ["/signin", "/login"],
-        ["/integrations/plugins/new", "/integrations/plugin-studio"],
-        ["/integrations/plugins/demo/versions/v1", "/integrations/catalog"],
-      ];
-      for (const [source, target] of cases) {
-        const { rule, params } = match(source);
-        assert.equal(rule.destination, origin + target);
-        assert.equal(rule.permanent, false);
-        const query = { focus: ["first", "second"], q: "a+b" };
-        const result = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
-        assert.deepEqual({ ...result.parsedDestination.query }, query);
-      }
-      const { LEGACY_RESOURCE_REDIRECTS } = require("./apps/console-v2/src/lib/legacy-routes.ts");
-      for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS)) {
-        const source = "/resources/" + resource;
-        for (const path of [source, source + "/sample-subpage"]) {
-          const { rule, params } = match(path);
-          assert.equal(rule.destination, origin + "/console" + source);
-          assert.equal(rule.permanent, false);
-          for (const query of [
-            { focus: "record+1", q: ["first", "second"] },
-            { id: "record+1", detail_open: "1", q: ["first", "second"] },
-          ]) {
-            const destination = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
-            assert.deepEqual({ ...destination.parsedDestination.query }, query);
-          }
-        }
-      }
-      assert.equal(match("/fieldops").rule.destination, "/fieldops/");
-      assert.equal(routes.rewrites.beforeFiles[0].destination, "/fieldops/index.html");
-      for (const path of ["/fieldops/", "/fieldops/sw.js", "/api/ui-event", "/auth/callback"]) {
-        assert.equal(match(path), undefined, path);
-      }
-    }
-    verify().catch((error) => { console.error(error); process.exitCode = 1; });
-  `], {
-    cwd: resolve(__dirname, "../../.."),
-    env: {
-      ...process.env,
-      NEXT_PUBLIC_FIELDOPS_DEV_HOSTING: "1",
-      MASARX_VERCEL_STAGE: "dev",
-      CONSOLE_V2_LEGACY_REDIRECTS: "true",
-      CONSOLE_V2_ORIGIN: "https://console-v2.example",
-    },
-  });
 });
 
 test.each(["/fieldops", "/fieldops/", "/fieldops/index.html", "/fieldops/manifest.json"])("DEV proxy leaves scoped static CSP intact for %s", async (pathname) => {

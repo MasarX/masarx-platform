@@ -7,9 +7,6 @@ const messages: CatalogShape<typeof English> = {
     documentTitle: '{page} · وحدة تحكم مَسار إكس',
     description: 'وحدة تحكم مَسار إكس · {page}',
     unknownPage: 'صفحة {segment}',
-    legacyRecordTitle: 'تفاصيل السجل',
-    legacyRecordId: 'معرّف السجل',
-    legacyRecordUnavailable: 'هذا السجل غير متاح.',
     domains: {
       operate: 'التشغيل',
       workflows: 'سير العمل',

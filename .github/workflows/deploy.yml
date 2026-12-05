@@ -1136,8 +1136,6 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_APP_BASE_PATH: '/'
-          CONSOLE_V2_LEGACY_REDIRECTS: ${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}
-          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
           node <<'NODE'
