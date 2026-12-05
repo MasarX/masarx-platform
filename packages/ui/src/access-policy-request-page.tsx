@@ -14,11 +14,7 @@ import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
 import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
-import {
-  extractCapabilityDeniedKey,
-  formatUiError,
-  isCapabilityDeniedMessage,
-} from "./utils";
+import { formatUiError, getCapabilityDenial } from "./utils";
 
 type AccessPolicyRequestPageProps = {
   appLabel: string;
@@ -54,13 +50,7 @@ export async function AccessPolicyRequestPage({
   let me: UiMe | null = null;
   let errorMessage: string | null = null;
   let deniedMessage: string | null = null;
-  const resolveDeniedMessage = (message: string) => {
-    const capability = extractCapabilityDeniedKey(message);
-    if (capability) {
-      return `Capability denied: ${capability}`;
-    }
-    return message;
-  };
+  let capabilityDenied = false;
 
   try {
     me = await ui.me();
@@ -80,6 +70,7 @@ export async function AccessPolicyRequestPage({
     );
   } catch (error) {
     errorMessage = formatUiError(error, t("errors.loadPolicy"));
+    capabilityDenied = getCapabilityDenial(error) !== null;
   }
 
   const lockScope = Boolean(normalizedScope.scopeType && normalizedScope.scopeType !== "global");
@@ -100,8 +91,8 @@ export async function AccessPolicyRequestPage({
     errorMessage = t("errors.missingPolicy");
   }
 
-  if (errorMessage && isCapabilityDeniedMessage(errorMessage)) {
-    deniedMessage = resolveDeniedMessage(errorMessage);
+  if (errorMessage && capabilityDenied) {
+    deniedMessage = errorMessage;
     errorMessage = null;
   }
 

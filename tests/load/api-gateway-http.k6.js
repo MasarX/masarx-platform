@@ -67,6 +67,10 @@ export default function () {
   const headers = {
     'content-type': 'application/json',
     'x-webhook-token': TOKEN,
+    ...(__ENV.SUPABASE_ANON_KEY ? {
+      authorization: 'Bearer ' + __ENV.SUPABASE_ANON_KEY,
+      apikey: __ENV.SUPABASE_ANON_KEY,
+    } : {}),
   };
 
   const url = `${BASE_URL}${PATH.startsWith('/') ? PATH : `/${PATH}`}`;
@@ -76,5 +80,6 @@ export default function () {
   check(res, {
     'status is 2xx/202': (r) => [200, 201, 202].includes(r.status),
   });
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated load workload at its configured iteration rate.
   sleep(ITER_SLEEP_MS / 1000);
 }

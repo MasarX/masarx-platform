@@ -60,7 +60,10 @@ SELECT ok(
 );
 
 -- 7) Projection: client join + derived booleans resolve.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org    UUID := '00000000-0000-0000-0000-00000021e001';
   v_client UUID := '00000000-0000-0000-0000-00000021e002';
@@ -99,7 +102,7 @@ BEGIN
     FROM public.v_recipient_directory
    WHERE recipient_id = v_rcp;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_label = 'W21 Recipient Client'
       AND v_validated = TRUE
       AND v_quiet = TRUE,
@@ -107,6 +110,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
+import { captureRouteEvidence, readServedAppSha, waitForDialogClose } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -10,7 +10,20 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
   test(`Portal sender sees the loaded shipment list (${state})`, async ({ context }) => {
     const servedSha = readServedAppSha("portal");
     const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
-    const scope = page.getByTestId("ui-context-strip-scope").getByText(`sender ${scopeId}`, { exact: true });
+    const assertSenderScope = async () => {
+      const trigger = page.getByTestId("ui-context-strip-details-trigger");
+      const details = page.getByTestId("ui-context-strip-details-modal");
+      const valueFor = (label: string) => details.locator("dl > div").filter({
+        has: page.locator("dt").and(page.getByText(label, { exact: true })),
+      }).locator("dd");
+
+      await trigger.click();
+      await expect(details).toBeVisible();
+      await expect(valueFor("Scope type")).toHaveText("sender");
+      expect((await valueFor("Scope id").getAttribute("title")) === scopeId).toBe(true);
+      await details.getByRole("button", { name: "Close", exact: true }).click();
+      await waitForDialogClose(details, trigger);
+    };
     const ready = page.getByRole("main").getByTestId("portal-resource-ready");
     const references = ready.locator('[data-column-key="tracking_number"]');
     const content = reference
@@ -18,11 +31,11 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
       : ready.getByRole("status").getByText("No records returned for this resource.", { exact: true });
 
     try {
-      await expect(scope).toBeVisible();
+      await assertSenderScope();
       const target = new URL(route, page.url()).href;
       await page.goto(target, { waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(target);
-      await expect(scope).toBeVisible();
+      await assertSenderScope();
       await expect(ready).toBeVisible();
       await expect(content).toBeVisible();
       await expect(references).toHaveCount(reference ? 1 : 0);

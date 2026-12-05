@@ -59,28 +59,11 @@
   },
   {
     "match": [
-      "package.json#test:load*",
-      "tests/load/*.js"
-    ],
-    "owner": "MasarX QA",
-    "reason": "Load tests need an isolated target with generated data and a planned rate budget (#135).",
-    "expires": "2026-12-11"
-  },
-  {
-    "match": [
       "package.json#test:edge-smoke*",
       "package.json#test:qa:cases*"
     ],
     "owner": "MasarX QA",
     "reason": "These entry points require deployed Edge functions, service credentials and isolated QA case fixtures (#686).",
     "expires": "2026-12-15"
-  },
-  {
-    "match": [
-      "supabase/rollback/tests/**/*.sql"
-    ],
-    "owner": "MasarX Delivery",
-    "reason": "Rollback tests need a disposable database replayed to the exact migration boundary, followed by an inverse and refusal check (#690).",
-    "expires": "2026-12-11"
   }
 ]

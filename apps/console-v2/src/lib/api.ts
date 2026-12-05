@@ -1100,8 +1100,10 @@ export interface WorkflowRunProgressResult {
   ok: true;
   workflow_run_id: string;
   workflow_status: 'completed' | 'failed' | 'paused';
-  duration_ms: number;
-  steps: WorkflowRunStep[];
+  /** Null when the duration is unknown because the step read failed. */
+  duration_ms: number | null;
+  /** Null when the step read after a successful action failed: steps not loaded, never "no steps". */
+  steps: WorkflowRunStep[] | null;
   payload?: unknown;
 }
 export const start_workflow_run = (templateId: string, context: WorkflowRunStartContext = {}): Promise<WorkflowRunStartResult> =>

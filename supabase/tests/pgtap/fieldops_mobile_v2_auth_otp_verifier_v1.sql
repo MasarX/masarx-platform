@@ -30,7 +30,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(15);
+SELECT plan(16);
 
 -- ===========================================================================
 -- A) Existence + SECDEF + grants
@@ -201,6 +201,21 @@ SELECT ok(
   'submit_fieldops_auth_otp_v1 body references verify_fieldops_otp_v1'
 );
 
+WITH definition AS (
+  SELECT pg_get_functiondef('public.submit_fieldops_auth_otp_v1(text,text,uuid)'::regprocedure) AS body
+)
+SELECT ok(
+  strpos(body, 'IF public.verify_fieldops_otp_v1(v_employee, v_otp) IS NOT TRUE THEN') > 0
+  AND strpos(body, 'USING ERRCODE = ''28000''')
+        > strpos(body, 'IF public.verify_fieldops_otp_v1(v_employee, v_otp) IS NOT TRUE THEN')
+  AND strpos(body, 'FROM public.decision_log') > strpos(body, 'USING ERRCODE = ''28000''')
+  AND strpos(body, 'd.resource_id = v_user_id') > 0
+  AND strpos(body, 'd.correlation_id = p_idempotency_key') > 0
+  AND strpos(body, 'd.decision_inputs @> v_replay_context') > 0,
+  'FieldOps sign-in verifies the code before reading a caller-bound decision'
+)
+FROM definition;
+
 -- ===========================================================================
 -- F) Category registry — allowed_scopes covers tenant override path
 -- ===========================================================================
@@ -224,7 +239,10 @@ SELECT ok(
 -- organization_id context. A tenant-scope row that pins a different
 -- test_otp must surface ahead of the global row.
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_tenant UUID;
   v_resolved JSONB;
@@ -271,7 +289,7 @@ BEGIN
          ) AS r
    LIMIT 1;
 
-  PERFORM is(
+  RETURN NEXT is(
     v_resolved->>'test_otp', '999000',
     'tenant override surfaces ahead of global default'
   );
@@ -284,11 +302,14 @@ BEGIN
          ) AS r
    LIMIT 1;
 
-  PERFORM is(
+  RETURN NEXT is(
     v_resolved->>'test_otp', '654321',
     'no-org context falls back to global default'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -17,7 +17,7 @@
 --   - decision_log row written    (11)
 --   - required-field validation   (11)
 --   - cross-tenant / extra guard  (2: auth-OTP missing employee, reschedule cross-tenant stop)
---   plan(101) — 9 RPC families × 11 + 2 extra guards
+--   plan(107) — includes the FieldOps sign-in refusal checks.
 --
 -- All in one transaction; ROLLBACK at end keeps the test DB clean.
 
@@ -25,7 +25,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(101);
+SELECT plan(108);
 
 -- ===========================================================================
 -- A) Existence — public.*
@@ -127,7 +127,10 @@ SELECT has_function('api', 'submit_fieldops_eod_recon_v1',
 -- C) SECURITY DEFINER on public.*
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_names TEXT[] := ARRAY[
     'submit_fieldops_auth_otp_v1',
@@ -152,15 +155,21 @@ BEGIN
       JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = 'public' AND p.proname = v_name
      LIMIT 1;
-    PERFORM ok(COALESCE(is_def, FALSE), format('public.%s is SECURITY DEFINER', v_name));
+    RETURN NEXT ok(COALESCE(is_def, FALSE), format('public.%s is SECURITY DEFINER', v_name));
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- ===========================================================================
 -- D) Grants: no anon EXECUTE, authenticated has EXECUTE on public.*
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_sigs TEXT[] := ARRAY[
     'submit_fieldops_auth_otp_v1(text, text, uuid)',
@@ -178,69 +187,78 @@ DECLARE
   s TEXT;
 BEGIN
   FOREACH s IN ARRAY v_sigs LOOP
-    PERFORM ok(
+    RETURN NEXT ok(
       has_function_privilege('authenticated', 'public.' || s, 'EXECUTE')
       AND NOT has_function_privilege('anon', 'public.' || s, 'EXECUTE'),
       format('public.%s: authenticated EXECUTE granted; anon revoked', s)
     );
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- ===========================================================================
 -- E) Unauthenticated 42501 — every write rejects when auth.uid() is NULL.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'anon', true);
   PERFORM set_config('request.jwt.claims', '{}', true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_auth_otp_v1(''EMP-1234'', ''123456'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_role_set_v1(''driver'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_kyc_doc_v1(''idDoc'', ''kyc/id.jpg'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_kyc_vehicle_v1(''ABC-123'', ''VIN0000001'', ''2022'', ''Toyota Hiace'', ''kyc/istimara.jpg'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.record_fieldops_cleaning_check_v1(ARRAY[''cabin''], ''cleaning/photo.jpg'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.pass_fieldops_pre_shift_gate_v1(''SHIFT-1'', TRUE, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_incident_v1(''collision'', NULL, ''high'', ''note'', NULL, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_reassign_v1(gen_random_uuid(), gen_random_uuid(), ''reason'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_reschedule_v1(gen_random_uuid(), now(), now() + interval ''1 hour'', NULL, gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_damage_hold_v1(gen_random_uuid(), ''sev-a'', ''damage note'', ''dh/p.jpg'', gen_random_uuid())',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.submit_fieldops_eod_recon_v1(0, 0, 0, 0, ''synced'', gen_random_uuid(), gen_random_uuid())',
     '42501'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 -- ===========================================================================
 -- F) Happy-path + idempotency + decision_log + invalid + cross-tenant.
@@ -248,11 +266,15 @@ END $$;
 --    leaves no residue.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_4()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org    UUID := gen_random_uuid();
   v_org_b  UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid();
+  v_auth_session UUID := gen_random_uuid();
   v_other_driver UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
   v_client_b UUID := gen_random_uuid();
@@ -554,31 +576,36 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config('request.jwt.claims',
-    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated')::text,
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', v_auth_session)::text,
     true);
 
   ----------------------------------------------------------------------------
   -- 1) submit_fieldops_auth_otp_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_auth_otp_v1('EMP-1234', '123456', v_k_otp);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'authenticated' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_auth_otp_v1: happy path returns state=authenticated'
   );
 
   v_resp2 := public.submit_fieldops_auth_otp_v1('EMP-1234', '123456', v_k_otp);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_auth_otp_v1: idempotent replay returns same decision_log_id'
   );
 
   SELECT id INTO v_log_id FROM public.decision_log
    WHERE id = (v_resp->>'decision_log_id')::uuid
-     AND decision_category = 'fieldops_auth_otp';
-  PERFORM ok(v_log_id IS NOT NULL,
-    'submit_fieldops_auth_otp_v1: decision_log row written');
+     AND decision_category = 'fieldops_auth_otp'
+     AND resource_id = v_driver
+     AND decision_inputs @> jsonb_build_object(
+       'employee_id', 'EMP-1234',
+       'auth_session_sha256', encode(sha256(convert_to(v_auth_session::text, 'UTF8')), 'hex')
+     );
+  RETURN NEXT ok(v_log_id IS NOT NULL,
+    'the sign-in decision records the caller and challenge context');
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
            'EMP-1234', 'abc123', v_k_otp_bad),
     '22023',
@@ -586,10 +613,73 @@ BEGIN
     'submit_fieldops_auth_otp_v1: invalid OTP format raises 22023'
   );
 
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
+           'EMP-1234', reverse('123456'), v_k_otp_bad),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'an incorrect sign-in code gets the generic refusal'
+  );
+
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, NULL, %L::uuid)',
+           'EMP-1234', v_k_otp_bad),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a missing sign-in code gets the generic refusal'
+  );
+
+  RETURN NEXT is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND correlation_id = v_k_otp_bad
+       AND decision_category = 'fieldops_auth_otp'),
+    0::bigint,
+    'refused sign-in requests leave no decision'
+  );
+
+  -- A key that already succeeded must not stand in for the code.
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, %L, %L::uuid)',
+           'EMP-1234', reverse('123456'), v_k_otp),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a reused idempotency key with a wrong sign-in code gets the generic refusal'
+  );
+
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_auth_otp_v1(%L, NULL, %L::uuid)',
+           'EMP-1234', v_k_otp),
+    '28000',
+    'submit_fieldops_auth_otp_v1: invalid otp',
+    'a reused idempotency key without a sign-in code gets the generic refusal'
+  );
+
+  RETURN NEXT is(
+    (SELECT count(*) FROM public.decision_log
+     WHERE organization_id = v_org AND correlation_id = v_k_otp
+       AND decision_category = 'fieldops_auth_otp'),
+    1::bigint,
+    'refusals on a reused key leave its one decision unchanged'
+  );
+
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', gen_random_uuid())::text,
+    true);
+  v_resp2 := public.submit_fieldops_auth_otp_v1('EMP-1234', '123456', v_k_otp);
+  RETURN NEXT ok(
+    v_resp2->>'state' = 'authenticated'
+      AND v_resp2->>'decision_log_id' IS NOT NULL
+      AND v_resp2->>'decision_log_id' <> v_resp->>'decision_log_id',
+    'a different verified sign-in session gets its own decision for the same key'
+  );
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'session_id', v_auth_session)::text,
+    true);
+
   -- "cross-tenant" for auth-OTP = no org context (already covered by E
   -- unauth above on auth side; here we re-assert the missing-employee
   -- 22023 path under authenticated session).
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_auth_otp_v1(NULL, %L, gen_random_uuid())',
            '123456'),
     '22023',
@@ -601,18 +691,18 @@ BEGIN
   -- 2) submit_fieldops_role_set_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_role_set_v1('driver', v_k_role);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'active' AND (v_resp->>'role_id') = 'driver' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_role_set_v1: happy path returns state=active'
   );
 
   v_resp2 := public.submit_fieldops_role_set_v1('driver', v_k_role);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_role_set_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -621,7 +711,7 @@ BEGIN
     'submit_fieldops_role_set_v1: decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_role_set_v1(%L, %L::uuid)', '', v_k_role_bad),
     '22023',
     NULL,
@@ -632,18 +722,18 @@ BEGIN
   -- 3) submit_fieldops_kyc_doc_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/id-front.jpg', v_k_kyc_doc);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'uploaded' AND (v_resp ? 'doc_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_kyc_doc_v1: happy path returns state=uploaded'
   );
 
   v_resp2 := public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/id-front.jpg', v_k_kyc_doc);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_kyc_doc_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -654,7 +744,7 @@ BEGIN
 
   PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', 'kyc/license-front.jpg', v_k_kyc_license);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_kyc_doc_v1(%L, %L, %L::uuid)',
            'passport', 'kyc/p.jpg', v_k_kyc_doc_bad),
     '22023',
@@ -666,18 +756,18 @@ BEGIN
   -- 4) submit_fieldops_kyc_vehicle_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2022', 'Toyota Hiace', 'kyc/istimara.jpg', v_k_kyc_veh);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'submitted' AND (v_resp ? 'vehicle_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_kyc_vehicle_v1: happy path returns state=submitted'
   );
 
   v_resp2 := public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2022', 'Toyota Hiace', 'kyc/istimara.jpg', v_k_kyc_veh);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_kyc_vehicle_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -687,7 +777,7 @@ BEGIN
   );
 
   -- Invalid: VIN too short
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_kyc_vehicle_v1(%L, %L, %L, %L, %L, %L::uuid)',
            'ABC-123', 'SHORT', '2022', 'Toyota Hiace', 'kyc/istimara.jpg', v_k_kyc_veh_bad),
     '22023',
@@ -709,18 +799,18 @@ BEGIN
   -- 5) record_fieldops_cleaning_check_v1
   ----------------------------------------------------------------------------
   v_resp := public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass', 'odour', 'plate'], 'cleaning/photo.jpg', v_k_clean);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'attested' AND (v_resp ? 'check_id') AND (v_resp->>'ok')::boolean,
     'record_fieldops_cleaning_check_v1: happy path returns state=attested'
   );
 
   v_resp2 := public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass', 'odour', 'plate'], 'cleaning/photo.jpg', v_k_clean);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'record_fieldops_cleaning_check_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -729,7 +819,7 @@ BEGIN
     'record_fieldops_cleaning_check_v1: decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.record_fieldops_cleaning_check_v1(%L::text[], %L, %L::uuid)',
            '{}', 'cleaning/photo.jpg', v_k_clean_bad),
     '22023',
@@ -741,18 +831,18 @@ BEGIN
   -- 6) pass_fieldops_pre_shift_gate_v1
   ----------------------------------------------------------------------------
   v_resp := public.pass_fieldops_pre_shift_gate_v1('SHIFT-1', TRUE, v_k_gate);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'cleared' AND (v_resp ? 'pass_id') AND (v_resp->>'ok')::boolean,
     'pass_fieldops_pre_shift_gate_v1: happy path returns state=cleared'
   );
 
   v_resp2 := public.pass_fieldops_pre_shift_gate_v1('SHIFT-1', TRUE, v_k_gate);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'pass_fieldops_pre_shift_gate_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -761,7 +851,7 @@ BEGIN
     'pass_fieldops_pre_shift_gate_v1: decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.pass_fieldops_pre_shift_gate_v1(%L, TRUE, %L::uuid)', '', v_k_gate_bad),
     '22023',
     NULL,
@@ -772,18 +862,18 @@ BEGIN
   -- 7) submit_fieldops_incident_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_incident_v1('collision', v_stop, 'high', 'Side impact at intersection', 'incidents/p1.jpg', v_k_incident);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'high' AND (v_resp ? 'incident_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_incident_v1: happy path returns state=high'
   );
 
   v_resp2 := public.submit_fieldops_incident_v1('collision', v_stop, 'high', 'Side impact at intersection', 'incidents/p1.jpg', v_k_incident);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_incident_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -792,7 +882,7 @@ BEGIN
     'submit_fieldops_incident_v1: decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_incident_v1(%L, NULL, %L, %L, NULL, %L::uuid)',
            'collision', 'critical', 'reason', v_k_incident_bad),
     '22023',
@@ -804,18 +894,18 @@ BEGIN
   -- 8) submit_fieldops_reassign_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_reassign_v1(v_stop, v_other_driver, 'Customer requested earlier window', v_k_reassign);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'requested' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_reassign_v1: happy path returns state=requested'
   );
 
   v_resp2 := public.submit_fieldops_reassign_v1(v_stop, v_other_driver, 'Customer requested earlier window', v_k_reassign);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_reassign_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -824,7 +914,7 @@ BEGIN
     'submit_fieldops_reassign_v1: decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_reassign_v1(%L::uuid, %L::uuid, %L, %L::uuid)',
            v_stop, v_other_driver, 'no', v_k_reassign_bad),
     '22023',
@@ -837,19 +927,19 @@ BEGIN
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_reschedule_v1(
     v_stop, now() + interval '2 hours', now() + interval '4 hours', 'Customer prefers afternoon', v_k_resched);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'rescheduled' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_reschedule_v1: happy path returns state=rescheduled'
   );
 
   v_resp2 := public.submit_fieldops_reschedule_v1(
     v_stop, now() + interval '2 hours', now() + interval '4 hours', 'Customer prefers afternoon', v_k_resched);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_reschedule_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -859,7 +949,7 @@ BEGIN
   );
 
   -- Invalid: end <= start
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_reschedule_v1(%L::uuid, now() + interval ''2 hours'', now() + interval ''1 hour'', NULL, %L::uuid)',
            v_stop, v_k_resched_bad),
     '22023',
@@ -868,7 +958,7 @@ BEGIN
   );
 
   -- Cross-tenant: stop in another org -> 42501
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_reschedule_v1(%L::uuid, now() + interval ''2 hours'', now() + interval ''4 hours'', NULL, %L::uuid)',
            v_stop_b, v_k_resched_xtenant),
     '42501',
@@ -880,18 +970,18 @@ BEGIN
   -- 10) submit_fieldops_damage_hold_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_damage_hold_v1(v_parcel, 'severe', 'Crushed packaging, contents shifted', 'dh/photo.jpg', v_k_damage);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'open' AND (v_resp ? 'hold_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_damage_hold_v1: happy path returns state=open'
   );
 
   v_resp2 := public.submit_fieldops_damage_hold_v1(v_parcel, 'severe', 'Crushed packaging, contents shifted', 'dh/photo.jpg', v_k_damage);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_damage_hold_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -900,7 +990,7 @@ BEGIN
     'submit_fieldops_damage_hold_v1: decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_damage_hold_v1(%L::uuid, %L, %L, %L, %L::uuid)',
            v_parcel, 'severe', 'no', 'dh/p.jpg', v_k_damage_bad),
     '22023',
@@ -912,18 +1002,18 @@ BEGIN
   -- 11) submit_fieldops_eod_recon_v1
   ----------------------------------------------------------------------------
   v_resp := public.submit_fieldops_eod_recon_v1(120, 0, 850.00, 850.00, 'synced', v_k_eod, v_run);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'clean' AND (v_resp->>'ok')::boolean,
     'submit_fieldops_eod_recon_v1: happy path returns state=clean (no variance)'
   );
 
   v_resp2 := public.submit_fieldops_eod_recon_v1(120, 0, 850.00, 850.00, 'synced', v_k_eod, v_run);
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_eod_recon_v1: idempotent replay returns same decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log
        WHERE id = (v_resp->>'decision_log_id')::uuid
@@ -935,7 +1025,7 @@ BEGIN
     'submit_fieldops_eod_recon_v1: route-scoped decision_log row written'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_eod_recon_v1(0, 0, 0, 0, %L, %L::uuid, %L::uuid)',
            'bogus', v_k_eod_bad, v_run),
     '22023',
@@ -975,7 +1065,10 @@ BEGIN
   -- reliable than the transaction boundary this test already owns.
   ------------------------------------------------------------------------
   NULL;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_4();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -234,7 +234,7 @@ export function Combobox({
               <span
                 key={tag.value}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium",
+                  "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium",
                   color.bg,
                   color.text
                 )}
@@ -387,7 +387,7 @@ export function Combobox({
                   <span
                     className={cn(
                       "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-ui-border",
-                      isSelected && "border-ui-accent bg-ui-accent text-white"
+                      isSelected && "border-ui-accent bg-ui-accent text-ui-accent-ink"
                     )}
                   >
                     {isSelected ? (

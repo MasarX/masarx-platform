@@ -113,7 +113,7 @@ export function TableSortPanel({
         )}
       </div>
       <label className="flex flex-wrap items-center gap-2 text-xs text-ui-muted">
-        <span className="text-[10px] text-ui-muted">
+        <span className="text-xs text-ui-muted">
           {t("viewBar.addSort")}
         </span>
         <Select

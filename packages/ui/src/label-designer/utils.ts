@@ -1,3 +1,4 @@
+import { resolveUiMessages } from "@masarx/config";
 import { createUiTranslator } from "../i18n";
 import type { DraftRow, ScopeOption, ScopeType, ShipmentBoxOption, ShipmentOption } from "./types";
 
@@ -163,6 +164,13 @@ export function readFileAsBase64(file: File): Promise<string> {
 
 export function isDraftStatus(status: string) {
   return status.trim().toLowerCase() === "draft";
+}
+
+/** Name of a draft status from `ui.labelDesigner.draft.statuses` in `locale`; an unknown status shows its own token. */
+export function draftStatusName(status: string, locale: string) {
+  const messages = resolveUiMessages(locale) as { ui?: { labelDesigner?: { draft?: { statuses?: Record<string, unknown> } } } };
+  const name = messages.ui?.labelDesigner?.draft?.statuses?.[status];
+  return typeof name === "string" ? name : status;
 }
 
 export function parseScopeKey(raw: string | null) {

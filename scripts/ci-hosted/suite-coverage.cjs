@@ -8,6 +8,7 @@ const { parse } = require('yaml');
 const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile } = require('./integration.cjs');
+const { rollbackFiles } = require('./rollback.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -131,6 +132,16 @@ function ciCoverage(files, quarantine) {
     addScripts('package.json', ['test:' + kind]);
   }
 
+  ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  const { scenarios } = readJson('config/ci/load-performance.json');
+  addFiles(covered, Object.values(scenarios).map(row => row.file));
+  const loadScripts = ['test:load', 'test:load:cloud'];
+  for (const name of loadScripts) {
+    assert.equal(readJson('package.json').scripts[name], 'node scripts/qa/run-load-test.js', 'Incorrect load entry point: ' + name);
+  }
+  addScripts('package.json', loadScripts);
+
   const workspace = 'apps/console-v2';
   const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
@@ -141,9 +152,9 @@ function ciCoverage(files, quarantine) {
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
   step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  // Both locales list the same files, so these values only satisfy the pull request guard for listing.
+  // The locales share a file inventory, so list once using the merge-group context.
   const sweepEnv = {
-    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', RUNNER_ENVIRONMENT: 'github-hosted',
+    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'merge_group', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
   addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
@@ -160,6 +171,13 @@ function ciCoverage(files, quarantine) {
     `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
   // The hosted mode covers this spec. The default mode still has its own inventory.
   addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalDetail = ciStep(workflow('signed-in-browser'), 'fieldops',
+    `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
+  const { origin, ports } = require('./preview-sweep-fixture.cjs');
+  addFiles(covered, playwrightFiles(portalDetailConfig, {
+    ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
+  }));
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');
@@ -182,6 +200,8 @@ function ciCoverage(files, quarantine) {
   }));
   covered.add(devConfig);
 
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  addFiles(covered, rollbackFiles);
   step('database-pgtap', 'node scripts/ci-hosted/backend.cjs');
   const tapDir = 'supabase/tests/pgtap';
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;

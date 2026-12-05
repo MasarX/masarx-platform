@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -258,25 +258,38 @@ test('only pending migrations that read the executor receipt enable the prefligh
   }
 });
 
+const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
+
 test.each([
   ['an empty schema', 'fresh', 16, 0, 0, 'executor_plan_preapply=fresh'],
+  ['an invalid linked pooler', 'fresh', 16, 0, 1, 'could not verify the linked target',
+    poolerHost.replace('aws-0-fixture', 'nonregional')],
   ['an existing schema', 'missing_history_on_existing_schema', 16, 0, 1, 'has a schema but no applied migration revision'],
   ['a failed probe', 'fresh', 16, 3, 1, 'could not verify the linked target'],
   ['an unsupported psql client', 'fresh', 15, 0, 1, 'requires a PostgreSQL psql client version 16 or later'],
-])('handles a target with no applied revision and %s', (_name, state, psqlMajor, probeStatus, status, message) => {
+])('handles a target with no applied revision and %s', (_name, state, psqlMajor, probeStatus, status, message, host = poolerHost) => {
   const dir = mkdtempSync(join(tmpdir(), 'preapply-probe-'));
   try {
     const summary = join(dir, 'summary');
     writeFileSync(summary, '');
+    const linkDirectory = join(dir, 'supabase', '.temp');
+    mkdirSync(linkDirectory, { recursive: true });
+    const projectRef = 'a'.repeat(20);
+    writeFileSync(join(linkDirectory, 'pooler-url'), `postgresql://postgres.${projectRef}@${host}:5432/postgres`);
     const result = spawnSync('bash', ['-c', `
       node() {
-        if (( $# == 0 )); then cat >/dev/null; echo fixture; else command node "$@"; fi
+        if [[ $1 == scripts/utils/supabase-pooler.js && $2 == linked ]]; then
+          (cd "$FIXTURE_DIR" && command node "$FIXTURE_ROOT/$1" "$2")
+        else
+          command node "$@"
+        fi
       }
       psql() {
         [[ $1 == --version ]] || return 2
         printf 'psql (PostgreSQL) %s.1\\n' "$FIXTURE_PSQL_MAJOR"
       }
       timeout() {
+        : > "$FIXTURE_DIR/probe"
         cat >/dev/null
         [[ " $* " == *' ON_ERROR_STOP=1 '* ]] || return 2
         printf '%s\\n' "$FIXTURE_STATE"
@@ -289,13 +302,14 @@ test.each([
       encoding: 'utf8',
       env: {
         ...process.env, DEPLOY_ENV: 'dev',
-        SUPABASE_DB_PASSWORD: 'fixture', SUPABASE_PROJECT_REF: 'a'.repeat(20),
-        GITHUB_STEP_SUMMARY: summary,
+        SUPABASE_DB_PASSWORD: 'fixture', SUPABASE_PROJECT_REF: projectRef,
+        GITHUB_STEP_SUMMARY: summary, FIXTURE_DIR: dir, FIXTURE_ROOT: root,
         FIXTURE_STATE: state, FIXTURE_STATUS: String(probeStatus), FIXTURE_PSQL_MAJOR: String(psqlMajor),
       },
     });
     if (result.error) throw result.error;
     expect(result.status).toBe(status);
+    expect(existsSync(join(dir, 'probe'))).toBe(psqlMajor >= 16 && host === poolerHost);
     const evidence = psqlMajor < 16 ? result.stderr : status === 0 ? result.stdout : readFileSync(summary, 'utf8');
     expect(evidence).toContain(message);
   } finally {
@@ -340,7 +354,9 @@ test('wires the screen before any linked pre-apply writes and leaves the failure
   expect(run.match(/verify-frozen-manifest\.sh/g)).toHaveLength(1);
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
   expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(workflow('dev-deploy-bug').jobs.report.if).toContain("github.event.workflow_run.conclusion == 'failure'");
+  expect(workflow('dev-deploy-bug').jobs.report.if).toContain(
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
+  );
 });
 
 test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {
@@ -384,5 +400,7 @@ test('production still has its dedicated tagged preflight and backup gate', () =
   expect(runbook).toContain('node scripts/deploy/require-production-preflight.cjs');
   expect(runbook).toContain('node scripts/deploy/check-supabase-backup.cjs');
   expect(workflow('release-on-tag').jobs.verify.uses).toBe('./.github/workflows/verify-release-tag.yml');
-  expect(workflow('verify-release-tag').jobs.verify.steps.some(step => step.run?.includes('require-ci-gate.sh'))).toBe(true);
+  const verifier = workflow('verify-release-tag').jobs.verify.steps.find(step => step.id === 'verify');
+  expect(verifier.run).toBe('bash scripts/deploy/verify-release-tag.sh');
+  expect(source('scripts/deploy/verify-release-tag.sh')).toContain('bash scripts/deploy/require-ci-gate.sh');
 });

@@ -178,12 +178,15 @@ BEGIN
   VALUES (v_invoice, v_org, 'issued', 'draft', 'issued', v_tenant_user, '{}'::jsonb, 1);
 END $$;
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_invoice UUID := current_setting('test.lm.invoice_id')::uuid;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$
         UPDATE public.billing_invoice_events
@@ -196,7 +199,7 @@ BEGIN
     'billing_invoice_events is append-only (immutable); use the canonical write path to add a new row instead'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$
         DELETE FROM public.billing_invoice_events
@@ -207,26 +210,38 @@ BEGIN
     '2F003',
     'billing_invoice_events is append-only (immutable); use the canonical write path to add a new row instead'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('DELETE FROM public.billing_invoices WHERE id = %L::uuid', v_invoice),
     '2F003',
     'billing_invoice_events is append-only (immutable); use the canonical write path to add a new row instead',
     'an invoice with ledger rows cannot be deleted'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- Tracking token redaction works (token cleared, token_hash set).
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_tracking UUID := current_setting('test.lm.tracking_session_id')::uuid;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
-  PERFORM ok((SELECT token IS NULL FROM public.tracking_sessions WHERE id = v_tracking), 'tracking_sessions token is redacted');
-  PERFORM ok((SELECT token_hash IS NOT NULL FROM public.tracking_sessions WHERE id = v_tracking), 'tracking_sessions token_hash is set');
-END $$;
+  RETURN NEXT ok((SELECT token IS NULL FROM public.tracking_sessions WHERE id = v_tracking), 'tracking_sessions token is redacted');
+  RETURN NEXT ok((SELECT token_hash IS NOT NULL FROM public.tracking_sessions WHERE id = v_tracking), 'tracking_sessions token_hash is set');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- Lookup enforcement: invalid return status is rejected.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := current_setting('test.lm.org_id')::uuid;
   v_client UUID := current_setting('test.lm.client_id')::uuid;
@@ -234,7 +249,7 @@ DECLARE
   v_shipment UUID := current_setting('test.lm.shipment_id')::uuid;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.returns (organization_id, client_id, sender_id, shipment_id, return_type, status)
       VALUES (%L::uuid, %L::uuid, %L::uuid, %L::uuid, 'rto', 'not_a_real_status')
@@ -242,10 +257,16 @@ BEGIN
     '23514',
     'Invalid lookup value for public.returns.status: "not_a_real_status" is not an allowed value for category "return_status"'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 -- Client user can see client-scoped objects but cannot see route_plans.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_4()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_client_user UUID := current_setting('test.lm.client_user_id')::uuid;
 BEGIN
@@ -253,17 +274,23 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_client_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM is((SELECT COUNT(*)::INT FROM public.returns), 1, 'client user can read returns');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.tracking_sessions), 1, 'client user can read tracking_sessions');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.support_cases), 1, 'client user can read support_cases');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.support_messages), 1, 'client user can read support_messages');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.feedback_events), 1, 'client user can read feedback_events');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.billing_invoices), 1, 'client user can read billing_invoices');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.route_plans), 0, 'client user cannot read route_plans');
-END $$;
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.returns), 1, 'client user can read returns');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.tracking_sessions), 1, 'client user can read tracking_sessions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.support_cases), 1, 'client user can read support_cases');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.support_messages), 1, 'client user can read support_messages');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.feedback_events), 1, 'client user can read feedback_events');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.billing_invoices), 1, 'client user can read billing_invoices');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.route_plans), 0, 'client user cannot read route_plans');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_4();
 
 -- Sender user can see sender-scoped objects but cannot see route_plans.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_5()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_sender_user UUID := current_setting('test.lm.sender_user_id')::uuid;
 BEGIN
@@ -271,16 +298,22 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_sender_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM is((SELECT COUNT(*)::INT FROM public.returns), 1, 'sender user can read returns');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.tracking_sessions), 1, 'sender user can read tracking_sessions');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.support_cases), 1, 'sender user can read support_cases');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.support_messages), 1, 'sender user can read support_messages');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.billing_invoices), 1, 'sender user can read billing_invoices');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.route_plans), 0, 'sender user cannot read route_plans');
-END $$;
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.returns), 1, 'sender user can read returns');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.tracking_sessions), 1, 'sender user can read tracking_sessions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.support_cases), 1, 'sender user can read support_cases');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.support_messages), 1, 'sender user can read support_messages');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.billing_invoices), 1, 'sender user can read billing_invoices');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.route_plans), 0, 'sender user cannot read route_plans');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_5();
 
 -- Tenant user can read route_plans and other org-scoped objects.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_6()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_tenant_user UUID := current_setting('test.lm.tenant_user_id')::uuid;
 BEGIN
@@ -288,9 +321,12 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_tenant_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM is((SELECT COUNT(*)::INT FROM public.route_plans), 1, 'tenant user can read route_plans');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.route_plan_events), 1, 'tenant user can read route_plan_events');
-END $$;
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.route_plans), 1, 'tenant user can read route_plans');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.route_plan_events), 1, 'tenant user can read route_plan_events');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_6();
 
 SELECT finish();
 ROLLBACK;

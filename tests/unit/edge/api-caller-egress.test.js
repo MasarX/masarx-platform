@@ -20,6 +20,21 @@ const basePolicy = (overrides = {}) => ({
 // Public addresses below are consumed only by injected DNS and fetch fakes.
 const publicDns = async (_host, type) => type === 'A' ? ['8.8.8.8'] : [];
 
+const ciSimulatedProvider = {
+  url: 'https://simulated-provider.test/outbound',
+  stackUrl: 'http://kong:8000',
+  deployEnv: 'ci',
+  edgeEnvironment: 'ci',
+  githubActions: 'true',
+  runnerEnvironment: 'github-hosted',
+};
+
+const simulatedProviderPolicy = basePolicy({
+  transportMode: 'guarded_proxy',
+  domainAllowlist: [new URL(ciSimulatedProvider.url).hostname],
+  followRedirects: true,
+});
+
 describe('api-caller bounded egress', () => {
   let egress;
 
@@ -84,6 +99,75 @@ describe('api-caller bounded egress', () => {
       directFetch: fetchImpl,
     })).rejects.toThrow('not exactly allowlisted');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test('CI sends the configured URL once to the simulator and does not follow redirects', async () => {
+    const directFetch = jest.fn(async () => new Response(null, {
+      status: 307, headers: { location: 'https://other-provider.test/' },
+    }));
+    const guardedFetch = jest.fn();
+    const resolveDns = jest.fn();
+    await expect(egress.executeBoundedEgress({
+      url: ciSimulatedProvider.url, method: 'POST', timeoutMs: 1000,
+      policy: simulatedProviderPolicy, ciSimulatedProvider, directFetch, guardedFetch, resolveDns,
+    })).resolves.toMatchObject({ status: 307 });
+    expect(directFetch).toHaveBeenCalledTimes(1);
+    expect(directFetch).toHaveBeenCalledWith(ciSimulatedProvider.stackUrl + '/functions/v1/ci-provider-simulator',
+      expect.objectContaining({ method: 'POST', redirect: 'manual' }));
+    expect(guardedFetch).not.toHaveBeenCalled();
+    expect(resolveDns).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['DEV', { deployEnv: 'dev', edgeEnvironment: 'dev' }],
+    ['staging', { deployEnv: 'stg', edgeEnvironment: 'stg' }],
+    ['production', { deployEnv: 'prod', edgeEnvironment: 'prod' }],
+    ['unset identity', { deployEnv: undefined, edgeEnvironment: undefined }],
+    ['mismatched Edge identity', { edgeEnvironment: 'dev' }],
+    ['mismatched deployment identity', { deployEnv: 'dev' }],
+    ['missing Actions identity', { githubActions: undefined }],
+    ['non-hosted runner', { runnerEnvironment: 'unexpected-runner' }],
+  ])('%s refuses the configured simulator', async (_label, identity) => {
+    const directFetch = jest.fn();
+    const guardedFetch = jest.fn();
+    await expect(egress.executeBoundedEgress({
+      url: ciSimulatedProvider.url, method: 'POST', timeoutMs: 1000,
+      policy: simulatedProviderPolicy, ciSimulatedProvider: { ...ciSimulatedProvider, ...identity },
+      directFetch, guardedFetch,
+    })).rejects.toThrow('simulated provider requires disposable CI');
+    expect(directFetch).not.toHaveBeenCalled();
+    expect(guardedFetch).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['loopback', ['127', '0', '0', '1'].join('.')],
+    ['private', ['10', '1', '2', '3'].join('.')],
+  ])('refuses a %s target without simulator configuration', async (_label, host) => {
+    const directFetch = jest.fn();
+    const guardedFetch = jest.fn();
+    await expect(egress.executeBoundedEgress({
+      url: 'https://' + host, method: 'POST', timeoutMs: 1000,
+      policy: { ...simulatedProviderPolicy, domainAllowlist: [] }, directFetch, guardedFetch,
+    })).rejects.toThrow('non-public IP target blocked');
+    expect(directFetch).not.toHaveBeenCalled();
+    expect(guardedFetch).not.toHaveBeenCalled();
+  });
+
+  test('CI still requires the exact URL and applies tenant domain policy', async () => {
+    const directFetch = jest.fn();
+    const guardedFetch = jest.fn();
+    const options = {
+      url: ciSimulatedProvider.url, method: 'POST', timeoutMs: 1000,
+      policy: simulatedProviderPolicy, ciSimulatedProvider, directFetch, guardedFetch,
+      resolveDns: async (_host, type) => type === 'A' ? [['10', '1', '2', '3'].join('.')] : [],
+    };
+    await expect(egress.executeBoundedEgress({ ...options, url: options.url + '/other' }))
+      .rejects.toThrow('DNS includes a non-public address');
+    await expect(egress.executeBoundedEgress({
+      ...options, policy: { ...simulatedProviderPolicy, domainDenylist: [new URL(options.url).hostname] },
+    })).rejects.toThrow('domain denied by policy');
+    expect(directFetch).not.toHaveBeenCalled();
+    expect(guardedFetch).not.toHaveBeenCalled();
   });
 
   test('guarded proxy mode fails closed without the guarded transport', async () => {
@@ -284,6 +368,7 @@ describe('api-caller bounded egress', () => {
   test('keeps one deadline active through response-body consumption', async () => {
     const slowBody = new ReadableStream({
       start(controller) {
+        // eslint-disable-next-line no-restricted-syntax -- Simulate a late egress response body so the timeout is exercised.
         setTimeout(() => {
           controller.enqueue(new TextEncoder().encode('late'));
           controller.close();

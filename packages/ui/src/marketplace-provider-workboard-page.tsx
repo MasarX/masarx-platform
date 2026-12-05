@@ -3,6 +3,7 @@ import "server-only";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
+import { getUiDefaults } from "@masarx/config";
 import { Badge } from "./badge";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
@@ -17,6 +18,7 @@ import {
 import { formatUiError } from "./utils";
 import { labelFromKey } from "./resource-query";
 import { createUiTranslator } from "./i18n";
+import { formatDateTimeRange } from "./pickup-operations-utils";
 
 type MarketplaceProviderWorkboardPageProps = {
   appBasePath: string;
@@ -51,11 +53,14 @@ export async function MarketplaceProviderWorkboardPage({
   const availabilityWindows = normalizeArray(workboardRecord?.availability_windows);
   const lookupValues = async (category: string) =>
     (await ui.listLookupValues?.(category)) ?? [];
-  const [currencies, serviceLevels, rateBases] = await Promise.all([
+  const [currencies, serviceLevels, rateBases, me] = await Promise.all([
     lookupValues("currency"),
     lookupValues("service_level"),
     lookupValues("marketplace_rate_basis"),
+    availabilityWindows.length ? ui.me?.().catch(() => null) : null,
   ]);
+  const { locale } = getUiDefaults();
+  const availabilityTimeZone = me?.timezone ?? "UTC";
   const hasOfferLookups = currencies.length > 0 && serviceLevels.length > 0 && rateBases.length > 0;
 
   function lookupSelect(name: string, label: string, rows: typeof currencies) {
@@ -86,7 +91,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.availabilityFailed"),
+          message: formatUiError(error, t("errors.availabilityFailed")),
         };
       }
     } catch (error) {
@@ -143,7 +148,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.offerFailed"),
+          message: formatUiError(error, t("errors.offerFailed")),
         };
       }
     } catch (error) {
@@ -168,7 +173,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.awardResponseFailed"),
+          message: formatUiError(error, t("errors.awardResponseFailed")),
         };
       }
     } catch (error) {
@@ -215,7 +220,7 @@ export async function MarketplaceProviderWorkboardPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("errors.completionFailed"),
+          message: formatUiError(error, t("errors.completionFailed")),
         };
       }
     } catch (error) {
@@ -265,7 +270,9 @@ export async function MarketplaceProviderWorkboardPage({
                   <div className="flex flex-wrap gap-2 text-xs text-ui-muted">
                     <Badge>{labelFromKey(stringValue(window.availability_status) ?? "available")}</Badge>
                   </div>
-                  <div className="mt-3">{stringValue(window.starts_at) ?? ""} - {stringValue(window.ends_at) ?? ""}</div>
+                  <div className="mt-3">
+                    <bdi>{formatDateTimeRange(window.starts_at, window.ends_at, locale, availabilityTimeZone) ?? "—"}</bdi>
+                  </div>
                 </div>
               ))
             )}

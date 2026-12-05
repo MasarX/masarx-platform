@@ -14,9 +14,9 @@ import { PageHeader } from "./page-header";
 import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
 import {
-  extractCapabilityDeniedKey,
+  formatCapabilityDenied,
   formatUiError,
-  isCapabilityDeniedMessage,
+  getCapabilityDenial,
   isSchemaCacheFunctionUnavailableError,
 } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -154,13 +154,6 @@ export async function SettingsRequestPage({
   let deniedMessage: string | null = null;
   const ui = createUiServerClient();
   let me: UiMe | null = null;
-  const resolveDeniedMessage = (message: string) => {
-    const capability = extractCapabilityDeniedKey(message);
-    if (capability) {
-      return `Capability denied: ${capability}`;
-    }
-    return message;
-  };
 
   try {
     me = await ui.me();
@@ -172,8 +165,8 @@ export async function SettingsRequestPage({
     categories = await loadSettingsCategories(ui);
   } catch (error) {
     const formatted = formatUiError(error, t("errors.loadCategories"));
-    if (isCapabilityDeniedMessage(formatted)) {
-      deniedMessage = resolveDeniedMessage(formatted);
+    if (getCapabilityDenial(error)) {
+      deniedMessage = formatted;
     } else {
       categoryError = formatted;
     }
@@ -199,7 +192,7 @@ export async function SettingsRequestPage({
       Array.isArray(me?.capabilities) ? me?.capabilities : []
     );
     if (!hasCapability(capabilitySet, requiredCapability)) {
-      deniedMessage = `Capability denied: ${requiredCapability}`;
+      deniedMessage = formatCapabilityDenied(requiredCapability, t("blocked.title"));
     }
   }
   const allowedScopes = selectedEntry?.allowedScopes ?? [];
@@ -237,8 +230,8 @@ export async function SettingsRequestPage({
       });
     } catch (error) {
       const formatted = isLabelProvider ? t("errors.previewFailed") : formatUiError(error, t("errors.previewFailed"));
-      if (isCapabilityDeniedMessage(formatted)) {
-        deniedMessage = resolveDeniedMessage(formatted);
+      if (!isLabelProvider && getCapabilityDenial(error)) {
+        deniedMessage = formatted;
       } else {
         previewError = formatted;
       }

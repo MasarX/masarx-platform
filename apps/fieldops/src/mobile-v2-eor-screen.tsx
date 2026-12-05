@@ -17,8 +17,9 @@ import {
 import { FxButton, FxCard, FxCol, FxMetric, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { resolveFormattedNumber } from "./mobile-rtl-numerals";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
+import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -73,28 +74,18 @@ export interface MobileV2EorScreenProps {
   readonly onToggle: (id: string) => void;
   readonly onComplete?: () => void;
   readonly locale?: string;
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
-}
-
-function humanizeEorReconState(value: string): string {
-  return value
-    .split(/[_-]+/u)
-    .filter(Boolean)
-    .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function formatReconSubmittedAt(value: string | null, justNow: string): string {
-  if (value === null) return justNow;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return justNow;
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactElement {
   const { theme, summary, checklist, checked, cashByCurrency } = props;
   const locale = resolveLocaleCode(props.locale);
-  const copy = getStrings(locale).eor;
+  const strings = getStrings(locale);
+  const copy = strings.eor;
+  const number = (value: number) => resolveFormattedNumber(value, locale);
+  const reconState = (state: string) =>
+    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : strings.codLedgerCard.savedState;
   const direction = resolveDirectionForLocale(locale);
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
@@ -114,9 +105,11 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
       : walletStatus === "offline" ? copy.walletOffline
         : copy.cashUnavailable;
   const formatCash = (amount: number, code: string) =>
-    `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency: code, currencyDisplay: "code" }).format(amount)}\u2069`;
+    isolateFieldOpsValue(new Intl.NumberFormat(locale, {
+      style: "currency", currency: code, currencyDisplay: "code",
+    }).format(amount));
   const formatLegacyCount = (amount: number) =>
-    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + String(amount) + "\u2069");
+    copy.legacyCashCounted.replace("{amount}", () => isolateFieldOpsValue(formatMobileV2Amount(amount, locale, { exact: true })));
   const cashSubtitle = cashByCurrency === null
     ? copy.cashCurrencyUnavailable
     : cashByCurrency?.length === 0
@@ -141,8 +134,8 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               <FxMetric
                 theme={theme}
                 label={copy.delivered}
-                value={String(summary.delivered)}
-                unit={`/${summary.total}`}
+                value={number(summary.delivered)}
+                unit={`/${number(summary.total)}`}
                 tone="success"
               />
             </View>
@@ -152,7 +145,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               <FxMetric
                 theme={theme}
                 label={copy.failed}
-                value={String(summary.failed)}
+                value={number(summary.failed)}
                 tone="danger"
               />
             </View>
@@ -162,7 +155,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               <FxMetric
                 theme={theme}
                 label={copy.onTime}
-                value={String(onTimePct)}
+                value={number(onTimePct)}
                 unit="%"
                 tone="accent"
               />
@@ -295,7 +288,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {`${humanizeEorReconState(lastRecon.state)} · ${formatReconSubmittedAt(lastRecon.submittedAt, copy.justNow)}`}
+                    {`${reconState(lastRecon.state)} · ${formatFieldOpsSubmittedTime(lastRecon.submittedAt, locale, props.timeZone)}`}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -305,8 +298,8 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                   <FxMetric
                     theme={theme}
                     label={copy.parcels}
-                    value={String(lastRecon.parcelsCount)}
-                    unit={lastRecon.mismatchCount > 0 ? copy.mismatchUnit.replace("{count}", () => String(lastRecon.mismatchCount)) : ""}
+                    value={number(lastRecon.parcelsCount)}
+                    unit={lastRecon.mismatchCount > 0 ? copy.mismatchUnit.replace("{count}", () => number(lastRecon.mismatchCount)) : ""}
                     tone={lastRecon.mismatchCount > 0 ? "warning" : "success"}
                   />
                 </FxCard>
@@ -314,7 +307,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                   <FxMetric
                     theme={theme}
                     label={copy.cashVariance}
-                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency, { locale: props.locale })}
+                    value={formatMobileV2CurrencyCompact(lastRecon.cashVariance, currency, { locale, exact: true })}
                     tone={lastRecon.cashVariance === 0 ? "success" : "warning"}
                   />
                 </FxCard> : null}
@@ -328,9 +321,9 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 }}
               >
                 {copy.cashLine
-                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale: props.locale }))
-                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale: props.locale }))
-                  .replace("{wallet}", () => lastRecon.walletStatus)}
+                  .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale, exact: true }))
+                  .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale, exact: true }))
+                  .replace("{wallet}", () => walletLabel)}
               </Text> : (
                 <FxCol gap={MOBILE_V2_SPACING.xs}>
                   {lastCash?.map(({ currency, declared, counted }) => (

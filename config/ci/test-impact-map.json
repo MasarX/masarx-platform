@@ -17,6 +17,20 @@
   ],
   "surfaces": [
     {
+      "id": "provider-certification",
+      "include_re": [
+        "^\\.github/workflows/provider-certification\\.yml$",
+        "^config/ci/provider-certification\\.json$",
+        "^scripts/ci-hosted/provider-certification\\.cjs$",
+        "^scripts/clients/(?:dialog360|logestechs|index)\\.js$",
+        "^tests/integration/helpers/provider-certification-fetch\\.cjs$",
+        "^tests/integration/workflows/(?:communications|outbound-3pl)\\.test\\.js$"
+      ],
+      "exclude_re": [],
+      "required_suites": ["test_unit"],
+      "propagates_to": []
+    },
+    {
       "id": "api-ingress",
       "include_re": [
         "^tooling/apps/api-ingress-worker/",
@@ -76,6 +90,19 @@
       "propagates_to": []
     },
     {
+      "id": "load-performance",
+      "include_re": [
+        "^tests/load/",
+        "^scripts/qa/run-load-test\\.js$",
+        "^scripts/ci-hosted/load-performance\\.cjs$",
+        "^config/ci/load-performance\\.json$",
+        "^\\.github/workflows/load-performance\\.yml$"
+      ],
+      "exclude_re": [],
+      "required_suites": ["load_performance"],
+      "propagates_to": []
+    },
+    {
       "id": "console",
       "include_re": [
         "^apps/console/",
@@ -110,6 +137,8 @@
         "^supabase/migrations/",
         "^supabase/functions/",
         "^supabase/tests/pgtap/",
+        "^scripts/ci-hosted/(?:db-lint|pgtap)\\.cjs$",
+        "^scripts/tests/run-pgtap-cloud\\.js$",
         "^supabase/config\\.toml$",
         "^deno\\.lock$",
         "^tests/fixtures/loopback-hostname-contract\\.json$",
@@ -277,6 +306,7 @@
         "^scripts/ops/verify-cloud-ui\\.js$",
         "^tests/e2e/gate/portal-gate-smoke\\.spec\\.ts$",
         "^tests/e2e/portal.*\\.spec\\.ts$",
+        "^tests/e2e/sender-shipment-detail\\.spec\\.ts$",
         "^playwright\\.config\\.ts$",
         "^tests/fixtures/loopback-hostname-contract\\.json$",
         "^tests/e2e/utils/",

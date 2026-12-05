@@ -34,27 +34,64 @@ const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
   OMR: "ر.ع.",
 });
 
+/**
+ * @deprecated No app code calls this; a trunk test still pins it. It is the
+ * compact formatter's exact path in English: use formatMobileV2CurrencyCompact.
+ */
 export function formatMobileV2Currency(
   amount: number,
   currency: string,
-  options?: { readonly localized?: boolean },
+  _options?: { readonly localized?: boolean },
 ): string {
-  const safe = Number.isFinite(amount) ? amount : 0;
-  const code = (currency ?? "").trim().toUpperCase();
-  const useLocale = options?.localized !== false;
-  if (useLocale && typeof Intl !== "undefined" && typeof Intl.NumberFormat === "function") {
-    try {
-      return new Intl.NumberFormat("ar-SA", {
-        style: "currency",
-        currency: code || "SAR",
-        maximumFractionDigits: 0,
-      }).format(safe);
-    } catch {
-      // fall through to manual formatting
-    }
-  }
-  const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  return `${safe.toLocaleString()} ${sym}`;
+  return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
+}
+
+/** Isolate a mixed-direction display value from the surrounding text. */
+export function isolateFieldOpsValue(value: string): string {
+  return "\u2068" + value + "\u2069";
+}
+
+/** Short form of a saved decision or photo ID. */
+export function shortFieldOpsId(value: string): string {
+  return value.length <= 8 ? value : value.slice(0, 8);
+}
+
+/**
+ * State label and decision line of a saved cash drop. The cash drop and COD
+ * ledger screens show the same record, so both resolve it here. Each screen
+ * passes its own time text until #1653 settles the time format.
+ */
+export function resolveSavedCashDropLines(
+  drop: { readonly state: string; readonly decisionLogId: string },
+  time: string,
+  locale?: string,
+): { readonly state: string; readonly decision: string } {
+  const copy = getStrings(resolveLocaleCode(locale)).codLedgerCard;
+  return {
+    state: Object.hasOwn(copy.handoffStates, drop.state)
+      ? copy.handoffStates[drop.state as keyof typeof copy.handoffStates]
+      : copy.savedState,
+    decision: copy.decisionSaved
+      .replace("{id}", () => shortFieldOpsId(drop.decisionLogId))
+      .replace("{time}", () => time),
+  };
+}
+
+/**
+ * Four places cover ISO currency minor units without displaying floating-point
+ * noise in totals. `exact` keeps every digit of a saved amount instead.
+ */
+export function formatMobileV2Amount(
+  amount: number,
+  locale: string,
+  options?: Intl.NumberFormatOptions & { readonly exact?: boolean },
+): string {
+  const { exact, ...format } = options ?? {};
+  return formatNumber(STATIC_NUMERAL_SYSTEM, amount, locale, {
+    maximumFractionDigits: 4,
+    ...(exact ? { maximumSignificantDigits: 21 } : {}),
+    ...format,
+  });
 }
 
 /**
@@ -76,13 +113,14 @@ export function formatMobileV2Currency(
 export function formatMobileV2CurrencyCompact(
   amount: number,
   currency: string,
-  options?: { readonly grouped?: boolean; readonly locale?: string },
+  options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const code = (currency ?? "").trim().toUpperCase();
   const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  const value = formatNumber(STATIC_NUMERAL_SYSTEM, safe, options?.locale ?? "en", {
+  const value = formatMobileV2Amount(safe, options?.locale ?? "en", {
     useGrouping: options?.grouped !== false,
+    exact: options?.exact,
   });
   return `${value} ${sym}`;
 }
@@ -189,6 +227,16 @@ export function formatMobileV2Eta(etaMin: number, locale?: string): string {
   return t.etaDuration
     .replace("{hours}", () => digits(Math.floor(total / 60)))
     .replace("{minutes}", () => minutes);
+}
+
+/**
+ * A plain-number bay label in the FieldOps numerals for the locale (#1748):
+ * bare `ar` gives Arabic-Indic, `ar_AE` and `en` give Latin. Digit by digit,
+ * so leading zeros stay; any other bay label is shown as it is.
+ */
+export function formatMobileV2Bay(bay: string, locale?: string): string {
+  if (!/^\d+$/.test(bay)) return bay;
+  return bay.replace(/\d/g, (digit) => formatNumber(STATIC_NUMERAL_SYSTEM, Number(digit), locale ?? "en"));
 }
 
 /**

@@ -71,7 +71,7 @@ function DefinitionRow({
       data-testid={testId}
     >
       <div className="min-w-0 space-y-1">
-        <div className="text-[11px] font-medium text-ui-muted">{label}</div>
+        <div className="text-xs font-medium text-ui-muted">{label}</div>
         <div className="truncate font-mono text-xs text-ui-ink" title={value ?? ""}>
           {display}
         </div>
@@ -87,7 +87,7 @@ function DefinitionRow({
         {value && onCopy && copyLabel ? (
           <button
             type="button"
-            className="text-[11px] font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+            className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
             aria-label={`${copyLabel}: ${label}`}
             onClick={() => onCopy(value)}
             data-testid={copyTestId}
@@ -163,7 +163,7 @@ export function WorkflowRunProvenancePanel({
             <div className="text-xs text-ui-muted">{labels.description}</div>
           ) : null}
         </div>
-        <Badge tone="neutral" className="px-2 py-0.5 text-[10px]">
+        <Badge tone="neutral" className="px-2 py-0.5 text-xs">
           {sourceLabel}
         </Badge>
       </div>
@@ -305,7 +305,7 @@ export function WorkflowRunProvenancePanel({
         <div className="rounded-xl border border-ui-border bg-ui-paper/40 p-3 text-xs text-ui-ink">
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="space-y-1">
-              <div className="text-[11px] font-medium text-ui-muted">
+              <div className="text-xs font-medium text-ui-muted">
                 {labels.fields.sourceStatus}
               </div>
               <div className="font-mono">
@@ -313,7 +313,7 @@ export function WorkflowRunProvenancePanel({
               </div>
             </div>
             <div className="space-y-1">
-              <div className="text-[11px] font-medium text-ui-muted">
+              <div className="text-xs font-medium text-ui-muted">
                 {labels.fields.sourceCompletedAt}
               </div>
               <div className="font-mono">

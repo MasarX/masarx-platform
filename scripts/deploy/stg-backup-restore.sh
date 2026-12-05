@@ -9,8 +9,8 @@ fail() {
 
 [[ ${GITHUB_REF:-} == refs/tags/v*-rc.* && ${DEPLOY_TARGET_ENV:-} == stg &&
    ${SUPABASE_PROJECT_REF:-} =~ ^[a-z]{20}$ &&
-   ${STG_BACKUP_POOLER_HOST:-} =~ ^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$ &&
    -n ${STG_BACKUP_DB_PASSWORD:-} && ${STG_BACKUP_PASSPHRASE:-} =~ ^[a-fA-F0-9]{64}$ ]] || fail configuration
+printf '%s' "${STG_BACKUP_POOLER_HOST:-}" | node scripts/utils/supabase-pooler.js host >/dev/null || fail configuration
 
 archive="$RUNNER_TEMP/stg-backup.tar.gpg"
 scratch=$(mktemp -d "$RUNNER_TEMP/stg-rehearsal.XXXXXXXX")
@@ -30,19 +30,30 @@ printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' 
   sha256sum --check --status || fail 'database trust root'
 
 source_db() {
-  PGPASSWORD="$STG_BACKUP_DB_PASSWORD" docker run --rm \
+  local transaction_mode="$1"
+  shift
+  PGPASSWORD="$STG_BACKUP_DB_PASSWORD" docker run --rm -i \
     --mount "type=bind,src=$PWD/$ca_file,dst=/supabase-ca.crt,readonly" \
     --env PGPASSWORD --env "PGHOST=$STG_BACKUP_POOLER_HOST" --env PGPORT=5432 \
     --env "PGUSER=postgres.$SUPABASE_PROJECT_REF" --env PGDATABASE=postgres \
     --env PGSSLMODE=verify-full --env PGSSLROOTCERT=/supabase-ca.crt --env PGGSSENCMODE=disable \
-    --env PGCONNECT_TIMEOUT=8 --env 'PGOPTIONS=-c default_transaction_read_only=on' \
+    --env PGCONNECT_TIMEOUT=8 --env "PGOPTIONS=-c default_transaction_read_only=$transaction_mode" \
     "$client" "$@"
 }
 
-source_db pg_dump --no-password --format=custom --no-unlogged-table-data --lock-wait-timeout=10s \
+source_db off psql -Xwq -v ON_ERROR_STOP=1 <<'SQL' >/dev/null 2>&1 || fail 'synthetic fixture provisioning'
+BEGIN;
+CREATE TABLE qa.staging_restore_probe (id integer PRIMARY KEY, payload text NOT NULL);
+REVOKE ALL ON qa.staging_restore_probe FROM PUBLIC, anon, authenticated, service_role;
+ALTER TABLE qa.staging_restore_probe ENABLE ROW LEVEL SECURITY;
+INSERT INTO qa.staging_restore_probe VALUES (1, 'restore-alpha'), (2, 'restore-beta');
+COMMIT;
+SQL
+
+source_db on pg_dump --no-password --format=custom --no-unlogged-table-data --lock-wait-timeout=10s \
   > "$scratch/staging.dump" 2>/dev/null || fail 'logical dump'
 [[ -s $scratch/staging.dump ]] || fail 'empty logical dump'
-source_db psql -XwAtq -v ON_ERROR_STOP=1 -c \
+source_db on psql -XwAtq -v ON_ERROR_STOP=1 -c \
   "SELECT format('CREATE ROLE %I NOLOGIN;', rolname) FROM pg_catalog.pg_roles
    WHERE rolname <> 'postgres' AND rolname !~ '^pg_' ORDER BY rolname" \
   > "$scratch/roles.sql" 2>/dev/null || fail 'database role inventory'

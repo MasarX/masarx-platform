@@ -9,8 +9,11 @@
 import { check, sleep } from 'k6';
 import { Rate, Trend } from 'k6/metrics';
 import http from 'k6/http';
+import exec from 'k6/execution';
+import encoding from 'k6/encoding';
 import sql from 'k6/x/sql';
 import postgres from 'k6/x/sql/driver/postgres';
+import { deleteFixtureOrganization } from './helpers/delete-fixture-organization.js';
 
 const DAY1_PROFILE = String(__ENV.DAY1_PROFILE || 'profile_a').trim().toLowerCase();
 const profileDefaults = DAY1_PROFILE === 'profile_b'
@@ -57,6 +60,8 @@ const DB_URL = __ENV.DATABASE_URL || (['postgres',":","/","/",'postgres',":",'po
 const SUPABASE_URL = String(__ENV.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_ANON_KEY = String(__ENV.SUPABASE_ANON_KEY || __ENV.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const LABEL_RENDERER_TOKEN = String(__ENV.LABEL_RENDERER_DB_JWT || __ENV.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const HOSTED_HEADERS = __ENV.LOAD_RENDERER_HEADERS && JSON.parse(__ENV.LOAD_RENDERER_HEADERS);
+const HOSTED_PDF = 'synthetic-load.pdf';
 const ENABLE_LABEL_HTTP = SUPABASE_URL.length > 0
   && SUPABASE_ANON_KEY.length > 0
   && LABEL_RENDERER_TOKEN.length > 0
@@ -103,6 +108,7 @@ function openDb() {
       console.warn(
         `[day1-load] runtime db open retry ${attempt}/${DAY1_RUNTIME_DB_CONNECT_RETRY_ATTEMPTS} after max-clients; sleep_ms=${DAY1_RUNTIME_DB_CONNECT_RETRY_SLEEP_MS}`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded load-test database connection attempts.
       sleep(DAY1_RUNTIME_DB_CONNECT_RETRY_SLEEP_MS / 1000);
     }
   }
@@ -151,6 +157,7 @@ function runTeardownQueryWithRetry(text, ...values) {
       console.warn(
         `[day1-load] teardown db retry ${attempt}/${DAY1_TEARDOWN_DB_RETRY_ATTEMPTS} after max-clients; sleep_ms=${DAY1_TEARDOWN_DB_RETRY_SLEEP_MS}`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded load-test fixture cleanup attempts.
       sleep(DAY1_TEARDOWN_DB_RETRY_SLEEP_MS / 1000);
     } finally {
       try {
@@ -202,9 +209,8 @@ function logLabelFailure(attempt, response, body) {
   const status = Number(response && response.status ? response.status : 0);
   const bodyStatus = String(body && body.status ? body.status : '').toLowerCase();
   const bodyError = clipLogValue(body && (body.error || body.message || body.details || body.reason || ''));
-  const bodyRaw = clipLogValue(response && response.body ? response.body : '');
   console.error(
-    `[day1-load] label bundle failure sample attempt=${attempt} status=${status} body_status=${bodyStatus} body_error=${bodyError} body_raw=${bodyRaw}`,
+    `[day1-load] label bundle failure sample attempt=${attempt} status=${status} body_status=${bodyStatus} body_error=${bodyError}`,
   );
 }
 
@@ -295,7 +301,8 @@ function createTenant(db, runId, index) {
 }
 
 function getTenantPool(db, targetCount, runId) {
-  const rows = dbQuery(
+  // Measure tenant creation in the disposable hosted profile.
+  const rows = HOSTED_HEADERS ? [] : dbQuery(
     db,
     `SELECT DISTINCT ON (o.id)
         o.id::text AS org_id,
@@ -425,6 +432,21 @@ export function setup() {
     try {
       const tenants = getTenantPool(db, DAY1_TENANTS, runId);
       const labelPressurePolicy = readDay1LabelPressurePolicy(db);
+      if (HOSTED_HEADERS) {
+        labelPressurePolicy.label_http_retry_attempts = 1;
+        for (const tenant of tenants) {
+          const result = http.post(
+            SUPABASE_URL + '/storage/v1/object/labels/' + tenant.org_id + '/labels/' + HOSTED_PDF,
+            encoding.b64decode(__ENV.LOAD_SYNTHETIC_PDF), {
+              headers: { 'content-type': 'application/pdf',
+                authorization: 'Bearer ' + __ENV.SUPABASE_SERVICE_ROLE_KEY,
+                apikey: __ENV.SUPABASE_SERVICE_ROLE_KEY },
+              redirects: 0,
+            },
+          );
+          if (result.status !== 200) throw new Error('Synthetic label upload failed: ' + result.status);
+        }
+      }
       if (tenants.length < DAY1_TENANTS) {
         throw new Error(
           `Insufficient active tenant pool for day1 profile. required=${DAY1_TENANTS}, available=${tenants.length}`,
@@ -456,6 +478,7 @@ export function setup() {
       console.warn(
         `[day1-load] setup db retry ${attempt}/${DAY1_SETUP_DB_RETRY_ATTEMPTS} after max-clients; sleep_ms=${DAY1_SETUP_DB_RETRY_SLEEP_MS}`,
       );
+      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded load-test fixture setup attempts.
       sleep(DAY1_SETUP_DB_RETRY_SLEEP_MS / 1000);
     } finally {
       try {
@@ -480,6 +503,7 @@ export default function (data) {
   if (tenants.length === 0) {
     operationErrors.add(1);
     check(false, { 'tenant pool available': () => false });
+    // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated load workload when its fixture is unavailable.
     sleep(Math.max(0.05, DAY1_ITER_SLEEP_MS / 1000));
     return;
   }
@@ -559,7 +583,7 @@ export default function (data) {
           barcode,
         );
 
-        const fileUrl = `${tenant.org_id}/labels/${barcode}.pdf`;
+        const fileUrl = `${tenant.org_id}/labels/${HOSTED_HEADERS ? HOSTED_PDF : barcode + '.pdf'}`;
         insertLabel(db, shipmentId, tenant.org_id, tenant.client_id, barcode, fileUrl);
 
         const shipmentOk = check(shipmentRows, {
@@ -599,6 +623,7 @@ export default function (data) {
               headers: {
                 'content-type': 'application/json',
                 authorization: `Bearer ${LABEL_RENDERER_TOKEN}`,
+                ...HOSTED_HEADERS?.[exec.scenario.iterationInTest],
                 apikey: SUPABASE_ANON_KEY,
               },
               tags: { scenario: 'day1-onboarding-pressure', endpoint: 'label-renderer-bundle' },
@@ -610,6 +635,7 @@ export default function (data) {
             break;
           }
           if (attempt < labelRetryAttempts) {
+            // eslint-disable-next-line no-restricted-syntax -- Apply configured retry spacing in the dedicated label load workload.
             sleep(computeLabelRetrySleepMs(attempt, labelPressurePolicy) / 1000);
           } else {
             logLabelFailure(attempt, response, body);
@@ -633,6 +659,7 @@ export default function (data) {
     }
   }
 
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated load workload at its configured iteration rate.
   sleep(Math.max(0.05, DAY1_ITER_SLEEP_MS / 1000));
 }
 
@@ -655,7 +682,7 @@ export function teardown(data) {
           orgId,
         )) cleanupSkippedStatements += 1;
         if (!runTeardownQueryWithRetry(`DELETE FROM public.clients WHERE organization_id = $1::uuid`, orgId)) cleanupSkippedStatements += 1;
-        if (!runTeardownQueryWithRetry(`DELETE FROM public.organizations WHERE id = $1::uuid`, orgId)) cleanupSkippedStatements += 1;
+        if (!runTeardownQueryWithRetry(deleteFixtureOrganization, orgId)) cleanupSkippedStatements += 1;
       }
     }
   }

@@ -110,6 +110,10 @@ retryDelay: exponential  // min(1000 * 2^attempt, 3000)
   visible while the next page loads, preventing layout flash.
 - **`initialData`** from SSR -- when the server pre-fetches a list, it is
   passed as `initialData` so the client skips the first network request.
+  `initialParams` names the filters, sort and page that list belongs to.
+  `ResourceTableClient` passes the latest server parameters, so after an
+  outside URL change (for example a tracking search) the table follows the
+  new parameters and shows the new server list, not a cached older result.
 
 ## Search Debouncing
 

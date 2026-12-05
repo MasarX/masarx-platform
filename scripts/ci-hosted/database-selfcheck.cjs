@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isBuiltin } = require('node:module');
+const { isBuiltin, createRequire } = require('node:module');
+const { randomBytes } = require('node:crypto');
+const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
 const { migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
@@ -15,16 +17,19 @@ const { prepareImages } = require('./images.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
 const { captureDatabaseLog, captureLabelRenderLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
-const { migrationIssues, invocation, lintResult } = require('./db-lint.cjs');
+const { migrationIssues, discardedTapResults, invocation, lintResult } = require('./db-lint.cjs');
 const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConfig, writePsqlWrapper } = require('../ops/ci/cloud-pool-db-local.js');
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
+const { rollbackBatches, rollbackChecks, runRollbackSuite } = require('./rollback.cjs');
 
 const shardIndices = Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1);
 const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
 
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/m, 'the merge queue runs the full database suite');
+  assert.match(workflow, /^  workflow_call:$/m, 'nightly can call the full database suite');
   const jobStartedAt = 1800000000;
   const jobStartedAtMs = jobStartedAt * 1000;
   const shardStartedAt = jobStartedAtMs + 240000;
@@ -53,8 +58,8 @@ async function checkDatabaseLog(temp) {
   const qualify = backend.split('async function qualify(')[1].split('function saveFailure(')[0];
   const parallel = backend.split('async function runHostedShard(')[1].split('async function recordMigrationDeadlock(')[0];
   assert.match(qualify,
-    /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*needsHostedDatabaseInit\(process\.env\);/,
-    'hosted qualification evaluates the database init classifier');
+    /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*\(performance\s*\|\|\s*needsHostedDatabaseInit\(process\.env\)\);/,
+    'pinned performance and classified hosted database jobs enable database init');
   assert.match(qualify,
     /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined\);/,
     'the classifier controls the init container passed to the image guard');
@@ -176,6 +181,26 @@ function checkDatabaseInputs() {
     'config/ci/pgtap-accepted-failures.json', 'config/ci/hosted-supabase-images.json', 'config/lint/db-lint-exceptions.json', 'supabase/config.toml']) assert.equal(fs.existsSync(file), true, file);
   console.log(`PASS: configured database commands and ${seen.size} transitive module inputs exist`);
 }
+
+const tapNames = new Set(['ok', 'extensions.ok', 'is']);
+assert.deepEqual(discardedTapResults(`DO $fixture$
+BEGIN
+  PERFORM /* check */ "extensions".
+    "ok"(true, 'sample');
+  PERFORM (SELECT is('a', 'a', 'sample'));
+  PERFORM set_config('test.setting', 'PERFORM ok(false)', true);
+  -- PERFORM ok(false, 'comment');
+END;
+$fixture$;`, tapNames), [{ line: 3, name: 'extensions.ok' }, { line: 5, name: 'is' }]);
+assert.deepEqual(discardedTapResults(`
+CREATE FUNCTION pg_temp.check_one() RETURNS SETOF text AS $fixture$
+BEGIN
+  RETURN NEXT ok(true, 'sample');
+END;
+$fixture$ LANGUAGE plpgsql;
+SELECT * FROM pg_temp.check_one();
+DO $$ BEGIN PERFORM * FROM pg_temp.check_one(); END; $$;
+`, tapNames), [{ line: 8, name: 'pg_temp.check_one' }]);
 
 function checkExceptions(temp) {
   const settings = { file: 'synthetic.sql', assertions: ['first assertion', 'second assertion'],
@@ -309,6 +334,149 @@ async function checkImages(pins) {
   assert.throws(() => create('ghcr.io/' + pin.image + '@sha256:' + '0'.repeat(64)));
   assert.throws(() => create(pin.image_id, [{ ...bound[0], runtimeId: 'sha256:' + '0'.repeat(64) }]));
   console.log('PASS: exact registry hosts, bounded same-registry digest pulls and verified image IDs');
+}
+
+async function checkDisposableFailures(inChild = false) {
+  const secret = inChild ? process.env.FIXTURE_VALUE : randomBytes(12).toString('base64url');
+  const derived = Buffer.from(secret).toString('base64url');
+  const hidden = `fixture output from ?value=${secret}&derived=${derived} failed`;
+  const fault = details => Object.assign(new Error(hidden), details);
+  const ports = { apiPort: 15421, dbPort: 15422 };
+  const values = {
+    DATABASE_URL: `postgresql://postgres:${secret}@127.0.0.1:${ports.dbPort}/postgres`,
+    DATABASE_URL_DIRECT: `postgresql://postgres:${secret}@127.0.0.1:${ports.dbPort}/postgres`,
+    SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+    SUPABASE_ANON_KEY: secret, SUPABASE_SERVICE_ROLE_KEY: derived,
+  };
+  const fixtureEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: '/fixture',
+    FIXTURE_VALUE: secret };
+  const fixtureFs = {
+    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, existsSync: () => false, readdirSync: () => [],
+    readFileSync(file) {
+      if (file.endsWith('project')) return 'journey-' + '0'.repeat(16);
+      if (file.endsWith('connection.env')) return Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n');
+      return '{"denied":0}';
+    },
+  };
+  const backend = {
+    ...require('./backend.cjs'),
+    completePins: () => true, hostedStackPorts: async () => ports, installHostedCli: async () => {},
+    writeHostedStackConfig() {}, imageGuard: async () => ({ env: {}, child: { kill() {} }, policyFile: 'fixture' }),
+    migrationInventory: () => [], verifyHostedDatabaseInit: async () => {}, disableHostedAutovacuum: async () => {}, configureHostedDatabase: async () => {},
+  };
+  const flags = { status: null, signal: 'SIGTERM' };
+  const fetchOk = async () => new Response();
+  const settings = { loadLaneConfig: () => ({ exclude: ['postgrest'], psqlClientMajor: 17 }),
+    readSupabaseConfig: () => ({ major: 17 }) };
+  const stack = { stackEnvironment: data => data, checkDockerBindings() {} };
+  const cliRun = async (_command, args) => args[0] === 'status' ? JSON.stringify(values) : '';
+  class Client {
+    async connect() {}
+    async query(sql) {
+      if (sql.startsWith('SELECT to_regclass')) return { rows: [{ history: null }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }
+    async end() {}
+  }
+  function evaluate(file, command, { dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
+    const filename = path.join(__dirname, file);
+    const fallback = createRequire(filename);
+    const module = { exports: {} };
+    const processStub = { cwd: process.cwd, argv: ['node', filename, command], platform: 'linux', env: { ...fixtureEnv } };
+    const errors = [];
+    const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': { prepareImages: async () => {} },
+      './process.cjs': { run: cliRun }, '../ci/nightly-local.cjs': stack, '../ops/ci/cloud-pool-db-local.js': settings,
+      '../ops/workspace/edge-db-jwt.js': { isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
+    const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
+    if (command) requireStub.main = module;
+    if (useProcess) process.argv = processStub.argv;
+    const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
+      module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
+      console: useProcess ? console : { log() {}, error(line) { errors.push(line); } },
+    }, { filename });
+    return { run, errors, processStub, exports: module.exports };
+  }
+  async function expectFailure(file, command, expected, options) {
+    const { run, errors, processStub } = evaluate(file, command, options);
+    await run;
+    assert.equal(processStub.exitCode, 1);
+    assert.equal(errors.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
+    const prefix = file === 'disposable-backend.cjs' ? 'Disposable backend: ' : 'FieldOps fixture: ';
+    assert.deepEqual(errors, expected.map(line => prefix + line));
+  }
+  const withBackend = overrides => ({ './backend.cjs': { ...backend, ...overrides } });
+  const withRun = execute => ({ './process.cjs': { async run(command, args, options) {
+    await execute(command, args, options);
+    return cliRun(command, args);
+  } } });
+  const installer = fetch => evaluate('backend.cjs', null, { fetch }).exports.installHostedCli;
+  const pins = require('../../config/ci/hosted-supabase-images.json').concat(require('../../config/ci/hosted-integration-images.json'));
+  const [first, second] = pins;
+  const prepare = {
+    './images.cjs': { prepareImages },
+    ...withBackend({ installHostedCli: installer(async () => new Response(hidden, { status: 503 })) }),
+    './process.cjs': { async run(command, args, options) {
+      if (command === 'docker' && args[0] === 'pull') {
+        if (args.at(-1).includes(first.image + '@')) {
+          return run(process.execPath, ['-e', "process.stdout.write(process.env.FIXTURE_VALUE); process.stderr.write(Buffer.from(process.env.FIXTURE_VALUE).toString('base64url')); process.exitCode = 19;"],
+            { ...options, env: { ...options.env, FIXTURE_VALUE: secret } });
+        }
+        if (args.at(-1).includes(second.image + '@')) throw fault(flags);
+      }
+      if (args[0] === 'image') return pins.find(pin => args.at(-1).endsWith(pin.image + '@' + pin.digest)).image_id;
+      return cliRun(command, args);
+    } },
+  };
+  if (inChild) {
+    await evaluate('disposable-backend.cjs', 'start', { dependencies: prepare, useProcess: true }).run;
+    return;
+  }
+  // Capture the OS process streams, including output written by the real process helper.
+  const child = spawnSync(process.execPath, [__filename, '--disposable-failure-fixture'], {
+    encoding: 'utf8', timeout: 15_000, env: { ...fixtureEnv, PATH: process.env.PATH, HOME: process.env.HOME },
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 1);
+  const output = child.stdout + child.stderr;
+  assert.equal([secret, derived, '?value=', 'fixture output from'].some(value => output.includes(value)), false,
+    'disposable backend leaked a synthetic value into process output');
+  assert.equal(child.stdout, '');
+  assert.deepEqual(child.stderr.trim().split('\n'), [
+    'Disposable backend: prepare: CLI install failed: HTTP 503',
+    `Disposable backend: prepare: image ${first.image} failed: docker exit 19`,
+    `Disposable backend: prepare: image ${second.image} failed: docker signal SIGTERM`,
+  ]);
+  for (const [step, cause, options] of [
+    ['prepare: configuration', 'validation failed', { dependencies: withBackend({ completePins: () => false }) }],
+    ['prepare: workspace', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, mkdirSync() { throw fault({ code: 'EACCES' }); } } } }],
+    ['prepare: ports', 'port exhaustion', { dependencies: withBackend({ hostedStackPorts: () => hostedStackPorts(async () => false) }) }],
+    ['prepare: Docker data root', 'docker exit 1', { dependencies: withRun(() => { throw fault({ status: 1 }); }) }],
+    ['prepare: CLI install', 'checksum mismatch', { dependencies: withBackend({ installHostedCli: installer(async () => new Response(hidden)) }) }],
+    ['prepare: CLI install', 'timeout', { dependencies: withBackend({ installHostedCli: installer(async () => { throw fault({ name: 'TimeoutError' }); }) }) }],
+    ['start: stack configuration', 'ENOSPC', { dependencies: withBackend({ writeHostedStackConfig() { throw fault({ code: 'ENOSPC' }); } }) }],
+    ['start: database stack', 'supabase signal SIGTERM', { dependencies: withRun((_, args) => { if (args[0] === 'start') throw fault(flags); }) }],
+    ['start: database stack', 'docker exit 4', { dependencies: {
+      '../ci/nightly-local.cjs': { ...stack, checkDockerBindings(_, query) { query('docker', ['ps']); } },
+      'node:child_process': { execFileSync(_, __, options) {
+        assert.equal(options.stdio?.join(','), 'ignore,pipe,pipe');
+        throw fault({ status: 4, stderr: Buffer.from(hidden) });
+      } },
+    } }],
+    ['start: from-zero migration replay', 'supabase timeout', { dependencies: withRun((_, args) => { if (args[0] === 'migration') throw fault({ code: 'ETIMEDOUT' }); }) }],
+    ['start: PostgREST stack', 'supabase exit 23', { dependencies: withRun((_, args) => { if (args[0] === 'stop') throw fault({ status: 23 }); }) }],
+    ['start: Auth and REST health', 'HTTP 502', { fetch: async () => new Response(hidden, { status: 502 }) }],
+    ['start: connection binding', 'EACCES', { dependencies: { 'node:fs': { ...fixtureFs, writeFileSync(file) {
+      if (file.endsWith('connection.env')) throw fault({ code: 'EACCES' });
+    } } } }],
+  ]) {
+    await expectFailure('disposable-backend.cjs', 'start', [`${step} failed: ${cause}`], options);
+  }
+  await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
+    dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
+  });
+  await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: begin transaction failed: SQLSTATE 57P01'], {
+    dependencies: { pg: { Client: class extends Client { async query() { throw fault({ code: '57P01', severity: 'FATAL' }); } } } },
+  });
 }
 
 async function main() {
@@ -542,9 +710,46 @@ async function main() {
     }
     await assert.rejects(runHostedPgtap({ ...hostedOptions, env: hosted, database: 'unrelated' }), /requires a disposable workflow shard/);
     await assert.rejects(runHostedPgtap({ ...hostedOptions, env: { ...hosted, DATABASE_URL: `${databaseUrl}?dbname=postgres` } }), /requires the assigned database URL/);
+    const migrations = fs.readdirSync('supabase/migrations').filter(file => file.endsWith('.sql')).sort();
+    const batches = rollbackBatches(migrations);
+    assert.deepEqual(batches.flatMap(batch => batch.files), migrations);
+    const boundaries = batches.filter(batch => batch.suite);
+    for (const { files, suite } of boundaries) assert.equal(files.at(-1), suite.migration);
+    assert.throws(() => rollbackBatches(migrations.filter(file => file !== boundaries[0].suite.migration)), /rollback boundary/);
+
+    const { suite, end } = boundaries[1];
+    const versions = migrations.slice(0, end).map(file => file.split('_')[0]);
+    const observed = [];
+    const fixturePsql = async (...args) => {
+      if (args[0] === '-c') return versions.join('\n');
+      observed.push(args);
+      if (!args[1].startsWith('tamper_case=')) return '1..1\nok 1 - restored';
+      const name = args[1].slice('tamper_case='.length);
+      throw Object.assign(new Error('Synthetic refusal'), { failure: {
+        exitCode: 3, output: 'psql:/tmp/rollback/' + suite.migration + ':23: ERROR:  P0001: ' + suite.cases[name],
+      } });
+    };
+    const timedRollback = (_, action) => action();
+    await runRollbackSuite(suite, versions, fixturePsql, timedRollback);
+    assert.deepEqual(observed.slice(0, -2).map(args => args[1]),
+      Object.keys(suite.cases).map(name => 'tamper_case=' + name));
+    assert.ok(observed.at(-2)[1].endsWith('/' + suite.migration));
+    assert.ok(observed.at(-1)[1].endsWith('/tests/' + suite.inverse));
+    await assert.rejects(runRollbackSuite(suite, versions, async () => '', timedRollback), /Incorrect migration history/);
+    await assert.rejects(runRollbackSuite(suite, versions, async (...args) => {
+      if (args[0] === '-c') return versions.join('\n');
+      throw Object.assign(new Error('Synthetic wrong SQLSTATE'), { failure: {
+        exitCode: 3, output: 'psql:/tmp/rollback/' + suite.migration + ':23: ERROR:  42501: ' + suite.cases.snapshot,
+      } });
+    }, timedRollback), /Unexpected inverse refusal for snapshot/);
+    await assert.rejects(runRollbackSuite(boundaries[0].suite, versions,
+      async (...args) => args[0] === '-c' ? versions.join('\n') : '1..2\nok 1 - restored', timedRollback),
+    /Rollback pgTAP failed or incomplete/);
+
     const aggregateEnv = { BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success', GITHUB_SHA: 'a'.repeat(40) };
     const built = { sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,
-      migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 } };
+      migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 },
+      stages: rollbackChecks.map(name => ({ name, status: 'passed' })) };
     const shardReports = shardIndices.map(index => {
       const file = `${index - 1}_synthetic.sql`;
       return { sha: aggregateEnv.GITHUB_SHA, shard: shardId(index), migrations: 2324, migrationFailed: 0, migrationNotRun: 0,
@@ -554,6 +759,11 @@ async function main() {
     const result = (build, shards, env = aggregateEnv) => databaseResult(build, shards, inventory, env);
     assert.equal(result(built, shardReports).ok, true);
     assert.match(result(built, shardReports).markdown, /pgTAP executed coverage: PASS/);
+    assert.match(result(built, shardReports).markdown, /Rollback checks: PASS/);
+    const missingRollback = result({ ...built, stages: built.stages.slice(1) }, shardReports);
+    assert.equal(missingRollback.ok, false);
+    assert.match(missingRollback.markdown, /Rollback checks: FAIL/);
+    assert.equal(result({ ...built, stages: undefined }, shardReports).ok, false);
     const [executed] = shardReports[0].files;
     for (const [label, files] of [
       ['missing', []],
@@ -730,6 +940,7 @@ async function main() {
     assert.equal(wrapper.includes(`public.ecr.aws/${pin.image}@${pin.digest}`), true);
     assert.equal(wrapper.includes('-v "$PWD:$PWD"'), true);
     await checkImages(pins);
+    await checkDisposableFailures();
     const exception = checkExceptions(temp);
     const Module = require('node:module');
     const originalLoad = Module._load;
@@ -790,4 +1001,5 @@ async function main() {
   }
   console.log('PASS: bounded retries, complete redacted errors, migration watchdog and deterministic from-zero pgTAP shards');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const verification = process.argv[2] === '--disposable-failure-fixture' ? checkDisposableFailures(true) : main();
+verification.catch(error => { console.error(error); process.exitCode = 1; });

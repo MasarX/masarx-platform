@@ -130,7 +130,7 @@ function AppShellBreadcrumbs() {
 
   return (
     <nav aria-label={t("breadcrumb")} data-testid="app-shell-breadcrumbs">
-      <ol className="flex flex-wrap items-center gap-1 text-[11px] font-medium text-ui-muted">
+      <ol className="flex flex-wrap items-center gap-1 text-xs font-medium text-ui-muted">
         <li className="truncate">{match.section.label}</li>
         {crumbs.map((crumb, index) => {
           const isLast = index === crumbs.length - 1 && match.tail.length === 0;
@@ -259,7 +259,7 @@ function AppShellLayout({
 
   return (
     <div
-      className="relative h-screen overflow-hidden bg-ui-paper text-ui-ink"
+      className="relative min-h-screen bg-ui-paper text-ui-ink lg:h-screen lg:overflow-hidden"
       style={layoutStyle}
     >
       <nav aria-label={t("skipToContent")}>
@@ -291,7 +291,8 @@ function AppShellLayout({
       </Drawer>
       <div
         className={cn(
-          "relative mx-auto flex h-full w-full flex-col gap-6 px-4 py-6 lg:flex-row lg:gap-0 lg:px-0 lg:py-0",
+          // Below lg the document scrolls and the page gets the width; lg keeps the fixed frame (#433).
+          "relative mx-auto flex w-full flex-col gap-3 px-3 py-3 sm:gap-6 sm:px-4 sm:py-6 lg:h-full lg:flex-row lg:gap-0 lg:px-0 lg:py-0",
           activeLayout === "contained"
             ? "max-w-[var(--ui-layout-max-width)]"
             : "max-w-none"
@@ -333,28 +334,6 @@ function AppShellLayout({
               >
                 {appName}
               </div>
-              <div className="flex items-center gap-2">
-                {canToggleLayout ? (
-                  <button
-                    type="button"
-                    className="rounded-md border border-ui-border/60 bg-ui-highlight/40 px-2 py-1 text-[11px] font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
-                    onClick={handleLayoutToggle}
-                    aria-label={layoutToggleAria}
-                    data-testid={`${testIdPrefix}-app-shell-layout-toggle`}
-                  >
-                    {layoutToggleLabel}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="rounded-md border border-ui-border px-2 py-1 text-[11px] font-medium text-ui-muted transition hover:text-ui-ink"
-                  onClick={handleSidebarToggle}
-                  aria-label={navToggleAria}
-                  data-testid={`${testIdPrefix}-app-shell-sidebar-toggle`}
-                >
-                  {navToggleLabel}
-                </button>
-              </div>
             </div>
             <div className="space-y-4 px-4 py-4">{sidebarContent}</div>
           </div>
@@ -363,10 +342,16 @@ function AppShellLayout({
           id="main-content"
           tabIndex={-1}
           className={cn(
-            "flex-1 min-w-0 min-h-0 flex flex-col rounded-xl bg-ui-surface p-6 shadow-soft motion-safe:animate-fade-up lg:rounded-none lg:shadow-none lg:p-10"
+            "flex-1 min-w-0 min-h-0 flex flex-col motion-safe:animate-fade-up sm:rounded-xl sm:bg-ui-surface sm:p-6 sm:shadow-soft lg:rounded-none lg:shadow-none lg:p-10"
           )}
         >
-          <div className="mb-4 shrink-0 flex items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2">
+          <div
+            className={cn(
+              "mb-4 hidden shrink-0 items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2 has-[nav]:flex",
+              showMainToggles && "lg:flex"
+            )}
+            data-testid={`${testIdPrefix}-app-shell-toolbar`}
+          >
             <AppShellBreadcrumbs />
             {showMainToggles ? (
               <div className="hidden items-center gap-2 lg:flex">
@@ -393,7 +378,10 @@ function AppShellLayout({
               </div>
             ) : null}
           </div>
-          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden">
+          <div
+            className="flex-1 min-w-0 min-h-0 overflow-x-clip lg:overflow-x-hidden lg:overflow-y-auto"
+            data-testid={`${testIdPrefix}-app-shell-content`}
+          >
             {children}
           </div>
         </main>

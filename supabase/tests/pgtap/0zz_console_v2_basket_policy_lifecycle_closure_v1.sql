@@ -260,7 +260,10 @@ SELECT *
 DELETE FROM public.settings_cache
  WHERE cache_key LIKE 'access_control_policy:%';
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_request_version UUID;
   v_request_event UUID;
@@ -269,7 +272,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1(
       'baskets.write',
       'tenant',
@@ -299,12 +302,12 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_request_version IS NOT NULL AND v_request_event IS NOT NULL,
     'baskets.write operator can request basket_policy through api.request_settings_change_v1'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.settings_versions sv
@@ -323,7 +326,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT public.user_has_capability_v1(
       'baskets.write',
       'tenant',
@@ -332,7 +335,7 @@ BEGIN
     'settings-only operator does not satisfy basket policy request capability'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     $sql$
       SELECT api.request_settings_change_v1(
         p_category := 'basket_policy',
@@ -349,7 +352,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 INSERT INTO public.zones (id, organization_id, name, slug, is_active)
 VALUES (

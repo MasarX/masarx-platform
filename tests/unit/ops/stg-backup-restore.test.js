@@ -7,12 +7,20 @@ const { guard } = require('../../../scripts/deploy/apply-guard.cjs');
 
 const root = resolve(__dirname, '../../..');
 const script = 'scripts/deploy/stg-backup-restore.sh';
+const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
 const docker = `#!/usr/bin/env bash
+touch "$RUNNER_TEMP/docker-called"
 case "$1" in
   run)
     case " $* " in
+      *'default_transaction_read_only=off'*)
+        [[ $FAIL_STAGE != provision ]] || exit 1
+        sql=$(cat)
+        [[ $sql == *'CREATE TABLE qa.staging_restore_probe'* &&
+           $sql == *'ENABLE ROW LEVEL SECURITY'* && $sql == *'restore-alpha'* ]] || exit 2
+        touch "$RUNNER_TEMP/fixture-ready" ;;
       *' pg_dump '*)
-        [[ $FAIL_STAGE != dump ]] || exit 1
+        [[ $FAIL_STAGE != dump && -f "$RUNNER_TEMP/fixture-ready" ]] || exit 1
         printf 'synthetic dump' ;;
       *pg_catalog.pg_roles*) printf 'CREATE ROLE fixture NOLOGIN;\\n' ;;
       *' --network none '*) printf 'fixture-container' ;;
@@ -35,15 +43,22 @@ case "$1" in
 esac
 `;
 
-test('uploads only the encrypted archive after a successful, manually dispatched staging rehearsal', () => {
+test('uploads only the encrypted archive after a successful rehearsal called by a staging candidate', () => {
   const workflow = parse(readFileSync(join(root, '.github/workflows/stg-backup.yml'), 'utf8'));
-  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const job = workflow.jobs['backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
   expect(job.if).toBe("github.ref_type == 'tag'");
-  expect(workflow.on.workflow_dispatch.inputs.expected_sha.required).toBe(true);
-  expect(job.steps.at(-3).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(workflow.on.workflow_call.inputs).toEqual({
+    expected_sha: { type: 'string', required: true },
+    stg_database_binding: { type: 'string', required: true },
+  });
+  expect(job.steps.at(-4).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(job.steps.at(-3)).toMatchObject({
+    env: { STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
+    run: 'node scripts/deploy/stg-database.cjs verify',
+  });
   expect(job.steps.at(-2).run).toBe(`bash ${script}`);
   expect(job.steps.at(-2).env.STG_BACKUP_POOLER_HOST).toBe('${{ secrets.STG_BACKUP_POOLER_HOST }}');
   expect(job.steps.at(-1)).toMatchObject({ with: {
@@ -84,10 +99,12 @@ test.each([true, false])('validates the annotated candidate before backup with m
 
 test.each([
   ['', undefined],
+  ['configuration', 'configuration', poolerHost.replace('aws-0-fixture', 'nonregional')],
+  ['provision', 'synthetic fixture provisioning'],
   ['dump', 'logical dump'],
   ['restore', 'database restore'],
   ['checksum', 'restored fixture count or checksum'],
-])('runs the isolated synthetic restore with failure at %j', (failStage, failure) => {
+])('runs the isolated synthetic restore with failure at %j', (failStage, failure, host = poolerHost) => {
   const directory = mkdtempSync(join(tmpdir(), 'stg-rehearsal-'));
   const summary = join(directory, 'summary');
   const archive = join(directory, 'stg-backup.tar.gpg');
@@ -109,7 +126,7 @@ test.each([
         GITHUB_RUN_ATTEMPT: '1',
         DEPLOY_TARGET_ENV: 'stg',
         SUPABASE_PROJECT_REF: 'a'.repeat(20),
-        STG_BACKUP_POOLER_HOST: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.'),
+        STG_BACKUP_POOLER_HOST: host,
         STG_BACKUP_DB_PASSWORD: 'fixture',
         STG_BACKUP_PASSPHRASE: 'a'.repeat(64),
         FAIL_STAGE: failStage,
@@ -120,6 +137,10 @@ test.each([
     const receipt = readFileSync(summary, 'utf8');
     expect(receipt).not.toMatch(/restore-alpha|restore-beta|synthetic dump/);
     expect(existsSync(archive)).toBe(!failure);
+    expect(existsSync(join(directory, 'docker-called'))).toBe(failure !== 'configuration');
+    if (failure === 'configuration') {
+      expect(result.stderr).toBe('Staging backup rehearsal failed: configuration\n');
+    }
     if (failure) {
       expect(receipt).toBe(`Staging backup rehearsal failed: ${failure}\n`);
     } else {

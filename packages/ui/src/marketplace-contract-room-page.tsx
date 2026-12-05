@@ -3,6 +3,7 @@ import "server-only";
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
 import { Badge } from "./badge";
+import { Button } from "./button";
 import { createUiTranslator } from "./i18n";
 import { resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { PageHeader } from "./page-header";
@@ -73,7 +74,7 @@ export async function MarketplaceContractRoomPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("disputes.failed"),
+          message: formatUiError(error, t("disputes.failed")),
         };
       }
     } catch (error) {
@@ -98,7 +99,7 @@ export async function MarketplaceContractRoomPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("finalize.failed"),
+          message: formatUiError(error, t("finalize.failed")),
         };
       }
     } catch (error) {
@@ -124,7 +125,7 @@ export async function MarketplaceContractRoomPage({
         const error = normalizeObject(result.error);
         return {
           status: "error",
-          message: stringValue(error?.message) ?? stringValue(error?.code) ?? t("reverse.failed"),
+          message: formatUiError(error, t("reverse.failed")),
         };
       }
     } catch (error) {
@@ -135,15 +136,18 @@ export async function MarketplaceContractRoomPage({
 
   if (!roomRecord || roomRecord.ok === false || !contract) {
     return (
-      <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
+      <div className="space-y-6" data-testid={`${testIdPrefix}-unavailable`}>
         <PageHeader
           title={t("unavailable.title")}
           description={t("unavailable.description")}
         />
         <Section title={t("unavailable.section")} collapsible={false}>
           <div className="rounded-2xl border border-ui-border bg-ui-surface/80 p-4 text-sm text-ui-muted">
-            {stringValue(roomError?.message) ?? stringValue(roomError?.code) ?? t("unavailable.fallback")}
+            {formatUiError(roomError, t("unavailable.fallback"))}
           </div>
+          <Button asChild variant="soft" size="sm" className="mt-4">
+            <a href={contractsHref} data-testid={`${testIdPrefix}-unavailable-back`}>{t("unavailable.back")}</a>
+          </Button>
         </Section>
       </div>
     );
