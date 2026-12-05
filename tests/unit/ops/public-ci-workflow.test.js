@@ -1208,6 +1208,7 @@ unzip() { printf 'unpacked\n'; }
       fieldops: {
         'Run the FieldOps driver journey': gate,
         'Run the Portal sender journeys': '${{ !cancelled() && steps.backend.outcome == \'success\' && ' + gate + ' }}',
+        'Run Console V2 live-readiness and Label Designer': `\${{ !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
       },
     };
     expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))
