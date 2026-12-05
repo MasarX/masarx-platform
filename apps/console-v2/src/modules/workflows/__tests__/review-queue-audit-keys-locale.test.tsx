@@ -7,7 +7,10 @@ import { useI18n } from '@/lib/i18n';
 import { auditChangedKeys } from '@/modules/workflows/review-queue';
 
 type AuditRow = Parameters<typeof auditChangedKeys>[0];
-const CHANGED = { row_old: { status: 'open', priority: 2 }, row_new: { status: 'claimed', assignee: 'user-a' } } as unknown as AuditRow;
+const CHANGED = {
+  row_old: { status: 'open', priority: 2 },
+  row_new: { status: 'claimed', assignee: 'user-a' },
+} as unknown as AuditRow;
 const UNCHANGED = {} as unknown as AuditRow;
 
 function ChangedKeys({ row }: { row: AuditRow }) {

@@ -75,7 +75,9 @@ describe('ShipmentDrawerFooter policy reasons', () => {
   it('keeps the English list in English', async () => {
     renderFooter('en');
     await waitFor(() =>
-      expect(buttonTitles().filter((title) => title?.includes('Allowed statuses: Created, Pending.'))).toHaveLength(3),
+      expect(
+        buttonTitles().filter((title) => title?.includes('Allowed statuses: Created, Pending.')),
+      ).toHaveLength(3),
     );
   });
 });

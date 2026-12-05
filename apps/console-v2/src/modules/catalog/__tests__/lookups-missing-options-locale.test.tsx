@@ -20,7 +20,11 @@ afterEach(() => localStorage.removeItem('console-v2.locale'));
 describe('LookupsModule missing catalog options', () => {
   // Expected values are hand-written literals (QA ruling on #1446), never built with the helper.
   it.each([
-    ['en', 'New definition', 'Seed the owner_role, approval_policy options before creating a new lookup definition.'],
+    [
+      'en',
+      'New definition',
+      'Seed the owner_role, approval_policy options before creating a new lookup definition.',
+    ],
     ['ar', 'تعريف جديد', 'أضف خيارات owner_role وapproval_policy قبل إنشاء تعريف بحث جديد.'],
   ] as const)('%s lists the missing categories in the locale', async (locale, button, expected) => {
     const user = userEvent.setup();
