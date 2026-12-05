@@ -18,7 +18,9 @@ const env = {
 const token = claims => ['synthetic', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'synthetic'].join('.');
 const adminUsersPath = '/auth/v1/admin/users';
 
-function provider({ loseCreate = false, failDelete = false } = {}) {
+const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
+
+function provider({ loseCreate = false, failDelete = false, host = poolerHost } = {}) {
   const userId = randomUUID();
   let user;
   let tenantCreated = false;
@@ -42,7 +44,7 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
       ({ name: role, api_key: token({ role, ref: projectRef }) })));
     if (path.endsWith('/config/database/pooler')) {
-      return Response.json([{ database_type: 'PRIMARY', db_host: ['synthetic', 'pooler', 'supabase', 'com'].join('.') }]);
+      return Response.json([{ database_type: 'PRIMARY', db_host: host }]);
     }
     if (path.endsWith('/admin/users') && request.method === 'POST') {
       const { email, app_metadata } = JSON.parse(request.body);
@@ -156,6 +158,15 @@ test.each([undefined, 'fixture database close'])('reports a failed database clos
   expect(use).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls.at(-1)[1].method).toBe('DELETE');
   expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('rejects a nonregional pooler before opening the synthetic fixture database', async () => {
+  const { fetch, options } = provider({ host: poolerHost.replace('aws-0-fixture', 'nonregional') });
+  const use = jest.fn();
+  await expect(withDevFixture(env, options, use)).rejects.toMatchObject({ code: EXIT.database });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(Client).not.toHaveBeenCalled();
+  expect(use).not.toHaveBeenCalled();
 });
 
 test('cleans up after the fixture consumer fails', async () => {
