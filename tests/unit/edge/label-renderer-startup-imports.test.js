@@ -762,6 +762,7 @@ describe('label renderer structured error logging', () => {
     ['unauthorized storage call', 'auth'],
   ])('drops free-form error text and logs only error_type for %s', (prefix, expectedType) => {
     const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
     const jobId = randomUUID();
     const syntheticPath = ['', 'srv', 'fixture', randomUUID(), 'template.pdf'].join('/');
     const syntheticCred = [
@@ -796,6 +797,7 @@ describe('label renderer structured error logging', () => {
 
   test('omits error_type when logRenderer is called without an error', () => {
     const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
     const jobId = randomUUID();
 
     renderer.api.logRenderer('warn', 'template_snapshot_fallback', { job_id: jobId });
