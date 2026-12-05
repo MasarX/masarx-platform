@@ -38,12 +38,51 @@ describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(readyTypes);
-    expect(workflow.on.merge_group.types).toContain('checks_requested');
+    expect(workflow.on.merge_group.types).toEqual(['checks_requested']);
     expect(workflow.on.push).toBeUndefined();
     expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+  });
+
+  test('cancels only the destroyed merge-group tree, including when GitHub reuses its ref', () => {
+    const cancellation = readWorkflow('merge-group-cancellation.yml');
+    expect(cancellation.on).toEqual({ merge_group: { types: ['destroyed'] } });
+    expect(cancellation.permissions).toEqual({});
+    expect(cancellation.concurrency['cancel-in-progress']).toBe(true);
+    expect(Object.keys(cancellation.jobs)).toEqual(['cancellation-signal']);
+    expect(cancellation.jobs['cancellation-signal'].if).toBe('${{ false }}');
+
+    const group = (definition, event_name, event, run_id) => definition.concurrency.group.replace(
+      /\$\{\{([\s\S]*?)\}\}/g,
+      (_match, expression) => runInNewContext(expression, {
+        github: { event_name, event, run_id },
+        format: (template, ...values) => template.replace(/\{(\d+)\}/g, (_token, index) => values[index]),
+      }, { timeout: 1000 }),
+    );
+    // The same queue ref appeared with two SHAs in runs 47353246569 and 47353443712.
+    const old = {
+      head_ref: 'refs/heads/gh-readonly-queue/main/pr-1815-8ad43a3eab3c170eba54d886851a4819f6ec20ea',
+      head_sha: '52681eae7cc27c0d324d862ed0207ad4bb2eff9f',
+    };
+    const reused = { ...old, head_sha: '80c175bd2cd00a424076495e9fdaf68bf1a9dbc8' };
+    const ciKey = merge_group => group(workflow, 'merge_group', { merge_group }, 10);
+    const cancelKey = (reason, merge_group) => group(cancellation, 'merge_group', { reason, merge_group }, 11);
+    expect(cancelKey('invalidated', old)).toBe(ciKey(old));
+    expect(cancelKey('dequeued', old)).toBe(ciKey(old));
+    expect(cancelKey('invalidated', old)).not.toBe(ciKey(reused));
+    expect(cancelKey('invalidated', old)).not.toBe(ciKey({ ...old, head_ref: `${old.head_ref}-other` }));
+    for (const reason of ['merged', 'unknown', undefined]) {
+      expect(cancelKey(reason, old)).toBe('public-ci-merge_group-11');
+    }
+    for (const incomplete of [{ head_ref: old.head_ref }, { head_sha: old.head_sha }, undefined]) {
+      expect(cancelKey('invalidated', incomplete)).toBe('public-ci-merge_group-11');
+      expect(ciKey(incomplete)).toBe('public-ci-merge_group-10');
+    }
+    expect(group(workflow, 'pull_request', { pull_request: { number: 1815 }, merge_group: old }, 12)).toBe('public-ci-pull_request-1815');
+    expect(group(workflow, 'workflow_dispatch', { merge_group: old }, 13)).toBe('public-ci-workflow_dispatch-13');
+    expect(group(workflow, 'schedule', { merge_group: old }, 14)).toBe('public-ci-schedule-14');
   });
 
   test('reports the unqualified base branch for merge-group payloads', () => {
@@ -479,7 +518,7 @@ unzip() { printf 'unpacked\n'; }
     const baseReads = {
       // The PR cannot change which of its own jobs run.
       'public-ci.yml/append-only/changes': [
-        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||',
+        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then',
       ],
       // The PR cannot change the enforcement of append-only migrations or install policy.
       'public-ci.yml/append-only/Migrations are append-only': [
@@ -806,6 +845,17 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
+    expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
+    const whitespace = jobs.unit.steps.find(step => step.name === 'Check changed-line whitespace');
+    expect(whitespace.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
+    expect(whitespace.run).toBe('git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
+    expect(whitespace['continue-on-error']).toBeUndefined();
+    expect(jobs.unit.steps.indexOf(whitespace)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
+    const format = jobs.unit.steps.find(step => step.name === 'Check changed Console V2 formatting');
+    expect(format.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
+    expect(format['continue-on-error']).toBeUndefined();
+    expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
+    expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
     const affected = { ui: ['ui', 'typecheck'] };
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-base.outputs.base }}',
@@ -1153,7 +1203,12 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
-    expect(summary.env).toMatchObject({ UNIT: '${{ steps.jest_gate.outcome }}', LINT: '${{ steps.lint_run.outcome }}' });
+    expect(summary.env).toMatchObject({
+      UNIT: '${{ steps.jest_gate.outcome }}',
+      WHITESPACE: '${{ steps.whitespace.outcome }}',
+      CONSOLE_V2_FORMAT: '${{ steps.console_v2_format.outcome }}',
+      LINT: '${{ steps.lint_run.outcome }}',
+    });
     expect(jobs['ci-gate'].needs).toContain('unit');
     expect(jobs['ci-gate'].steps[0].run).not.toContain("'unit': ('unit',)");
   });
@@ -1286,6 +1341,7 @@ unzip() { printf 'unpacked\n'; }
     check({}, 0);
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);
+    check({ overrides: { ui: { result: 'skipped' } } }, 1);
     check({ overrides: {
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
@@ -1303,6 +1359,177 @@ unzip() { printf 'unpacked\n'; }
     check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
+    const changed = 'tests/unit/affected.test.js';
+    const selector = 'scripts/ci-hosted/changes.cjs';
+    const git = args => execFileSync('git', args, { cwd: fixture });
+    try {
+      git(['init', '--quiet']);
+      const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
+      fs.mkdirSync(path.join(fixture, path.dirname(selector)), { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '../../..', selector), path.join(fixture, selector));
+      git(['add', '--', selector]);
+      git([...commit, '-m', 'trusted selector base']);
+      fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, changed),
+        "test('fails the affected unit assertion', () => expect(false).toBe(true));\n");
+      git(['add', '--', changed]);
+      git([...commit, '-m', 'affected unit test']);
+
+      const selection = workflow.jobs['append-only'].steps.find(step => step.id === 'changes');
+      const output = path.join(fixture, 'github-output');
+      const selected = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', selection.run], {
+        cwd: fixture,
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', RUNNER_TEMP: fixture, GITHUB_OUTPUT: output },
+      });
+      expect({ status: selected.status, stderr: selected.stderr }).toEqual({ status: 0, stderr: '' });
+      const outputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n')
+        .map(line => line.split('=')));
+      expect(outputs).toMatchObject({ unit: 'true', ui: 'false', typecheck: 'false' });
+
+      const jest = path.resolve(__dirname, '../../../node_modules/jest/bin/jest.js');
+      const failed = spawnSync(process.execPath, [
+        jest, '--config', JSON.stringify({ rootDir: fixture, transform: {} }), '--runInBand',
+        '--runTestsByPath', changed,
+      ], { cwd: fixture, encoding: 'utf8', timeout: 10000 });
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain('fails the affected unit assertion');
+
+      const overrides = {
+        'append-only': { result: 'success', outputs },
+        ui: { result: 'skipped' },
+      };
+      check({ overrides: { ...overrides, unit: { result: 'skipped' } } }, 1);
+      check({ overrides: { ...overrides, unit: { result: failed.status === 0 ? 'success' : 'failure' } } }, 1);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  }, 15000);
+
+  test('reports a trusted selector crash and leaves all light checks enabled', () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-crash-'));
+    const selector = 'scripts/ci-hosted/changes.cjs';
+    const git = args => execFileSync('git', args, { cwd: fixture });
+    const output = path.join(fixture, 'github-output');
+    const summary = path.join(fixture, 'github-summary');
+    try {
+      git(['init', '--quiet']);
+      const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
+      fs.mkdirSync(path.join(fixture, path.dirname(selector)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, selector),
+        "console.log('unit=false'); throw new Error('synthetic selector crash');\n");
+      git(['add', '--', selector]);
+      git([...commit, '-m', 'crashing trusted selector']);
+      git([...commit, '--allow-empty', '-m', 'candidate']);
+      fs.writeFileSync(output, '');
+      const selection = workflow.jobs['append-only'].steps.find(step => step.id === 'changes');
+      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', selection.run], {
+        cwd: fixture,
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', RUNNER_TEMP: fixture,
+          GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain('synthetic selector crash');
+      expect(fs.readFileSync(output, 'utf8')).toBe('');
+      expect(fs.readFileSync(summary, 'utf8')).toContain('Affected selector failed (exit 1); running all light checks.');
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  test('checks PR whitespace and Console V2 formatting against the verified PR base', () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-format-'));
+    const shallow = path.join(fixture, 'shallow');
+    const consoleDir = 'apps/console-v2';
+    const changed = path.join(consoleDir, 'src', 'fixture with spaces.ts');
+    const baseOnly = path.join(consoleDir, 'src', 'base-only.ts');
+    const githubEnv = path.join(fixture, 'github-env');
+    const git = args => execFileSync('git', args, { cwd: fixture });
+    const { steps } = workflow.jobs.unit;
+    const run = (name, base) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', steps.find(step => step.name === name).run], {
+      cwd: shallow,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_ENV: githubEnv,
+        RUNNER_TEMP: fixture,
+        LOCAL_GATE_BASE_SHA: base,
+      },
+    });
+    try {
+      const checkout = steps.find(step => step.uses?.startsWith('actions/checkout@'));
+      expect(checkout.with.ref).toBeUndefined();
+      expect(checkout.with['fetch-depth']).toBe(2);
+      git(['init', '--quiet']);
+      const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
+      const commit = [...identity, 'commit', '--quiet'];
+      git([...commit, '--allow-empty', '-m', 'base']);
+      const eventBase = git(['rev-parse', 'HEAD']).toString().trim();
+      git(['switch', '--quiet', '-c', 'candidate']);
+      fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, changed), 'export const example = "format";\n');
+      git(['add', '--', changed]);
+      git([...commit, '-m', 'unformatted Console V2 change']);
+
+      git(['switch', '--quiet', '--detach', eventBase]);
+      fs.mkdirSync(path.join(fixture, path.dirname(baseOnly)), { recursive: true });
+      fs.writeFileSync(path.join(fixture, baseOnly), 'export const base = "format"; \n');
+      git(['add', '--', baseOnly]);
+      git([...commit, '-m', 'unformatted change already on base']);
+      const mergeBase = git(['rev-parse', 'HEAD']).toString().trim();
+      git([...identity, 'merge', '--quiet', '--no-ff', '-m', 'PR merge', 'candidate']);
+
+      git(['init', '--quiet', shallow]);
+      git(['-C', shallow, 'remote', 'add', 'origin', fixture]);
+      git(['-C', shallow, 'fetch', '--quiet', '--depth=1', 'origin', 'HEAD']);
+      git(['-C', shallow, 'checkout', '--quiet', '--detach', 'FETCH_HEAD']);
+      fs.copyFileSync(path.resolve(__dirname, '../../..', consoleDir, '.prettierrc.json'),
+        path.join(shallow, consoleDir, '.prettierrc.json'));
+      fs.symlinkSync(path.resolve(__dirname, '../../../node_modules'), path.join(shallow, 'node_modules'), 'junction');
+
+      const missingBase = spawnSync('git', ['cat-file', '-e', `${mergeBase}^{commit}`], { cwd: shallow });
+      expect(missingBase.status).not.toBe(0);
+      const resolved = run('Fetch lint base', mergeBase);
+      expect(resolved.status).toBe(0);
+      expect(resolved.stdout).toContain(`Lint base: ${mergeBase}`);
+      const lintEnv = fs.readFileSync(githubEnv, 'utf8');
+      expect(lintEnv).toBe(`LOCAL_GATE_BASE_SHA=${mergeBase}\n`);
+      const lintBase = lintEnv.trim().split('=')[1];
+      const whitespace = run('Check changed-line whitespace', lintBase);
+      expect({ status: whitespace.status, stdout: whitespace.stdout, stderr: whitespace.stderr })
+        .toEqual({ status: 0, stdout: '', stderr: '' });
+
+      const result = run('Check changed Console V2 formatting', lintBase);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('fixture with spaces.ts');
+      expect(result.stderr).toContain('Code style issues found');
+      expect(result.stderr).not.toContain('base-only.ts');
+
+      const staleBase = spawnSync('git', ['cat-file', '-e', `${eventBase}^{commit}`], { cwd: shallow });
+      expect(staleBase.status).not.toBe(0);
+
+      const eventPath = path.join(fixture, 'event.json');
+      fs.writeFileSync(eventPath, JSON.stringify({ pull_request: { base: { sha: eventBase } } }));
+      const managedGrants = spawnSync(process.execPath,
+        [path.resolve(__dirname, '../../../scripts/ops/ci/lint-supabase-managed-grants.js')], {
+          cwd: shallow,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GITHUB_EVENT_PATH: eventPath,
+            LOCAL_GATE_BASE_SHA: lintBase,
+            MANAGED_GRANTS_LINT_MODE: 'changed',
+          },
+        });
+      expect({ status: managedGrants.status, stderr: managedGrants.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(managedGrants.stdout).toContain('OK: 0 changed migrations');
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   test('rejects incomplete or invalid Ui Jest shard reports even when the matrix reports success', () => {

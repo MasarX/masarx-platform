@@ -447,6 +447,11 @@ values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
 replayed catalog's resolver chain and display field sources.
 
+The driver readiness case begins with seeded onboarding prerequisites and a
+blocked health attempt. It submits the fit-to-drive check and matches the saved
+clearance and decision IDs after reload. The artifact captures the reloaded
+readiness view in English and Arabic on desktop and phone in light and dark.
+
 The desktop-light project selects the loader role through More, opens a
 warehouse scan session, and verifies its saved role, device ownership and
 session after reload. The same case captures the active session at desktop

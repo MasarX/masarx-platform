@@ -22,7 +22,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: public-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Match the destruction workflow by ref and SHA because GitHub can reuse a queue ref.
+  group: >-
+    public-ci-${{ github.event_name }}-${{
+      github.event_name == 'merge_group' && github.event.merge_group &&
+      github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
+      format('{0}-{1}', github.event.merge_group.head_ref, github.event.merge_group.head_sha) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -312,12 +318,16 @@ jobs:
           # A missing base helper leaves the full graph enabled during rollout.
           if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
              [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
-             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||
-             ! gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then
             printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
-          printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          if gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+            printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          else
+            printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - *timing_work
       - name: Migrations are append-only
         timeout-minutes: 1
@@ -524,6 +534,22 @@ jobs:
       - name: Report per-file Unit Jest results
         if: always()
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
+      - name: Check changed-line whitespace
+        id: whitespace
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
+      - name: Check changed Console V2 formatting
+        id: console_v2_format
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: |
+          git diff --name-only --no-renames --diff-filter=AMT -z "$LOCAL_GATE_BASE_SHA" HEAD -- \
+            ':(glob)apps/console-v2/src/**/*.ts' ':(glob)apps/console-v2/src/**/*.tsx' \
+            ':(glob)apps/console-v2/src/**/*.css' ':(glob)apps/console-v2/src/**/*.json' \
+            > "$RUNNER_TEMP/console-v2-format-paths"
+          mapfile -d '' -t files < "$RUNNER_TEMP/console-v2-format-paths"
+          if ((${#files[@]})); then
+            node node_modules/prettier/bin/prettier.cjs --check -- "${files[@]}"
+          fi
       - name: Require CI coverage or an active quarantine for every test suite
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
@@ -598,6 +624,8 @@ jobs:
         env:
           UNIT: ${{ steps.jest_gate.outcome }}
           LINT_BASE: ${{ steps.lint_base.outcome }}
+          WHITESPACE: ${{ steps.whitespace.outcome }}
+          CONSOLE_V2_FORMAT: ${{ steps.console_v2_format.outcome }}
           COVERAGE: ${{ steps.suite_coverage.outcome }}
           LOG_BOUNDARY: ${{ steps.log_boundary.outcome }}
           IMPORT_LOCK: ${{ steps.import_lock.outcome }}
@@ -608,10 +636,12 @@ jobs:
         run: |
           printf '### Unit Jest and Lint\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf -- '- %s: %s\n' \
-            'Unit Jest' "$UNIT" 'Fetch lint base' "$LINT_BASE" 'Suite coverage' "$COVERAGE" \
-            'Log boundary' "$LOG_BOUNDARY" 'Edge import lock' "$IMPORT_LOCK" \
-            'Edge preparation' "$EDGE_PREP" 'Label renderer setup' "$EDGE_RUNTIME" \
-            'Label renderer preview' "$EDGE_PREVIEW" 'Lint' "$LINT" >> "$GITHUB_STEP_SUMMARY"
+            'Unit Jest' "$UNIT" 'Fetch lint base' "$LINT_BASE" \
+            'Changed-line whitespace' "$WHITESPACE" 'Console V2 formatting' "$CONSOLE_V2_FORMAT" \
+            'Suite coverage' "$COVERAGE" 'Log boundary' "$LOG_BOUNDARY" \
+            'Edge import lock' "$IMPORT_LOCK" 'Edge preparation' "$EDGE_PREP" \
+            'Label renderer setup' "$EDGE_RUNTIME" 'Label renderer preview' "$EDGE_PREVIEW" \
+            'Lint' "$LINT" >> "$GITHUB_STEP_SUMMARY"
       - *timing_report
     strategy:
       fail-fast: false
