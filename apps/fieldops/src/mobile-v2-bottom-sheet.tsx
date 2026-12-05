@@ -143,23 +143,38 @@ export function MobileV2BottomSheet(
     return () => sub.remove();
   }, [props.visible, props.onClose]);
 
-  // #1364, DESIGN.md section 9: on web the open sheet is a modal overlay.
+  // #1364/#1892, DESIGN.md section 9: on web the open sheet is a modal overlay.
   // Escape closes it through the same path as Android Back, Tab and
-  // Shift+Tab stay inside it, focus moves in on open and returns to the
-  // opening control on close.
+  // Shift+Tab stay inside it, focus moves in on open (preserving focus when a
+  // descendant such as an autoFocus scanner input already holds it) and
+  // returns to the opening control on close.
   const panelRef = React.useRef<React.ComponentRef<typeof Animated.View>>(null);
+  const openerRef = React.useRef<HTMLElement | null>(null);
   const closeFromKeyboard = React.useEffectEvent(() => props.onClose());
+  // Capture the outside control before mounting sheet children so an autoFocus
+  // descendant does not overwrite the close-time restore target.
+  React.useLayoutEffect(() => {
+    if (Platform.OS !== "web" || !props.visible || mounted) return;
+    openerRef.current = document.activeElement as HTMLElement | null;
+  }, [props.visible, mounted]);
   React.useEffect(() => {
     if (Platform.OS !== "web" || !props.visible || !mounted) return undefined;
     const panel = panelRef.current as unknown as HTMLElement | null;
     if (panel === null) return undefined;
-    const opener = document.activeElement as HTMLElement | null;
+    const active = document.activeElement as HTMLElement | null;
+    const alreadyInside = active !== null && active !== panel && panel.contains(active);
+    const savedOpener = openerRef.current;
+    const opener = savedOpener !== null && !panel.contains(savedOpener)
+      ? savedOpener
+      : (!alreadyInside ? active : null);
     const focusables = (): HTMLElement[] =>
       Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (el) => el.tabIndex >= 0 && !el.hasAttribute("disabled"),
       );
     OPEN_WEB_SHEETS.push(panel);
-    (focusables()[0] ?? panel).focus();
+    if (!alreadyInside) {
+      (focusables()[0] ?? panel).focus();
+    }
     const onKeyDown = (event: KeyboardEvent): void => {
       // Only the most recently opened sheet answers the keyboard.
       if (event.defaultPrevented || OPEN_WEB_SHEETS[OPEN_WEB_SHEETS.length - 1] !== panel) return;
@@ -170,10 +185,10 @@ export function MobileV2BottomSheet(
       }
       if (event.key !== "Tab") return;
       const items = focusables();
-      const active = document.activeElement;
-      const inside = active !== panel && active !== null && panel.contains(active);
+      const current = document.activeElement;
+      const inside = current !== panel && current !== null && panel.contains(current);
       const edge = event.shiftKey ? items[0] : items[items.length - 1];
-      if (items.length === 0 || !inside || active === edge) {
+      if (items.length === 0 || !inside || current === edge) {
         event.preventDefault();
         ((event.shiftKey ? items[items.length - 1] : items[0]) ?? panel).focus();
       }
@@ -181,8 +196,12 @@ export function MobileV2BottomSheet(
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      OPEN_WEB_SHEETS.splice(OPEN_WEB_SHEETS.indexOf(panel), 1);
-      if (opener?.isConnected === true) opener.focus();
+      const index = OPEN_WEB_SHEETS.indexOf(panel);
+      if (index >= 0) OPEN_WEB_SHEETS.splice(index, 1);
+      openerRef.current = null;
+      if (opener !== null && !panel.contains(opener) && opener.isConnected === true) {
+        opener.focus();
+      }
     };
   }, [props.visible, mounted]);
 
