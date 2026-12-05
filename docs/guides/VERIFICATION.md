@@ -17,9 +17,11 @@ PLAYWRIGHT_JSON_OUTPUT_FILE="$PWD/test-results/console-v2.json" \
   npm run test:e2e -- --config scripts/ci-hosted/playwright.console-seed.config.cjs --reporter=json
 ```
 
+For a synthetic COD shipment created without a currency, check the stored currency against the global `tenant_currency` setting. When that setting is absent in the test database, verify the currency is null. An explicitly supplied currency should be stored as provided.
+
 ### Console and Portal
 
-Run in the GitHub-hosted PR job, with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
+Run in the GitHub-hosted UI job of the [full suite](../../DELIVERY.md#checks), with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
 
 ```bash
 SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
@@ -29,14 +31,29 @@ SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
 
 ### FieldOps
 
-Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable backend, seed the generated driver accounts and export the web app. Run this in its journey step after that setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
+Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml)
+to start the disposable loopback backend, seed the generated driver accounts and
+export the web app. Run the command below in the journey step after setup.
+The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the
+export. The spec signs in as drivers A and B and uses a separate generated
+driver for failed delivery. Keep the job's backend cleanup step.
 
 ```bash
 FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \
   npm run test:e2e:fieldops -- --reporter=json
 ```
 
-For end-of-route cash, sign a cash drop for a synthetic single-currency route and verify the hand-back checklist reads the counted amount from the signed handover. For a synthetic route with collections in two currencies, open the checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance. For a historical handover without a currency on a mixed route, verify the stored count remains visible separately. For a synthetic collection with no currency on either the action or the shipment, compare `route_cash_totals` from the cash-drop resolver and the end-of-route reconciliation. Both should return the same collected amounts, including a separate entry with a null currency. Repeat with a currency in a different action payload branch that has no collected amount. The collection should still have a null currency. Verify the checklist directs the driver to dispatch to correct it and that the current cash-drop signer refuses to record a handover until the collection has a currency.
+The DEV FieldOps web entry is `/fieldops/` on the configured Console V2 DEV origin. Existing installs need to open the new URL, sign in and reinstall the PWA if used. The [DEV deploy readout](../../scripts/deploy/console-v2-dev.mjs) checks both entry routes, exact asset bytes, MIME and headers, missing-asset status, service-worker scope and offline reload before admitting the version.
+
+The [signed-in DEV qualification and legacy retirement follow-up](https://github.com/MasarX/masarx-platform/issues/1781) tracks the isolated synthetic tenant, two generated drivers, verified teardown and the signed-in deploy readout. Keep the legacy route until the signed-in journey passes on the new DEV host.
+
+For live route ETAs, use a synthetic route whose last open stop is just after midnight in the organization's time zone while its UTC instant is on the previous day. Open Route and Today in English and Arabic. The last stop's ETA on Route and the finish ETA on Today should show the same local time in the app language. On Route, sort by SLA and verify the after-midnight stop follows stops on the previous day. Group by Time window and check that it falls in Morning. Check that a missing or malformed ETA displays a dash and that an invalid display zone shows the localized unavailable label.
+
+For FieldOps COD closeout, open proof of delivery for a synthetic stop with no shipment, payment-policy or global currency. In English and Arabic, verify the COD step shows the amount without a currency and asks the driver to contact dispatch before collecting cash. In the disposable database, complete the synthetic stop and verify that the saved action and route totals preserve the unrecorded currency. Reopen the stop and verify the readback asks the driver to contact dispatch to resolve the missing currency. Repeat with a configured global currency and check that the wizard, saved action, stop readback and route totals use that currency.
+
+For the same stop, check that Route, Today, Map and Tasks use the proof step’s resolved currency, including when a payment policy overrides the shipment currency. With no currency, check the dispatch guidance on Route, Today and Map and that Today and the COD ledger exclude that amount from their totals. Repeat in Arabic and confirm that cash amounts use Arabic-Indic digits.
+
+For end-of-route cash, sign a cash drop for a synthetic single-currency route and verify the hand-back checklist reads the counted amount from the signed handover. For a synthetic route with collections in two currencies, open the checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance. For a historical handover without a currency on a mixed route, verify the stored count remains visible separately. For a synthetic collection with no currency on either the action or the shipment, compare `route_cash_totals` from the cash-drop resolver and the end-of-route reconciliation. Both should return the same collected amounts, including a separate entry with a null currency. Repeat with a currency in a different action payload branch that has no collected amount. The collection should still have a null currency. In English and Arabic, open the COD ledger and cash drop when the route has only this collection. Verify both headers show that the currency is unrecorded. The cash drop shows the collected amount without a currency, and both screens direct the driver to dispatch and block handover. Capture an envelope photo before entering a count and verify it registers with the route and collection stops and with no currency. Verify the stop's cash proof remains linked to the collection. Record the currency in dispatch, refresh the route, and verify the driver can sign the handover. Verify the end-of-route checklist also directs the driver to dispatch and the cash-drop signer refuses to record a handover until the collection has a currency.
 
 Gap: the runners use separate configurations and fixtures, with no single launcher or combined JSON report; tracked in [#1148](https://github.com/MasarX/masarx-platform/issues/1148).
 

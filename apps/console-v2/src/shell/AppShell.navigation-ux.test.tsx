@@ -1,5 +1,14 @@
 import { act } from 'react';
-import { fireEvent, screen } from '@testing-library/react';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+  useLocation,
+  useRouter,
+} from '@tanstack/react-router';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,19 +25,35 @@ vi.mock('@tanstack/react-router', async () => {
   return {
     ...actual,
     Outlet: () => <div data-testid="shell-outlet" />,
-    useLocation: () => ({
-      pathname: routerMocks.pathname,
-      search: routerMocks.search,
-    }),
-    useRouter: () => ({ navigate: routerMocks.navigate }),
+    useLocation: vi.fn(actual.useLocation),
+    useRouter: vi.fn(actual.useRouter),
   };
 });
 
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
+import { resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import { AppShell } from './AppShell';
+
+function createShellRouter(initialEntry = '/') {
+  vi.mocked(useLocation).mockReset();
+  vi.mocked(useRouter).mockReset();
+  const rootRoute = createRootRoute();
+  return createRouter({
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+    routeTree: rootRoute.addChildren([
+      createRoute({ getParentRoute: () => rootRoute, path: '/', component: AppShell }),
+      createRoute({ getParentRoute: () => rootRoute, path: '/network/zones', component: AppShell }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/insights/api-gateway',
+        component: () => <h1>API request intake workspace</h1>,
+      }),
+    ]),
+  });
+}
 
 function paletteRowByLabel(label: string): HTMLElement {
   const row = Array.from(document.querySelectorAll<HTMLElement>('.palette__item')).find(
@@ -43,6 +68,12 @@ describe('AppShell navigation permission UX', () => {
     routerMocks.navigate.mockClear();
     routerMocks.pathname = '/';
     routerMocks.search = '';
+    vi.mocked(useLocation).mockImplementation(() => ({
+      pathname: routerMocks.pathname,
+      search: routerMocks.search,
+      searchStr: routerMocks.search,
+    }) as never);
+    vi.mocked(useRouter).mockImplementation(() => ({ navigate: routerMocks.navigate }) as never);
     window.history.pushState(null, '', '/');
     window.localStorage.setItem('console-v2.nav-pinned', '0');
     vi.spyOn(api, 'getNavigation').mockReturnValue(seedNavigation as never);
@@ -53,6 +84,56 @@ describe('AppShell navigation permission UX', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { columns: [{ key: 'name', label: 'Name' }] },
+    { select: ['id', 'name', 'metadata'] },
+  ])('reads the bookmarked record and displays its configured scalar fields (%j)', async (display) => {
+    const target = resolveLegacyConsoleLocation('/resources/zone_districts', '?id=district-1&detail_open=1')!;
+    routerMocks.pathname = target.to;
+    routerMocks.search = target.search;
+    const read = vi.spyOn(api, 'ui_get_resource_v1').mockResolvedValue({
+      id: 'district-1', name: 'Central district', metadata: { diagnostic: 'Hidden payload' },
+    });
+    vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+      zone_districts: { label: 'Zone district', ...display },
+    });
+
+    renderWithProviders(<AppShell />, { capabilities: ['zones.read'] });
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zone district' });
+    expect(await within(dialog).findByText('Central district')).toBeInTheDocument();
+    expect(read).toHaveBeenCalledWith('zone_districts', 'district-1');
+    expect(dialog).not.toHaveTextContent('Hidden payload');
+  });
+
+  it.each(['Close button', 'Escape'])('dismisses the bookmarked record drawer with %s', async (dismissal) => {
+    const user = userEvent.setup();
+    const target = resolveLegacyConsoleLocation('/resources/zone_districts', '?id=district-1&view=list&filter=active')!;
+    const router = createShellRouter(`${target.to}${target.search}#main`);
+    vi.spyOn(api, 'ui_get_resource_v1').mockResolvedValue({ id: 'district-1', name: 'Central district' });
+    vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+      zone_districts: { label: 'Zone district', columns: [{ key: 'name', label: 'Name' }] },
+    });
+
+    renderWithProviders(<RouterProvider router={router} />, { capabilities: ['zones.read'] });
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zone district' });
+    expect(await within(dialog).findByText('Central district')).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    if (dismissal === 'Escape') await user.keyboard('{Escape}');
+    else await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(router.state.location).toMatchObject({
+      pathname: '/network/zones',
+      searchStr: '?view=list&filter=active',
+      hash: 'main',
+    });
+    expect(router.history.canGoBack()).toBe(false);
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
 
   it('keeps module navigation selectable while disabling missing-capability command actions', async () => {
@@ -204,10 +285,12 @@ describe('AppShell navigation permission UX', () => {
     expect(listSpy).not.toHaveBeenCalledWith('ops_alerts', expect.anything());
   });
 
-  it('persists the collapsed Operate flyout after a domain click', () => {
-    vi.useFakeTimers();
+  it('persists the collapsed Operate flyout without navigating on a domain click', async () => {
+    const user = userEvent.setup();
+    const router = createShellRouter();
+    const navigate = vi.spyOn(router, 'navigate');
 
-    renderWithProviders(<AppShell />, {
+    renderWithProviders(<RouterProvider router={router} />, {
       capabilities: ['all'],
       identity: {
         capabilities: ['all'],
@@ -222,13 +305,16 @@ describe('AppShell navigation permission UX', () => {
       },
     });
 
-    const operateButton = screen.getByRole('button', { name: 'Operate' });
-    fireEvent.click(operateButton);
+    const operateButton = await screen.findByRole('button', { name: 'Operate' });
+    navigate.mockClear();
+    await user.click(operateButton);
 
+    expect(navigate).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe('/');
     expect(screen.getByText('Route plans')).toBeInTheDocument();
     expect(screen.getByText('Dispatch')).toBeInTheDocument();
-    expect(routerMocks.navigate).not.toHaveBeenCalled();
 
+    vi.useFakeTimers();
     fireEvent.mouseLeave(operateButton);
     act(() => {
       vi.advanceTimersByTime(300);
@@ -268,8 +354,9 @@ describe('AppShell navigation permission UX', () => {
 
   it('keeps API request intake reachable from visible External Intake navigation', async () => {
     const user = userEvent.setup();
+    const router = createShellRouter();
     vi.spyOn(api, 'hasConsoleLiveBackend').mockReturnValue(true);
-    renderWithProviders(<AppShell />, {
+    renderWithProviders(<RouterProvider router={router} />, {
       capabilities: ['all'],
       identity: {
         capabilities: ['all'],
@@ -287,8 +374,7 @@ describe('AppShell navigation permission UX', () => {
     await user.click(await screen.findByRole('button', { name: 'External Intake' }));
     await user.click(await screen.findByRole('link', { name: 'API request intake' }));
 
-    expect(routerMocks.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ to: '/insights/api-gateway' }),
-    );
+    expect(await screen.findByRole('heading', { name: 'API request intake workspace' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/insights/api-gateway');
   });
 });

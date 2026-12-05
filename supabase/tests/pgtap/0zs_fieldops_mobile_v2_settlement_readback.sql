@@ -39,7 +39,10 @@ SELECT ok(
   'api resolver grants authenticated only'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid();
@@ -175,14 +178,14 @@ BEGIN
 
   v_resp := api.resolve_fieldops_settlements_v1('driver', jsonb_build_object('limit', 10));
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_resp ? 'settlements'
     AND v_resp ? 'summary'
     AND v_resp ? 'readback',
     'resolver returns settlements, summary, and readback blocks'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     jsonb_array_length(v_resp->'settlements'),
     1,
     'resolver returns only batches visible to the authenticated driver'
@@ -190,48 +193,51 @@ BEGIN
 
   v_row := v_resp->'settlements'->0;
 
-  PERFORM is(
+  RETURN NEXT is(
     v_row->>'id',
     v_batch::text,
     'resolver exposes the driver subject settlement batch'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_row->>'status',
     'locked',
     'resolver projects settlement status'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_row->>'expected_amount',
     '900',
     'resolver projects expected amount from canonical summary view'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_row->>'remitted_amount',
     '875',
     'resolver projects remitted amount from settlement summary metadata'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_row->>'variance_amount',
     '-25',
     'resolver projects collected-minus-expected variance'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_resp#>>'{summary,count}',
     '1',
     'summary count matches visible rows'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_resp#>>'{readback,source}',
     'resolve_fieldops_settlements_v1',
     'readback source identifies the resolver'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT set_config('request.jwt.claim.sub', '', true);
 SELECT set_config('request.jwt.claim.role', 'authenticated', true);

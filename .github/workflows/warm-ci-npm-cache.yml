@@ -11,6 +11,9 @@ name: Warm CI caches
       - scripts/ci-hosted/tasks.cjs
       - .github/actions/ci-workspace-dependencies/action.yml
       - .github/actions/ci-chromium/action.yml
+      - scripts/ci-hosted/chromium-dependencies.cjs
+      - .github/actions/ci-chromium-dependencies/action.yml
+      - .github/actions/ci-verified-cache/action.yml
       - config/ci/deploy-cli-contract.json
       - scripts/edge/verify-label-renderer-preview.cjs
       - scripts/edge/runtime-image-contract.cjs
@@ -23,6 +26,20 @@ name: Warm CI caches
       - scripts/ci-hosted/images.cjs
       - .github/actions/ci-pgtap-image/action.yml
       - .github/actions/ci-pgtap-images/action.yml
+      - apps/fieldops/app.config.ts
+      - apps/fieldops/plugins/**
+      - config/ci/fieldops-android.json
+      - '**/*.gradle'
+      - '**/*.gradle.kts'
+      - '**/gradle.properties'
+      - '**/gradle-wrapper.properties'
+      - '**/gradle.lockfile'
+      - '**/libs.versions.toml'
+      - scripts/ops/mobile/fieldops-android-ci.sh
+      - tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
+      - .github/workflows/fieldops-android-ci.yml
+      - .github/workflows/fieldops-android-detox.yml
+      - .github/actions/fieldops-gradle-cache/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -47,6 +64,8 @@ jobs:
         id: node
         env:
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -57,12 +76,16 @@ jobs:
           save: 'true'
           download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
       - name: Populate the pinned Deno cache
-        if: github.event_name == 'push'
         uses: ./.github/actions/pinned-deno
         with:
           save: 'true'
       - name: Populate the Chromium cache
         uses: ./.github/actions/ci-chromium
+        with:
+          warm: 'true'
+      - name: Populate the verified Chromium dependency cache
+        if: github.event_name == 'push' || github.event_name == 'schedule'
+        uses: ./.github/actions/ci-chromium-dependencies
         with:
           warm: 'true'
 
@@ -91,3 +114,45 @@ jobs:
       - uses: ./.github/actions/ci-pgtap-images
         with:
           warm: 'true'
+
+  warm-fieldops-gradle:
+    # Run after the two existing warming lanes.
+    needs: [warm, warm-pgtap-images]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_BUILD_TOOLS: '36.0.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
+        with:
+          lookup-only: 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        if: &gradle_miss steps.gradle_cache.outputs.cache-hit != 'true'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        if: *gradle_miss
+        with:
+          distribution: temurin
+          java-version: '17.0.21+9'
+      - name: Install locked dependencies and Android toolchain
+        if: *gradle_miss
+        run: bash scripts/ops/mobile/fieldops-android-ci.sh install
+      - name: Populate Gradle dependencies with the Detox fixture build
+        if: *gradle_miss
+        env:
+          FIELDOPS_DETOX_APK_DIR: ${{ runner.temp }}/warm-fieldops-apks
+        run: |
+          export NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS
+          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS=$(jq -er .package_name config/ci/fieldops-android.json)
+          bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh --warm-cache
+      - uses: ./.github/actions/fieldops-gradle-cache
+        if: *gradle_miss
+        with:
+          save-key: ${{ steps.gradle_cache.outputs.cache-key }}

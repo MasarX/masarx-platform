@@ -28,6 +28,7 @@ import {
   MOBILE_V2_PREVIEW_INCIDENT_TYPES,
   MOBILE_V2_PREVIEW_ROUTE,
   MOBILE_V2_PREVIEW_TODAY,
+  buildMobileV2PreviewToday,
 } from "../../../apps/fieldops/src/fixtures";
 
 const SRC = resolve(__dirname, "../../../apps/fieldops/src");
@@ -137,8 +138,8 @@ function routeStop(overrides: Partial<MobileV2RouteStop> & Pick<MobileV2RouteSto
 const LIVE_ROWS: ReadonlyArray<MobileV2RouteStop> = [
   routeStop({ id: "stop:00000000-0000-4000-8000-000000000001", seq: 1, status: "done", cod: 90 }),
   routeStop({ id: "stop:00000000-0000-4000-8000-000000000002", seq: 2, status: "failed" }),
-  routeStop({ id: "stop:00000000-0000-4000-8000-000000000003", seq: 3, status: "current", sla: "11:30", cod: 120, fragile: true }),
-  routeStop({ id: "stop:00000000-0000-4000-8000-000000000004", seq: 4, status: "sla", sla: "12:10", cod: 30 }),
+  routeStop({ id: "stop:00000000-0000-4000-8000-000000000003", seq: 3, status: "current", sla: "11:30", cod: 120, codCurrency: "AED", fragile: true }),
+  routeStop({ id: "stop:00000000-0000-4000-8000-000000000004", seq: 4, status: "sla", sla: "12:10", cod: 30, codCurrency: "AED" }),
 ];
 
 const RAW_TASK = {
@@ -160,7 +161,7 @@ const RAW_TASK = {
 
 describe("FieldOps Today live read (#600 slice 4)", () => {
   test("the live projection counts the route rows and uses no fixture value", () => {
-    const today = projectMobileV2TodaySummary(LIVE_ROWS, "AED");
+    const today = projectMobileV2TodaySummary(LIVE_ROWS);
     expect(today).toMatchObject({
       done: 1,
       failed: 1,
@@ -179,13 +180,14 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
       address: "Test Address 3",
       sla: "11:30",
       cod: 120,
+      codCurrency: "AED",
       fragile: true,
     });
     expect(today.activeStop?.parcels).toBeUndefined();
   });
 
   test("a valid empty route is a real empty day: zeros, no active stop, no ETA", () => {
-    expect(projectMobileV2TodaySummary([], "SAR")).toEqual({
+    expect(projectMobileV2TodaySummary([])).toEqual({
       done: 0,
       total: 0,
       pending: 0,
@@ -194,7 +196,7 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
       etaFinish: "",
       distanceKm: null,
       codExpected: 0,
-      codCurrency: "SAR",
+      codCurrency: null,
       activeStop: null,
     });
   });
@@ -267,7 +269,7 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
     const envelope = await query.queryFn();
     expect(calls).toEqual(["resolve_fieldops_tasks_v1"]);
     expect(envelope.rows.map((r) => r.id)).toEqual(LIVE_ROUTE_TASKS.map((t) => t.task_id));
-    expect(envelope.today).toEqual(projectMobileV2TodaySummary(envelope.rows, envelope.currency));
+    expect(envelope.today).toEqual(projectMobileV2TodaySummary(envelope.rows));
     await expect(liveRouteQuery([{ junk: true }]).query.queryFn()).rejects.toThrow(/resolve_fieldops_tasks_v1 malformed payload/);
   });
 
@@ -332,7 +334,6 @@ function routeFixture(): MobileV2RouteEnvelope {
     routeId: null,
     routeRunId: null,
     manifestSummary: null,
-    currency: MOBILE_V2_PREVIEW_ROUTE.currency,
     today: MOBILE_V2_PREVIEW_TODAY,
   };
 }
@@ -340,15 +341,15 @@ function routeFixture(): MobileV2RouteEnvelope {
 describe("FieldOps route currency, density and showcase-only defaults (#600 slice 4)", () => {
   const preview = readFileSync(resolve(SRC, "mobile-v2-preview-screen.tsx"), "utf8");
 
-  test("route currency comes from the live task, else the app default SAR", () => {
+  test("route currency comes from the live task and stays unrecorded when absent", () => {
     const task = parseMobileV2Task(RAW_TASK);
     const aed = parseMobileV2Task({ ...RAW_TASK, meta: { cod_currency: "AED" } });
     expect(task).not.toBeNull();
     expect(aed).not.toBeNull();
-    expect(deriveMobileV2TaskCodCurrency(task!)).toBe("SAR");
+    expect(deriveMobileV2TaskCodCurrency(task!)).toBeNull();
     expect(deriveMobileV2TaskCodCurrency(aed!)).toBe("AED");
     expect(preview).not.toContain("currency={MOBILE_V2_PREVIEW_ROUTE.currency}");
-    expect(preview.split("currency={routeRpc.data?.currency}")).toHaveLength(3);
+    expect(preview).not.toContain("currency={routeRpc.data?.currency}");
   });
 
   test("live density starts from the driver's display preference and follows one that loads later", () => {
@@ -422,7 +423,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
   test("Today: the live projection shows dashes and live values, never fixture values", () => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
-    const text = collectText(MobileV2TodayScreen({ theme: THEME, blockers: [], ...projectMobileV2TodaySummary(LIVE_ROWS, "SAR") }));
+    const text = collectText(MobileV2TodayScreen({ theme: THEME, blockers: [], ...projectMobileV2TodaySummary(LIVE_ROWS) }));
     expect(text).toContain("Test Recipient 3");
     expect(text).toContain("—");
     expect(text).not.toContain(MOBILE_V2_PREVIEW_TODAY.etaFinish);
@@ -431,12 +432,18 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
     expect(text).not.toContain("× parcel");
   });
 
-  test("Today: the showcase still renders the fixture", () => {
+  test.each([
+    ["en", "3:42 PM", "2:00 PM", `${MOBILE_V2_PREVIEW_TODAY.distanceKm} km`],
+    // The Arabic distance is left out: its digits are tracked in #1754.
+    ["ar", "٣:٤٢ م", "٢:٠٠ م", null],
+  ] as const)("Today: the showcase renders the fixture in %s", (locale, finish, active, distance) => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
-    const text = collectText(MobileV2TodayScreen({ theme: THEME, ...MOBILE_V2_PREVIEW_TODAY }));
-    expect(text).toContain(MOBILE_V2_PREVIEW_TODAY.etaFinish);
-    expect(text).toContain(`${MOBILE_V2_PREVIEW_TODAY.distanceKm} km`);
+    const fixture = buildMobileV2PreviewToday(locale, "UTC");
+    const text = collectText(MobileV2TodayScreen({ theme: THEME, locale, ...fixture }));
+    expect(text).toContain(finish);
+    expect(text).toContain(active);
+    if (distance !== null) expect(text).toContain(distance);
     expect(text).toContain(MOBILE_V2_PREVIEW_TODAY.activeStop!.customer);
   });
 

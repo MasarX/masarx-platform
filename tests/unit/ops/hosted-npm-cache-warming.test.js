@@ -33,6 +33,9 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         'scripts/ci-hosted/tasks.cjs',
         '.github/actions/ci-workspace-dependencies/action.yml',
         '.github/actions/ci-chromium/action.yml',
+        'scripts/ci-hosted/chromium-dependencies.cjs',
+        '.github/actions/ci-chromium-dependencies/action.yml',
+        '.github/actions/ci-verified-cache/action.yml',
         'config/ci/deploy-cli-contract.json',
         'scripts/edge/verify-label-renderer-preview.cjs',
         'scripts/edge/runtime-image-contract.cjs',
@@ -45,6 +48,20 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         'scripts/ci-hosted/images.cjs',
         '.github/actions/ci-pgtap-image/action.yml',
         '.github/actions/ci-pgtap-images/action.yml',
+        'apps/fieldops/app.config.ts',
+        'apps/fieldops/plugins/**',
+        'config/ci/fieldops-android.json',
+        '**/*.gradle',
+        '**/*.gradle.kts',
+        '**/gradle.properties',
+        '**/gradle-wrapper.properties',
+        '**/gradle.lockfile',
+        '**/libs.versions.toml',
+        'scripts/ops/mobile/fieldops-android-ci.sh',
+        'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
+        '.github/workflows/fieldops-android-ci.yml',
+        '.github/workflows/fieldops-android-detox.yml',
+        '.github/actions/fieldops-gradle-cache/action.yml',
         warmFile,
       ],
     },
@@ -71,15 +88,47 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   expect(saveWorkspace.if).toContain("inputs.save == 'true'");
 });
 
-test('warms the verified Deno archive on pushes to main', () => {
+test('warms the verified Deno archive from main on push, schedule, and dispatch', () => {
   const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
   const writer = workflow.jobs.warm;
   expect(writer.if).toBe("github.ref == 'refs/heads/main'");
   expect(writer.steps.find(step => step.name === 'Populate the pinned Deno cache')).toEqual({
     name: 'Populate the pinned Deno cache',
-    if: "github.event_name == 'push'",
     uses: './.github/actions/pinned-deno',
     with: { save: 'true' },
+  });
+});
+
+test('warms Chromium system packages only on a main push or schedule', () => {
+  const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+  const deploy = yaml.parse(read('.github/workflows/deploy.yml'));
+  const writer = workflow.jobs.warm;
+  const setup = './.github/actions/ci-chromium-dependencies';
+  expect(writer.if).toBe("github.ref == 'refs/heads/main'");
+  expect(writer.steps.find(step => step.uses === setup)).toEqual({
+    name: 'Populate the verified Chromium dependency cache',
+    if: "github.event_name == 'push' || github.event_name == 'schedule'",
+    uses: setup,
+    with: { warm: 'true' },
+  });
+  const readers = Object.values(deploy.jobs).flatMap(job => job.steps ?? [])
+    .filter(step => step.name === 'Install lockfile-selected Chromium');
+  expect(readers).toHaveLength(5);
+  for (const reader of readers) {
+    expect(reader.uses).toBe(setup);
+    expect(reader.with).toBeUndefined();
+  }
+  const action = yaml.parse(read(setup + '/action.yml'));
+  expect(action.inputs.warm.default).toBe('false');
+  const [plan, cache] = action.runs.steps;
+  expect(plan.run).toBe('node scripts/ci-hosted/chromium-dependencies.cjs plan');
+  expect(cache.uses).toBe('./.github/actions/ci-verified-cache');
+  expect(cache.with).toEqual({
+    path: '${{ runner.temp }}/chromium-debs',
+    key: '${{ steps.deps.outputs.key }}',
+    run: 'node scripts/ci-hosted/chromium-dependencies.cjs install',
+    warm: '${{ inputs.warm }}',
+    'lookup-only': '${{ inputs.warm }}',
   });
 });
 
@@ -101,14 +150,21 @@ test('database jobs restore every applicable pin before setup and only main push
   const action = './.github/actions/ci-pgtap-images';
   const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
   const warmer = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml')).jobs['warm-pgtap-images'];
-  for (const id of ['database-build', 'database-pgtap']) {
+  for (const id of ['database-build', 'database-replay-build', 'database-pgtap']) {
     const job = jobs[id];
     const restore = job.steps.findIndex(step => step.uses === action);
     expect(restore).toBeGreaterThan(-1);
     expect(restore).toBeLessThan(job.steps.findIndex(step => step.id === 'qualification'));
-    expect(job.steps[restore].with).toEqual(id === 'database-build' ? { integration: 'false' } : undefined);
+    expect(job.steps[restore].with).toEqual(id === 'database-pgtap'
+      ? undefined : { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' });
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
+  expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
+    "${{ github.event_name != 'pull_request' }}",
+  );
+  expect(jobs['database-replay-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
+    "${{ github.event_name != 'pull_request' }}",
+  );
   expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
   const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   expect(warmer.if).toContain(trusted);
@@ -129,4 +185,46 @@ test('database jobs restore every applicable pin before setup and only main push
   expect(save.if).toContain("steps.fill.outcome == 'success'");
   expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
   expect(save.with).toEqual({ path: restore.with.path, key: restore.with.key });
+});
+
+test('warms one checksummed Gradle dependency cache on main pushes and restores it before both builds', () => {
+  const action = './.github/actions/fieldops-gradle-cache';
+  const parse = file => yaml.parse(read(file));
+  const warm = parse('.github/workflows/warm-ci-npm-cache.yml').jobs['warm-fieldops-gradle'];
+  const android = parse('.github/workflows/fieldops-android-ci.yml').jobs.build;
+  const detox = parse('.github/workflows/fieldops-android-detox.yml').jobs;
+  const restoreAt = job => job.steps.findIndex(step => step.uses === action);
+  const buildAt = job => job.steps.findIndex(step => step.name?.startsWith('Build'));
+  for (const job of [android, detox['fixture-detox']]) {
+    expect(restoreAt(job)).toBeGreaterThanOrEqual(0);
+    expect(restoreAt(job)).toBeLessThan(buildAt(job));
+    expect(job.steps.filter(step => step.uses === action)).toHaveLength(1);
+    expect(job.steps[restoreAt(job)].if).toBeUndefined();
+  }
+  expect(restoreAt(detox.detox)).toBe(-1);
+  const build = detox['fixture-detox'].steps[buildAt(detox['fixture-detox'])];
+  expect(build.env.FIELDOPS_GRADLE_CACHE_HIT).toBe('${{ steps.gradle_cache.outputs.cache-hit }}');
+  const buildScript = read('tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh');
+  expect(buildScript).toContain('if [[ "${FIELDOPS_GRADLE_CACHE_HIT:-}" == true ]]; then\n  gradle_args+=(--offline)');
+  const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  expect(warm.if).toContain(trusted);
+  expect(warm.steps[restoreAt(warm)].with).toEqual({ 'lookup-only': 'true' });
+  expect(warm.steps.at(-2).run).toContain('build-fixture-apks.sh --warm-cache');
+  expect(warm.steps.at(-1)).toEqual({
+    uses: action,
+    if: "steps.gradle_cache.outputs.cache-hit != 'true'",
+    with: { 'save-key': '${{ steps.gradle_cache.outputs.cache-key }}' },
+  });
+
+  const { steps } = parse(action + '/action.yml').runs;
+  const [scope, restore, verify, checksum, save] = steps;
+  expect(scope.run).toContain('caches/modules-2,wrapper/dists,cache.sha256');
+  expect(restore.with.path).toBe('${{ steps.scope.outputs.paths }}');
+  expect(restore.with.key).toContain("hashFiles('package-lock.json', '.nvmrc'");
+  expect(restore.with['restore-keys']).toBeUndefined();
+  expect(restore.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
+  expect(verify.run).toContain('sha256sum --check --strict --quiet cache.sha256');
+  expect(checksum.if).toContain(trusted);
+  expect(save.if).toBe("steps.checksum.outcome == 'success'");
+  expect(save.with).toEqual({ path: restore.with.path, key: '${{ inputs.save-key }}' });
 });

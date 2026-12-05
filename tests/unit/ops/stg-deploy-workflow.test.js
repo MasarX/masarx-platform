@@ -25,30 +25,119 @@ function runPython(step, env, directory) {
   });
 }
 
-test('release candidate pushes and exact-SHA dispatches share the serialized staging caller', () => {
+test('only numbered candidate pushes can enter the serialized staging lifecycle', () => {
   expect(staging.on).toEqual({
-    push: { tags: ['v*-rc.*'] },
-    workflow_dispatch: { inputs: { expected_sha: expect.objectContaining({ type: 'string', required: true }) } },
+    push: { tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+'] },
   });
   expect(staging.permissions).toEqual({ contents: 'read' });
-  expect(staging.jobs).toEqual({
-    verify: {
-      permissions: { contents: 'read', checks: 'read', actions: 'read' },
-      uses: './.github/workflows/verify-release-tag.yml',
-      with: { candidate_only: true },
-    },
-    deploy: {
-      needs: 'verify',
-      permissions: { actions: 'read', checks: 'read', contents: 'read' },
-      concurrency: { group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' },
-      uses: './.github/workflows/deploy.yml',
-      with: { environment: 'stg', mode: 'deploy', expected_sha: '${{ inputs.expected_sha }}' },
-    },
-    'qualify-landing': expect.objectContaining({
-      needs: 'deploy',
-      permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
-    }),
+  expect(staging.concurrency).toEqual({ group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' });
+  const verifier = parse(readFileSync(resolve(root, '.github/workflows/verify-release-tag.yml'), 'utf8'));
+  const verify = staging.jobs.admit.steps.find(step => step.id === 'verify');
+  expect(verify).toMatchObject({
+    env: { GH_TOKEN: '${{ github.token }}', CANDIDATE_ONLY: 'true' },
+    run: 'bash scripts/deploy/verify-release-tag.sh',
   });
+  expect(verify.run).toBe(verifier.jobs.verify.steps.find(step => step.id === 'verify').run);
+  expect(staging.jobs.admit.permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
+  expect(staging.jobs.deploy).toEqual({
+    needs: ['admit', 'reset'],
+    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    uses: './.github/workflows/deploy.yml',
+    with: {
+      environment: 'stg',
+      mode: 'deploy',
+      expected_sha: '${{ needs.admit.outputs.sha }}',
+      stg_database_binding: '${{ needs.admit.outputs.target }}',
+    },
+  });
+  expect(staging.jobs['qualify-landing']).toMatchObject({
+    needs: 'deploy',
+    permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
+  });
+});
+
+test('validates replay inputs before recording the wipe obligation and before mutation', () => {
+  const { admit, reset } = staging.jobs;
+  expect(admit.needs).toBeUndefined();
+  expect(admit.environment).toEqual({ name: 'stg', deployment: false });
+  expect(admit.steps.map(step => step.run).filter(Boolean)).toEqual([
+    'bash scripts/deploy/verify-release-tag.sh',
+    'node scripts/deploy/apply-guard.cjs',
+    'node scripts/deploy/stg-database.cjs bind',
+    'bash scripts/deploy/stg-database.sh install',
+    'bash scripts/deploy/stg-database.sh previous',
+    'bash scripts/deploy/stg-database.sh prepare\nbash scripts/deploy/stg-database.sh preflight\n',
+    'node scripts/deploy/stg-database.cjs open',
+  ]);
+  expect(admit.outputs).toEqual({
+    sha: '${{ steps.verify.outputs.sha }}',
+    target: '${{ steps.target.outputs.binding }}',
+    receipt: '${{ steps.receipt.outputs.id }}',
+    baseline: '${{ steps.baseline.outputs.sha }}',
+  });
+  expect(admit.permissions.deployments).toBe('write');
+  expect(reset.needs).toBe('admit');
+  expect(reset.environment).toEqual(admit.environment);
+  expect(reset.steps.find(step => step.env?.STG_BASELINE_SHA)).toMatchObject({
+    env: { STG_BASELINE_SHA: '${{ needs.admit.outputs.baseline }}' },
+    run: expect.stringContaining('bash scripts/deploy/stg-database.sh previous'),
+  });
+  expect(reset.steps.map(step => step.run).slice(-3)).toEqual([
+    'bash scripts/deploy/stg-database.sh prepare',
+    'bash scripts/deploy/stg-database.sh reset',
+    'bash scripts/deploy/stg-database.sh replay',
+  ]);
+  expect(deploy.env.STG_DATABASE_BINDING).toBe('${{ inputs.stg_database_binding }}');
+  expect(deploy.run).toContain('node scripts/deploy/stg-database.cjs verify');
+  expect(deploy.run.indexOf('node scripts/deploy/stg-database.cjs verify')).toBeLessThan(deploy.run.indexOf('link --project-ref'));
+  expect(deploy.run.indexOf('db push --linked --yes')).toBeLessThan(deploy.run.indexOf('functions deploy'));
+});
+
+test('runs backup after qualification and attempts wipe even when the reset runner publishes no outputs', () => {
+  const { admit, reset, wipe, 'backup-restore': backup } = staging.jobs;
+  expect(backup).toEqual({
+    needs: ['admit', 'qualify-landing'],
+    uses: './.github/workflows/stg-backup.yml',
+    with: { expected_sha: '${{ needs.admit.outputs.sha }}', stg_database_binding: '${{ needs.admit.outputs.target }}' },
+  });
+  expect(reset.outputs).toBeUndefined();
+  expect(wipe.needs).toEqual(['admit', 'reset', 'deploy', 'qualify-landing', 'backup-restore']);
+  expect(wipe.if).toBe("${{ always() && needs.admit.outputs.receipt != '' }}");
+  expect(wipe.environment).toEqual(admit.environment);
+  expect(wipe.steps.at(-2)).toMatchObject({
+    if: "${{ always() && steps.link.outcome == 'success' }}",
+    env: { STG_DATABASE_BINDING: '${{ needs.admit.outputs.target }}', STG_CLEANUP_ID: '${{ needs.admit.outputs.receipt }}' },
+    run: 'bash scripts/deploy/stg-database.sh wipe',
+  });
+  expect(wipe.steps.at(-1)).toMatchObject({
+    if: 'always()',
+    env: { WIPE_OUTCOME: '${{ steps.wipe.outcome }}' },
+    run: expect.stringContaining('GITHUB_STEP_SUMMARY'),
+  });
+});
+
+test('requires signed-in and tracking journeys for staging and binds the Console V2 fixture', () => {
+  const job = workflow.jobs['stg-release-journeys'];
+  expect(job.environment).toEqual({ name: 'stg', deployment: false });
+  expect(job.needs).toEqual(['console', 'console-v2-stg', 'portal', 'landing-stg', 'ingress']);
+  expect(job['continue-on-error']).toBeUndefined();
+  expect(job.steps.at(-1)).toMatchObject({
+    id: 'verify-journeys',
+    env: {
+      STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}',
+      CONSOLE_PREVIEW_ORIGIN: '${{ needs.console.outputs.preview_origin }}',
+      PORTAL_PREVIEW_ORIGIN: '${{ needs.portal.outputs.preview_origin }}',
+      LANDING_URL: "${{ needs['landing-stg'].outputs.url }}",
+    },
+    run: 'node scripts/ci-hosted/stg-journeys.mjs',
+  });
+  expect(summary.needs).toContain('stg-release-journeys');
+  expect(job.outputs.staging_healthy).toBe("${{ steps.verify-journeys.outcome == 'success' }}");
+  expect(workflow.jobs['console-v2-stg'].env).toMatchObject({
+    NEXT_PUBLIC_SUPABASE_URL: '${{ vars.NEXT_PUBLIC_SUPABASE_URL }}',
+    STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}',
+  });
+  expect(workflow.jobs['console-v2'].env).not.toHaveProperty('STG_DATABASE_BINDING');
 });
 
 test('reuses deploy jobs with a target environment and the release evidence permission', () => {
@@ -56,6 +145,7 @@ test('reuses deploy jobs with a target environment and the release evidence perm
     environment: { type: 'string', required: true },
     mode: { type: 'string', default: 'deploy' },
     expected_sha: { type: 'string' },
+    stg_database_binding: { type: 'string' },
   });
   expect(database.permissions.checks).toBe('read');
   for (const name of deployJobs) {
@@ -125,7 +215,7 @@ test.each([
         if (status === 1) {
           expect(result.stdout).toContain(`::error::${name} is not configured for staging.`);
         } else {
-          expect(result.stdout).toBe(configured === 'false' ? `::notice::${name} skipped: not configured\n` : '');
+          expect(result.stdout).toBe(configured === 'false' && name !== 'database' ? `::notice::${name} skipped: not configured\n` : '');
         }
       }
     } finally {
@@ -314,8 +404,9 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     for (const file of ['wrangler.toml', 'src/index.mjs']) {
       copyFileSync(join(root, worker, file), join(directory, worker, file));
     }
-    const stgConfig = readFileSync(join(directory, worker, 'wrangler.toml'), 'utf8')
-      .split('[env.stg]')[1].split('[env.stg.vars]')[0];
+    const configPath = join(directory, worker, 'wrangler.toml');
+    const source = readFileSync(configPath, 'utf8');
+    const stgConfig = source.split('[env.stg]')[1].split('[env.stg.vars]')[0];
     expect(stgConfig).not.toMatch(/\b(?:route|routes)\s*=/);
 
     const refs = { dev: 'd'.repeat(20), stg: 's'.repeat(20) };
@@ -341,6 +432,17 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
       expect(existsSync(join(directory, worker, 'deploy.json'))).toBe(false);
     }
 
+    for (const triggers of ['', '[triggers]\ncrons = []\n']) {
+      writeFileSync(configPath, source.replace(/\[triggers\][\s\S]*?(?=\n\[vars\])/, triggers));
+      for (const target of ['dev', 'stg']) {
+        const result = runPython(prepare, prepareEnv(target), directory);
+        expect(result.status).toBe(1);
+        expect(result.stderr.trim()).toBe('::error::Ingress deployment requires a non-empty triggers.crons configuration.');
+        expect(existsSync(join(directory, worker, 'deploy.json'))).toBe(false);
+      }
+    }
+    writeFileSync(configPath, source);
+
     const render = target => {
       const result = runPython(prepare, prepareEnv(target), directory);
       expect(result.stderr).toBe('');
@@ -350,6 +452,8 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     const dev = render('dev');
     const stg = render('stg');
     expect(stg).toMatchObject({ name: `${dev.name.slice(0, -4)}-stg`, workers_dev: true, preview_urls: false });
+    expect(stg.triggers).toEqual({ crons: ['* * * * *'] });
+    expect(dev.triggers).toEqual(stg.triggers);
     expect(stg).not.toHaveProperty('routes');
     expect(stg).not.toHaveProperty('route');
     expect(stg.vars).toEqual({
@@ -362,21 +466,24 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
 
     expect(prepare.env.NEXT_PUBLIC_SUPABASE_URL).toBe('${{ vars.NEXT_PUBLIC_SUPABASE_URL }}');
     const origin = `https://${stg.name}.account.workers.dev`;
+    const schedules = stg.triggers.crons.map(cron => `schedule: ${cron}`);
     const record = { type: 'deploy', worker_name: stg.name };
     const receipt = join(directory, 'ingress-deploy.ndjson');
     const output = join(directory, 'publish');
     const publishEnv = { GITHUB_OUTPUT: output };
     for (const targets of [
-      [`https://abc-${stg.name}.account.workers.dev`],
-      [origin, 'https://ingress.example.test'],
+      [`https://abc-${stg.name}.account.workers.dev`, ...schedules],
+      [origin, ...schedules, 'https://ingress.example.test'],
+      [origin],
+      [origin, 'schedule: 0 * * * *'],
     ]) {
       writeFileSync(receipt, JSON.stringify({ ...record, targets }));
       const refused = runPython(publish, publishEnv, directory);
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain('Wrangler staging targets must contain only the Worker workers.dev URL.');
+      expect(refused.stderr).toContain('Wrangler staging targets must match the Worker workers.dev URL and configured schedules.');
     }
 
-    writeFileSync(receipt, JSON.stringify({ ...record, targets: [origin] }));
+    writeFileSync(receipt, JSON.stringify({ ...record, targets: [origin, ...schedules] }));
     const published = runPython(publish, publishEnv, directory);
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);

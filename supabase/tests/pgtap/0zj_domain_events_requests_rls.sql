@@ -3,7 +3,10 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(8);
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org1 UUID := gen_random_uuid();
   v_org2 UUID := gen_random_uuid();
@@ -95,8 +98,8 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_tenant::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org1), 4, 'tenant sees org1 requests');
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org2), 0, 'tenant cannot see org2 requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org1), 4, 'tenant sees org1 requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org2), 0, 'tenant cannot see org2 requests');
 
   EXECUTE 'RESET ROLE';
 
@@ -104,9 +107,9 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_client::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events), 2, 'client scope sees scoped requests');
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events WHERE payload->>'client_id' = v_client_b::text), 0, 'client scope cannot see other client requests');
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events WHERE NOT (payload ? 'client_id') AND NOT (payload ? 'sender_id')), 0, 'client scope cannot see org-only requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events), 2, 'client scope sees scoped requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events WHERE payload->>'client_id' = v_client_b::text), 0, 'client scope cannot see other client requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events WHERE NOT (payload ? 'client_id') AND NOT (payload ? 'sender_id')), 0, 'client scope cannot see org-only requests');
 
   EXECUTE 'RESET ROLE';
 
@@ -114,7 +117,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_sender::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events), 2, 'sender scope sees sender requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events), 2, 'sender scope sees sender requests');
 
   EXECUTE 'RESET ROLE';
 
@@ -122,11 +125,14 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_platform::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org1), 4, 'platform sees org1 requests');
-  PERFORM is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org2), 1, 'platform sees other org requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org1), 4, 'platform sees org1 requests');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM domain_events WHERE organization_id = v_org2), 1, 'platform sees other org requests');
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

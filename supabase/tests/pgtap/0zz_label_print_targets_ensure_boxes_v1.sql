@@ -7,7 +7,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(3);
 
-DO $do$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $do$
 DECLARE
   v_org UUID := 'fb1951b2-e6c0-4f1e-9fdf-858e68a9ad01'::uuid;
   v_client UUID := 'ea0179c0-d065-4860-b7d8-bde7b867b8d3'::uuid;
@@ -54,13 +57,13 @@ BEGIN
     jsonb_build_array(jsonb_build_object('shipment_id', v_shipment))
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_result#>>'{counts,expected}',
     '1',
     'label target resolver reports one printable box target'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipment_boxes sb
@@ -73,11 +76,14 @@ BEGIN
     'label target resolver creates the missing shipment box from shipment.box_count'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_path_exists(v_result, '$.targets[*] ? (@.shipment_id == "f1d82f01-f2c2-4a21-8d1c-b6d7f7b88031" && @.box_number == 1)'),
     'label target resolver returns the created box as a printable target'
   );
-END $do$;
+END;
+$do$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

@@ -39,7 +39,10 @@ SELECT ok(
   'recurring shipment template includes shipment_create'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -128,7 +131,7 @@ BEGIN
     )->>'workflow_schedule_trigger_id'
   )::uuid INTO v_client_trigger;
 
-  PERFORM ok(v_client_trigger IS NOT NULL, 'client_admin can create recurring shipment schedule');
+  RETURN NEXT ok(v_client_trigger IS NOT NULL, 'client_admin can create recurring shipment schedule');
 
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -143,8 +146,8 @@ BEGIN
     FROM public.workflow_schedule_triggers wst
    WHERE wst.id = v_client_trigger;
 
-  PERFORM is(v_client_context->>'client_id', v_client::text, 'client scope auto-fills client_id');
-  PERFORM ok(
+  RETURN NEXT is(v_client_context->>'client_id', v_client::text, 'client scope auto-fills client_id');
+  RETURN NEXT ok(
     v_client_context->>'idempotency_key' = public.workflow_schedule_trigger_run_key_v1(v_client_trigger, (SELECT next_run_at FROM public.workflow_schedule_triggers WHERE id = v_client_trigger)),
     'automatic schedule context includes deterministic idempotency key'
   );
@@ -198,12 +201,12 @@ BEGIN
     FROM public.workflow_schedule_triggers wst
    WHERE wst.id = v_sender_trigger;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_manual_context->>'idempotency_key' IS NULL,
     'manual schedule runs do not pin automatic idempotency keys'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_sender_context->>'sender_id' = v_sender::text
     AND v_sender_context->>'client_id' = v_client::text
     AND v_sender_context->>'tracking_scope_type' = 'sender',
@@ -214,7 +217,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_sender_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$ SELECT public.ui_run_workflow_schedule_trigger_v1('%s'::uuid); $sql$,
       v_client_trigger
@@ -224,7 +227,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

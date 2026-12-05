@@ -65,7 +65,7 @@ describe('Communications reply disambiguation (Dialog360)', () => {
       }
       if (delayMs > 0) {
         // Allow async queue workers to persist decision/session state between progress ticks.
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop, no-restricted-syntax -- Pace the bounded retry after a transient workflow reply error.
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     }

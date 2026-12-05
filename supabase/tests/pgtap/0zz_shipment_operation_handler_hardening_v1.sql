@@ -4,7 +4,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(20);
 
-DO $block$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $block$
 DECLARE
   v_org_id UUID := '7aa00000-0000-0000-0000-000000000001';
   v_client_id UUID := '7aa00000-0000-0000-0000-000000000002';
@@ -192,12 +195,12 @@ BEGIN
     'event', jsonb_build_object('id', 'evt-geocode-enqueue')
   );
   v_response := workflow_handlers.execute_shipment_update_geocode_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.status, 'completed', 'geocode updates complete when the shipment already carries destination_address_id');
-  PERFORM ok(
+  RETURN NEXT is(v_response.status, 'completed', 'geocode updates complete when the shipment already carries destination_address_id');
+  RETURN NEXT ok(
     NULLIF(v_response.operation_result->>'geocode_workflow_run_id', '') IS NOT NULL,
     'geocode updates enqueue the configured geocoding workflow'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM pg_proc p
@@ -216,7 +219,7 @@ BEGIN
     ),
     'shipment action recording keeps a single canonical signature to avoid overload ambiguity'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.shipment_actions sa
@@ -235,7 +238,7 @@ BEGIN
     'changes', jsonb_build_object('cod_amount', 'not-a-number')
   );
   v_response := workflow_handlers.execute_shipment_modify_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'cod_amount_invalid', 'modify rejects invalid cod_amount values');
+  RETURN NEXT is(v_response.last_error, 'cod_amount_invalid', 'modify rejects invalid cod_amount values');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -245,7 +248,7 @@ BEGIN
     'changes', jsonb_build_object('client_reference_number', 'CLIENT-002')
   );
   v_response := workflow_handlers.execute_shipment_modify_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'client_reference_number_conflict', 'modify returns structured client reference conflicts');
+  RETURN NEXT is(v_response.last_error, 'client_reference_number_conflict', 'modify returns structured client reference conflicts');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -261,13 +264,13 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_modify_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.status, 'completed', 'modify completes with canonical reference syncing');
-  PERFORM is(
+  RETURN NEXT is(v_response.status, 'completed', 'modify completes with canonical reference syncing');
+  RETURN NEXT is(
     (SELECT s.client_reference_number FROM public.shipments s WHERE s.id = v_shipment_id AND s.client_id = v_client_id),
     'CLIENT-010',
     'modify updates the shipment client_reference_number projection'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
       FROM public.shipment_reference_numbers srn
@@ -278,7 +281,7 @@ BEGIN
     ),
     'reference sync removes stale canonical client_reference_number rows'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::TEXT
      FROM public.shipment_reference_numbers srn
      WHERE srn.shipment_id = v_shipment_id
@@ -298,7 +301,7 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_address_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'address_fields_missing', 'address update fails when required fields are missing');
+  RETURN NEXT is(v_response.last_error, 'address_fields_missing', 'address update fails when required fields are missing');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -307,7 +310,7 @@ BEGIN
     'event', jsonb_build_object('id', 'evt-delete-expired')
   );
   v_response := workflow_handlers.execute_shipment_delete_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'shipment_delete_window_expired', 'delete fails once the configured delete window expires');
+  RETURN NEXT is(v_response.last_error, 'shipment_delete_window_expired', 'delete fails once the configured delete window expires');
 
   SELECT *
     INTO v_policy_scope
@@ -343,7 +346,7 @@ BEGIN
     'event', jsonb_build_object('id', 'evt-delete-mode')
   );
   v_response := workflow_handlers.execute_shipment_delete_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'shipment_delete_mode_not_supported', 'delete fails closed when policy mode is not soft_cancel');
+  RETURN NEXT is(v_response.last_error, 'shipment_delete_mode_not_supported', 'delete fails closed when policy mode is not soft_cancel');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -355,7 +358,7 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_driver_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'driver_not_active', 'driver updates require active users in the same organization and accept transformed_payload.driver.user_id');
+  RETURN NEXT is(v_response.last_error, 'driver_not_active', 'driver updates require active users in the same organization and accept transformed_payload.driver.user_id');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -367,7 +370,7 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_action_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'action_fields_missing', 'action updates fail when taxonomy fields are missing');
+  RETURN NEXT is(v_response.last_error, 'action_fields_missing', 'action updates fail when taxonomy fields are missing');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -379,7 +382,7 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_action_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'action_occurred_at_missing', 'action updates require occurred_at');
+  RETURN NEXT is(v_response.last_error, 'action_occurred_at_missing', 'action updates require occurred_at');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -401,7 +404,7 @@ BEGIN
     INTO v_saved_timestamp
     FROM public.shipment_actions sa
    WHERE sa.id = v_saved_action_id;
-  PERFORM is(v_saved_timestamp, '2026-03-10T12:34:56Z', 'action updates persist the supplied occurred_at timestamp');
+  RETURN NEXT is(v_saved_timestamp, '2026-03-10T12:34:56Z', 'action updates persist the supplied occurred_at timestamp');
 
   FOR i IN 1..11 LOOP
     v_many_attachments := v_many_attachments || jsonb_build_array(
@@ -423,7 +426,7 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_attachment_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'attachment_item_count_exceeded', 'attachment updates enforce attachment.max_items_per_event');
+  RETURN NEXT is(v_response.last_error, 'attachment_item_count_exceeded', 'attachment updates enforce attachment.max_items_per_event');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -439,7 +442,7 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_attachment_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.last_error, 'attachment_mime_not_allowed', 'attachment updates fail when mime_type is outside policy allowlist');
+  RETURN NEXT is(v_response.last_error, 'attachment_mime_not_allowed', 'attachment updates fail when mime_type is outside policy allowlist');
 
   v_run.context := jsonb_build_object(
     'organization_id', v_org_id,
@@ -462,9 +465,11 @@ BEGIN
     )
   );
   v_response := workflow_handlers.execute_shipment_update_attachment_v1(v_step, v_run, '{}'::jsonb);
-  PERFORM is(v_response.operation_result->>'artifact_count', '2', 'attachment updates process transformed_payload attachments up to policy limits');
+  RETURN NEXT is(v_response.operation_result->>'artifact_count', '2', 'attachment updates process transformed_payload attachments up to policy limits');
 END;
 $block$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

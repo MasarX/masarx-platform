@@ -2,8 +2,10 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const supabase = require('../ops/workspace/supabase-api');
+const { primarySessionPoolerHost } = require('../utils/supabase-pooler');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
+const { stagingTarget } = require('./stg-database.cjs');
 
 const insertSyntheticShipment = `INSERT INTO public.shipments
   (id, organization_id, client_id, tracking_number, sender_id, recipient_id, service_type, status)
@@ -13,14 +15,15 @@ const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 class FixtureError extends Error {
-  constructor(code) {
+  constructor(code, stage) {
     super('DEV synthetic fixture failed');
     this.code = code;
+    this.stage = stage;
   }
 }
 
-function requireFixture(condition, code) {
-  if (!condition) throw new FixtureError(code);
+function requireFixture(condition, code, stage) {
+  if (!condition) throw new FixtureError(code, stage);
 }
 
 function mask(value, code) {
@@ -181,6 +184,9 @@ async function withDevFixture(env, options, use) {
   requireFixture(env.GITHUB_ACTIONS === 'true' && allowedRef
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && supabase.isCanonicalSupabaseProjectRef(projectRef)
     && env.GITHUB_STEP_SUMMARY && !env.SUPABASE_MGMT_URL, exit.configuration);
+  if (allowStaging === true && env.DEPLOY_ENV === 'stg') {
+    await stagingTarget(env).catch(() => { throw new FixtureError(exit.configuration); });
+  }
   mask(env.SUPABASE_ACCESS_TOKEN, exit.configuration);
   mask(env.SUPABASE_DB_PASSWORD, exit.configuration);
   mask(projectRef, exit.configuration);
@@ -201,13 +207,13 @@ async function withDevFixture(env, options, use) {
   };
   const anonKey = keyFor('anon');
   const serviceKey = keyFor('service_role');
-  const poolers = await jsonRequest(`${management}/config/database/pooler`, managementHeaders, exit.database);
-  requireFixture(Array.isArray(poolers), exit.database);
-  const primary = poolers.filter((pooler) => pooler?.database_type === 'PRIMARY');
-  requireFixture(primary.length === 1 && supabase.isCanonicalSupabasePoolerHost(primary[0].db_host), exit.database);
+  const poolers = await jsonRequest(`${management}/config/database/pooler`, managementHeaders, exit.database)
+    .catch(() => { throw new FixtureError(exit.database, 'pooler-api'); });
+  const poolerHost = primarySessionPoolerHost(poolers);
+  requireFixture(poolerHost, exit.database, 'pooler-config');
   const { Client } = require('pg');
   const db = new Client({
-    host: primary[0].db_host, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
+    host: poolerHost, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
     password: env.SUPABASE_DB_PASSWORD, connectionTimeoutMillis: 8000, query_timeout: 25_000,
     ssl: { ca: readFileSync(join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt')), rejectUnauthorized: true },
   });
@@ -235,7 +241,7 @@ async function withDevFixture(env, options, use) {
   let error;
   let cleanupErrors = [];
   try {
-    await db.connect();
+    await db.connect().catch(() => { throw new FixtureError(exit.database, 'pooler-connect'); });
     stage = exit.authCreate;
     createAttempted = true;
     const created = await jsonRequest(authUsers, authHeaders, stage, 'POST', {

@@ -13,9 +13,12 @@ import { Sidenav, SidenavFlyout } from './Sidenav';
 import { Statusbar } from './Statusbar';
 import { NotifsPanel } from './NotifsPanel';
 import { UserMenuDrawer } from './UserMenuDrawer';
+import { ShortcutsDialog } from './ShortcutsDialog';
 import { AppGuard } from './AppGuard';
+import { LegacyRecordDrawer } from './LegacyRecordDrawer';
 import { isConsoleAuthRoute } from '@/lib/auth';
 import { resolveLegacyHashNavigation } from '@/lib/legacy-hash-navigation';
+import { readLegacyRecord, resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 import { usePalette, type OpenPaletteOptions } from '@/hooks/useOverlay';
 import { formatCapabilityRequirement } from '@/lib/capabilities';
 import { useIdentity } from '@/lib/identity';
@@ -33,6 +36,7 @@ import {
   type NavSection,
 } from './navigation';
 import { useResourceList } from '@/lib/queries';
+import { pushToast } from '@/components/toastStore';
 import {
   resolveCommandRoutePath,
   type ShellCommandRegistryRow,
@@ -84,8 +88,6 @@ export interface AppShellProps {
   onOpenCommandPalette?: () => void;
   /** Optional hook into a global scope-palette opener. */
   onOpenScopePalette?: () => void;
-  /** Optional hook into a keyboard-shortcuts modal opener. */
-  onOpenShortcuts?: () => void;
   /**
    * Optional hook into a user-menu drawer opener. When omitted, AppShell still
    * mounts the built-in `<UserMenuDrawer>` and toggles it from the Topbar
@@ -93,19 +95,21 @@ export interface AppShellProps {
    * (e.g. tests, story-book) without touching internal state.
    */
   onOpenUserMenu?: () => void;
-  /** Optional toast emitter for placeholder actions. */
+  /** Toast emitter for status and placeholder actions; defaults to the shell toast stack. */
   onToast?: (message: string, tone?: 'good' | 'warn' | 'danger' | 'info') => void;
 }
 
 export function AppShell({
   onOpenCommandPalette,
   onOpenScopePalette,
-  onOpenShortcuts,
   onOpenUserMenu,
-  onToast,
+  onToast = pushToast,
 }: AppShellProps) {
   const location = useLocation();
   const router = useRouter();
+  const { pathname, searchStr, hash } = location;
+  const legacyRecord = readLegacyRecord(new URLSearchParams(searchStr), pathname);
+  const mainRef = useRef<HTMLElement>(null);
   const [navPinned, setNavPinned] = useState<boolean>(() => readBoolFromStorage(NAV_PIN_KEY, false));
   // Phone drawer state is view-only, so a narrow window never rewrites the desktop pin preference.
   const [isPhone, setIsPhone] = useState<boolean>(() => window.matchMedia?.(PHONE_QUERY).matches ?? false);
@@ -116,6 +120,10 @@ export function AppShell({
   );
   const [notifsOpen, setNotifsOpen] = useState<boolean>(false);
   const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
+  // The shell owns shortcut help: the root route mounts AppShell with no props.
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const onOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const commandPalette = usePalette<ShellPaletteItem>();
   const commandPaletteOpenRef = useRef(false);
   const commandPaletteSessionRef = useRef(0);
@@ -151,15 +159,10 @@ export function AppShell({
   }, [router]);
 
   useEffect(() => {
-    const rawPath = `${window.location.pathname}${window.location.search}`;
-    const target = resolveLegacyHashNavigation(rawPath);
-    if (!target || target.to === location.pathname) return;
-    void router.navigate({
-      to: target.to as never,
-      search: target.search as never,
-      replace: true,
-    });
-  }, [location.pathname, location.search, router]);
+    const target = resolveLegacyConsoleLocation(pathname, searchStr);
+    if (!target) return;
+    router.history.replace(`${target.to}${target.search}${hash ? `#${hash}` : ''}`);
+  }, [pathname, searchStr, hash, router]);
 
   // At phone width the sidenav is a drawer over the page: it starts closed and closes on navigation.
   useEffect(() => {
@@ -384,7 +387,7 @@ export function AppShell({
       });
   }, [buildCommandPaletteOptions, commandPalette, onOpenCommandPalette]);
 
-  // Keyboard shortcuts: ⌘K opens palette, ⌘\ toggles sidenav pin.
+  // Keyboard shortcuts: ⌘K opens palette, ⌘\ toggles sidenav pin, ? opens shortcut help.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -403,9 +406,10 @@ export function AppShell({
         return;
       }
       if (inField) return;
-      if (e.key === '?' && e.shiftKey) {
+      // Arabic layouts type ؟ on the same Shift+/ key.
+      if (!mod && (e.key === '?' || e.key === '؟')) {
         e.preventDefault();
-        onOpenShortcuts?.();
+        onOpenShortcuts();
         return;
       }
     };
@@ -465,9 +469,23 @@ export function AppShell({
           />
         ) : null}
 
-        <main id="main" className="main" tabIndex={-1} aria-live="polite">
+        <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite">
           <div className="main__inner">
             <Outlet />
+            {legacyRecord ? (
+              <LegacyRecordDrawer
+                table={legacyRecord.table}
+                id={legacyRecord.id}
+                returnFocusRef={mainRef}
+                onClose={() => {
+                  const params = new URLSearchParams(searchStr);
+                  params.delete('legacy_resource');
+                  params.delete('legacy_focus');
+                  const query = params.size ? `?${params}` : '';
+                  router.history.replace(`${pathname}${query}${hash ? `#${hash}` : ''}`);
+                }}
+              />
+            ) : null}
           </div>
         </main>
 
@@ -491,6 +509,8 @@ export function AppShell({
         onClose={closeUserMenu}
         onOpenShortcuts={onOpenShortcuts}
       />
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={closeShortcuts} />
 
       {commandPalette.node}
     </AppGuard>

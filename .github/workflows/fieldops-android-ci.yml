@@ -51,6 +51,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
+      - uses: ./.github/actions/fieldops-gradle-cache
       - name: Install locked dependencies and Android toolchain
         run: bash scripts/ops/mobile/fieldops-android-ci.sh install
       - name: Read the disposable Supabase fixture key
