@@ -61,7 +61,10 @@ SELECT ok(
 -- 7) Projection: insert two resolution rows (one tenant winner with 1 override
 --    in scope_path, one global winner with 0 overrides) and verify
 --    ladder_levels_visited / override_count / lifecycle booleans.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org    UUID := '00000000-0000-0000-0000-00000030c001';
   v_res_t  UUID := '00000000-0000-0000-0000-00000030c002';
@@ -131,7 +134,7 @@ BEGIN
     FROM public.v_settings_resolution_directory
    WHERE id = v_res_g;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_levels_t = 2
       AND v_overrides_t = 1
       AND v_age_t IS NOT NULL
@@ -145,6 +148,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

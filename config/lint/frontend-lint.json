@@ -5,7 +5,8 @@
   "playwrightConfigs": [
     "playwright.config.ts",
     "playwright.tenant-invite.config.ts",
-    "tests/e2e/fieldops-mobile/playwright.config.ts"
+    "tests/e2e/fieldops-mobile/playwright.config.ts",
+    "scripts/ci-hosted/preview-sweep.config.cjs"
   ],
   "allow": {
     "from": [

@@ -96,6 +96,41 @@ function hostedBatches(selected, count, readFile = file => fs.readFileSync(path.
   return { setup, serial, workers: workers.map(worker => worker.files) };
 }
 
+const controlFile = '0zr_fieldops_mobile_v2_write_rpcs_pack.sql';
+
+async function checkNamedFailure(runSuite, candidates, full, env, entries) {
+  const assert = require('node:assert/strict');
+  const marker = 'RETURN NEXT ok(COALESCE(is_def, FALSE),';
+  const assertion = 'public.submit_fieldops_proof_v1 is SECURITY DEFINER';
+  const source = fs.readFileSync(path.join('supabase/tests/pgtap', controlFile), 'utf8');
+  assert.equal(source.split(marker).length, 2, 'Expected one pgTAP control insertion point');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pgtap-named-failure-'));
+  try {
+    fs.writeFileSync(path.join(directory, controlFile),
+      source.replace(marker, 'RETURN NEXT ok(COALESCE(is_def, FALSE) AND i <> 1,'));
+    const startedAt = Date.now();
+    let row;
+    await assert.rejects(runSuite(candidates, full, { ...env, PGTAP_ONLY_FILES: controlFile }, {
+      prepared: true,
+      assessResult: (file, result) => assessFile(file, result, entries),
+      async recordCaseResults(_suite, [result]) { row = result; },
+      async close() {},
+    }, directory), error => {
+      assert.equal(row?.case_key, controlFile);
+      assert.equal(row?.status, 'failed');
+      const assessment = row.metadata.assessment;
+      assert.deepEqual(assessment.failures.map(item => item.assertion), [assertion]);
+      assert.deepEqual(assessment.errors, []);
+      const failureLine = `not ok ${assessment.failures[0].number} - ${assertion}`;
+      assert.ok(error instanceof AggregateError && error.message.includes(failureLine));
+      console.log(`pgTAP negative control: shard rejected ${controlFile}: ${failureLine} (${Date.now() - startedAt} ms)`);
+      return true;
+    });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 async function tests() {
   const runner = require('../tests/run-pgtap-cloud.js');
   const local = require('../ops/ci/cloud-pool-db-local-pgtap.js');
@@ -110,21 +145,27 @@ async function tests() {
   const report = group ? `ci-reports/pgtap-${group}.json` : 'ci-reports/pgtap-files.json';
   await qualify({ env: process.env, projectId: process.env.DB_LOCAL_PROJECT_ID, dbPort: process.env.DB_LOCAL_DB_PORT,
     database: clone ? `pgtap_worker_${clone[1]}` : 'postgres',
-    runSuite: (candidates, full, env) => runner.runSuite(candidates, full, env, {
-      prepareOnly: group === 'setup' && process.env.PGTAP_HOSTED_PREPARE_ONLY === '1',
-      prepared: Boolean(group && group !== 'setup'),
-      assessResult: (file, result) => assessFile(file, result, entries),
-      async recordCaseResults(_suite, results) {
-        rows.push(...results.map(row => ({ file: row.case_key, status: row.status, durationMs: row.duration_ms, error: sanitize(row.error_summary),
-          accepted: row.metadata?.assessment?.accepted || [], assertionFailures: row.metadata?.assessment?.failures || [], exceptionErrors: row.metadata?.assessment?.errors || [] })));
-        for (const row of rows.slice(-results.length)) for (const entry of row.accepted) {
-          const message = `ACCEPTED (expires ${entry.expires}): ${row.file}: ${entry.assertion}; ${entry.reason}; owner: ${entry.owner}`;
-          console.log(message);
-          if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${message}\n`);
-        }
-        fs.writeFileSync(report, JSON.stringify(rows, null, 2));
-      }, async close() {},
-    }),
+    runSuite: async (candidates, full, env) => {
+      await runner.runSuite(candidates, full, env, {
+        prepareOnly: group === 'setup' && process.env.PGTAP_HOSTED_PREPARE_ONLY === '1',
+        prepared: Boolean(group && group !== 'setup'),
+        assessResult: (file, result) => assessFile(file, result, entries),
+        async recordCaseResults(_suite, results) {
+          rows.push(...results.map(row => ({ file: row.case_key, status: row.status, durationMs: row.duration_ms, error: sanitize(row.error_summary),
+            accepted: row.metadata?.assessment?.accepted || [], assertionFailures: row.metadata?.assessment?.failures || [], exceptionErrors: row.metadata?.assessment?.errors || [] })));
+          for (const row of rows.slice(-results.length)) for (const entry of row.accepted) {
+            const message = `ACCEPTED (expires ${entry.expires}): ${row.file}: ${entry.assertion}; ${entry.reason}; owner: ${entry.owner}`;
+            console.log(message);
+            if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${message}\n`);
+          }
+          fs.writeFileSync(report, JSON.stringify(rows, null, 2));
+        }, async close() {},
+      });
+      if (env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.PGTAP_SHARD
+        && runner.parseRequestedTapFiles(env).includes(controlFile)) {
+        await checkNamedFailure(runner.runSuite, candidates, full, env, entries);
+      }
+    },
   });
 }
 if (require.main === module) tests().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });

@@ -26,7 +26,8 @@ describe('public CI workflow contract', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(readyTypes);
     expect(workflow.on.merge_group.types).toContain('checks_requested');
-    expect(workflow.on.push).toEqual({ branches: ['main'] });
+    expect(workflow.on.push).toBeUndefined();
+    expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
@@ -205,9 +206,9 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
-    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch']
+    const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, push: 19, schedule: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
     for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
@@ -354,7 +355,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
     expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
     const affected = { unit: ['unit'], ui: ['ui', 'typecheck'] };
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'typecheck', 'ui', 'unit']);
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
       expect(jobs[name].needs).toBe('append-only');
@@ -363,6 +364,17 @@ unzip() { printf 'unpacked\n'; }
       );
       for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+  });
+
+  test('skips Console V2 Vitest only on a successful light selection with an explicit false output', () => {
+    const { jobs } = workflow;
+    const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
+    expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
+    expect(step.if).toBe(
+      "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
+      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
+      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
+    );
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
