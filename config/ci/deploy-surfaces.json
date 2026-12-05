@@ -60,68 +60,13 @@
           "browser_cases": [
             {
               "project": "console",
-              "file": "tests/e2e/console-core-flows.spec.ts",
-              "full_title": "console core resource flows › console core flows for syhzqnqjjtzgwgwilztnhuvh@example.invalid"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-core-flows.spec.ts",
-              "full_title": "console core resource flows › console core flows for mlrznqhylvnirjwnhxhsjwgm@example.invalid"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-core-flows.spec.ts",
-              "full_title": "console core resource flows › console core flows for sipkxyzyxvgvtksowrxwjgpn@example.invalid"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-core-flows.spec.ts",
-              "full_title": "console core resource flows › console core flows for lpnoiwlvqmryinlkzgwwiosw@example.invalid"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-label-provider-request.spec.ts",
-              "full_title": "provider request preserves effective configuration and stays approval-pending"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-portal-studio-test-intake.spec.ts",
-              "full_title": "profile7 exact owned reader route matrix"
-            },
-            {
-              "project": "console",
               "file": "tests/e2e/console-signed-in-coverage.spec.ts",
-              "full_title": "console signed-in coverage routes › console routes load when signed in"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-tracking-map.spec.ts",
-              "full_title": "F808 authenticated addresses diagnostic"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-tracking-map.spec.ts",
-              "full_title": "F808 authenticated cityless diagnostic"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-tracking-map.spec.ts",
-              "full_title": "F808 authenticated geocodes diagnostic"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-tracking-map.spec.ts",
-              "full_title": "F808 authenticated shipments diagnostic"
+              "full_title": "finance viewer can open the Console Dashboard"
             },
             {
               "project": "console",
               "file": "tests/e2e/console-ui-stability.spec.ts",
               "full_title": "console UI stability › super admin can open table panels without runtime errors"
-            },
-            {
-              "project": "console",
-              "file": "tests/e2e/console-vehicle-create.spec.ts",
-              "full_title": "G21/G22 tenant pickers and creation remain scoped; platform target changes invalidate prior selection"
             },
             {
               "project": "console",
@@ -140,43 +85,23 @@
             },
             {
               "project": "portal",
-              "file": "tests/e2e/console-portal-studio-test-intake.spec.ts",
-              "full_title": "profile7 exact owned reader route matrix"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-core-flows.spec.ts",
-              "full_title": "portal core resource flows › portal core flows for hznporiphzisyjwwmjyviqvm@example.invalid"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-core-flows.spec.ts",
-              "full_title": "portal core resource flows › portal core flows for unwmzjkhwhhxsuongsoswnkv@example.invalid"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-core-flows.spec.ts",
-              "full_title": "portal core resource flows › portal core flows for uwizmmwrwjmmigphkjymkjuz@example.invalid"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-core-flows.spec.ts",
-              "full_title": "portal core resource flows › portal core flows for tisruivioqoprsjwkyixtohi@example.invalid"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-navigation-links-ready.spec.ts",
-              "full_title": "portal navigation link readiness › portal nav links resolve to ready for super admin"
-            },
-            {
-              "project": "portal",
               "file": "tests/e2e/portal-recurring-shipment-template.spec.ts",
               "full_title": "portal recurring shipment template › creates and runs a recurring shipment schedule from the canonical workflow template"
             },
             {
               "project": "portal",
               "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "portal signed-in coverage routes › portal routes load when signed in"
+              "full_title": "Portal sender sees the loaded shipment list (rows)"
+            },
+            {
+              "project": "portal",
+              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
+              "full_title": "Portal sender sees the loaded shipment list (other-rows)"
+            },
+            {
+              "project": "portal",
+              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
+              "full_title": "Portal sender sees the loaded shipment list (empty)"
             },
             {
               "project": "portal",
@@ -187,16 +112,6 @@
               "project": "portal",
               "file": "tests/e2e/portal-workflow-studio-smoke.spec.ts",
               "full_title": "portal workflow studio smoke › loads workflow studio and operation library"
-            },
-            {
-              "project": "shared",
-              "file": "tests/e2e/action-resource-detail-open-mode.spec.ts",
-              "full_title": "resource detail open mode › console toggles between side-peek and full-page detail layouts"
-            },
-            {
-              "project": "shared",
-              "file": "tests/e2e/action-resource-detail-open-mode.spec.ts",
-              "full_title": "resource detail open mode › portal toggles between side-peek and full-page detail layouts"
             }
           ]
         },
@@ -386,8 +301,7 @@
             "tests/integration/edge/driver-signup-intake-e2e.test.js"
           ],
           "browser": [
-            "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/portal-tracking-flow.spec.ts"
+            "tests/e2e/console-tracking-map.spec.ts"
           ],
           "landing": [
             "tests/landing-e2e/landing-driver-signup.spec.ts",
@@ -402,8 +316,7 @@
             "tests/integration/workflows/route-run-assignment-lifecycle.test.js"
           ],
           "browser": [
-            "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/portal-tracking-flow.spec.ts"
+            "tests/e2e/console-tracking-map.spec.ts"
           ],
           "landing": [
             "tests/landing-e2e/landing-tracking.spec.ts"
@@ -519,7 +432,6 @@
           ],
           "browser": [
             "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/portal-tracking-flow.spec.ts",
             "tests/e2e/console-vehicle-create.spec.ts",
             "tests/e2e/console-portal-studio-test-intake.spec.ts"
           ],
@@ -648,13 +560,7 @@
         },
         "attempt75-browser-failure-union": {
           "mode": "browser_only",
-          "browser_cases": [
-            {
-              "project": "console",
-              "file": "tests/e2e/console-label-provider-request.spec.ts",
-              "full_title": "provider request preserves effective configuration and stays approval-pending"
-            }
-          ]
+          "browser_cases": []
         }
       },
       "pool_caps": {
@@ -1436,6 +1342,23 @@
     },
     "non_surface_impacts": [
       {
+        "impact_id": "ui-jest",
+        "display_name": "Ui Jest runner",
+        "impact_tags": [
+          "ui-jest"
+        ],
+        "include_re": [
+          "^\\.github/workflows/public-ci\\.yml$",
+          "^config/tooling/jest\\.(?:config\\.ui\\.js|ui-progress-runner\\.cjs)$",
+          "^scripts/ci-hosted/(?:jest|suite-coverage)\\.cjs$"
+        ],
+        "exclude_re": [],
+        "required_suites": [
+          "test_ui"
+        ],
+        "propagates_to_surface_ids": []
+      },
+      {
         "impact_id": "docs",
         "display_name": "Docs fast lane",
         "impact_tags": [
@@ -1510,6 +1433,21 @@
         "required_suites": [
           "integration"
         ],
+        "propagates_to_surface_ids": []
+      },
+      {
+        "impact_id": "load-performance",
+        "display_name": "Hosted load performance",
+        "impact_tags": ["load_performance"],
+        "include_re": [
+          "^tests/load/",
+          "^scripts/qa/run-load-test\\.js$",
+          "^scripts/ci-hosted/load-performance\\.cjs$",
+          "^config/ci/load-performance\\.json$",
+          "^\\.github/workflows/load-performance\\.yml$"
+        ],
+        "exclude_re": [],
+        "required_suites": ["load_performance"],
         "propagates_to_surface_ids": []
       },
       {

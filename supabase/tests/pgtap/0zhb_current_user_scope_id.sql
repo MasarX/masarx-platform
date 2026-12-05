@@ -5,7 +5,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(2);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -50,15 +53,18 @@ BEGIN
   -- tenant scope id derives from organization_id when access_scope_id is NULL
   PERFORM set_config('request.jwt.claim.sub', v_user_ops::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM is(public.current_user_scope_id(), v_org, 'tenant scope id derives from organization_id');
+  RETURN NEXT is(public.current_user_scope_id(), v_org, 'tenant scope id derives from organization_id');
   EXECUTE 'RESET ROLE';
 
   -- client scope id remains access_scope_id
   PERFORM set_config('request.jwt.claim.sub', v_user_client::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM is(public.current_user_scope_id(), v_client, 'client scope id remains access_scope_id');
+  RETURN NEXT is(public.current_user_scope_id(), v_client, 'client scope id remains access_scope_id');
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

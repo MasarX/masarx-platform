@@ -4,15 +4,13 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { routeTree } from './routeTree.gen';
-import { I18nProvider, TenantTimeZoneSync, useI18n } from './lib/i18n';
+import { I18nProvider, TenantTimeZoneSync } from './lib/i18n';
 import { IdentityProvider } from '@/lib/identity';
 import { ThemeProvider } from './lib/theme';
 import { ToastRoot } from './shell/ToastRoot';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { StateView } from './components/StateView';
-import { Button } from './components/Button';
-import { resolveLegacyConsoleRoute } from './lib/legacy-routes';
 import { RouteError } from './shell/RouteError';
+import { RouteNotFound } from './shell/RouteNotFound';
 
 // One QueryClient for the whole app. Defaults match the AGENTS.md "row-driven" mandate:
 // staleTime=30s so resolved settings/decision_log don't thrash; retry=1 so RLS denials surface fast.
@@ -30,46 +28,12 @@ const queryClient = new QueryClient({
   },
 });
 
-function LegacyAwareNotFound() {
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-  const target = resolveLegacyConsoleRoute(pathname);
-  const { t } = useI18n();
-
-  useEffect(() => {
-    if (!target) return;
-    void router.navigate({ to: target, replace: true });
-  }, [target]);
-
-  if (target) {
-    return (
-      <div className="page" style={{ padding: '24px' }}>
-        <StateView
-          kind="loading"
-          title={t('route.redirectTitle')}
-          hint={t('route.redirectHint')}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="page" style={{ padding: '24px' }}>
-      <StateView
-        kind="empty"
-        title={t('route.notFoundTitle')}
-        hint={t('route.notFoundHint')}
-        action={<Button label={t('route.backToDashboard')} iconName="home" kind="primary" onClick={() => { void router.navigate({ to: '/' }); }} />}
-      />
-    </div>
-  );
-}
-
 const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
   defaultPreloadStaleTime: 0,
   context: { queryClient },
-  defaultNotFoundComponent: LegacyAwareNotFound,
+  defaultNotFoundComponent: RouteNotFound,
   defaultErrorComponent: RouteError,
 });
 

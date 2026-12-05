@@ -61,7 +61,10 @@ SELECT ok(
 --    event_name canonical fields, (b) row using meta jsonb fallbacks for
 --    path/command, (c) non-action page_view with no scope. Verify
 --    path_label / command_label resolution + lifecycle booleans.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org      UUID := '00000000-0000-0000-0000-00000030d001';
   v_user     UUID := '00000000-0000-0000-0000-00000030d002';
@@ -149,7 +152,7 @@ BEGIN
     FROM public.v_ui_event_log_directory
    WHERE id = v_evt_c;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_path_a = '/platform/flags'
       AND v_cmd_a = 'flag_toggle'
       AND v_is_action_a = TRUE
@@ -165,6 +168,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

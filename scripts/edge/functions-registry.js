@@ -5,7 +5,7 @@ const path = require('path');
 
 const DEFAULT_REGISTRY_PATH = path.join(__dirname, '..', '..', 'config', 'edge', 'functions.json');
 
-function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH) {
+function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } = {}) {
   const resolved = path.resolve(registryPath);
   if (!fs.existsSync(resolved)) {
     throw new Error(`[edge/functions-registry] Registry file not found at ${resolved}`);
@@ -21,7 +21,17 @@ function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH) {
   if (!items) {
     throw new Error('[edge/functions-registry] Expected an array or { functions: [...] }');
   }
+  const names = new Set();
   return items.map((item) => {
+    if (strict) {
+      if (typeof item?.name !== 'string' || !/^[a-z0-9-]+$/.test(item.name) || names.has(item.name)) {
+        throw new Error('[edge/functions-registry] Invalid or duplicate function name');
+      }
+      if (item.auth_mode !== 'supabase_jwt' && item.auth_mode !== 'public_no_jwt') {
+        throw new Error(`[edge/functions-registry] Invalid auth_mode for ${item.name}`);
+      }
+      names.add(item.name);
+    }
     const name = String(item.name || '').trim();
     if (!name) {
       throw new Error('[edge/functions-registry] Function entry missing name');

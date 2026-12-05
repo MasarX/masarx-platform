@@ -1,5 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
+import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
+import { preparePdfFont } from "./font-asset.ts";
 type PdfModule = typeof import("npm:pdf-lib@1.17.1");
 type PDFDocument = import("npm:pdf-lib@1.17.1").PDFDocument;
 let PDFDocument: PdfModule["PDFDocument"];
@@ -234,7 +236,7 @@ interface BundleTarget {
   boxNumber?: number | null;
 }
 
-type EmbeddedFontPromise = Promise<ReturnType<PDFDocument["embedFont"]>>;
+type EmbeddedFontPromise = ReturnType<PDFDocument["embedFont"]>;
 
 class TemplateError extends Error {
   constructor(
@@ -431,19 +433,21 @@ if (!SUPABASE_URL || STORAGE_AUTH_CANDIDATES.length === 0) {
   logRenderer("error", "storage_config_missing");
 }
 
+const fetchRendererRpc = createInlineWakeRpcFetch(SUPABASE_URL, "label-renderer");
 let supabase = null as ReturnType<typeof createClient> | null;
 if (SUPABASE_URL) {
   if (SUPABASE_ANON_KEY && EDGE_DB_JWT) {
     supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: { persistSession: false },
       db: { schema: "api" },
-      global: { headers: { Authorization: `Bearer ${EDGE_DB_JWT}` } },
+      global: { headers: { Authorization: `Bearer ${EDGE_DB_JWT}` }, fetch: fetchRendererRpc },
     });
   } else if (!EDGE_REQUIRE_DB_JWT && SUPABASE_SERVICE_OR_EDGE_KEY) {
     logRenderer("warn", "database_jwt_fallback");
     supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_OR_EDGE_KEY, {
       auth: { persistSession: false },
       db: { schema: "api" },
+      global: { fetch: fetchRendererRpc },
     });
   }
 }
@@ -2376,20 +2380,26 @@ const renderTemplateBlocksToPage = async (
     const key = canonicalStorageKey(assetKey, job.organization_id, { allowShared: true });
     if (!key) return null;
     const cacheKey = `asset_font:${key}`;
-    if (options.fontCache.has(cacheKey)) {
-      return options.fontCache.get(cacheKey) as Awaited<EmbeddedFontPromise> | null;
+    const cached = options.fontCache.get(cacheKey);
+    if (cached) return cached;
+    const bytes = await fetchAsset(key);
+    if (!bytes) {
+      logRenderer("warn", "font_asset_missing");
+      return null;
     }
-    const resolver = (async () => {
-      const bytes = await fetchAsset(key);
-      if (!bytes) {
-        logRenderer("warn", "font_asset_missing");
-        return null;
-      }
-      ensureFontkitRegistered();
-      return await pdfDoc.embedFont(bytes, { subset: true });
-    })();
-    options.fontCache.set(cacheKey, resolver as EmbeddedFontPromise);
-    return resolver as Awaited<EmbeddedFontPromise> | null;
+
+    const pending = options.fontCache.get(cacheKey);
+    if (pending) return pending;
+    ensureFontkitRegistered();
+    const font = preparePdfFont(bytes);
+    const embedding = pdfDoc.embedFont(font.bytes, { subset: font.subset });
+    options.fontCache.set(cacheKey, embedding);
+    try {
+      return await embedding;
+    } catch (error) {
+      options.fontCache.delete(cacheKey);
+      throw error;
+    }
   };
 
   const selectArabicFont = async (fontName: string | undefined, rawText: string) => {

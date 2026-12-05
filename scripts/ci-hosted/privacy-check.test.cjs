@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { test } = require('node:test');
@@ -42,9 +42,21 @@ const webFlowCommitter = {
   GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: ['noreply', 'github.com'].join('@'),
 };
 
-function fixture(t) {
-  const cwd = mkdtempSync(join(tmpdir(), 'privacy-check-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+const publicCi = readFileSync(join(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
+const scannerExtraction = /^ {6}- name: Check candidate commits and added content\r?\n(?: {8}[^\r\n]*\r?\n)*? {10}for file in ([\w-]+\.cjs(?: [\w-]+\.cjs)*); do\r?\n {12}git show "\$PRIVACY_BASE:scripts\/ci-hosted\/\$file" > "\$scanner\/\$file"\r?\n {10}done\r?$/m;
+
+function fixture(t, workflow = publicCi) {
+  const root = mkdtempSync(join(tmpdir(), 'privacy-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo');
+  const scanner = join(root, 'scanner');
+  mkdirSync(cwd);
+  mkdirSync(scanner);
+  const extraction = scannerExtraction.exec(workflow);
+  assert.ok(extraction, 'Public CI must declare the target-base scanner extraction');
+  for (const file of extraction[1].split(' ')) {
+    copyFileSync(join(__dirname, file), join(scanner, file));
+  }
   const email = ['fixture[bot]', 'users.noreply.github.com'].join('@');
   const env = {
     ...process.env,
@@ -58,11 +70,23 @@ function fixture(t) {
   git(['init', '-q']);
   return { email, git, write, scan(base, event = 'pull_request') {
     const head = git(['rev-parse', 'HEAD']);
-    return spawnSync(process.execPath, [join(__dirname, 'privacy-check.cjs'), base, head], {
-      cwd, env: { ...env, GITHUB_EVENT_NAME: event }, encoding: 'utf8',
+    return spawnSync(process.execPath, [join(scanner, 'privacy-check.cjs'), base, head], {
+      cwd, env: { ...env, GITHUB_EVENT_NAME: event, NODE_PATH: '' }, encoding: 'utf8',
     });
   } };
 }
+
+test('a scanner dependency missing from the workflow extraction fails in isolation', t => {
+  const drifted = publicCi.replace(scannerExtraction, (step, files) =>
+    step.replace(files, files.split(' ').filter(file => file !== 'target-policy.cjs').join(' ')));
+  const { git, scan } = fixture(t, drifted);
+  git(['commit', '--allow-empty', '-qm', 'Base']);
+  const base = git(['rev-parse', 'HEAD']);
+  git(['commit', '--allow-empty', '-qm', 'Candidate']);
+  const result = scan(base);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Cannot find module '\.\/target-policy\.cjs'/);
+});
 
 test('privacy check rejects each seeded rule, including findings removed by a later commit', t => {
   const { git, scan, write } = fixture(t);

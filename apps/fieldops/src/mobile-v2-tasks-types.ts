@@ -3,7 +3,8 @@
 // screen consumes these. Pure module so unit tests can cover ordering and
 // grouping without rendering JSX.
 
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 
 export type MobileV2TaskUrgency = "now" | "today" | "later";
 
@@ -183,9 +184,9 @@ function metaString(meta: Readonly<Record<string, unknown>>, key: string): strin
   return trimmed.length === 0 ? null : trimmed;
 }
 
-/** The task's COD currency; the resolvers default a missing `cod_currency` to SAR. */
-export function deriveMobileV2TaskCodCurrency(task: MobileV2Task): string {
-  return metaString(task.meta, "cod_currency") ?? "SAR";
+/** The server resolves the task's collection currency. Null means unrecorded. */
+export function deriveMobileV2TaskCodCurrency(task: MobileV2Task): string | null {
+  return metaString(task.meta, "cod_currency")?.toUpperCase() ?? null;
 }
 
 function normalizeMobileV2TaskCompletionState(
@@ -215,7 +216,7 @@ export function deriveMobileV2TaskCompletionState(
  * the screen suppresses the chip (design renders it only when `meta` is
  * truthy).
  */
-export function deriveMobileV2TaskMetaLabel(task: MobileV2Task): string | null {
+export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale = "en"): string | null {
   const meta = task.meta;
   const completionState = deriveMobileV2TaskCompletionState(task);
   if (completionState === "done") return "Done";
@@ -223,7 +224,12 @@ export function deriveMobileV2TaskMetaLabel(task: MobileV2Task): string | null {
   if (completionState === "partial") return "Partial";
   const cod = metaNumber(meta, "cod_amount");
   if (cod !== null && cod > 0) {
-    return `${formatMobileV2CurrencyCompact(cod, deriveMobileV2TaskCodCurrency(task), { grouped: false })} COD`;
+    const strings = getStrings(resolveLocaleCode(locale));
+    const currency = deriveMobileV2TaskCodCurrency(task);
+    return currency === null
+      ? formatMobileV2UnrecordedCod(cod, locale)
+      : strings.taskControls.codAmount.replace("{amount}", () =>
+          formatMobileV2CurrencyCompact(cod, currency, { grouped: false, locale }));
   }
   const boxes = metaNumber(meta, "box_count");
   if (boxes !== null && boxes > 0) {

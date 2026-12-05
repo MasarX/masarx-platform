@@ -12,7 +12,7 @@
 //   • wired Reschedule + Re-attempt to shipment_amend_cancel_v1
 //   • wired bulk Reschedule + Re-attempt to ui_execute_shipment_batch_operation_v1
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -454,6 +454,7 @@ function IntakeScanBody({
   scan: ReturnType<typeof useScanEvent>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const branchesQuery = useResourceList<{ id: string; code?: string; name?: string }>('branches');
   const branches = branchesQuery.data?.rows ?? [];
@@ -491,8 +492,9 @@ function IntakeScanBody({
     <div>
       <p className="state__hint">{t('returnedToBranch.intake.hint')}</p>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('returnedToBranch.intake.branch')}</label>
+        <label htmlFor={`${fieldId}-branch`} className="field__label">{t('returnedToBranch.intake.branch')}</label>
         <select
+          id={`${fieldId}-branch`}
           value={effectiveBranchId}
           onChange={(e) => setBranchId(e.target.value)}
           disabled={branchesQuery.isLoading || busy}
@@ -511,8 +513,9 @@ function IntakeScanBody({
         </select>
       </div>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('returnedToBranch.intake.trackingNumber')}</label>
+        <label htmlFor={`${fieldId}-tracking-number`} className="field__label">{t('returnedToBranch.intake.trackingNumber')}</label>
         <input
+          id={`${fieldId}-tracking-number`}
           autoFocus
           type="text"
           value={tracking}
@@ -552,6 +555,7 @@ function RescheduleBody({
   onApplied?: (result: unknown) => Promise<unknown> | unknown;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — reschedule offsets resolved strictly from canonical
   // `delivery_slot_policy.default_reschedule_offsets`. Replaces inline
   // ±1/2/3 day offset literals.
@@ -587,8 +591,8 @@ function RescheduleBody({
         </div>
       ) : null}
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('returnedToBranch.reschedule.to')}</label>
-        <select value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
+        <label htmlFor={`${fieldId}-to`} className="field__label">{t('returnedToBranch.reschedule.to')}</label>
+        <select id={`${fieldId}-to`} value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
           {dateOpts.map((iso) => (
             <option key={iso} value={iso}>{iso}</option>
           ))}

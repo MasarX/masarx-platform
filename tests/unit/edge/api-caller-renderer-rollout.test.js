@@ -23,12 +23,14 @@ const gatewayJwt = createEdgeDbJwt({ secret: projectSecret, role: 'edge_renderer
 let invocation;
 let rendererAuth;
 let egress;
+let inlineWake;
 
 beforeAll(async () => {
-  [invocation, rendererAuth, egress] = await Promise.all([
+  [invocation, rendererAuth, egress, inlineWake] = await Promise.all([
     import('../../../supabase/functions/api-caller/invocation.mjs'),
     import('../../../supabase/functions/api-caller/renderer-auth.mjs'),
     import('../../../supabase/functions/api-caller/egress.mjs'),
+    import('../../../supabase/functions/_shared/inline-outbound-wake.mjs'),
   ]);
 });
 
@@ -61,6 +63,7 @@ function loadWorker({ payload, status, body, headers, recipientMessage = false, 
     },
     './auth.mjs': {},
     './invocation.mjs': invocation,
+    './_shared/inline-outbound-wake.mjs': inlineWake,
     './renderer-auth.mjs': rendererAuth,
     './proxy.mjs': { createGuardedProxyFetch: () => undefined },
     './egress.mjs': {

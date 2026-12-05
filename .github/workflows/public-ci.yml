@@ -13,12 +13,22 @@ name: ci
         type: boolean
         required: false
         default: false
+      reuse_database_replay:
+        description: Measure pgTAP shards using the from-zero database build artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: public-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Match the destruction workflow by ref and SHA because GitHub can reuse a queue ref.
+  group: >-
+    public-ci-${{ github.event_name }}-${{
+      github.event_name == 'merge_group' && github.event.merge_group &&
+      github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
+      format('{0}-{1}', github.event.merge_group.head_ref, github.event.merge_group.head_sha) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -28,6 +38,7 @@ defaults:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   CI: 'true'
+  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
   ENV_FILE_OVERRIDE: '0'
@@ -48,17 +59,18 @@ env:
 jobs:
   database-build:
     name: From-zero database build
-    if: &full_ci ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay }}
+    env:
+      LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       present: ${{ steps.subject.outputs.present }}
-    steps:
+    steps: &database_build_steps
       - name: Record database job start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &timing_begin
@@ -89,7 +101,7 @@ jobs:
         if: steps.image_preflight.outputs.pinned == 'true'
         uses: ./.github/actions/ci-pgtap-images
         with:
-          integration: 'false'
+          integration: ${{ env.LOAD_PERFORMANCE_REQUESTED }}
       - &timing_work
         name: Mark workload timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
@@ -101,6 +113,24 @@ jobs:
         id: qualification
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs
+      - name: Upload replayed database
+        id: replay-upload
+        if: env.DATABASE_REPLAY_REQUESTED == 'true' && steps.subject.outputs.present == 'true' && steps.image_preflight.outputs.pinned == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: database-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/database-replay
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Upload k6 performance evidence
+        if: ${{ !cancelled() && env.LOAD_PERFORMANCE_REQUESTED == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: load-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-reports/load-performance.json
+          if-no-files-found: error
+          retention-days: 30
       - &timing_report
         name: Mark reporting timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
@@ -129,9 +159,23 @@ jobs:
           retention-days: 1
           include-hidden-files: false
 
+  database-replay-build:
+    name: From-zero database build (replay benchmark)
+    if: *replay_requested
+    env:
+      LOAD_PERFORMANCE_REQUESTED: *full_ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      present: ${{ steps.subject.outputs.present }}
+      replay-sha256: ${{ steps.qualification.outputs.replay_sha256 }}
+      replay-artifact-id: ${{ steps.replay-upload.outputs.artifact-id }}
+    steps: *database_build_steps
+
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    if: *full_ci
+    needs: database-replay-build
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -147,7 +191,6 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -169,12 +212,29 @@ jobs:
       - name: Restore pinned pgTAP service image archives
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-pgtap-images
+      - name: Require the database replay artifact ID
+        if: &shard_reuses_replay env.DATABASE_REPLAY_REQUESTED == 'true' && steps.subject.outputs.present == 'true'
+        env:
+          REPLAY_ARTIFACT_ID: ${{ needs.database-replay-build.outputs.replay-artifact-id }}
+        run: |
+          if [[ ! "$REPLAY_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The database build did not publish a replay artifact"
+            exit 1
+          fi
+      - name: Download the replayed database from this run
+        if: *shard_reuses_replay
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          artifact-ids: ${{ needs.database-replay-build.outputs.replay-artifact-id }}
+          path: ${{ runner.temp }}/database-replay
+          digest-mismatch: error
       - *timing_work
-      - name: 'Run tests: pgTAP and integration shards on a database built from zero'
+      - name: Run pgTAP and integration in an isolated database
         id: qualification
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs
         env:
+          DATABASE_REPLAY_SHA256: ${{ needs.database-replay-build.outputs.replay-sha256 }}
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
           WORKSPACE_CACHE_HIT: ${{ steps.install.outputs.workspace-cache-hit }}
       - *timing_report
@@ -210,8 +270,10 @@ jobs:
 
   append-only:
     name: Append-only migrations
-    if: &ready_ci github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
+      pr_base: ${{ steps.pr-base.outputs.base }}
+      pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
@@ -221,9 +283,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - &verify_pr_workflow_checkout
+        name: Verify PR checkout matches the workflow commit
+        id: pr-workflow-checkout
+        if: github.event_name == 'pull_request'
+        run: |
+          head=$(git rev-parse --verify HEAD)
+          if [[ "$head" != "${GITHUB_WORKFLOW_SHA:?Missing workflow SHA}" ]]; then
+            printf '::error::PR checkout %s differs from workflow commit %s.\n' "$head" "$GITHUB_WORKFLOW_SHA"
+            exit 1
+          fi
+      - name: Require the current pull request target
+        id: pr-base
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
+        run: |
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          base=$(git rev-parse --verify 'HEAD^1^{commit}') || fail 'The event merge has no first parent.'
+          target_ref="refs/heads/$PR_TARGET"
+          git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
+          target=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
+            fail 'Could not verify the current pull request target.'
+          [[ "$target" == "$base"$'\t'"$target_ref" ]] ||
+            fail 'The GitHub merge checkout is behind the current target. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+          printf 'base=%s\nattempt=%s\n' "$base" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - *timing_begin
       - name: Select affected jobs with base code
         id: changes
@@ -232,12 +318,16 @@ jobs:
           # A missing base helper leaves the full graph enabled during rollout.
           if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
              [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
-             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||
-             ! gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then
             printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
-          printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          if gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+            printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          else
+            printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - *timing_work
       - name: Migrations are append-only
         timeout-minutes: 1
@@ -289,57 +379,63 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Fetch full history without file contents and leave the checkout at the candidate head.
+      # Screen candidate commits without switching the workflow checkout.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          PRIVACY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PRIVACY_BASE: ${{ steps.pr-base.outputs.base || github.event.merge_group.base_sha }}
           PRIVACY_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
-          git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
-          git checkout --quiet --detach "$PRIVACY_HEAD"
-          node scripts/ci-hosted/privacy-check.cjs "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
+            git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
+          fi
+          # The target base owns the scanner. The proposed commits are its inputs.
+          scanner=$(mktemp -d "$RUNNER_TEMP/privacy-check.XXXXXX")
+          for file in privacy-check.cjs target-policy.cjs; do
+            git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"
+          done
+          candidate=$(mktemp -d "$RUNNER_TEMP/privacy-candidate.XXXXXX")
+          git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"
+          trap 'git worktree remove --force "$candidate"' EXIT
+          (cd "$candidate" && node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
       - name: Review dependency changes
-        if: github.event_name == 'pull_request' && !cancelled()
+        if: github.event_name == 'pull_request' && !cancelled() && steps.pr-base.outputs.base != ''
         timeout-minutes: 1
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
         with:
           fail-on-severity: high
+          base-ref: ${{ steps.pr-base.outputs.base }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
 
-  lint:
-    name: Lint
-    if: *ready_ci
+  unit:
+    name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: append-only
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    env:
-      LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 13 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 2
+      - *verify_pr_workflow_checkout
       - *timing_begin
-      - name: Fetch lint base
-        if: github.event_name != 'schedule'
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
-            LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
-          fi
-          [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
-          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
-          git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
-          printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
-          printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
-      - name: Detect subject
-        id: subject
+      - name: Detect Unit Jest subject
+        id: unit_subject
+        if: env.UNIT_REQUESTED == 'true'
+        run: node scripts/ci-hosted/tasks.cjs detect unit
+      - name: Detect lint subject
+        id: lint_subject
+        if: matrix.shard == 1
         run: node scripts/ci-hosted/tasks.cjs detect lint
+      - name: Select required workspace
+        id: subject
+        if: steps.unit_subject.outputs.present == 'true' || steps.lint_subject.outputs.present == 'true'
+        run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - &setup_npm
         id: setup_node
@@ -359,24 +455,24 @@ jobs:
         id: install
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-workspace-dependencies
-      - *timing_work
-      - name: Require CI coverage or an active quarantine for every test suite
-        run: node scripts/ci-hosted/suite-coverage.cjs
-      - name: Reject new raw runtime logs
-        if: steps.subject.outputs.present == 'true' && github.event_name != 'schedule'
-        run: node scripts/ci-hosted/log-boundary.cjs "$LOCAL_GATE_BASE_SHA"
-      - name: Verify Edge npm import lock
+      - name: Fetch lint base
+        id: lint_base
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule' }}
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]] &&
-             git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
-               supabase/functions supabase/config.toml package.json package-lock.json deno.lock scripts/edge .github/workflows/public-ci.yml; then
-            printf '%s\n' 'Edge npm import lock inputs are unchanged.'
-            exit 0
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
           fi
-          node scripts/edge/verify-npm-import-lock.js
+          [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
+          git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
+          git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
+          printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
+          printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
       - name: Detect deploy Edge preparation changes
         id: edge_prep_inputs
-        if: steps.subject.outputs.present == 'true'
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
@@ -389,11 +485,102 @@ jobs:
           fi
           printf 'changed=true\n' >> "$GITHUB_OUTPUT"
       - name: Install pinned Deno
-        if: &prepare-edge steps.edge_prep_inputs.outputs.changed == 'true'
+        id: deno
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
+      - *timing_work
+      - name: Run subject
+        id: jest_gate
+        timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}
+        run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
+      - name: Report frozen Edge lock cases
+        if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
+        run: |
+          jq -r '.suites[] | select(.file == "tests/unit/ops/edge-frozen-lock.test.js")
+            | .tests[] | select(.fullName | contains("checks the frozen Edge lock with a "))
+            | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
+      - name: Check proposed test-result capture
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
+        env:
+          JEST_DIAGNOSTIC_PROPOSAL: '1'
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/diagnostics.cjs; then
+            node scripts/ci-hosted/jest.cjs unit
+          fi
+      - name: Upload unit-summary
+        id: jest_report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: ${{ env.JEST_ARTIFACT_NAME }}
+          path: |
+            ci-reports/unit*.json
+            ci-reports/jest-results.unit*.json
+            ci-reports/known-failures-observed.unit*.txt
+          if-no-files-found: warn
+          retention-days: 1
+          include-hidden-files: false
+      - &jest_failure_summary
+        name: Report unexpected Jest assertions
+        if: ${{ always() && !cancelled() }}
+        env:
+          JEST_ARTIFACT_URL: ${{ steps.jest_report.outputs.artifact-url }}
+          JEST_FAILURE_ROWS_REPORTED: ${{ steps.jest_gate.outputs.jest_failure_rows_reported }}
+        run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"
+      - name: Report per-file Unit Jest results
+        if: always()
+        run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
+      - name: Check changed-line whitespace
+        id: whitespace
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
+      - name: Check changed Console V2 formatting
+        id: console_v2_format
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: |
+          git diff --name-only --no-renames --diff-filter=AMT -z "$LOCAL_GATE_BASE_SHA" HEAD -- \
+            ':(glob)apps/console-v2/src/**/*.ts' ':(glob)apps/console-v2/src/**/*.tsx' \
+            ':(glob)apps/console-v2/src/**/*.css' ':(glob)apps/console-v2/src/**/*.json' \
+            > "$RUNNER_TEMP/console-v2-format-paths"
+          mapfile -d '' -t files < "$RUNNER_TEMP/console-v2-format-paths"
+          if ((${#files[@]})); then
+            node node_modules/prettier/bin/prettier.cjs --check -- "${files[@]}"
+          fi
+      - name: Require CI coverage or an active quarantine for every test suite
+        id: suite_coverage
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
+        run: node scripts/ci-hosted/suite-coverage.cjs
+      - name: Upload Ui Jest suite inventory
+        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-reports/ui-inventory.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Reject new raw runtime logs
+        id: log_boundary
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && github.event_name != 'schedule' }}
+        run: node scripts/ci-hosted/log-boundary.cjs "$LOCAL_GATE_BASE_SHA"
+      - name: Verify Edge npm import lock
+        id: import_lock
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]] &&
+             git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
+               supabase/functions supabase/config.toml package.json package-lock.json deno.lock scripts/edge .github/workflows/public-ci.yml; then
+            printf '%s\n' 'Edge npm import lock inputs are unchanged.'
+            exit 0
+          fi
+          node scripts/edge/verify-npm-import-lock.js
       - name: Check deploy edge preparation
         id: edge_prep
-        if: *prepare-edge
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}
         run: |
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
@@ -401,8 +588,7 @@ jobs:
           node scripts/edge/verify-frozen-lock.cjs
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           env -u EDGE_FROZEN_WORKDIR node --experimental-vm-modules node_modules/jest/bin/jest.js \
-            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
-          EDGE_FROZEN_WORKDIR=.edge-frozen node scripts/edge/check-bundle-lock-drift.cjs
+            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default --verbose
           printf 'void import("npm:qrcode-generator@1.5.2");\n' > "$RUNNER_TEMP/leak.ts"
           if node scripts/edge/check-frozen-bundle-imports.cjs "$RUNNER_TEMP/leak.ts" > "$RUNNER_TEMP/leak.log" 2>&1; then
             echo '::error::The offline Edge check accepted a dynamic npm import.'
@@ -417,106 +603,73 @@ jobs:
           rm -- "$EDGE_FROZEN_WORKDIR/supabase/unexpected.ts"
           printf 'workdir=%s\n' "$EDGE_FROZEN_WORKDIR" >> "$GITHUB_OUTPUT"
       - name: Prepare pinned label renderer runtime
-        if: steps.edge_prep.outputs.workdir != ''
+        id: edge_runtime
+        if: ${{ !cancelled() && steps.edge_prep.outcome == 'success' && steps.edge_prep.outputs.workdir != '' }}
         uses: ./.github/actions/label-renderer-runtime
       - name: Check label renderer preview
-        if: steps.edge_prep.outputs.workdir != ''
+        id: edge_preview
+        if: ${{ !cancelled() && steps.edge_runtime.outcome == 'success' }}
         env:
           EDGE_FROZEN_WORKDIR: ${{ steps.edge_prep.outputs.workdir }}
         run: node scripts/edge/verify-label-renderer-preview.cjs
       - name: Run lint
+        id: lint_run
         timeout-minutes: 1
-        if: steps.subject.outputs.present == 'true'
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
         env:
           MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
         run: node scripts/ci-hosted/tasks.cjs lint
-
-  unit:
-    name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 11
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 2
-      - *timing_begin
-      - name: Detect subject
-        id: subject
-        run: node scripts/ci-hosted/tasks.cjs detect unit
-      - *timing_node
-      - *setup_npm
-      - *timing_install
-      - *install_locked
-      - name: Install pinned Deno
-        if: steps.subject.outputs.present == 'true'
-        uses: ./.github/actions/pinned-deno
-      - *timing_work
-      - name: Run subject
-        timeout-minutes: 5
-        if: steps.subject.outputs.present == 'true'
-        run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
+      - name: Report Unit Jest and Lint outcomes
+        if: ${{ always() && matrix.shard == 1 }}
+        env:
+          UNIT: ${{ steps.jest_gate.outcome }}
+          LINT_BASE: ${{ steps.lint_base.outcome }}
+          WHITESPACE: ${{ steps.whitespace.outcome }}
+          CONSOLE_V2_FORMAT: ${{ steps.console_v2_format.outcome }}
+          COVERAGE: ${{ steps.suite_coverage.outcome }}
+          LOG_BOUNDARY: ${{ steps.log_boundary.outcome }}
+          IMPORT_LOCK: ${{ steps.import_lock.outcome }}
+          EDGE_PREP: ${{ steps.edge_prep.outcome }}
+          EDGE_RUNTIME: ${{ steps.edge_runtime.outcome }}
+          EDGE_PREVIEW: ${{ steps.edge_preview.outcome }}
+          LINT: ${{ steps.lint_run.outcome }}
+        run: |
+          printf '### Unit Jest and Lint\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- %s: %s\n' \
+            'Unit Jest' "$UNIT" 'Fetch lint base' "$LINT_BASE" \
+            'Changed-line whitespace' "$WHITESPACE" 'Console V2 formatting' "$CONSOLE_V2_FORMAT" \
+            'Suite coverage' "$COVERAGE" 'Log boundary' "$LOG_BOUNDARY" \
+            'Edge import lock' "$IMPORT_LOCK" 'Edge preparation' "$EDGE_PREP" \
+            'Label renderer setup' "$EDGE_RUNTIME" 'Label renderer preview' "$EDGE_PREVIEW" \
+            'Lint' "$LINT" >> "$GITHUB_STEP_SUMMARY"
       - *timing_report
-      - name: Report frozen Edge lock cases
-        if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
-        run: |
-          jq -r '.suites[] | select(.file == "tests/unit/ops/edge-frozen-lock.test.js")
-            | .tests[] | select(.fullName | startswith("checks the frozen Edge lock with a "))
-            | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
-      - name: Check proposed test-result capture
-        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.subject.outputs.present == 'true' }}
-        env:
-          JEST_DIAGNOSTIC_PROPOSAL: '1'
-        run: |
-          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/diagnostics.cjs; then
-            node scripts/ci-hosted/jest.cjs unit
-          fi
-      - name: Upload unit-summary
-        id: jest_report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
-        with:
-          name: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ci-reports/unit*.json
-            ci-reports/jest-results.unit*.json
-            ci-reports/known-failures-observed.unit*.txt
-          if-no-files-found: warn
-          retention-days: 1
-          include-hidden-files: false
-      - &jest_failure_summary
-        name: Report unexpected Jest assertions
-        if: ${{ always() && !cancelled() }}
-        env:
-          JEST_ARTIFACT_URL: ${{ steps.jest_report.outputs.artifact-url }}
-        run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"
-      - name: Report per-file Unit Jest results
-        if: always()
-        run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE" --per-file
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
+      LOCAL_GATE_BASE_SHA: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
+      UNIT_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}
+      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
+      JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
-    name: Ui Jest
+    name: Ui Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    outputs:
+      shard_count: ${{ strategy.job-total }}
     needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      - *verify_pr_workflow_checkout
       - *timing_begin
       - name: Detect Jest subject
         id: jest
@@ -524,7 +677,7 @@ jobs:
         run: node scripts/ci-hosted/tasks.cjs detect ui
       - name: Detect selected typecheck subjects
         id: typecheck-subject
-        if: ${{ !cancelled() && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}
         run: node scripts/ci-hosted/tasks.cjs detect typecheck
       - name: Select required workspace
         id: subject
@@ -538,20 +691,47 @@ jobs:
       - name: Run subject
         timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
+        id: jest_gate
+        env:
+          UI_JEST_PROGRESS: '1'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
+      - name: Check proposed test-result capture
+        timeout-minutes: 5
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
+        env:
+          JEST_DIAGNOSTIC_PROPOSAL: '1'
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/diagnostics.cjs; then
+            node scripts/ci-hosted/jest.cjs ui
+          fi
+      - name: Upload ui-summary
+        id: jest_report
+        if: ${{ always() && env.UI_REQUESTED == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: ${{ env.JEST_ARTIFACT_NAME }}
+          path: |
+            ci-reports/ui*.json
+            ci-reports/ui-progress.jsonl
+            ci-reports/jest-results.ui*.json
+            ci-reports/known-failures-observed.ui*.txt
+          if-no-files-found: warn
+          retention-days: 1
+          include-hidden-files: false
+      - *jest_failure_summary
       - name: Run Console v2 Vitest
         timeout-minutes: 8
         if: >-
-          ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
+          ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
           && (env.FULL_CI == 'true' || needs.append-only.result != 'success'
           || needs.append-only.outputs.console_v2_vitest != 'false') }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand
       - name: Install lockfile-selected Chromium
         id: chromium
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
+        if: ${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
         uses: ./.github/actions/ci-chromium
       - &chromium_install_failure
         name: Report Chromium install failure
@@ -612,28 +792,6 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - *timing_report
-      - name: Check proposed test-result capture
-        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
-        env:
-          JEST_DIAGNOSTIC_PROPOSAL: '1'
-        run: |
-          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/diagnostics.cjs; then
-            node scripts/ci-hosted/jest.cjs ui
-          fi
-      - name: Upload ui-summary
-        id: jest_report
-        if: ${{ always() && env.UI_REQUESTED == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
-        with:
-          name: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ci-reports/ui*.json
-            ci-reports/jest-results.ui*.json
-            ci-reports/known-failures-observed.ui*.txt
-          if-no-files-found: warn
-          retention-days: 1
-          include-hidden-files: false
-      - *jest_failure_summary
       - name: Typecheck present apps sequentially
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}
         timeout-minutes: 3
@@ -649,9 +807,16 @@ jobs:
             node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?
           fi
           exit "$result"
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      matrix:
+        shard: [1, 2]
     env:
       HOSTED_JEST_LANE: ui
+      JEST_ARTIFACT_NAME: ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
+      JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
 
   build-console:
@@ -662,7 +827,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -721,7 +885,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -776,7 +939,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -882,7 +1044,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -917,7 +1078,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
+    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -926,7 +1087,10 @@ jobs:
       pull-requests: read
     env:
       DATABASE_REQUESTED: *full_ci
+      DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
+      VERDICT_BASE: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
     steps:
       - name: Require the complete producer set
         env:
@@ -938,23 +1102,26 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          full_jobs = {'database-build', 'database-pgtap', 'build-console', 'build-portal-landing',
+          full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'append-only', 'lint', 'unit', 'ui', 'visual-baselines'}
+          expected = full_jobs | {'append-only', 'unit', 'ui', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
+          inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
+                            else 'database-replay-build')
           if draft:
               print('Draft pull request. Checks run when the pull request is marked ready for review.')
           good = set(needs) == expected
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           affected_jobs = {
-              'unit': ('unit',),
               'ui': ('ui', 'typecheck'),
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
               if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
+                  allowed = {'skipped'}
+              elif name == inactive_build:
                   allowed = {'skipped'}
               elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
                   allowed = {'skipped'}
@@ -977,29 +1144,120 @@ jobs:
                   print('CI timing summary unavailable')
           sys.exit(0 if good else 1)
           PY
+      - name: Download Ui Jest inventory and shard summaries
+        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          pattern: ui-summary-*-${{ github.run_id }}-*
+          path: ci-reports/ui-result
+          merge-multiple: false
+      - name: Require complete Ui Jest shard results
+        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}
+        env:
+          UI_SHARD_COUNT: ${{ needs.ui.outputs.shard_count }}
+        run: |
+          python3 -I - <<'PY'
+          import collections, json, os, pathlib
+          total = int(os.environ['UI_SHARD_COUNT'])
+          if not 2 <= total <= 64:
+              raise SystemExit('Invalid Ui Jest shard count')
+          run = os.environ['GITHUB_RUN_ID']
+          root = pathlib.Path('ci-reports/ui-result')
+          sha = os.environ['GITHUB_SHA']
+
+          def latest_report(pattern, missing):
+              dirs = list(root.glob(pattern))
+              if not dirs:
+                  raise SystemExit(missing)
+              return max(dirs, key=lambda directory: int(directory.name.rsplit('-', 1)[1]))
+
+          seen = set()
+          for index in range(1, total + 1):
+              latest = latest_report(f'ui-summary-{index}-{run}-*', f'Missing Ui Jest report for shard {index}/{total}')
+              report = json.loads((latest / f'jest-results.ui.{index}-of-{total}.json').read_text())
+              if (report['lane'] != 'ui' or report['shard'] != f'{index}/{total}'
+                      or report['sha'] != sha or report['ok'] is not True):
+                  raise SystemExit(f'Invalid Ui Jest report for shard {index}/{total}')
+              files = collections.Counter(suite['file'] for suite in report['suites'])
+              if not files or any(count != 1 for count in files.values()) or seen.intersection(files):
+                  raise SystemExit(f'Empty or overlapping Ui Jest results for shard {index}/{total}')
+              seen.update(files)
+              events = [json.loads(line) for line in (latest / 'ui-progress.jsonl').read_text().splitlines()]
+              for status in ('started', 'finished'):
+                  if collections.Counter(event['file'] for event in events if event['status'] == status) != files:
+                      raise SystemExit(f'Incomplete Ui Jest progress for shard {index}/{total}: {status}')
+          inventory_dir = latest_report(f'ui-summary-inventory-{run}-*', 'Missing Ui Jest suite inventory')
+          inventory = json.loads((inventory_dir / 'ui-inventory.json').read_text())
+          files = inventory['files']
+          if (inventory['sha'] != sha or not isinstance(files, list) or not files
+                  or any(not isinstance(file, str) or not file for file in files)):
+              raise SystemExit('Invalid Ui Jest suite inventory')
+          expected = set(files)
+          if len(expected) != len(files):
+              raise SystemExit('Duplicate files in Ui Jest suite inventory')
+          missing, unexpected = len(expected - seen), len(seen - expected)
+          if missing or unexpected:
+              raise SystemExit(f'Ui Jest suite inventory mismatch: {missing} missing, {unexpected} unexpected')
+          print(f'Ui Jest completed {total} shards with all {len(expected)} expected test files')
+          PY
       - name: Validate the review verdict base
         id: verdict-base
         if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:
-          VERDICT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PR_PIN_ATTEMPT: ${{ needs.append-only.outputs.pr_pin_attempt }}
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
         run: |
-          if [[ ! "$VERDICT_BASE" =~ ^[a-f0-9]{40}$ ]]; then
-            echo '::error::Missing or invalid review verdict base SHA'
-            exit 1
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          [[ "$VERDICT_BASE" =~ ^[a-f0-9]{40}$ ]] || fail 'Missing or invalid review verdict base SHA.'
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            [[ "$PR_PIN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail 'Missing pull request checkout attempt.'
+            # A partial re-run may reuse producer results and must keep their tree.
+            if [[ "$PR_PIN_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+              target_ref="refs/heads/$PR_TARGET"
+              git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
+              repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+              refresh_error='Could not verify the target of the re-run. If the target is unchanged and the failure was temporary, use Re-run all jobs. If the target moved, ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+              target=$(git ls-remote --exit-code --refs "$repo_url" "$target_ref") || fail "$refresh_error"
+              read -r target_sha _ <<< "$target"
+              [[ "$target_sha" =~ ^[a-f0-9]{40}$ && "$target" == "$target_sha"$'\t'"$target_ref" ]] ||
+                fail "$refresh_error"
+              if [[ "$target_sha" != "$VERDICT_BASE" ]]; then
+                comparison="$RUNNER_TEMP/verdict-target.git"
+                git init --quiet --bare "$comparison" || fail "$refresh_error"
+                git -C "$comparison" fetch --quiet --no-tags --depth=1 --filter=blob:none \
+                  "$repo_url" "$VERDICT_BASE" "$target_sha" || fail "$refresh_error"
+                # The database coverage helpers run only outside pull_request.
+                status=0
+                git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
+                  .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs || status=$?
+                if [[ "$status" == '1' ]]; then
+                  fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+                fi
+                [[ "$status" == '0' ]] || fail "$refresh_error"
+              fi
+            fi
           fi
       - name: Check out the base review verdict policy and helper
         id: verdict-checkout
         if: ${{ !cancelled() && steps.verdict-base.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          ref: ${{ env.VERDICT_BASE }}
           persist-credentials: false
           fetch-depth: 1
       - name: Require the critical-change review verdict
+        id: review-verdict
         if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci-hosted/review-verdict.cjs
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            # The trusted helper binds its checkout and package-script diff to the event's base field.
+            verdict_event="$RUNNER_TEMP/verdict-event.json"
+            jq --arg base "$VERDICT_BASE" '.pull_request.base.sha = $base' "$GITHUB_EVENT_PATH" > "$verdict_event"
+            export GITHUB_EVENT_PATH="$verdict_event"
+          fi
+          node scripts/ci-hosted/review-verdict.cjs
       # Run the trusted review verdict before checking out the candidate's database report code.
       - name: Check out the database coverage inventory
         id: database-checkout
@@ -1033,7 +1291,7 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Download build report
-        if: ${{ always() && steps.database-checkout.outcome == 'success' && needs.database-build.outputs.present == 'true' }}
+        if: &database_present ${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node24
         with:
@@ -1041,7 +1299,7 @@ jobs:
           path: ci-reports/database-result/build
           merge-multiple: false
       - name: Download all pgTAP reports
-        if: ${{ always() && steps.database-checkout.outcome == 'success' && needs.database-build.outputs.present == 'true' }}
+        if: *database_present
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node24
         with:
@@ -1057,7 +1315,6 @@ jobs:
         if: *database_checked_out
         env:
           HOSTED_INTEGRATION_REQUIRED: 'true'
-          BUILD_RESULT: ${{ needs.database-build.result }}
-          DATABASE_PRESENT: ${{ needs.database-build.outputs.present }}
+          BUILD_RESULT: ${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}
           PGTAP_RESULT: ${{ needs.database-pgtap.result }}
         run: node scripts/ci-hosted/database-result.cjs

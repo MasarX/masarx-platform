@@ -170,7 +170,6 @@ function routeFixture(): MobileV2RouteEnvelope {
     routeId: null,
     routeRunId: null,
     manifestSummary: null,
-    currency: MOBILE_V2_PREVIEW_ROUTE.currency,
     today: MOBILE_V2_PREVIEW_TODAY,
   };
 }
@@ -181,7 +180,7 @@ function routeCtx(supabase: SupabaseClient | null) {
 
 describe("FieldOps COD per currency on Today (#600 slice 6)", () => {
   test("two currencies give two totals, never one sum", () => {
-    const today = projectMobileV2TodaySummary(MIXED_ROWS, "SAR");
+    const today = projectMobileV2TodaySummary(MIXED_ROWS);
     expect(today.codExpected).toBeNull();
     expect(today.codTotals).toEqual([
       { currency: "AED", amount: 100 },
@@ -191,7 +190,7 @@ describe("FieldOps COD per currency on Today (#600 slice 6)", () => {
   });
 
   test("one currency keeps a single total in that currency", () => {
-    const today = projectMobileV2TodaySummary(MIXED_ROWS.filter((r) => r.codCurrency === "SAR"), "AED");
+    const today = projectMobileV2TodaySummary(MIXED_ROWS.filter((r) => r.codCurrency === "SAR"));
     expect(today.codExpected).toBe(120);
     expect(today.codCurrency).toBe("SAR");
     expect(today.codTotals).toBeUndefined();
@@ -221,7 +220,7 @@ describe("FieldOps slice 6 renders (#600)", () => {
   test("Today shows one COD total per currency and never their sum", () => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
-    const text = collectText(MobileV2TodayScreen({ theme: THEME, blockers: [], ...projectMobileV2TodaySummary(MIXED_ROWS, "SAR") }));
+    const text = collectText(MobileV2TodayScreen({ theme: THEME, blockers: [], ...projectMobileV2TodaySummary(MIXED_ROWS) }));
     expect(text).toContain(formatMobileV2CurrencyCompact(100, "AED"));
     expect(text).toContain(formatMobileV2CurrencyCompact(120, "SAR"));
     expect(text).not.toContain(formatMobileV2CurrencyCompact(220, "SAR"));

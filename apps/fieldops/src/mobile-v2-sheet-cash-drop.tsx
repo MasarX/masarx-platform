@@ -44,9 +44,9 @@ export interface MobileV2CashDropSheetProps {
    * ISO currency code resolved upstream from `mobile_cash_policy`. The
    * sheet does not embed a literal currency symbol — per AGENTS.md it
    * resolves the symbol via `formatMobileV2CurrencyCompact` keyed by
-   * this code. Defaults to "SAR".
+   * this code.
    */
-  readonly currency?: string;
+  readonly currency: string;
   /** Counted-amount digit string driving the numberpad readout. */
   readonly countedValue: string;
   readonly onCountedChange: (next: string) => void;
@@ -69,7 +69,7 @@ export function MobileV2CashDropSheet(
   // Currency symbol resolved through the centralized formatter (SAR → ﷼)
   // — the canonical FieldOps Mobile V2 design symbol (design SheetCashDrop
   // renders `Expected <n> ﷼`). No hardcoded symbol literal.
-  const currency = props.currency ?? "SAR";
+  const currency = props.currency;
   const currencySymbol = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
   const counted = Number.parseInt(props.countedValue, 10);
   const countedSar = Number.isFinite(counted) && counted > 0 ? counted : 0;
