@@ -339,6 +339,8 @@ For the protected DEV journeys, pass the verified Console and Portal build SHAs 
 Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
 Use a sweep configuration with automatic screenshots, traces and video disabled.
 
+The deploy surface registry uses the Playwright project, repository-relative spec path, and full test title for each browser diagnostic case. Include any enclosing describe titles, joined with ` › `. Hosted unit CI checks those selectors with Playwright's test listing, which requires no browser or app server. With the project dependencies installed, run `node scripts/ops/ci/deploy-surface-registry.js --validate-browser-cases` to check the registry directly. [Deploy surface registry](../../config/ci/deploy-surfaces.json) · [Playwright CLI](https://playwright.dev/docs/test-cli)
+
 #### Landing E2E
 
 The `landing` project covers `tests/landing-e2e/`. By default it uses one worker and starts `dev:landing` locally with a preferred port of `3333`. Use `LANDING_BASE_URL` to select an existing environment or `LANDING_E2E_PORT` to set the preferred local port. `LANDING_E2E_WORKERS` accepts integers from `1` through `4`. [Landing Playwright config](../../playwright.landing.config.ts)
