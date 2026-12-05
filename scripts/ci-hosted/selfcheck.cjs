@@ -230,7 +230,7 @@ const allLightChecks = ['typecheck', 'unit', 'ui'];
 for (const [expected, files] of [
   [['unit'], [
     'AGENTS.md', 'DELIVERY.md', 'DESIGN.md', 'CLAUDE.md', 'GEMINI.md', 'agents.md', 'SECURITY.md', 'README.md',
-    'docs/guides/synthetic.md', 'docs/api/openapi.json', 'supabase/migrations/synthetic.sql',
+    'docs/guides/synthetic.md', 'docs/api/openapi.json', 'docs/product/ux/console-portal-page-matrix.md',
     'docs/marketing/landing-v2/index.html', 'scripts/frontend/serve-landing.js',
     'scripts/frontend/build-landing.js', 'scripts/frontend/design-speed-budgets.cjs',
     'tests/landing-e2e/synthetic.spec.ts', 'playwright.landing.config.ts',
@@ -242,9 +242,13 @@ for (const [expected, files] of [
   [allLightChecks, [
     'apps/console/app/page.tsx', 'apps/portal/app/page.tsx', 'apps/landing/src/synthetic.ts',
     'apps/fieldops/src/synthetic.ts', 'apps/shared/synthetic.ts', 'apps/console-v2/package.json',
+    'supabase/functions/resource-import-studio/upload-limits.ts',
+    'supabase/functions/_shared/label-barcodes.ts',
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
+    'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
+    'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
     'tests/e2e/portal-tracking-flow.spec.ts',
     'scripts/ci-hosted/portal-sender-fixture.cjs',
@@ -252,10 +256,16 @@ for (const [expected, files] of [
     'scripts/ci-hosted/preview-sweep-fixture.cjs',
     'scripts/ci-hosted/signed-in-journeys.cjs',
     'scripts/ci-hosted/portal-shipment-detail-fixture.cjs', 'tests/e2e/sender-shipment-detail.spec.ts',
-    '.gitattributes', '.nvmrc', '.npmrc', 'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
+    '.gitattributes', '.nvmrc', '.npmrc',
+    'package-lock.json', 'config/synthetic.json', 'config/edge/functions.json', 'docs/synthetic/manifest.yaml',
+    'packages/config/messages/ar.json', 'tests/fixtures/loopback-hostname-contract.json',
+    'tests/fixtures/tabular-import/eocd-differential.zip',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
   ]],
-  [['unit', 'ui'], ['tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx']],
+  [['unit', 'ui'], [
+    'tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx', 'supabase/migrations/synthetic.sql',
+    'supabase/config.toml', 'docs/product/ux/wcag22-conformance.json', 'docs/marketing/landing-v2/app.css',
+  ]],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
   [[], [
     'tests/speed-e2e/console-v2-speed-p75.spec.ts', 'tests/speed-e2e/portal-speed-p75.spec.ts',

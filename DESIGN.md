@@ -124,7 +124,7 @@ The landing build prepends the shared `--ui-*` declarations from `packages/ui/sr
 
 ### FieldOps V2 cash handover
 
-The COD ledger totals stops by currency. A handover records one of the route's COD currencies. For a route without COD, the signer uses the configured default currency. The latest-handoff card uses the saved currency. Records created by the previous signer display in SAR. Keep each amount and its currency together in right-to-left layouts. The ledger handover and End of Route reconciliation display saved times in the signed-in organization’s time zone and counts in the app language.
+The COD ledger totals stops by currency. A handover records one of the route's COD currencies. For a route without COD, the signer uses the configured default currency. When collected cash has no recorded currency, the ledger and cash drop direct the driver to dispatch and block signing. The cash drop shows the unrecorded amount without a currency and keeps envelope photo capture available. The registered evidence keeps its link to the collection. The latest-handoff card uses the saved currency. Records created by the previous signer display in SAR. Keep each amount and its currency together in right-to-left layouts. The ledger handover and End of Route reconciliation display saved times in the signed-in organization’s time zone and counts in the app language.
 
 ### FieldOps V2 navigation
 
@@ -240,7 +240,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Verify UI changes in CI or from preview artifacts, never by local runs or renders. This covers tests, lint, type checks, builds, screenshots, accessibility scans, speed measurements and sweep captures.
 - Once a UI change reaches DEV, check it there through the [signed-in DEV sweep](DELIVERY.md#signed-in-dev-sweep) before calling it done. A CI pass with a failing DEV check is a Bug in the test.
 - When a check named in this file has no CI job yet, add the job to the workflow in the PR that relies on it.
-- The [full CI suite](DELIVERY.md#checks) runs signed-in Next.js Console and Portal specs from `tests/e2e`.
+- The [full CI suite](DELIVERY.md#checks) runs Ui Jest shard 2 for the signed-in Next.js Console and Portal specs from `tests/e2e`.
 - These checks named in this file have no CI job yet:
   - The application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of Console, Console V2 and portal screens: rendered contrast, tab order and 24 by 24 pixel targets. Landing E2E covers only landing and public tracking. [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
@@ -252,8 +252,8 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Have the Design lead run one daily sweep across roles, viewports, themes and states.
 - File each finding as an issue and revert a change that breaks a critical user journey.
 - Delegate the hands-on checks to a worker that reads the CI and preview artifacts and returns only the findings.
-- In the [full CI suite](DELIVERY.md#checks), the UI job captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
-- The same UI job captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
+- In the [full CI suite](DELIVERY.md#checks), Ui Jest shard 2 captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
+- That shard captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
 - For a failed marker check, look for `SWEEP-FAIL` in the UI job log and read the `SWEEP-ERROR` lines beneath it for the Playwright assertion and any reported match count, timeout or browser error.
 - Sweep signed-in screens on dev only with the [synthetic sweep accounts](DELIVERY.md#signed-in-dev-sweep) and keep credentials out of logs, captures and issues.
 - For design changes, follow the [critical-change review rule](AGENTS.md#critical-changes-the-only-changes-that-get-a-review).

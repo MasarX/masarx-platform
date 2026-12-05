@@ -15,16 +15,47 @@ const { checkInstallPolicy } = require('./install-policy.cjs');
 const { loadExceptions, assessFile, exceptionEvidence } = require('./pgtap-exceptions.cjs');
 const { prepareImages } = require('./images.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
-const { captureDatabaseLog, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
+const { captureDatabaseLog, captureLabelRenderLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
 const { migrationIssues, discardedTapResults, invocation, lintResult } = require('./db-lint.cjs');
 const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConfig, writePsqlWrapper } = require('../ops/ci/cloud-pool-db-local.js');
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
 const { rollbackBatches, rollbackChecks, runRollbackSuite } = require('./rollback.cjs');
+const { migrationDigest, writeManifest, verifyReplayArtifact } = require('./database-replay.cjs');
 
 const shardIndices = Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1);
 const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
+
+async function checkReplayArtifact(temp) {
+  const directory = path.join(temp, 'database-replay');
+  fs.mkdirSync(directory);
+  const files = ['01_first.sql', '02_second.sql'];
+  for (const file of files) fs.writeFileSync(path.join(directory, file), 'select 1;\n');
+  const binding = { commit: 'a'.repeat(40), runId: '42', migrations: migrationDigest(directory, files),
+    image: 'sha256:' + 'b'.repeat(64) };
+  const archive = path.join(directory, 'postgres.tar.gz');
+  fs.writeFileSync(archive, 'synthetic archive');
+  const digest = await writeManifest(directory, binding);
+  await verifyReplayArtifact(directory, binding, digest);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, commit: 'c'.repeat(40) }, digest), /commit mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, runId: '43' }, digest), /runId mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, image: 'sha256:' + 'd'.repeat(64) }, digest), /image mismatch/);
+  assert.notEqual(migrationDigest(directory, [...files].reverse()), binding.migrations);
+  fs.appendFileSync(path.join(directory, files[0]), 'select 2;\n');
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, migrations: migrationDigest(directory, files) }, digest),
+    /migrations mismatch/);
+  fs.appendFileSync(archive, 'tampered');
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
+  const manifest = path.join(directory, 'manifest.json');
+  fs.unlinkSync(manifest);
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), { code: 'ENOENT', path: manifest });
+  const tamperedDigest = await writeManifest(directory, binding);
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
+  fs.unlinkSync(archive);
+  await assert.rejects(verifyReplayArtifact(directory, binding, tamperedDigest), { code: 'ENOENT', path: archive });
+  console.log('PASS: database replay rejects missing files and mismatched commit, run, image, migrations and archive bytes');
+}
 
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
@@ -38,7 +69,7 @@ async function checkDatabaseLog(temp) {
     const job = workflow.split(`\n  ${jobId}:\n`)[1]?.split(/\n  \S/)[0] || '';
     const jobTimeoutMinutes = Number(job.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
     assert.equal(pgtapDeadline(shardStartedAt, String(jobStartedAt)), jobStartedAtMs + jobTimeoutMinutes * 60000 - 120000, jobId);
-    assert.match(job, /steps:\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
+    assert.match(job, /steps:(?: &database_build_steps)?\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
     assert.match(job, /id: qualification\n +if: steps\.subject\.outputs\.present == 'true'\n +run: node scripts\/ci-hosted\/backend\.cjs\n/, jobId);
     if (!/^      PGTAP_SHARD:/m.test(job)) hostedBuilds.push(jobId);
     assert.match(job, /- name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n +uses: actions\/upload-artifact@[a-f0-9]{40}/, jobId);
@@ -67,14 +98,27 @@ async function checkDatabaseLog(temp) {
     /if\s*\(useDatabaseInit\)\s*\{\s*summary\.databasePid1\s*=\s*await timed\('database-init',\s*\(\)\s*=>\s*verifyHostedDatabaseInit\(checked,\s*env,\s*databaseContainer\)\);\s*\}/,
     'the classifier controls the database PID 1 verification');
   assert(loadLaneConfig().exclude.includes('postgrest'), 'PostgREST is excluded during migration replay');
+  assert.match(qualify, /if \(!restoreReplay\) await timed\('migrations'/, 'only fresh databases replay migrations');
+  assert.match(qualify, /if \(restoreReplay && shard\.startsWith\('1\/'\)\) \{[\s\S]*?await timed\('database-replay-inventory', \(\) => verifyReplayInventoryGuard\(stackAdmin\)\);/,
+    'inventory fixtures run on one restored shard');
+  assert.match(qualify, /if \(restoreReplay\) await timed\('database-replay-service-bootstrap'/,
+    'restored shards verify the shard JWT against both services');
+  const replayExportIndex = qualify.indexOf("await timed('database-replay-export'");
+  const performanceIndex = qualify.indexOf("await timed('performance'");
+  assert(replayExportIndex !== -1 && replayExportIndex < performanceIndex,
+    'seal the replay artifact before the performance run writes fixtures');
   let previousIndex = -1;
   for (const step of [
+    "await timed('database-replay-verify'",
+    "await timed('database-replay-restore'",
     "await startStack('stack-start', lane.exclude)",
     "await timed('migrations'",
     "throw new Error('Applied migration stamps do not match the complete source inventory')",
+    "await timed('database-replay-inventory'",
     "await timed('integration-stack-stop'",
     'const integrationExclude = lane.exclude.filter(service => !Object.hasOwn(integrationImages, service))',
     "await startStack('integration-stack-start', integrationExclude)",
+    "await timed('database-replay-service-bootstrap'",
     'await timed(`pgtap:',
     'await timed(`integration:',
   ]) {
@@ -560,6 +604,7 @@ async function main() {
   const originalSummary = process.env.GITHUB_STEP_SUMMARY;
   try {
     await checkDatabaseLog(temp);
+    await checkReplayArtifact(temp);
     const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:synthetic-password@127.0.0.1:${dbPort}/postgres`,
       SYNTHETIC_TOKEN: 'synthetic-hidden', PATH: process.env.PATH };
     const command = invocation(lintEnv);
@@ -860,6 +905,30 @@ async function main() {
     assert.equal(migrationIssues([migration, migration], {}).some(message => message.includes('duplicate')), true);
     const pins = JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
     assert.equal(completePins(pins), true);
+    const gateway = 'supabase_kong_synthetic';
+    const body = Buffer.from(JSON.stringify({ Image: 'supabase/kong:2.8.1', Env: ['KONG_DATABASE=off'] }));
+    const kongConfig = JSON.parse(rewrite('POST', '/containers/create?name=' + gateway, body, pins, undefined, gateway).body);
+    assert.equal(kongConfig.Env[0], 'KONG_DATABASE=off');
+    assert.match(kongConfig.Env[1], /upstream_status=\$upstream_status upstream_response_time=\$upstream_response_time/);
+    assert.equal(kongConfig.Env[2], 'KONG_NGINX_PROXY_ACCESS_LOG=/dev/stdout ci_label if=$http_x_masarx_test_request_id');
+    assert.deepEqual(JSON.parse(rewrite('POST', '/containers/create?name=other', body, pins, undefined, gateway).body).Env,
+      ['KONG_DATABASE=off']);
+
+    const labelLogs = await captureLabelRenderLogs({
+      project: 'synthetic', env: { SYNTHETIC_TOKEN: 'redact-me-synthetic' },
+      request: { startedAt: '2026-12-01T00:00:01.000Z', endedAt: '2026-12-01T00:00:02.000Z' },
+      execute: async (command, args, options) => {
+        assert.equal(command, 'docker');
+        assert.deepEqual(args.slice(0, -1), ['logs', '--since', '2026-12-01T00:00:00.000Z',
+          '--until', '2026-12-01T00:00:03.000Z', '--timestamps']);
+        assert.equal(options.includeStderr, true);
+        if (args.at(-1) === gateway) return 'label_render status=503 upstream_status=503 upstream_response_time=0.010';
+        assert.equal(args.at(-1), 'supabase_edge_runtime_synthetic');
+        return 'first worker line redact-me-synthetic\nworker boot error\n';
+      },
+    });
+    assert.equal(labelLogs.edge.output, 'first worker line [REDACTED]\nworker boot error\n');
+    assert.match(labelLogs.gateway.output, /upstream_status=503 upstream_response_time=0.010/);
     const pin = pins.find(row => row.role === 'database');
     const traced = imageRequest('GET', '/v1.51/images/public.ecr.aws%2Fsupabase%2Fpostgres%3Aother/json', Buffer.alloc(0), pins);
     assert.equal(traced.reviewed, true);

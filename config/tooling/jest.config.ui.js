@@ -17,6 +17,9 @@ module.exports = {
   ...JEST_SCRIPT_WORKERS,
   roots: WORKTREE_JEST_ROOTS,
   testEnvironment: "jsdom",
+  ...(process.env.UI_JEST_PROGRESS === "1"
+    ? { runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs" }
+    : {}),
   testTimeout: 15000,
   testMatch: ["**/tests/ui/**/*.test.ts?(x)"],
   testPathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,

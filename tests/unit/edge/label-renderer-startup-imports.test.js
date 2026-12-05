@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -15,12 +16,14 @@ let cors;
 let edgeHelpers;
 let errorResponse;
 let pdfFontkit;
+let inlineWake;
 
 beforeAll(async () => {
   cors = await import('../../../supabase/functions/_shared/cors.mjs');
   edgeHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   errorResponse = await import('../../../supabase/functions/label-renderer/error-response.mjs');
   pdfFontkit = await import('../../../supabase/functions/_shared/pdf-fontkit.mjs');
+  inlineWake = await import('../../../supabase/functions/_shared/inline-outbound-wake.mjs');
 });
 
 // Execute the real entrypoint and private construction boundaries with substituted
@@ -44,7 +47,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
   });
   const module = { exports: {} };
   // Expose private functions only in the test copy; unchanged production still loads for the red wave.
-  const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
+  const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, logRenderer, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
   const compiled = ts.transpileModule(source, {
     fileName: filename,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -63,6 +66,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './_shared/mod.mjs': { ...edgeHelpers, logStructured, readEnv: key => env[key] ?? '' },
     './_shared/cors.mjs': { ...cors, resolveCorsPolicy },
     './_shared/pdf-fontkit.mjs': pdfFontkit,
+    './_shared/inline-outbound-wake.mjs': inlineWake,
     './error-response.mjs': errorResponse,
     './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
@@ -751,5 +755,62 @@ describe('label renderer lazy dependency startup', () => {
     }
     visit(ast);
     expect(creates).toHaveLength(4);
+  });
+});
+
+describe('label renderer structured error logging', () => {
+  test.each([
+    ['upstream fetch failed', 'external_dependency'],
+    ['request timed out', 'timeout'],
+    ['unauthorized storage call', 'auth'],
+  ])('drops free-form error text and logs only error_type for %s', (prefix, expectedType) => {
+    const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
+    const jobId = randomUUID();
+    const syntheticPath = ['', 'srv', 'fixture', randomUUID(), 'template.pdf'].join('/');
+    const syntheticCred = [
+      ['Bear', 'er'].join(''),
+      [['ey', 'J0eXAi'].join(''), randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', '')].join('.'),
+    ].join(' ');
+    const failure = new Error(`${prefix} reading ${syntheticPath} (${syntheticCred})`);
+
+    renderer.api.logRenderer('error', 'template_asset_download_failed', {
+      job_id: jobId,
+      error: failure,
+    });
+
+    expect(renderer.logStructured).toHaveBeenCalledTimes(1);
+    const [level, event, context] = renderer.logStructured.mock.calls[0];
+    expect(level).toBe('error');
+    expect(event).toBe('label_renderer.template_asset_download_failed');
+    expect(context).toEqual({
+      service: 'label-renderer',
+      job_id: jobId,
+      error_type: expectedType,
+    });
+    expect(context).not.toHaveProperty('error');
+    expect(context).not.toHaveProperty('message');
+    expect(context).not.toHaveProperty('stack');
+    const serialized = JSON.stringify(context);
+    expect(serialized).not.toContain(syntheticPath);
+    expect(serialized).not.toContain(syntheticCred);
+    expect(serialized).not.toContain(failure.message);
+    expect(serialized).not.toContain(failure.stack);
+  });
+
+  test('omits error_type when logRenderer is called without an error', () => {
+    const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
+    const jobId = randomUUID();
+
+    renderer.api.logRenderer('warn', 'template_snapshot_fallback', { job_id: jobId });
+
+    expect(renderer.logStructured).toHaveBeenCalledTimes(1);
+    const [level, event, context] = renderer.logStructured.mock.calls[0];
+    expect(level).toBe('warn');
+    expect(event).toBe('label_renderer.template_snapshot_fallback');
+    expect(context).toEqual({ service: 'label-renderer', job_id: jobId });
+    expect(context).not.toHaveProperty('error_type');
+    expect(context).not.toHaveProperty('error');
   });
 });

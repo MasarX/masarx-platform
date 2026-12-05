@@ -1,5 +1,52 @@
 import type { FieldOpsStrings } from "./strings-en";
 export const AR_STRINGS: FieldOpsStrings = {
+  supervisorQueue: {
+    title: "الموافقات",
+    pending: "قيد المراجعة: {count}",
+    loadFailed: "تعذّر تحميل قائمة الموافقات.",
+    empty: "لا توجد موافقات للمراجعة.",
+    now: "الآن",
+    minutes: "{count} د",
+    rowLabel: "{kind} من {driver}",
+    rowStatusLabel: "{item}. {status}",
+    reviewStates: {
+      clarify: "تم طلب توضيح",
+      answer: "تم استلام التوضيح",
+    },
+    kinds: {
+      cod_variance: "فرق في التحصيل النقدي",
+      route_change: "تغيير المسار",
+      fail_reattempt: "إعادة المحاولة بعد التعذّر",
+      incident: "مراجعة بلاغ",
+      void_pod: "إلغاء إثبات التسليم",
+      edit_cod: "تعديل مبلغ التحصيل",
+    },
+    actions: {
+      approve: "موافقة",
+      clarify: "طلب توضيح",
+      answer: "تسجيل الرد المستلم",
+      reject: "رفض",
+    },
+    save: "حفظ القرار",
+    refresh: "تحديث القائمة",
+    outcomes: {
+      approve: "تم حفظ الموافقة.",
+      clarify: "تم حفظ قرار طلب التوضيح.",
+      answer: "تم حفظ الرد على طلب التوضيح.",
+      reject: "تم حفظ الرفض.",
+    },
+    reason: "السبب (مطلوب)",
+    reasonPlaceholder: "أدخل سبب هذا القرار",
+    reasonRequired: "أدخل سببًا لحفظ القرار.",
+    answer: {
+      prompt: "الرد (مطلوب)",
+      placeholder: "أدخل الرد الذي استلمته",
+      required: "أدخل الرد لحفظه.",
+    },
+    saving: "جارٍ حفظ القرار…",
+    saveFailed: "تعذّر تأكيد القرار. تحقّق من الاتصال أو أعد تحميل القائمة وحاول مجددًا.",
+    refreshFailed: "تعذّر تحديث القائمة.",
+  },
   routeReadAccess: {
     title: "الوصول مرفوض",
     message: "اختر دورًا مصرحًا به أو اطلب صلاحية الوصول من المسؤول.",
@@ -143,6 +190,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     resolveFirst: "أكمل الأدلة المعلّقة أو أزلها قبل إدراج الإجراء في قائمة الانتظار.",
   },
   taskControls: {
+    codAmount: "{amount} دفع عند الاستلام",
     query: "البحث في المهام", search: "بحث", clear: "مسح التصفية الإضافية", view: "العرض", group: "التجميع", sort: "الترتيب",
     filter: "حقل التصفية", filterValue: "قيمة التصفية", previous: "السابق", next: "التالي",
     loading: "جارٍ تحميل المهام", summaryError: "ملخص المهام غير متاح", totalUnavailable: "الإجمالي غير متاح",
@@ -794,6 +842,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     title: "مسار اليوم",
     pendingFailed: "{pending} معلّق · {failed} فشل",
     etaFinish: "الانتهاء المتوقع",
+    codExcluded: "التوقفات التي لم تُسجَّل عملتها مستبعدة من الإجماليات.",
     codDue: "الدفع عند الاستلام المستحق",
     slaRiskOne: "{count} محطة معرّضة لخطر تجاوز مهلة الخدمة",
     slaRiskOther: "محطات معرّضة لخطر تجاوز مهلة الخدمة: {count}",
@@ -991,6 +1040,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     rescheduleDelivery: "إعادة جدولة التسليم",
     codCollection: "تحصيل الدفع عند الاستلام",
     collectionConfirmed: "تم تأكيد التحصيل",
+    collectionCurrencyRecovery: "اطلب من فريق التوزيع معالجة غياب عملة التحصيل.",
     collectionPending: "التحصيل قيد الانتظار",
     codStatus: {
       collected: "تم التحصيل",
@@ -1147,6 +1197,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     scanId: "مسح وثيقة الهوية",
     confirmInPerson: "تأكيد التحقق الشخصي",
     amountDue: "المبلغ المستحق",
+    currencyRecovery: "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.",
     tendered: "المبلغ المدفوع",
     tenderedA11y: "المبلغ المدفوع {amount}",
     changeToGive: "الباقي للعميل",
@@ -1385,6 +1436,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     adjustCountedBy: "تعديل المبلغ المعدود بمقدار {delta}",
     submit: "إرسال إيداع النقد",
     submitWithAmount: "إرسال إيداع النقد · {amount}",
+    currencyRequiredToSign: "اطلب من فريق التوزيع تسجيل العملة قبل التوقيع على تسليم النقد.",
     handoffSaved: "تم تسجيل تسليم مبالغ الدفع عند الاستلام · {amount}",
   },
   codLedger: {

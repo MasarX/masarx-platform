@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { parse } = require('yaml');
-const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
+const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
@@ -61,7 +61,24 @@ function coverageErrors(discovered, covered, quarantine, today) {
   return errors;
 }
 
+function checkUiShards(inventory, shards) {
+  const remaining = new Set(inventory);
+  assert(remaining.size && remaining.size === inventory.length, 'Invalid Ui Jest unsharded inventory');
+  assert(Array.isArray(shards) && shards.length > 1, 'Missing Ui Jest shards');
+  for (const files of shards) {
+    assert(files.length, 'Empty Ui Jest shard inventory');
+    for (const file of files) {
+      assert(remaining.delete(file), 'Duplicate or unexpected Ui Jest file: ' + path.relative(process.cwd(), file));
+    }
+  }
+  assert.equal(remaining.size, 0, 'Unassigned Ui Jest files: ' + [...remaining].map(file => path.relative(process.cwd(), file)).join(', '));
+}
+
 function selfCheck() {
+  checkUiShards(['a', 'b'], [['a'], ['b']]);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], ['a']]), /Duplicate or unexpected/);
+  assert.throws(() => checkUiShards(['a', 'b', 'c'], [['a'], ['b']]), /Unassigned/);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], []]), /Empty/);
   const row = { owner: 'MasarX QA', reason: 'Example', expires: '2000-01-02', match: ['tests/example/*.test.js'] };
   const file = 'tests/example/new.test.js';
   assert.deepEqual(coverageErrors([file], new Set(), [], '2000-01-02'), ['No CI job or quarantine: ' + file]);
@@ -102,8 +119,7 @@ function listJson(command, args, options) {
 }
 
 function playwrightFiles(config, env) {
-  const cli = require.resolve('@playwright/test/cli');
-  const report = listJson(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json'], { env });
+  const report = listPlaywrightReport(config, { env });
   return report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
 }
 
@@ -118,6 +134,7 @@ function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
+  let uiFiles;
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
@@ -127,7 +144,14 @@ function ciCoverage(files, quarantine) {
     ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
   ]) {
     step(job, command);
-    addFiles(covered, listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand']));
+    const listJest = (...args) => listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand', ...args]);
+    const inventory = listJest();
+    const coveredFiles = addFiles(covered, inventory);
+    if (kind === 'ui') {
+      const shards = ci.jobs[job].strategy.matrix.shard;
+      checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)));
+      uiFiles = coveredFiles.sort();
+    }
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
   }
@@ -175,13 +199,21 @@ function ciCoverage(files, quarantine) {
     SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
     SUPABASE_ANON_KEY: 'listing-only',
   }));
-  const fieldopsJourney = 'playwright.fieldops.config.ts';
-  const journey = ciStep(signedInBrowser, 'fieldops',
-    `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
-  // The hosted mode covers this spec. The default mode still has its own inventory.
-  addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const journeyConfig = 'playwright.fieldops.config.ts';
+  const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
+  // The hosted mode covers these specs. The default mode still has its own inventory.
+  for (const [command, mode] of [
+    [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
+    [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],
+  ]) {
+    const journey = ciStep(signedInBrowser, 'fieldops', command);
+    if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
+    addFiles(covered, playwrightFiles(journeyConfig, {
+      ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
+    }));
+  }
   const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
-  const portalDetail = ciStep(workflow('signed-in-browser'), 'fieldops',
+  const portalDetail = ciStep(signedInBrowser, 'fieldops',
     `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
   const { origin, ports } = require('./preview-sweep-fixture.cjs');
   addFiles(covered, playwrightFiles(portalDetailConfig, {
@@ -251,7 +283,7 @@ function ciCoverage(files, quarantine) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files };
+  return { covered, consoleV2Files, uiFiles };
 }
 
 try {
@@ -259,9 +291,15 @@ try {
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
-  const { covered, consoleV2Files } = ciCoverage(files, quarantine);
+  const { covered, consoleV2Files, uiFiles } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
+  if (process.env.UI_REQUESTED === 'true') {
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (sha !== process.env.GITHUB_SHA) throw new Error('Invalid Ui Jest inventory checkout');
+    fs.mkdirSync('ci-reports', { recursive: true });
+    fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
+  }
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));
   console.log('::endgroup::');

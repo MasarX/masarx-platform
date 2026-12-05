@@ -11,6 +11,42 @@
     "last_run": 46067693391,
     "basis": "First-attempt successful PR runs. Supplement UI with runs that captured signed-in previews."
   },
+  "tier_1_baseline": {
+    "basis": "Latest 150 completed ready pull request runs by creation time, using attempt 1 jobs even when a run was retried later. Draft-only runs with both light producers skipped are excluded. Wall is creation to ci-gate completion. Waiting is creation to the first runner job start. Setup ends at the first lint or test step. Running is from that step to ci-gate completion. Percentiles use nearest rank.",
+    "measured_at": "2026-12-04T10:34:53Z",
+    "runs": 150,
+    "first_run": 47229264583,
+    "last_run": 47314876219,
+    "wall": {
+      "observations": 150,
+      "p50_seconds": 652,
+      "p95_seconds": 944
+    },
+    "wait": {
+      "observations": 150,
+      "p50_seconds": 11,
+      "p95_seconds": 103
+    },
+    "setup": {
+      "observations": 150,
+      "p50_seconds": 6,
+      "p95_seconds": 40
+    },
+    "running": {
+      "observations": 150,
+      "p50_seconds": 606,
+      "p95_seconds": 855
+    },
+    "target": {
+      "wall_p50_seconds_exclusive": 60,
+      "wall_p95_seconds_range": [
+        60,
+        120
+      ],
+      "wait_seconds_exclusive": 5,
+      "setup_seconds_exclusive": 15
+    }
+  },
   "jobs": {
     "database-build": {
       "runs": 25,
@@ -27,13 +63,23 @@
       "p95_minutes": 0.35,
       "max_minutes": 0.383333
     },
-    "lint": {
-      "measured_at": "2026-12-01",
-      "runs": 25,
-      "first_run": 46680339649,
-      "last_run": 46708941090,
-      "p95_minutes": 1.383333,
-      "max_minutes": 1.4,
+    "unit": {
+      "runs": 0,
+      "status": "unsampled",
+      "reason": "No combined Unit Jest shard 1 and Lint timing sample exists yet. Sample the slowest leg after 25 selected runs.",
+      "pre_lint_unit_sample": {
+        "runs": 25,
+        "p95_minutes": 4.4,
+        "max_minutes": 4.616667
+      },
+      "standalone_lint_sample": {
+        "measured_at": "2026-12-01",
+        "runs": 25,
+        "first_run": 46680339649,
+        "last_run": 46708941090,
+        "p95_minutes": 1.383333,
+        "max_minutes": 1.4
+      },
       "completion_delay_sample": {
         "runs": 27,
         "first_run": 46696421113,
@@ -55,15 +101,10 @@
         ]
       }
     },
-    "unit": {
-      "runs": 25,
-      "p95_minutes": 4.4,
-      "max_minutes": 4.616667
-    },
     "ui": {
       "runs": 0,
       "status": "unsampled",
-      "reason": "The historical sample predates typechecking in Ui Jest. The interim 20-minute limit adds the earlier ui p95 (12.55 min) and typecheck p95 (2.12 min) plus margin; a pull request run with signed-in captures took 16.0 min. Resample after 25 runs, #1149."
+      "reason": "The single Ui Jest job measured 16.65 minutes at p95 on 192 successful first-attempt pull request runs. Use the unsharded completion-delay sample until the slowest matrix leg has its own sample after 25 selected runs."
     },
     "build-console": {
       "runs": 25,
@@ -307,15 +348,14 @@
   "exceptions": [
     {
       "jobs": [
-        "lint"
+        "unit"
       ],
       "source": "https://github.com/MasarX/masarx-platform/issues/1467",
-      "reason": "The successful merge-group sample excludes jobs cancelled after their steps passed. Use the larger p95 from the recorded completion-delay sample."
+      "reason": "Shard 1 runs Unit Jest and Lint in sequence and sets the shared matrix limit. Until combined measurements exist, use the largest recorded standalone p95s for two-shard runs. Merge groups use the single-shard Unit Jest projection and the merge-group Lint p95. Add the shared completion-delay allowance once, then apply the standard margin and rounding, retaining the observed elapsed p95s as floors."
     },
     {
       "jobs": [
         "append-only",
-        "lint",
         "unit",
         "ui",
         "build-console",
