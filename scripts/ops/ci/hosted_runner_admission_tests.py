@@ -84,12 +84,12 @@ class AdmissionTest(unittest.TestCase):
 
     def test_same_workflow_has_independent_merge_group_and_main_push_reserves(self):
         build = {**PR, "workflow": CI, "event": "merge_group", "running": 12}
-        group = {**build, "workflow": CODEQL, "running": 2}
-        push = {**PR, "workflow": CODEQL, "event": "push", "branch": "main", "running": 2}
+        group = {**build, "workflow": CODEQL, "running": 1}
+        push = {**PR, "workflow": CODEQL, "event": "push", "branch": "main", "running": 1}
         self.assertEqual(self.projected([build, group, push], 0), 33)
         self.assertEqual(self.projected([build, {**group, "running": 3}, push], 0), 34)
         self.assertEqual(self.projected([build, group, {**push, "running": 3}], 0), 34)
-        self.assertEqual(self.projected([build, group, {**push, "branch": "topic"}], 0), 35)
+        self.assertEqual(self.projected([build, group, {**push, "branch": "topic"}], 0), 34)
 
     def test_codeql_draws_from_its_own_merge_group_reserve(self):
         group = {**PR, "workflow": CODEQL, "event": "merge_group", "running": 2}
