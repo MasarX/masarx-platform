@@ -69,7 +69,7 @@ test('rejects a formatting regression in a file that matched the app config at b
 
 test.each([
   ['unformatted', unformatted],
-  ['CRLF', formatted.replace('\n', '\r\n')],
+  ['CRLF', formatted.replaceAll('\n', '\r\n')],
 ])('allows a small edit to an existing %s file', (_label, contents) => {
   write(source, contents);
   const base = commit('existing source');
