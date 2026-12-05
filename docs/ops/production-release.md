@@ -152,6 +152,27 @@ Assert the target projects before each upload. Record the actual digests, migrat
 
 For staging qualification, run the same backup checker with only the staging reference and a staging-scoped `backups_read` token. Use a generated dataset and a completed backup in the approved staging recovery window. Rehearse the restore in an isolated staging target and retain the proof. A staging tier without managed backups needs a test target with that feature before the live API check can pass.
 
+### Promote frozen Edge Functions
+
+Take the frozen Edge workdir and the SHA-256 of its `SHA256SUMS` file from the verified main-build artifact and release record. Keep the extracted workdir unchanged for the entire command. The [frozen builder](../../scripts/edge/verify-frozen-lock.cjs) records the bundled entries, Supabase config and release lock in that manifest. The [deployment command](../../scripts/edge/deploy-frozen-edge.cjs) checks the manifest digest, the exact file set, each file's SHA-256, offline imports and the match to the release checkout's `deno.lock` before the first upload.
+
+Run the dry run for both targets and retain the JSON with the release evidence. The manifest and entry digests must match for the same artifact. The [Edge registry](../../config/edge/functions.json) provides the environment inventory and gateway JWT flags.
+
+```bash
+for edge_env in stg prod; do
+  node scripts/edge/deploy-frozen-edge.cjs --env "$edge_env" \
+    --workdir "$EDGE_FROZEN_WORKDIR" --manifest-digest "$EDGE_MANIFEST_SHA256" --dry-run
+done
+```
+
+After the required release admission and database apply, use the approved target's private project reference and the qualified CLI. Set `EDGE_DEPLOY_ENV` to `stg` for the staging rehearsal or `prod` for the separately approved production apply. Supply the target's CLI access token through the existing private operator configuration. [Supabase CLI deploy reference](https://supabase.com/docs/reference/cli/supabase-functions-deploy)
+
+```bash
+node scripts/edge/deploy-frozen-edge.cjs --env "$EDGE_DEPLOY_ENV" \
+  --workdir "$EDGE_FROZEN_WORKDIR" --manifest-digest "$EDGE_MANIFEST_SHA256" \
+  --project-ref "$SUPABASE_PROJECT_REF" --supabase-cli "$SUPABASE_CLI"
+```
+
 ## Operator-managed Supabase estimate
 
 Budget **5–8 engineering days** for a first staging-qualified deployment and **2–4 hours per month** for patching, monitoring and backup review, plus incident response and quarterly restore exercises. Estimate **$55–$120/month** for one 8–16 GB server and off-host backups before tax, high egress, labor or a standby. The range uses published 4-vCPU, 8 GB and larger VM rates and reserves a small backup/storage allowance. Supabase recommends starting at 4 CPU cores, 8 GB RAM and 80 GB SSD for the full stack. [Supabase requirements](https://supabase.com/docs/guides/self-hosting/docker) · [VM rates](https://www.digitalocean.com/pricing/droplets) · [Backup storage rates](https://www.backblaze.com/cloud-storage/pricing)
