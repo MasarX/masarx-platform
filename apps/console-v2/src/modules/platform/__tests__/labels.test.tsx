@@ -1030,7 +1030,7 @@ describe('LabelsModule', () => {
 
     const workbench = await screen.findByTestId('route-run-label-workbench');
     await user.selectOptions(within(workbench).getByLabelText(/Label target type/i), 'warehouse_transfer');
-    expect(await within(workbench).findByText('WTR-TARGET - in_transit - 4 items')).toBeInTheDocument();
+    expect(await within(workbench).findByText('WTR-TARGET - in transit - 4 items')).toBeInTheDocument();
     await waitFor(() => {
       expect(within(workbench).getByRole('button', { name: /Generate target label/i })).toBeEnabled();
     });

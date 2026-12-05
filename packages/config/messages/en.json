@@ -3456,7 +3456,12 @@
         "tabVisual": "Visual",
         "tabCode": "Code",
         "loadingVisualEditor": "Loading visual editor…",
-        "visualEditorFailed": "Visual editor failed to load. Switch to Code tab to continue editing."
+        "visualEditorFailed": "Visual editor failed to load. Switch to Code tab to continue editing.",
+        "statuses": {
+          "draft": "draft",
+          "published": "published",
+          "archived": "archived"
+        }
       },
       "preview": {
         "title": "Preview",

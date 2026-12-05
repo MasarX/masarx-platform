@@ -29,7 +29,10 @@
 BEGIN;
 SELECT plan(16);
 
-DO $do$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $do$
 DECLARE
   v_org_a UUID := gen_random_uuid();
   v_org_b UUID := gen_random_uuid();
@@ -78,22 +81,22 @@ BEGIN
     );
   EXCEPTION WHEN undefined_table THEN
     v_skip_reason := 'organizations table absent — skipping write cross-org assertions';
-    PERFORM pass(v_skip_reason);
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
+    RETURN NEXT pass(v_skip_reason);
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
     RETURN;
   END;
 
@@ -103,22 +106,22 @@ BEGIN
            (v_user_b, v_org_b, 'driver');
   EXCEPTION WHEN undefined_table THEN
     v_skip_reason := 'user_org_membership absent — skipping';
-    PERFORM pass(v_skip_reason);
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
+    RETURN NEXT pass(v_skip_reason);
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
     RETURN;
   END;
 
@@ -135,22 +138,22 @@ BEGIN
     ON CONFLICT (id) DO NOTHING;
   EXCEPTION WHEN undefined_table OR undefined_column THEN
     v_skip_reason := 'public.users absent — skipping';
-    PERFORM pass(v_skip_reason);
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
+    RETURN NEXT pass(v_skip_reason);
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
     RETURN;
   END;
 
@@ -173,7 +176,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
 
   -- 1) submit_fieldops_proof_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
       v_stop_a, 'delivered', '{}'::jsonb, gen_random_uuid()
@@ -184,7 +187,7 @@ BEGIN
   );
 
   -- 2) advance_fieldops_trip_stage_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.advance_fieldops_trip_stage_v1(%L::uuid, %L, %L, %L::uuid)',
       v_rr_a, 'gate-in', NULL, gen_random_uuid()
@@ -195,7 +198,7 @@ BEGIN
   );
 
   -- 3) induct_fieldops_parcel_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.induct_fieldops_parcel_v1(%L, %L, %L::uuid)',
       'BAY-1', 'MX-CROSS-ORG-001', gen_random_uuid()
@@ -206,7 +209,7 @@ BEGIN
   );
 
   -- 4) sign_fieldops_cash_drop_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.sign_fieldops_cash_drop_v1(%L::int, %L::int, %L, NULL::uuid, %L::uuid)',
       100, 100, 'Supervisor X', gen_random_uuid()
@@ -217,7 +220,7 @@ BEGIN
   );
 
   -- 5) request_fieldops_wallet_withdraw_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.request_fieldops_wallet_withdraw_v1(%L::int, %L::uuid)',
       50, gen_random_uuid()
@@ -228,7 +231,7 @@ BEGIN
   );
 
   -- 6) submit_fieldops_hold_decision_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.submit_fieldops_hold_decision_v1(%L::uuid, %L, %L, %L::uuid)',
       v_hold_a, 'reinduct', NULL, gen_random_uuid()
@@ -239,7 +242,7 @@ BEGIN
   );
 
   -- 7) release_fieldops_hub_pickup_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, %L, %L::uuid)',
       v_queue_a, '123456', gen_random_uuid()
@@ -250,7 +253,7 @@ BEGIN
   );
 
   -- 8) mark_fieldops_return_received_v1
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.mark_fieldops_return_received_v1(%L::uuid, %L::uuid)',
       v_stop_a, gen_random_uuid()
@@ -273,7 +276,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_b::text, true);
 
   -- 9) submit_fieldops_proof_v1 — user-B targets org-A's stop UUID
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
       v_stop_a, 'delivered', '{}'::jsonb, gen_random_uuid()
@@ -284,7 +287,7 @@ BEGIN
   );
 
   -- 10) advance_fieldops_trip_stage_v1 — user-B targets org-A's run
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.advance_fieldops_trip_stage_v1(%L::uuid, %L, %L, %L::uuid)',
       v_rr_a, 'gate-in', NULL, gen_random_uuid()
@@ -295,7 +298,7 @@ BEGIN
   );
 
   -- 11) induct_fieldops_parcel_v1 — user-B inducts a foreign tracking number
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.induct_fieldops_parcel_v1(%L, %L, %L::uuid)',
       'BAY-1', 'MX-ORG-A-EXCLUSIVE', gen_random_uuid()
@@ -306,7 +309,7 @@ BEGIN
   );
 
   -- 12) submit_fieldops_hold_decision_v1 — user-B targets org-A's hold
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.submit_fieldops_hold_decision_v1(%L::uuid, %L, %L, %L::uuid)',
       v_hold_a, 'reinduct', NULL, gen_random_uuid()
@@ -317,7 +320,7 @@ BEGIN
   );
 
   -- 13) release_fieldops_hub_pickup_v1 — user-B targets org-A's queue
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.release_fieldops_hub_pickup_v1(%L::uuid, %L, %L::uuid)',
       v_queue_a, '123456', gen_random_uuid()
@@ -328,7 +331,7 @@ BEGIN
   );
 
   -- 14) mark_fieldops_return_received_v1 — user-B targets org-A's stop
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.mark_fieldops_return_received_v1(%L::uuid, %L::uuid)',
       v_stop_a, gen_random_uuid()
@@ -367,7 +370,7 @@ BEGIN
        AND dl.organization_id = v_org_a;
     SET LOCAL ROLE authenticated;
 
-    PERFORM ok(
+    RETURN NEXT ok(
       v_cash_org = v_org_b AND v_cash_a_rows = 0,
       'sign_fieldops_cash_drop_v1: user-B''s cash-drop decision_log row is scoped to org-B, not org-A'
     );
@@ -396,13 +399,15 @@ BEGIN
        AND dl.organization_id = v_org_a;
     SET LOCAL ROLE authenticated;
 
-    PERFORM ok(
+    RETURN NEXT ok(
       v_wd_org = v_org_b AND v_wd_a_rows = 0,
       'request_fieldops_wallet_withdraw_v1: user-B''s withdrawal decision_log row is scoped to org-B, not org-A'
     );
   END;
-END
+END;
 $do$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;
