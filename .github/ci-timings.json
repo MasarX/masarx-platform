@@ -172,6 +172,18 @@
           "runtime_p95_seconds": 256,
           "elapsed_p95_seconds": 259
         },
+        "merge_group_single_shard": {
+          "measured_at": "2026-12-04",
+          "runs": 20,
+          "first_run": 47312757685,
+          "last_run": 47326956392,
+          "runtime_p95_seconds": 367,
+          "combined_elapsed_p95_seconds": 421,
+          "step_p95_seconds": {
+            "Run subject": 314
+          },
+          "basis": "Nearest-rank p95 across 20 first attempts with both Unit Jest shards successful. For each run, sum the Run subject durations for the step input. For the projected single-shard runtime, sum the runtimes through the final non-skipped step and subtract the shorter of the two start-to-Run-subject intervals, retaining the slower setup and both report intervals. Use the observed two-job elapsed sum as a floor and apply the recorded completion delay to the projected runtime."
+        },
         "pull_request": {
           "runs": 16,
           "runtime_p95_seconds": 260,

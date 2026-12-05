@@ -484,7 +484,7 @@ jobs:
     needs: append-only
     if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 11
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 13 || 11 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -507,7 +507,7 @@ jobs:
         run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
         if: steps.subject.outputs.present == 'true'
         id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
@@ -553,7 +553,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}

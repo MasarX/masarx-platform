@@ -158,10 +158,11 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('keeps two unit shards, one UI job and grouped app checks', () => {
+  test('keeps full unit coverage, one UI job and grouped app checks', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
-    expect(jobs.unit.strategy.matrix.shard).toEqual([1, 2]);
+    expect(jobs.unit.strategy.matrix.shard)
+      .toBe("${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}");
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.strategy).toBeUndefined();
     expect(jobs.ui.env?.JEST_SHARD).toBeUndefined();
@@ -208,7 +209,7 @@ unzip() { printf 'unpacked\n'; }
           expect(limit).toBeUndefined();
           continue;
         }
-        const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`);
+        const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`, 'schedule');
         expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
       }
     }
@@ -217,7 +218,7 @@ unzip() { printf 'unpacked\n'; }
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
     const largestGraphs = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, name => readWorkflow(path.basename(name)))]));
-    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_dispatch: 20 });
+    expect(largestGraphs).toEqual({ pull_request: 6, merge_group: 18, schedule: 19, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(largestGraphs))).toBeLessThanOrEqual(20);
     for (const name of fullJobs) expect(workflow.jobs[name].if).toBe(fullEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
@@ -1053,11 +1054,23 @@ unzip() { printf 'unpacked\n'; }
       (runtimeP95 + allowance.max_delay_seconds) / 60,
     );
     const job = workflow.jobs[jobId];
-    expect(job['timeout-minutes']).toBe(Math.ceil(p95 * 1.25));
+    const jobLimit = Math.ceil(p95 * 1.25);
+    const mergeGroupLimit = (mergeGroupSeconds, fallbackMinutes) =>
+      `\${{ github.event_name == 'merge_group' && ${Math.ceil(mergeGroupSeconds * 1.25 / 60)} || ${fallbackMinutes} }}`;
+    const singleShard = allowance.jobs[jobId].merge_group_single_shard;
+    expect(job['timeout-minutes']).toBe(jobId === 'unit'
+      ? mergeGroupLimit(
+        Math.max(singleShard.combined_elapsed_p95_seconds, singleShard.runtime_p95_seconds + allowance.max_delay_seconds),
+        jobLimit,
+      )
+      : jobLimit);
     expect(Object.keys(step_p95_seconds).length).toBeGreaterThan(0);
     for (const [name, stepP95] of Object.entries(step_p95_seconds)) {
       const step = job.steps.find(candidate => candidate.name === name);
-      expect(step['timeout-minutes']).toBe(Math.ceil(stepP95 * 1.25 / 60));
+      const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
+      expect(step['timeout-minutes']).toBe(jobId === 'unit' && name === 'Run subject'
+        ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
+        : stepLimit);
     }
   });
 
