@@ -2,8 +2,13 @@
 set -euo pipefail
 umask 077
 
-# The app embeds the job-local public config during the release bundle build.
-source "$RUNNER_TEMP/disposable-backend/connection.env"
+# The warmer builds APKs without running them. Detox embeds the disposable backend connection.
+if [[ "${1:-}" == --warm-cache ]]; then
+  SUPABASE_URL=http://127.0.0.1:1
+  SUPABASE_ANON_KEY=cache-build-only
+else
+  source "$RUNNER_TEMP/disposable-backend/connection.env"
+fi
 [[ "$SUPABASE_URL" =~ ^http://127\.0\.0\.1:[0-9]+$ && -n "$SUPABASE_ANON_KEY" ]]
 export ENV_FILE=/dev/null EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1 SENTRY_DISABLE_AUTO_UPLOAD=true
 export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="$SUPABASE_URL" EXPO_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
@@ -54,8 +59,14 @@ report_build_resources() {
     echo '::warning::Could not measure available runner memory for the Gradle build.'
 }
 
+gradle_args=()
+if [[ "${FIELDOPS_GRADLE_CACHE_HIT:-}" == true ]]; then
+  gradle_args+=(--offline)
+  echo "Verified Gradle cache hit. Gradle dependency resolution is offline."
+fi
 report_build_resources 'before build'
-if ! android/gradlew -p android --no-daemon --console=plain --stacktrace --init-script "$DETOX_PROJECT/android.init.gradle" \
+if ! android/gradlew -p android --no-daemon --console=plain --stacktrace "${gradle_args[@]}" \
+  --init-script "$DETOX_PROJECT/android.init.gradle" \
   -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
   :app:assembleRelease :app:assembleAndroidTest :fieldopsLocationFixture:assembleDebug > "$log" 2>&1; then
   node "$DETOX_PROJECT/gradle-failure.cjs" "$log"

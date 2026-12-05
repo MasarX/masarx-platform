@@ -24,12 +24,16 @@ let confirmWorkerDeployment;
 let readWranglerDeploymentId;
 let checkDispatcherStage;
 let verifyServedRoutes;
+let assetRouting;
+let checkAssetLimits;
+let fieldopsPwaFailures;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    readDispatcher, verifyServedRoutes, confirmWorkerDeployment, readWranglerDeploymentId } =
+    readDispatcher, verifyServedRoutes, confirmWorkerDeployment, readWranglerDeploymentId,
+    assetRouting, checkAssetLimits, fieldopsPwaFailures } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -260,6 +264,69 @@ test('returns non-HTML assets unchanged', async () => {
   expect(await asset.json()).toEqual({ ok: true });
 });
 
+test('redirects the exact FieldOps path, including its query, without a static asset request', async () => {
+  const response = await worker.fetch(new Request(`${origin}/fieldops?check=1`, { method: 'HEAD' }),
+    { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
+  expect(response.status).toBe(307);
+  expect(response.headers.get('location')).toBe('/fieldops/?check=1');
+  expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+});
+
+test.each([['/fieldops/', 'GET'], ['/fieldops/index.html', 'HEAD']])(
+  'serves the FieldOps index at %s with %s and scoped headers', async (path, method) => {
+    env.ASSETS.fetch.mockResolvedValueOnce(new Response(method === 'GET' ? '<html></html>' : null, { headers: {
+      'Content-Type': 'text/html', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    } }));
+    const response = await worker.fetch(new Request(`${origin}${path}`, { method }),
+      { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
+    expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
+    const [request] = env.ASSETS.fetch.mock.calls[0];
+    expect([new URL(request.url).pathname, request.method]).toEqual(['/fieldops/index.html', method]);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(method === 'GET' ? '<html></html>' : '');
+    expect(response.headers.get('content-type')).toBe('text/html');
+    expect(response.headers.get('permissions-policy')).toBe('camera=(self), microphone=(), geolocation=(self)');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
+    const csp = response.headers.get('content-security-policy');
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("worker-src 'self'");
+    expect(csp).toContain('wss://data.example.test');
+    expect(csp).not.toMatch(/nonce-|strict-dynamic|unsafe-eval|script-src[^;]*unsafe-inline/);
+    expect(response.headers.has('service-worker-allowed')).toBe(false);
+  },
+);
+
+test.each([
+  ['/fieldops/_expo/static/missing.js', '/fieldops/_expo/static/missing.js', 404],
+  ['/fieldops-other', '/index.html', 200],
+])('keeps the FieldOps boundary exact for %s', async (path, lastAsset, status) => {
+  env.ASSETS.fetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response('console'));
+  const response = await worker.fetch(new Request(`${origin}${path}`, { headers: { Accept: 'text/html' } }),
+    { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
+  expect(response.status).toBe(status);
+  expect(env.ASSETS.fetch.mock.calls.map(([request]) => new URL(request.url).pathname))
+    .toEqual(path === lastAsset ? [path] : [path, lastAsset]);
+});
+
+test('scopes asset-first routing and replaces the inherited header values only for FieldOps', () => {
+  const consoleRouting = assetRouting();
+  const fieldops = assetRouting('/fieldops', { supabaseUrl: 'https://data.example.test' });
+  const mapWorker = require('../../../packages/ui/map-worker-asset.json');
+  expect(fieldops.runWorkerFirst).toEqual([...consoleRouting.runWorkerFirst, '!/fieldops/_expo/static/*',
+    '!/fieldops/assets/*', ...[mapWorker.filename, ...mapWorker.companions].map(file => `!/fieldops/${file}`)]);
+  expect(fieldops.headers.startsWith(consoleRouting.headers)).toBe(true);
+  expect(fieldops.headers).toContain('/fieldops/*\n  ! Permissions-Policy\n  ! Cache-Control\n');
+  expect(fieldops.headers).toContain('\n  Permissions-Policy: camera=(self), microphone=(), geolocation=(self)\n');
+});
+
+test('checks the combined asset count and per-file size at the plan limit', () => {
+  const limits = { maxFiles: 2, maxFileBytes: 10 };
+  expect(() => checkAssetLimits([10, 1], limits)).not.toThrow();
+  expect(() => checkAssetLimits([1, 1, 1], limits)).toThrow('asset file count');
+  expect(() => checkAssetLimits([11], limits)).toThrow('larger than the free-tier file limit');
+});
+
 const entryPath = '/assets/index-current.js';
 const entryBytes = Buffer.from('export const version = 2;');
 
@@ -316,6 +383,51 @@ test('fails immediately when the exact entry path serves different bytes', async
   } finally {
     fetch.mockRestore();
   }
+});
+
+test('names the Console entry probe when the response body times out', async () => {
+  const entry = new Response();
+  const timeout = new DOMException('https://private.example.test', 'AbortError');
+  jest.spyOn(entry, 'arrayBuffer').mockRejectedValueOnce(timeout);
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(servedDocument('nonce')).mockResolvedValueOnce(entry);
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, jest.fn()))
+      .rejects.toThrow(new Error('Console V2 entry script for / failed. The probe timed out.'));
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('names the exact Console document and HTTP status without logging response data', async () => {
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(new Response('private response body', { status: 503 }));
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, jest.fn()))
+      .rejects.toThrow(new Error('Console V2 HTML at / failed. Expected HTTP 200, received HTTP 503.'));
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('reports the PWA process deadline and an unrelated process signal distinctly', () => {
+  expect(fieldopsPwaFailures({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }))
+    .toEqual(['FieldOps PWA runner timed out after 90 seconds.']);
+  expect(fieldopsPwaFailures({ status: null, signal: 'SIGTERM' }))
+    .toEqual(['FieldOps PWA runner was stopped by SIGTERM.']);
+});
+
+test('logs only known PWA checks and their failure types from the JSON report', () => {
+  const spec = (title, status, message) => ({ title, tests: [{ results: [{ status, errors: [{ message }] }] }] });
+  const stdout = JSON.stringify({ suites: [{ specs: [
+    spec('FieldOps web shell is installable and fits a mobile viewport', 'failed', 'unexpected manifest'),
+    spec('FieldOps public shell can reload offline without caching API responses', 'failed', 'Timeout: 15000ms'),
+    spec('https://private.example.test', 'failed', 'private error'),
+  ] }] });
+  expect(fieldopsPwaFailures({ status: 1, stdout })).toEqual([
+    'FieldOps web shell is installable and fits a mobile viewport failed.',
+    'FieldOps public shell can reload offline without caching API responses timed out.',
+  ]);
+  expect(fieldopsPwaFailures({ status: 1, stdout: 'private configuration error' }))
+    .toEqual(['FieldOps PWA runner failed before reporting a smoke check.']);
 });
 
 test('rewrites HTML metadata and replaces only placeholder nonces on each response', async () => {

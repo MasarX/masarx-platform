@@ -1195,6 +1195,10 @@ jobs:
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}
+      NEXT_PUBLIC_AUTH_METHODS: ${{ vars.NEXT_PUBLIC_AUTH_METHODS }}
+      NEXT_PUBLIC_LOCALE: ${{ vars.NEXT_PUBLIC_LOCALE }}
+      NEXT_PUBLIC_DRIVER_SIGNUP_URL: ${{ vars.NEXT_PUBLIC_DRIVER_SIGNUP_URL }}
     steps:
       - name: Guard Console V2 DEV configuration
         env:

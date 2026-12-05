@@ -31,12 +31,16 @@ SWEEP_LOCALE=en SWEEP_CONSOLE_JOURNEYS=1 \
 
 ### FieldOps
 
-Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable backend, seed the generated driver accounts and export the web app. Run this in its journey step after that setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
+Use the [FieldOps driver journey job](../../.github/workflows/signed-in-browser.yml) to start the disposable loopback backend, seed two generated drivers and export the web app. Run this in its journey step after setup. The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the export and drives both driver accounts. Keep the job's backend cleanup step.
 
 ```bash
 FIELDOPS_HOSTED_JOURNEY=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/fieldops.json" \
   npm run test:e2e:fieldops -- --reporter=json
 ```
+
+The DEV FieldOps web entry is `/fieldops/` on the configured Console V2 DEV origin. Existing installs need to open the new URL, sign in and reinstall the PWA if used. The [DEV deploy readout](../../scripts/deploy/console-v2-dev.mjs) checks both entry routes, exact asset bytes, MIME and headers, missing-asset status, service-worker scope and offline reload before admitting the version.
+
+The [signed-in DEV qualification and legacy retirement follow-up](https://github.com/MasarX/masarx-platform/issues/1781) tracks the isolated synthetic tenant, two generated drivers, verified teardown and the signed-in deploy readout. Keep the legacy route until the signed-in journey passes on the new DEV host.
 
 For live route ETAs, use a synthetic route whose last open stop is just after midnight in the organization's time zone while its UTC instant is on the previous day. Open Route and Today in English and Arabic. The last stop's ETA on Route and the finish ETA on Today should show the same local time in the app language. On Route, sort by SLA and verify the after-midnight stop follows stops on the previous day. Group by Time window and check that it falls in Morning. Check that a missing or malformed ETA displays a dash and that an invalid display zone shows the localized unavailable label.
 
