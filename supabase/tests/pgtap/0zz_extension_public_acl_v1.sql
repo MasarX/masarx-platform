@@ -46,41 +46,47 @@ SELECT lives_ok('DELETE FROM net.http_request_queue WHERE FALSE','worker queue D
 SELECT lives_ok('DELETE FROM net._http_response WHERE FALSE','worker response DELETE remains executable');
 SELECT lives_ok('DELETE FROM cron.job_run_details WHERE FALSE','cron maintenance DELETE remains executable');
 
--- Queued requests stay uncommitted and are rolled back: no actual outbound HTTP is sent.
+-- Exercise the leased consumer against uncommitted fixture requests.
 CREATE FUNCTION pg_temp.check_extension_dispatch_consumers() RETURNS SETOF text LANGUAGE plpgsql AS $consumers$
 DECLARE
   v_method text; v_id bigint; v_error text;
-  v_url text := concat('http', '://', '127', '.0.0.', '1', ':9/extension-acl-fixture');
+  v_url text := concat('https', '://', gen_random_uuid(), '.', 'invalid', '/extension-acl-fixture');
   v_headers jsonb := '{"accept":"application/json","x-request-id":"fixture"}';
+  v_body jsonb := '{"fixture":true}';
+  v_poll jsonb;
 BEGIN
   FOREACH v_method IN ARRAY ARRAY['GET','POST','DELETE','PUT','PATCH'] LOOP
     v_id:=NULL; v_error:=NULL;
     SET LOCAL ROLE service_role;
     BEGIN
       v_id:=public.dispatch_api_request_v1(v_url,v_method,
-        v_headers,'{}'::jsonb,1);
-      PERFORM public.check_async_response(v_id);
+        v_headers,v_body,1);
+      v_poll := public.check_async_response(v_id);
     EXCEPTION WHEN OTHERS THEN v_error:=SQLSTATE || ': ' || SQLERRM;
     END;
     RESET ROLE;
     RETURN NEXT ok(v_id IS NOT NULL AND v_error IS NULL,
       'service canonical ' || v_method || ' dispatch and response lookup survive PUBLIC revoke' || COALESCE(': ' || v_error,''));
-    RETURN NEXT ok(EXISTS(SELECT 1 FROM net.http_request_queue WHERE id=v_id
-      AND method = CASE WHEN v_method IN ('PUT','PATCH') THEN 'POST' ELSE v_method END
-      AND headers - 'Content-Type' - 'content-type' = v_headers ||
-        CASE WHEN v_method IN ('PUT','PATCH') THEN jsonb_build_object('X-HTTP-Method-Override', v_method)
-             ELSE '{}'::jsonb END),
-      v_method || ' reaches pg_net with exactly the allowed fixture headers');
+    RETURN NEXT ok(v_id < 0 AND v_poll = '{"completed":false,"status":null,"headers":{},"body":{}}'::jsonb
+      AND EXISTS (SELECT FROM public.outbound_calls
+        WHERE sql_request_id = v_id AND url = v_url AND method = v_method AND headers = v_headers AND body = v_body
+          AND status = 'pending_edge' AND edge_lease_token IS NULL AND lease_expires_at IS NULL
+          AND context#>>'{edge_dispatch,timeout_seconds}' = '1')
+      AND NOT EXISTS (SELECT FROM net.http_request_queue WHERE url = v_url),
+      v_method || ' queues one leased request with the exact approved spec and no legacy request');
   END LOOP;
 END;
 $consumers$;
 SELECT * FROM pg_temp.check_extension_dispatch_consumers();
-CREATE TEMP TABLE extension_dispatch_baseline AS SELECT count(*) AS total FROM net.http_request_queue;
+CREATE TEMP TABLE extension_dispatch_baseline AS SELECT
+  (SELECT count(*) FROM net.http_request_queue) AS net_total,
+  (SELECT count(*) FROM public.outbound_calls) AS edge_total;
 SELECT throws_ok(format('SELECT public.dispatch_api_request_v1(%L, %L, %L::jsonb, %L::jsonb, 1)',
-    concat('http', '://', '127', '.0.0.', '1', ':9/extension-acl-refusal'), 'POST',
+    concat('https', '://', gen_random_uuid(), '.', 'invalid', '/extension-acl-refusal'), 'POST',
     jsonb_build_object('authorization', gen_random_uuid()::text), '{}'),
   '22023', 'outbound_credential_headers_refused', 'the definer transport refuses credential headers');
-SELECT is((SELECT count(*) FROM net.http_request_queue), total,
-  'the rejected credential creates no pg_net request') FROM extension_dispatch_baseline;
+SELECT ok((SELECT count(*) FROM net.http_request_queue) = net_total
+  AND (SELECT count(*) FROM public.outbound_calls) = edge_total,
+  'the rejected credential creates neither a leased nor a legacy request') FROM extension_dispatch_baseline;
 SELECT finish();
 ROLLBACK;
