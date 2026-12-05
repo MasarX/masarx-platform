@@ -914,8 +914,9 @@ BEGIN
     'resolve_fieldops_tasks_v1 exposes done status, CTA, and tone for Route tab readback'
   );
 
+  -- Sender onboarding materializes a COD policy that outranks the tenant policy.
   PERFORM public.upsert_settings_value_v1(
-    'cod_policy', 'tenant', v_org,
+    'cod_policy', 'sender', v_sender,
     (SELECT cached_value || '{"enabled":true,"currency":"BHD"}'::jsonb FROM public.settings
      WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
     1, 'pgTAP active policy supplies the collection currency'
@@ -947,7 +948,7 @@ BEGIN
     'stop detail uses the policy currency in both rollback-compatible COD labels'
   );
   PERFORM public.upsert_settings_value_v1(
-    'cod_policy', 'tenant', v_org,
+    'cod_policy', 'sender', v_sender,
     (SELECT cached_value || '{"enabled":false,"currency":"SAR"}'::jsonb FROM public.settings
      WHERE category = 'cod_policy' AND scope_type = 'global' AND scope_id IS NULL),
     1, 'pgTAP disabled policy cannot supply collection currency'
