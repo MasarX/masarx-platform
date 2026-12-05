@@ -79,6 +79,10 @@ case "${1:-}" in
         title='Renderer upgrade rehearsal failed'
         marker='<!-- masarx-renderer-upgrade-rehearsal-failure -->'
         ;;
+      .github/workflows/load-performance.yml)
+        title='Load performance failed'
+        marker='<!-- masarx-load-performance-failure -->'
+        ;;
       *) exit 2 ;;
     esac
     owner='MasarX QA'

@@ -5,6 +5,8 @@ import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatSettlementState } from "./mobile-shell-surface-helpers";
 import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
   FxButton,
@@ -80,17 +82,10 @@ export const EMPTY_MOBILE_V2_SETTLEMENT_LEDGER: MobileV2SettlementLedgerEnvelope
 export interface MobileV2SettlementsScreenProps {
   readonly theme: MobileV2Theme;
   readonly data: MobileV2SettlementLedgerEnvelope;
+  readonly locale?: string;
   readonly refreshing?: boolean;
   readonly onRefresh?: () => void;
   readonly style?: StyleProp<ViewStyle>;
-}
-
-function statusLabel(value: string): string {
-  return value
-    .split(/[_\s-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 function statusKind(status: string): "done" | "current" | "pending" | "failed" | "sla" {
@@ -125,6 +120,7 @@ export function MobileV2SettlementsScreen(
 ): React.ReactElement {
   const { theme, data } = props;
   const currency = data.summary.currency;
+  const copy = getStrings(resolveLocaleCode(props.locale)).settlements;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -338,7 +334,7 @@ export function MobileV2SettlementsScreen(
                           fontFamily: MOBILE_V2_FONT_SANS,
                         }}
                       >
-                        {statusLabel(row.status)}
+                        {formatSettlementState(row.status, copy)}
                       </Text>
                     </FxRow>
                   </FxRow>

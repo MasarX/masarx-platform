@@ -1,5 +1,6 @@
 {
   "maxAgeDays": 120,
+  "agentsMaxBytes": 9000,
   "docs": [
     { "path": "AGENTS.md", "checkLinks": true },
     { "path": "DELIVERY.md", "checkLinks": true },
