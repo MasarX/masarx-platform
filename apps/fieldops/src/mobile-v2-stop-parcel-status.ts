@@ -26,6 +26,45 @@ export function resolveMobileV2StopParcelStatus(
   return parcel.status;
 }
 
+export type MobileV2StopParcelChoice =
+  | { readonly kind: "parcel"; readonly parcel: MobileV2StopParcel }
+  | { readonly kind: "none" }
+  | { readonly kind: "pick" };
+
+/** #1718: the parcel the driver tapped, and the stop it was tapped on. */
+export interface MobileV2StopParcelSelection {
+  readonly stopId: string;
+  readonly parcelId: string;
+}
+
+/**
+ * The tapped parcel id on this stop. Pickup, delivery and RTO stops of one
+ * shipment share parcel ids, so a tap on another stop never counts here.
+ */
+export function resolveMobileV2SelectedStopParcelId(
+  stopId: string,
+  selection: MobileV2StopParcelSelection | null,
+): string | null {
+  return selection !== null && selection.stopId === stopId ? selection.parcelId : null;
+}
+
+/**
+ * #1718: the parcel a one-parcel stop action (such as Damage hold) acts on.
+ * A lone parcel is taken as is; among several, only the driver's selection
+ * on this stop counts, so the action never guesses which parcel is meant.
+ */
+export function resolveMobileV2StopParcelChoice(
+  stopId: string,
+  parcels: ReadonlyArray<MobileV2StopParcel>,
+  selection: MobileV2StopParcelSelection | null,
+): MobileV2StopParcelChoice {
+  if (parcels.length === 1) return { kind: "parcel", parcel: parcels[0]! };
+  if (parcels.length === 0) return { kind: "none" };
+  const selectedId = resolveMobileV2SelectedStopParcelId(stopId, selection);
+  const selected = parcels.find((parcel) => parcel.id === selectedId);
+  return selected === undefined ? { kind: "pick" } : { kind: "parcel", parcel: selected };
+}
+
 export function countMobileV2ResolvedScannedParcels(
   parcels: ReadonlyArray<MobileV2StopParcel>,
   proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
