@@ -40,7 +40,7 @@ jobs:
         env:
           FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
-          node scripts/ci-hosted/fieldops-fixture.cjs seed
+          node scripts/ci-hosted/fieldops-fixture.cjs seed browser
           node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
       - name: Export the FieldOps web app

@@ -394,20 +394,22 @@ Start the Console with the same settings and use that origin as
 for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
 Auth endpoint are required for the Console to use the CI origin.
 
-Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
-once after startup. It creates a synthetic tenant, drivers A and B with
-separate assigned stops, and their parcels. Its standard output contains
-only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
-from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
-The seed also verifies the effective stop scan policy as both drivers in
-the generated shipment's sender, client and branch context.
-It provisions a warehouse operator with a generated bay in the same
-disposable tenant for the loader session case.
+After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
+to create a synthetic tenant and drivers A and B with separate assigned stops
+and parcels. The signed-in browser job runs
+`node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
+dedicated failed-delivery driver and a rider, each with an in-progress route,
+assigned stop and parcels. Both modes also provision a warehouse operator with
+a generated bay in the same disposable tenant for the loader session case, and
+verify the effective stop scan policy for every driver they create in the
+generated shipment's sender, client and branch context. The seed prints only
+opaque IDs. Test harnesses read sign-in inputs and parcel barcodes from the
+mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
 
 Set the generated tenant's attestation mode with
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation off`. The command
-uses the fixture's tenant and verifies the resolved value as both drivers,
+uses the fixture's tenant and verifies the resolved value as drivers A and B,
 with and without the generated branch, for device registration, location
 pings, scan recording and session opening. The browser lane selects
 `off` for its web fixture. Native test jobs can select the mode required by
@@ -457,6 +459,12 @@ persisted proof after reloading the stop, then captures it in English and Arabic
 at desktop and phone viewport sizes in light and dark. The captures resize the
 desktop-light session with its desktop input settings.
 
+The failed-delivery case verifies the saved failure reason, driver note and
+audit references after reload. Its case record retains the RPC driver label,
+persisted status, outcome, reason code and reattempt flag. The record omits
+the note text. The case captures the failed stop in English and Arabic on
+desktop and phone in light and dark.
+
 The rider delivery case signs in a generated rider with a separate assigned
 stop and recipient code. It selects Rider in More, checks that the same-tenant
 drivers' stops are absent, and verifies the rider's delivery proof, completion
@@ -485,8 +493,8 @@ checkpoint, completed checks and locator observations, with a masked screenshot
 when Chromium can capture it. The nightly workflow runs this case through the
 hosted job, which provisions the exact sender accounts.
 
-The policy cases observe the V2 shell's real RPC requests in each driver's
-signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+The policy cases observe the V2 shell's real RPC requests in the signed-in
+browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
 requires HTTP 200 and the seeded tenant's policy and version IDs. The
 artifact keeps the RPC outcome and opaque IDs without the policy values.
