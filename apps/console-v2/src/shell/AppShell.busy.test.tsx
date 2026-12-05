@@ -48,7 +48,10 @@ describe('AppShell loading signals', () => {
     act(() => {
       void queryClient.fetchQuery({
         queryKey: ['busy-probe'],
-        queryFn: () => new Promise<null>((resolve) => { finish = resolve; }),
+        queryFn: () =>
+          new Promise<null>((resolve) => {
+            finish = resolve;
+          }),
       });
     });
     await waitFor(() => expect(main).toHaveAttribute('aria-busy', 'true'));
@@ -63,13 +66,22 @@ describe('AppShell loading signals', () => {
       const { data } = useQuery({ queryKey: ['shown'], queryFn: () => response });
       return <span>{data}</span>;
     }
-    const { queryClient } = renderWithProviders(<><AppShell /><ShownData /><FetchingProbe /></>, { capabilities: ['all'] });
+    const { queryClient } = renderWithProviders(
+      <>
+        <AppShell />
+        <ShownData />
+        <FetchingProbe />
+      </>,
+      { capabilities: ['all'] },
+    );
     const main = document.getElementById('main');
     expect(await screen.findByText('loaded')).toBeVisible();
     await waitFor(() => expect(main).toHaveAttribute('aria-busy', 'false'));
 
     let finish: (value: string) => void = () => undefined;
-    response = new Promise<string>((resolve) => { finish = resolve; });
+    response = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
     act(() => {
       void queryClient.refetchQueries({ queryKey: ['shown'] });
     });
@@ -91,13 +103,24 @@ describe('AppShell loading signals', () => {
         queryKey: ['polled'],
         queryFn: () => {
           calls += 1;
-          return calls === 1 ? Promise.resolve('tick-1') : new Promise<string>((resolve) => { finishTick = resolve; });
+          return calls === 1
+            ? Promise.resolve('tick-1')
+            : new Promise<string>((resolve) => {
+                finishTick = resolve;
+              });
         },
         refetchInterval: 20,
       });
       return <span>{data}</span>;
     }
-    const { queryClient } = renderWithProviders(<><AppShell /><Poller /><FetchingProbe /></>, { capabilities: ['all'] });
+    const { queryClient } = renderWithProviders(
+      <>
+        <AppShell />
+        <Poller />
+        <FetchingProbe />
+      </>,
+      { capabilities: ['all'] },
+    );
     const main = document.getElementById('main');
 
     // The next interval tick refetches the polled data that is already shown.
@@ -112,7 +135,10 @@ describe('AppShell loading signals', () => {
     act(() => {
       void queryClient.fetchQuery({
         queryKey: ['new-key'],
-        queryFn: () => new Promise<null>((resolve) => { finishNew = resolve; }),
+        queryFn: () =>
+          new Promise<null>((resolve) => {
+            finishNew = resolve;
+          }),
       });
     });
     await waitFor(() => expect(main).toHaveAttribute('aria-busy', 'true'));
@@ -126,8 +152,9 @@ describe('AppShell loading signals', () => {
     renderWithProviders(<AppShell />, { capabilities: ['all'] });
     const [newest] = decision_log as Array<{ timestamp: string }>;
 
-    await waitFor(() =>
-      expect(document.querySelector('.status-evidence time')).toHaveAttribute('datetime', newest.timestamp),
+    await waitFor(
+      () =>
+        expect(document.querySelector('.status-evidence time')).toHaveAttribute('datetime', newest.timestamp),
       { timeout: 5_000 },
     );
   });
