@@ -1,6 +1,7 @@
+import { QueryClient } from '@tanstack/react-query';
 import {
   createMemoryHistory,
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   createRouter,
   RouterProvider,
@@ -8,6 +9,7 @@ import {
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { RouterContext } from '@/routes/__root';
 import { Route as LegacyResourceRoute } from '@/routes/console/resources/$resource';
 import { renderWithProviders } from '@/test/render';
 import { AppShell } from './AppShell';
@@ -25,9 +27,10 @@ it.each([
   '/console/resources/unknown-e2e-resource',
 ])('keeps the dashboard button available at %s until it is clicked', async (path) => {
   const user = userEvent.setup();
-  const root = createRootRoute({ component: AppShell });
+  const root = createRootRouteWithContext<RouterContext>()({ component: AppShell });
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: [path] }),
+    context: { queryClient: new QueryClient() },
     routeTree: root.addChildren([
       createRoute({
         getParentRoute: () => root,
