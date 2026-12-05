@@ -1,25 +1,13 @@
-import { createFileRoute, redirect } from '@tanstack/react-router';
-import { resolveLegacyHashNavigation } from '@/lib/legacy-hash-navigation';
-import { resolveLegacyConsoleResourceRoute } from '@/lib/legacy-routes';
+import { createFileRoute, notFound, redirect } from '@tanstack/react-router';
+import { resolveLegacyConsoleLocation } from '@/lib/legacy-routes';
 
 export const Route = createFileRoute('/console/resources/$resource')({
-  beforeLoad: ({ params, location }) => {
-    const search =
-      typeof location.search === 'object' && location.search !== null
-        ? (location.search as Record<string, unknown>)
-        : {};
-    const searchParams = new URLSearchParams();
-    for (const [key, value] of Object.entries(search)) {
-      if (value == null) continue;
-      searchParams.set(key, String(value));
-    }
-    const normalized = resolveLegacyHashNavigation(
-      `/console/resources/${params.resource}${searchParams.size ? `?${searchParams.toString()}` : ''}`,
-    );
-    const target = normalized?.to ?? resolveLegacyConsoleResourceRoute(params.resource);
+  beforeLoad: ({ location }) => {
+    const target = resolveLegacyConsoleLocation(location.pathname, location.searchStr);
+    if (!target) throw notFound();
+    const hash = location.hash ? `#${location.hash}` : '';
     throw redirect({
-      to: target ?? '/',
-      search: normalized?.search ?? search,
+      href: `${target.to}${target.search}${hash}`,
       replace: true,
     });
   },

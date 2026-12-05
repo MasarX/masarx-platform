@@ -19,7 +19,7 @@
 //   src/hooks/useOverlay.ts.
 // - Focus trap, focus-on-mount, and focus-restore-on-close are now correct
 //   (Radix Dialog's FocusScope manages them).
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Icon } from './Icon';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
@@ -35,6 +35,7 @@ export interface DrawerProps {
   size?: DrawerSize;
   deepLink?: string;
   onClose: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   className?: string;
 }
 
@@ -46,6 +47,7 @@ export function Drawer({
   size = 'md',
   deepLink,
   onClose,
+  returnFocusRef,
   className,
 }: DrawerProps) {
   const t = useT();
@@ -113,10 +115,17 @@ export function Drawer({
             className={drawerClasses}
             aria-label={typeof title === 'string' ? title : undefined}
             onOpenAutoFocus={(e) => {
+              if (returnFocusRef) return;
               // Avoid auto-focusing the close icon — let the body content
               // claim focus naturally if it has any focusables. Radix still
               // installs a focus trap regardless of where focus lands.
               e.preventDefault();
+            }}
+            onCloseAutoFocus={(e) => {
+              const target = returnFocusRef?.current;
+              if (!target) return;
+              e.preventDefault();
+              target.focus({ preventScroll: true });
             }}
           >
             <header className="drawer__header">
