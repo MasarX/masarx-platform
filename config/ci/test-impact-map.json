@@ -137,6 +137,8 @@
         "^supabase/migrations/",
         "^supabase/functions/",
         "^supabase/tests/pgtap/",
+        "^scripts/ci-hosted/(?:db-lint|pgtap)\\.cjs$",
+        "^scripts/tests/run-pgtap-cloud\\.js$",
         "^supabase/config\\.toml$",
         "^deno\\.lock$",
         "^tests/fixtures/loopback-hostname-contract\\.json$",

@@ -39,7 +39,10 @@ SELECT ok(
   'anon cannot execute api.ui_list_user_sessions_v1'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-000001620000';
   v_user UUID := '00000000-0000-0000-0000-000001620001';
@@ -134,7 +137,7 @@ BEGIN
   v_api := api.ui_list_user_sessions_v1(v_user, 5);
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_array_length(v_public->'rows') = 1
       AND v_public#>>'{rows,0,id}' = v_session::text
       AND v_public#>>'{rows,0,user_email}' = 'sessions-readback@example.invalid'
@@ -142,14 +145,14 @@ BEGIN
     'ui_list_user_sessions_v1 returns scoped auth session row'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_public#>>'{rows,0,is_current}')::boolean = TRUE
       AND v_public#>>'{rows,0,revocation_status}' = 'pending'
       AND v_public#>>'{rows,0,revocation_reason}' = 'pgtap session revoke proof',
     'ui_list_user_sessions_v1 returns current-session and revocation readback evidence'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_api->>'total')::int = 1
       AND (v_api->>'page_size')::int = 5
       AND v_api#>>'{rows,0,id}' = v_session::text,
@@ -157,6 +160,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

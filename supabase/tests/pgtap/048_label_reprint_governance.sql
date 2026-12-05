@@ -8,7 +8,10 @@ SET search_path TO extensions, public, pg_temp;
 
 SELECT plan(10);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
     v_org_id UUID := gen_random_uuid();
     v_client_id UUID := gen_random_uuid();
@@ -179,14 +182,14 @@ BEGIN
     INTO v_initial_version_id
     FROM ensure_label_active_version_v1(v_label_id, v_shipment_id);
 
-    PERFORM ok(v_initial_version_id IS NOT NULL, 'initial active label version is backfilled');
+    RETURN NEXT ok(v_initial_version_id IS NOT NULL, 'initial active label version is backfilled');
 
     SELECT request_label_reprint(v_label_id, v_reason, NULL, 'console')
     INTO v_job_id;
 
-    PERFORM ok(v_job_id IS NOT NULL, 'request_label_reprint returns a job id');
+    RETURN NEXT ok(v_job_id IS NOT NULL, 'request_label_reprint returns a job id');
 
-    PERFORM ok(
+    RETURN NEXT ok(
         EXISTS (
             SELECT 1
             FROM label_jobs
@@ -212,8 +215,8 @@ BEGIN
     WHERE id = v_label_id
       AND shipment_id = v_shipment_id;
 
-    PERFORM is(v_active_version_number, 2, 'label row advances to version 2 after reprint');
-    PERFORM ok(v_active_version_id IS DISTINCT FROM v_initial_version_id, 'active version pointer changes after reprint');
+    RETURN NEXT is(v_active_version_number, 2, 'label row advances to version 2 after reprint');
+    RETURN NEXT ok(v_active_version_id IS DISTINCT FROM v_initial_version_id, 'active version pointer changes after reprint');
 
     SELECT count(*) INTO v_version_count
     FROM label_versions
@@ -229,11 +232,11 @@ BEGIN
     WHERE label_id = v_label_id
       AND version_status = 'active';
 
-    PERFORM is(v_version_count, 2::bigint, 'two label versions exist after reprint');
-    PERFORM is(v_superseded_count, 1::bigint, 'prior label version is marked superseded');
-    PERFORM is(v_active_count, 1::bigint, 'exactly one active label version remains');
+    RETURN NEXT is(v_version_count, 2::bigint, 'two label versions exist after reprint');
+    RETURN NEXT is(v_superseded_count, 1::bigint, 'prior label version is marked superseded');
+    RETURN NEXT is(v_active_count, 1::bigint, 'exactly one active label version remains');
 
-    PERFORM ok(
+    RETURN NEXT ok(
         EXISTS (
             SELECT 1
             FROM label_versions lv_old
@@ -249,7 +252,7 @@ BEGIN
         'active and superseded versions keep linked lineage and reason'
     );
 
-    PERFORM ok(
+    RETURN NEXT ok(
         EXISTS (
             SELECT 1
             FROM shipment_actions
@@ -259,7 +262,10 @@ BEGIN
         ),
         'shipment action audit includes the reprint reason'
     );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 

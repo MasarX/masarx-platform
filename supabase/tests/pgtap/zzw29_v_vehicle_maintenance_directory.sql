@@ -64,7 +64,10 @@ SELECT ok(
 
 -- 7) Projection: insert vehicle + 3 windows (in-progress, overdue, completed)
 --    and verify the lifecycle booleans + age/duration aggregates.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org       UUID := '00000000-0000-0000-0000-00000029d001';
   v_user      UUID := '00000000-0000-0000-0000-00000029d002';
@@ -156,7 +159,7 @@ BEGIN
     FROM public.v_vehicle_maintenance_directory
    WHERE id = v_w_active;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_label = 'W29-7777'
       AND v_sched_by = 'W29 Maint Operator'
       AND v_in_prog = TRUE
@@ -175,7 +178,7 @@ BEGIN
     FROM public.v_vehicle_maintenance_directory
    WHERE id = v_w_overdue;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_overdue = TRUE AND v_in_prog = FALSE AND v_terminal = FALSE,
     'v_vehicle_maintenance_directory: overdue window flips is_overdue=TRUE while remaining is_terminal=FALSE'
   );
@@ -186,12 +189,14 @@ BEGIN
     FROM public.v_vehicle_maintenance_directory
    WHERE id = v_w_done;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_done = TRUE AND v_terminal = TRUE AND v_overdue = FALSE,
     'v_vehicle_maintenance_directory: completed window has is_completed=TRUE + is_terminal=TRUE; is_overdue stays FALSE for terminal status'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

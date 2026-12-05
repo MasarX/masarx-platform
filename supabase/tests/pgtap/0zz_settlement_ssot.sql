@@ -38,7 +38,10 @@ SELECT ok(
   'service_role has no direct mutation privileges on immutable settlement ledgers'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_branch UUID := gen_random_uuid();
@@ -94,7 +97,7 @@ BEGIN
     ))
    LIMIT 1;
 
-  PERFORM ok(v_ops_session.ops_session_id IS NOT NULL, 'open_ops_session_v1 creates an ops session for settlement provenance');
+  RETURN NEXT ok(v_ops_session.ops_session_id IS NOT NULL, 'open_ops_session_v1 creates an ops session for settlement provenance');
 
   EXECUTE 'SET LOCAL ROLE service_role';
 
@@ -129,12 +132,12 @@ BEGIN
     ))
    LIMIT 1;
 
-  PERFORM is(v_create_1.settlement_batch_id::text, v_create_2.settlement_batch_id::text, 'create_settlement_batch_v1 idempotency returns same settlement_batch_id');
-  PERFORM is(v_create_1.settlement_event_id::text, v_create_2.settlement_event_id::text, 'create_settlement_batch_v1 idempotency returns same settlement_event_id');
-  PERFORM ok(v_create_1.created IS TRUE, 'create_settlement_batch_v1 returns created=true on first call');
-  PERFORM ok(v_create_2.created IS FALSE, 'create_settlement_batch_v1 returns created=false on idempotent replay');
+  RETURN NEXT is(v_create_1.settlement_batch_id::text, v_create_2.settlement_batch_id::text, 'create_settlement_batch_v1 idempotency returns same settlement_batch_id');
+  RETURN NEXT is(v_create_1.settlement_event_id::text, v_create_2.settlement_event_id::text, 'create_settlement_batch_v1 idempotency returns same settlement_event_id');
+  RETURN NEXT ok(v_create_1.created IS TRUE, 'create_settlement_batch_v1 returns created=true on first call');
+  RETURN NEXT ok(v_create_2.created IS FALSE, 'create_settlement_batch_v1 returns created=false on idempotent replay');
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT FROM public.settlement_batches WHERE organization_id = v_org AND idempotency_key = 'pgtap-settlement-create-1'),
     1,
     'create_settlement_batch_v1 does not duplicate settlement_batches for same idempotency_key'
@@ -155,7 +158,7 @@ BEGIN
     ))
    LIMIT 1;
 
-  PERFORM ok(v_fin.created IS TRUE, 'record_finance_event_v1 returns created=true on first call');
+  RETURN NEXT ok(v_fin.created IS TRUE, 'record_finance_event_v1 returns created=true on first call');
 
   SELECT *
     INTO v_attach_1
@@ -177,9 +180,9 @@ BEGIN
     ))
    LIMIT 1;
 
-  PERFORM is(v_attach_1.settlement_event_id::text, v_attach_2.settlement_event_id::text, 'attach_finance_event_to_settlement_v1 idempotency returns same settlement_event_id');
-  PERFORM ok(v_attach_1.attached IS TRUE, 'attach_finance_event_to_settlement_v1 returns attached=true on first call');
-  PERFORM ok(v_attach_2.attached IS TRUE, 'attach_finance_event_to_settlement_v1 returns attached=true on idempotent replay');
+  RETURN NEXT is(v_attach_1.settlement_event_id::text, v_attach_2.settlement_event_id::text, 'attach_finance_event_to_settlement_v1 idempotency returns same settlement_event_id');
+  RETURN NEXT ok(v_attach_1.attached IS TRUE, 'attach_finance_event_to_settlement_v1 returns attached=true on first call');
+  RETURN NEXT ok(v_attach_2.attached IS TRUE, 'attach_finance_event_to_settlement_v1 returns attached=true on idempotent replay');
 
   SELECT *
     INTO v_transition_1
@@ -202,17 +205,17 @@ BEGIN
     ))
    LIMIT 1;
 
-  PERFORM is(v_transition_1.settlement_event_id::text, v_transition_2.settlement_event_id::text, 'transition_settlement_batch_v1 idempotency returns same settlement_event_id');
-  PERFORM is((SELECT status FROM public.settlement_batches WHERE id = v_create_1.settlement_batch_id), 'locked', 'transition_settlement_batch_v1 updates projection status');
-  PERFORM is((SELECT version FROM public.settlement_batches WHERE id = v_create_1.settlement_batch_id)::INT, 3, 'transition_settlement_batch_v1 idempotency increments version once');
+  RETURN NEXT is(v_transition_1.settlement_event_id::text, v_transition_2.settlement_event_id::text, 'transition_settlement_batch_v1 idempotency returns same settlement_event_id');
+  RETURN NEXT is((SELECT status FROM public.settlement_batches WHERE id = v_create_1.settlement_batch_id), 'locked', 'transition_settlement_batch_v1 updates projection status');
+  RETURN NEXT is((SELECT version FROM public.settlement_batches WHERE id = v_create_1.settlement_batch_id)::INT, 3, 'transition_settlement_batch_v1 idempotency increments version once');
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT ops_session_id::text FROM public.settlement_events WHERE id = v_transition_1.settlement_event_id),
     v_ops_session.ops_session_id::text,
     'transition_settlement_batch_v1 stores ops_session_id on settlement_events'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       SELECT *
         FROM public.attach_finance_event_to_settlement_v1(jsonb_build_object(
@@ -227,37 +230,37 @@ BEGIN
     'attach_finance_event_to_settlement_v1 not allowed in status: locked'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT FROM public.settlement_batch_finance_events WHERE settlement_batch_id = v_create_1.settlement_batch_id),
     1,
     'settlement_batch_finance_events has 1 membership row'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT version FROM public.settlement_batches WHERE id = v_create_1.settlement_batch_id)::INT,
     (SELECT MAX(batch_version)::INT FROM public.settlement_events WHERE settlement_batch_id = v_create_1.settlement_batch_id),
     'settlement_batches.version matches max(settlement_events.batch_version)'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT FROM public.settlement_events WHERE settlement_batch_id = v_create_1.settlement_batch_id),
     3,
     'settlement_events has expected count'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.settlement_events WHERE settlement_batch_id = v_create_1.settlement_batch_id AND decision_log_id IS NOT NULL) = 3,
     'settlement_events rows link to decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT settings_resolution_id IS NOT NULL FROM public.settlement_events WHERE id = v_create_1.settlement_event_id),
     'create event records settings_resolution_id'
   );
 
   -- Check the trigger as the owner after verifying the service ACL separately.
   EXECUTE 'SET LOCAL ROLE postgres';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$
         UPDATE public.settlement_events
@@ -270,7 +273,7 @@ BEGIN
     'settlement_events is append-only (immutable); use the canonical write path to add a new row instead'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$
         DELETE FROM public.settlement_batch_finance_events
@@ -283,13 +286,16 @@ BEGIN
     '2F003',
     'settlement_batch_finance_events is append-only (immutable); use the canonical write path to add a new row instead'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('DELETE FROM public.settlement_batches WHERE id = %L::uuid', v_create_1.settlement_batch_id),
     '2F003',
     NULL,
     'a settlement batch with ledger rows cannot be deleted'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 
