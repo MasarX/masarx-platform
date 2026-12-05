@@ -64,6 +64,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './_shared/cors.mjs': { ...cors, resolveCorsPolicy },
     './_shared/pdf-fontkit.mjs': pdfFontkit,
     './error-response.mjs': errorResponse,
+    './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
     '../_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
@@ -550,10 +551,14 @@ describe('label renderer response privacy', () => {
     expect(JSON.stringify(rpc.mock.calls)).not.toContain(upstreamText);
   });
 
-  test.each(['embedded font', 'encoder error'])('renders the Arabic label fixture with %s', async result => {
+  test.each(['embedded font', 'embedding error', 'save error', 'encoder error'])(
+    'handles the Arabic label fixture with %s', async result => {
     const pdf = require('pdf-lib');
     const fontkit = require('fontkit');
-    const fontBytes = fs.readFileSync(require.resolve('@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff'));
+    const fontFile = result === 'encoder error'
+      ? '@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff2'
+      : '@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff';
+    const fontBytes = fs.readFileSync(require.resolve(fontFile));
     const orgId = '22d717aa-49fc-4ac2-9bd2-b100fd7a3d11';
     const requestId = '3907cb15-6dba-4564-b5b8-c35cdd974376';
     const fontAsset = `${orgId}/arabic-label.woff`;
@@ -567,15 +572,29 @@ describe('label renderer response privacy', () => {
         label_render_policy: { arabic: { enabled: true, direction: 'rtl', font_asset_regular: fontAsset } },
       },
     };
-    const encodeFailure = jest.fn(() => { throw new RangeError(upstreamText); });
-    const fontModule = result === 'embedded font' ? fontkit : {
+    const fail = jest.fn(() => { throw new RangeError(upstreamText); });
+    const createSubset = jest.fn();
+    const fontModule = {
       create(bytes) {
+        if (result === 'embedding error') fail();
         const font = fontkit.create(bytes);
-        const createSubset = font.createSubset.bind(font);
-        font.createSubset = () => Object.assign(createSubset(), { encode: encodeFailure });
+        const makeSubset = font.createSubset.bind(font);
+        font.createSubset = () => {
+          createSubset();
+          return Object.assign(makeSubset(), { encode: fail });
+        };
         return font;
       },
     };
+    const pdfModule = rendererPdfModule(pdf);
+    if (result === 'save error') {
+      const create = pdfModule.PDFDocument.create;
+      pdfModule.PDFDocument.create = async () => {
+        const doc = await create();
+        doc.save = async () => fail();
+        return doc;
+      };
+    }
     const storage = jest.fn(async url => url.endsWith(fontAsset) ? new Response(fontBytes) : Response.json({}));
     const renderer = loadRenderer({
       env: { ...env, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
@@ -588,7 +607,7 @@ describe('label renderer response privacy', () => {
         },
         from: () => ({ insert: async () => success() }),
       },
-      pdfModule: rendererPdfModule(pdf),
+      pdfModule,
       bidiModule: require('bidi-js'),
       fontModule,
       fetch: storage,
@@ -602,13 +621,16 @@ describe('label renderer response privacy', () => {
     const body = await response.json();
     const upload = storage.mock.calls.find(([, options]) => options.method === 'PUT');
     expect(response.status).toBe(200);
-    if (result === 'encoder error') {
-      expect(response.headers.get('x-correlation-id')).toBe(requestId);
-      expect(encodeFailure).toHaveBeenCalledTimes(1);
+    expect(response.headers.get('x-correlation-id')).toBe(requestId);
+    expect(createSubset).toHaveBeenCalledTimes(result === 'encoder error' ? 1 : 0);
+    if (result !== 'embedded font') {
+      expect(fail).toHaveBeenCalledTimes(1);
       expectSafe({ statusCode: response.status, body }, 200, {
         status: 'failed', reason: 'label_render_failed', error_class: 'unknown',
       });
       expect(upload).toBeUndefined();
+      const preflight = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, { method: 'OPTIONS' }));
+      expect(preflight.status).toBe(204);
       return;
     }
 
@@ -625,10 +647,16 @@ describe('label renderer response privacy', () => {
     const descendant = arabicFont.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict);
     const descriptor = descendant.lookup(PDFName.of('FontDescriptor'), PDFDict);
     const embedded = descriptor.lookup(PDFName.of('FontFile2'), PDFRawStream);
-    expect(fontkit.create(decodePDFRawStream(embedded).decode()).numGlyphs).toBeGreaterThan(2);
+    const embeddedBytes = Buffer.from(decodePDFRawStream(embedded).decode());
+    expect(embeddedBytes.readUInt32BE(0)).toBe(0x00010000);
+    const fixtureFont = fontkit.create(fontBytes);
+    expect(fontkit.create(embeddedBytes).numGlyphs).toBe(fixtureFont.numGlyphs);
+    const text = fixtureFont.layout('سم').glyphs
+      .map(glyph => glyph.id.toString(16).padStart(4, '0')).join('').toUpperCase();
     const stream = page.lookup(PDFName.of('Contents'), PDFArray).lookup(0, PDFRawStream);
     const operators = Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii').split('\n');
     expect(operators.some(line => line.startsWith(`${arabicFontName} `) && line.endsWith(' Tf'))).toBe(true);
+    expect(operators).toContain(`<${text}> Tj`);
   });
 });
 

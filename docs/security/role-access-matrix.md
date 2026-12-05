@@ -1,0 +1,96 @@
+# Server role access matrix and privacy scan disposition
+
+The server denies access by default. A request needs an exposed entry point, a grant for the calling role and the applicable row scope or capability. The SQL role `authenticated` carries the caller identity. Tenant, platform, client and sender define the data scope for that identity. Some operations also require an active business role or a named capability. The application checks authorization before using a privileged service role on a caller's behalf.
+
+The evidence below identifies assertions in the repository. [Issue #300](https://github.com/MasarX/masarx-platform/issues/300) tracks hosted verification against the exact candidate. The [previous request-path checkpoint](https://github.com/MasarX/masarx-platform/issues/300#issuecomment-7163329007) records an unsuccessful hosted candidate and historical catalog evidence. Use the [test guide][test-guide] for the disposable database replay.
+
+## Data API and shipment access
+
+| Boundary and caller | Allowed and denied on the server | Repository evidence |
+| --- | --- | --- |
+| PostgREST schema exposure | The [Supabase configuration][supabase-config] exposes `api`. Requests selecting `public`, `qa` or `graphql_public` are rejected with `PGRST106`. GraphQL is disabled. | [PostgREST schema boundary][postgrest] and [GraphQL endpoint boundary][graphql] integration tests |
+| Shipments and linked tables, `anon` | No direct shipment read, insert, update or delete. Direct reads of linked organizations, clients, senders, recipients, addresses and shipment actions are denied. Public tracking uses its own session-scoped Edge path. | [Shipment ACL and RLS][shipment-acl], [linked table grants][direct-grants] and [tracking proof sessions][tracking-proof] |
+| Shipment read and write, `authenticated` | Grants permit direct reads of the tested tables. Shipment read and write policies apply row scope. A grant by itself gives no cross-tenant access. | [Shipment ACL and RLS][shipment-acl] and [linked table grants][direct-grants] |
+| Tenant scope | The signed-in tenant sees its organization, clients, shipments and shipment actions. Other organizations and their shipments are excluded. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+| Tenant roles and capabilities | `ops_admin` has shipment read and label reprint at tenant scope. `client_admin` has shipment read at client scope and lacks manual-review read, warehouse scan and label reprint capabilities. The FieldOps assigned driver needs the active role and assignment for stop detail. A supervisor can use the tested supervisory path with its scope checks. | [Capability policies][capabilities] and [FieldOps active role checks][fieldops-role] |
+| Platform scope | A platform-scoped identity can read shipments and shipment actions across the organizations in the fixture. Individual operations still apply their capability or role checks. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+| Client scope | The signed-in client sees its shipments, recipients and shipment actions. Another client's shipments and recipients are excluded, including those in the same tenant. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+| Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+
+## Operational data and privileged callers
+
+| Boundary | Allowed and denied on the server | Repository evidence |
+| --- | --- | --- |
+| Manual review | An authenticated tenant sees its own `manual_review_tasks`. The scope test also checks client, sender and platform fixture rows. Resolving a task requires `manual_review.resolve`. The RPC rejects the tested client and allows the tested operations user. | [Tenant isolation][manual-rls], [scope matrix pgTAP][scope-matrix] and [resolve capability][manual-resolve] |
+| Workflows | Authenticated users see workflow runs for their organization. The RLS test denies the second organization's runs. Separate capability checks cover workflow writes. | [Operational RLS integration][ops-rls] and [capability policies][capabilities] |
+| Webhooks | Authenticated reads of inbox entries and sources follow organization scope. The inbox directory denies `anon` SELECT. Receiver intake authorizes the signed request before processing it. | [Operational RLS integration][ops-rls], [sensitive configuration reads][sensitive-rls], [inbox directory grants][inbox-view] and [receiver entry point][receiver-auth] |
+| Labels | Authenticated row visibility follows the shipment's organization. The bundle test denies unrelated sender data. `authenticated` lacks EXECUTE on the renderer invocation helper and `service_role` has it. The renderer's dedicated role has the tested job operations. | [Operational RLS integration][ops-rls], [sender bundle scope][label-sender] and [renderer role grants][renderer-scope] |
+| Sensitive configuration and operational rows | `authenticated` cannot read `provider_auth_configs`. `service_role` can. Authenticated geocoding-attempt reads use organization scope. The direct-role test checks schema USAGE, grants and actual SQL execution for geocoding roles. Exact hosted caller reconciliation remains tracked by [#477](https://github.com/MasarX/masarx-platform/issues/477). | [Sensitive configuration reads][sensitive-rls] and [direct geocoding role access][geocoding-role] |
+| Storage buckets | The [canonical bucket settings][supabase-config] declare private `labels`, `label-render-assets` and `fieldops-evidence`. The label catalog test checks private bucket flags and the service-role policy. The renderer scope test limits asset reads to label buckets and output writes to `labels`. FieldOps evidence registration and import artifact requests validate organization-owned object keys. Scoped public proof links bind the session and artifact and expire. The [tabular-imports migration][import-bucket] provisions a private bucket with a service-role policy. | [Label bucket catalog][storage-policies], [renderer bucket policies][renderer-storage], [organization object keys][storage-keys] and [tracking proof sessions][tracking-proof]. These assertions cover catalog, policy and key checks. Live bucket access by role remains part of hosted verification. |
+
+The RLS integration fixtures apply transactional grants where needed to exercise row policies. The grants roll back with the fixtures. The [direct grants test][direct-grants] checks deployed ACLs separately in a migrated database.
+
+## Edge Function auth modes
+
+The [Edge Function registry][edge-registry] lists every function's `auth_mode`, deployment status and environment restrictions. Gateway JWT verification and the handler's own authorization apply at different points in the request.
+
+| Gateway mode | Boundary and caller | Repository evidence |
+| --- | --- | --- |
+| `supabase_jwt` | The Supabase gateway verifies a JWT. The handler still checks the caller and requested operation. Examples include `api-caller`, `label-renderer`, `metrics-echo-test` and `integration-plugin-studio`. | [Registry and deploy partition][edge-registry-test], [renderer bearer and claims checks][renderer-auth] and [DEV inventory probe tests][edge-probe] |
+| `public_no_jwt` | The gateway skips JWT verification. Each protected handler authorizes its caller, for example the signed `webhook-receiver` request or the scoped `public-shipment-tracking` session. The registry records environment restrictions such as DEV-only `outbound-probe-ack`. | [Registry and deploy partition][edge-registry-test], [receiver entry point][receiver-auth], [tracking proof sessions][tracking-proof] and [DEV inventory probe tests][edge-probe] |
+
+The registry and probe cover gateway mode and inventory. Individual handler assertions establish the specific allow and deny cases named in the matrix. In particular, the probe is a read-only startup check.
+
+## Function execution in `public` and `api`
+
+| Boundary | Allowed and denied on the server | Repository evidence |
+| --- | --- | --- |
+| `SECURITY DEFINER` effective EXECUTE ACL | The catalog reconciles exact-signature grants to `anon` and `authenticated`, including effective access through inheritance or PUBLIC. It detects unlisted grants and stale allowlist roles. Extension members and procedures are outside this guard. | [Definer allowlist pgTAP][definer-acl] and [allowlist scope and limits][definer-guide] |
+| Application-owned function PUBLIC EXECUTE | The separate catalog assertion checks for zero PUBLIC EXECUTE grants in `public` and `api` and includes SECURITY INVOKER functions and implicit ACLs. Its rollback-only fixture verifies detection of the default grant and acceptance after an exact-signature revoke. | [PUBLIC EXECUTE pgTAP][public-execute] |
+
+[Issue #206](https://github.com/MasarX/masarx-platform/issues/206) tracks the exact-candidate hosted replay, verified callers and critical review. The catalog assertions establish the intended ACL check, with the remaining caller evidence tracked in that issue.
+
+## Public-repository privacy scan disposition
+
+Keep real personal and customer data, private identifiers, credentials and production payloads in approved storage. Tests use generated identities and records in disposable environments. Generate credential-shaped fixtures at runtime and keep environment files and real values out of Git. See the [data handling policy][data-safety] and [test guide][test-guide].
+
+The **Append-only migrations** job in [public CI][public-ci] runs the [privacy scanner][privacy-check] on candidate commits and added content. It checks commit identities, paths and added lines for the rules implemented by the scanner, including credential shapes, private IPv4 addresses and workstation paths. It also checks commit messages for disallowed attribution. The [scanner tests][privacy-tests] exercise these rules. The [publication screening policy][delivery] covers public contribution metadata and requires private reporting for findings. [Issue #481](https://github.com/MasarX/masarx-platform/issues/481) tracks privacy enforcement.
+
+Candidate and publication screening cover the bytes submitted to those checks. A full public-repository data and history scan remains open under [#300](https://github.com/MasarX/masarx-platform/issues/300). Record any real-data finding privately as a milestone Blocker under that issue's disposition.
+
+[capabilities]: ../../supabase/tests/pgtap/0zc_access_control_capabilities.sql
+[data-safety]: ../guides/DATA_SAFETY.md
+[definer-acl]: ../../supabase/tests/pgtap/045a_definer_execute_allowlist.sql
+[definer-guide]: ../../supabase/tests/pgtap/definer-execute-allowlist.md
+[delivery]: ../../DELIVERY.md#public-contribution-screening
+[direct-grants]: ../../supabase/tests/pgtap/0zc_direct_query_contract_grants.sql
+[edge-probe]: ../../tests/unit/qa/verify-dev-edge-startup.test.js
+[edge-registry]: ../../config/edge/functions.json
+[edge-registry-test]: ../../tests/unit/edge/functions-registry.test.js
+[fieldops-role]: ../../supabase/tests/pgtap/0zz_fieldops_active_role_check_845.sql
+[geocoding-role]: ../../supabase/tests/pgtap/044a_geocoding_direct_role_access.sql
+[graphql]: ../../tests/integration/security/graphql-api-boundary.test.js
+[import-bucket]: ../../supabase/migrations/202603091150_tabular_import_runtime_tables_v1.sql
+[inbox-view]: ../../supabase/tests/pgtap/zzw27_v_webhook_inbox_directory.sql
+[label-sender]: ../../tests/integration/label/label-renderer-bundle-sender-scope.test.js
+[manual-resolve]: ../../supabase/tests/pgtap/0zd_manual_review_resolve_capability.sql
+[manual-rls]: ../../tests/integration/rls-manual-review.test.js
+[ops-rls]: ../../tests/integration/security/rls-coverage.test.js
+[postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
+[privacy-check]: ../../scripts/ci-hosted/privacy-check.cjs
+[privacy-tests]: ../../scripts/ci-hosted/privacy-check.test.cjs
+[public-ci]: ../../.github/workflows/public-ci.yml
+[public-execute]: ../../supabase/tests/pgtap/045b_public_function_execute.sql
+[receiver-auth]: ../../tests/unit/edge/webhook-receiver-handler.test.js
+[renderer-auth]: ../../tests/unit/edge/label-renderer-auth.test.js
+[renderer-scope]: ../../supabase/tests/pgtap/0zz_label_renderer_scope.sql
+[renderer-storage]: ../../tests/unit/edge/label-renderer-storage-scope.test.js
+[scope-matrix]: ../../supabase/tests/pgtap/0zb_rls_access_scope_matrix.sql
+[sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
+[shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
+[shipment-rls]: ../../tests/integration/rls-policies.test.js
+[storage-keys]: ../../supabase/tests/pgtap/0zz_canonical_storage_keys_v1.sql
+[storage-policies]: ../../supabase/tests/pgtap/014_storage_policies.sql
+[supabase-config]: ../../supabase/config.toml
+[test-guide]: ../guides/TESTING_GUIDE.md
+[tracking-proof]: ../../tests/unit/edge/public-shipment-tracking-proof.test.js
