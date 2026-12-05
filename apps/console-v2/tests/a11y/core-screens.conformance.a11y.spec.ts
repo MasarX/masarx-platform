@@ -4,16 +4,21 @@ import { test, expect, type Page } from '@playwright/test';
 import { CORE_SCREENS, VARIANTS, openScreen, type Variant } from './core-screens';
 
 // Runtime evidence for the WCAG 2.2 AA criteria axe cannot check on the Console V2 core screens (#301).
-// Each test measures one criterion on one screen, logs the observed failures as one JSON line, writes them
-// to the evidence folder and must match its record in docs/product/ux/wcag22-conformance.json exactly:
-// a pass needs no failure, and a fail must list the same failures, so a fix or a new or changed failure
-// breaks the test until the record changes.
+// Each screen test measures all four criteria while sharing one page load and Tab walk per variant, logs each
+// criterion's observed failures as one JSON line, writes them to the evidence folder and must match its record
+// in docs/product/ux/wcag22-conformance.json exactly: a pass needs no failure, and a fail must list the same
+// failures, so a fix or a new or changed failure breaks the test until the record changes.
 const RECORDS = JSON.parse(readFileSync(new URL('../../../../docs/product/ux/wcag22-conformance.json', import.meta.url), 'utf8'));
 const EVIDENCE_DIR = process.env.A11Y_EVIDENCE_DIR || join('test-results', 'a11y-evidence');
 // Light theme only: theme changes colour, not focus order, layout or spacing; axe keeps both themes.
 const RUNTIME: Variant[] = VARIANTS.filter((v) => v.theme === 'light');
-const WIDE = RUNTIME.filter((v) => v.width === 1440);
-const REFLOW: Variant[] = WIDE.map((v) => ({ ...v, id: v.id.replace('1440', '320'), width: 320, height: 800 }));
+const WIDE_IDS = new Set(RUNTIME.filter((v) => v.width === 1440).map((v) => v.id));
+const REFLOW: Variant[] = RUNTIME.filter((v) => WIDE_IDS.has(v.id)).map((v) => ({
+  ...v,
+  id: v.id.replace('1440', '320'),
+  width: 320,
+  height: 800,
+}));
 
 // One JSON timing line per variant, written as it ends, so the job log keeps them if the job hits its limit (#1305).
 async function timed(at: string, run: () => Promise<void>) {
@@ -32,7 +37,7 @@ function expectRecorded(screenId: string, criterion: string, failures: string[],
   console.log(JSON.stringify(line));
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   writeFileSync(join(EVIDENCE_DIR, `conformance--${screenId}--${criterion}.json`), JSON.stringify(line, null, 2));
-  expect({ status: observed.length ? 'fail' : 'pass', failures: observed }).toEqual({
+  expect.soft({ status: observed.length ? 'fail' : 'pass', failures: observed }, `${screenId}/${criterion}`).toEqual({
     status: record.status,
     failures: record.status === 'fail' ? [...(record.failures ?? [])].sort() : [],
   });
@@ -238,60 +243,57 @@ async function newlyClippedBySpacing(page: Page) {
   });
 }
 
+// Run screens concurrently across Playwright workers so conformance checks do not stall on one worker (#1305).
+test.describe.configure({ mode: 'parallel' });
+
 for (const [name, route] of CORE_SCREENS) {
   const screenId = `console-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-  test.describe(screenId, () => {
-    test.beforeEach(() => test.setTimeout(240_000));
+  test(`conformance ${screenId}: keyboard-focus-order, focus-not-obscured, reflow-320, text-spacing`, async ({ page }) => {
+    test.setTimeout(240_000);
 
-    test(`conformance ${screenId}: keyboard-focus-order (2.1.1, 2.4.3, 2.4.7)`, async ({ page }) => {
-      const failures: string[] = [];
-      const evidence: Record<string, unknown> = {};
-      for (const variant of WIDE) {
-        await timed(`${screenId}/keyboard-focus-order/${variant.id}`, async () => {
-          await open(page, variant, route);
-          const expected = await expectedControls(page);
-          const stops = await tabWalk(page);
-          evidence[variant.id] = { stops: stops.length, expected: expected.length, first: stops[0]?.path, skipLinks: stops.filter((s) => s.skip !== null).map((s) => s.skip) };
-          failures.push(...keyboardFailures(variant.id, stops, expected));
-        });
-      }
-      expectRecorded(screenId, 'keyboard-focus-order', failures, evidence);
-    });
+    const keyboardProblems: string[] = [];
+    const keyboardEvidence: Record<string, unknown> = {};
+    const obscuredFailures: string[] = [];
+    const obscuredEvidence: Record<string, number> = {};
+    const spacingFailures: string[] = [];
+    const reflowProblems: string[] = [];
 
-    test(`conformance ${screenId}: focus-not-obscured (2.4.11)`, async ({ page }) => {
-      const failures: string[] = [];
-      const evidence: Record<string, number> = {};
-      for (const variant of RUNTIME) {
-        await timed(`${screenId}/focus-not-obscured/${variant.id}`, async () => {
-          await open(page, variant, route);
-          const stops = await tabWalk(page);
-          evidence[variant.id] = stops.length;
-          stops.filter((s) => s.hidden).forEach((s) => failures.push(`${variant.id}: focused ${s.path} is entirely hidden`));
-        });
-      }
-      expectRecorded(screenId, 'focus-not-obscured', failures, evidence);
-    });
+    // Share one page load and one Tab walk per runtime variant across text-spacing, keyboard-focus-order
+    // and focus-not-obscured: newlyClippedBySpacing removes its temporary <style> synchronously before Tab runs.
+    for (const variant of RUNTIME) {
+      await timed(`${screenId}/runtime/${variant.id}`, async () => {
+        await open(page, variant, route);
+        (await newlyClippedBySpacing(page)).forEach((p) =>
+          spacingFailures.push(`${variant.id}: text clipped with 1.4.12 spacing at ${p}`)
+        );
+        const expected = WIDE_IDS.has(variant.id) ? await expectedControls(page) : null;
+        const stops = await tabWalk(page);
+        if (expected) {
+          keyboardEvidence[variant.id] = {
+            stops: stops.length,
+            expected: expected.length,
+            first: stops[0]?.path,
+            skipLinks: stops.filter((s) => s.skip !== null).map((s) => s.skip),
+          };
+          keyboardProblems.push(...keyboardFailures(variant.id, stops, expected));
+        }
+        obscuredEvidence[variant.id] = stops.length;
+        stops
+          .filter((s) => s.hidden)
+          .forEach((s) => obscuredFailures.push(`${variant.id}: focused ${s.path} is entirely hidden`));
+      });
+    }
 
-    test(`conformance ${screenId}: reflow-320 (1.4.10)`, async ({ page }) => {
-      const failures: string[] = [];
-      for (const variant of REFLOW) {
-        await timed(`${screenId}/reflow-320/${variant.id}`, async () => {
-          await open(page, variant, route);
-          (await reflowFailures(page)).forEach((f) => failures.push(`${variant.id}: ${f}`));
-        });
-      }
-      expectRecorded(screenId, 'reflow-320', failures, { variants: REFLOW.map((v) => v.id) });
-    });
+    for (const variant of REFLOW) {
+      await timed(`${screenId}/reflow-320/${variant.id}`, async () => {
+        await open(page, variant, route);
+        (await reflowFailures(page)).forEach((f) => reflowProblems.push(`${variant.id}: ${f}`));
+      });
+    }
 
-    test(`conformance ${screenId}: text-spacing (1.4.12)`, async ({ page }) => {
-      const failures: string[] = [];
-      for (const variant of RUNTIME) {
-        await timed(`${screenId}/text-spacing/${variant.id}`, async () => {
-          await open(page, variant, route);
-          (await newlyClippedBySpacing(page)).forEach((p) => failures.push(`${variant.id}: text clipped with 1.4.12 spacing at ${p}`));
-        });
-      }
-      expectRecorded(screenId, 'text-spacing', failures, { variants: RUNTIME.map((v) => v.id) });
-    });
+    expectRecorded(screenId, 'keyboard-focus-order', keyboardProblems, keyboardEvidence);
+    expectRecorded(screenId, 'focus-not-obscured', obscuredFailures, obscuredEvidence);
+    expectRecorded(screenId, 'reflow-320', reflowProblems, { variants: REFLOW.map((v) => v.id) });
+    expectRecorded(screenId, 'text-spacing', spacingFailures, { variants: RUNTIME.map((v) => v.id) });
   });
 }
