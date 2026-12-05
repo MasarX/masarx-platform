@@ -438,7 +438,7 @@ const waitForCompletedBundleRun = async ({
 
     const executeRequestId = Number(snapshot.labelPrintContext.execute_async?.request_id);
     const bundleRequestId = Number(snapshot.labelPrintContext.bundle_async?.request_id);
-    if (Number.isFinite(bundleRequestId) && bundleRequestId > 0) {
+    if (Number.isSafeInteger(bundleRequestId) && bundleRequestId !== 0) {
       const response = await completeBundleAsync(
         client,
         workflowRunId,
@@ -453,7 +453,7 @@ const waitForCompletedBundleRun = async ({
         },
       );
       asyncReceipt = summarizeAsyncReceipt('bundle_async', response);
-    } else if (Number.isFinite(executeRequestId) && executeRequestId > 0) {
+    } else if (Number.isSafeInteger(executeRequestId) && executeRequestId !== 0) {
       const { rows } = await client.query(
         'SELECT public.check_async_response($1::bigint) AS response',
         [executeRequestId],

@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import { useLocale } from "next-intl";
 import { createUiTranslator } from "../i18n";
 import type { DraftRow } from "./types";
+import { draftStatusName } from "./utils";
 
 const t = createUiTranslator("ui.labelDesigner.timeline");
 
@@ -41,6 +43,7 @@ export function DraftTimeline({
   testIdPrefix,
 }: DraftTimelineProps) {
   const prefix = testIdPrefix || "draft-timeline";
+  const locale = useLocale();
 
   if (drafts.length === 0) {
     return (
@@ -88,7 +91,7 @@ export function DraftTimeline({
                   {draft.draft_name || draft.label_type || draft.id.slice(0, 8)}
                 </span>
                 <span className="shrink-0 text-xs text-ui-muted capitalize">
-                  {draft.status}
+                  {draftStatusName(draft.status, locale)}
                 </span>
               </div>
               {date ? (

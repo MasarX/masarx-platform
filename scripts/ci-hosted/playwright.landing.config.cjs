@@ -2,6 +2,8 @@
 const path = require('node:path');
 const { defineConfig } = require('@playwright/test');
 const root = path.resolve(__dirname, '../..');
+// The pinned Playwright runner otherwise waits five minutes for an idle worker to exit.
+process.env.PWTEST_CHILD_PROCESS_TIMEOUT = '15000';
 // A fresh job-owned local server; strict test assertions remain enabled.
 module.exports = defineConfig({
   testDir: path.join(root, 'tests/landing-e2e'),
@@ -9,6 +11,7 @@ module.exports = defineConfig({
   retries: 0,
   workers: 2,
   timeout: 60000,
+  globalTimeout: 150000,
   expect: { timeout: 10000 },
   projects: [{ name: 'landing' }],
   reporter: [

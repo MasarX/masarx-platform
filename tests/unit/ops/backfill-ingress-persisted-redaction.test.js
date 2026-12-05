@@ -209,7 +209,10 @@ describe('ingress persisted redaction backfill drain', () => {
       cleanupReserveMs: 5000,
       clientFactory,
       logger: { error: jest.fn() },
-    })).rejects.toThrow('must exceed the cleanup reserve');
+    })).rejects.toMatchObject({
+      message: expect.stringContaining('must exceed the cleanup reserve'),
+      ingressRedactionReason: 'deadline',
+    });
     expect(clientFactory).not.toHaveBeenCalled();
   });
 
@@ -219,7 +222,10 @@ describe('ingress persisted redaction backfill drain', () => {
       connectionString: 'postgres://example',
       clientFactory: () => client,
       logger: { error: jest.fn() },
-    })).rejects.toThrow('owns the advisory lock');
+    })).rejects.toMatchObject({
+      message: expect.stringContaining('owns the advisory lock'),
+      ingressRedactionReason: 'lock_held',
+    });
     expect(client.end).toHaveBeenCalledTimes(1);
     expect(client.query.mock.calls.some(([query]) => query.text?.includes('pg_advisory_unlock'))).toBe(false);
   });
@@ -230,7 +236,10 @@ describe('ingress persisted redaction backfill drain', () => {
       connectionString: 'postgres://example',
       clientFactory: () => client,
       logger: { error: jest.fn() },
-    })).rejects.toMatchObject({ backendTermination: 'socket_destroyed' });
+    })).rejects.toMatchObject({
+      backendTermination: 'socket_destroyed',
+      ingressRedactionReason: 'connection_failed',
+    });
     expect(stream.destroy).toHaveBeenCalledTimes(1);
     expect(client.end).not.toHaveBeenCalled();
   });
@@ -314,7 +323,10 @@ describe('ingress persisted redaction backfill drain', () => {
       maxBatches: 1,
       clientFactory: () => client,
       logger: { error: jest.fn() },
-    })).rejects.toThrow('exceeded max batches');
+    })).rejects.toMatchObject({
+      message: expect.stringContaining('exceeded max batches'),
+      ingressRedactionReason: 'incomplete',
+    });
   });
 
   test('binds proof to exact git, command, tool, environment, output, and file identity', () => {

@@ -14,6 +14,7 @@ jest.mock("@masarx/auth", () => ({
 }));
 jest.mock("../../apps/shared/tenant-user-invite-provider", () => ({ createTenantUserInviteProviderClient }));
 import { GET, POST } from "../../apps/console/app/auth/invite-confirm/route";
+import { inviteCallbackRefusalCases } from "./fixtures/tenant-user-invite-callback";
 
 const token = "a".repeat(64);
 const requestId = "10000000-0000-4000-8000-000000000001";
@@ -318,6 +319,38 @@ test.each(["", "http://console.example.test", "http://127.0.0.1:5175", "http://l
   expect((await GET(request())).status).toBe(503);
   expect((await POST(confirmRequest())).status).toBe(503);
   expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+});
+
+describe("disposable CI confirmation", () => {
+  const savedEnv = process.env;
+  const origin = "http://127.0.0.1:5175";
+
+  beforeEach(() => {
+    process.env = { ...savedEnv, DEPLOY_ENV: "ci", GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted",
+      CI_INVITE_CALLBACK_ORIGIN: origin, CONSOLE_BASE_URL: origin, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" };
+    delete process.env.SUPABASE_INTERNAL_URL;
+  });
+
+  afterEach(() => { process.env = savedEnv; });
+
+  test("renders the configured form and accepts a same-origin submission", async () => {
+    const page = await GET(request());
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(`action="${origin}/auth/invite-confirm"`);
+    expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+    const result = await POST(confirmRequest(body, origin));
+    expect(result.status).toBe(303);
+    expect(result.headers.get("location")).toBe(origin + "/?invite=accepted_pending_manager");
+  });
+
+  test.each(inviteCallbackRefusalCases)("refuses %s=%s for GET and POST before changing Auth", async (key, value) => {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+    expect((await GET(request())).status).toBe(503);
+    expect((await POST(confirmRequest(body, origin))).status).toBe(503);
+    expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+    expect(createServerClient).not.toHaveBeenCalled();
+  });
 });
 
 test.each([null, "null", "https://attacker.example.test", "https://console.example.test.attacker.test"])("untrusted Origin is rejected before body/Auth: %s (case %#)", async (origin) => {

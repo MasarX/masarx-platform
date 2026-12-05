@@ -37,14 +37,16 @@ The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate
 
 Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
-The required CI lint job inventories tracked test files, runner configurations and
+The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted
 runners, the post-DEV browser report and the
 [suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
 uses the runners' file-listing mode.
 
-The UI job shares its locked dependency setup with Typecheck. Each runs for its
-own set of affected inputs, and a failure in either fails the required gate.
+The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
+runs for its own set of affected inputs. The suite inventory checks that the
+Ui Jest shards partition the whole suite, and the gate requires every selected
+shard to finish and report its test files.
 
 Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.
@@ -53,6 +55,12 @@ Wire new suites into an existing CI job where their dependencies are available.
 For a suite that needs unavailable infrastructure, record its scope, owning lead,
 reason, tracking issue and last active UTC date in the quarantine. CI fails on
 uncovered entries, expired quarantines and selectors that no longer cover a suite.
+
+The hosted database shards copy the synthetic provider into their disposable
+Edge stack. The outbound queue tests configure an exact reserved HTTPS URL
+through the ordinary provider workflow. Only the hosted CI identity can route
+it to the fixture. Outbound dispatch still enforces tenant policy and applies
+the ordinary timeout, retry and finalization rules.
 
 ### Provider certification
 
@@ -109,18 +117,19 @@ have matching test signatures and forwards the job-local API port with `adb reve
 The test APKs and the fixture connection and credential files stay in the job.
 
 Each fixture case starts at native sign-in after a fresh app install and uses its own database baseline.
-The shared fixture uses the versioned onboarding RPCs to submit synthetic document,
-vehicle, photo, cleaning, and pre-shift records. It verifies both drivers' readiness
-through the authenticated onboarding readback.
+The shared fixture uses the versioned onboarding RPCs and authenticated readback
+to complete and verify the first driver's readiness during job setup.
 Detox signs in as generated drivers. It checks persisted registration, shift, location,
 and parcel scan writes with enforcement off. The location case accepts the Android foreground
 permission prompt and supplies a generated fix through a separate fixture APK using the same
 Google Play services location client as Expo. It verifies the visible confirmation, one successful
 location write request, and the persisted route-stop row. The fixture APK stays in the emulator job.
-The suite then enables enforcement for the generated
-tenant, starts a fresh app install and checks that the emulator receives the native-device
-refusal and leaves the second driver's writes unchanged. The backend helper verifies the
-effective policy. The workflow uploads the case outcomes and redacted failure messages,
+The suite then enables and verifies enforcement for the generated tenant. With
+the second driver's pre-shift checks still incomplete, it verifies the readiness
+prompt, the separate device-registration refusal, the disabled Start shift
+control, and unchanged device, session, location, and scan counts. It completes
+and verifies the second driver's onboarding before repeating the refusal and
+persistence checks from a fresh app install. The workflow uploads the case outcomes and redacted failure messages,
 Detox logs, and captured Android view hierarchies. The native and browser journeys
 share the case record format. Native records identify the first failing stage and
 matcher and can report RPC status codes from the disposable gateway. The smoke job includes failure
@@ -139,6 +148,29 @@ npm run test:unit
 
 Use this when editing scripts, plan tooling, or small helpers.
 
+The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer embeds TrueType assets whole and converts TrueType WOFF 1 assets to standalone TrueType before embedding. Other asset formats and the Node label tools use the [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. A font embedding or PDF save exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
+
+Unit Jest and the DEV dry-run use pinned Deno and
+[verify its esbuild archive during setup](../../scripts/edge/prepare-frozen-lock-fixture.sh).
+The Lint Edge preparation check on Unit Jest shard 1 uses the same fixture.
+The suite serves that archive and a synthetic package built with the runner's
+`tar` command on loopback. It checks cache and bundle mode, including rejection
+of missing entries and bad integrity. The integrity cases check that Deno
+requested the fixture tarball. Cache mode reports the checksum mismatch and
+bundle mode reports that it could not resolve the package.
+
+To run just this file outside Actions, use an authorized Linux x64 test runner
+with the [pinned Deno version](../../scripts/edge/install-pinned-deno.sh) on
+`PATH` and the repository's npm dependencies installed. Run this from the repository root.
+
+```bash
+fixture_env=$(bash scripts/edge/prepare-frozen-lock-fixture.sh) &&
+  eval "$fixture_env" &&
+  npm run test:unit -- --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
+```
+
+The deploy workflow structure cases need neither Deno nor the archive.
+
 ---
 
 ### 2) pgTAP (schema + RLS verification)
@@ -156,7 +188,13 @@ database. `ci-gate` requires every rollback result.
 
 The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
-After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
+Procedural fixtures return TAP rows from a transaction-scoped test function
+using PL/pgSQL's [RETURN NEXT or RETURN QUERY](https://www.postgresql.org/docs/current/plpgsql-control-structures.html#PLPGSQL-STATEMENTS-RETURNING).
+The database lint job rejects discarded pgTAP results. The shard that runs
+the Mobile V2 write fixture verifies that an isolated copy with one forced
+failure reports the assertion by name and is rejected by the shard runner.
+
+After replay or a [verified restore in the opt-in benchmark](../../DELIVERY.md#test-policy), each hosted shard uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap
@@ -192,6 +230,14 @@ against a pristine, isolated Supabase snapshot. Hosted CI uses
 `test:integration:cloud`'s runner and shares its [Jest configuration](../../config/tooling/jest.config.js)
 with `test:integration`. The CI gate checks that every suite reports exactly once
 and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
+
+The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
+uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
+connected glyphs and right-to-left positioning in the stored label PDF.
+For an HTTP failure, open the shard's pgtap summary artifact and find the
+request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
+`labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
+access row to read the upstream status and response time.
 
 The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated.test.js)
 send synthetic signed deliveries to the disposable Edge URL and check the
@@ -231,7 +277,15 @@ Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact 
 
 ### 5) Load Tests (k6)
 
-The load runner uses Docker when available, and can fall back to a local Go toolchain
+[Load performance](../../.github/workflows/load-performance.yml) runs daily and
+on manual dispatch. The [full hosted CI suite](../../DELIVERY.md#checks) runs
+the same scenarios in the database-build job. Each run uses a disposable
+loopback Supabase stack with generated data and uploads commit-bound metrics
+and threshold comparisons.
+See [load performance validation](../tests/workflows/load-performance.md)
+for the profile, limits and baseline evidence.
+
+For operator-run scenarios on a dedicated test stack, the load runner uses Docker when available, and can fall back to a local Go toolchain
 build for xk6 when Docker is unavailable.
 
 ```bash
@@ -289,10 +343,14 @@ Use the [E2E utilities](../../tests/e2e/utils/) for sign-in and sessions (`auth.
 After the asserted route is ready, call `captureRouteEvidence(page, assertedLocator, { role, route, ledgerState })`. Pass `rows` or `empty` for the pickup ledgers and Portal shipment list. Omit the field for Dashboard and Dispatch. [Evidence helper](../../tests/e2e/utils/evidence.ts)
 Tag identity and record fields with `data-evidence-mask`. The helper requires `context-identity` on every route, `dashboard-identity` on Dashboard and `record-id` for populated pickup ledgers. For populated Portal shipments, pass the asserted reference locator, which the helper masks. It attaches a masked viewport PNG as `route-evidence-image` and its JSON entry as `route-evidence-record`.
 
+When the asserted element fails the in-view check, the `console-journeys` artifact contains a `*-not-in-view.json` record with the route case, variant, viewport dimensions, element bounds and intersection ratio.
+
 For the protected DEV journeys, pass the verified Console and Portal build SHAs as `E2E_CONSOLE_SERVED_SHA` and `E2E_PORTAL_SERVED_SHA`. The route records keep `servedSha` and `checkoutSha` as separate fields. The pull-request preview fixture runs from the checked-out source and supplies no deployed SHA. [Protected journey binding](https://github.com/MasarX/masarx-platform/issues/1183#issuecomment-7284078239)
 
 Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
 Use a sweep configuration with automatic screenshots, traces and video disabled.
+
+The deploy surface registry uses the Playwright project, repository-relative spec path, and full test title for each browser diagnostic case. Include any enclosing describe titles, joined with ` › `. Hosted unit CI checks those selectors with Playwright's test listing, which requires no browser or app server. With the project dependencies installed, run `node scripts/ops/ci/deploy-surface-registry.js --validate-browser-cases` to check the registry directly. [Deploy surface registry](../../config/ci/deploy-surfaces.json) · [Playwright CLI](https://playwright.dev/docs/test-cli)
 
 #### Landing E2E
 
@@ -301,6 +359,7 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
 Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
+The hosted config also bounds idle worker shutdown and the whole suite. On a deadline the log names the active test and its named step when available, or the last test a worker completed. The browser job has a separate process deadline for a Playwright command that cannot shut down.
 
 #### Disposable backend for signed-in journeys
 
@@ -312,6 +371,21 @@ replays and verifies the checkout's migrations, and starts PostgREST
 against the migrated database. It writes
 `$RUNNER_TEMP/disposable-backend/connection.env` with mode `0600`.
 
+The hosted browser job adds `--download-signer` to start the pinned Edge Runtime
+with the checkout's `ui-resource-download` function. The function calls Storage
+through the stack's internal gateway and returns signed URLs through the same
+loopback gateway the browser uses for Supabase. Startup verifies that the signer
+answers through that gateway before publishing the connection file.
+
+The Portal shipment detail case uses this backend in the signed-in browser job
+during full CI, including merge groups and pushes to main. A generated sender
+reads the seeded timeline in order and sees a refusal for a shipment belonging
+to another sender in the same tenant. The other sender's tracking reference must
+be absent from the page HTML. The case follows the proof link through the Portal
+route and signer, then checks the Storage origin, exact signed path for the
+shipment's seeded proof object, MIME type, byte count and SHA-256. The workflow
+retains masked Arabic captures for desktop and phone in light and dark.
+
 Source that file with `set -a; source "$RUNNER_TEMP/disposable-backend/connection.env"; set +a`
 inside fixture steps. It exports `DATABASE_URL`, `DATABASE_URL_DIRECT`,
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
@@ -321,18 +395,32 @@ anon key and the role's generated sign-in inputs to the test app or test
 process as needed. Keep the connection file and credentials out of logs
 and artifacts.
 
-Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
-once after startup. It creates a synthetic tenant, drivers A and B with
-separate assigned stops, and their parcels. Its standard output contains
-only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
-from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
-The seed also verifies the effective stop scan policy as both drivers in
-the generated shipment's sender, client and branch context.
+For a tenant invite journey, set the job's deployment identity to
+`DEPLOY_ENV=ci` and set `CI_INVITE_CALLBACK_ORIGIN` to the canonical
+loopback origin of the root-served Console before starting the disposable
+backend. The backend supplies that origin to Supabase Auth and writes
+a copy of the recovery template scoped to that callback.
+Start the Console with the same settings and use that origin as
+`CONSOLE_BASE_URL`. Use the disposable connection file's `SUPABASE_URL`
+for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
+Auth endpoint are required for the Console to use the CI origin.
+
+After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
+to create a synthetic tenant and drivers A and B with separate assigned stops
+and parcels. The signed-in browser job runs
+`node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
+dedicated failed-delivery driver and a rider, each with an in-progress route,
+assigned stop and parcels. Both modes also provision a warehouse operator with
+a generated bay in the same disposable tenant for the loader session case, and
+verify the effective stop scan policy for every driver they create in the
+generated shipment's sender, client and branch context. The seed prints only
+opaque IDs. Test harnesses read sign-in inputs and parcel barcodes from the
+mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
 
 Set the generated tenant's attestation mode with
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation off`. The command
-uses the fixture's tenant and verifies the resolved value as both drivers,
+uses the fixture's tenant and verifies the resolved value as drivers A and B,
 with and without the generated branch, for device registration, location
 pings, scan recording and session opening. The browser lane selects
 `off` for its web fixture. Native test jobs can select the mode required by
@@ -343,6 +431,17 @@ cleanup step in the same job. It removes the stack, volumes, network and
 connection file, including the seeded accounts and records.
 [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
 [Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
+The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
+starts Console and Portal against the disposable backend. Each case generates a
+tenant operator and shipments. The tests check persisted amendments, soft
+cancellations, the expired cancellation guard and audit attribution. The
+specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
+as the FieldOps driver journey. Each job runs ten independent Portal
+cancellation cases with fresh fixtures and zero retries. Failure artifacts
+retain the tested commit, screenshots
+and a Playwright action trace with network and credential-bearing fields
+removed for one day.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
@@ -356,17 +455,39 @@ values. Fixture references use opaque IDs. The handheld case exercises the
 scanner's keyboard input. The desktop stop read-back also records the
 replayed catalog's resolver chain and display field sources.
 
+The driver readiness case begins with seeded onboarding prerequisites and a
+blocked health attempt. It submits the fit-to-drive check and matches the saved
+clearance and decision IDs after reload. The artifact captures the reloaded
+readiness view in English and Arabic on desktop and phone in light and dark.
+
+The desktop-light project selects the loader role through More, opens a
+warehouse scan session, and verifies its saved role, device ownership and
+session after reload. The same case captures the active session at desktop
+and phone widths in light and dark, in English and Arabic.
+
 The desktop-light delivery proof cases use the second generated driver's
 assigned stop. They capture parcel confirmation, a photo from Chromium's
-synthetic camera, and a signature through the wizard. One case verifies the
-server's stale handover mode refusal and unchanged closeout. The other verifies
-the completion receipt and persisted proof after reloading the stop.
+synthetic camera, a signature, and a generated recipient code through the wizard.
+The refusal cases verify that a stale handover mode or incorrect recipient code
+leaves the closeout unchanged. The incorrect-code case also checks the driver's
+translated refusal. The successful case verifies the completion receipt and
+persisted proof after reloading the stop, then captures it in English and Arabic
+at desktop and phone viewport sizes in light and dark. The captures resize the
+desktop-light session with its desktop input settings.
+
+The failed-delivery case verifies the saved failure reason, driver note and
+audit references after reload. Its case record retains the RPC driver label,
+persisted status, outcome, reason code and reattempt flag. The record omits
+the note text. The case captures the failed stop in English and Arabic on
+desktop and phone in light and dark.
 
 The rider delivery case signs in a generated rider with a separate assigned
-stop. It selects Rider in More, checks that the same-tenant drivers' stops
-are absent, and verifies the rider's delivery proof, completion event and
-delivered shipment after reload. It captures the completed delivery at
-desktop and phone widths in light and dark, in English and Arabic.
+stop and recipient code. It selects Rider in More, checks that the same-tenant
+drivers' stops are absent, and verifies the rider's delivery proof, completion
+event and delivered shipment after reload. The saved proof records the
+verification result without storing the entered code. The case captures the
+completed delivery at desktop and phone widths in light and dark, in English
+and Arabic.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
@@ -378,8 +499,18 @@ route stop, the driver-scoped returns list and the linked audit decision after
 reload. It captures the returned list in English and Arabic on desktop and
 phone in light and dark.
 
-The policy cases observe the V2 shell's real RPC requests in each driver's
-signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against the disposable backend. Sign-in uses generated sender accounts. The
+test searches by reference, checks the returned shipment and status, and
+verifies another sender's reference returns an empty result. The Portal
+journey artifact contains masked screenshots from the Arabic, right-to-left
+run on desktop and phone in light and dark. A failed signed-in case records its
+checkpoint, completed checks and locator observations, with a masked screenshot
+when Chromium can capture it. The nightly workflow runs this case through the
+hosted job, which provisions the exact sender accounts.
+
+The policy cases observe the V2 shell's real RPC requests in the signed-in
+browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
 requires HTTP 200 and the seeded tenant's policy and version IDs. The
 artifact keeps the RPC outcome and opaque IDs without the policy values.

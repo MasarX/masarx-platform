@@ -392,6 +392,7 @@ export function MobileV2SignupScreen(
                       onPress={() => props.onToggleRole(r.id)}
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: on }}
+                      aria-checked={on}
                       accessibilityLabel={`${r.label} role`}
                       style={{
                         flexDirection: "row",

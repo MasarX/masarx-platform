@@ -567,12 +567,16 @@ function withTimeout(promise, timeoutMs, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+function drainError(reason, message) {
+  return Object.assign(new Error(message), { ingressRedactionReason: reason });
+}
+
 function resolveBatchTimeouts(remainingMs, options = {}) {
   const cleanupReserveMs = options.cleanupReserveMs ?? DEFAULT_TIMEOUTS.cleanupReserveMs;
   const queryGraceMs = options.queryGraceMs ?? DEFAULT_TIMEOUTS.queryGraceMs;
   const availableMs = Math.floor(remainingMs - cleanupReserveMs);
   if (availableMs <= queryGraceMs + 2) {
-    throw new Error(`Backfill deadline has no safe batch window (${Math.floor(remainingMs)}ms remaining)`);
+    throw drainError('deadline', `Backfill deadline has no safe batch window (${Math.floor(remainingMs)}ms remaining)`);
   }
   const statementTimeoutMs = Math.max(
     2,
@@ -641,13 +645,10 @@ async function drainIngressRedaction(options = {}) {
   const deadlineAt = startedAt + maxDurationMs;
   const initialConnectionBudgetMs = Math.floor(maxDurationMs - cleanupReserveMs);
   if (initialConnectionBudgetMs <= 0) {
-    throw new Error('Backfill max duration must exceed the cleanup reserve before connecting');
+    throw drainError('deadline', 'Backfill max duration must exceed the cleanup reserve before connecting');
   }
   const boundedConnectionTimeoutMs = Math.min(connectionTimeoutMs, initialConnectionBudgetMs);
-  const client = clientFactory({
-    connectionString,
-    connectionTimeoutMillis: boundedConnectionTimeoutMs,
-  });
+  let client;
   const totals = {};
   let batches = 0;
   let lockOwned = false;
@@ -656,9 +657,13 @@ async function drainIngressRedaction(options = {}) {
   let connected = false;
   try {
     try {
+      client = clientFactory({
+        connectionString,
+        connectionTimeoutMillis: boundedConnectionTimeoutMs,
+      });
       const remainingConnectionBudgetMs = Math.floor(deadlineAt - now() - cleanupReserveMs);
       if (remainingConnectionBudgetMs <= 0) {
-        throw new Error('Backfill deadline has no safe connection window');
+        throw drainError('deadline', 'Backfill deadline has no safe connection window');
       }
       const connectTimeoutMs = Math.min(boundedConnectionTimeoutMs, remainingConnectionBudgetMs);
       await withTimeout(client.connect(), connectTimeoutMs, 'database connection');
@@ -668,6 +673,7 @@ async function drainIngressRedaction(options = {}) {
         clientDestroyed = true;
         error.backendTermination = termination;
       }
+      error.ingressRedactionReason ??= 'connection_failed';
       throw error;
     }
     connected = true;
@@ -683,10 +689,10 @@ async function drainIngressRedaction(options = {}) {
       query_timeout: lockBudget.queryTimeoutMs,
     });
     lockOwned = lock.rows?.[0]?.acquired === true;
-    if (!lockOwned) throw new Error('Another ingress redaction drain owns the advisory lock');
+    if (!lockOwned) throw drainError('lock_held', 'Another ingress redaction drain owns the advisory lock');
 
     while (true) {
-      if (batches >= maxBatches) throw new Error(`Backfill exceeded max batches (${maxBatches})`);
+      if (batches >= maxBatches) throw drainError('incomplete', `Backfill exceeded max batches (${maxBatches})`);
       const budget = resolveBatchTimeouts(deadlineAt - now(), {
         statementTimeoutMs,
         lockTimeoutMs,

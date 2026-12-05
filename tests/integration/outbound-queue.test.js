@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
 const { randomUUID } = require('crypto');
 const { loadEnv } = require('../../scripts/utils/load-env');
 const { setWorkflowEngineContext } = require('./helpers/tenant-utils');
@@ -46,6 +47,7 @@ async function createProviderWorkflowJob(client, options = {}) {
     secondaryProviderId = secondaryProviderRows[0].id;
   }
 
+  const retryBackoffSeconds = options.retryBackoffSeconds ?? [0, 0, 0];
   const primaryMappingConfigId = randomUUID();
   await client.query(
     `
@@ -119,7 +121,7 @@ async function createProviderWorkflowJob(client, options = {}) {
         'POST',
         $4,
         '{}'::jsonb,
-        '{}'::jsonb,
+        $6::jsonb,
         '{}'::jsonb,
         $5::uuid,
         'provider_api',
@@ -134,6 +136,7 @@ async function createProviderWorkflowJob(client, options = {}) {
       operationName,
       primaryUrl,
       primaryMappingConfigId,
+      JSON.stringify(options.primaryBody ?? {}),
     ],
   );
   let secondaryOperationTemplateId = null;
@@ -204,8 +207,8 @@ async function createProviderWorkflowJob(client, options = {}) {
           permanent_status_ranges: [[400, 499]],
           retry_after_header: 'retry-after',
         },
-        backoff_seconds: [0, 0, 0],
-        max_retry_delay_seconds: 0,
+        backoff_seconds: retryBackoffSeconds,
+        max_retry_delay_seconds: Math.max(...retryBackoffSeconds),
         respect_retry_after: false,
       }),
     ],
@@ -1151,5 +1154,117 @@ describeIfDb('Outbound queue edge lifecycle', () => {
       [scenario.workflowRunStepId],
     );
     expect(replayRowCountRows[0].row_count).toBe(1);
+  });
+
+  async function simulatedProvider(scenario, retryBackoffSeconds) {
+    const { DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, API_GATEWAY_DB_JWT, CI_SIMULATED_PROVIDER_URL,
+      TEST_FIXTURE_MUTATION_MODE } = process.env;
+    if (TEST_FIXTURE_MUTATION_MODE !== 'local' || !DATABASE_URL || !SUPABASE_URL || !SUPABASE_ANON_KEY ||
+      !API_GATEWAY_DB_JWT || !CI_SIMULATED_PROVIDER_URL) {
+      throw new Error('Simulated provider dispatch requires the disposable hosted Edge stack');
+    }
+    assertLoopbackOnly({ DATABASE_URL, SUPABASE_URL }, 'simulated provider dispatch');
+    const url = new URL('/functions/v1/api-caller', SUPABASE_URL);
+    const marker = randomUUID();
+    const { jobId } = await createProviderWorkflowJob(client, {
+      primaryUrl: CI_SIMULATED_PROVIDER_URL,
+      primaryBody: { scenario, marker },
+      includeSecondaryProvider: false,
+      retryBackoffSeconds,
+    });
+    // Edge reads the committed fixture through its own connection. The shard destroys it at teardown.
+    await client.query('COMMIT');
+    await client.query('BEGIN');
+    return {
+      jobId,
+      marker,
+      async dispatch(timeoutSeconds) {
+        const response = await fetch(url, {
+          method: 'POST',
+          redirect: 'error',
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            authorization: `Bearer ${API_GATEWAY_DB_JWT}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ job_id: jobId, timeout_seconds: timeoutSeconds }),
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      async stored() {
+        const { rows: [row] } = await client.query(`
+          SELECT status, retry_count, max_retries, response_status_code, response_body, error_message,
+                 completed_at IS NOT NULL AS completed
+            FROM public.outbound_calls
+           WHERE id = $1
+        `, [jobId]);
+        return row;
+      },
+    };
+  }
+
+  test('persists the real success response from the simulated provider', async () => {
+    const fixture = await simulatedProvider('success');
+    const responseBody = { accepted: true, marker: fixture.marker };
+    expect(await fixture.dispatch()).toMatchObject({
+      status: 200, body: { success: true, result: { status: 201, body: responseBody } },
+    });
+    expect(await fixture.stored()).toMatchObject({
+      status: 'completed', response_status_code: 201, response_body: responseBody,
+      retry_count: 0, completed: true, error_message: null,
+    });
+  });
+
+  test('persists a permanent provider error without scheduling a retry', async () => {
+    const fixture = await simulatedProvider('provider_error');
+    const responseBody = { error: 'simulated_provider_error', marker: fixture.marker };
+    expect(await fixture.dispatch()).toMatchObject({
+      status: 502, body: { success: false, result: { status: 422, body: responseBody } },
+    });
+    expect(await fixture.stored()).toMatchObject({
+      status: 'permanently_failed', response_status_code: 422, response_body: responseBody, retry_count: 1,
+      completed: true, error_message: 'HTTP 422',
+    });
+  });
+
+  test('persists timeout backoff and stops after exhausting the product retry limit', async () => {
+    const backoffSeconds = [1, 2];
+    const fixture = await simulatedProvider('timeout', backoffSeconds);
+    const { max_retries: maxAttempts } = await fixture.stored();
+    expect(maxAttempts).toBe(backoffSeconds.length + 1);
+    for (const [index, delay] of [...backoffSeconds, 0].entries()) {
+      const terminal = index === backoffSeconds.length;
+      const error = 'Egress deadline exceeded';
+      expect(await fixture.dispatch(1)).toMatchObject({
+        status: 502, body: { success: false, result: { status: 0, completed: false, error } },
+      });
+      expect(await fixture.stored()).toMatchObject({
+        status: terminal ? 'permanently_failed' : 'failed', response_status_code: 0,
+        retry_count: index + 1, completed: terminal, error_message: error,
+      });
+      const { rows: [decision] } = await client.query(`
+        SELECT decision_inputs,
+               EXTRACT(EPOCH FROM (outbound.scheduled_at - decision.timestamp))::int AS scheduled_delay
+          FROM public.decision_log AS decision
+          JOIN public.outbound_calls AS outbound ON outbound.id = decision.resource_id
+         WHERE outbound.id = $1 AND decision.resource_type = 'outbound_call'
+           AND decision.decision_point = 'http_execution' AND decision.decision_inputs->>'next_retry_count' = $2
+      `, [fixture.jobId, String(index + 1)]);
+      expect(decision.decision_inputs).toMatchObject({
+        retry_reason: terminal ? 'max_retries_exhausted' : 'retry_scheduled',
+      });
+      if (!terminal) {
+        expect(decision.decision_inputs.delay_seconds).toBe(delay);
+        expect(decision.scheduled_delay).toBe(delay);
+        await client.query(`
+          SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (scheduled_at - clock_timestamp()))))
+            FROM public.outbound_calls WHERE id = $1
+        `, [fixture.jobId]);
+      }
+    }
+    expect(await fixture.dispatch(1)).toMatchObject({
+      status: 502, body: { result: { status: 409, error: 'job_not_claimable' } },
+    });
+    expect(await fixture.stored()).toMatchObject({ status: 'permanently_failed', retry_count: maxAttempts });
   });
 });

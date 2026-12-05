@@ -21,7 +21,10 @@ SELECT ok(
   'authenticated can execute api.ui_apply_settings_value_v1'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -71,13 +74,13 @@ BEGIN
 
   v_settings_version := (v_result->>'settings_version_id')::uuid;
 
-  PERFORM ok((v_result->>'applied')::boolean, 'safe policy apply returns applied=true');
-  PERFORM ok(v_settings_version IS NOT NULL, 'safe policy apply returns settings_version_id');
+  RETURN NEXT ok((v_result->>'applied')::boolean, 'safe policy apply returns applied=true');
+  RETURN NEXT ok(v_settings_version IS NOT NULL, 'safe policy apply returns settings_version_id');
 
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.settings_versions sv
@@ -91,7 +94,7 @@ BEGIN
     'settings_versions active apply row is approved and stores enabled policy'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.domain_events de
@@ -101,7 +104,10 @@ BEGIN
     ),
     'safe settings apply emits settings_change.applied domain event'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

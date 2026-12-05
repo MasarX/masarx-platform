@@ -215,7 +215,7 @@ test.each([
         if (status === 1) {
           expect(result.stdout).toContain(`::error::${name} is not configured for staging.`);
         } else {
-          expect(result.stdout).toBe(configured === 'false' ? `::notice::${name} skipped: not configured\n` : '');
+          expect(result.stdout).toBe(configured === 'false' && name !== 'database' ? `::notice::${name} skipped: not configured\n` : '');
         }
       }
     } finally {

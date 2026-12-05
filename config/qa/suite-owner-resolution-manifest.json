@@ -386,7 +386,6 @@
     {
       "id": "playwright-portal-lifecycle-specs",
       "suite_ids": [
-        "playwright.portal.marketplace_product_complete",
         "playwright.portal.performance_page_load",
         "playwright.portal.pickup_batch2",
         "playwright.portal.request_flows",

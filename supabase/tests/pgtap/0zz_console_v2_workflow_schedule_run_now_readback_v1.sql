@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(21);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -150,9 +153,9 @@ BEGIN
   FROM public.workflow_schedule_triggers
   WHERE id = v_worker_trigger;
 
-  PERFORM ok(v_trigger IS NOT NULL, 'schedule trigger fixture created');
+  RETURN NEXT ok(v_trigger IS NOT NULL, 'schedule trigger fixture created');
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT last_run_id::text FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     NULL,
     'schedule trigger starts without last_run_id'
@@ -171,9 +174,9 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM ok(v_run_id IS NOT NULL, 'Run-now returns workflow_run_id');
+  RETURN NEXT ok(v_run_id IS NOT NULL, 'Run-now returns workflow_run_id');
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.workflow_runs
@@ -183,24 +186,24 @@ BEGIN
     'Run-now creates workflow_run for the scheduled template'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT last_run_id::text FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     v_run_id::text,
     'Run-now stores last_run_id on workflow_schedule_triggers'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT last_run_at IS NOT NULL FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     'Run-now stores last_run_at on workflow_schedule_triggers'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT next_run_at FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     v_before_next_run_at,
     'Manual Run-now does not consume or advance the recurring next_run_at slot'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     pg_get_functiondef(to_regprocedure('public.ui_run_workflow_schedule_trigger_v1(uuid)'))
       LIKE '%assert_capability_v1(''workflows.write''%',
     'Run-now wrapper asserts canonical workflows.write'
@@ -217,19 +220,19 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM is(
+  RETURN NEXT is(
     v_preflight_result->>'status',
     'preflight_failed',
     'Run-now returns preflight_failed when task payload is absent'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_preflight_result->>'workflow_run_id',
     NULL,
     'Run-now preflight does not return workflow_run_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
       FROM public.workflow_runs
@@ -238,19 +241,19 @@ BEGIN
     'Run-now preflight does not create a workflow_run'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT last_run_id::text FROM public.workflow_schedule_triggers WHERE id = v_preflight_trigger),
     NULL,
     'Run-now preflight keeps workflow_schedule_triggers.last_run_id empty'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT last_error FROM public.workflow_schedule_triggers WHERE id = v_preflight_trigger)
       LIKE '%$.context.binding_payload.task%',
     'Run-now preflight stores missing task payload path on workflow_schedule_triggers.last_error'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     pg_get_functiondef(to_regprocedure('public.ui_run_workflow_schedule_trigger_v1(uuid)'))
       LIKE '%workflow_schedule_trigger_preflight_v1%',
     'Run-now wrapper invokes workflow_schedule_trigger_preflight_v1'
@@ -276,35 +279,35 @@ BEGIN
   FROM public.workflow_schedule_triggers
   WHERE id = v_worker_trigger;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((v_worker_result->>'items_processed')::integer, 0) >= 1,
     'Schedule worker processes at least one due trigger'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::integer FROM public.workflow_runs WHERE workflow_template_id = v_preflight_template),
     v_worker_run_count_before,
     'Schedule worker preflight does not create a workflow_run for missing task payload'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT last_run_id::text FROM public.workflow_schedule_triggers WHERE id = v_worker_trigger),
     NULL,
     'Schedule worker preflight keeps workflow_schedule_triggers.last_run_id empty'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT last_error FROM public.workflow_schedule_triggers WHERE id = v_worker_trigger)
       LIKE '%$.context.binding_payload.task%',
     'Schedule worker preflight stores missing task payload path on workflow_schedule_triggers.last_error'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_worker_after_next_run_at > v_worker_before_next_run_at,
     'Schedule worker preflight advances next_run_at after consuming the due slot'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT has_function_privilege(
       'authenticated',
       'public.workflow_schedule_trigger_preflight_v1(public.workflow_schedule_triggers,jsonb)',
@@ -313,7 +316,7 @@ BEGIN
     'Preflight helper is not directly executable by authenticated clients'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     has_function_privilege(
       'service_role',
       'public.workflow_schedule_trigger_preflight_v1(public.workflow_schedule_triggers,jsonb)',
@@ -321,7 +324,10 @@ BEGIN
     ),
     'Preflight helper remains executable for service_role maintenance paths'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

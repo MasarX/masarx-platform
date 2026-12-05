@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type DragEvent as ReactDragEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createUiTranslator } from '@masarx/ui/i18n';
 import { DraftWorkflow } from '@masarx/ui/label-designer/draft-workflow';
 import { PreviewPanel } from '@masarx/ui/label-designer/preview-panel';
 import type { DraftRow, ShipmentBoxOption, ShipmentOption } from '@masarx/ui/label-designer/types';
+import { draftStatusName } from '@masarx/ui/label-designer/utils';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
@@ -28,7 +29,8 @@ import {
   type LabelTypeOption,
   nonEmptyString,
   objectRecord,
-  operatorTokenLabel,
+  labelDesignDefaultDraftName,
+  labelDesignScopeName,
   specDisplayName,
   pageFromSpec,
   blocksFromSpec,
@@ -241,7 +243,8 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const { locale, fmtNumber } = useI18n();
+  const fieldId = useId();
+  const { locale, t: appT, fmtNumber } = useI18n();
   const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
@@ -262,7 +265,7 @@ export function LabelDesignComposer({
   const initialLabelType = defaultLabelTypeValue(availableLabelTypes);
   const initialDraftLabelType = initialDraft?.label_type ?? initialLabelType;
   const [draftName, setDraftName] = useState(
-    initialDraft?.draft_name ?? `${baseSpec ? specDisplayName(baseSpec) : (initialDraftLabelType || 'label')} active design`,
+    () => initialDraft?.draft_name ?? labelDesignDefaultDraftName(appT, baseSpec ? specDisplayName(baseSpec) : initialDraftLabelType),
   );
   const [labelType, setLabelType] = useState(initialDraftLabelType);
   const [currentDraft, setCurrentDraft] = useState<LabelDesignDraft | null>(initialDraft ?? null);
@@ -273,7 +276,7 @@ export function LabelDesignComposer({
     scopeId?: string | null;
     version?: number | null;
   } | null>(null);
-  const [changeReason, setChangeReason] = useState(`Activate ${scopeType} label design from Console V2`);
+  const [changeReason, setChangeReason] = useState(() => appT(`platformLabels.labelDesign.changeReason.${scopeType}`));
   const [draftText, setDraftText] = useState(() => (
     initialDraft
       ? formatJson(initialDraft.draft_value)
@@ -353,8 +356,8 @@ export function LabelDesignComposer({
     if (!baseSpec && nextLabelType) {
       setDraftText(formatJson(labelDesignValueFromSpec(undefined, nextLabelType)));
       setDraftName((current) => (
-        current.trim() === '' || current === `${labelType || 'label'} active design`
-          ? `${nextLabelType} active design`
+        current.trim() === '' || current === labelDesignDefaultDraftName(appT, labelType)
+          ? labelDesignDefaultDraftName(appT, nextLabelType)
           : current
       ));
     }
@@ -518,7 +521,7 @@ export function LabelDesignComposer({
       });
 
     if (!result.ok || !result.draft?.id) {
-      setError(describeDraftError(result.error));
+      setError(describeDraftError(appT, result.error));
       return null;
     }
 
@@ -538,7 +541,7 @@ export function LabelDesignComposer({
     if (!validation.ok) {
       const detail = validation.errors.length
         ? validation.errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(validation.error);
+        : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
     }
@@ -552,7 +555,7 @@ export function LabelDesignComposer({
     if (!published.ok) {
       const detail = published.validation_errors?.length
         ? published.validation_errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(published.error);
+        : describeDraftError(appT, published.error);
       setError(t('publishFailed', { detail }));
       return;
     }
@@ -587,7 +590,7 @@ export function LabelDesignComposer({
         shipment_box_id: selectedPreviewShipmentBoxId || null,
       });
       if (!result.ok || !result.payload) {
-        setError(t('sampleFailed', { detail: describeDraftError(result.error) }));
+        setError(t('sampleFailed', { detail: describeDraftError(appT, result.error) }));
         return;
       }
       setSamplePayloadText(formatJson(result.payload));
@@ -614,7 +617,7 @@ export function LabelDesignComposer({
       });
       setPreviewResponseText(formatJson(result));
       if (!result.ok) {
-        setError(t('previewFailed', { detail: describeDraftError(result.error) }));
+        setError(t('previewFailed', { detail: describeDraftError(appT, result.error) }));
         return;
       }
       pushToast(t('previewRendered', { id: savedDraft.id }), 'good');
@@ -702,7 +705,7 @@ export function LabelDesignComposer({
     if (!validation.ok) {
       const detail = validation.errors.length
         ? validation.errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(validation.error);
+        : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
     }
@@ -718,13 +721,13 @@ export function LabelDesignComposer({
         <div className="dt-toolbar" data-testid="label-design-save-readback" style={{ marginBottom: '8px' }}>
           <span className="eyebrow">{t('draftConfirmation')}</span>
           <Chip label={t('draftId', { id: lastSavedDraftId })} size="xs" kind="good" />
-          <Chip label={t('draftStatus', { status: currentDraft?.status ?? 'draft' })} size="xs" />
+          <Chip label={t('draftStatus', { status: draftStatusName(currentDraft?.status ?? 'draft', locale) })} size="xs" />
           {publishedReadback ? (
             <>
               <Chip label={t('settingsVersion', { version: publishedReadback.settingsVersionId ?? '-' })} size="xs" kind="good" />
               <Chip
                 label={fillNodes(t.raw('scope'), {
-                  type: <bdi>{operatorTokenLabel(publishedReadback.scopeType ?? scopeType)}</bdi>,
+                  type: <bdi>{labelDesignScopeName(appT, publishedReadback.scopeType ?? scopeType)}</bdi>,
                   id: <bdi>{publishedReadback.scopeId ?? scopeId}</bdi>,
                 })}
                 size="xs"
@@ -744,9 +747,9 @@ export function LabelDesignComposer({
         />
       ) : null}
       <div className="field">
-        <label className="field__label">{t('changeReason')}</label>
+        <label htmlFor={`${fieldId}-change-reason`} className="field__label">{t('changeReason')}</label>
         <input
-          aria-label={t('changeReason')}
+          id={`${fieldId}-change-reason`}
           type="text"
           value={changeReason}
           disabled={!canWrite || isBusy}
@@ -838,8 +841,9 @@ export function LabelDesignComposer({
           </div>
           <div className="form-grid form-grid--2">
             <div className="field">
-              <label className="field__label">{t('imageUpload')}</label>
+              <label htmlFor={`${fieldId}-image-upload`} className="field__label">{t('imageUpload')}</label>
               <input
+                id={`${fieldId}-image-upload`}
                 aria-label={t('uploadLabelAsset')}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -865,9 +869,9 @@ export function LabelDesignComposer({
           </div>
           <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
             <div className="field">
-              <label className="field__label">{t('pastedFileName')}</label>
+              <label htmlFor={`${fieldId}-pasted-file-name`} className="field__label">{t('pastedFileName')}</label>
               <input
-                aria-label={t('pastedFileName')}
+                id={`${fieldId}-pasted-file-name`}
                 type="text"
                 value={pastedAssetName}
                 onChange={(event) => setPastedAssetName(event.target.value)}
@@ -875,9 +879,9 @@ export function LabelDesignComposer({
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('pastedDataUrl')}</label>
+              <label htmlFor={`${fieldId}-pasted-data-url`} className="field__label">{t('pastedDataUrl')}</label>
               <textarea
-                aria-label={t('pastedDataUrl')}
+                id={`${fieldId}-pasted-data-url`}
                 rows={3}
                 value={pastedAssetDataUrl}
                 onChange={(event) => setPastedAssetDataUrl(event.target.value)}
@@ -1007,9 +1011,9 @@ export function LabelDesignComposer({
           ) : (
             <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
               <div className="field">
-                <label className="field__label">{t('effectiveDesign')}</label>
+                <label htmlFor={`${fieldId}-effective-design`} className="field__label">{t('effectiveDesign')}</label>
                 <textarea
-                  aria-label={t('effectiveDesign')}
+                  id={`${fieldId}-effective-design`}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1017,9 +1021,9 @@ export function LabelDesignComposer({
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('effectiveRenderPolicy')}</label>
+                <label htmlFor={`${fieldId}-effective-render-policy`} className="field__label">{t('effectiveRenderPolicy')}</label>
                 <textarea
-                  aria-label={t('effectiveRenderPolicy')}
+                  id={`${fieldId}-effective-render-policy`}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1027,9 +1031,9 @@ export function LabelDesignComposer({
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('effectivePrintProfile')}</label>
+                <label htmlFor={`${fieldId}-effective-print-profile`} className="field__label">{t('effectivePrintProfile')}</label>
                 <textarea
-                  aria-label={t('effectivePrintProfile')}
+                  id={`${fieldId}-effective-print-profile`}
                   className="mono"
                   rows={8}
                   readOnly
@@ -1037,9 +1041,9 @@ export function LabelDesignComposer({
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('effectiveMediaCatalog')}</label>
+                <label htmlFor={`${fieldId}-effective-media-catalog`} className="field__label">{t('effectiveMediaCatalog')}</label>
                 <textarea
-                  aria-label={t('effectiveMediaCatalog')}
+                  id={`${fieldId}-effective-media-catalog`}
                   className="mono"
                   rows={8}
                   readOnly

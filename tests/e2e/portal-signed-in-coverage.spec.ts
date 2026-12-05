@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
+import { captureRouteEvidence, readServedAppSha, waitForDialogClose } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -11,17 +11,18 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
     const servedSha = readServedAppSha("portal");
     const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
     const assertSenderScope = async () => {
+      const trigger = page.getByTestId("ui-context-strip-details-trigger");
       const details = page.getByTestId("ui-context-strip-details-modal");
       const valueFor = (label: string) => details.locator("dl > div").filter({
         has: page.locator("dt").and(page.getByText(label, { exact: true })),
       }).locator("dd");
 
-      await page.getByTestId("ui-context-strip-details-trigger").click();
+      await trigger.click();
       await expect(details).toBeVisible();
       await expect(valueFor("Scope type")).toHaveText("sender");
       expect((await valueFor("Scope id").getAttribute("title")) === scopeId).toBe(true);
       await details.getByRole("button", { name: "Close", exact: true }).click();
-      await expect(details).toHaveCount(0);
+      await waitForDialogClose(details, trigger);
     };
     const ready = page.getByRole("main").getByTestId("portal-resource-ready");
     const references = ready.locator('[data-column-key="tracking_number"]');
