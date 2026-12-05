@@ -59,7 +59,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert a user with role assignment, verify projections resolve through the view.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000023a000';
   v_user UUID := '00000000-0000-0000-0000-00000023a001';
@@ -114,7 +117,7 @@ BEGIN
     FROM public.v_user_directory
    WHERE id = v_user;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_org_label = 'W23 User Directory Test Org'
       AND v_role_count = 1
       AND v_role_keys @> ARRAY['w23_test_role']::TEXT[]
@@ -125,8 +128,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) Negative path: revoked role assignments are excluded from active_role_count.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000023a010';
   v_user UUID := '00000000-0000-0000-0000-00000023a011';
@@ -178,13 +186,15 @@ BEGIN
     FROM public.v_user_directory
    WHERE id = v_user;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_role_count = 0
       AND v_is_platform = TRUE,
     'v_user_directory excludes revoked assignments from active_role_count and flags is_platform_user'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

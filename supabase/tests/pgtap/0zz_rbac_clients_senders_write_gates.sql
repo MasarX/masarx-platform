@@ -23,7 +23,10 @@ SELECT ok(has_table_privilege('authenticated', 'public.senders', 'INSERT'), 'aut
 SELECT ok(has_table_privilege('authenticated', 'public.senders', 'UPDATE'), 'authenticated can UPDATE senders (privilege exists)');
 SELECT ok(has_table_privilege('authenticated', 'public.senders', 'DELETE'), 'authenticated can DELETE senders (privilege exists)');
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -44,7 +47,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.clients (id, organization_id, name, slug, sla_tier, status)
       VALUES (%L::uuid, %L::uuid, 'Client A', %L, 'standard', 'active')
@@ -53,7 +56,7 @@ BEGIN
     'new row violates row-level security policy for table "clients"'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.senders (id, client_id, name, status)
       VALUES (%L::uuid, %L::uuid, 'Sender A', 'active')
@@ -77,18 +80,21 @@ BEGIN
 
   INSERT INTO public.clients (id, organization_id, name, slug, sla_tier, status)
   VALUES (v_client, v_org, 'Client A', 'client-a-' || left(v_client::text, 8), 'standard', 'active');
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.clients WHERE id = v_client) = 1,
     'RBAC: agreements_admin can write clients'
   );
 
   INSERT INTO public.senders (id, client_id, name, status)
   VALUES (v_sender, v_client, 'Sender A', 'active');
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.senders WHERE id = v_sender) = 1,
     'RBAC: agreements_admin can write senders'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 ROLLBACK;

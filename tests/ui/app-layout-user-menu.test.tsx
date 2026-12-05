@@ -96,7 +96,7 @@ test("an account with no email gets no trigger label, so the shell shows the men
 
 test("signed-out pages get no user menu and no access details", async () => {
   const dom = await renderLayout(false);
-  expect(dom.getByTestId("shell-user-menu")).toBeEmptyDOMElement();
+  expect(dom.queryByTestId("shell-user-menu")).toBeNull();
   expect(dom.queryByTestId("ui-context-strip-sign-out")).toBeNull();
-  expect(dom.getByTestId("shell-page").firstElementChild).toBe(dom.getByTestId("page"));
+  expect(within(dom.getByTestId("portal-signed-out-frame")).getByTestId("page")).toBeTruthy();
 });

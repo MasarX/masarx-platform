@@ -55,7 +55,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert a branch_zones row, verify branch_label resolves to branches.name
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org    UUID := '00000000-0000-0000-0000-00000011b301';
   v_branch UUID := '00000000-0000-0000-0000-00000011b302';
@@ -96,12 +99,12 @@ BEGIN
     FROM public.v_branch_zone_directory
    WHERE branch_id = v_branch AND zone_id = v_zone;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_label = 'W20 Test Branch',
     'v_branch_zone_directory.branch_label projects branches.name'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT organization_id
         FROM public.v_branch_zone_directory
@@ -112,6 +115,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

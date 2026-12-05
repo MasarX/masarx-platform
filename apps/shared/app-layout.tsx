@@ -450,6 +450,35 @@ export function createRootLayout({
     const scopeSwitcherMode = isSuperAdmin ? "details" : "inline";
     const userLabel = viewContext.me?.user?.email ?? viewContext.me?.user?.id ?? null;
     const sessionUserId = viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null;
+    const page = (
+      <AuthGate
+        appLabel={viewContext.config.appName}
+        contextError={viewContext.contextError}
+        testIdPrefix={testIdPrefix}
+        authMethods={viewContext.config.authMethods}
+        callbackPath={
+          viewContext.safeBasePath
+            ? `${viewContext.safeBasePath}/auth/callback`
+            : "/auth/callback"
+        }
+        appBasePath={viewContext.safeBasePath ?? undefined}
+        forceAuth={
+          authMode === "required" &&
+          !viewContext.hasSession &&
+          !viewContext.contextError
+        }
+      >
+        <ErrorBoundary
+          fallback={
+            <PageContainer className="space-y-6">
+              <ErrorReload />
+            </PageContainer>
+          }
+        >
+          {children}
+        </ErrorBoundary>
+      </AuthGate>
+    );
 
     return (
       <html
@@ -470,90 +499,86 @@ export function createRootLayout({
                     sections={viewContext.navigation.sections}
                     basePath={navBasePath}
                   >
-                    <AppShell
-                      appName={viewContext.config.appName}
-                      appKey={appKey}
-                      userId={sessionUserId}
-                      layout={viewContext.uiDefaults.layout.mode}
-                      layoutMaxWidth={viewContext.uiDefaults.layout.maxWidth}
-                      accountMenu={
-                        viewContext.hasSession
-                          ? {
-                              label: viewContext.me?.user?.email ?? null,
-                              content: (
-                                <ContextStrip
-                                  organizationId={viewContext.me?.org?.id ?? null}
-                                  userId={sessionUserId}
-                                  userLabel={userLabel}
-                                  orgLabel={viewContext.me?.org?.name ?? viewContext.me?.org?.id ?? null}
-                                  scopeLabel={normalizedScopeDisplay}
-                                  scopeType={normalizedScope.scopeType ?? null}
-                                  scopeId={normalizedScope.scopeId ?? null}
-                                  scopeSwitcherMode={scopeSwitcherMode}
-                                  scopeRequestHref={viewContext.scopeRequestHref}
-                                  scopeRequestId={viewContext.scopeRequestId}
-                                  capabilityCount={capabilitySet.has("*") ? "*" : capabilitySet.size}
-                                  settingsResolutionId={viewContext.me?.settings_resolution_id ?? null}
-                                  details={contextDetails}
-                                  signOutHref={viewContext.signOutHref}
-                                  signOutRequestId={viewContext.signOutRequestId}
-                                />
-                              ),
-                            }
-                          : null
-                      }
-                      sidebar={
-                        <ErrorBoundary
-                          fallback={
-                            <div className="rounded-xl border border-ui-border bg-ui-surface/70 p-4">
-                              <ErrorReload />
-                            </div>
-                          }
-                        >
-                          <div className="space-y-4">
-                            <NavigationNext
+                    {viewContext.hasSession ? (
+                      <AppShell
+                        appName={viewContext.config.appName}
+                        appKey={appKey}
+                        userId={sessionUserId}
+                        layout={viewContext.uiDefaults.layout.mode}
+                        layoutMaxWidth={viewContext.uiDefaults.layout.maxWidth}
+                        accountMenu={{
+                          label: viewContext.me?.user?.email ?? null,
+                          content: (
+                            <ContextStrip
                               organizationId={viewContext.me?.org?.id ?? null}
-                              appKey={appKey}
-                              basePath={navBasePath}
                               userId={sessionUserId}
-                              sections={viewContext.navigation.sections}
-                              capabilities={viewContext.me?.capabilities ?? null}
-                              scopeType={viewContext.me?.access_scope?.scope_type ?? null}
-                              scopeId={viewContext.me?.access_scope?.scope_id ?? null}
+                              userLabel={userLabel}
+                              orgLabel={viewContext.me?.org?.name ?? viewContext.me?.org?.id ?? null}
+                              scopeLabel={normalizedScopeDisplay}
+                              scopeType={normalizedScope.scopeType ?? null}
+                              scopeId={normalizedScope.scopeId ?? null}
+                              scopeSwitcherMode={scopeSwitcherMode}
+                              scopeRequestHref={viewContext.scopeRequestHref}
+                              scopeRequestId={viewContext.scopeRequestId}
+                              capabilityCount={capabilitySet.has("*") ? "*" : capabilitySet.size}
+                              settingsResolutionId={viewContext.me?.settings_resolution_id ?? null}
+                              details={contextDetails}
+                              signOutHref={viewContext.signOutHref}
+                              signOutRequestId={viewContext.signOutRequestId}
                             />
-                            <ThemeToggle />
-                          </div>
-                        </ErrorBoundary>
-                      }
-                    >
-                      <AuthGate
-                        appLabel={viewContext.config.appName}
-                        contextError={viewContext.contextError}
-                        testIdPrefix={testIdPrefix}
-                        authMethods={viewContext.config.authMethods}
-                        callbackPath={
-                          viewContext.safeBasePath
-                            ? `${viewContext.safeBasePath}/auth/callback`
-                            : "/auth/callback"
-                        }
-                        appBasePath={viewContext.safeBasePath ?? undefined}
-                        forceAuth={
-                          authMode === "required" &&
-                          !viewContext.hasSession &&
-                          !viewContext.contextError
+                          ),
+                        }}
+                        sidebar={
+                          <ErrorBoundary
+                            fallback={
+                              <div className="rounded-xl border border-ui-border bg-ui-surface/70 p-4">
+                                <ErrorReload />
+                              </div>
+                            }
+                          >
+                            <div className="space-y-4">
+                              <NavigationNext
+                                organizationId={viewContext.me?.org?.id ?? null}
+                                appKey={appKey}
+                                basePath={navBasePath}
+                                userId={sessionUserId}
+                                sections={viewContext.navigation.sections}
+                                capabilities={viewContext.me?.capabilities ?? null}
+                                scopeType={viewContext.me?.access_scope?.scope_type ?? null}
+                                scopeId={viewContext.me?.access_scope?.scope_id ?? null}
+                              />
+                              <ThemeToggle />
+                            </div>
+                          </ErrorBoundary>
                         }
                       >
-                        <ErrorBoundary
-                          fallback={
-                            <PageContainer className="space-y-6">
-                              <ErrorReload />
-                            </PageContainer>
-                          }
-                        >
-                          {children}
-                        </ErrorBoundary>
-                      </AuthGate>
-                    </AppShell>
+                        {page}
+                      </AppShell>
+                    ) : (
+                      // Signed out: brand, theme and the page only; no navigation, search or layout controls.
+                      <div
+                        className="min-h-screen bg-ui-paper text-ui-ink"
+                        style={{ "--ui-layout-max-width": viewContext.uiDefaults.layout.maxWidth } as React.CSSProperties}
+                        data-testid={`${testIdPrefix}-signed-out-frame`}
+                      >
+                        <header className="border-b border-ui-border/70">
+                          <PageContainer
+                            maxWidth="layout"
+                            className="flex items-center justify-between gap-3 px-4 py-3"
+                          >
+                            <div className="text-sm font-semibold text-ui-ink">
+                              {viewContext.config.appName}
+                            </div>
+                            <ThemeToggle className="w-44" />
+                          </PageContainer>
+                        </header>
+                        <main id="main-content" tabIndex={-1}>
+                          <PageContainer maxWidth="layout" className="px-4 py-6 lg:py-10">
+                            {page}
+                          </PageContainer>
+                        </main>
+                      </div>
+                    )}
                   </UiNavigationProvider>
                 </ToastHost>
               </QueryProvider>

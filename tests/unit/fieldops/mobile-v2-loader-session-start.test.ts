@@ -178,6 +178,16 @@ function apiRpcWith(openResult: { readonly data: unknown; readonly error: unknow
       return { data: [{ value: { session_context: { bay: "12" } } }], error: null };
     }
     if (name === "open_ops_session_v1") return openResult;
+    // A successful start awaits both readbacks; null would trigger the query retry.
+    if (name === "resolve_fieldops_loader_today_v1") {
+      return { data: { active_ops_session_id: null, quick_actions: [], drivers: [] }, error: null };
+    }
+    if (name === "resolve_fieldops_sortation_v1") {
+      return {
+        data: { bays: [], recent: [], inducted: 0, throughput_per_hour: 0, minutes_elapsed: 0 },
+        error: null,
+      };
+    }
     return { data: null, error: null };
   });
 }

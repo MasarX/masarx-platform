@@ -130,6 +130,7 @@ jobs:
       actions: read
       checks: read
       contents: read
+    # The shared database job requires ingress redaction before publication.
     uses: ./.github/workflows/deploy.yml
     with:
       environment: stg

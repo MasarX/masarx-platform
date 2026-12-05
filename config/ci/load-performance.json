@@ -1,0 +1,76 @@
+{
+  "toolchain": {
+    "builder": {
+      "module": "go.k6.io/xk6",
+      "version": "v0.14.0",
+      "checksum": "h1:DgJgbytV0GZ5W6tNm+1tYwsZWHgjq+BRYF4omkLsDcc="
+    },
+    "modules": [
+      {
+        "module": "go.k6.io/k6",
+        "version": "v0.57.0",
+        "checksum": "h1:l1jivNtbCQYNhgvl+O6SfzwabqNlazr8OLYjxm8lNGw="
+      },
+      {
+        "module": "github.com/grafana/xk6-sql",
+        "version": "v1.0.4",
+        "checksum": "h1:YLfjnv4sjnFTWIhmBVxssTA0tLn+IAcTJd4Qn+zDduo="
+      },
+      {
+        "module": "github.com/grafana/xk6-sql-driver-postgres",
+        "version": "v0.1.0",
+        "checksum": "h1:7agk75mKWXYph0UwuSjDwMiO0mnsvg3ePUKEi7Va8fs="
+      }
+    ],
+    "goProxy": "https://proxy.golang.org",
+    "checksumDatabase": "sum.golang.org"
+  },
+  "profile": {
+    "iterations": 8,
+    "vus": 2,
+    "httpRequestsPerSecond": 2,
+    "maxDuration": "30s"
+  },
+  "scenarios": {
+    "day1-onboarding-pressure": {
+      "file": "tests/load/day1-onboarding-pressure.js",
+      "limits": {
+        "day1_onboarding_ms": 10000,
+        "day1_shipment_insert_ms": 1500,
+        "day1_label_bundle_ms": 5000,
+        "http_req_duration": 5000
+      }
+    },
+    "partition-performance": {
+      "file": "tests/load/partition-performance.js",
+      "limits": {
+        "iteration_duration": 3000
+      }
+    },
+    "webhook-ingest": {
+      "file": "tests/load/webhook-ingest.k6.js",
+      "limits": {
+        "iteration_duration": 2500,
+        "webhook_ingest_insert_duration_ms": 1800
+      }
+    },
+    "webhook-ingest-http": {
+      "file": "tests/load/webhook-ingest-http.k6.js",
+      "limits": {
+        "http_req_duration": 1500
+      }
+    },
+    "api-gateway-http": {
+      "file": "tests/load/api-gateway-http.k6.js",
+      "limits": {
+        "http_req_duration": 1500
+      }
+    },
+    "label-renderer-concurrency": {
+      "file": "tests/load/label-renderer-concurrency.k6.js",
+      "limits": {
+        "http_req_duration": 5000
+      }
+    }
+  }
+}

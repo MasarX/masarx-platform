@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { REGIONAL_POOLER_HOST } = require('../utils/supabase-pooler');
 const {
   getApiKeys,
   getProject,
@@ -229,8 +230,7 @@ function normalizePoolerHost(value) {
 
 function isSupabasePoolerHost(value) {
   const host = normalizePoolerHost(value);
-  if (!host) return false;
-  return /^aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host);
+  return REGIONAL_POOLER_HOST.test(host);
 }
 
 function isValidDbJwtForRole(token, expectedRole, { allowServiceRoleFallback = false } = {}) {

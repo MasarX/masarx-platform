@@ -58,7 +58,10 @@ SELECT ok(
 );
 
 -- Functional test with seeded data
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_id UUID := gen_random_uuid();
   v_driver_id UUID := gen_random_uuid();
@@ -184,12 +187,12 @@ BEGIN
     TRUE
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('pickups.read', 'tenant', v_org_id),
     'fieldops money driver has pickups.read for Mobile V2 pickup navigation'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(public.ui_navigation_v1('mobile')->'sections') section,
@@ -205,29 +208,29 @@ BEGIN
   SELECT COUNT(*) INTO v_count_driver
     FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
     WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text;
-  PERFORM ok(v_count_driver = 1, 'driver sees their own pickup stop');
+  RETURN NEXT ok(v_count_driver = 1, 'driver sees their own pickup stop');
 
   SELECT COUNT(*) INTO v_count_driver
     FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
     WHERE t.task_id = 'pickup:' || v_pickup_stop_other::text;
-  PERFORM ok(v_count_driver = 0, 'driver does NOT see another driver pickup');
+  RETURN NEXT ok(v_count_driver = 0, 'driver does NOT see another driver pickup');
 
   SELECT COUNT(*) INTO v_count_driver
     FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
     WHERE t.task_id = 'pickup:' || v_delivery_stop::text;
-  PERFORM ok(v_count_driver = 0, 'driver does NOT see delivery stops (only pickup stop_kind)');
+  RETURN NEXT ok(v_count_driver = 0, 'driver does NOT see delivery stops (only pickup stop_kind)');
 
   -- Loader sees ALL pickup stops org-wide
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader_id)::text, TRUE);
   SELECT COUNT(*) INTO v_count_loader
     FROM public.resolve_fieldops_pickups_v1('loader', '{}'::jsonb) t
     WHERE t.task_id IN ('pickup:' || v_pickup_stop_driver::text, 'pickup:' || v_pickup_stop_other::text);
-  PERFORM ok(v_count_loader = 2, 'loader sees ALL org pickup stops (both drivers)');
+  RETURN NEXT ok(v_count_loader = 2, 'loader sees ALL org pickup stops (both drivers)');
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver_id)::text, TRUE);
 
   -- Envelope shape: code, type, route, action are correct
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text
@@ -239,7 +242,7 @@ BEGIN
     'pickup envelope has correct type, action, code, route'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text
@@ -257,7 +260,7 @@ BEGIN
          status_updated_at = now()
    WHERE id = v_pickup_shipment;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text
@@ -268,7 +271,7 @@ BEGIN
   );
 
   -- Urgency=now for stop within 60 minutes
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text
@@ -292,7 +295,7 @@ BEGIN
     gen_random_uuid()
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'task_event_id')
       AND (v_resp ? 'workflow_run_id')
       AND (v_resp ? 'shipment_action_id')
@@ -300,7 +303,7 @@ BEGIN
     'submit_fieldops_proof_v1 pickup handoff returns canonical closeout lineage'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_handoff::text
@@ -332,7 +335,7 @@ BEGIN
     gen_random_uuid()
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp ? 'task_event_id')
       AND (v_resp ? 'workflow_run_id')
       AND (v_resp ? 'shipment_action_id')
@@ -341,7 +344,7 @@ BEGIN
     'submit_fieldops_proof_v1 pickup failure returns canonical closeout lineage'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_fail_rpc::text
@@ -383,7 +386,7 @@ BEGIN
          updated_at = now()
    WHERE id = v_driver_run;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text
@@ -394,7 +397,7 @@ BEGIN
     'pickup resolver preserves pickup failure reason and quantity readback'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.resolve_fieldops_pickups_v1('driver', '{}'::jsonb) t
       WHERE t.task_id = 'pickup:' || v_pickup_stop_driver::text
@@ -404,7 +407,10 @@ BEGIN
   );
 
   PERFORM set_config('request.jwt.claims', '', TRUE);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;
