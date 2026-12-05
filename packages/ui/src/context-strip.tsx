@@ -406,7 +406,7 @@ export function ContextStrip({
         <div
           key={entry.key}
           data-testid={`ui-context-strip-${entry.key}`}
-          className="inline-flex items-center gap-2 rounded-md bg-ui-surface/60 px-2 py-1 transition hover:bg-ui-highlight/70"
+          className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-md bg-ui-surface/60 px-2 py-1 transition hover:bg-ui-highlight/70"
         >
           <span className="text-xs font-medium text-ui-muted">
             {entry.label}
@@ -418,7 +418,7 @@ export function ContextStrip({
                 : undefined
             }
             className={[
-              "text-ui-ink",
+              "min-w-0 break-all text-ui-ink",
               entry.tone === "accent" ? "font-medium" : "font-normal",
               entry.monospace ? "font-mono" : "",
             ]

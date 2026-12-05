@@ -582,14 +582,14 @@ export async function DashboardPage({
           className="grid gap-4 lg:grid-cols-3"
         >
           <div
-            className="rounded-lg border border-ui-border/60 border-s-[3px] border-s-ui-accent bg-ui-accent-soft/20 p-5"
+            className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-ui-accent bg-ui-accent-soft/20 p-5"
           >
             <div className="text-xs font-medium text-ui-muted">
               {t("identityTitle")}
             </div>
             <div
               data-evidence-mask="dashboard-identity"
-              className="mt-2 text-sm font-semibold text-ui-ink"
+              className="mt-2 min-w-0 break-all text-sm font-semibold text-ui-ink"
             >
               {formatValue(me.user?.email, t)}
             </div>
@@ -598,27 +598,27 @@ export async function DashboardPage({
             </div>
           </div>
           <div
-            className="rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success)/0.08)] p-5"
+            className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success)/0.08)] p-5"
           >
             <div className="text-xs font-medium text-ui-muted">
               {t("scopeTitle")}
             </div>
             <div
               data-evidence-mask="dashboard-identity"
-              className="mt-2 text-sm font-semibold text-ui-ink"
+              className="mt-2 min-w-0 break-words text-sm font-semibold text-ui-ink"
             >
               {resolveScopeLabel(me, t)}
             </div>
             <div
               data-evidence-mask="dashboard-identity"
-              className="mt-2 text-xs text-ui-muted"
+              className="mt-2 min-w-0 break-words text-xs text-ui-muted"
             >
               {t("scopeOrg", {
                 org: formatValue(me.org?.name ?? me.org?.id, t),
               })}
             </div>
           </div>
-          <div className="rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-info))] bg-[rgb(var(--ui-info)/0.08)] p-5">
+          <div className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-info))] bg-[rgb(var(--ui-info)/0.08)] p-5">
             <div className="text-xs font-medium text-ui-muted">
               {t("capabilitiesTitle")}
             </div>

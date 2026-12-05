@@ -43,8 +43,23 @@ test.describe('capture masks must be fully visible and uncovered', () => {
     await assertMasksUncovered(page.locator('#m'));
   });
 
-  test('a mask partly below the viewport fails', async ({ page }) => {
+  test('a mask partly below the bottom viewport fold passes when uncovered and fails if a sticky footer covers it', async ({ page }) => {
     await page.setContent(shell('<div style="height:774px"></div><p id="m" style="margin:0;height:20px">id</p>'));
+    await assertMasksUncovered(page.locator('#m'));
+
+    await page.setContent(shell(
+      '<div style="height:774px"></div><p id="m" style="margin:0;height:20px">id</p>'
+      + '<footer style="position:fixed;bottom:0;left:0;right:0;height:40px;background:#fff;z-index:2">Bar</footer>',
+    ));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_COVERED');
+  });
+
+  test('a mask overflowing horizontally or partly above the viewport fails', async ({ page }) => {
+    await page.setContent(shell('<p id="m" style="margin:0;width:420px;height:20px">id</p>'));
+    await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_NOT_IN_VIEW');
+
+    await page.setContent('<!doctype html><html><body style="margin:0"><p id="m" style="margin:0;height:20px">id</p><div style="height:2000px"></div></body></html>');
+    await page.evaluate(() => window.scrollTo(0, 10));
     await expect(assertMasksUncovered(page.locator('#m'))).rejects.toThrow('MASK_NOT_IN_VIEW');
   });
 

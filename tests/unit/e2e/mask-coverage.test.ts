@@ -47,9 +47,47 @@ test("a target just above a viewport-only capture is no fault", () => {
   expect(check(target(-20))).toBeNull();
 });
 
-test("a target 1 px inside the viewport edge is partly in view and fails", () => {
-  expect(check(target(843))).toBe("MASK_NOT_IN_VIEW");
+test("a target crossing the top or side viewport edge fails as MASK_NOT_IN_VIEW", () => {
   expect(check(target(-19))).toBe("MASK_NOT_IN_VIEW");
+  const overflowRight = {
+    getBoundingClientRect: () => ({ left: 200, right: 420, top: 100, bottom: 120, width: 220, height: 20 }),
+    contains: (node: unknown) => node === overflowRight,
+  };
+  expect(check(overflowRight)).toBe("MASK_NOT_IN_VIEW");
+  const overflowLeft = {
+    getBoundingClientRect: () => ({ left: -4, right: 196, top: 100, bottom: 120, width: 200, height: 20 }),
+    contains: (node: unknown) => node === overflowLeft,
+  };
+  expect(check(overflowLeft)).toBe("MASK_NOT_IN_VIEW");
+});
+
+test("a target crossing the bottom viewport fold probes its visible slice and still catches footer/container cover", () => {
+  const bottomFold = target(836, 20);
+  const hitMock = (page.document as { elementFromPoint: jest.Mock }).elementFromPoint;
+  hitMock.mockImplementation((_x: number, y: number) => (y >= 836 && y < 844 ? bottomFold : header));
+  expect(check(bottomFold)).toBeNull();
+  expect(hitMock).toHaveBeenCalled();
+
+  // Sticky footer covering bottom 20px of viewport must still fail as MASK_COVERED.
+  hitMock.mockImplementation((_x: number, y: number) => (y >= 824 ? header : bottomFold));
+  expect(check(bottomFold)).toBe("MASK_COVERED");
+
+  // Rounded card with only its top 4px above the bottom fold stays inside the 12px top corner arcs.
+  const roundedSliver = target(840, 40);
+  (page.window as Record<string, unknown>).getComputedStyle = () => ({
+    borderTopLeftRadius: "12px",
+    borderTopRightRadius: "12px",
+    borderBottomLeftRadius: "12px",
+    borderBottomRightRadius: "12px",
+  });
+  const insideTopRoundedBox = (x: number, y: number) => {
+    if (x < 16 || x > 216 || y < 840 || y >= 844) return false;
+    if (x < 28 && y < 852) return Math.hypot(x - 28, y - 852) <= 12;
+    if (x > 204 && y < 852) return Math.hypot(x - 204, y - 852) <= 12;
+    return true;
+  };
+  hitMock.mockImplementation((x: number, y: number) => (insideTopRoundedBox(x, y) ? roundedSliver : header));
+  expect(check(roundedSliver)).toBeNull();
 });
 
 test("a target fully in view and on top passes", () => {
