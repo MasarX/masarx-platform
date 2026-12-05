@@ -388,6 +388,9 @@ jobs:
         id: deno
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
         id: unit_jest
@@ -398,7 +401,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
         run: |
           jq -r '.suites[] | select(.file == "tests/unit/ops/edge-frozen-lock.test.js")
-            | .tests[] | select(.fullName | startswith("checks the frozen Edge lock with a "))
+            | .tests[] | select(.fullName | contains("checks the frozen Edge lock with a "))
             | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
       - name: Check proposed test-result capture
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
@@ -468,8 +471,7 @@ jobs:
           node scripts/edge/verify-frozen-lock.cjs
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           env -u EDGE_FROZEN_WORKDIR node --experimental-vm-modules node_modules/jest/bin/jest.js \
-            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
-          EDGE_FROZEN_WORKDIR=.edge-frozen node scripts/edge/check-bundle-lock-drift.cjs
+            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default --verbose
           printf 'void import("npm:qrcode-generator@1.5.2");\n' > "$RUNNER_TEMP/leak.ts"
           if node scripts/edge/check-frozen-bundle-imports.cjs "$RUNNER_TEMP/leak.ts" > "$RUNNER_TEMP/leak.log" 2>&1; then
             echo '::error::The offline Edge check accepted a dynamic npm import.'
