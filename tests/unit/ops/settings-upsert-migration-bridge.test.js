@@ -58,7 +58,7 @@ test('native closeout regressions retain future-date monotonicity and the single
   expect(native).toContain("clock_timestamp() + INTERVAL '1 minute'");
   expect(native).toContain('effective_until > effective_from');
   expect(native).toContain('leaves exactly one approved current settings_versions row');
-  expect(Number(native.match(/SELECT plan\((\d+)\)/)[1])).toBe((native.match(/PERFORM (?:ok|is)\(/g) || []).length);
+  expect(Number(native.match(/SELECT plan\((\d+)\)/)[1])).toBe((native.match(/^[ \t]*RETURN NEXT (?:ok|is)\(/gm) || []).length);
   expect(native).not.toMatch(/\b(?:skip|todo)\(/i);
   expect(native.trim()).toMatch(/ROLLBACK;$/);
 });

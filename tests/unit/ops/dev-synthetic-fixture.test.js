@@ -1,10 +1,13 @@
 const { createHash, randomUUID } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 
 jest.mock('pg', () => ({ Client: jest.fn() }));
 
 const { Client } = require('pg');
 const { withDevFixture } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
-const { EXIT } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
+const { EXIT, main: runLabelProbe } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
 
 const projectRef = 'a'.repeat(20);
 const env = {
@@ -15,13 +18,15 @@ const env = {
 const token = claims => ['synthetic', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'synthetic'].join('.');
 const adminUsersPath = '/auth/v1/admin/users';
 
-function provider({ loseCreate = false, failDelete = false } = {}) {
+const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
+
+function provider({ loseCreate = false, failDelete = false, host = poolerHost } = {}) {
   const userId = randomUUID();
   let user;
   let tenantCreated = false;
   let authDeleted = false;
   const db = {
-    connect: jest.fn(), end: jest.fn(), on: jest.fn(),
+    connect: jest.fn().mockResolvedValue(undefined), end: jest.fn(), on: jest.fn(),
     query: jest.fn(async (sql) => {
       if (sql.startsWith('INSERT INTO public.organizations')) tenantCreated = true;
       if (sql.includes('FOR UPDATE')) return { rowCount: tenantCreated ? 1 : 0 };
@@ -39,7 +44,7 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
       ({ name: role, api_key: token({ role, ref: projectRef }) })));
     if (path.endsWith('/config/database/pooler')) {
-      return Response.json([{ database_type: 'PRIMARY', db_host: ['synthetic', 'pooler', 'supabase', 'com'].join('.') }]);
+      return Response.json([{ database_type: 'PRIMARY', db_host: host }]);
     }
     if (path.endsWith('/admin/users') && request.method === 'POST') {
       const { email, app_metadata } = JSON.parse(request.body);
@@ -65,6 +70,49 @@ function provider({ loseCreate = false, failDelete = false } = {}) {
 afterEach(() => {
   jest.restoreAllMocks();
   Client.mockReset();
+});
+
+const databaseStageFailures = [
+  ['pooler-api', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
+    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))],
+  ['pooler-config', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
+    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
+    .mockResolvedValueOnce(Response.json([]))],
+  ['pooler-connect', ({ db }) => db.connect.mockRejectedValueOnce(new Error(randomUUID()))],
+];
+
+test.each(databaseStageFailures)('reports a database setup failure at %s before creating a fixture', async (stage, fail) => {
+  const fixture = provider();
+  fail(fixture);
+  const use = jest.fn();
+  const result = withDevFixture(env, fixture.options, use);
+  if (stage === 'pooler-connect') {
+    await expect(result).resolves.toMatchObject({ error: { stage, code: EXIT.database }, cleaned: false });
+  } else {
+    await expect(result).rejects.toMatchObject({ stage, code: EXIT.database });
+  }
+  expect(fixture.options.seedUser).not.toHaveBeenCalled();
+  expect(use).not.toHaveBeenCalled();
+});
+
+test.each(databaseStageFailures)('prints the label probe stage %s to stderr and the job summary', async (stage, fail) => {
+  const fixture = provider();
+  fail(fixture);
+  const dir = mkdtempSync(join(tmpdir(), 'label-probe-database-'));
+  const summary = join(dir, 'summary');
+  const reportError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(runLabelProbe({ ...env, GITHUB_STEP_SUMMARY: summary })).resolves.toBe(EXIT.database);
+    const lines = [
+      'LABEL_PROBE_ERROR code=12',
+      'LABEL_PROBE_DATABASE stage=' + stage,
+    ];
+    expect(reportError.mock.calls).toEqual(lines.map(line => [line]));
+    expect(readFileSync(summary, 'utf8')).toBe(lines.join('\n') + '\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('creates a masked, confirmed synthetic account and verifies cleanup after successful use', async () => {
@@ -110,6 +158,15 @@ test.each([undefined, 'fixture database close'])('reports a failed database clos
   expect(use).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls.at(-1)[1].method).toBe('DELETE');
   expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('rejects a nonregional pooler before opening the synthetic fixture database', async () => {
+  const { fetch, options } = provider({ host: poolerHost.replace('aws-0-fixture', 'nonregional') });
+  const use = jest.fn();
+  await expect(withDevFixture(env, options, use)).rejects.toMatchObject({ code: EXIT.database });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(Client).not.toHaveBeenCalled();
+  expect(use).not.toHaveBeenCalled();
 });
 
 test('cleans up after the fixture consumer fails', async () => {

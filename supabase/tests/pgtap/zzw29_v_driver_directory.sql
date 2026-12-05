@@ -72,7 +72,10 @@ SELECT ok(
 -- 7) Projection: insert driver_profile + user + 1 expired doc + 1 expiring doc
 --    + 1 fresh compliance event + 1 open HOS segment, then verify all derived
 --    counters and labels.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org       UUID := '00000000-0000-0000-0000-00000029b001';
   v_user      UUID := '00000000-0000-0000-0000-00000029b002';
@@ -178,7 +181,7 @@ BEGIN
     FROM public.v_driver_directory
    WHERE id = v_dp;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_full = 'W29 Driver Khalid'
       AND v_doc_count = 2
       AND v_doc_exp = 1
@@ -198,6 +201,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

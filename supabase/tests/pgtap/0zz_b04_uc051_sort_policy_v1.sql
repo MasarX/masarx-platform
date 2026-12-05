@@ -48,7 +48,10 @@ SELECT ok(
   'basket_policy schema_registry includes sort grouping keys'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org1 UUID := '0c510000-0000-0000-0000-000000000001'::uuid;
   v_org2 UUID := '0c510000-0000-0000-0000-000000000002'::uuid;
@@ -99,7 +102,7 @@ BEGIN
     (v_branch2, v_org2, 'b04b', 'B04 Branch B', TRUE)
   ON CONFLICT (id) DO NOTHING;
 
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format($sql$
       INSERT INTO public.baskets (
         id,
@@ -121,7 +124,7 @@ BEGIN
     'baskets accepts same-organization sort_branch_id'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.baskets (
         id,
@@ -147,7 +150,10 @@ BEGIN
       v_org2::text
     )
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

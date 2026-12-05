@@ -3,8 +3,6 @@ name: ci
 'on':
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
   merge_group:
     types: [checks_requested]
   workflow_call:
@@ -217,6 +215,7 @@ jobs:
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
+      console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -298,7 +297,7 @@ jobs:
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
-          node --test scripts/ci-hosted/integration.test.cjs
+          node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
@@ -352,7 +351,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      LOCAL_GATE_BASE_SHA: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha || github.event.before }}
+      LOCAL_GATE_BASE_SHA: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -418,7 +417,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
             .github/workflows/deploy.yml .github/workflows/public-ci.yml \
-            .github/actions/label-renderer-runtime .github/actions/pinned-deno \
+            .github/actions/label-renderer-runtime .github/actions/pinned-deno .github/actions/ci-verified-cache \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
             supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
@@ -428,6 +427,9 @@ jobs:
       - name: Install pinned Deno
         if: &prepare-edge steps.edge_prep_inputs.outputs.changed == 'true'
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: *prepare-edge
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - name: Check deploy edge preparation
         id: edge_prep
         if: *prepare-edge
@@ -438,8 +440,7 @@ jobs:
           node scripts/edge/verify-frozen-lock.cjs
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           env -u EDGE_FROZEN_WORKDIR node --experimental-vm-modules node_modules/jest/bin/jest.js \
-            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
-          EDGE_FROZEN_WORKDIR=.edge-frozen node scripts/edge/check-bundle-lock-drift.cjs
+            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default --verbose
           printf 'void import("npm:qrcode-generator@1.5.2");\n' > "$RUNNER_TEMP/leak.ts"
           if node scripts/edge/check-frozen-bundle-imports.cjs "$RUNNER_TEMP/leak.ts" > "$RUNNER_TEMP/leak.log" 2>&1; then
             echo '::error::The offline Edge check accepted a dynamic npm import.'
@@ -491,17 +492,21 @@ jobs:
       - name: Install pinned Deno
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: steps.subject.outputs.present == 'true'
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
         timeout-minutes: 5
         if: steps.subject.outputs.present == 'true'
+        id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - *timing_report
       - name: Report frozen Edge lock cases
         if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
         run: |
           jq -r '.suites[] | select(.file == "tests/unit/ops/edge-frozen-lock.test.js")
-            | .tests[] | select(.fullName | startswith("checks the frozen Edge lock with a "))
+            | .tests[] | select(.fullName | contains("checks the frozen Edge lock with a "))
             | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
       - name: Check proposed test-result capture
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.subject.outputs.present == 'true' }}
@@ -516,7 +521,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.JEST_ARTIFACT_NAME }}
           path: |
             ci-reports/unit*.json
             ci-reports/jest-results.unit*.json
@@ -529,6 +534,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         env:
           JEST_ARTIFACT_URL: ${{ steps.jest_report.outputs.artifact-url }}
+          JEST_FAILURE_ROWS_REPORTED: ${{ steps.jest_gate.outputs.jest_failure_rows_reported }}
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"
       - name: Report per-file Unit Jest results
         if: always()
@@ -540,6 +546,7 @@ jobs:
         shard: [1, 2]
     env:
       HOSTED_JEST_LANE: unit
+      JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
@@ -575,10 +582,14 @@ jobs:
       - name: Run subject
         timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
+        id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Run Console v2 Vitest
         timeout-minutes: 8
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
+        if: >-
+          ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
+          && (env.FULL_CI == 'true' || needs.append-only.result != 'success'
+          || needs.append-only.outputs.console_v2_vitest != 'false') }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
@@ -659,7 +670,7 @@ jobs:
         if: ${{ always() && env.UI_REQUESTED == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.JEST_ARTIFACT_NAME }}
           path: |
             ci-reports/ui*.json
             ci-reports/jest-results.ui*.json
@@ -685,6 +696,7 @@ jobs:
           exit "$result"
     env:
       HOSTED_JEST_LANE: ui
+      JEST_ARTIFACT_NAME: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
 

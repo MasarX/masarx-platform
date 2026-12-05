@@ -107,7 +107,10 @@ SELECT ok(
   'basket_policy global settings seeded'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '0e900000-0000-0000-0000-000000000001'::uuid;
   v_user UUID := '0e900000-0000-0000-0000-000000000101'::uuid;
@@ -144,7 +147,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.zones (id, organization_id, name, slug, is_active)
       VALUES (%L::uuid, %L::uuid, 'Auth Zone', 'auth-zone-%s', TRUE)
@@ -153,7 +156,7 @@ BEGIN
     'new row violates row-level security policy for table "zones"'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.zone_districts (zone_id, canonical_district_id)
       VALUES (%L::uuid, %L::uuid)
@@ -177,18 +180,21 @@ BEGIN
 
   INSERT INTO public.zones (id, organization_id, name, slug, is_active)
   VALUES (v_zone_auth, v_org, 'Auth Zone', 'auth-zone-' || left(v_zone_auth::text, 8), TRUE);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.zones WHERE organization_id = v_org AND id = v_zone_auth) = 1,
     'RBAC: agreements_admin can write zones'
   );
 
   INSERT INTO public.zone_districts (zone_id, canonical_district_id)
   VALUES (v_zone_base, v_district);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.zone_districts WHERE zone_id = v_zone_base AND canonical_district_id = v_district) = 1,
     'RBAC: agreements_admin can write zone_districts'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 
