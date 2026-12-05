@@ -1,10 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { randomBytes, randomUUID } = require('node:crypto');
+const { randomBytes, randomInt, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
+const { failureClass } = require('./diagnostics.cjs');
 
 const reason = 'scanner_unavailable';
 // The V2 shell uses the policy hook and the incident-types hook for these categories.
@@ -203,6 +204,16 @@ async function seed(db, values, stage) {
       shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
+    if (index > 0 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
+      stage('configure generated recipient identity challenge');
+      const recipientOtp = String(randomInt(1000, 10_000));
+      const { rowCount } = await db.query(
+        "UPDATE public.route_stops SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb WHERE id = $1",
+        [route.routeStopId, { otp_required: true, otp_code: recipientOtp }],
+      );
+      assert.equal(rowCount, 1);
+      driver.recipientOtp = recipientOtp;
+    }
   }
   stage('verify effective stop parcel scan policy for both drivers');
   for (const driver of drivers) {
@@ -306,14 +317,18 @@ async function attestation(db, mode, fixture) {
 
 async function main() {
   const [command, mode] = process.argv.slice(2);
-  const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
-  const values = connection();
-  process.env.DATABASE_URL = values.DATABASE_URL;
-  const { Client } = require('pg');
-  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+  const action = ['seed', 'onboard', 'attestation'].includes(command) ? command : 'command';
   let stage = 'connect to disposable fixture';
-  await db.connect();
+  let db;
   try {
+    const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
+    const values = connection();
+    process.env.DATABASE_URL = values.DATABASE_URL;
+    const { Client } = require('pg');
+    const client = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+    await client.connect();
+    db = client;
+    stage = 'begin transaction';
     await db.query('BEGIN');
     if (command === 'seed') {
       assert(!fs.existsSync(file), 'FieldOps fixture already exists');
@@ -345,17 +360,18 @@ async function main() {
       console.log(`FieldOps tenant attestation: ${mode} for ${ingestRpcs.join(', ')}`);
     }
   } catch (error) {
-    const code = /^[A-Z0-9]{5}$/.test(error.code) ? ` (${error.code})` : '';
-    throw new Error(stage + ' failed' + code);
+    const cause = typeof error?.severity === 'string' && /^[A-Z0-9]{5}$/.test(error.code)
+      ? `SQLSTATE ${error.code}` : failureClass(error);
+    console.error(`FieldOps fixture: ${action}: ${stage} failed: ${cause}`);
+    process.exitCode = 1;
   } finally {
-    await db.end();
+    await db?.end();
   }
 }
 
+module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };
+
 if (require.main === module) main().catch(error => {
-  console.error('FieldOps fixture: ' + (error.message.endsWith(' failed') || / failed \([A-Z0-9]{5}\)$/.test(error.message)
-    ? error.message : 'invalid disposable connection or fixture command'));
+  console.error('FieldOps fixture: cleanup failed: ' + failureClass(error));
   process.exitCode = 1;
 });
-
-module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };

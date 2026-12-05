@@ -153,6 +153,20 @@ describe('Portal marketplace page roots', () => {
     expect(root).toBeInTheDocument();
     expect(root).toBeVisible();
   });
+
+  test('the unavailable Portal contract room has no ready root', async () => {
+    client.marketplaceContractRoom.mockResolvedValueOnce({ ok: false });
+    const route = await PortalContractRoomPage({
+      params: Promise.resolve({ id: 'contract-1' }),
+      searchParams: Promise.resolve({}),
+    }) as PortalPageElement;
+    const wrapper = route.type(route.props);
+    const content = wrapper.props.children;
+    renderWithIntl(React.cloneElement(wrapper, undefined, await content.type(content.props)));
+
+    expect(screen.queryByTestId('portal-marketplace-contract-room-ready')).not.toBeInTheDocument();
+    expect(screen.getByTestId('portal-marketplace-contract-room-unavailable')).toBeVisible();
+  });
 });
 
 const locales = [

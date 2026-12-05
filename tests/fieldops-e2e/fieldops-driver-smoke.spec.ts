@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { AR_STRINGS, EN_STRINGS, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
+import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const {
@@ -21,6 +22,7 @@ type Driver = {
   routeRunId: string;
   shipmentId: string;
   trackingNumber: string;
+  recipientOtp?: string;
   parcels: { id: string; barcode: string }[];
 } & Credentials;
 type Loader = Credentials & { bay: string };
@@ -41,8 +43,9 @@ type CaseEvidence = {
 };
 
 const proofRpc = 'submit_fieldops_proof_v1';
-const proofMethods: readonly string[] = proofEvidenceMethods;
-const proofCases = ['proof-denied', 'proof-persist'] as const;
+const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
+const proofCases = ['proof-denied', 'proof-identity-denied', 'proof-persist'] as const;
+const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
@@ -879,6 +882,8 @@ async function proofState(driver: Driver) {
               rs.metadata #>> '{last_proof,outcome}' AS outcome,
               rs.metadata #>> '{last_proof,submitted_by}' AS actor_user_id,
               rs.metadata #> '{last_proof,evidence,artifact_ids}' AS artifact_ids,
+              rs.metadata #> '{last_proof,evidence,otp}' AS otp,
+              (rs.metadata #> '{last_proof,evidence}') ? 'otp_code' AS has_raw_otp,
               t.status AS task_status, s.status AS shipment_status,
               te.id AS task_event_id, te.payload->>'fieldops_proof_decision_id' AS decision_log_id,
               te.payload->>'handover_mode' AS handover_mode,
@@ -923,7 +928,7 @@ async function registerProofArtifact(page: Page, button: Locator) {
   return artifact_id as string;
 }
 
-async function captureDeliveryProof(page: Page, mode: HandoverMode) {
+async function captureDeliveryProof(page: Page, mode: HandoverMode, otp: string) {
   const { pod, stop } = EN_STRINGS;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const next = button(pod.captureContinue);
@@ -947,6 +952,8 @@ async function captureDeliveryProof(page: Page, mode: HandoverMode) {
   await page.mouse.move(x + width * 0.75, y + height * 0.6, { steps: 5 });
   await page.mouse.up();
   const signature = await registerProofArtifact(page, button(pod.registerSignature));
+  await next.click();
+  await page.getByRole('textbox', { name: EN_STRINGS.podOtp.label, exact: true }).fill(otp);
   await expect(button(pod.commit)).toBeEnabled();
   return { photo, signature };
 }
@@ -958,6 +965,11 @@ test.describe('driver B delivery proof', () => {
     test(name, { tag: [hosted, '@proof'] }, async ({ page }, info) => {
       const { drivers, handoverMode } = fixture();
       const [, driver] = drivers;
+      const { recipientOtp } = driver;
+      if (!recipientOtp || !/^\d{4}$/.test(recipientOtp)) throw new Error('Missing generated recipient identity challenge');
+      const staleMode = name === 'proof-denied';
+      const wrongOtp = name === 'proof-identity-denied';
+      const denied = staleMode || wrongOtp;
       const evidence: CaseEvidence = { drivers, rpcs: [] };
       observeRpcs(page, evidence, 'b');
       await phase(info, name, async () => {
@@ -967,8 +979,9 @@ test.describe('driver B delivery proof', () => {
           expect.arrayContaining(proofMethods.map(key => expect.objectContaining({ key, status: 'pending' }))),
         );
         await visibleProof(page, before, false);
-        const artifacts = await captureDeliveryProof(page, handoverMode);
-        const denied = name === 'proof-denied';
+        const artifacts = await captureDeliveryProof(
+          page, handoverMode, wrongOtp ? String((Number(recipientOtp) + 1) % 10_000).padStart(4, '0') : recipientOtp,
+        );
         const expected = denied ? before : before.map(item => (
           proofMethods.includes(item.key) ? { ...item, status: 'done' as const } : item
         ));
@@ -976,7 +989,7 @@ test.describe('driver B delivery proof', () => {
         expect(baseline).toEqual(expect.objectContaining({ outcome: null, task_event_id: null }));
 
         // Retire only the generated mode after the wizard loads it to exercise the server's stale-mode refusal.
-        if (denied) await setFixtureModeExpired(handoverMode, true);
+        if (staleMode) await setFixtureModeExpired(handoverMode, true);
         try {
           const [response] = await Promise.all([
             page.waitForResponse(rpc(proofRpc)),
@@ -993,10 +1006,18 @@ test.describe('driver B delivery proof', () => {
           expect(p_evidence.artifact_ids?.slice().sort()).toEqual(capturedIds);
           expect(p_evidence.scan?.codes).toEqual(driver.parcels.map(({ barcode }) => barcode));
 
-          if (denied) {
+          if (staleMode) {
             expect(response.status()).toBe(400);
             expect(result).toEqual(expect.objectContaining({ code: '23514', details: proofRefusal }));
             await expect(page.getByText(EN_STRINGS.pod.handoverModeRefused, { exact: true })).toBeVisible();
+            await page.getByRole('button', { name: EN_STRINGS.shell.back, exact: true }).click();
+          } else if (wrongOtp) {
+            expect(response.status()).toBe(400);
+            expect(result).toEqual(expect.objectContaining({
+              code: '23514', message: expect.stringContaining('did not match backend OTP'),
+            }));
+            await expect(page.getByText(EN_STRINGS.pod.recipientCodeRefused, { exact: true })).toBeVisible();
+            await expect(page.getByText(/did not match backend OTP/)).toHaveCount(0);
             await page.getByRole('button', { name: EN_STRINGS.shell.back, exact: true }).click();
           } else {
             expect(response.status()).toBe(200);
@@ -1017,7 +1038,8 @@ test.describe('driver B delivery proof', () => {
             expect(persisted).toEqual(baseline);
           } else {
             expect(persisted).toEqual(expect.objectContaining({
-              status: 'done', outcome: 'delivered', proof: { scan: true, photo: true, sig: true },
+              status: 'done', outcome: 'delivered', proof: { scan: true, photo: true, sig: true, otp: true },
+              otp: verifiedRecipientOtp, has_raw_otp: false,
               actor_user_id: driver.id, task_status: 'completed', shipment_status: 'delivered',
               task_event_id: result.task_event_id, decision_log_id: result.decision_log_id,
               signature_artifact_id: artifacts.signature,
@@ -1026,8 +1048,12 @@ test.describe('driver B delivery proof', () => {
             expect(persisted.artifact_ids?.slice().sort()).toEqual(capturedIds);
           }
           await visibleProof(page, after, !denied);
+          if (!denied) {
+            await capturePersistedStopVariants(page, info, artifactDir(), 'recipient-identity', driver.trackingNumber,
+              'deliveryCompleted');
+          }
         } finally {
-          if (denied) await setFixtureModeExpired(handoverMode, false);
+          if (staleMode) await setFixtureModeExpired(handoverMode, false);
         }
       }, evidence);
     });
@@ -1041,6 +1067,9 @@ test.describe('rider delivery proof', () => {
     const { drivers, rider, handoverMode, organizationId } = fixture();
     const evidence: CaseEvidence = { drivers, rpcs: [] };
     await phase(info, 'rider-delivery', async () => {
+      if (!rider.recipientOtp || !/^\d{4}$/.test(rider.recipientOtp)) {
+        throw new Error('Missing generated rider recipient identity challenge');
+      }
       await page.goto('/');
       await submitFixturePassword(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
@@ -1065,7 +1094,7 @@ test.describe('rider delivery proof', () => {
       await expect(routeStop(page, rider)).toBeVisible();
       for (const other of drivers) await expect(routeStop(page, other)).toHaveCount(0);
       await readStop(page, rider, routeStop(page, rider));
-      const { photo, signature } = await captureDeliveryProof(page, handoverMode);
+      const { photo, signature } = await captureDeliveryProof(page, handoverMode, rider.recipientOtp);
       const [response] = await Promise.all([
         page.waitForResponse(rpc(proofRpc)),
         page.getByRole('button', { name: EN_STRINGS.pod.commit, exact: true }).click(),
@@ -1085,11 +1114,12 @@ test.describe('rider delivery proof', () => {
       const persisted = await proofState(rider);
       expect(persisted).toMatchObject({
         status: 'done', outcome: 'delivered', actor_user_id: rider.id,
-        proof: { scan: true, photo: true, sig: true },
+        proof: { scan: true, photo: true, sig: true, otp: true }, has_raw_otp: false,
         task_status: 'completed', shipment_status: 'delivered',
         task_event_id: receipt.task_event_id, decision_log_id: receipt.decision_log_id,
         signature_artifact_id: signature,
       });
+      expect(persisted.otp).toEqual(verifiedRecipientOtp);
       expect(persisted.artifact_ids?.slice().sort()).toEqual([photo, signature].sort());
       evidence.proof = persisted;
 
