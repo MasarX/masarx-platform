@@ -169,6 +169,7 @@
       "scripts/ci-hosted/**",
       "scripts/ci/**",
       "scripts/edge/check-frozen-bundle-imports.cjs",
+      "scripts/edge/deploy-frozen-edge.cjs",
       "scripts/edge/functions-registry.js",
       "scripts/edge/install-pinned-deno.sh",
       "scripts/edge/prepare-frozen-lock-fixture.sh",
