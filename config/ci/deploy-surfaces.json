@@ -1342,6 +1342,23 @@
     },
     "non_surface_impacts": [
       {
+        "impact_id": "ui-jest",
+        "display_name": "Ui Jest runner",
+        "impact_tags": [
+          "ui-jest"
+        ],
+        "include_re": [
+          "^\\.github/workflows/public-ci\\.yml$",
+          "^config/tooling/jest\\.(?:config\\.ui\\.js|ui-progress-runner\\.cjs)$",
+          "^scripts/ci-hosted/(?:jest|suite-coverage)\\.cjs$"
+        ],
+        "exclude_re": [],
+        "required_suites": [
+          "test_ui"
+        ],
+        "propagates_to_surface_ids": []
+      },
+      {
         "impact_id": "docs",
         "display_name": "Docs fast lane",
         "impact_tags": [
