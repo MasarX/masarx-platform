@@ -104,7 +104,7 @@ test('includes the signed-in journey and both Android lanes in the full CI gate'
   expect(android.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
   expect(android.with).toEqual({ run_smoke: true, run_writes: true });
   for (const name of ['signed-in-browser', 'fieldops-android-detox']) {
-    expect(jobs[name].if).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
+    expect(jobs[name].needs).toBe('merge-group-migrations');
     expect(jobs['ci-gate'].needs).toContain(name);
   }
 });
