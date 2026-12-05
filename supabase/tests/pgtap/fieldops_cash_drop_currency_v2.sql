@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(35);
+SELECT plan(37);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -27,6 +27,19 @@ SELECT is(
    )
    AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) acl WHERE acl.grantee = 0)),
   2::bigint, 'both v2 signer functions revoke PUBLIC access'
+);
+SELECT ok(
+  NOT has_function_privilege('anon', to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'), 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'), 'EXECUTE')
+  AND NOT has_function_privilege('service_role', to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'), 'EXECUTE'),
+  'anon, authenticated and service_role cannot execute fieldops_cash_drop_route_totals_v1'
+);
+SELECT is(
+  (SELECT count(*) FROM pg_proc p
+   WHERE p.oid = to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)')
+     AND p.proacl IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) acl WHERE acl.grantee = 0)),
+  1::bigint, 'fieldops_cash_drop_route_totals_v1 revokes PUBLIC EXECUTE'
 );
 
 CREATE FUNCTION pg_temp.run_checks()
