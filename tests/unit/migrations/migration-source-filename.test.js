@@ -11,8 +11,12 @@ test('each new migration source names the file that writes it', () => {
     if (!/^\d+_.+\.sql$/.test(file) || file.split('_', 1)[0] <= lastMergedStamp) continue;
 
     const sql = fs.readFileSync(path.join(migrations, file), 'utf8');
-    for (const [, source] of sql.matchAll(/['"]migration:([^\s'"]+)['"]/g)) {
-      if (source !== file) mismatches.push({ file, source });
+    for (const match of sql.matchAll(/['"]migration:([^\s'"]+)['"]/g)) {
+      const [, source] = match;
+      if (source !== file) {
+        const line = sql.slice(0, match.index).split('\n').length;
+        mismatches.push({ file, line, source });
+      }
     }
   }
   expect(mismatches).toEqual([]);

@@ -54,7 +54,7 @@ SELECT public.upsert_settings_value_v1('hub_pickup_verification_policy', 'global
     'manual_send_window_seconds', 3600, 'manual_sends_per_pickup', 3, 'manual_sends_per_actor', 10,
     'message_en', 'Your shipment is ready for pickup. Show this code at the desk: {{code}}',
     'message_ar', 'شحنتك جاهزة للاستلام. اعرض هذا الرمز عند مكتب الاستلام: {{code}}'),
-  'migration:20261204160103_fieldops_hub_pickup_handoff_v1.sql', 1, 'Seed hub pickup verification and message policy');
+  'migration:20261205184249_fieldops_hub_pickup_handoff_v1.sql', 1, 'Seed hub pickup verification and message policy');
 
 SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'fieldops_hub_pickup_v1');
 
