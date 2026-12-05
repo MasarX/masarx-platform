@@ -30,7 +30,7 @@ import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { stashExternalIntakeSourceToken } from '@/lib/external-intake-token-handoff';
 import type { ChipKind } from '@/components/Chip';
 import {
@@ -1184,7 +1184,8 @@ export function CatalogModule() {
     return map;
   }, [pluginDirectoryQuery.data]);
   const plugins = pluginsQuery.data?.rows ?? [];
-  const focusParam = readUrlParam('focus');
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam ? plugins.some((plugin) => plugin.id === focusParam) : false;
   const focusedPluginQuery = useResource<IntegrationPlugin>(
     'integration_plugins',

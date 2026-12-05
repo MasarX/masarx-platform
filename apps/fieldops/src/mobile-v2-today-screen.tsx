@@ -11,7 +11,7 @@ import Svg, { Circle } from "react-native-svg";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2CurrencyCompact, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -38,8 +38,8 @@ export interface MobileV2TodayActiveStop {
   readonly address: string;
   readonly sla: string;
   readonly cod: number;
-  /** The stop's own COD currency; when absent the summary currency applies. */
-  readonly codCurrency?: string;
+  /** The server-resolved stop currency. Null means unrecorded. */
+  readonly codCurrency?: string | null;
   readonly fragile: boolean;
   /** Omitted when the live route read carries no parcel count. */
   readonly parcels?: number;
@@ -59,7 +59,8 @@ export interface MobileV2TodayScreenProps {
   readonly distanceKm: number | null;
   /** COD due in `codCurrency`; `null` when open stops mix currencies (see `codTotals`). */
   readonly codExpected: number | null;
-  readonly codCurrency: string;
+  readonly codCurrency: string | null;
+  readonly codUnrecordedCount?: number;
   /** #600: one COD total per currency, present only when open stops mix currencies. */
   readonly codTotals?: ReadonlyArray<MobileV2CodTotal>;
   readonly blockers: ReadonlyArray<MobileV2TodayPreShiftBlocker>;
@@ -73,7 +74,7 @@ export interface MobileV2TodayScreenProps {
 /** The Today values one route read supplies (#600: live, or the showcase fixture). */
 export type MobileV2TodaySummary = Pick<
   MobileV2TodayScreenProps,
-  "done" | "total" | "pending" | "failed" | "slaRisk" | "etaFinish" | "distanceKm" | "codExpected" | "codCurrency" | "codTotals" | "activeStop"
+  "done" | "total" | "pending" | "failed" | "slaRisk" | "etaFinish" | "distanceKm" | "codExpected" | "codCurrency" | "codTotals" | "codUnrecordedCount" | "activeStop"
 >;
 
 export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.ReactElement {
@@ -83,10 +84,15 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
   const pct = props.total > 0 ? Math.round((props.done / props.total) * 100) : 0;
   const circumference = 2 * Math.PI * 26;
   const dashLen = (pct / 100) * circumference;
+  const locale = props.locale ?? "en";
+  const activeCodCurrency = props.activeStop?.codCurrency ?? null;
+  const hasExcludedCod = (props.codUnrecordedCount ?? 0) > 0;
   const codAmounts =
     props.codExpected === null
-      ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency, { locale: props.locale }))
-      : [formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency, { locale: props.locale })];
+      ? (props.codTotals ?? []).map((t) => formatMobileV2CurrencyCompact(t.amount, t.currency, { locale }))
+      : props.codCurrency !== null
+        ? [formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency, { locale })]
+        : [hasExcludedCod ? "—" : formatMobileV2Amount(props.codExpected, locale)];
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -246,6 +252,11 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               </FxRow>
             </FxCol>
           </FxRow>
+          {hasExcludedCod ? (
+            <Text style={{ color: theme.onChrome, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.md }}>
+              {t.codExcluded}
+            </Text>
+          ) : null}
         </View>
 
         {/* SLA risk banner */}
@@ -326,8 +337,9 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                   {t.sla.replace("{sla}", () => props.activeStop!.sla)}
                 </FxChip>
                 {props.activeStop.cod > 0 ? (
-                  <FxChip theme={theme} tone="accent" icon="cash" dense mono>
-                    {formatMobileV2CurrencyCompact(props.activeStop.cod, props.activeStop.codCurrency ?? props.codCurrency, { locale: props.locale })}
+                  <FxChip theme={theme} tone={activeCodCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
+                    {activeCodCurrency === null ? formatMobileV2UnrecordedCod(props.activeStop.cod, locale)
+                      : formatMobileV2CurrencyCompact(props.activeStop.cod, activeCodCurrency, { locale })}
                   </FxChip>
                 ) : null}
                 {props.activeStop.fragile ? (
@@ -341,6 +353,11 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                   </FxChip>
                 ) : null}
               </FxRow>
+              {props.activeStop.cod > 0 && activeCodCurrency === null ? (
+                <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.sm }}>
+                  {strings.pod.currencyRecovery}
+                </Text>
+              ) : null}
             </FxCard>
           </Pressable>
         ) : null}

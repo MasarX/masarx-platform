@@ -5,7 +5,8 @@ const { join } = require('node:path');
 const { readEgressMode } = require('./guarded-egress.cjs');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt');
-const { getSupabaseMgmtUrl, isCanonicalSupabasePoolerHost } = require('../ops/workspace/supabase-api');
+const { getSupabaseMgmtUrl } = require('../ops/workspace/supabase-api');
+const { primarySessionPoolerHost, sessionPoolerUrl } = require('../utils/supabase-pooler');
 
 function isPublishedDevCandidate(env) {
   const publication = /^([a-f0-9]{40}):([1-9][0-9]*)$/.exec(env.API_CALLER_PUBLICATION || '');
@@ -128,16 +129,9 @@ async function run(env, request = fetch, runTests = spawnSync) {
   if (!egressMode) throw new Error('Deployed DEV egress mode is absent or invalid');
   if (egressMode !== 'dev_direct') throw new Error('DEV API proof requires the approved direct egress lane');
 
-  const poolers = await read('/config/database/pooler');
-  const primary = Array.isArray(poolers) ? poolers.filter(pooler => pooler?.database_type === 'PRIMARY') : [];
-  if (primary.length !== 1 || !isCanonicalSupabasePoolerHost(primary[0].db_host)) {
-    throw new Error('DEV API proof database pooler is absent or invalid');
-  }
-  const databaseUrl = new URL('postgresql://' + primary[0].db_host.trim() + ':5432/postgres');
-  databaseUrl.username = 'postgres.' + projectRef;
-  databaseUrl.password = encodeURIComponent(env.SUPABASE_DB_PASSWORD);
-  databaseUrl.searchParams.set('sslmode', 'verify-full');
-  databaseUrl.searchParams.set('sslrootcert', join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt'));
+  const poolerHost = primarySessionPoolerHost(await read('/config/database/pooler'));
+  if (!poolerHost) throw new Error('DEV API proof database pooler is absent or invalid');
+  const databaseUrl = sessionPoolerUrl(poolerHost, projectRef, env.SUPABASE_DB_PASSWORD);
   const invokeToken = createEdgeDbJwt({ secret: env.SUPABASE_JWT_SECRET, role: 'edge_api_caller_role', ttlSec: 300 });
   const receiptPath = join(env.RUNNER_TEMP, 'api-caller-egress-receipt.json');
   const rawResultsPath = join(env.RUNNER_TEMP, 'api-caller-jest-raw.json');
@@ -148,7 +142,7 @@ async function run(env, request = fetch, runTests = spawnSync) {
     stdio: 'ignore',
     env: {
       ...env,
-      DATABASE_URL: databaseUrl.href,
+      DATABASE_URL: databaseUrl,
       SUPABASE_URL: buildSupabaseProjectUrl(projectRef),
       EDGE_TASK_TOKEN: invokeToken,
       RUN_EDGE_E2E: 'true',

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* eslint-disable no-console */
 const crypto = require('crypto');
+const { REGIONAL_POOLER_HOST } = require('../../utils/supabase-pooler');
 
 function getSupabaseMgmtUrl() {
   // objectives:allow SUPABASE_URL Justification: default management API base; override supported via env
@@ -191,8 +192,8 @@ function isCanonicalSupabasePoolerHost(value) {
 function resolveSupabasePoolerRegionFromHost(value) {
   const host = normalizePoolerHost(value);
   if (!isCanonicalSupabasePoolerHost(host)) return '';
-  const match = host.match(/^aws-\d+-(.+)\.pooler\.supabase\.com$/);
-  return normalizeSupabasePoolerRegion(match?.[1] || '');
+  const match = host.match(REGIONAL_POOLER_HOST);
+  return normalizeSupabasePoolerRegion(match?.[2] || '');
 }
 
 function isCanonicalSupabaseDatabaseHost(value) {

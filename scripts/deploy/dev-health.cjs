@@ -117,12 +117,44 @@ async function activeWorkerVersion(cf) {
   throw new Error('Expected one active Worker version');
 }
 
+function isWorkerId(value) {
+  return typeof value === 'string' && workerVersion.test(value);
+}
+
+async function readWorkerDeploymentVersion(cf, deploymentId) {
+  if (!isWorkerId(deploymentId)) return null;
+  const deployment = await cf('/deployments/' + deploymentId);
+  const versions = deployment?.versions;
+  const version = versions?.[0];
+  if (deployment?.id !== deploymentId || !Array.isArray(versions) || versions.length !== 1 ||
+      version?.percentage !== 100 || !isWorkerId(version.version_id)) return null;
+  return version.version_id;
+}
+
 async function workerCrons(cf) {
   const { schedules } = await cf('/schedules');
   if (!Array.isArray(schedules) || schedules.some(schedule => typeof schedule?.cron !== 'string' || !schedule.cron.trim())) {
     throw new Error('Invalid Worker cron schedules');
   }
   return schedules.map(({ cron }) => cron).sort();
+}
+
+async function checkIngressSchedules({ candidate, expectedCrons }, cf) {
+  if (!workerVersion.test(candidate) || !expectedCrons?.length) {
+    throw new HealthCheckFailure('missing-ingress-schedule-evidence');
+  }
+  let active;
+  let crons;
+  try {
+    active = await activeWorkerVersion(cf);
+    crons = await workerCrons(cf);
+  } catch {
+    throw new HealthCheckFailure('ingress-schedule-readback-failed');
+  }
+  if (active !== candidate) throw new HealthCheckFailure('ingress-version-mismatch');
+  if (JSON.stringify(crons) !== JSON.stringify(expectedCrons)) {
+    throw new HealthCheckFailure('ingress-schedule-mismatch');
+  }
 }
 
 async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
@@ -145,14 +177,19 @@ async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
   }
   if (active === previous) return schedulesRestored ? 'restored' : 'unchanged';
   if (!workerVersion.test(previous)) throw new Error('No previous Worker version to restore');
-  await cf('/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] });
-  if (await activeWorkerVersion(cf) !== previous) throw new Error('Could not confirm the restored Worker version');
+  const deployment = await cf('/deployments', {
+    strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }],
+  });
+  if (await readWorkerDeploymentVersion(cf, deployment?.id) !== previous) {
+    throw new Error('Could not confirm the restored Worker version');
+  }
   return 'restored';
 }
 
 async function publishIngress(env) {
   const config = 'tooling/apps/api-ingress-worker/deploy.json';
-  const { name } = JSON.parse(readFileSync(config, 'utf8'));
+  const { name, triggers } = JSON.parse(readFileSync(config, 'utf8'));
+  const expectedCrons = [...triggers.crons].sort();
   if (!name.endsWith('-dev')) throw new Error('Expected dev ingress Worker');
   const token = env.CLOUDFLARE_API_TOKEN;
   const cf = workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token);
@@ -173,7 +210,9 @@ async function publishIngress(env) {
     .map(line => JSON.parse(line)).find(entry => entry.type === 'deploy' && entry.worker_name === name);
   const origin = record?.targets?.find(target => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(target));
   if (workerVersion.test(record?.version_id)) {
-    recordPublication('ingress', { ...publication, candidate: record.version_id, origin, path: '/healthz' }, token, env);
+    recordPublication('ingress', {
+      ...publication, candidate: record.version_id, origin, path: '/healthz', expectedCrons,
+    }, token, env);
   }
   if (deploy.status !== 0 || !origin || !workerVersion.test(record?.version_id)) {
     throw new Error('Dev ingress publication failed');
@@ -213,6 +252,10 @@ async function runHealth(env = process.env, log = console) {
     rollback.push({ surface, publication, restore });
     if (deployFailed) return;
     try {
+      if (surface === 'ingress') {
+        await checkIngressSchedules(publication, workerApi(publication.name, workers.ingress[1], token));
+        log.log('ingress cron-schedules=verified');
+      }
       await checkHealth(publication);
       log.log(`${surface} health=passed`);
     } catch (error) {
@@ -262,4 +305,7 @@ if (require.main === module) main().catch(() => {
   process.exitCode = 1;
 });
 
-module.exports = { activeWorkerVersion, checkHealth, readPublication, recordPublication, restoreWorker, runHealth };
+module.exports = {
+  activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
+  recordPublication, restoreWorker, runHealth,
+};

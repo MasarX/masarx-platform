@@ -6,6 +6,8 @@ Keep real data in approved production databases, identity services, private obje
 
 Use `logStructured` for Edge diagnostics and `emitTraceWithContext` for Node worker diagnostics. Pass fixed events, controlled status values and opaque IDs. Keep URLs, headers, payloads and exception text outside the log context. The hosted Lint job rejects newly introduced direct console diagnostics and recognized private fields in the covered runtime paths.
 
+The [server role access matrix](../security/role-access-matrix.md) links server authorization and public-repository privacy checks to their test evidence.
+
 ## Personal data inventory
 
 Personal data handled by MasarX includes:
@@ -26,6 +28,8 @@ Personal data handled by MasarX includes:
 - Contributors who publish or review automation assets, plan work or run tests, including account identifiers, assignments, submissions, review notes and evidence.
 
 ## Retention and deletion
+
+The approved [personal data retention schedule](../product/standards/privacy/retention-schedule.md) sets the retention periods, backup expiry, and legal-hold, destruction-request and restore-replay rules for all 14 personal-data categories above. Enforcement jobs and deletion tests land separately under [Issue #295](https://github.com/MasarX/masarx-platform/issues/295).
 
 Use the configured [location partition purge](../../supabase/migrations/202601251090_telemetry_partitioning_config_restore_v1.sql), [communications session and rate-limit cleanup](../../supabase/migrations/202512280020_cache_cleanup_worker_webhook_nonce.sql) and [operational record purge](../../supabase/migrations/20261114121100_database_lint_functions_v1.sql) for their respective records. [Public tracking sessions](../../supabase/migrations/202603061345_public_tracking_policy_and_service_v1.sql) use `expires_at` to end access. Expired rows remain stored. [Issue #295](https://github.com/MasarX/masarx-platform/issues/295) tracks the missing purge and the outstanding retention and deletion work for each personal-data category.
 

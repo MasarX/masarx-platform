@@ -1,4 +1,5 @@
 'use strict';
+const { constants: { signals } } = require('node:os');
 const credentialName = /(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn)/i;
 const sqlLiteral = String.raw`(?:\bE'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|(?<tag>\$(?:[a-z_]\w*)?\$)[\s\S]*?\k<tag>)`;
 const rolePassword = new RegExp(String.raw`(\b(?:CREATE|ALTER)\s+(?:ROLE|USER)\s+(?:"(?:[^"]|"")*"|[\w$]+)\s+(?:[^;'\r\n]|'(?:''|[^'])*')*?\bPASSWORD\s+)${sqlLiteral}`, 'gi');
@@ -62,4 +63,31 @@ function failureDetails(result, secrets) {
     timeout: result.error?.code === 'ETIMEDOUT', errorCode: result.error?.code || null,
     outputTail: outputTail(`${result.stdout || ''}\n${result.stderr || ''}`, secrets) };
 }
-module.exports = { sanitize, environmentSecrets, outputTail, failureDetails };
+class ClassifiedFailure extends Error {
+  constructor(message, classification) {
+    super(message);
+    this.classification = classification;
+  }
+}
+
+const systemFailures = new Set([
+  'EACCES', 'EADDRINUSE', 'ECONNREFUSED', 'ECONNRESET', 'EEXIST', 'EIO', 'ENOENT', 'ENOSPC', 'EPERM',
+  'ERR_INVALID_URL', 'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND',
+]);
+
+// Project only fixed classifications and structured process metadata into public logs.
+function failureClass(error) {
+  if (error instanceof ClassifiedFailure) return error.classification;
+  const { exitCode = error?.status, signal = error?.signal, timeout, errorCode } = error?.failure || {};
+  const code = errorCode ?? error?.code ?? error?.cause?.code;
+  if (timeout || error?.name === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT'
+    || error?.message === 'Query read timeout' || error?.message === 'timeout expired') return 'timeout';
+  if (Number.isInteger(exitCode)) return `exit ${exitCode}`;
+  if (typeof signal === 'string' && Object.hasOwn(signals, signal)) return `signal ${signal}`;
+  if (systemFailures.has(code)) return code;
+  if (code === 'ERR_ASSERTION') return 'validation failed';
+  if (error?.name === 'SyntaxError') return 'invalid data';
+  if (error?.name === 'TypeError' && ['fetch failed', 'terminated'].includes(error.message)) return 'network request failed';
+  return 'operation error';
+}
+module.exports = { sanitize, environmentSecrets, outputTail, failureDetails, ClassifiedFailure, failureClass };

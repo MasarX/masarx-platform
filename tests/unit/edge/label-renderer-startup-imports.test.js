@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -6,29 +7,35 @@ const ts = require('typescript');
 const filename = path.resolve(__dirname, '../../../supabase/functions/label-renderer/index.ts');
 const source = fs.readFileSync(filename, 'utf8');
 const pdfSpecifier = 'npm:pdf-lib@1.17.1';
+const legacyFontSpecifier = 'npm:@pdf-lib/fontkit@1.1.1';
 const heavy = [
   pdfSpecifier, 'npm:qrcode-generator@1.5.2',
-  'npm:@pdf-lib/fontkit@1.1.1', 'npm:bidi-js@1.1.0', 'npm:bwip-js@4.11.2',
+  'npm:fontkit@2.0.4', 'npm:bidi-js@1.1.0', 'npm:bwip-js@4.11.2',
 ];
 let cors;
-let classifyError;
+let edgeHelpers;
 let errorResponse;
+let pdfFontkit;
+let inlineWake;
 
 beforeAll(async () => {
   cors = await import('../../../supabase/functions/_shared/cors.mjs');
-  ({ classifyError } = await import('../../../supabase/functions/_shared/mod.mjs'));
+  edgeHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   errorResponse = await import('../../../supabase/functions/label-renderer/error-response.mjs');
+  pdfFontkit = await import('../../../supabase/functions/_shared/pdf-fontkit.mjs');
+  inlineWake = await import('../../../supabase/functions/_shared/inline-outbound-wake.mjs');
 });
 
 // Execute the real entrypoint and private construction boundaries with substituted
 // external modules. This is isolate-loading proof, not native JWT/PDF/DB proof.
-function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch, File, authorized = false, setTimeout: schedule = setTimeout } = {}) {
+function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFailure, env = {}, client, fetch, File,
+  authorized = false, resolveCorsPolicy = cors.resolveCorsPolicy, setTimeout: schedule = setTimeout } = {}) {
   const imports = [];
   const reachedPdf = new Error('fixture reached PDF construction');
   const createPdf = jest.fn(() => { throw reachedPdf; });
   const bidiFactory = jest.fn(() => {
     if (bidiFailure) throw bidiFailure;
-    return { getEmbeddingLevels() {}, getReorderedString: value => value };
+    return bidiModule ? bidiModule() : { getEmbeddingLevels() {}, getReorderedString: value => value };
   });
   const authorize = jest.fn(() => authorized ? { ok: true } : { ok: false, status: 401, message: 'Authentication required' });
   const logStructured = jest.fn();
@@ -40,7 +47,7 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
   });
   const module = { exports: {} };
   // Expose private functions only in the test copy; unchanged production still loads for the red wave.
-  const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
+  const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, logRenderer, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
   const compiled = ts.transpileModule(source, {
     fileName: filename,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -56,9 +63,12 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
       if (client) return client;
       throw new Error('unexpected database access');
     }) },
-    './_shared/mod.mjs': { classifyError, logStructured, readEnv: key => env[key] ?? '' },
-    './_shared/cors.mjs': cors,
+    './_shared/mod.mjs': { ...edgeHelpers, logStructured, readEnv: key => env[key] ?? '' },
+    './_shared/cors.mjs': { ...cors, resolveCorsPolicy },
+    './_shared/pdf-fontkit.mjs': pdfFontkit,
+    './_shared/inline-outbound-wake.mjs': inlineWake,
     './error-response.mjs': errorResponse,
+    './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
     '../_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
@@ -66,11 +76,12 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
     '../_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
     [pdfSpecifier]: pdf,
     'npm:qrcode-generator@1.5.2': { default: jest.fn() },
-    'npm:@pdf-lib/fontkit@1.1.1': { default: {} },
+    [legacyFontSpecifier]: { default: require('@pdf-lib/fontkit') },
+    'npm:fontkit@2.0.4': fontModule,
     'npm:bidi-js@1.1.0': { default: bidiFactory },
   };
   execute(specifier => {
-    if (heavy.includes(specifier)) imports.push(specifier);
+    if (heavy.includes(specifier) || specifier === legacyFontSpecifier) imports.push(specifier);
     if (specifier === './barcode.ts') return require('../../../supabase/functions/label-renderer/barcode');
     if (specifier === 'npm:bwip-js@4.11.2') return { default: require('bwip-js') };
     if (!Object.hasOwn(mocks, specifier)) throw new Error('Unexpected module: ' + specifier);
@@ -80,11 +91,27 @@ function loadRenderer({ pdfLoad, pdfModule, bidiFailure, env = {}, client, fetch
   return { api: module.exports, handler, imports, createPdf, bidiFactory, reachedPdf, authorize, logStructured };
 }
 
+function rendererPdfModule(pdf) {
+  return {
+    ...pdf,
+    PDFDocument: {
+      async create() {
+        const doc = await pdf.PDFDocument.create();
+        const addPage = doc.addPage.bind(doc);
+        // pdf-lib validates page-size arrays against its own realm.
+        doc.addPage = page => addPage(Array.isArray(page) ? Array.from(page) : page);
+        return doc;
+      },
+    },
+  };
+}
+
 describe('label renderer CORS', () => {
   const endpoint = 'https://edge.example.test/functions/v1/label-renderer';
   const allowedOrigin = 'https://designer.example.test';
   const unlistedOrigin = 'https://unlisted.example.test';
   const hostedEnv = { LABEL_RENDERER_CORS_ALLOW_ORIGINS: allowedOrigin };
+  const correlationId = '3907cb15-6dba-4564-b5b8-c35cdd974376';
 
   test.each([
     [allowedOrigin, allowedOrigin],
@@ -92,10 +119,11 @@ describe('label renderer CORS', () => {
     [null, null],
   ])('sets ACAO on POST according to Origin %s', async (origin, allowOrigin) => {
     const { handler } = loadRenderer({ env: hostedEnv });
-    const headers = new Headers({ 'content-type': 'application/json' });
+    const headers = new Headers({ 'content-type': 'application/json', 'x-correlation-id': correlationId });
     if (origin) headers.set('origin', origin);
     const response = await handler(new Request(endpoint, { method: 'POST', headers, body: '{}' }));
     expect(response.status).toBe(401);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(response.headers.get('access-control-allow-origin')).toBe(allowOrigin);
     expect(response.headers.get('vary').split(', ')).toContain('Origin');
   });
@@ -113,16 +141,25 @@ describe('label renderer CORS', () => {
         origin,
         'access-control-request-method': 'POST',
         'access-control-request-headers': allowHeaders,
+        'x-correlation-id': correlationId,
       },
     }));
     expect(response.status).toBe(204);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(await response.text()).toBe('');
     expect(response.headers.get('access-control-allow-origin')).toBe(allowOrigin);
     expect(response.headers.get('access-control-allow-headers')).toBe(allowOrigin ? allowHeaders : null);
     expect(response.headers.get('access-control-allow-methods')).toBe(allowOrigin ? 'POST, OPTIONS' : null);
   });
 
-  test('returns a marked 500 when CORS evaluation and logging throw before dispatch', async () => {
+  test('returns the request correlation ID when parsing rejects the method', async () => {
+    const { handler } = loadRenderer();
+    const response = await handler(new Request(endpoint, { headers: { 'x-correlation-id': correlationId } }));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
+  });
+
+  test('returns a marked 500 when header evaluation and logging throw before dispatch', async () => {
     const { handler, authorize, logStructured } = loadRenderer();
     const request = new Request(endpoint, { method: 'POST' });
     jest.spyOn(request.headers, 'get').mockImplementation(() => {
@@ -132,6 +169,30 @@ describe('label renderer CORS', () => {
 
     const response = await handler(request);
     expect(response.status).toBe(500);
+    expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['CORS evaluation', false],
+    ['CORS evaluation and logging', true],
+  ])('keeps the request correlation ID when %s throw before dispatch', async (_failure, loggingFails) => {
+    const resolveCorsPolicy = jest.fn(() => { throw new ReferenceError('fixture CORS detail'); });
+    const { handler, authorize, logStructured } = loadRenderer({ env: hostedEnv, resolveCorsPolicy });
+    if (loggingFails) logStructured.mockImplementationOnce(() => { throw new Error('fixture log detail'); });
+    const request = new Request(endpoint, {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'x-correlation-id': correlationId },
+    });
+
+    const response = await handler(request);
+    expect(resolveCorsPolicy).toHaveBeenCalledWith(request, expect.objectContaining({ hostedAllowedOrigins: allowedOrigin }));
+    expect(logStructured).toHaveBeenLastCalledWith('error', 'label_renderer.request_failed', expect.any(Object));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
     expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
@@ -188,18 +249,7 @@ describe('label renderer internal errors', () => {
     const File = jest.fn(() => { throw fileFailure; });
     const pdf = require('pdf-lib');
     const renderer = loadRenderer({
-      pdfModule: {
-        ...pdf,
-        PDFDocument: {
-          async create() {
-            const doc = await pdf.PDFDocument.create();
-            const addPage = doc.addPage.bind(doc);
-            // pdf-lib validates page-size arrays against its own realm.
-            doc.addPage = page => addPage(Array.isArray(page) ? Array.from(page) : page);
-            return doc;
-          },
-        },
-      },
+      pdfModule: rendererPdfModule(pdf),
       env: { ...previewEnv, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
       client: {
         rpc: jest.fn(name => ({
@@ -504,6 +554,114 @@ describe('label renderer response privacy', () => {
     expectSafe(result, 200, resultFields);
     expect(JSON.stringify(rpc.mock.calls)).not.toContain(upstreamText);
   });
+
+  test.each(['embedded font', 'embedding error', 'save error', 'encoder error'])(
+    'handles the Arabic label fixture with %s', async result => {
+    const pdf = require('pdf-lib');
+    const fontkit = require('fontkit');
+    const fontFile = result === 'encoder error'
+      ? '@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff2'
+      : '@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-400-normal.woff';
+    const fontBytes = fs.readFileSync(require.resolve(fontFile));
+    const orgId = '22d717aa-49fc-4ac2-9bd2-b100fd7a3d11';
+    const requestId = '3907cb15-6dba-4564-b5b8-c35cdd974376';
+    const fontAsset = `${orgId}/arabic-label.woff`;
+    const arabicJob = { ...job, organization_id: orgId };
+    const arabicComposed = {
+      job: { ...arabicJob, template: { renderer_config: { blocks: [
+        { type: 'text', x: 24, y: 24, width: 240, height: 24, font_size: 12, value_path: 'shipment_metadata.label_text' },
+      ] } } },
+      payload: {
+        shipment_metadata: { label_text: 'ID سم' },
+        label_render_policy: { arabic: { enabled: true, direction: 'rtl', font_asset_regular: fontAsset } },
+      },
+    };
+    const fail = jest.fn(() => { throw new RangeError(upstreamText); });
+    const createSubset = jest.fn();
+    const fontModule = {
+      create(bytes) {
+        if (result === 'embedding error') fail();
+        const font = fontkit.create(bytes);
+        const makeSubset = font.createSubset.bind(font);
+        font.createSubset = () => {
+          createSubset();
+          return Object.assign(makeSubset(), { encode: fail });
+        };
+        return font;
+      },
+    };
+    const pdfModule = rendererPdfModule(pdf);
+    if (result === 'save error') {
+      const create = pdfModule.PDFDocument.create;
+      pdfModule.PDFDocument.create = async () => {
+        const doc = await create();
+        doc.save = async () => fail();
+        return doc;
+      };
+    }
+    const storage = jest.fn(async url => url.endsWith(fontAsset) ? new Response(fontBytes) : Response.json({}));
+    const renderer = loadRenderer({
+      env: { ...env, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
+      authorized: true,
+      client: {
+        rpc(name) {
+          if (name === 'lease_label_job') return { single: async () => success(arabicJob) };
+          if (name === 'compose_label_payload') return { single: async () => success(arabicComposed) };
+          return success();
+        },
+        from: () => ({ insert: async () => success() }),
+      },
+      pdfModule,
+      bidiModule: require('bidi-js'),
+      fontModule,
+      fetch: storage,
+      File: require('node:buffer').File,
+    });
+    const response = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-correlation-id': requestId },
+      body: JSON.stringify({ organization_id: orgId, job_id: arabicJob.id }),
+    }));
+    const body = await response.json();
+    const upload = storage.mock.calls.find(([, options]) => options.method === 'PUT');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-correlation-id')).toBe(requestId);
+    expect(createSubset).toHaveBeenCalledTimes(result === 'encoder error' ? 1 : 0);
+    if (result !== 'embedded font') {
+      expect(fail).toHaveBeenCalledTimes(1);
+      expectSafe({ statusCode: response.status, body }, 200, {
+        status: 'failed', reason: 'label_render_failed', error_class: 'unknown',
+      });
+      expect(upload).toBeUndefined();
+      const preflight = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, { method: 'OPTIONS' }));
+      expect(preflight.status).toBe(204);
+      return;
+    }
+
+    expect(body.status).toBe('ok');
+    expect(upload).toBeDefined();
+    const document = await pdf.PDFDocument.load(await upload[1].body.arrayBuffer());
+    expect(document.getPageCount()).toBe(1);
+    const { PDFName, PDFDict, PDFArray, PDFRawStream, decodePDFRawStream } = pdf;
+    const page = document.getPage(0).node;
+    const fonts = page.Resources().lookup(PDFName.of('Font'), PDFDict);
+    const [arabicFontName, arabicFontRef] = fonts.entries().find(([, ref]) =>
+      document.context.lookup(ref, PDFDict).get(PDFName.of('Subtype')) === PDFName.of('Type0'));
+    const arabicFont = document.context.lookup(arabicFontRef, PDFDict);
+    const descendant = arabicFont.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict);
+    const descriptor = descendant.lookup(PDFName.of('FontDescriptor'), PDFDict);
+    const embedded = descriptor.lookup(PDFName.of('FontFile2'), PDFRawStream);
+    const embeddedBytes = Buffer.from(decodePDFRawStream(embedded).decode());
+    expect(embeddedBytes.readUInt32BE(0)).toBe(0x00010000);
+    const fixtureFont = fontkit.create(fontBytes);
+    expect(fontkit.create(embeddedBytes).numGlyphs).toBe(fixtureFont.numGlyphs);
+    const text = fixtureFont.layout('سم').glyphs
+      .map(glyph => glyph.id.toString(16).padStart(4, '0')).join('').toUpperCase();
+    const stream = page.lookup(PDFName.of('Contents'), PDFArray).lookup(0, PDFRawStream);
+    const operators = Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii').split('\n');
+    expect(operators.some(line => line.startsWith(`${arabicFontName} `) && line.endsWith(' Tf'))).toBe(true);
+    expect(operators).toContain(`<${text}> Tj`);
+  });
 });
 
 describe('label renderer lazy dependency startup', () => {
@@ -597,5 +755,62 @@ describe('label renderer lazy dependency startup', () => {
     }
     visit(ast);
     expect(creates).toHaveLength(4);
+  });
+});
+
+describe('label renderer structured error logging', () => {
+  test.each([
+    ['upstream fetch failed', 'external_dependency'],
+    ['request timed out', 'timeout'],
+    ['unauthorized storage call', 'auth'],
+  ])('drops free-form error text and logs only error_type for %s', (prefix, expectedType) => {
+    const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
+    const jobId = randomUUID();
+    const syntheticPath = ['', 'srv', 'fixture', randomUUID(), 'template.pdf'].join('/');
+    const syntheticCred = [
+      ['Bear', 'er'].join(''),
+      [['ey', 'J0eXAi'].join(''), randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', '')].join('.'),
+    ].join(' ');
+    const failure = new Error(`${prefix} reading ${syntheticPath} (${syntheticCred})`);
+
+    renderer.api.logRenderer('error', 'template_asset_download_failed', {
+      job_id: jobId,
+      error: failure,
+    });
+
+    expect(renderer.logStructured).toHaveBeenCalledTimes(1);
+    const [level, event, context] = renderer.logStructured.mock.calls[0];
+    expect(level).toBe('error');
+    expect(event).toBe('label_renderer.template_asset_download_failed');
+    expect(context).toEqual({
+      service: 'label-renderer',
+      job_id: jobId,
+      error_type: expectedType,
+    });
+    expect(context).not.toHaveProperty('error');
+    expect(context).not.toHaveProperty('message');
+    expect(context).not.toHaveProperty('stack');
+    const serialized = JSON.stringify(context);
+    expect(serialized).not.toContain(syntheticPath);
+    expect(serialized).not.toContain(syntheticCred);
+    expect(serialized).not.toContain(failure.message);
+    expect(serialized).not.toContain(failure.stack);
+  });
+
+  test('omits error_type when logRenderer is called without an error', () => {
+    const renderer = loadRenderer();
+    renderer.logStructured.mockClear();
+    const jobId = randomUUID();
+
+    renderer.api.logRenderer('warn', 'template_snapshot_fallback', { job_id: jobId });
+
+    expect(renderer.logStructured).toHaveBeenCalledTimes(1);
+    const [level, event, context] = renderer.logStructured.mock.calls[0];
+    expect(level).toBe('warn');
+    expect(event).toBe('label_renderer.template_snapshot_fallback');
+    expect(context).toEqual({ service: 'label-renderer', job_id: jobId });
+    expect(context).not.toHaveProperty('error_type');
+    expect(context).not.toHaveProperty('error');
   });
 });

@@ -46,6 +46,37 @@ export function formatMobileV2Currency(
   return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
 }
 
+/** Isolate a mixed-direction display value from the surrounding text. */
+export function isolateFieldOpsValue(value: string): string {
+  return "\u2068" + value + "\u2069";
+}
+
+/** Short form of a saved decision or photo ID. */
+export function shortFieldOpsId(value: string): string {
+  return value.length <= 8 ? value : value.slice(0, 8);
+}
+
+/**
+ * State label and decision line of a saved cash drop. The cash drop and COD
+ * ledger screens show the same record, so both resolve it here. Each screen
+ * passes its own time text until #1653 settles the time format.
+ */
+export function resolveSavedCashDropLines(
+  drop: { readonly state: string; readonly decisionLogId: string },
+  time: string,
+  locale?: string,
+): { readonly state: string; readonly decision: string } {
+  const copy = getStrings(resolveLocaleCode(locale)).codLedgerCard;
+  return {
+    state: Object.hasOwn(copy.handoffStates, drop.state)
+      ? copy.handoffStates[drop.state as keyof typeof copy.handoffStates]
+      : copy.savedState,
+    decision: copy.decisionSaved
+      .replace("{id}", () => shortFieldOpsId(drop.decisionLogId))
+      .replace("{time}", () => time),
+  };
+}
+
 /**
  * Four places cover ISO currency minor units without displaying floating-point
  * noise in totals. `exact` keeps every digit of a saved amount instead.
@@ -61,6 +92,11 @@ export function formatMobileV2Amount(
     ...(exact ? { maximumSignificantDigits: 21 } : {}),
     ...format,
   });
+}
+
+export function formatMobileV2UnrecordedCod(amount: number, locale = "en"): string {
+  const status = getStrings(resolveLocaleCode(locale)).eor.cashUnassigned;
+  return `${formatMobileV2Amount(amount, locale, { exact: true, useGrouping: false })} · ${status}`;
 }
 
 /**
@@ -81,7 +117,7 @@ export function formatMobileV2Amount(
  */
 export function formatMobileV2CurrencyCompact(
   amount: number,
-  currency: string,
+  currency: string | null | undefined,
   options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -91,7 +127,7 @@ export function formatMobileV2CurrencyCompact(
     useGrouping: options?.grouped !== false,
     exact: options?.exact,
   });
-  return `${value} ${sym}`;
+  return sym === "" ? value : `${value} ${sym}`;
 }
 
 /** A COD amount in one currency. */
@@ -102,14 +138,14 @@ export interface MobileV2CodTotal {
 
 /**
  * #600: total COD per currency, in first-seen order. Amounts in different
- * currencies are never added together; non-positive amounts are skipped.
+ * currencies are never added together. Unrecorded currencies and non-positive amounts are skipped.
  */
 export function totalMobileV2CodByCurrency(
-  entries: ReadonlyArray<MobileV2CodTotal>,
+  entries: ReadonlyArray<{ readonly currency: string | null; readonly amount: number }>,
 ): ReadonlyArray<MobileV2CodTotal> {
   const byCurrency = new Map<string, number>();
   for (const e of entries) {
-    if (e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
+    if (e.currency !== null && e.amount > 0) byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + e.amount);
   }
   return Object.freeze(Array.from(byCurrency, ([currency, amount]) => Object.freeze({ currency, amount })));
 }
@@ -196,6 +232,16 @@ export function formatMobileV2Eta(etaMin: number, locale?: string): string {
   return t.etaDuration
     .replace("{hours}", () => digits(Math.floor(total / 60)))
     .replace("{minutes}", () => minutes);
+}
+
+/**
+ * A plain-number bay label in the FieldOps numerals for the locale (#1748):
+ * bare `ar` gives Arabic-Indic, `ar_AE` and `en` give Latin. Digit by digit,
+ * so leading zeros stay; any other bay label is shown as it is.
+ */
+export function formatMobileV2Bay(bay: string, locale?: string): string {
+  if (!/^\d+$/.test(bay)) return bay;
+  return bay.replace(/\d/g, (digit) => formatNumber(STATIC_NUMERAL_SYSTEM, Number(digit), locale ?? "en"));
 }
 
 /**

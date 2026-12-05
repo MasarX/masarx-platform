@@ -28,7 +28,7 @@
 //       binding_key + stage_key + outcome so operators can audit what
 //       resolved through each binding without leaving the page.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
@@ -947,6 +947,7 @@ function DispatchOutcomeChip({ outcome }: { outcome: string }) {
 }
 
 export function BindingsModule() {
+  const fieldId = useId();
   const { t } = useI18n();
   const navigate = useNavigate();
   const go = useConsoleNavigator();
@@ -1553,14 +1554,14 @@ export function BindingsModule() {
               padding: '0 4px',
             }}
           >
-            <label className="mono">{t('workflowBindings.bindingsModule.event')}</label>
+            <label htmlFor={`${fieldId}-event`} className="mono">{t('workflowBindings.bindingsModule.event')}</label>
             <select
+              id={`${fieldId}-event`}
               className="dt-inline-input"
               defaultValue={event}
               onChange={(e) => {
                 event = e.target.value;
               }}
-              aria-label={t('workflowBindings.bindingsModule.event')}
             >
               {eventOptions.map((e) => (
                 <option key={e} value={e}>
@@ -1568,8 +1569,9 @@ export function BindingsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('workflowBindings.bindingsModule.stage')}</label>
+            <label htmlFor={`${fieldId}-stage`} className="mono">{t('workflowBindings.bindingsModule.stage')}</label>
             <input
+              id={`${fieldId}-stage`}
               className="dt-inline-input mono"
               type="text"
               defaultValue={stage}
@@ -1578,14 +1580,14 @@ export function BindingsModule() {
               }}
               aria-label={t('workflowBindings.bindingsModule.stageKey')}
             />
-            <label className="mono">{t('workflowBindings.bindingsModule.template')}</label>
+            <label htmlFor={`${fieldId}-template`} className="mono">{t('workflowBindings.bindingsModule.template')}</label>
             <select
+              id={`${fieldId}-template`}
               className="dt-inline-input"
               defaultValue={template_id}
               onChange={(e) => {
                 template_id = e.target.value;
               }}
-              aria-label={t('workflowBindings.bindingsModule.template')}
             >
               {templates.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -1593,15 +1595,15 @@ export function BindingsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('workflowBindings.bindingsModule.priority')}</label>
+            <label htmlFor={`${fieldId}-priority`} className="mono">{t('workflowBindings.bindingsModule.priority')}</label>
             <input
+              id={`${fieldId}-priority`}
               className="dt-inline-input"
               type="number"
               defaultValue={priority}
               onChange={(e) => {
                 priority = e.target.value;
               }}
-              aria-label={t('workflowBindings.bindingsModule.priority')}
             />
           </div>
           <div className="state__hint" style={{ padding: '8px 4px 0' }}>

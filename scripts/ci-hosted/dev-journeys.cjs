@@ -9,19 +9,21 @@ const { getDevWebAlias } = require('../ops/vercel/validate-build.js');
 
 const surfaces = ['console', 'portal'];
 
+class ServedBuildError extends Error {}
+
 async function readServedSha(origin, marker, runId, expectedSha, request = fetch) {
   if (!/^\d+$/.test(runId || '') || !/^[a-f0-9]{40}$/.test(expectedSha || '') ||
       !/^_next\/static\/dev-build-\d+-[1-9]\d*\.txt$/.test(marker || '') ||
       !marker.startsWith('_next/static/dev-build-' + runId + '-')) {
-    throw new Error('Invalid DEV build binding');
+    throw new ServedBuildError('Invalid DEV build binding');
   }
 
   const response = await request(new URL('/' + marker, origin), {
     redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
   });
-  if (response.status !== 200) throw new Error('DEV build marker unavailable');
+  if (response.status !== 200) throw new ServedBuildError('DEV build marker unavailable');
   const body = await response.text();
-  if (body !== expectedSha + '\n') throw new Error('DEV build marker mismatch');
+  if (body !== expectedSha + '\n') throw new ServedBuildError('DEV build marker mismatch');
   return body.trim();
 }
 
@@ -42,9 +44,13 @@ async function run(env, setStage = () => {}) {
 
   setStage('web origin setup');
   const origins = surfaces.map(surface => 'https://' + getDevWebAlias(surface, env.DEV_WEB_ORIGINS));
+  if (!await runPublishedJourneys(env, origins, accounts, { setStage })) process.exitCode = 1;
+}
+
+async function runPublishedJourneys(env, origins, accounts, { markerRequest = fetch, previewStorage, setStage = () => {} } = {}) {
   const markers = [env.CONSOLE_BUILD_MARKER, env.PORTAL_BUILD_MARKER];
   const readShas = () => Promise.all(origins.map((origin, index) =>
-    readServedSha(origin, markers[index], env.GITHUB_RUN_ID, env.GITHUB_SHA)));
+    readServedSha(origin, markers[index], env.GITHUB_RUN_ID, env.GITHUB_SHA, markerRequest)));
   setStage('initial build verification');
   const [consoleSha, portalSha] = await readShas();
   setStage('browser setup');
@@ -60,6 +66,7 @@ async function run(env, setStage = () => {}) {
       E2E_CONSOLE_SERVED_SHA: consoleSha,
       E2E_PORTAL_SERVED_SHA: portalSha,
       E2E_REQUIRE_BASE_URLS: 'true',
+      ...(previewStorage && { E2E_PREVIEW_COOKIE_FILE: previewStorage }),
     };
     delete browserEnv.DEV_SWEEP_JOURNEY_PASSWORDS;
     setStage('browser launch');
@@ -77,7 +84,7 @@ async function run(env, setStage = () => {}) {
     }
     setStage('evidence output');
     appendFileSync(env.GITHUB_OUTPUT, 'evidence_ready=true\n');
-    if (result.status !== 0) process.exitCode = 1;
+    return result.status === 0;
   } finally {
     try {
       rmSync(privateDir, { recursive: true, force: true });
@@ -100,4 +107,4 @@ async function main(env) {
 
 if (require.main === module) main(process.env);
 
-module.exports = { readServedSha, run, main };
+module.exports = { readServedSha, run, main, runPublishedJourneys, ServedBuildError };
