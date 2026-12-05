@@ -86,6 +86,30 @@ async function seed(db, values, stage, browser) {
     id: loader.id, userType: 'driver', rbacTemplateKey: 'warehouse_operator', fullName: loader.fullName,
   });
   await setServiceContext(db, operatorUserId, organizationId);
+  stage('seed warehouse load scan identities and membership');
+  const warehouseLoader = await createFieldOpsAccount(service, 'Synthetic Warehouse Loader');
+  const otherLoader = await createFieldOpsAccount(service, 'Synthetic Loader at Another Warehouse');
+  const otherBranchId = randomUUID();
+  await db.query(
+    `INSERT INTO public.branches (id, organization_id, code, name, timezone, branch_type)
+     VALUES ($1, $2, $3, 'Generated Other Warehouse', 'UTC', 'warehouse')`,
+    [otherBranchId, organizationId, 'CI-WH-' + otherBranchId.slice(0, 8)],
+  );
+  for (const [actor, warehouseId] of [[warehouseLoader, branchId], [otherLoader, otherBranchId]]) {
+    await createUser(db, organizationId, actor.email, {
+      id: actor.id, userType: 'account_manager', rbacTemplateKey: 'warehouse_operator', fullName: actor.fullName,
+    });
+    await db.query(
+      "INSERT INTO public.branch_memberships (branch_id, user_id, role_key) VALUES ($1, $2, 'warehouse_operator')",
+      [warehouseId, actor.id],
+    );
+  }
+  warehouseLoader.deviceId = randomUUID();
+  await db.query(
+    `INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
+     VALUES ($1, $2, $3, 'scanner', $4)`,
+    [warehouseLoader.deviceId, organizationId, warehouseLoader.id, randomBytes(32).toString('hex')],
+  );
   const { rows: loaderRoles } = await db.query(
     `SELECT r.key, r.metadata->>'mobile_v2_role' AS persona
        FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r
@@ -234,7 +258,10 @@ async function seed(db, values, stage, browser) {
     assert.deepEqual(resolved.value, scanPolicy);
   }
   const [driverA, driverB, failedDeliveryDriver] = drivers;
-  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode, failedDeliveryDriver, rider };
+  return {
+    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], failedDeliveryDriver,
+    loader, warehouseLoader, otherLoader, policies, handoverMode, rider,
+  };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
