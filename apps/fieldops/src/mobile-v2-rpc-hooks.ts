@@ -87,6 +87,7 @@ import {
   type MobileV2RiderTicket,
 } from "./mobile-v2-rider-today-screen";
 import {
+  type MobileV2SupervisorAction,
   type MobileV2SupervisorItem,
 } from "./mobile-v2-supervisor-screen";
 import {
@@ -208,6 +209,7 @@ export interface MobileV2SupervisorQueueEnvelope {
   readonly supervisorName: string;
   readonly queue: ReadonlyArray<MobileV2SupervisorItem>;
   readonly activeId: string;
+  readonly canDecide: boolean;
 }
 
 export interface MobileV2IncidentReadback {
@@ -3407,6 +3409,7 @@ export function mapFieldopsSupervisorQueueEnvelope(raw: unknown): MobileV2Superv
     supervisorName: typeof r.supervisor_name === "string" ? r.supervisor_name : "",
     queue,
     activeId: typeof r.active_id === "string" ? r.active_id : queue[0]?.id ?? "",
+    canDecide: r.can_decide === true,
   });
 }
 
@@ -3424,6 +3427,35 @@ export function useFieldopsSupervisorQueueRpc(
         name: "resolve_fieldops_supervisor_queue_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       }))),
+  });
+}
+
+interface SubmitFieldopsSupervisorDecisionInput {
+  readonly p_item_id: string;
+  readonly p_action: MobileV2SupervisorAction;
+  readonly p_reason: string;
+  readonly p_idempotency_key: string;
+}
+
+export function useFieldopsSubmitSupervisorDecisionMutation(): UseMutationResult<
+  void, Error, SubmitFieldopsSupervisorDecisionInput
+> {
+  const ctx = useMobileV2Rpc();
+  const name = "submit_fieldops_supervisor_decision_v1";
+  return useMutation<void, Error, SubmitFieldopsSupervisorDecisionInput>({
+    mutationFn: async (input) => {
+      const result = asRecord(await callRpc({
+        supabase: ctx.supabase,
+        schema: "api",
+        name,
+        params: { ...input },
+        attestRpc: ctx.attestRpc,
+      }));
+      if (result?.item_id !== input.p_item_id || result.action !== input.p_action
+          || !isMobileV2PersistedUuid(result.decision_log_id)) {
+        throw mobileV2MalformedPayload(name);
+      }
+    },
   });
 }
 
