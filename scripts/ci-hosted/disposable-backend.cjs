@@ -252,10 +252,10 @@ async function main() {
   else throw new ClassifiedFailure('Expected start [--download-signer] or stop', 'expected start [--download-signer] or stop');
 }
 
+module.exports = { disposableAuthConfig };
 if (require.main === module) main().catch(error => {
   const command = process.argv[2];
   const step = command === 'start' || command === 'stop' ? command : 'command';
   console.error(describeFailure(step, error));
   process.exitCode = 1;
 });
-module.exports = { disposableAuthConfig };
