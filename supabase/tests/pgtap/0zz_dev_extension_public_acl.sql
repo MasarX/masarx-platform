@@ -75,8 +75,8 @@ SELECT bag_eq(
     )
   $query$, :'extension_public_acl_report'::jsonb->'net_routines'),
   $query$
-    SELECT proname, prosecdef, has_function_privilege('anon', oid, 'EXECUTE'),
-      has_function_privilege('authenticated', oid, 'EXECUTE')
+    SELECT proname AS routine_name, prosecdef, has_function_privilege('anon', oid, 'EXECUTE') AS anon_execute,
+      has_function_privilege('authenticated', oid, 'EXECUTE') AS authenticated_execute
     FROM pg_proc WHERE pronamespace = 'net'::regnamespace
   $query$,
   'catalog report matches every net routine and its execution flags'
