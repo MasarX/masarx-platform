@@ -268,6 +268,7 @@ export function MobileV2PreShiftGateScreen(
                 onPress={() => props.onToggleHealth(!healthOk)}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: healthOk }}
+                aria-checked={healthOk}
                 accessibilityLabel="I confirm I am fit to drive"
                 style={{
                   flexDirection: "row",

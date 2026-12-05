@@ -747,6 +747,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                           onPress={() => { void openCameraCapture("photo", "photo", "fail"); }}
                           accessibilityRole="checkbox"
                           accessibilityState={{ checked: hasPhoto }}
+                          aria-checked={hasPhoto}
                         >
                           <FxChip theme={theme} tone={hasPhoto ? "success" : "warning"} icon={hasPhoto ? "check" : "camera"}>
                             {hasPhoto ? strings.pod.photoCaptured : strings.pod.capturePhoto}
@@ -759,7 +760,12 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                         </FxChip>
                       ) : null}
                       {activeReason.escalate ? (
-                        <Pressable onPress={() => setEscalateAck((p) => !p)} accessibilityRole="checkbox" accessibilityState={{ checked: escalateAck }}>
+                        <Pressable
+                          onPress={() => setEscalateAck((p) => !p)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: escalateAck }}
+                          aria-checked={escalateAck}
+                        >
                           <FxChip theme={theme} tone={escalateAck ? "success" : "danger"} icon={escalateAck ? "check" : "shield"}>
                             {escalateAck ? strings.pod.escalated : strings.pod.acknowledgeEscalation}
                           </FxChip>
