@@ -354,7 +354,9 @@ test('wires the screen before any linked pre-apply writes and leaves the failure
   expect(run.match(/verify-frozen-manifest\.sh/g)).toHaveLength(1);
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
   expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(workflow('dev-deploy-bug').jobs.report.if).toContain("github.event.workflow_run.conclusion == 'failure'");
+  expect(workflow('dev-deploy-bug').jobs.report.if).toContain(
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
+  );
 });
 
 test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {

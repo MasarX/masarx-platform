@@ -24,15 +24,22 @@ test.each([
   const sha = 'a'.repeat(40);
   const replies = {
     '/git/ref/heads/main': { object: { sha } },
-    '/actions/workflows/deploy.yml/runs': { workflow_runs: [{ id: 42, run_attempt: 1 }] },
-    '/actions/runs/42/attempts/1/jobs': { jobs: [{
+    '/actions/workflows/deploy.yml/runs': {
+      workflow_runs: [{ id: 42, run_attempt: 1, head_sha: sha, check_suite_id: 123 }],
+    },
+    '/check-suites/123/check-runs': { total_count: 1, check_runs: [{
+      id: 456, head_sha: sha, app: { slug: 'github-actions' }, check_suite: { id: 123 },
+      name: 'database', status: 'completed', conclusion: 'failure', completed_at: '2026-01-01T00:00:00Z',
+    }] },
+    '/actions/jobs/456': {
+      id: 456, run_id: 42, run_attempt: 1, head_sha: sha,
       name: 'database', status: 'completed', conclusion: 'failure', completed_at: '2026-01-01T00:00:00Z',
       steps: [
         { name: deploy.name, conclusion: 'failure' },
         { name: 'Record database push attempt', conclusion: 'success' },
         { name: completion.name, conclusion },
       ],
-    }] },
+    },
   };
   const record = jest.fn();
   const get = path => replies[path.split('?')[0]];

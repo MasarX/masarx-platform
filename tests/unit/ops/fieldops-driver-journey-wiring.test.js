@@ -11,6 +11,8 @@ const read = (file) => readFileSync(path.join(root, file), 'utf8');
 test('the signed-in workflow selects the disposable driver spec', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  const backend = workflow.jobs.fieldops.steps.find((step) => step.id === 'backend');
+  expect(backend.run).toContain('disposable-backend.cjs start --download-signer');
   const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
   expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
@@ -30,6 +32,10 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       expect(config.projects.filter(({ grep, grepInvert }) => {
         const proof = '@disposable-backend @proof';
         return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
+      }).map(({ name }) => name)).toEqual(['desktop-light']);
+      expect(config.projects.filter(({ grep, grepInvert }) => {
+        const loader = '@disposable-backend @loader-session';
+        return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
       }).map(({ name }) => name)).toEqual(['desktop-light']);
     });
   } finally {

@@ -17,6 +17,7 @@ import { type MobileDisplayPolicy, type MobileThemeMode, resolveEffectiveTheme }
 import {
   MOBILE_V2_DEFAULT_THEME,
   MOBILE_V2_THEME_KEYS,
+  MOBILE_V2_THEMES,
   resolveMobileV2ThemeKey,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";
@@ -161,6 +162,21 @@ export function resolveMobileV2EffectiveTheme(
 /** The shell theme mode for the native appearance: Hi-Vis is dark-based. */
 export function toMobileShellThemeMode(theme: MobileV2ThemeKey): MobileThemeMode {
   return theme === "light" ? "light" : "dark";
+}
+
+/**
+ * System chrome for a V2 theme (#1440), the one mapping for the native status
+ * bar and the web browser bar: icons from the native appearance mode above,
+ * the browser theme-color from the theme's window background.
+ */
+export function toMobileV2SystemChrome(theme: MobileV2ThemeKey): {
+  readonly statusBarStyle: "light" | "dark";
+  readonly webThemeColor: string;
+} {
+  return {
+    statusBarStyle: toMobileShellThemeMode(theme) === "dark" ? "light" : "dark",
+    webThemeColor: MOBILE_V2_THEMES[theme].bg,
+  };
 }
 
 // ---------------------------------------------------------------------------

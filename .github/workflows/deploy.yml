@@ -687,6 +687,7 @@ jobs:
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
           SUPABASE_PROJECT_REF: ${{ inputs.mode != 'dry-run' && vars.SUPABASE_PROJECT_REF || '' }}
           API_GATEWAY_CORS_ALLOW_ORIGINS: ${{ vars.API_GATEWAY_CORS_ALLOW_ORIGINS }}
+          CONSOLE_WEBHOOK_TESTER_ORIGIN: ${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || '' }}
           LABEL_RENDERER_CORS_ALLOW_ORIGINS: ${{ vars.LABEL_RENDERER_CORS_ALLOW_ORIGINS }}
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
@@ -1226,7 +1227,7 @@ jobs:
         run: node scripts/deploy/console-v2-dev.mjs build
       - &console-v2-chromium
         name: Install lockfile-selected Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+        uses: ./.github/actions/ci-chromium-dependencies
       - &console-v2-deploy
         name: Deploy and confirm the exact Worker version
         id: deploy
@@ -1424,16 +1425,21 @@ jobs:
           package-manager-cache: false
       - name: Require scoped DEV preview access
         env:
-          CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' && secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
+          DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' }}
+          DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: ${{ secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
         run: |
-          if [[ "$CONFIGURED" != true ]]; then
-            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' >> "$GITHUB_STEP_SUMMARY"
+          missing=()
+          if [[ "$DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED" != true ]]; then missing+=(DEV_CONSOLE_HEALTH_BYPASS); fi
+          if [[ "$DEV_PORTAL_HEALTH_BYPASS_CONFIGURED" != true ]]; then missing+=(DEV_PORTAL_HEALTH_BYPASS); fi
+          if (( ${#missing[@]} )); then
+            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' \
+              'Missing DEV environment secrets:' "${missing[@]}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
       - name: Install locked dependencies
         run: node scripts/ci-hosted/tasks.cjs install
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium-dependencies
       - name: Verify and open the two DEV preview sessions
         id: previews
         env:
@@ -1873,7 +1879,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium-dependencies
       - name: Run signed-in Console and Portal specs
         id: journeys
         env:
@@ -1910,8 +1916,7 @@ jobs:
       - *console-v2-node
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - *console-v2-chromium
       - name: Verify signed-in staging journeys and the published tracking result
         id: verify-journeys
         env:
