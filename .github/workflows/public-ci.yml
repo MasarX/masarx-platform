@@ -22,7 +22,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: public-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Match the destruction workflow by ref and SHA because GitHub can reuse a queue ref.
+  group: >-
+    public-ci-${{ github.event_name }}-${{
+      github.event_name == 'merge_group' && github.event.merge_group &&
+      github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
+      format('{0}-{1}', github.event.merge_group.head_ref, github.event.merge_group.head_sha) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

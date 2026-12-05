@@ -38,12 +38,51 @@ describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(readyTypes);
-    expect(workflow.on.merge_group.types).toContain('checks_requested');
+    expect(workflow.on.merge_group.types).toEqual(['checks_requested']);
     expect(workflow.on.push).toBeUndefined();
     expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+  });
+
+  test('cancels only the destroyed merge-group tree, including when GitHub reuses its ref', () => {
+    const cancellation = readWorkflow('merge-group-cancellation.yml');
+    expect(cancellation.on).toEqual({ merge_group: { types: ['destroyed'] } });
+    expect(cancellation.permissions).toEqual({});
+    expect(cancellation.concurrency['cancel-in-progress']).toBe(true);
+    expect(Object.keys(cancellation.jobs)).toEqual(['cancellation-signal']);
+    expect(cancellation.jobs['cancellation-signal'].if).toBe('${{ false }}');
+
+    const group = (definition, event_name, event, run_id) => definition.concurrency.group.replace(
+      /\$\{\{([\s\S]*?)\}\}/g,
+      (_match, expression) => runInNewContext(expression, {
+        github: { event_name, event, run_id },
+        format: (template, ...values) => template.replace(/\{(\d+)\}/g, (_token, index) => values[index]),
+      }, { timeout: 1000 }),
+    );
+    // The same queue ref appeared with two SHAs in runs 47353246569 and 47353443712.
+    const old = {
+      head_ref: 'refs/heads/gh-readonly-queue/main/pr-1815-8ad43a3eab3c170eba54d886851a4819f6ec20ea',
+      head_sha: '52681eae7cc27c0d324d862ed0207ad4bb2eff9f',
+    };
+    const reused = { ...old, head_sha: '80c175bd2cd00a424076495e9fdaf68bf1a9dbc8' };
+    const ciKey = merge_group => group(workflow, 'merge_group', { merge_group }, 10);
+    const cancelKey = (reason, merge_group) => group(cancellation, 'merge_group', { reason, merge_group }, 11);
+    expect(cancelKey('invalidated', old)).toBe(ciKey(old));
+    expect(cancelKey('dequeued', old)).toBe(ciKey(old));
+    expect(cancelKey('invalidated', old)).not.toBe(ciKey(reused));
+    expect(cancelKey('invalidated', old)).not.toBe(ciKey({ ...old, head_ref: `${old.head_ref}-other` }));
+    for (const reason of ['merged', 'unknown', undefined]) {
+      expect(cancelKey(reason, old)).toBe('public-ci-merge_group-11');
+    }
+    for (const incomplete of [{ head_ref: old.head_ref }, { head_sha: old.head_sha }, undefined]) {
+      expect(cancelKey('invalidated', incomplete)).toBe('public-ci-merge_group-11');
+      expect(ciKey(incomplete)).toBe('public-ci-merge_group-10');
+    }
+    expect(group(workflow, 'pull_request', { pull_request: { number: 1815 }, merge_group: old }, 12)).toBe('public-ci-pull_request-1815');
+    expect(group(workflow, 'workflow_dispatch', { merge_group: old }, 13)).toBe('public-ci-workflow_dispatch-13');
+    expect(group(workflow, 'schedule', { merge_group: old }, 14)).toBe('public-ci-schedule-14');
   });
 
   test('reports the unqualified base branch for merge-group payloads', () => {
