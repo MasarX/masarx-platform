@@ -102,6 +102,8 @@ create_fixture_network() {
 
 start_local_stack() {
   local settings setting project
+  # The isolated npm environment disables lifecycle hooks that copy shared Edge modules.
+  npm run edge:sync-shared || return
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1

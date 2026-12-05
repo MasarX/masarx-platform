@@ -22,7 +22,10 @@
 BEGIN;
 SELECT plan(9);
 
-DO $do$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $do$
 DECLARE
   v_org_a UUID := gen_random_uuid();
   v_org_b UUID := gen_random_uuid();
@@ -76,15 +79,15 @@ BEGIN
     -- Cannot run cross-org assertions without the table. Emit one
     -- skip-style pass per planned assertion to keep plan(9) honest
     -- and ROLLBACK below.
-    PERFORM pass('cross-org isolation suite: organizations table not present in this test DB - skipping (9 placeholders)');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
+    RETURN NEXT pass('cross-org isolation suite: organizations table not present in this test DB - skipping (9 placeholders)');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
     RETURN;
   END;
 
@@ -95,15 +98,15 @@ BEGIN
            (v_user_b, v_org_b, 'driver');
   EXCEPTION WHEN undefined_table THEN
     -- See comment above - table absent.
-    PERFORM pass('cross-org isolation: membership table absent - emitting skips');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
+    RETURN NEXT pass('cross-org isolation: membership table absent - emitting skips');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
     RETURN;
   END;
 
@@ -116,15 +119,15 @@ BEGIN
     VALUES (v_org_b, v_user_b, 'planned', now(), jsonb_build_object('kind', 'trip', 'leg', 'C-to-D'))
     RETURNING id INTO v_rr_b;
   EXCEPTION WHEN undefined_table OR undefined_column THEN
-    PERFORM pass('cross-org isolation: route_runs not present - emitting skips');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
-    PERFORM pass('skip');
+    RETURN NEXT pass('cross-org isolation: route_runs not present - emitting skips');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
+    RETURN NEXT pass('skip');
     RETURN;
   END;
 
@@ -145,13 +148,13 @@ BEGIN
   SELECT public.resolve_fieldops_trips_v1('driver', '{}'::jsonb) INTO v_trips_b;
 
   -- 1) Tasks RPC returns disjoint sets between orgs.
-  PERFORM ok(
+  RETURN NEXT ok(
     v_tasks_a IS NULL OR v_tasks_b IS NULL OR (v_tasks_a::text <> v_tasks_b::text),
     'tasks: org-A and org-B see different (or both empty) task sets'
   );
 
   -- 2) Trips RPC must scope by org - user-B never sees v_rr_a's id.
-  PERFORM ok(
+  RETURN NEXT ok(
     v_trips_b IS NULL
     OR jsonb_typeof(v_trips_b) <> 'array'
     OR NOT EXISTS (
@@ -163,7 +166,7 @@ BEGIN
   );
 
   -- 3) ...and user-A never sees v_rr_b's id.
-  PERFORM ok(
+  RETURN NEXT ok(
     v_trips_a IS NULL
     OR jsonb_typeof(v_trips_a) <> 'array'
     OR NOT EXISTS (
@@ -177,7 +180,7 @@ BEGIN
   -- 4) Trips RPC at least contains user-A's own row when called as user-A.
   PERFORM set_config('request.jwt.claim.sub', v_user_a::text, true);
   SELECT public.resolve_fieldops_trips_v1('driver', '{}'::jsonb) INTO v_trips_a;
-  PERFORM ok(
+  RETURN NEXT ok(
     v_trips_a IS NULL
     OR jsonb_typeof(v_trips_a) <> 'array'
     OR EXISTS (
@@ -190,7 +193,7 @@ BEGIN
 
   -- 5) Unauthenticated caller (no jwt sub) is rejected for tasks.
   PERFORM set_config('request.jwt.claim.sub', '', true);
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_tasks_v1(''driver'', ''{}''::jsonb)',
     '42501',
     NULL,
@@ -198,7 +201,7 @@ BEGIN
   );
 
   -- 6) Unauthenticated caller is rejected for trips.
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_trips_v1(''driver'', ''{}''::jsonb)',
     '42501',
     NULL,
@@ -206,7 +209,7 @@ BEGIN
   );
 
   -- 7) Unauthenticated caller is rejected for pickups.
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_pickups_v1(''driver'', ''{}''::jsonb)',
     '42501',
     NULL,
@@ -214,7 +217,7 @@ BEGIN
   );
 
   -- 8) Unauthenticated caller is rejected for returns.
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_returns_v1(''driver'', ''{}''::jsonb)',
     '42501',
     NULL,
@@ -222,14 +225,16 @@ BEGIN
   );
 
   -- 9) Unauthenticated caller is rejected for eor.
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_eor_v1(''driver'', ''{}''::jsonb)',
     '42501',
     NULL,
     'eor: unauthenticated raises 42501'
   );
-END
+END;
 $do$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -83,7 +83,10 @@ SELECT is(
   'tenant workflow_binding_defaults resolves tenant default scope'
 );
 
-DO $first_tenant$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $first_tenant$
 DECLARE
   v_tenant_id UUID;
 BEGIN
@@ -92,9 +95,9 @@ BEGIN
    LIMIT 1;
 
   IF v_tenant_id IS NULL THEN
-    PERFORM skip(1, 'first-tenant fixture not present; generic tenant default coverage remains enforced');
+    RETURN NEXT skip(1, 'first-tenant fixture not present; generic tenant default coverage remains enforced');
   ELSE
-    PERFORM ok(
+    RETURN NEXT ok(
       NOT (
         COALESCE(
           public.onboarding_readiness_snapshot_v1(
@@ -109,6 +112,8 @@ BEGIN
   END IF;
 END;
 $first_tenant$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

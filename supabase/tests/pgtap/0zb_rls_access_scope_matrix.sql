@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(39);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org1 UUID := gen_random_uuid();
   v_org2 UUID := gen_random_uuid();
@@ -236,15 +239,15 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_tenant::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org1), 1, 'tenant sees own org');
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org2), 0, 'tenant cannot see other org');
-  PERFORM is((SELECT COUNT(*)::INT FROM clients WHERE id IN (v_client_a, v_client_b)), 2, 'tenant sees org clients');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND organization_id = v_org1), 3, 'tenant sees org shipments');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND organization_id = v_org1), 3, 'tenant sees org shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 3, 'tenant sees org manual review tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 3, 'tenant sees org tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 3, 'tenant sees org task events');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 1, 'tenant sees org task types');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org1), 1, 'tenant sees own org');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org2), 0, 'tenant cannot see other org');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM clients WHERE id IN (v_client_a, v_client_b)), 2, 'tenant sees org clients');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND organization_id = v_org1), 3, 'tenant sees org shipments');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND organization_id = v_org1), 3, 'tenant sees org shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 3, 'tenant sees org manual review tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 3, 'tenant sees org tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 3, 'tenant sees org task events');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 1, 'tenant sees org task types');
 
   EXECUTE 'RESET ROLE';
 
@@ -252,17 +255,17 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_client::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM clients WHERE id = v_client_a), 1, 'client scope sees its client');
-  PERFORM is((SELECT COUNT(*)::INT FROM senders WHERE id IN (v_sender_a1, v_sender_a2, v_sender_2) AND client_id = v_client_a), 2, 'client scope sees its senders');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND client_id = v_client_a), 2, 'client scope sees its shipments');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND client_id = v_client_b), 0, 'client scope cannot see other client shipments');
-  PERFORM is((SELECT COUNT(*)::INT FROM recipients WHERE id IN (v_rec_a1, v_rec_a2, v_rec_b, v_rec_2) AND client_id = v_client_a), 2, 'client scope sees its recipients');
-  PERFORM is((SELECT COUNT(*)::INT FROM recipients WHERE id IN (v_rec_a1, v_rec_a2, v_rec_b, v_rec_2) AND client_id = v_client_b), 0, 'client scope cannot see other client recipients');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND client_id = v_client_a), 2, 'client scope sees its shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 1, 'client scope sees its manual review tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'client scope sees its tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'client scope sees its task events');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 1, 'client scope sees org task types');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM clients WHERE id = v_client_a), 1, 'client scope sees its client');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM senders WHERE id IN (v_sender_a1, v_sender_a2, v_sender_2) AND client_id = v_client_a), 2, 'client scope sees its senders');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND client_id = v_client_a), 2, 'client scope sees its shipments');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND client_id = v_client_b), 0, 'client scope cannot see other client shipments');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM recipients WHERE id IN (v_rec_a1, v_rec_a2, v_rec_b, v_rec_2) AND client_id = v_client_a), 2, 'client scope sees its recipients');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM recipients WHERE id IN (v_rec_a1, v_rec_a2, v_rec_b, v_rec_2) AND client_id = v_client_b), 0, 'client scope cannot see other client recipients');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2) AND client_id = v_client_a), 2, 'client scope sees its shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 1, 'client scope sees its manual review tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'client scope sees its tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'client scope sees its task events');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 1, 'client scope sees org task types');
 
   EXECUTE 'RESET ROLE';
 
@@ -270,18 +273,18 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_sender::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM senders WHERE id = v_sender_a1), 1, 'sender scope sees its sender');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE sender_id = v_sender_a1), 1, 'sender scope sees its shipments');
-  PERFORM is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_rec_a1), 1, 'sender scope sees linked recipient');
-  PERFORM is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_rec_a2), 0, 'sender scope cannot see other sender recipient');
-  PERFORM is((SELECT COUNT(*)::INT FROM addresses WHERE id IN (v_addr_a1_origin, v_addr_a1_dest)), 2, 'sender scope sees linked addresses');
-  PERFORM is((SELECT COUNT(*)::INT FROM addresses WHERE id IN (v_addr_a2_origin, v_addr_a2_dest)), 0, 'sender scope cannot see other sender addresses');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_ship_a1), 1, 'sender scope sees linked shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_ship_a2), 0, 'sender scope cannot see other sender shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 1, 'sender scope sees its manual review tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'sender scope sees its tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'sender scope sees its task events');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 1, 'sender scope sees org task types');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM senders WHERE id = v_sender_a1), 1, 'sender scope sees its sender');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE sender_id = v_sender_a1), 1, 'sender scope sees its shipments');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_rec_a1), 1, 'sender scope sees linked recipient');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_rec_a2), 0, 'sender scope cannot see other sender recipient');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM addresses WHERE id IN (v_addr_a1_origin, v_addr_a1_dest)), 2, 'sender scope sees linked addresses');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM addresses WHERE id IN (v_addr_a2_origin, v_addr_a2_dest)), 0, 'sender scope cannot see other sender addresses');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_ship_a1), 1, 'sender scope sees linked shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_ship_a2), 0, 'sender scope cannot see other sender shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 1, 'sender scope sees its manual review tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'sender scope sees its tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 1, 'sender scope sees its task events');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 1, 'sender scope sees org task types');
 
   EXECUTE 'RESET ROLE';
 
@@ -289,16 +292,19 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_platform::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id IN (v_org1, v_org2)), 2, 'platform sees all orgs');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2)), 4, 'platform sees all seeded shipments');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2)), 4, 'platform sees all shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 4, 'platform sees all manual review tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 4, 'platform sees all seeded tasks');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 4, 'platform sees all task events');
-  PERFORM is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 2, 'platform sees all task types');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id IN (v_org1, v_org2)), 2, 'platform sees all orgs');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2)), 4, 'platform sees all seeded shipments');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id IN (v_ship_a1, v_ship_a2, v_ship_b, v_ship_2)), 4, 'platform sees all shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM manual_review_tasks WHERE id IN (v_task_a1, v_task_b, v_task_org_only, v_task_2)), 4, 'platform sees all manual review tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM tasks WHERE id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 4, 'platform sees all seeded tasks');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_events WHERE task_id IN (v_task_ssot_a1, v_task_ssot_b, v_task_ssot_org_only, v_task_ssot_2)), 4, 'platform sees all task events');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM task_types WHERE id IN (v_task_type_org1, v_task_type_org2)), 2, 'platform sees all task types');
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;
