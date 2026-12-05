@@ -12,9 +12,10 @@ jest.mock("@masarx/auth", () => ({
 }));
 jest.mock("server-only", () => ({}));
 jest.mock("@masarx/auth/server", () => ({ createServerReachableFetch: () => undefined }));
-jest.mock("@masarx/config", () => ({ getPublicConfig: () => ({ supabaseUrl: "https://auth.example.test", supabaseAnonKey: "public-key" }) }));
+jest.mock("@masarx/config", () => ({ getPublicConfig: () => ({ supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL || "https://auth.example.test", supabaseAnonKey: "public-key" }) }));
 jest.mock("@supabase/supabase-js", () => ({ createClient }));
 import { POST } from "../../apps/console/app/api/tenant-user-invite/route";
+import { inviteCallbackRefusalCases } from "./fixtures/tenant-user-invite-callback";
 import { createHash } from "node:crypto";
 
 const requestId = "1282d522-ea52-44c7-a870-c958cd087f80";
@@ -198,6 +199,36 @@ describe("tenant user invite route (fake provider only)", () => {
       expect(providerRpc).not.toHaveBeenCalled();
       expect(resetPasswordForEmail).not.toHaveBeenCalled();
     });
+
+  describe("disposable CI callback", () => {
+    const savedEnv = process.env;
+    const origin = "http://127.0.0.1:5175";
+
+    beforeEach(() => {
+      process.env = { ...savedEnv, DEPLOY_ENV: "ci", GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted",
+        CI_INVITE_CALLBACK_ORIGIN: origin, CONSOLE_BASE_URL: origin, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" };
+      delete process.env.SUPABASE_INTERNAL_URL;
+    });
+
+    afterEach(() => { process.env = savedEnv; });
+
+    test("uses the configured loopback origin for the mailbox link", async () => {
+      expect((await POST(request())).status).toBe(202);
+      const acceptance = new URL(resetPasswordForEmail.mock.calls[0][1].redirectTo);
+      expect(acceptance.origin + acceptance.pathname).toBe(origin + "/auth/invite-confirm");
+      expect(acceptance.searchParams.get("request_id")).toBe(requestId);
+    });
+
+    test.each(inviteCallbackRefusalCases)("refuses %s=%s before dispatch, account creation or email", async (key, value) => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+      expect((await POST(request())).status).toBe(503);
+      expect(userRpc).toHaveBeenCalledTimes(1);
+      expect(createClient).not.toHaveBeenCalled();
+      expect(createUser).not.toHaveBeenCalled();
+      expect(resetPasswordForEmail).not.toHaveBeenCalled();
+    });
+  });
 
   test.each([["/console", "/auth/invite-confirm"], ["/portal", "/auth/invite-confirm"]])(
     "uses the house app base %s and excludes configured URL path/query/hash", async (base, expectedPath) => {

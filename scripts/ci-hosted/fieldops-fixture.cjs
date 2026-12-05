@@ -53,7 +53,7 @@ async function createFieldOpsAccount(service, fullName) {
   return { id: data.user.id, fullName, email, password };
 }
 
-async function seed(db, values, stage) {
+async function seed(db, values, stage, browser) {
   const { createClient } = require('@supabase/supabase-js');
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
@@ -67,16 +67,18 @@ async function seed(db, values, stage) {
   });
   stage('create generated Auth accounts');
   const drivers = [];
-  for (const label of ['A', 'B']) {
+  for (const label of browser ? ['A', 'B', 'Failed Delivery'] : ['A', 'B']) {
     drivers.push(await createFieldOpsAccount(service, 'Synthetic Driver ' + label));
   }
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
   const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
   assert.equal(actors.driverUserId, drivers[0].id);
-  await createUser(db, organizationId, drivers[1].email, {
-    id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
-  });
+  for (const driver of drivers.slice(1)) {
+    await createUser(db, organizationId, driver.email, {
+      id: driver.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: driver.fullName,
+    });
+  }
   stage('seed generated warehouse operator');
   const loader = await createFieldOpsAccount(service, 'Synthetic Loader');
   loader.bay = 'CI-BAY-' + randomUUID().slice(0, 8).toUpperCase();
@@ -138,24 +140,28 @@ async function seed(db, values, stage) {
   );
   assert.equal(modeCount, 1);
 
-  stage('seed generated rider role');
-  const rider = await createFieldOpsAccount(service, 'Synthetic Rider');
-  await createUser(db, organizationId, rider.email, {
-    id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
-  });
-  const { rowCount: riderAssignments } = await db.query(
-    `WITH role AS (
-       INSERT INTO public.rbac_roles (organization_id, key, name)
-       VALUES ($1, 'rider', 'Rider')
-       RETURNING id
-     )
-     INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
-     SELECT $1, $2, id, $3 FROM role`,
-    [organizationId, rider.id, operatorUserId],
-  );
-  assert.equal(riderAssignments, 1);
+  let rider;
+  if (browser) {
+    stage('seed generated rider role');
+    rider = await createFieldOpsAccount(service, 'Synthetic Rider');
+    await createUser(db, organizationId, rider.email, {
+      id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
+    });
+    const { rowCount: riderAssignments } = await db.query(
+      `WITH role AS (
+         INSERT INTO public.rbac_roles (organization_id, key, name)
+         VALUES ($1, 'rider', 'Rider')
+         RETURNING id
+       )
+       INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+       SELECT $1, $2, id, $3 FROM role`,
+      [organizationId, rider.id, operatorUserId],
+    );
+    assert.equal(riderAssignments, 1);
+  }
 
-  for (const [index, driver] of [...drivers, rider].entries()) {
+  const assignedDrivers = rider ? [...drivers, rider] : drivers;
+  for (const [index, driver] of assignedDrivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
@@ -215,7 +221,7 @@ async function seed(db, values, stage) {
       driver.recipientOtp = recipientOtp;
     }
   }
-  stage('verify effective stop parcel scan policy for both drivers');
+  stage('verify effective stop parcel scan policy for each generated driver');
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
     const { rows: [resolved] } = await db.query(
@@ -227,7 +233,8 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, loader, policies, handoverMode, rider };
+  const [driverA, driverB, failedDeliveryDriver] = drivers;
+  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode, failedDeliveryDriver, rider };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
@@ -332,7 +339,8 @@ async function main() {
     await db.query('BEGIN');
     if (command === 'seed') {
       assert(!fs.existsSync(file), 'FieldOps fixture already exists');
-      const fixture = await seed(db, values, value => { stage = value; });
+      assert(mode === undefined || mode === 'browser');
+      const fixture = await seed(db, values, value => { stage = value; }, mode === 'browser');
       stage = 'commit generated fixtures';
       await db.query('COMMIT');
       fs.writeFileSync(file, JSON.stringify(fixture), { mode: 0o600, flag: 'wx' });

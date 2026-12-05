@@ -37,6 +37,10 @@ def set_draft(node_id, draft):
 def refresh(repo, pr, base, park):
     path = f"{repo}/pulls/{pr}"
     pull = github.api(path)
+    if pull.get("auto_merge"):
+        raise RuntimeError(f"#{pr} disable auto-merge before refreshing the merge ref")
+    if pull["head"]["ref"] == park:
+        raise RuntimeError(f"#{pr} park branch {park} matches the PR head branch")
     if pull["state"] != "open" or pull["draft"] or pull["base"]["ref"] != base:
         print(f"#{pr} SKIP expected an open, ready PR targeting {base}")
         return
@@ -79,10 +83,26 @@ def self_check():
     from unittest.mock import patch
 
     path = "repos/example/project/pulls/5"
-    ready = {"state": "open", "draft": False, "base": {"ref": "main"}, "head": {"sha": "original"}}
+    ready = {
+        "state": "open", "draft": False, "auto_merge": None,
+        "base": {"ref": "main"}, "head": {"ref": "topic", "sha": "original"},
+    }
     with patch.object(github, "api", return_value={**ready, "draft": True}) as lookup:
         refresh("repos/example/project", 5, "main", "park")
         lookup.assert_called_once_with(path)
+
+    for pull, reason in (
+        ({**ready, "auto_merge": {"merge_method": "squash"}}, "disable auto-merge"),
+        ({**ready, "head": {**ready["head"], "ref": "park"}}, "matches the PR head branch"),
+    ):
+        with patch.object(github, "api", return_value=pull) as lookup:
+            try:
+                refresh("repos/example/project", 5, "main", "park")
+            except RuntimeError as error:
+                assert reason in str(error), str(error)
+                lookup.assert_called_once_with(path)
+            else:
+                raise AssertionError(f"Expected refresh to refuse: {reason}")
 
     parked = {"base": {"ref": "park"}}
     with patch.object(github, "api", side_effect=[ready, parked, parked, ready]) as request:

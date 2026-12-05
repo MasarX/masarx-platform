@@ -21,7 +21,7 @@ CI = "./.github/workflows/public-ci.yml"
 DEV = "./.github/workflows/deploy.yml"
 CODEQL = "./.github/workflows/codeql.yml"
 DEPLOY_FAILURE = "./.github/workflows/dev-deploy-bug.yml"
-MERGE_GROUP = {"buildWorkflow": CI, "workflows": {CI: 17, CODEQL: 2}, "perBuild": 19}
+MERGE_GROUP = {"buildWorkflow": CI, "workflows": {CI: 16, CODEQL: 2}, "perBuild": 18}
 RESERVE = {DEV: 5, "./.github/workflows/main-fast-guard.yml": 4, CODEQL: 2,
            "./.github/workflows/warm-ci-npm-cache.yml": 2, DEPLOY_FAILURE: 1}
 
@@ -49,57 +49,57 @@ class AdmissionTest(unittest.TestCase):
     def test_light_pull_request_fits_idle_pool(self):
         for builds in (1, 2):
             with self.subTest(builds=builds):
-                self.assertEqual(self.projected([], 10, builds=builds), 29)
+                self.assertEqual(self.projected([], 10, builds=builds), 28)
                 projected = self.projected([], 11, builds=builds)
-                self.assertEqual(projected, 30)
+                self.assertEqual(projected, 29)
                 self.assertLessEqual(projected, 55)
 
     def test_running_builds_reserve_one_more_up_to_concurrency(self):
         group = {**PR, "workflow": CI, "event": "merge_group", "running": 12}
         second = {**group, "running": 0}
-        self.assertEqual(self.projected([group], 11, builds=2), 63)
-        self.assertEqual(self.projected([group, second], 11, builds=2), 63)
-        self.assertEqual(self.projected([group, second], 11, builds=3), 82)
+        self.assertEqual(self.projected([group], 11, builds=2), 61)
+        self.assertEqual(self.projected([group, second], 11, builds=2), 61)
+        self.assertEqual(self.projected([group, second], 11, builds=3), 79)
         self.assertGreater(self.projected([group], 11, builds=2), 55)
 
     def test_only_a_main_push_wave_member_activates_the_push_reserve(self):
         push = {**PR, "workflow": DEV, "event": "push", "branch": "main", "running": 0}
         downstream = {**push, "event": "workflow_run", "workflow": DEPLOY_FAILURE, "running": 1}
-        self.assertEqual(self.projected([push], 0, builds=2), 33)
-        self.assertEqual(self.projected([downstream], 0, builds=2), 33)
-        self.assertEqual(self.projected([{**push, "branch": "topic", "running": 1}], 0), 20)
-        self.assertEqual(self.projected([{**push, "workflow": "unrelated", "running": 1}], 0), 20)
-        self.assertEqual(self.projected([{**push, "repository": "example/other", "running": 1}], 0), 20)
+        self.assertEqual(self.projected([push], 0, builds=2), 32)
+        self.assertEqual(self.projected([downstream], 0, builds=2), 32)
+        self.assertEqual(self.projected([{**push, "branch": "topic", "running": 1}], 0), 19)
+        self.assertEqual(self.projected([{**push, "workflow": "unrelated", "running": 1}], 0), 19)
+        self.assertEqual(self.projected([{**push, "repository": "example/other", "running": 1}], 0), 19)
 
     def test_at_and_over_cap_with_running_jobs_and_reserve_in_use(self):
         other = {**PR, "workflow": CI, "running": 3}
         group = {**PR, "workflow": CI, "event": "merge_group", "running": 12}
         dev = {**PR, "workflow": DEV, "event": "push", "branch": "main", "running": 5}
         different_repository = {**group, "repository": "example/other", "running": 1}
-        self.assertEqual(self.projected([other], 7), 29)
-        self.assertEqual(self.projected([other, group, dev], 19), 55)
-        self.assertEqual(self.projected([other, group, dev], 20), 56)
-        self.assertGreater(self.projected([other, group, dev, different_repository], 20), 56)
-        self.assertGreater(self.projected([group], 20, outstanding=4), 56)
+        self.assertEqual(self.projected([other], 7), 28)
+        self.assertEqual(self.projected([other, group, dev], 20), 55)
+        self.assertEqual(self.projected([other, group, dev], 21), 56)
+        self.assertGreater(self.projected([other, group, dev, different_repository], 21), 56)
+        self.assertGreater(self.projected([group], 21, outstanding=4), 56)
 
     def test_same_workflow_has_independent_merge_group_and_main_push_reserves(self):
         build = {**PR, "workflow": CI, "event": "merge_group", "running": 12}
         group = {**build, "workflow": CODEQL, "running": 1}
         push = {**PR, "workflow": CODEQL, "event": "push", "branch": "main", "running": 1}
-        self.assertEqual(self.projected([build, group, push], 0), 33)
-        self.assertEqual(self.projected([build, {**group, "running": 3}, push], 0), 34)
-        self.assertEqual(self.projected([build, group, {**push, "running": 3}], 0), 34)
-        self.assertEqual(self.projected([build, group, {**push, "branch": "topic"}], 0), 34)
+        self.assertEqual(self.projected([build, group, push], 0), 32)
+        self.assertEqual(self.projected([build, {**group, "running": 3}, push], 0), 33)
+        self.assertEqual(self.projected([build, group, {**push, "running": 3}], 0), 33)
+        self.assertEqual(self.projected([build, group, {**push, "branch": "topic"}], 0), 33)
 
     def test_codeql_draws_from_its_own_merge_group_reserve(self):
         group = {**PR, "workflow": CODEQL, "event": "merge_group", "running": 2}
         push = {**PR, "workflow": CODEQL, "event": "push", "branch": "main", "running": 2}
-        self.assertEqual(self.projected([group, push], 0), 33)
-        self.assertEqual(self.projected([{**group, "running": 3}, push], 0), 34)
+        self.assertEqual(self.projected([group, push], 0), 32)
+        self.assertEqual(self.projected([{**group, "running": 3}, push], 0), 33)
         second = {**group, "running": 1}
-        self.assertEqual(self.projected([group, second, push], 0, builds=2), 34)
+        self.assertEqual(self.projected([group, second, push], 0, builds=2), 33)
         builds = [{**group, "workflow": CI, "running": jobs} for jobs in (12, 0)]
-        self.assertEqual(self.projected([*builds, group, second, push], 0, builds=2), 52)
+        self.assertEqual(self.projected([*builds, group, second, push], 0, builds=2), 50)
 
     def test_invalid_cap(self):
         for invalid in (None, "", "0", "-1", "1.5", "+1", " 55", "5e1", 55, "５５"):
@@ -132,7 +132,7 @@ class AdmissionTest(unittest.TestCase):
         run = {**PR, "id": 12, "attempt": 1, "workflow": CI, "created": 101, "running": 6}
         self.assertEqual(gate.reservation_load([entry], [], 101), (11, [entry]))
         self.assertEqual(gate.reservation_load([entry], [run], 102), (5, [entry]))
-        self.assertEqual(self.projected([run], 0, outstanding=5), 30)
+        self.assertEqual(self.projected([run], 0, outstanding=5), 29)
         self.assertEqual(gate.reservation_load([entry], [], 100 + gate.LAUNCH_SECONDS), (0, []))
         self.assertEqual(gate.reservation_load([entry], [run], 300), (5, [entry]))
         self.assertEqual(gate.reservation_load([entry, entry], [run], 102)[0], 16)

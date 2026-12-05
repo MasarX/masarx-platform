@@ -15,6 +15,7 @@ const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
+const { readDisposableInviteCallback } = require('../../apps/shared/tenant-user-invite-origin');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
 const downloadSigner = 'ui-resource-download';
@@ -58,6 +59,25 @@ async function stop(workdir) {
   }
   fs.rmSync(workdir, { recursive: true });
   console.log('Disposable backend teardown: PASS');
+}
+
+function disposableAuthConfig(workdir, jwtSecret) {
+  const callback = readDisposableInviteCallback();
+  const auth = [
+    'site_url = ' + JSON.stringify(callback?.origin ?? 'http://127.0.0.1:8081'),
+    'jwt_secret = ' + JSON.stringify(jwtSecret),
+  ];
+  if (!callback) return auth;
+
+  const templatePath = 'supabase/templates/recovery.html';
+  const template = fs.readFileSync(templatePath, 'utf8');
+  const marker = '{{ $ciInviteCallback := "" }}';
+  assert.equal(template.split(marker).length, 2, 'Missing or ambiguous CI invite callback in recovery template');
+  const destination = path.join(workdir, templatePath);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, template.replace(marker, '{{ $ciInviteCallback := ' + JSON.stringify(callback.href) + ' }}'),
+    { mode: 0o600, flag: 'wx' });
+  return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
 async function start(workdir, withDownloadSigner) {
@@ -114,7 +134,7 @@ async function start(workdir, withDownloadSigner) {
     } : {};
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
-      'site_url = "http://127.0.0.1:8081"', `jwt_secret = "${jwtSecret}"`,
+      ...disposableAuthConfig(workdir, jwtSecret),
       ...(withDownloadSigner ? [
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
         '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
@@ -232,7 +252,8 @@ async function main() {
   else throw new ClassifiedFailure('Expected start [--download-signer] or stop', 'expected start [--download-signer] or stop');
 }
 
-main().catch(error => {
+module.exports = { disposableAuthConfig };
+if (require.main === module) main().catch(error => {
   const command = process.argv[2];
   const step = command === 'start' || command === 'stop' ? command : 'command';
   console.error(describeFailure(step, error));
