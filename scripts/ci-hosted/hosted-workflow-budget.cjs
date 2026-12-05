@@ -101,12 +101,68 @@ function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded =
   });
 }
 
-// Keep the same YAML parser for CI checks and workstation admission.
+function loadWithPython(options) {
+  const args = ['-I', '-c', String.raw`
+import glob
+import json
+from pathlib import Path
+import re
+import sys
+import tarfile
+
+import yaml
+
+
+class WorkflowLoader(yaml.SafeLoader):
+    # GitHub Actions uses on as a string key. Keep only true/false as booleans.
+    yaml_implicit_resolvers = {
+        first: [(tag, pattern) for tag, pattern in resolvers if tag != "tag:yaml.org,2002:bool"]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+
+
+WorkflowLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool", re.compile(r"^(?:true|false)$", re.IGNORECASE), "tTfF"
+)
+WorkflowLoader.add_constructor(
+    "tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_yaml_timestamp(node).isoformat()
+)
+
+
+def workflow(file, source):
+    parsed = yaml.load(source, Loader=WorkflowLoader)
+    return "./" + file, {"name": parsed.get("name"), "on": parsed["on"], "jobs": parsed["jobs"]}
+
+
+def disk_workflows():
+    for extension in ("yml", "yaml"):
+        for file in sorted(map(Path, glob.glob(f".github/workflows/*.{extension}"))):
+            yield workflow(file.as_posix(), file.read_bytes())
+
+
+def archived_workflows():
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+        for member in archive:
+            if member.isfile() and re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", member.name):
+                yield workflow(member.name, archive.extractfile(member).read())
+
+
+json.dump(dict(archived_workflows() if len(sys.argv) > 1 else disk_workflows()), sys.stdout, allow_nan=False)
+`, ...(options.input === undefined ? [] : ['archive'])];
+  try {
+    return execFileSync('python3', args, options);
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'ENOENT') throw error;
+    return execFileSync('python', args, options);
+  }
+}
+
 function loadHostedWorkflows(root, sha) {
   const input = sha ? execFileSync('git', ['archive', '--format=tar', sha, '.github/workflows'], {
     cwd: root, timeout: 5000,
   }) : undefined;
-  const workflows = JSON.parse(execFileSync('ruby', [
+  const options = { cwd: root, input, encoding: 'utf8', timeout: 5000 };
+  const rubyArgs = [
     '-rjson', '-ryaml', '-rstringio', '-rrubygems/package', '-e', `
       def workflow(file, text)
         parsed = YAML.safe_load(text, aliases: true)
@@ -125,7 +181,15 @@ function loadHostedWorkflows(root, sha) {
       end
       print JSON.generate(entries.to_h)
     `, ...(sha ? [sha] : []),
-  ], { cwd: root, input, encoding: 'utf8', timeout: 5000 }));
+  ];
+  let output;
+  try {
+    output = execFileSync('ruby', rubyArgs, options);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    output = loadWithPython(options);
+  }
+  const workflows = JSON.parse(output);
   if (!Object.keys(workflows).length) throw new Error('No workflow definitions found');
   return workflows;
 }
@@ -197,18 +261,19 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
 }
 
 if (require.main === module) {
-  const [sha, reserveSha, event, file] = process.argv.slice(2);
-  if (![sha, reserveSha].every(value => /^[a-f0-9]{40}$/.test(value ?? '')) ||
-      (file && !/^[\w.-]+\.ya?ml$/.test(file))) {
+  const args = process.argv.slice(2);
+  const [sha, reserveSha, event, file] = args;
+  if (args.length && (![sha, reserveSha].every(value => /^[a-f0-9]{40}$/.test(value ?? '')) ||
+      !event || (file && !/^[\w.-]+\.ya?ml$/.test(file)))) {
     throw new Error('Expected candidate SHA, default-branch SHA, event and optional workflow filename');
   }
   const workflows = loadHostedWorkflows(process.cwd(), sha);
   const reserveRoot = process.env.HOSTED_RUNNER_RESERVE_SOURCE_DIR || process.cwd();
-  const reserve = sha === reserveSha && reserveRoot === process.cwd()
+  const reserve = !sha || (sha === reserveSha && reserveRoot === process.cwd())
     ? workflows : loadHostedWorkflows(reserveRoot, reserveSha);
-  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event, file)));
+  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file)));
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 };
