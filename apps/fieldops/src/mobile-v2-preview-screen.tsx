@@ -445,6 +445,7 @@ import {
   useFieldopsLatestIncidentRpc,
   useFieldopsLatestDamageHoldRpc,
   useFieldopsSubmitHoldDecisionMutation,
+  useFieldopsSubmitSupervisorDecisionMutation,
   useFieldopsSubmitIncidentMutation,
   useFieldopsSubmitDamageHoldMutation,
   useFieldopsSubmitRescheduleMutation,
@@ -519,6 +520,7 @@ import {
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
 import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
+import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -649,6 +651,7 @@ const EMPTY_MOBILE_V2_SUPERVISOR_QUEUE: MobileV2SupervisorQueueEnvelope = Object
   supervisorName: "",
   queue: Object.freeze([]),
   activeId: "",
+  canDecide: false,
 });
 const MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET = "fieldops-evidence";
 
@@ -1656,9 +1659,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const riderTodayRpc = useFieldopsRiderTodayRpc({ fallback: MOBILE_V2_PREVIEW_RIDER_TODAY });
   const liveRiderToday = riderTodayRpc.data ?? EMPTY_MOBILE_V2_RIDER_TODAY;
   const supervisorQueueRpc = useFieldopsSupervisorQueueRpc({
-    fallback: MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE,
+    fallback: { ...MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE, canDecide: false },
   });
+  const supervisorDecision = useFieldopsSubmitSupervisorDecisionMutation();
   const liveSupervisorQueue = supervisorQueueRpc.data ?? EMPTY_MOBILE_V2_SUPERVISOR_QUEUE;
+  const canDecideSupervisorApprovals = !isShowcase && supervisorQueueRpc.isSuccess && liveSupervisorQueue.canDecide;
+  const supervisorPendingCount = formatNumber(STATIC_NUMERAL_SYSTEM, liveSupervisorQueue.queue.length, localeCode);
   const [supervisorActiveId, setSupervisorActiveId] = React.useState<string | null>(null);
 
   // E3 fix: shell-chrome identity (drawer header + More screen) is
@@ -4364,7 +4370,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                                 : activeTabId === "mobile-rider-today"
                                                   ? (riderTodayRpc.data === undefined ? "" : `Hello, ${liveRiderToday.greetingName}`)
                                                   : activeTabId === "mobile-supervisor-today"
-                                                    ? "Approvals"
+                                                    ? strings.supervisorQueue.title
                                                     // Design ScrTasks (flow-tasks.jsx:486-490) renders the
                                                     // ACTIVE task-view name in the app bar (F8/F10): the
                                                     // emoji + name are the saved-view picker; titleEmoji +
@@ -4507,7 +4513,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                               .filter((seg) => seg.length > 0)
                                               .join(" · "))
                                           : activeTabId === "mobile-supervisor-today"
-                                            ? (supervisorQueueRpc.data === undefined ? "" : [`${liveSupervisorQueue.queue.length} pending`, liveSupervisorQueue.supervisorName]
+                                            ? (supervisorQueueRpc.data === undefined ? "" : [strings.supervisorQueue.pending.replace("{count}", supervisorPendingCount), liveSupervisorQueue.supervisorName]
                                                 .filter((seg) => seg.length > 0)
                                                 .join(" · "))
                                             : `${ctx.theme.name} · ${activeRole}`
@@ -4705,7 +4711,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             // F1: supervisor-home right chip — pending-approvals count.
             supervisorQueueRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="alert" dense>
-              {String(liveSupervisorQueue.queue.length)}
+              {supervisorPendingCount}
             </FxChip>
             )
           ) : (
@@ -4929,47 +4935,40 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             />
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-supervisor-today" ? (
-          // F1 fix: the supervisor "Home" tab renders the REAL approvals
-          // queue (resolver-backed via useFieldopsSupervisorQueueRpc).
-          (() => {
-            const activeId =
-              supervisorActiveId !== null
-              && liveSupervisorQueue.queue.some((q) => q.id === supervisorActiveId)
-                ? supervisorActiveId
-                : (liveSupervisorQueue.queue[0]?.id ?? liveSupervisorQueue.activeId);
-            // Supervisor decisions need a supervisor-decision write RPC
-            // (not in the V2 RPC pack). Approve/clarify/reject therefore
-            // surface honest "staged" guidance — NO fabricated success
-            // and the queue is not mutated as if a write landed.
-            const stageDecision = (verb: string): void => {
-              setToast({
-                id: `sv-${Date.now()}`,
-                message: `${verb} is not available yet`,
-                kind: "info",
-              });
-            };
-            return (
-              <MobileV2ListStateView
-                theme={ctx.theme}
-                locale={ctx.locale}
-                isLoading={isMobileV2ListLoading(supervisorQueueRpc)}
-                isError={supervisorQueueRpc.isError}
-                errorMessage={formatMobileV2UserError(supervisorQueueRpc.error, "Unable to load supervisor queue")}
-                onRetry={() => { void supervisorQueueRpc.refetch(); }}
-              >
-                <MobileV2SupervisorScreen
-                  theme={ctx.theme}
-                  supervisorName={liveSupervisorQueue.supervisorName}
-                  queue={liveSupervisorQueue.queue}
-                  activeId={activeId}
-                  onSelectItem={setSupervisorActiveId}
-                  onApprove={() => stageDecision("Approving an item")}
-                  onClarify={() => stageDecision("Requesting clarification")}
-                  onReject={() => stageDecision("Rejecting an item")}
-                />
-              </MobileV2ListStateView>
-            );
-          })()
+          <MobileV2ListStateView
+            theme={ctx.theme}
+            locale={ctx.locale}
+            isLoading={isMobileV2ListLoading(supervisorQueueRpc)}
+            isError={supervisorQueueRpc.isError && supervisorQueueRpc.data === undefined}
+            errorMessage={strings.supervisorQueue.loadFailed}
+            onRetry={() => { void supervisorQueueRpc.refetch(); }}
+          >
+            <MobileV2SupervisorScreen
+              theme={ctx.theme}
+              locale={ctx.locale}
+              supervisorName={liveSupervisorQueue.supervisorName}
+              queue={liveSupervisorQueue.queue}
+              activeId={supervisorActiveId ?? liveSupervisorQueue.activeId}
+              onSelectItem={setSupervisorActiveId}
+              showDemoActions={isShowcase}
+              onRefresh={async () => (await supervisorQueueRpc.refetch()).isSuccess}
+              onDecide={canDecideSupervisorApprovals ? async (itemId, action, reason, requestKey) => {
+                await supervisorDecision.mutateAsync({
+                  p_item_id: itemId,
+                  p_action: action,
+                  p_reason: reason,
+                  p_idempotency_key: requestKey,
+                });
+                const [queue] = await Promise.all([
+                  supervisorQueueRpc.refetch(),
+                  itemId.startsWith("run:") ? tasksRpc.refetch() : undefined,
+                ]);
+                if (!queue.isSuccess) return false;
+                const item = queue.data.queue.find((entry) => entry.id === itemId);
+                return action === "clarify" || action === "answer" ? item?.reviewState === action : item === undefined;
+              } : undefined}
+            />
+          </MobileV2ListStateView>
         ) : activeTabId === "mobile-trip-nav" ? (
           (() => {
             const tr = liveTrips.find((x) => x.id === activeTripId) ?? liveTrips[0];
