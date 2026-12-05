@@ -19,6 +19,8 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
   FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
   FIELDOPS_ANDROID_SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
@@ -357,7 +359,7 @@ jobs:
             node scripts/ci-hosted/disposable-backend.cjs start &&
             node scripts/ci-hosted/fieldops-fixture.cjs seed &&
             node scripts/ci-hosted/fieldops-fixture.cjs attestation off &&
-            node scripts/ci-hosted/fieldops-fixture.cjs onboard
+            node scripts/ci-hosted/fieldops-fixture.cjs onboard a
           ) || backend_status=$?
 
           wait "$boot_pid" || {

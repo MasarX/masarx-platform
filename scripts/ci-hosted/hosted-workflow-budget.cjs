@@ -116,11 +116,12 @@ function workflowEvents(on) {
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
+const buildWorkflow = workflowPath('public-ci');
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
-  [workflowPath('public-ci')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
+  [workflowPath('main-fast-guard')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 
@@ -138,8 +139,11 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     .filter(([, workflow]) => workflowEvents(workflow.on).includes('merge_group'))
     .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
   const mergeGroupWidths = Object.values(mergeGroupWorkflows);
-  if (!mergeGroupWidths.length) throw new Error('No workflow matches the merge_group event');
+  if (!Object.hasOwn(mergeGroupWorkflows, buildWorkflow)) {
+    throw new Error('The queue build workflow must match the merge_group event');
+  }
   const mergeGroup = {
+    buildWorkflow,
     workflows: mergeGroupWorkflows,
     perBuild: mergeGroupWidths.reduce((total, jobs) => total + jobs, 0),
   };
