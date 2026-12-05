@@ -87,10 +87,13 @@ export function MobileV2StopParcelScanSheet(
   const lastCameraScan = React.useRef<{ data: string; at: number } | null>(null);
 
   // #678/#1892: reset local input/mode state when opening or switching targets
-  // without remounting MobileV2BottomSheet.
+  // without remounting MobileV2BottomSheet. Never reset while closing so an
+  // active 200 ms exit slide does not flip mode or steal focus back.
   React.useEffect(() => {
+    if (!props.visible) return;
     scannerTextRef.current = "";
     lastCameraScan.current = null;
+    scannerInputRef.current?.clear();
     setScannerText("");
     setManualCode("");
     setPickedReason(null);
@@ -237,9 +240,10 @@ export function MobileV2StopParcelScanSheet(
                   : (scannerTextRef.current || scannerText);
                 submit(raw, "scanner");
                 scannerTextRef.current = "";
+                scannerInputRef.current?.clear();
                 setScannerText("");
               }}
-              autoFocus
+              autoFocus={props.visible}
               blurOnSubmit={false}
               showSoftInputOnFocus={false}
               autoCapitalize="none"

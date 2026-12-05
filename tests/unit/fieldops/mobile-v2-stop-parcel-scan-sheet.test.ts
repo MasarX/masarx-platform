@@ -4,7 +4,7 @@
 // reset target state via sessionKey without remounting MobileV2BottomSheet.
 import * as React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Animated } from "react-native";
 
 import { MobileV2BottomSheet } from "../../../apps/fieldops/src/mobile-v2-bottom-sheet";
 import {
@@ -37,9 +37,31 @@ jest.mock("react-native-svg", () => {
 
 const theme = MOBILE_V2_THEMES.hivis;
 
-function mockReducedMotionOn(): void {
-  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+function mockReducedMotion(enabled: boolean): void {
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(enabled);
   jest.spyOn(AccessibilityInfo, "addEventListener").mockReturnValue({ remove: () => undefined } as never);
+}
+
+function mockReducedMotionOn(): void {
+  mockReducedMotion(true);
+}
+
+type EndCallback = (result: { finished: boolean }) => void;
+
+function mockAnimatedSlides(): Array<{ end?: EndCallback }> {
+  const slides: Array<{ end?: EndCallback }> = [];
+  jest.spyOn(Animated, "timing").mockImplementation((() => {
+    const slide: { end?: EndCallback } = {};
+    slides.push(slide);
+    return {
+      start: (end?: EndCallback) => {
+        slide.end = end;
+      },
+      stop: () => undefined,
+      reset: () => undefined,
+    };
+  }) as never);
+  return slides;
 }
 
 function scanSheetHost(overrides: Partial<MobileV2StopParcelScanSheetProps> & { visible: boolean }): React.ReactElement {
@@ -156,6 +178,7 @@ describe("MobileV2StopParcelScanSheet scanner focus and submit (#1892)", () => {
     scanner.value = "MX-PKP-1892";
     fireEvent.keyDown(scanner, { key: "Enter", code: "Enter", keyCode: 13 });
     expect(onBarcode).toHaveBeenCalledWith("MX-PKP-1892", "scanner", undefined);
+    expect(scanner.value).toBe("");
   });
 
   test("falls back to typed state and resets local mode/code when sessionKey switches to manual entry", async () => {
@@ -180,5 +203,63 @@ describe("MobileV2StopParcelScanSheet scanner focus and submit (#1892)", () => {
       onBarcode,
     }));
     expect(screen.getByTestId("mobile-v2-stop-scan-manual-code")).toBeTruthy();
+  });
+
+  test("with normal motion, closing manual_entry keeps focus on opener through exit and unmount", async () => {
+    mockReducedMotion(false);
+    const slides = mockAnimatedSlides();
+    const onBarcode = jest.fn();
+    const view = render(scanSheetHost({ visible: false, sessionKey: "stop", onBarcode }));
+    await act(async () => undefined);
+
+    const opener = screen.getByText("Scan parcel barcode");
+    opener.focus();
+
+    view.rerender(scanSheetHost({
+      visible: true,
+      sessionKey: "pickup:p-3:manual_entry",
+      initialMode: "manual_entry",
+      onBarcode,
+    }));
+    expect(screen.getByTestId("mobile-v2-stop-scan-manual-code")).toBeTruthy();
+
+    // Closing mirrors preview-screen onClose: visible=false, sessionKey="stop", initialMode=undefined.
+    view.rerender(scanSheetHost({ visible: false, sessionKey: "stop", initialMode: undefined, onBarcode }));
+    expect(screen.queryByTestId("mobile-v2-stop-scan-scanner-input")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    // Finish the 200 ms exit animation and unmount: focus remains on opener, not document.body.
+    act(() => slides[slides.length - 1]?.end?.({ finished: true }));
+    expect(screen.queryByTestId("mobile-v2-stop-scan-manual-code")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  test("with normal motion, rapidly reopening during the exit slide focuses scanner and restores opener on close", async () => {
+    mockReducedMotion(false);
+    const slides = mockAnimatedSlides();
+    const onBarcode = jest.fn();
+    const view = render(scanSheetHost({ visible: false, sessionKey: "stop", onBarcode }));
+    await act(async () => undefined);
+
+    const opener = screen.getByText("Scan parcel barcode");
+    opener.focus();
+
+    // First open, then begin closing without finishing the 200 ms exit animation.
+    view.rerender(scanSheetHost({ visible: true, sessionKey: "pickup:p-4:device", onBarcode }));
+    expect(document.activeElement).toBe(screen.getByTestId("mobile-v2-stop-scan-scanner-input"));
+
+    view.rerender(scanSheetHost({ visible: false, sessionKey: "stop", onBarcode }));
+    expect(document.activeElement).toBe(opener);
+
+    // Reopen while MobileV2BottomSheet is still mounted (exit slide unfinished).
+    view.rerender(scanSheetHost({ visible: true, sessionKey: "pickup:p-5:device", onBarcode }));
+    const scanner = screen.getByTestId("mobile-v2-stop-scan-scanner-input") as HTMLInputElement;
+    expect(document.activeElement).toBe(scanner);
+
+    // Second close still restores focus to opener after exit completes.
+    view.rerender(scanSheetHost({ visible: false, sessionKey: "stop", onBarcode }));
+    expect(document.activeElement).toBe(opener);
+    act(() => slides[slides.length - 1]?.end?.({ finished: true }));
+    expect(document.activeElement).toBe(opener);
   });
 });

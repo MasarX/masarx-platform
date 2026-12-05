@@ -151,11 +151,16 @@ export function MobileV2BottomSheet(
   const panelRef = React.useRef<React.ComponentRef<typeof Animated.View>>(null);
   const openerRef = React.useRef<HTMLElement | null>(null);
   const closeFromKeyboard = React.useEffectEvent(() => props.onClose());
-  // Capture the outside control before mounting sheet children so an autoFocus
+  // Capture the outside control before sheet children mount or focus (including
+  // rapid reopens while the exit slide is still mounted) so an autoFocus
   // descendant does not overwrite the close-time restore target.
   React.useLayoutEffect(() => {
-    if (Platform.OS !== "web" || !props.visible || mounted) return;
-    openerRef.current = document.activeElement as HTMLElement | null;
+    if (Platform.OS !== "web" || !props.visible) return;
+    const active = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current as unknown as HTMLElement | null;
+    if (active !== null && (panel === null || !panel.contains(active))) {
+      openerRef.current = active;
+    }
   }, [props.visible, mounted]);
   React.useEffect(() => {
     if (Platform.OS !== "web" || !props.visible || !mounted) return undefined;
