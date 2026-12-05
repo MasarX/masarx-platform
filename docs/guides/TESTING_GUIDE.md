@@ -191,7 +191,7 @@ The database lint job rejects discarded pgTAP results. The shard that runs
 the Mobile V2 write fixture verifies that an isolated copy with one forced
 failure reports the assertion by name and is rejected by the shard runner.
 
-After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
+After replay or a [verified restore in the opt-in benchmark](../../DELIVERY.md#test-policy), each hosted shard uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap

@@ -16,6 +16,9 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
+const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
+  verifyReplayInventoryGuard, verifyReplayServiceBootstrap } =
+  require('./database-replay.cjs');
 
 const { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
@@ -600,7 +603,12 @@ async function qualify(diagnostic) {
   if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
   const testRollbacks = useDatabaseInit && !shard && process.argv[2] !== 'performance';
+  const replayRequested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+    && process.env.DATABASE_REPLAY_REQUESTED === 'true';
+  const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
+  const restoreReplay = replayRequested && disposableShard;
   if (withEdge) pins = hostedPgtapPins(pins);
+  const databasePin = pins.find(pin => pin.role === 'database');
   const workers = process.env.PGTAP_WORKERS || 'nproc';
   if (disposableShard) hostedWorkerLimit(workers, PGTAP_WORKER_CAP);
   const selected = shard ? shardFiles(fs.readdirSync('supabase/tests/pgtap'), shard, { hosted: disposableShard }) : undefined;
@@ -616,6 +624,20 @@ async function qualify(diagnostic) {
   const lane = local.loadLaneConfig();
   if (String(major) !== String(lane.psqlClientMajor)) throw new Error('Postgres/psql major mismatch');
   local.assertLoopbackOnly(process.env, 'hosted environment');
+  const source = path.join(root, 'supabase/migrations');
+  const files = fs.readdirSync(source).filter(name => name.endsWith('.sql')).sort();
+  const versions = migrationInventory(files);
+  let replay;
+  if (publishReplay || restoreReplay) {
+    const { RUNNER_TEMP, GITHUB_SHA, GITHUB_RUN_ID } = process.env;
+    if (!path.isAbsolute(RUNNER_TEMP || '') || !/^[a-f0-9]{40}$/.test(GITHUB_SHA || '')
+      || git(['rev-parse', 'HEAD']).trim() !== GITHUB_SHA || !/^[1-9]\d*$/.test(GITHUB_RUN_ID || '')) {
+      throw new Error('Missing exact hosted database replay source');
+    }
+    replay = { directory: path.join(RUNNER_TEMP, 'database-replay'), binding: {
+      commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrations: migrationDigest(source, files), image: databasePin.image_id,
+    } };
+  }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-supabase-'));
   fs.chmodSync(temp, 0o700);
   const bin = path.join(temp, 'bin');
@@ -686,7 +708,7 @@ async function qualify(diagnostic) {
     diagnostic.stage = 'cli-download';
     await installHostedCli(checked, env, temp, bin);
     env.SUPABASE_CLI_BIN = cli;
-    // This workdir owns an empty DB. No remote profiles, seed files or cached schema are copied.
+    // The workdir never reads remote profiles or seed files.
     const sb = path.join(temp, 'supabase');
     diagnostic.stage = 'stack-configuration';
     if (withEdge) {
@@ -731,6 +753,15 @@ async function qualify(diagnostic) {
       console.log(`Stack service exclusions: ${exclude}`);
       return timed(name, () => checked(cli, ['start', '--debug', '--workdir', temp, '-x', exclude], cliEnv, 6 * 60000));
     };
+    if (restoreReplay) {
+      const restoreStartedAt = Date.now();
+      await timed('database-replay-verify', () =>
+        verifyReplayArtifact(replay.directory, replay.binding, env.DATABASE_REPLAY_SHA256));
+      await timed('database-replay-restore', () => restoreReplayVolume({
+        checked, env, volume: databaseContainer, image: databasePin.runtimeId, directory: replay.directory,
+      }));
+      console.log(`Database setup timing: replay_ms=NOT_RUN restore_ms=${Date.now() - restoreStartedAt}`);
+    }
     started = true; // A partial start must also be stopped.
     await startStack('stack-start', lane.exclude);
     if (useDatabaseInit) {
@@ -772,10 +803,12 @@ async function qualify(diagnostic) {
       stackPsql(database, 'supabase_admin', timeout, commands.flatMap(command => ['-c', command]));
     const stackAdmin = (...commands) => stackAdminFor('postgres', 15000, ...commands);
     await withDatabase(async db => {
-      const history = await db.query("select to_regclass('supabase_migrations.schema_migrations') as history");
-      if (history.rows[0].history) {
-        const before = await db.query('select count(*)::int as n from supabase_migrations.schema_migrations');
-        if (before.rows[0].n !== 0) throw new Error('Database is not empty of application migrations');
+      if (!restoreReplay) {
+        const history = await db.query("select to_regclass('supabase_migrations.schema_migrations') as history");
+        if (history.rows[0].history) {
+          const before = await db.query('select count(*)::int as n from supabase_migrations.schema_migrations');
+          if (before.rows[0].n !== 0) throw new Error('Database is not empty of application migrations');
+        }
       }
       // Disable background ANALYZE before exposing the application migrations to this stack.
       summary.autovacuum = await timed('autovacuum-off', () => disableHostedAutovacuum(status.DB_URL, dbPort, stackAdmin, db));
@@ -783,14 +816,11 @@ async function qualify(diagnostic) {
       if (disposableShard) await disableHostedWalInitZero(stackAdmin);
       await timed('cron-pause', () => configureHostedDatabase(stackAdmin, db, disposableShard));
     });
-    const source = path.join(root, 'supabase/migrations');
     const target = path.join(sb, 'migrations');
-    const files = fs.readdirSync(source).filter(name => name.endsWith('.sql')).sort();
-    const versions = migrationInventory(files);
     const batches = testRollbacks ? rollbackBatches(files) : [{ files }];
     if (testRollbacks) {
       await checked('docker', ['cp', rollbackDir, databaseContainer + ':' + containerDir], env, 15000);
-    } else {
+    } else if (!restoreReplay) {
       fs.rmdirSync(target);
       fs.symlinkSync(source, target, 'dir');
     }
@@ -803,7 +833,7 @@ async function qualify(diagnostic) {
     let replayError;
     let replayMs = 0;
     try {
-      await timed('migrations', async () => {
+      if (!restoreReplay) await timed('migrations', async () => {
         for (const batch of batches) {
           diagnostic.stage = 'migrations';
           if (testRollbacks) {
@@ -852,8 +882,10 @@ async function qualify(diagnostic) {
       if (applied) {
         summary.migrations = applied.length;
         summary.migrationTotal = versions.length;
-        console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
-        summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
+        if (!restoreReplay) {
+          console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
+          summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
+        }
         summary.migrationFailed = migrationError && summary.currentMigration && summary.migrations < versions.length ? 1 : 0;
         summary.migrationNotRun = versions.length - summary.migrations - summary.migrationFailed;
         summary.firstFailingMigration = summary.migrationFailed ? files[summary.migrations] : null;
@@ -861,7 +893,11 @@ async function qualify(diagnostic) {
         if (!replayError && JSON.stringify(applied) !== JSON.stringify(versions)) throw new Error('Applied migration stamps do not match the complete source inventory');
       }
     }
-    console.log(`Fresh migration replay: ${versions.length} files`);
+    console.log(`${restoreReplay ? 'Restored migration history' : 'Fresh migration replay'}: ${versions.length} files`);
+    if (restoreReplay && shard.startsWith('1/')) {
+      // The rolled-back fixtures run on a restored copy after the producer has exported it.
+      await timed('database-replay-inventory', () => verifyReplayInventoryGuard(stackAdmin));
+    }
     summary.currentMigration = null;
     diagnostic.stage = 'cron-pause-proof';
     summary.cron = JSON.parse(await stackAdmin(`SELECT json_build_object(
@@ -888,6 +924,8 @@ async function qualify(diagnostic) {
         stopIntegrationEdgeEvents = observeIntegrationEdgeLifecycle({ project, env, since: integrationStackStartedAt });
         await startStack('integration-stack-start', integrationExclude);
         await timed('integration-database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
+        if (restoreReplay) await timed('database-replay-service-bootstrap', () =>
+          verifyReplayServiceBootstrap(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY));
       }
       if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) {
         // Only the disposable stack administrator can persist custom database settings.
@@ -898,7 +936,6 @@ async function qualify(diagnostic) {
           END
         $fixture$`);
       }
-      const databasePin = pins.find(pin => pin.role === 'database');
       local.writePsqlWrapper(bin, databasePin.runtimeId, { rootless: Boolean(nightlyNetwork) });
       const testEnv = shardEnvironment(env, local.loadBackendLocalPgtapEnv(), project, dbPort, selected);
       diskFloor(dockerRoot);
@@ -953,6 +990,16 @@ async function qualify(diagnostic) {
       await backendLint(summary, local.loadBackendLocalPreSuiteCommands(), lint => checked('npm', ['run', lint.script], {
         ...env, ...lint.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0', MIGRATION_FIXTURE_GUARD_MODE: 'full',
       }, lint.timeout_ms));
+      if (publishReplay) {
+        // Seal the migrated database before the load test writes its fixtures.
+        const digest = await timed('database-replay-export', async () => {
+          fs.mkdirSync(replay.directory, { mode: 0o700 });
+          await exportReplayVolume({ checked, env, volume: databaseContainer, image: databasePin.runtimeId,
+            directory: replay.directory, admin: stackAdmin });
+          return writeManifest(replay.directory, replay.binding);
+        });
+        fs.appendFileSync(env.GITHUB_OUTPUT, `replay_sha256=${digest}\n`);
+      }
       summary.pgtap = 'DEFERRED_TO_SHARDS';
       summary.ok = summary.lint.ok;
       if (performance) {
