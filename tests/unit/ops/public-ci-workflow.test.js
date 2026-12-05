@@ -219,14 +219,17 @@ unzip() { printf 'unpacked\n'; }
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
     const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
     const configModule = { exports: {} };
+    const env = { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' };
     runInNewContext(fs.readFileSync(configFile, 'utf8'), {
       module: configModule,
       __dirname: path.dirname(configFile),
-      process: { env: { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' } },
+      process: { env },
       require: name => name === '@playwright/test' ? { defineConfig: config => config } : require(name),
     });
     const config = configModule.exports;
     expect(config.timeout).toBe(60_000);
+    expect(config.globalTimeout).toBe(150_000);
+    expect(env.PWTEST_CHILD_PROCESS_TIMEOUT).toBe('15000');
     expect(config.reporter).toEqual([
       ['list', { printFailuresInline: true }],
       ['./playwright.landing-progress.cjs'],
@@ -699,6 +702,7 @@ unzip() { printf 'unpacked\n'; }
     // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
     expect(timeout).toBe(12);
     expect(landing.id).toBe('landing_e2e');
+    expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
     expect(screen).toEqual({
       name: 'Screen Playwright failure output',
