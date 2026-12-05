@@ -58,7 +58,10 @@ async function seed(db, values, stage, browser) {
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
   } = require('../../tests/integration/helpers/cross-surface-utils');
-  const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const {
+    createOrganization, createUser, setAuthContext, setFixtureUserPolicyCapabilities, setServiceContext,
+    withFixtureAdminContext,
+  } = require('../../tests/integration/helpers/tenant-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (input, init) => fetch(input, {
@@ -141,6 +144,7 @@ async function seed(db, values, stage, browser) {
   assert.equal(modeCount, 1);
 
   let rider;
+  let supervisor;
   if (browser) {
     stage('seed generated rider role');
     rider = await createFieldOpsAccount(service, 'Synthetic Rider');
@@ -158,6 +162,27 @@ async function seed(db, values, stage, browser) {
       [organizationId, rider.id, operatorUserId],
     );
     assert.equal(riderAssignments, 1);
+
+    stage('seed generated supervisor role and isolated approvals');
+    const account = await createFieldOpsAccount(service, 'Synthetic Supervisor');
+    await createUser(db, organizationId, account.email, {
+      id: account.id, userType: 'driver', rbacTemplateKey: 'supervisor', fullName: account.fullName,
+    });
+    // Navigation evaluates the tenant access policy separately from the decision permission in RBAC.
+    await setFixtureUserPolicyCapabilities(db, organizationId, account.id,
+      ['tasks.read', 'routes.read', 'supervisor.home.read']);
+    const { id: controlOrganizationId } = await createOrganization(db, 'FieldOps CI Approval Control');
+    const routeRunId = randomUUID();
+    const controlRouteRunId = randomUUID();
+    await withFixtureAdminContext(db, async (adminDb) => {
+      const { rowCount } = await adminDb.query(
+        `INSERT INTO public.route_runs (id, organization_id, status)
+         VALUES ($1, $2, 'pending_review'), ($3, $4, 'pending_review')`,
+        [routeRunId, organizationId, controlRouteRunId, controlOrganizationId],
+      );
+      assert.equal(rowCount, 2);
+    });
+    supervisor = { ...account, routeRunId, controlRouteRunId, controlOrganizationId };
   }
 
   const assignedDrivers = rider ? [...drivers, rider] : drivers;
@@ -234,7 +259,10 @@ async function seed(db, values, stage, browser) {
     assert.deepEqual(resolved.value, scanPolicy);
   }
   const [driverA, driverB, failedDeliveryDriver] = drivers;
-  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode, failedDeliveryDriver, rider };
+  return {
+    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode,
+    failedDeliveryDriver, rider, supervisor,
+  };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {

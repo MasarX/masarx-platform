@@ -402,8 +402,10 @@ to create a synthetic tenant and drivers A and B with separate assigned stops
 and parcels. The signed-in browser job runs
 `node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
 dedicated failed-delivery driver and a rider, each with an in-progress route,
-assigned stop and parcels. Both modes also provision a warehouse operator with
-a generated bay in the same disposable tenant for the loader session case, and
+assigned stop and parcels. The browser seed also provisions a supervisor with
+access to the Supervisor Home tab and a pending route review. A second generated
+tenant has its own pending review for the isolation check. Both modes provision
+a warehouse operator with a generated bay in the fixture tenant, and
 verify the effective stop scan policy for every driver they create in the
 generated shipment's sender, client and branch context. The seed prints only
 opaque IDs. Test harnesses read sign-in inputs and parcel barcodes from the
@@ -480,6 +482,15 @@ event and delivered shipment after reload. The saved proof records the
 verification result without storing the entered code. The case captures the
 completed delivery at desktop and phone widths in light and dark, in English
 and Arabic.
+
+The supervisor decisions case selects Supervisor in More and opens Approvals
+from the Supervisor Home tab. It verifies that Approvals and Tasks show only
+the signed-in tenant's pending review. After the supervisor requests
+clarification, the case reloads and captures the pending review in English and
+Arabic at desktop and phone widths in light and dark. It then approves the
+review, reloads to verify both pending lists are empty, and matches both
+decision receipts to the stored reasons and supervisor actor in the disposable
+database.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
