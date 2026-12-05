@@ -141,9 +141,13 @@ test('database jobs restore every applicable pin before setup and only main push
     const restore = job.steps.findIndex(step => step.uses === action);
     expect(restore).toBeGreaterThan(-1);
     expect(restore).toBeLessThan(job.steps.findIndex(step => step.id === 'qualification'));
-    expect(job.steps[restore].with).toEqual(id === 'database-build' ? { integration: 'false' } : undefined);
+    expect(job.steps[restore].with).toEqual(id === 'database-build'
+      ? { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' } : undefined);
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
+  expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
+    jobs['database-build'].if,
+  );
   expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
   const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   expect(warmer.if).toContain(trusted);

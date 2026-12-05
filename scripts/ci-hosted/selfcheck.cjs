@@ -212,6 +212,18 @@ assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : 
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
 assert.throws(() => guardPlan('jest.cjs', base, () => `120000 blob ${base}\tfile\0`));
+const loadProfile = require('../../config/ci/load-performance.json').profile;
+const { compare, performanceDatabaseUrl } = require('./load-performance.cjs');
+const localPerformanceDb = 'postgresql://127.0.0.1:15420/postgres';
+assert.equal(performanceDatabaseUrl(localPerformanceDb), localPerformanceDb + '?sslmode=disable');
+assert.throws(() => performanceDatabaseUrl('postgresql://db.example.test/postgres'), /non-loopback/);
+assert.throws(() => performanceDatabaseUrl(localPerformanceDb + '?host=db.example.test'), /authority/);
+const sample = { iterations: { count: loadProfile.iterations }, checks: { passes: 8, fails: 0 },
+  duration: { 'p(95)': 24 } };
+assert.deepEqual(compare(sample, { duration: 25 }).failures, []);
+assert.deepEqual(compare(sample, { duration: 24, missing: 25 }).failures, ['duration', 'missing']);
+assert.deepEqual(compare({}, {}).failures, ['iteration count', 'assertion results']);
+
 const affected = files => Object.entries(select(files))
   .filter(([, enabled]) => enabled).map(([gate]) => gate);
 const allLightChecks = ['typecheck', 'unit', 'ui'];
@@ -224,6 +236,7 @@ for (const [expected, files] of [
     'tests/landing-e2e/synthetic.spec.ts', 'playwright.landing.config.ts',
     'tests/e2e/fieldops-e2e-detox/fixture.e2e.js', 'tests/fieldops-e2e/synthetic.js',
     'playwright.fieldops.config.ts',
+    'tests/load/synthetic.k6.js',
     'tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js',
   ]],
   [allLightChecks, [
@@ -267,6 +280,17 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
+for (const file of ['.github/workflows/load-performance.yml', 'config/ci/load-performance.json',
+  'scripts/ci-hosted/load-performance.cjs', 'scripts/qa/run-load-test.js', 'tests/load/synthetic.k6.js']) {
+  assert.ok(resolveImpactSelectionForPaths(impactRegistry, [file]).requiredSuites.includes('load_performance'), file);
+}
+for (const file of ['docs/guides/synthetic.md', 'scripts/qa/run-load-test.js.bak', 'apps/portal/package.json']) {
+  assert.ok(!resolveImpactSelectionForPaths(impactRegistry, [file]).requiredSuites.includes('load_performance'), file);
+}
+for (const file of ['.github/actions/ci-pgtap-images/action.yml', 'tests/fixtures/builders/hosts.js']) {
+  assert.deepEqual(affected([file]), allLightChecks, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
 for (const file of [
   'tests/integration/edge/api-caller-native-jwt.test.js',
   'tests/integration/fieldops/fieldops-driver-go-live.test.js',

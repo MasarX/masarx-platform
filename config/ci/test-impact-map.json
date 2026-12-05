@@ -90,6 +90,19 @@
       "propagates_to": []
     },
     {
+      "id": "load-performance",
+      "include_re": [
+        "^tests/load/",
+        "^scripts/qa/run-load-test\\.js$",
+        "^scripts/ci-hosted/load-performance\\.cjs$",
+        "^config/ci/load-performance\\.json$",
+        "^\\.github/workflows/load-performance\\.yml$"
+      ],
+      "exclude_re": [],
+      "required_suites": ["load_performance"],
+      "propagates_to": []
+    },
+    {
       "id": "console",
       "include_re": [
         "^apps/console/",
