@@ -355,6 +355,18 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
+  test.each(['database-build', 'database-replay-build'])('requires the hosted k6 stage and its evidence in %s', (name) => {
+    const build = workflow.jobs[name];
+    expect(build.env.LOAD_PERFORMANCE_REQUESTED).toBe(fullEvent);
+    expect(workflow.jobs['ci-gate'].needs).toContain(name);
+    const upload = build.steps.find(step => step.name === 'Upload k6 performance evidence');
+    expect(build.steps.indexOf(upload)).toBeGreaterThan(build.steps.findIndex(step => step.id === 'qualification'));
+    expect(upload).toMatchObject({
+      if: "${{ !cancelled() && env.LOAD_PERFORMANCE_REQUESTED == 'true' }}",
+      with: { path: 'ci-reports/load-performance.json', 'if-no-files-found': 'error' },
+    });
+  });
+
   test('keeps pgTAP summary upload failures separate from shard test failures', () => {
     const steps = workflow.jobs['database-pgtap'].steps;
     const qualification = steps.find(step => step.id === 'qualification');

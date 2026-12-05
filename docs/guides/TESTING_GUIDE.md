@@ -148,6 +148,26 @@ Use this when editing scripts, plan tooling, or small helpers.
 
 The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer and Node label tools use the same [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. An encoder exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
 
+Lint, Unit Jest and the DEV dry-run use pinned Deno and
+[verify its esbuild archive during setup](../../scripts/edge/prepare-frozen-lock-fixture.sh).
+The suite serves that archive and a synthetic package built with the runner's
+`tar` command on loopback. It checks cache and bundle mode, including rejection
+of missing entries and bad integrity. The integrity cases check that Deno
+requested the fixture tarball. Cache mode reports the checksum mismatch and
+bundle mode reports that it could not resolve the package.
+
+To run just this file outside Actions, use an authorized Linux x64 test runner
+with the [pinned Deno version](../../scripts/edge/install-pinned-deno.sh) on
+`PATH` and the repository's npm dependencies installed. Run this from the repository root.
+
+```bash
+fixture_env=$(bash scripts/edge/prepare-frozen-lock-fixture.sh) &&
+  eval "$fixture_env" &&
+  npm run test:unit -- --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
+```
+
+The deploy workflow structure cases need neither Deno nor the archive.
+
 ---
 
 ### 2) pgTAP (schema + RLS verification)
@@ -238,7 +258,15 @@ Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact 
 
 ### 5) Load Tests (k6)
 
-The load runner uses Docker when available, and can fall back to a local Go toolchain
+[Load performance](../../.github/workflows/load-performance.yml) runs daily and
+on manual dispatch. The [full hosted CI suite](../../DELIVERY.md#checks) runs
+the same scenarios in the database-build job. Each run uses a disposable
+loopback Supabase stack with generated data and uploads commit-bound metrics
+and threshold comparisons.
+See [load performance validation](../tests/workflows/load-performance.md)
+for the profile, limits and baseline evidence.
+
+For operator-run scenarios on a dedicated test stack, the load runner uses Docker when available, and can fall back to a local Go toolchain
 build for xk6 when Docker is unavailable.
 
 ```bash
@@ -327,6 +355,15 @@ through the stack's internal gateway and returns signed URLs through the same
 loopback gateway the browser uses for Supabase. Startup verifies that the signer
 answers through that gateway before publishing the connection file.
 
+The Portal shipment detail case uses this backend in the signed-in browser job
+during full CI, including merge groups and pushes to main. A generated sender
+reads the seeded timeline in order and sees a refusal for a shipment belonging
+to another sender in the same tenant. The other sender's tracking reference must
+be absent from the page HTML. The case follows the proof link through the Portal
+route and signer, then checks the Storage origin, exact signed path for the
+shipment's seeded proof object, MIME type, byte count and SHA-256. The workflow
+retains masked Arabic captures for desktop and phone in light and dark.
+
 Source that file with `set -a; source "$RUNNER_TEMP/disposable-backend/connection.env"; set +a`
 inside fixture steps. It exports `DATABASE_URL`, `DATABASE_URL_DIRECT`,
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
@@ -380,15 +417,21 @@ and phone widths in light and dark, in English and Arabic.
 
 The desktop-light delivery proof cases use the second generated driver's
 assigned stop. They capture parcel confirmation, a photo from Chromium's
-synthetic camera, and a signature through the wizard. One case verifies the
-server's stale handover mode refusal and unchanged closeout. The other verifies
-the completion receipt and persisted proof after reloading the stop.
+synthetic camera, a signature, and a generated recipient code through the wizard.
+The refusal cases verify that a stale handover mode or incorrect recipient code
+leaves the closeout unchanged. The incorrect-code case also checks the driver's
+translated refusal. The successful case verifies the completion receipt and
+persisted proof after reloading the stop, then captures it in English and Arabic
+at desktop and phone viewport sizes in light and dark. The captures resize the
+desktop-light session with its desktop input settings.
 
 The rider delivery case signs in a generated rider with a separate assigned
-stop. It selects Rider in More, checks that the same-tenant drivers' stops
-are absent, and verifies the rider's delivery proof, completion event and
-delivered shipment after reload. It captures the completed delivery at
-desktop and phone widths in light and dark, in English and Arabic.
+stop and recipient code. It selects Rider in More, checks that the same-tenant
+drivers' stops are absent, and verifies the rider's delivery proof, completion
+event and delivered shipment after reload. The saved proof records the
+verification result without storing the entered code. The case captures the
+completed delivery at desktop and phone widths in light and dark, in English
+and Arabic.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey

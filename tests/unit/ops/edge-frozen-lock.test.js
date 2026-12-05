@@ -1,16 +1,16 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { once } = require('node:events');
+const { createServer } = require('node:http');
+const { promisify } = require('node:util');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
 const script = 'scripts/edge/verify-frozen-lock.cjs';
 const installer = 'scripts/edge/install-pinned-deno.sh';
-const name = 'fixture-edge';
-const npmEntry = 'qrcode-generator@1.5.2';
-const deno = spawnSync('deno', ['--version'], { stdio: 'ignore' });
 
 test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree before using DEV credentials', jobName => {
   const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
@@ -55,80 +55,200 @@ test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree be
   }
 });
 
-test.each([
-  ['clean lock', () => {}, null],
-  ['DEV API caller publication', () => {}, null],
-  ['missing npm entry', lock => { delete lock.npm[npmEntry]; }, /Could not find 'qrcode-generator@1\.5\.2' in the list of packages/],
-  ['changed integrity hash', lock => {
-    lock.npm[npmEntry].integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
-  }, /Tarball checksum did not match/],
-])('checks the frozen Edge lock with a %s', (label, changeLock, errorPattern) => {
-  if (deno.status !== 0) throw new Error('Deno is required on PATH for the Edge frozen-lock tests.');
-  const devPublication = label === 'DEV API caller publication';
-  const functionName = devPublication ? 'api-caller' : name;
-  const fixture = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'edge-lock-test-'));
-  const write = (file, contents) => {
-    const target = path.join(fixture, file);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, contents);
-  };
-  try {
-    const verifier = fs.readFileSync(path.join(root, script), 'utf8');
-    write(script, verifier);
-    write('config/edge/functions.json', JSON.stringify({
-      use_api_bundle_limit_bytes: require('../../../config/edge/functions.json').use_api_bundle_limit_bytes,
-      functions: [
-        { name: functionName, enabled: true },
-        { name: 'fixture-disabled', enabled: false },
-      ],
-    }));
-    write(`supabase/functions/${functionName}/index.ts`, 'import "fixture-import";\n');
-    write(`supabase/functions/${functionName}/deno.json`, JSON.stringify({
-      imports: { 'fixture-import': `npm:${npmEntry}` },
-    }));
-    const lock = JSON.parse(fs.readFileSync(path.join(root, 'deno.lock'), 'utf8'));
-    changeLock(lock);
-    write('deno.lock', JSON.stringify(lock, null, 2) + '\n');
+describe('Frozen Edge lock verifier', () => {
+  const name = 'fixture-edge';
+  const packageName = 'edge-frozen-fixture';
+  const version = '1.0.0';
+  const npmEntry = packageName + '@' + version;
+  const exec = promisify(execFile);
+  const temp = () => fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'edge-lock-test-'));
+  const denoEnv = { ...process.env, DENO_NO_UPDATE_CHECK: '1' };
+  let registryServer;
+  let registryUrl;
+  let fixturePackage;
 
-    const sha = 'a'.repeat(40);
-    const workdir = 'frozen';
-    const runVerifier = () => spawnSync(process.execPath, [script], {
-      cwd: fixture, encoding: 'utf8', timeout: 20000,
-      ...(devPublication && { env: { ...process.env, DEPLOY_ENV: 'dev', GITHUB_SHA: sha, EDGE_FROZEN_WORKDIR: workdir } }),
-    });
-    const result = runVerifier();
-    expect(result.error).toBeUndefined();
-    if (errorPattern) {
-      const expectRejectedLock = ({ stderr, status }) => {
-        expect(status).toBeGreaterThan(0);
-        expect(stderr).toMatch(new RegExp(`^${name}: error:`, 'm'));
-        expect(stderr).toMatch(errorPattern);
-      };
-      expectRejectedLock(result);
-      if (label === 'changed integrity hash') {
-        write(script, verifier.replace('process.exitCode = verify();', 'verify();'));
-        const broken = runVerifier();
-        expect(broken.error).toBeUndefined();
-        expect(broken.stderr).toMatch(errorPattern);
-        expect(broken.status).toBe(0);
-        expect(() => expectRejectedLock(broken)).toThrow();
-      }
-    } else {
-      expect(result.stderr).toBe('');
-      expect(result.stdout).toContain('Enabled functions: 1.');
-      expect(result.status).toBe(0);
-      if (devPublication) {
-        const frozen = path.join(fixture, workdir);
-        const entrypoint = `supabase/functions/api-caller/index-${sha}.ts`;
-        const wrapper = fs.readFileSync(path.join(frozen, entrypoint), 'utf8');
-        expect(wrapper).toBe('import "./index.ts";\n');
-        expect(fs.readFileSync(path.join(frozen, 'supabase/config.toml'), 'utf8'))
-          .toContain(`[functions.api-caller]\nentrypoint = "./${entrypoint.slice('supabase/'.length)}"\n`);
-        expect(fs.readFileSync(path.join(frozen, 'SHA256SUMS'), 'utf8'))
-          .toContain(`${createHash('sha256').update(wrapper).digest('hex')}  ${entrypoint}\n`);
-      }
+  beforeAll(async () => {
+    await exec('deno', ['--version'], { env: denoEnv });
+    const fixture = temp();
+    let tarball;
+    try {
+      const pkg = path.join(fixture, 'package');
+      fs.mkdirSync(pkg);
+      fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: packageName, version, main: 'index.js' }));
+      fs.writeFileSync(path.join(pkg, 'index.js'), 'module.exports = "fixture";\n');
+      const archive = path.join(fixture, 'fixture.tgz');
+      await exec('tar', ['-czf', archive, '-C', fixture, 'package']);
+      tarball = fs.readFileSync(archive);
+    } finally {
+      fs.rmSync(fixture, { recursive: true });
     }
-  } finally {
-    fs.rmSync(fixture, { recursive: true });
-  }
+
+    const esbuildArchive = process.env.EDGE_LOCK_ESBUILD_ARCHIVE;
+    if (!esbuildArchive) throw new Error('Prepare the pinned esbuild archive before running the frozen Edge lock suite');
+    const { stdout } = await exec('tar', ['-xOf', esbuildArchive, 'package/package.json']);
+    const esbuild = JSON.parse(stdout);
+
+    const routes = new Map();
+    const servePackage = (name, version, tarball) => {
+      // Frozen lock entries can load the canonical tarball path without fetching metadata.
+      const archivePath = `/${name}/-/${path.posix.basename(name)}-${version}.tgz`;
+      const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
+      const archive = { body: tarball, contentType: 'application/octet-stream', requests: 0 };
+      routes.set(archivePath, archive);
+      routes.set('/' + name, {
+        contentType: 'application/json',
+        requests: 0,
+        body: JSON.stringify({
+          name,
+          'dist-tags': { latest: version },
+          versions: {
+            [version]: { name, version, dist: { integrity, tarball: new URL(archivePath, registryUrl).href } },
+          },
+        }),
+      });
+      return { integrity, archive };
+    };
+
+    registryServer = createServer((request, response) => {
+      const route = routes.get(request.url?.replace(/%2f/gi, '/'));
+      if (!route) {
+        response.writeHead(404).end();
+        return;
+      }
+      route.requests += 1;
+      response.setHeader('Content-Type', route.contentType);
+      response.end(route.body);
+    });
+    registryServer.listen(0, '127.0.0.1');
+    await once(registryServer, 'listening');
+    registryUrl = 'http://127.0.0.1:' + registryServer.address().port + '/';
+    fixturePackage = servePackage(packageName, version, tarball);
+    servePackage(esbuild.name, esbuild.version, fs.readFileSync(esbuildArchive));
+  });
+
+  afterAll(async () => {
+    if (registryServer?.listening) await promisify(registryServer.close.bind(registryServer))();
+  });
+
+  const missingNpmEntry = lock => { delete lock.npm[npmEntry]; };
+  const changeIntegrity = lock => {
+    lock.npm[npmEntry].integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
+  };
+  const missingNpmError = "Could not find '" + npmEntry + "' in the list of packages";
+  const integrityError = /Tarball checksum did not match/;
+  const offlineRegistry = 'http://127.0.0.1:0/';
+
+  test.each([
+    ['clean lock', {}, null],
+    ['DEV API caller publication', { devPublication: true, bundle: true }, null],
+    ['missing npm entry', { changeLock: missingNpmEntry }, missingNpmError],
+    ['changed integrity hash', { changeLock: changeIntegrity, checkExitCode: true }, integrityError],
+    ['clean lock in bundle mode', { bundle: true }, null],
+    ['missing npm entry in bundle mode', { bundle: true, changeLock: missingNpmEntry }, missingNpmError],
+    // Deno bundle reports the unresolved package after rejecting its tarball.
+    ['changed integrity hash in bundle mode', { bundle: true, changeLock: changeIntegrity },
+      "Could not resolve 'npm:" + npmEntry + "'"],
+  ])('checks the frozen Edge lock with a %s', async (_label, options, errorPattern) => {
+    const { bundle, changeLock, checkExitCode, devPublication } = options;
+    const functionName = devPublication ? 'api-caller' : name;
+    const fixture = temp();
+    const write = (file, contents) => {
+      const target = path.join(fixture, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, contents);
+    };
+    try {
+      const verifier = fs.readFileSync(path.join(root, script), 'utf8');
+      write(script, verifier);
+      write('config/edge/functions.json', JSON.stringify({
+        use_api_bundle_limit_bytes: require('../../../config/edge/functions.json').use_api_bundle_limit_bytes,
+        functions: [
+          { name: functionName, enabled: true },
+          { name: 'fixture-disabled', enabled: false },
+        ],
+      }));
+      write(`supabase/functions/${functionName}/index.ts`, 'export { default } from "fixture-import";\n');
+      write(`supabase/functions/${functionName}/deno.json`, JSON.stringify({
+        imports: { 'fixture-import': `npm:${npmEntry}` },
+      }));
+      const lock = {
+        version: JSON.parse(fs.readFileSync(path.join(root, 'deno.lock'), 'utf8')).version,
+        specifiers: { [`npm:${npmEntry}`]: version },
+        npm: { [npmEntry]: { integrity: fixturePackage.integrity } },
+      };
+      changeLock?.(lock);
+      write('deno.lock', JSON.stringify(lock, null, 2) + '\n');
+
+      const sha = 'a'.repeat(40);
+      const workdir = 'frozen';
+      const frozen = path.join(fixture, workdir);
+      const manifest = path.join(frozen, 'SHA256SUMS');
+      const runVerifier = async () => {
+        try {
+          const result = await exec(process.execPath, [script], {
+            cwd: fixture,
+            encoding: 'utf8',
+            timeout: 20000,
+            env: {
+              ...denoEnv,
+              NPM_CONFIG_REGISTRY: registryUrl,
+              npm_config_registry: registryUrl,
+              HTTP_PROXY: offlineRegistry,
+              HTTPS_PROXY: offlineRegistry,
+              http_proxy: offlineRegistry,
+              https_proxy: offlineRegistry,
+              NO_PROXY: '127.0.0.1',
+              no_proxy: '127.0.0.1',
+              DEPLOY_ENV: devPublication ? 'dev' : '',
+              EDGE_FROZEN_WORKDIR: bundle ? workdir : '',
+              GITHUB_SHA: sha,
+              GITHUB_STEP_SUMMARY: '',
+            },
+          });
+          return { ...result, status: 0 };
+        } catch (error) {
+          if (typeof error.code !== 'number') throw error;
+          return { stdout: error.stdout, stderr: error.stderr, status: error.code };
+        }
+      };
+      const archiveRequests = fixturePackage.archive.requests;
+      const result = await runVerifier();
+      if (changeLock === changeIntegrity) {
+        expect(fixturePackage.archive.requests).toBeGreaterThan(archiveRequests);
+      }
+      if (errorPattern) {
+        const expectRejectedLock = ({ stderr, status }) => {
+          expect(status).toBeGreaterThan(0);
+          expect(stderr).toMatch(new RegExp(`^${name}: error:`, 'm'));
+          expect(stderr).toMatch(errorPattern);
+          expect(stderr).toContain(npmEntry);
+        };
+        expectRejectedLock(result);
+        expect(fs.existsSync(manifest)).toBe(false);
+        if (checkExitCode) {
+          write(script, verifier.replace('process.exitCode = verify();', 'verify();'));
+          const broken = await runVerifier();
+          expect(broken.stderr).toMatch(errorPattern);
+          expect(broken.status).toBe(0);
+          expect(() => expectRejectedLock(broken)).toThrow();
+        }
+      } else {
+        expect(result.stderr).toBe('');
+        expect(result.stdout).toContain('Enabled functions: 1.');
+        expect(result.status).toBe(0);
+        if (bundle) expect(fs.existsSync(manifest)).toBe(true);
+        if (devPublication) {
+          const entrypoint = `supabase/functions/api-caller/index-${sha}.ts`;
+          const wrapper = fs.readFileSync(path.join(frozen, entrypoint), 'utf8');
+          expect(wrapper).toBe('import "./index.ts";\n');
+          expect(fs.readFileSync(path.join(frozen, 'supabase/config.toml'), 'utf8'))
+            .toContain(`[functions.api-caller]\nentrypoint = "./${entrypoint.slice('supabase/'.length)}"\n`);
+          expect(fs.readFileSync(manifest, 'utf8'))
+            .toContain(`${createHash('sha256').update(wrapper).digest('hex')}  ${entrypoint}\n`);
+        }
+      }
+    } finally {
+      fs.rmSync(fixture, { recursive: true });
+    }
+  });
 });
