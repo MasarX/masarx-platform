@@ -64,7 +64,10 @@ SELECT ok(
 );
 
 -- 7) Projection: registry + stage + dispatches resolves counters through the view.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_template UUID := '00000000-0000-0000-0000-00000022c001';
   v_run     UUID := '00000000-0000-0000-0000-00000022c002';
@@ -133,7 +136,7 @@ BEGIN
     FROM public.v_workflow_binding_directory
    WHERE binding_key = v_binding;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_stage_count = 2
       AND v_dispatch_count = 3
       AND v_completed_count = 2
@@ -145,8 +148,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) is_active = FALSE when configurability_status != 'workflow_configurable'.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_binding_locked TEXT := 'w22.locked.binding.v1';
   v_is_active BOOLEAN;
@@ -168,12 +176,14 @@ BEGIN
     FROM public.v_workflow_binding_directory
    WHERE binding_key = v_binding_locked;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_is_active = FALSE,
     'v_workflow_binding_directory.is_active = FALSE for not_configurable binding'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -429,13 +429,13 @@
     const statusEl = request?.statusEl;
     if (!statusEl || statusEl.dataset.trackingRequestOwner !== request.id) return;
     delete statusEl.dataset.trackingRequestOwner;
-    setTrackingStatus(statusEl, '');
+    setFormStatus(statusEl, '');
   }
 
   function claimTrackingRequestLoadingStatus(request) {
     if (!isCurrentTrackingRequest(request) || !request.statusEl) return;
     request.statusEl.dataset.trackingRequestOwner = request.id;
-    setTrackingStatus(request.statusEl, 'track_status_loading');
+    setFormStatus(request.statusEl, 'track_status_loading');
   }
 
   function setOwnedTrackingRequestStatus(request, key, tone) {
@@ -443,7 +443,7 @@
     if (request.statusEl.dataset.trackingRequestOwner === request.id) {
       delete request.statusEl.dataset.trackingRequestOwner;
     }
-    setTrackingStatus(request.statusEl, key, tone);
+    setFormStatus(request.statusEl, key, tone);
   }
 
   function invalidateTrackingRequests(requestKeys = Object.keys(state.trackingRequestSlots)) {
@@ -701,13 +701,17 @@
     return params;
   }
 
-  function setIntakeStatus(formKey, key, tone) {
-    const config = getIntakeConfig(formKey);
-    if (!config || !config.status) return;
+  function setFormStatus(el, key, tone) {
+    // setLang owns the fixed unavailable message. A reset or request result must leave it in place.
+    if (!el || el.hasAttribute('data-i18n')) return;
     const lang = root.lang || 'en';
-    config.status.textContent = key ? (getText(key, lang) || '') : '';
-    config.status.classList.toggle('is-success', tone === 'success');
-    config.status.classList.toggle('is-error', tone === 'error');
+    el.textContent = key ? (getText(key, lang) || '') : '';
+    el.classList.toggle('is-success', tone === 'success');
+    el.classList.toggle('is-error', tone === 'error');
+  }
+
+  function setIntakeStatus(formKey, key, tone) {
+    setFormStatus(getIntakeConfig(formKey)?.status, key, tone);
   }
 
   function resolveIntakeErrorKey(code, prefix) {
@@ -840,6 +844,11 @@
       setDriverDocumentsStatus('driver_documents_pending');
     }
     lockDriverDocumentPayload();
+    // The documents step has its own endpoint; without it the step shows as unavailable.
+    if (!String(runtime.driverApplicationDocumentsEndpoint || '').trim()) {
+      driverDocumentsForm.querySelectorAll('input, textarea, button').forEach((control) => { control.disabled = true; });
+      setDriverDocumentsStatus('driver_status_missing_endpoint');
+    }
   }
   async function submitDriverDocuments(mode = 'submit') {
     if (!driverDocumentsForm || driverDocumentsInFlight || state.driverSignupInFlight || state.driverStatusLookupInFlight || !driverDocumentsToken) return;
@@ -929,11 +938,7 @@
   }
 
   function setDriverStatusLookup(key, tone) {
-    if (!driverStatusLookup) return;
-    const lang = root.lang || 'en';
-    driverStatusLookup.textContent = key ? (getText(key, lang) || '') : '';
-    driverStatusLookup.classList.toggle('is-success', tone === 'success');
-    driverStatusLookup.classList.toggle('is-error', tone === 'error');
+    setFormStatus(driverStatusLookup, key, tone);
   }
 
   function setDriverReviewNote(note) {
@@ -1550,20 +1555,20 @@
 
     if (trackLookupForm) {
       if (clearReference) trackLookupForm.reset();
-      setTrackingStatus(trackLookupStatus, '');
+      setFormStatus(trackLookupStatus, '');
     }
     if (trackVerifyForm) {
       trackVerifyForm.reset();
-      setTrackingStatus(trackVerifyStatus, '');
+      setFormStatus(trackVerifyStatus, '');
     }
     if (trackRescheduleForm) {
       trackRescheduleForm.reset();
-      setTrackingStatus(trackRescheduleStatus, '');
+      setFormStatus(trackRescheduleStatus, '');
       delete trackRescheduleForm.dataset.available;
     }
     if (trackLocationForm) {
       trackLocationForm.reset();
-      setTrackingStatus(trackLocationStatus, '');
+      setFormStatus(trackLocationStatus, '');
     }
 
     resetMapPin();
@@ -1576,14 +1581,6 @@
     }
     if (!movedFocus) focusTrackingReferenceInput({ preventScroll: Boolean(scrollTarget) });
     return true;
-  }
-
-  function setTrackingStatus(el, key, tone) {
-    if (!el) return;
-    const lang = root.lang || 'en';
-    el.textContent = key ? (getText(key, lang) || '') : '';
-    el.classList.toggle('is-success', tone === 'success');
-    el.classList.toggle('is-error', tone === 'error');
   }
 
   function resolveTrackingErrorKey(code) {
@@ -1683,22 +1680,16 @@
   }
 
   function formatDateRange(startAt, endAt, fallbackDate) {
-    if (!startAt && !endAt && !fallbackDate) return getText('track_not_available', root.lang || 'en') || '';
-    if (!startAt && !endAt) return formatDate(fallbackDate);
-    try {
-      const formatter = new Intl.DateTimeFormat(root.lang || 'en', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
-      const startLabel = startAt ? formatter.format(new Date(startAt)) : '';
-      const endLabel = endAt ? formatter.format(new Date(endAt)) : '';
-      return [startLabel, endLabel].filter(Boolean).join(' - ');
-    } catch {
-      return formatDate(fallbackDate || startAt || endAt);
-    }
+    const label = formatTrackingTimeRange(startAt || endAt, endAt || startAt, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      calendar: 'gregory',
+      hour12: true,
+    });
+    return label || formatDate(fallbackDate || startAt || endAt);
   }
 
   function saveTrackingSession(token) {
@@ -1726,12 +1717,12 @@
     trackRescheduleForm.dataset.available = isAvailable ? '1' : '0';
 
     if (!isAvailable) {
-      if (!preserveCurrentStatus) setTrackingStatus(trackRescheduleStatus, 'track_reschedule_unavailable');
+      if (!preserveCurrentStatus) setFormStatus(trackRescheduleStatus, 'track_reschedule_unavailable');
       return;
     }
 
     if (!preserveCurrentStatus && !trackRescheduleStatus?.classList.contains('is-success')) {
-      setTrackingStatus(trackRescheduleStatus, '');
+      setFormStatus(trackRescheduleStatus, '');
     }
   }
 
@@ -1811,13 +1802,11 @@
     if (trackShipmentCarrierRef) trackShipmentCarrierRef.textContent = shipment.carrier_reference_number || (getText('track_not_available', root.lang || 'en') || '');
     if (trackShipmentStatus) trackShipmentStatus.textContent = resolveTrackingValueLabel('status', shipment.status);
     if (trackShipmentService) trackShipmentService.textContent = shipment.service_type ? resolveTrackingValueLabel('service', shipment.service_type) : (getText('track_not_available', root.lang || 'en') || '');
-    if (trackShipmentPromise) {
-      trackShipmentPromise.textContent = formatDateRange(
-        shipment.promised_window_start_at,
-        shipment.promised_window_end_at,
-        shipment.promised_delivery_date
-      );
-    }
+    setBdiText(trackShipmentPromise, formatDateRange(
+      shipment.promised_window_start_at,
+      shipment.promised_window_end_at,
+      shipment.promised_delivery_date
+    ));
     if (trackShipmentCreated) trackShipmentCreated.textContent = formatDate(shipment.created_at);
     if (trackRecipientName) trackRecipientName.textContent = recipient.name || '';
     if (trackRecipientPhone) trackRecipientPhone.textContent = recipient.phone || '';
@@ -1916,9 +1905,7 @@
     if (!startAt || !endAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return '';
     try {
       const formatter = new Intl.DateTimeFormat(root.lang || 'en', options);
-      return typeof formatter.formatRange === 'function'
-        ? formatter.formatRange(start, end)
-        : `${formatter.format(start)} – ${formatter.format(end)}`;
+      return formatter.formatRange(start, end);
     } catch {
       return '';
     }
@@ -2080,7 +2067,7 @@
     }
 
     if (trackCourierFormStatus) {
-      setTrackingStatus(
+      setFormStatus(
         trackCourierFormStatus,
         view === 'loading' ? 'track_courier_loading' : view === 'error' ? 'track_courier_error_status' : '',
         view === 'error' ? 'error' : undefined
@@ -2691,7 +2678,7 @@
     if (trackOptionStatus && trackOptionStatus.getAttribute('role') === 'alert') {
       trackOptionStatus.removeAttribute('role');
       trackOptionStatus.setAttribute('aria-live', 'polite');
-      setTrackingStatus(trackOptionStatus, '');
+      setFormStatus(trackOptionStatus, '');
     }
   }
 
@@ -2701,7 +2688,7 @@
       return true;
     }
     // The button stays enabled; a missing consent is explained here and tied to the checkbox.
-    setTrackingStatus(trackOptionStatus, 'track_option_consent_required', 'error');
+    setFormStatus(trackOptionStatus, 'track_option_consent_required', 'error');
     trackOptionStatus.setAttribute('role', 'alert');
     trackOptionStatus.removeAttribute('aria-live');
     trackOptionConsent.setAttribute('aria-invalid', 'true');
@@ -2751,7 +2738,7 @@
     invalidateTrackingRequests(['options']);
     if (trackOptionForm) trackOptionForm.reset();
     clearOptionConsentError();
-    setTrackingStatus(trackOptionStatus, '');
+    setFormStatus(trackOptionStatus, '');
     state.options.data = null;
     setOptionView('none');
   }
@@ -3231,7 +3218,7 @@
       if (!response.ok || !data || data.ok === false) {
         saveTrackingSession('');
         setTrackingStage('lookup');
-        setTrackingStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+        setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
         focusTrackingReferenceInput();
         return;
       }
@@ -3259,7 +3246,7 @@
     }
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
-      setTrackingStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
+      setFormStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
       return;
     }
 
@@ -3292,7 +3279,7 @@
       }
       const movedFocus = setTrackingStage('verify');
       setOwnedTrackingRequestStatus(request, '');
-      setTrackingStatus(trackVerifyStatus, '');
+      setFormStatus(trackVerifyStatus, '');
       const input = trackVerifyForm && trackVerifyForm.querySelector('input[name="phone_last3"]');
       if (!movedFocus && input) input.focus();
     } catch (error) {
@@ -3318,7 +3305,7 @@
     }
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
-      setTrackingStatus(trackVerifyStatus, 'track_status_turnstile_required', 'error');
+      setFormStatus(trackVerifyStatus, 'track_status_turnstile_required', 'error');
       return;
     }
 
@@ -3381,16 +3368,16 @@
       return;
     }
     if (!state.trackingSessionToken) {
-      setTrackingStatus(statusEl, 'track_status_invalid_session', 'error');
+      setFormStatus(statusEl, 'track_status_invalid_session', 'error');
       return;
     }
     if (kind === 'location_change' && !state.mapPin) {
-      setTrackingStatus(statusEl, 'track_status_invalid_request', 'error');
+      setFormStatus(statusEl, 'track_status_invalid_request', 'error');
       setMapStatus('track_location_map_empty', 'error');
       return;
     }
     if (kind === 'location_change' && !state.mapPinConfirmed) {
-      setTrackingStatus(statusEl, 'track_status_invalid_request', 'error');
+      setFormStatus(statusEl, 'track_status_invalid_request', 'error');
       setMapStatus('track_location_map_pending_confirm', 'error');
       focusMapConfirmButton();
       return;
@@ -3473,7 +3460,7 @@
         if (data?.error?.code === 'invalid_session') {
           saveTrackingSession('');
           resetTrackingFlow({ clearReference: false });
-          setTrackingStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+          setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
           return;
         }
         if (kind === 'delivery_option' && data?.error?.code === 'changes_closed') {
@@ -3702,6 +3689,30 @@
     if (reducedMotionQuery.addEventListener) reducedMotionQuery.addEventListener('change', onReducedMotionChange);
     else if (reducedMotionQuery.addListener) reducedMotionQuery.addListener(onReducedMotionChange);
   }
+
+  // A form whose own endpoint is unset shows its unavailable message on load and cannot be used.
+  function disableFormWithoutEndpoint(form, statusEl, messageKey) {
+    // The DEV build already disables every form and shows its notice when no endpoint is set.
+    if (!form || form.querySelector('.dev-form-disabled')) return;
+    form.querySelectorAll('input, select, textarea, button').forEach((control) => { control.disabled = true; });
+    if (!statusEl) return;
+    statusEl.dataset.i18n = messageKey; // setLang renders it now and again on each language switch.
+    statusEl.classList.add('is-error');
+  }
+  // The contact form also carries tenant signup, so it is unavailable only when neither endpoint is set.
+  if (!resolveContactEndpoint() && !String(runtime.tenantSignupEndpoint || '').trim()) {
+    disableFormWithoutEndpoint(contactForm, contactStatus, 'form_status_missing_endpoint');
+  }
+  if (!resolveDriverSignupEndpoint()) {
+    disableFormWithoutEndpoint(driverForm, driverStatus, 'driver_form_status_missing_endpoint');
+  }
+  if (!resolveDriverStatusEndpoint()) {
+    disableFormWithoutEndpoint(driverStatusForm, driverStatusLookup, 'driver_status_missing_endpoint');
+  }
+  if (!resolveTrackingEndpoint()) {
+    disableFormWithoutEndpoint(trackLookupForm, trackLookupStatus, 'track_status_missing_endpoint');
+    disableFormWithoutEndpoint(trackVerifyForm, trackVerifyStatus, 'track_status_missing_endpoint');
+  }
   setLang(initialLang);
 
   applyRuntimeLinks();
@@ -3774,7 +3785,7 @@
         invalidateTrackingRequests(['session', 'lookup', 'verify']);
         state.trackingReference = '';
         saveTrackingSession('');
-        setTrackingStatus(trackLookupStatus, '');
+        setFormStatus(trackLookupStatus, '');
       });
     }
 
@@ -3785,7 +3796,7 @@
       });
       trackVerifyForm.addEventListener('input', () => {
         invalidateTrackingRequests('verify');
-        setTrackingStatus(trackVerifyStatus, '');
+        setFormStatus(trackVerifyStatus, '');
       });
     }
 
@@ -3793,7 +3804,7 @@
       trackBackBtn.addEventListener('click', () => {
         invalidateTrackingRequests(['session', 'lookup', 'verify']);
         const movedFocus = setTrackingStage('lookup');
-        setTrackingStatus(trackVerifyStatus, '');
+        setFormStatus(trackVerifyStatus, '');
         resetTurnstile();
         if (!movedFocus) focusTrackingReferenceInput();
       });
@@ -3819,7 +3830,7 @@
         submitTrackingRequest('reschedule_date');
       });
       trackRescheduleForm.addEventListener('input', () => {
-        if (!state.trackingRequestInFlight.reschedule_date) setTrackingStatus(trackRescheduleStatus, '');
+        if (!state.trackingRequestInFlight.reschedule_date) setFormStatus(trackRescheduleStatus, '');
       });
     }
 
@@ -3829,7 +3840,7 @@
         submitTrackingRequest('location_change');
       });
       trackLocationForm.addEventListener('input', () => {
-        if (!state.trackingRequestInFlight.location_change) setTrackingStatus(trackLocationStatus, '');
+        if (!state.trackingRequestInFlight.location_change) setFormStatus(trackLocationStatus, '');
       });
     }
 
@@ -3840,7 +3851,7 @@
       });
       trackOptionForm.addEventListener('input', (e) => {
         if (!state.trackingRequestInFlight.delivery_option) clearOptionConsentError();
-        if (!state.trackingRequestInFlight.delivery_option) setTrackingStatus(trackOptionStatus, '');
+        if (!state.trackingRequestInFlight.delivery_option) setFormStatus(trackOptionStatus, '');
         if (e.target === trackOptionInstruction) renderOptionCounter();
       });
       trackOptionForm.addEventListener('change', (e) => {

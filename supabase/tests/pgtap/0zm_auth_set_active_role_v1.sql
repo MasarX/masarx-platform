@@ -173,7 +173,10 @@ SELECT ok(
 -- (d) Functional behaviour with seeded data (under service_role context)
 -- ----------------------------------------------------------------------------
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_id UUID := gen_random_uuid();
   v_client_id UUID := gen_random_uuid();
@@ -261,34 +264,34 @@ BEGIN
   -- (d1) Happy path: role_set (no prior selection)
   BEGIN
     v_payload := public.auth_set_active_role_v1(v_role_key);
-    PERFORM ok(
+    RETURN NEXT ok(
       v_payload IS NOT NULL AND (v_payload->>'ok')::boolean = TRUE,
       'auth_set_active_role_v1 returns ok=true on first call'
     );
-    PERFORM ok(
+    RETURN NEXT ok(
       lower(v_payload->>'active_role') = lower(v_role_key),
       'returned active_role matches requested role'
     );
-    PERFORM ok(
+    RETURN NEXT ok(
       v_payload->>'outcome' = 'role_set',
       'first call outcome is role_set'
     );
   EXCEPTION WHEN OTHERS THEN
     v_failed := TRUE;
-    PERFORM diag(format('happy-path failed: %I', SQLERRM));
-    PERFORM fail('auth_set_active_role_v1 happy-path raised: ' || SQLERRM);
-    PERFORM skip(2, 'subsequent happy-path assertions skipped due to error');
+    RETURN NEXT diag(format('happy-path failed: %I', SQLERRM));
+    RETURN NEXT fail('auth_set_active_role_v1 happy-path raised: ' || SQLERRM);
+    RETURN NEXT skip(2, 'subsequent happy-path assertions skipped due to error');
   END;
 
   -- (d2) Idempotent same-role call returns role_unchanged
   IF NOT v_failed THEN
     v_payload := public.auth_set_active_role_v1(v_role_key);
-    PERFORM ok(
+    RETURN NEXT ok(
       v_payload->>'outcome' = 'role_unchanged',
       'second call with same role returns role_unchanged'
     );
   ELSE
-    PERFORM skip(1, 'idempotent assertion skipped');
+    RETURN NEXT skip(1, 'idempotent assertion skipped');
   END IF;
 
   -- (d3) decision_log row created (we count before vs after)
@@ -298,22 +301,22 @@ BEGIN
      WHERE decision_category = 'fieldops_role_set'
        AND resource_id = v_user_id;
 
-    PERFORM ok(
+    RETURN NEXT ok(
       v_decision_count_before >= 2,
       'decision_log has at least two fieldops_role_set rows for this user (set + unchanged)'
     );
   ELSE
-    PERFORM skip(1, 'decision_log assertion skipped');
+    RETURN NEXT skip(1, 'decision_log assertion skipped');
   END IF;
 
   -- (d4) Reject role not in user's assignments
   BEGIN
     v_payload := public.auth_set_active_role_v1(v_other_role_key);
-    PERFORM fail(
+    RETURN NEXT fail(
       'auth_set_active_role_v1 should raise for role not assigned to user'
     );
   EXCEPTION WHEN OTHERS THEN
-    PERFORM ok(
+    RETURN NEXT ok(
       SQLERRM ILIKE '%not assigned to caller%',
       'unassigned role raises expected error message'
     );
@@ -321,15 +324,15 @@ BEGIN
 
   -- (d5) auth_get_active_role_v1 returns the persisted selection
   v_payload := public.auth_get_active_role_v1();
-  PERFORM ok(
+  RETURN NEXT ok(
     v_payload IS NOT NULL,
     'auth_get_active_role_v1 returns a payload'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     lower(COALESCE(v_payload->>'active_role', '')) = lower(v_role_key),
     'auth_get_active_role_v1 returns the persisted active_role'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_payload->'assigned_roles') = 'array',
     'auth_get_active_role_v1 includes assigned_roles array'
   );
@@ -345,7 +348,10 @@ BEGIN
   -- The file-level ROLLBACK removes the seeded organization. Do not delete it
   -- here because current tenant bootstrap fixtures attach dependent provider
   -- rows through organization_id.
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

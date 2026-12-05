@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { createServerClient, getVerifiedAccessToken, normalizeAppBasePath, resolveRedirectTarget } from "@masarx/auth";
+import { readInviteConsoleBase } from "../../../../shared/tenant-user-invite-origin";
 import { createTenantUserInviteProviderClient } from "../../../../shared/tenant-user-invite-provider";
 
 function redirect(target: URL) {
@@ -10,11 +11,11 @@ function redirect(target: URL) {
 }
 
 function landingTarget() {
-  const base = new URL(process.env.CONSOLE_BASE_URL || "");
-  if (base.protocol !== "https:" || base.username || base.password
-      || /^(localhost$|127\.|\[?::1\]?$)/i.test(base.hostname)) throw new Error("invalid_configuration");
+  const { url, disposableCallback } = readInviteConsoleBase();
   // Same house redirect normalization, but never take a landing URL from the invitation query.
-  return resolveRedirectTarget(base, null, normalizeAppBasePath(process.env.NEXT_PUBLIC_APP_BASE_PATH));
+  const target = resolveRedirectTarget(url, null, normalizeAppBasePath(process.env.NEXT_PUBLIC_APP_BASE_PATH));
+  if (disposableCallback && target.pathname !== "/") throw new Error("invalid_configuration");
+  return target;
 }
 
 function configurationUnavailable() {

@@ -27,7 +27,10 @@ SELECT has_function(
   'api.resolve_fieldops_cash_drop_v1 exists for Mobile V2 exposed-schema clients'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_other_org UUID := gen_random_uuid();
@@ -129,7 +132,7 @@ BEGIN
     true
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.sign_fieldops_cash_drop_v1(100, 80, %L, %L::uuid, %L::uuid)',
       'Supervisor Proof',
@@ -141,7 +144,7 @@ BEGIN
     'cash-drop variance rejects unregistered photo artifact'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.sign_fieldops_cash_drop_v1(100, 80, %L, %L::uuid, %L::uuid)',
       'Supervisor Proof',
@@ -153,7 +156,7 @@ BEGIN
     'cash-drop variance rejects cross-tenant photo artifact'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT public.sign_fieldops_cash_drop_v1(100, 80, %L, %L::uuid, %L::uuid)',
       'Supervisor Proof',
@@ -173,7 +176,7 @@ BEGIN
     v_idem_variance
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'state') = 'variance'
       AND (v_resp->>'variance_sar')::int = -20
       AND (v_resp->>'ok')::boolean,
@@ -182,36 +185,36 @@ BEGIN
 
   v_readback := public.resolve_fieldops_cash_drop_v1('driver', '{}'::jsonb);
 
-  PERFORM is(
+  RETURN NEXT is(
     v_readback #>> '{latest_drop,decision_log_id}',
     v_resp->>'decision_log_id',
     'cash-drop resolver exposes latest variance decision readback'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_readback #>> '{latest_drop,state}',
     'variance',
     'cash-drop resolver exposes variance state'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (v_readback #>> '{latest_drop,variance_sar}')::int,
     -20,
     'cash-drop resolver exposes non-zero variance amount'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_readback #>> '{latest_drop,photo_id}',
     v_artifact::text,
     'cash-drop resolver exposes registered envelope photo id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_readback #>> '{latest_drop,photo_artifact_registered}')::boolean,
     'cash-drop resolver confirms registered envelope artifact'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_readback #>> '{latest_drop,photo_storage_key}',
     v_storage_key,
     'cash-drop resolver exposes envelope photo storage key'
@@ -219,12 +222,15 @@ BEGIN
 
   v_readback := api.resolve_fieldops_cash_drop_v1('driver', '{}'::jsonb);
 
-  PERFORM is(
+  RETURN NEXT is(
     v_readback #>> '{latest_drop,photo_id}',
     v_artifact::text,
     'api cash-drop resolver mirrors variance photo readback for Mobile V2 clients'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

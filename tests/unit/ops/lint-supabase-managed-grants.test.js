@@ -77,7 +77,9 @@ test('General mode resolves the proven PR base with the shared resolver contract
   const resolveBaseRef = jest.fn(() => 'base-sha');
   const listChangedActiveMigrations = jest.fn(() => []);
   const oldEventPath = process.env.GITHUB_EVENT_PATH;
+  const oldPin = process.env.LOCAL_GATE_BASE_SHA;
   delete process.env.GITHUB_EVENT_PATH;
+  delete process.env.LOCAL_GATE_BASE_SHA;
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
   try {
     jest.isolateModules(() => {
@@ -87,6 +89,13 @@ test('General mode resolves the proven PR base with the shared resolver contract
       main([]);
       expect(resolveBaseRef).toHaveBeenCalledWith({});
       expect(listChangedActiveMigrations).toHaveBeenCalledWith({ baseRef: 'base-sha' });
+
+      process.env.LOCAL_GATE_BASE_SHA = 'b'.repeat(40);
+      process.env.GITHUB_EVENT_PATH = path.join(__dirname, 'unused-pr-event.json');
+      resolveBaseRef.mockReturnValue(process.env.LOCAL_GATE_BASE_SHA);
+      main([]);
+      expect(resolveBaseRef).toHaveBeenLastCalledWith({});
+      expect(listChangedActiveMigrations).toHaveBeenLastCalledWith({ baseRef: 'b'.repeat(40) });
       resolveBaseRef.mockReturnValue('');
       expect(() => main([])).toThrow('proven PR/base ref is required');
     });
@@ -94,6 +103,8 @@ test('General mode resolves the proven PR base with the shared resolver contract
     log.mockRestore();
     if (oldEventPath === undefined) delete process.env.GITHUB_EVENT_PATH;
     else process.env.GITHUB_EVENT_PATH = oldEventPath;
+    if (oldPin === undefined) delete process.env.LOCAL_GATE_BASE_SHA;
+    else process.env.LOCAL_GATE_BASE_SHA = oldPin;
     jest.dontMock('../../../scripts/ops/ci/changed-migrations-regex');
     jest.dontMock('../../../scripts/ops/ci/migration-fixture-guard');
   }

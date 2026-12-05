@@ -10,19 +10,37 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
-const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
+const { integrationFunctionConfig } = require('./integration.cjs');
 const { run } = require('./process.cjs');
+const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
+const { readDisposableInviteCallback } = require('../../apps/shared/tenant-user-invite-origin');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
+const downloadSigner = 'ui-resource-download';
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
   DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_TELEMETRY_DISABLED: 'true',
 };
-const quiet = (command, args, commandEnv = env, timeout = 60_000, options) =>
-  run(command, args, { ...options, env: commandEnv, timeout, quiet: true, printQuietFailure: false });
-const dockerQuery = (command, args) => execFileSync(command, args, { env, timeout: 60_000, encoding: 'utf8' });
+const commandName = Symbol('command name');
+const commandFailure = (command, error) => Object.assign(error, { [commandName]: path.basename(command) });
+async function quiet(command, args, commandEnv = env, timeout = 60_000, options) {
+  try {
+    return await run(command, args, { ...options, env: commandEnv, timeout, quiet: true, printQuietFailure: false });
+  } catch (error) {
+    throw commandFailure(command, error);
+  }
+}
+function dockerQuery(command, args) {
+  try {
+    return execFileSync(command, args, { env, timeout: 60_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    throw commandFailure(command, error);
+  }
+}
+const describeFailure = (step, error) =>
+  `Disposable backend: ${step} failed: ${error?.[commandName] ? error[commandName] + ' ' : ''}${failureClass(error)}`;
 
 async function stop(workdir) {
   if (!fs.existsSync(workdir)) return;
@@ -43,54 +61,108 @@ async function stop(workdir) {
   console.log('Disposable backend teardown: PASS');
 }
 
-async function start(workdir, edgeFunction) {
-  const pins = require('../../config/ci/hosted-supabase-images.json');
-  assert(completePins(pins), 'Database image pins are incomplete');
-  const serviceRoles = edgeFunction ? ['postgrest', 'edge-runtime'] : ['postgrest'];
-  const integrationPins = require('../../config/ci/hosted-integration-images.json')
-    .filter(pin => serviceRoles.includes(pin.role));
-  assert.equal(integrationPins.length, serviceRoles.length, 'Required integration image pin is missing');
-  if (edgeFunction) {
-    assert.match(edgeFunction, /^[a-z0-9_-]+$/);
-    const { noVerifyJwt } = planDeploy(loadRegistry(), 'dev');
-    assert(noVerifyJwt.some(({ name }) => name === edgeFunction), 'Invalid disposable Edge function');
-  }
-  const stackPins = [...pins, ...integrationPins];
-  const { exclude, psqlClientMajor } = loadLaneConfig();
-  const { major } = readSupabaseConfig();
-  assert.equal(String(major), String(psqlClientMajor));
+function disposableAuthConfig(workdir, jwtSecret) {
+  const callback = readDisposableInviteCallback();
+  const auth = [
+    'site_url = ' + JSON.stringify(callback?.origin ?? 'http://127.0.0.1:8081'),
+    'jwt_secret = ' + JSON.stringify(jwtSecret),
+  ];
+  if (!callback) return auth;
 
-  fs.mkdirSync(workdir, { mode: 0o700 });
-  const project = 'journey-' + randomBytes(8).toString('hex');
-  fs.writeFileSync(path.join(workdir, 'project'), project);
-  const bin = path.join(workdir, 'bin');
-  const cli = path.join(bin, 'supabase');
-  const databaseContainer = 'supabase_db_' + project;
+  const templatePath = 'supabase/templates/recovery.html';
+  const template = fs.readFileSync(templatePath, 'utf8');
+  const marker = '{{ $ciInviteCallback := "" }}';
+  assert.equal(template.split(marker).length, 2, 'Missing or ambiguous CI invite callback in recovery template');
+  const destination = path.join(workdir, templatePath);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, template.replace(marker, '{{ $ciInviteCallback := ' + JSON.stringify(callback.href) + ' }}'),
+    { mode: 0o600, flag: 'wx' });
+  return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
+}
+
+async function start(workdir, withDownloadSigner, edgeFunction) {
   let guard;
-  let step = 'prepare';
+  let step = 'prepare: configuration';
   try {
+    const dbPins = require('../../config/ci/hosted-supabase-images.json');
+    assert(completePins(dbPins), 'Database image pins are incomplete');
+    const edgeFunctions = withDownloadSigner ? [downloadSigner] : [];
+    if (edgeFunction && !edgeFunctions.includes(edgeFunction)) edgeFunctions.push(edgeFunction);
+    const edgeConfig = edgeFunctions.flatMap(name => {
+      assert.match(name, /^[a-z0-9_-]+$/);
+      const config = integrationFunctionConfig(name);
+      assert(config.length, 'Invalid disposable Edge function');
+      return config;
+    });
+    const withEdgeRuntime = edgeFunctions.length > 0;
+    const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
+    const integrationPins = require('../../config/ci/hosted-integration-images.json');
+    const pins = [...dbPins, ...services.map(role => {
+      const matchingPins = integrationPins.filter(row => row.role === role);
+      assert(matchingPins.length, `Image pin is missing for ${role}`);
+      assert.equal(matchingPins.length, 1, `Image pin is duplicated for ${role}`);
+      return matchingPins[0];
+    })];
+    const { exclude, psqlClientMajor } = loadLaneConfig();
+    const { major } = readSupabaseConfig();
+    assert.equal(String(major), String(psqlClientMajor));
+
+    step = 'prepare: workspace';
+    fs.mkdirSync(workdir, { mode: 0o700 });
+    const project = 'journey-' + randomBytes(8).toString('hex');
+    fs.writeFileSync(path.join(workdir, 'project'), project);
+    const bin = path.join(workdir, 'bin');
     fs.mkdirSync(bin);
+    const cli = path.join(bin, 'supabase');
+    const databaseContainer = 'supabase_db_' + project;
+    step = 'prepare: ports';
     const ports = await hostedStackPorts();
+    step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
-    await Promise.all([
+    const imageFailures = [];
+    const [cliResult, imagesResult] = await Promise.allSettled([
       installHostedCli(quiet, env, workdir, bin),
-      prepareImages(stackPins, { env, checked: quiet, timed: (_, action) => action(),
-        summary: {}, dockerRoot, quiet: true }),
+      prepareImages(pins, { env, checked: quiet, timed: (_, action) => action(),
+        summary: {}, dockerRoot, quiet: true, onImageFailure(pin, error) {
+          const image = /^[a-z0-9]+(?:[._/-][a-z0-9]+)*$/.test(pin.image) ? pin.image : 'unknown';
+          imageFailures.push(describeFailure(`prepare: image ${image}`, error));
+        } }),
     ]);
-    step = 'stack configuration';
+    if (cliResult.status === 'rejected' || imagesResult.status === 'rejected') {
+      if (cliResult.status === 'rejected') console.error(describeFailure('prepare: CLI install', cliResult.reason));
+      if (imagesResult.status === 'rejected' && !imageFailures.length) {
+        imageFailures.push(describeFailure('prepare: images', imagesResult.reason));
+      }
+      for (const message of imageFailures) console.error(message);
+      return false;
+    }
+    step = 'start: stack configuration';
     const jwtSecret = randomBytes(32).toString('hex');
-    const cliBaseEnv = { ...env, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
+    const edgeEnv = withEdgeRuntime ? {
+      EDGE_SUPABASE_URL: 'http://kong:8000',
+      EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+    } : {};
+    const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
-      'site_url = "http://127.0.0.1:8081"', `jwt_secret = "${jwtSecret}"`,
-      ...(edgeFunction ? [
+      ...disposableAuthConfig(workdir, jwtSecret),
+      ...(withEdgeRuntime ? [
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
-        '[functions.' + edgeFunction + ']', 'verify_jwt = false',
+        '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
+        ...edgeConfig,
       ] : []),
     ]);
+    if (withEdgeRuntime) {
+      step = 'start: Edge preparation';
+      if (edgeFunction) await quiet('npm', ['run', 'edge:sync-shared']);
+      for (const entry of ['_shared', ...edgeFunctions]) {
+        fs.cpSync(path.join('supabase', 'functions', entry),
+          path.join(workdir, 'supabase', 'functions', entry), { recursive: true });
+      }
+    }
     await quiet('docker', ['network', 'create', '--opt',
       'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project]);
     fs.writeFileSync(path.join(workdir, 'network'), '');
-    guard = await imageGuard(stackPins, path.join(workdir, 'image-pins.json'), cliBaseEnv, databaseContainer);
+    guard = await imageGuard(pins, path.join(workdir, 'image-pins.json'), cliBaseEnv, databaseContainer);
     const cliRun = (args, timeout) => quiet(cli, [...args, '--workdir', workdir], guard.env, timeout);
     const launch = (excluded) => cliRun(['start', '--network-id', project, '-x', excluded.join(',')], 360_000);
     const status = async () => JSON.parse(await cliRun(['status', '-o', 'json']));
@@ -98,7 +170,7 @@ async function start(workdir, edgeFunction) {
       assert.equal(new URL(values.DATABASE_URL).port, String(ports.dbPort));
       assert.equal(new URL(values.SUPABASE_URL).port, String(ports.apiPort));
     };
-    step = 'database stack start';
+    step = 'start: database stack';
     fs.writeFileSync(path.join(workdir, 'started'), '');
     await launch(exclude);
     checkDockerBindings(project, dockerQuery);
@@ -111,7 +183,7 @@ async function start(workdir, edgeFunction) {
       'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"', 'sh', '--host=127.0.0.1', '--username=supabase_admin',
       '--dbname=postgres', '--no-psqlrc', '--no-password', '--quiet', '--tuples-only', '--no-align',
       '--set=ON_ERROR_STOP=1', ...sql.flatMap(statement => ['-c', statement])]);
-    step = 'from-zero migration replay';
+    step = 'start: from-zero migration replay';
     await db.connect();
     try {
       const history = await db.query("SELECT to_regclass('supabase_migrations.schema_migrations') AS history");
@@ -131,15 +203,9 @@ async function start(workdir, edgeFunction) {
     } finally {
       await db.end();
     }
-    if (edgeFunction) {
-      step = 'Edge preparation';
-      await quiet('npm', ['run', 'edge:sync-shared']);
-      const source = path.resolve('supabase', 'functions', edgeFunction);
-      fs.cpSync(source, path.join(workdir, 'supabase', 'functions', edgeFunction), { recursive: true });
-    }
-    step = 'API stack start';
+    step = withDownloadSigner ? 'start: PostgREST and download signer stack' : 'start: PostgREST stack';
     await cliRun(['stop'], 120_000);
-    await launch(exclude.filter(service => !serviceRoles.includes(service)));
+    await launch(exclude.filter(service => !services.includes(service)));
     checkDockerBindings(project, dockerQuery);
     const { DATABASE_URL, DATABASE_URL_DIRECT, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } =
       stackEnvironment(await status());
@@ -149,23 +215,36 @@ async function start(workdir, edgeFunction) {
     assert(isJwtSignedWithSecret(SUPABASE_SERVICE_ROLE_KEY, jwtSecret), 'Unexpected service signing key');
     assert.notEqual(SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY);
     assert.equal(JSON.parse(fs.readFileSync(guard.policyFile, 'utf8')).denied, 0, 'Docker image policy denied a request');
-    step = 'Auth and REST health';
+    step = 'start: Auth and REST health';
     for (const endpoint of ['/auth/v1/health', '/rest/v1/']) {
       const result = await fetch(SUPABASE_URL + endpoint, {
         headers: { apikey: SUPABASE_ANON_KEY }, redirect: 'error', signal: AbortSignal.timeout(5_000),
       });
       await result.body?.cancel();
-      assert(result.ok, 'Supabase health check failed');
+      if (!result.ok) throw new ClassifiedFailure('Supabase health check failed', `HTTP ${result.status}`);
     }
-    step = 'connection binding';
+    if (withDownloadSigner) {
+      step = 'start: download signer health';
+      const { dev_smoke: smoke } = require('../../config/edge/functions.json');
+      const { method, status: expectedStatus, field, value } = smoke[downloadSigner];
+      const result = await fetch(`${SUPABASE_URL}/functions/v1/${downloadSigner}`, {
+        method, redirect: 'error', signal: AbortSignal.timeout(5_000),
+      });
+      assert(result.status === expectedStatus && (await result.json())[field] === value,
+        'Download signer did not return its unauthenticated response');
+      console.log('Download signer health: PASS');
+    }
+    step = 'start: connection binding';
     const lines = Object.entries(values).map(([key, value]) => {
       assert(!value.includes("'"), 'Connection value cannot be shell quoted');
       return `${key}='${value}'\n`;
     });
     fs.writeFileSync(path.join(workdir, 'connection.env'), lines.join(''), { mode: 0o600, flag: 'wx' });
     console.log('Disposable backend ready');
-  } catch {
-    throw new Error(step + ' failed');
+    return true;
+  } catch (error) {
+    console.error(describeFailure(step, error));
+    return false;
   } finally {
     guard?.child.kill();
   }
@@ -177,13 +256,22 @@ async function main() {
     && process.platform === 'linux' && path.isAbsolute(RUNNER_TEMP || ''),
   'Disposable backend requires a Linux GitHub-hosted job');
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
-  const command = process.argv[2];
-  if (command === 'start') await start(workdir, process.argv[3]);
-  else if (command === 'stop') await stop(workdir);
-  else throw new Error('Expected start or stop');
+  const [command, ...options] = process.argv.slice(2);
+  const withDownloadSigner = options[0] === '--download-signer';
+  const [edgeFunction, ...extra] = withDownloadSigner ? options.slice(1) : options;
+  if (command === 'start' && extra.length === 0 && !edgeFunction?.startsWith('-')) {
+    if (!await start(workdir, withDownloadSigner, edgeFunction)) process.exitCode = 1;
+  } else if (command === 'stop' && options.length === 0) await stop(workdir);
+  else {
+    const usage = 'start [--download-signer] [edge-function] or stop';
+    throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
+  }
 }
 
-main().catch(error => {
-  console.error('Disposable backend: ' + error.message);
+module.exports = { disposableAuthConfig };
+if (require.main === module) main().catch(error => {
+  const command = process.argv[2];
+  const step = command === 'start' || command === 'stop' ? command : 'command';
+  console.error(describeFailure(step, error));
   process.exitCode = 1;
 });

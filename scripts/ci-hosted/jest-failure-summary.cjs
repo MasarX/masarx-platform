@@ -12,7 +12,7 @@ const PRIVATE_TITLE = /(?:\b[a-z][a-z\d+.-]*:\/\/|\b(?:[\w-]+\.)+[a-z][\w-]*\b|\
 
 function displayName(value) {
   const line = sanitize(value).normalize('NFKC').replace(/\p{Cf}/gu, '')
-    .replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim();
+    .replace(/[\p{Cc}\p{Cs}]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (PRIVATE_TITLE.test(line)) return '[name redacted]';
   const bounded = Array.from(line).slice(0, MAX_NAME_LENGTH).join('') || '[name unavailable]';
   return bounded.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -49,11 +49,14 @@ function committedTitles(sha, file) {
   return titles;
 }
 
-function unexpectedFailures(report, lane) {
-  const retained = report.expected ? retainedEntries(
+function retainedFailures(report, lane) {
+  return report.expected ? retainedEntries(
     parseEntries(targetFile(BASELINE, report.baselineSource), lane),
     parseEntries(fs.readFileSync(BASELINE, 'utf8'), lane),
   ) : new Map();
+}
+
+function unexpectedFailures(report, isUnexpected) {
   const seen = new Set();
   const listed = [];
   for (const suite of report.suites) {
@@ -62,7 +65,7 @@ function unexpectedFailures(report, lane) {
       ? suite.file : null;
     let titles;
     for (const test of suite.tests) {
-      if (test.status !== 'failed' || seen.has(test.id) || retained.has(test.id)) continue;
+      if (test.status !== 'failed' || seen.has(test.id) || !isUnexpected(test.id)) continue;
       seen.add(test.id);
       if (listed.length >= MAX_FAILURES) continue;
       if (titles === undefined) titles = file ? committedTitles(report.sha, file) : null;
@@ -112,17 +115,33 @@ function main() {
     return;
   }
   if (!report.unexpected) return;
-  const listed = unexpectedFailures(report, lane);
-  const omitted = report.unexpected - listed.length;
+  const inGate = process.argv[3] === '--gate';
+  // A PR can still run a target-base gate that predates the in-step summary.
+  if (inGate || process.env.JEST_FAILURE_ROWS_REPORTED !== 'true') {
+    const failures = inGate ? new Set(JSON.parse(fs.readFileSync(0, 'utf8'))) : retainedFailures(report, lane);
+    const listed = unexpectedFailures(report, id => inGate ? failures.has(id) : !failures.has(id));
+    const omitted = report.unexpected - listed.length;
+    const artifactName = process.env.JEST_ARTIFACT_NAME;
+    const overflow = omitted ? '\n' + omitted + ' additional unexpected failures omitted.'
+      + (/^[\w-]+$/.test(artifactName ?? '') ? ' See artifact `' + artifactName + '`.' : '') + '\n' : '';
+    const body = '### Unexpected Jest assertion failures (' + report.unexpected + ')\n\n<pre>\n'
+      + listed.join('\n') + '\n</pre>\n' + overflow;
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+  }
+  if (inGate) {
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'jest_failure_rows_reported=true\n');
+    return;
+  }
   const artifactUrl = process.env.JEST_ARTIFACT_URL;
-  const body = '### Unexpected Jest assertion failures (' + report.unexpected + ')\n\n<pre>\n'
-    + listed.join('\n') + '\n</pre>\n'
-    + (omitted ? '\n' + omitted + ' additional unexpected failures omitted.\n' : '')
-    + (RUN_ARTIFACT.test(artifactUrl ?? '') ? '\n[Complete Jest result artifact](' + artifactUrl + ')\n' : '');
-  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+  if (RUN_ARTIFACT.test(artifactUrl ?? '')) {
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n[Complete Jest result artifact](' + artifactUrl + ')\n');
+  }
 }
 
 if (require.main === module) {
-  try { main(); } catch { console.log('Jest summary unavailable'); }
+  try { main(); } catch {
+    if (process.argv[3] === '--gate') process.exitCode = 1;
+    else console.log('Jest summary unavailable');
+  }
 }
 module.exports = { perFileResults };
