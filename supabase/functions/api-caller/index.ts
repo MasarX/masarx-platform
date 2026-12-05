@@ -13,6 +13,7 @@ import {
   validateInvocationPayload,
 } from "./invocation.mjs";
 import { logStructured, readEnv, normaliseHeaders, toResponseBody } from "./_shared/mod.mjs";
+import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
 
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -113,11 +114,12 @@ const CI_SIMULATED_PROVIDER = {
 const ALLOW_DEV_DIRECT_EGRESS = EDGE_ENVIRONMENT === "dev" &&
   Object.values(GUARDED_EGRESS_PROXY_ENV).every((key) => Deno.env.get(key) === undefined);
 const RENDERER_TRANSPORT_HEADER = "x-masarx-renderer-transport";
+const fetchWorkerRpc = createInlineWakeRpcFetch(SUPABASE_URL, "api-caller");
 const createWorkerClient = (headers: Record<string, string>) =>
   createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
-    global: { headers: { ...headers, Authorization: `Bearer ${EDGE_DB_JWT}` } },
+    global: { headers: { ...headers, Authorization: `Bearer ${EDGE_DB_JWT}` }, fetch: fetchWorkerRpc },
   });
 const supabase = SUPABASE_URL && SUPABASE_ANON_KEY && EDGE_DB_JWT
   ? createWorkerClient({ [RENDERER_TRANSPORT_HEADER]: "1" })
