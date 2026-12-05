@@ -170,6 +170,13 @@ function ciCoverage(files, quarantine) {
     `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
   // The hosted mode covers this spec. The default mode still has its own inventory.
   addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalDetail = ciStep(workflow('signed-in-browser'), 'fieldops',
+    `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
+  const { origin, ports } = require('./preview-sweep-fixture.cjs');
+  addFiles(covered, playwrightFiles(portalDetailConfig, {
+    ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
+  }));
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');

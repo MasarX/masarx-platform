@@ -11,6 +11,8 @@ const read = (file) => readFileSync(path.join(root, file), 'utf8');
 test('the signed-in workflow selects the disposable driver spec', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  const backend = workflow.jobs.fieldops.steps.find((step) => step.id === 'backend');
+  expect(backend.run).toContain('disposable-backend.cjs start --download-signer');
   const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
   expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
@@ -30,6 +32,10 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       expect(config.projects.filter(({ grep, grepInvert }) => {
         const proof = '@disposable-backend @proof';
         return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
+      }).map(({ name }) => name)).toEqual(['desktop-light']);
+      expect(config.projects.filter(({ grep, grepInvert }) => {
+        const loader = '@disposable-backend @loader-session';
+        return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
       }).map(({ name }) => name)).toEqual(['desktop-light']);
     });
   } finally {
@@ -70,6 +76,18 @@ test('includes the signed-in journey and both Android lanes in the full CI gate'
     expect(jobs[name].if).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
     expect(jobs['ci-gate'].needs).toContain(name);
   }
+});
+
+test('runs the Portal sender detail in the signed-in journey before disposing of the backend', () => {
+  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = jobs.fieldops;
+  const portal = steps.find(step => step.id === 'portal-shipment-detail');
+  expect(portal.env).toMatchObject({ SWEEP_LOCALE: 'ar', SWEEP_PORTAL_DETAIL: '1' });
+  expect(portal.run).toContain('node scripts/ci-hosted/portal-shipment-detail-fixture.cjs');
+  expect(portal.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
+  const teardown = steps.find(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
+  expect(teardown).toBeDefined();
+  expect(steps.indexOf(portal)).toBeLessThan(steps.indexOf(teardown));
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {

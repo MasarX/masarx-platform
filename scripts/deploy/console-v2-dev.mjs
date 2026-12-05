@@ -114,10 +114,10 @@ function configPath() {
   return join(env.RUNNER_TEMP, 'console-v2-wrangler.json');
 }
 
-function workerCommand(args, message) {
+function workerCommand(args, message, commandEnv = env) {
   try {
     execFileSync(wrangler, [...args, '--config', configPath()], {
-      stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL',
+      env: commandEnv, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL',
     });
   } catch {
     throw new DeployError(message);
@@ -258,6 +258,34 @@ export async function checkDomain(cf, hostname, name) {
     `Disable the ${deploymentLabel} Worker provider subdomain and preview URLs before deploying.`);
 }
 
+export function readWranglerDeploymentId(path, name) {
+  let receipts;
+  try {
+    receipts = readFileSync(path, 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).filter(entry => entry?.type === 'version-deploy');
+  } catch {
+    throw new DeployError('Wrangler deployment receipt could not be read.');
+  }
+  const [receipt] = receipts;
+  requireValue(receipts.length === 1 && receipt.version === 1 && receipt.worker_name === name,
+    'Wrangler did not report one Console V2 deployment for the configured Worker.');
+  requireValue(devHealth.isWorkerId(receipt.deployment_id),
+    'Wrangler did not report a valid Console V2 deployment ID.');
+  return receipt.deployment_id;
+}
+
+export async function confirmWorkerDeployment(cf, script, deploymentId, tag, artifactDigest) {
+  requireValue(devHealth.isWorkerId(deploymentId), 'Wrangler did not report a valid Console V2 deployment ID.');
+  const versionId = await devHealth.readWorkerDeploymentVersion(
+    path => cf(script + path, deploymentLabel + ' Worker deployment readback'), deploymentId);
+  requireValue(versionId, 'Cloudflare did not confirm the Console V2 deployment at 100% traffic.');
+  const version = await cf(`${script}/versions/${versionId}`, `${deploymentLabel} Worker version readback`);
+  requireValue(version.id === versionId && version.annotations?.['workers/tag'] === tag
+    && version.annotations['workers/message'] === artifactDigest,
+  'The Console V2 deployment does not match this checkout and asset digest.');
+  return versionId;
+}
+
 async function deploy() {
   const origin = targetOrigin();
   const name = env.CLOUDFLARE_WORKER_CONSOLE_V2;
@@ -332,15 +360,25 @@ async function deploy() {
     devHealth.recordPublication('console-v2', { origin, name, previous: previous?.id ?? null, tag },
       env.CLOUDFLARE_API_TOKEN);
   }
+  const deploymentOutput = dev && join(env.RUNNER_TEMP, 'console-v2-deploy.ndjson');
   workerCommand(['versions', 'deploy', '--version-tag', `${tag}@100%`, '--yes'],
-    'Cloudflare rejected the Console V2 Worker version deployment.');
-  const uploaded = await activeVersion();
-  requireValue(uploaded?.annotations?.['workers/tag'] === tag
-    && uploaded.annotations['workers/message'] === artifactDigest,
-  'Active Cloudflare version does not match this checkout and asset digest.');
+    'Cloudflare rejected the Console V2 Worker version deployment.',
+    dev ? { ...env, WRANGLER_OUTPUT_FILE_PATH: deploymentOutput } : env);
+  let versionId;
+  if (dev) {
+    // The latest deployments list can still point at the previous Worker during publication.
+    const deploymentId = readWranglerDeploymentId(deploymentOutput, name);
+    versionId = await confirmWorkerDeployment(cf, script, deploymentId, tag, artifactDigest);
+  } else {
+    const uploaded = await activeVersion();
+    requireValue(uploaded?.annotations?.['workers/tag'] === tag
+      && uploaded.annotations['workers/message'] === artifactDigest,
+    'Active Cloudflare version does not match this checkout and asset digest.');
+    versionId = uploaded.id;
+  }
   await checkDomain(cf, hostname, name);
   appendFileSync(env.GITHUB_STEP_SUMMARY,
-    `\nConsole V2 ${deploymentLabel} · commit \`${sha}\` · assets SHA-256 \`${artifactDigest}\` · Worker version \`${uploaded.id}\`\n`
+    `\nConsole V2 ${deploymentLabel} · commit \`${sha}\` · assets SHA-256 \`${artifactDigest}\` · Worker version \`${versionId}\`\n`
     + '\nCustom domain enabled. Provider subdomain and preview URLs disabled.\n');
 }
 

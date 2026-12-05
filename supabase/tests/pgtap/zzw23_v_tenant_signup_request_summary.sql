@@ -68,7 +68,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert a request with attestations + reviewer; verify rollups.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000023c000';
   v_reviewer UUID := '00000000-0000-0000-0000-00000023c001';
@@ -119,7 +122,7 @@ BEGIN
     FROM public.v_tenant_signup_request_summary
    WHERE id = v_request;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_att_count = 3
       AND v_att_passed = 3
       AND v_complete = TRUE
@@ -130,8 +133,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) Negative path: missing attestations or turnstile fail collapses attestation_complete to FALSE.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_request UUID := '00000000-0000-0000-0000-00000023c010';
   v_complete BOOLEAN;
@@ -160,7 +168,7 @@ BEGIN
     FROM public.v_tenant_signup_request_summary
    WHERE id = v_request;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_complete = FALSE
       AND v_consent = FALSE
       AND v_is_pending = TRUE
@@ -169,6 +177,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

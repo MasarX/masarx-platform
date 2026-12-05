@@ -261,11 +261,13 @@ export async function captureRouteEvidence(
   try {
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
-    const entry = buildRouteEvidenceEntry(args, info.project.name);
+    const { image, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
     const app = args.route.startsWith("portal-") ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
       console.log([box.viewportWidth, box.viewportHeight, box.x, box.y, box.width, box.height, box.ratio].join(" "));
+      const recordPath = info.outputPath(image.replace(/\.png$/, "-not-in-view.json"));
+      fs.writeFileSync(recordPath, JSON.stringify({ ...entry, outcome: "NOT_IN_VIEW", box }));
       throw new EvidenceError("NOT_IN_VIEW");
     }
 
@@ -294,7 +296,7 @@ export async function captureRouteEvidence(
     }
 
     failure = "CAPTURE_FAILED";
-    const imagePath = info.outputPath(entry.image);
+    const imagePath = info.outputPath(image);
     const mask = args.route === "portal-tracking"
       ? portalTrackingEvidenceMask(page)
       : [page.locator("[data-evidence-mask]")];
@@ -308,9 +310,10 @@ export async function captureRouteEvidence(
       style: "nextjs-portal { display: none }",
     });
     await info.attach("route-evidence-image", { path: imagePath, contentType: "image/png" });
-    const recordPath = info.outputPath(entry.image.replace(/\.png$/, ".json"));
+    const recordPath = info.outputPath(image.replace(/\.png$/, ".json"));
     fs.writeFileSync(recordPath, JSON.stringify({
       ...entry,
+      image,
       routePath: options.route,
       checkoutSha: process.env.GITHUB_SHA,
       runId: process.env.GITHUB_RUN_ID,

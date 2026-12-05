@@ -70,7 +70,7 @@
     "file": "tests/integration/edge/api-caller-e2e.test.js",
     "runner": "Deploy DEV (deploy.yml) / api-caller-proof",
     "reason": "DEV checks queue denial after deploy. The controlled public probe also requires a guarded proxy deployment.",
-    "issue": "#578",
+    "issue": "#211",
     "maxSkipped": 2
   }
 ]
