@@ -173,8 +173,9 @@ unzip() { printf 'unpacked\n'; }
     expect(run['timeout-minutes']).toBeLessThan(jobs.ui['timeout-minutes']);
     const capture = jobs.ui.steps.find(step => step.name === 'Check proposed test-result capture');
     expect(capture['timeout-minutes']).toBe(5);
-    expect(upload.if).toBe("${{ always() && steps.jest.outputs.present == 'true' }}");
-    expect(upload.with.name).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(upload.if).toBe("${{ always() && env.UI_REQUESTED == 'true' }}");
+    expect(upload.with.name).toBe('${{ env.JEST_ARTIFACT_NAME }}');
+    expect(jobs.ui.env.JEST_ARTIFACT_NAME).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
     expect(jobs.ui.steps.indexOf(upload)).toBeLessThan(jobs.ui.steps.findIndex(step => step.id === 'chromium'));
     expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
@@ -330,6 +331,19 @@ unzip() { printf 'unpacked\n'; }
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');
       expect(job.steps.find(step => step.run === 'node scripts/ci-hosted/backend.cjs').if).toBe("steps.subject.outputs.present == 'true'");
     }
+  });
+
+  test('requires the hosted k6 stage and its evidence in the full database build', () => {
+    const build = workflow.jobs['database-build'];
+    expect(build.if).toBe(fullEvent);
+    expect(build.env.LOAD_PERFORMANCE_REQUESTED).toBe(fullEvent);
+    expect(workflow.jobs['ci-gate'].needs).toContain('database-build');
+    const upload = build.steps.find(step => step.name === 'Upload k6 performance evidence');
+    expect(build.steps.indexOf(upload)).toBeGreaterThan(build.steps.findIndex(step => step.id === 'qualification'));
+    expect(upload).toMatchObject({
+      if: "${{ !cancelled() && env.LOAD_PERFORMANCE_REQUESTED == 'true' }}",
+      with: { path: 'ci-reports/load-performance.json', 'if-no-files-found': 'error' },
+    });
   });
 
   test('keeps pgTAP summary upload failures separate from shard test failures', () => {
@@ -563,7 +577,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
-    expect(summary.env).toMatchObject({ UNIT: '${{ steps.unit_jest.outcome }}', LINT: '${{ steps.lint_run.outcome }}' });
+    expect(summary.env).toMatchObject({ UNIT: '${{ steps.jest_gate.outcome }}', LINT: '${{ steps.lint_run.outcome }}' });
     expect(jobs['ci-gate'].needs).toContain('unit');
     expect(jobs['ci-gate'].steps[0].run).not.toContain("'unit': ('unit',)");
   });

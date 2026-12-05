@@ -58,6 +58,18 @@ test('includes the signed-in journey and both Android lanes in the full CI gate'
   }
 });
 
+test('runs the Portal sender detail in the signed-in journey before disposing of the backend', () => {
+  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = jobs.fieldops;
+  const portal = steps.find(step => step.id === 'portal-shipment-detail');
+  expect(portal.env).toMatchObject({ SWEEP_LOCALE: 'ar', SWEEP_PORTAL_DETAIL: '1' });
+  expect(portal.run).toContain('node scripts/ci-hosted/portal-shipment-detail-fixture.cjs');
+  expect(portal.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
+  const teardown = steps.find(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
+  expect(teardown).toBeDefined();
+  expect(steps.indexOf(portal)).toBeLessThan(steps.indexOf(teardown));
+});
+
 test('the strict verifier does not call the disposable-only spec', () => {
   expect(read('scripts/ops/verify-mobile-fieldops-strict.cjs')).not.toContain('test:e2e:fieldops');
 });

@@ -157,6 +157,16 @@ function ciCoverage(files, quarantine) {
     addScripts('package.json', ['test:' + kind]);
   }
 
+  ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  const { scenarios } = readJson('config/ci/load-performance.json');
+  addFiles(covered, Object.values(scenarios).map(row => row.file));
+  const loadScripts = ['test:load', 'test:load:cloud'];
+  for (const name of loadScripts) {
+    assert.equal(readJson('package.json').scripts[name], 'node scripts/qa/run-load-test.js', 'Incorrect load entry point: ' + name);
+  }
+  addScripts('package.json', loadScripts);
+
   const workspace = 'apps/console-v2';
   const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
@@ -186,6 +196,13 @@ function ciCoverage(files, quarantine) {
     `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
   // The hosted mode covers this spec. The default mode still has its own inventory.
   addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalDetail = ciStep(workflow('signed-in-browser'), 'fieldops',
+    `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
+  const { origin, ports } = require('./preview-sweep-fixture.cjs');
+  addFiles(covered, playwrightFiles(portalDetailConfig, {
+    ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
+  }));
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');

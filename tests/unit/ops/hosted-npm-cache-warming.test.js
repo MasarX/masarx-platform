@@ -48,6 +48,20 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         'scripts/ci-hosted/images.cjs',
         '.github/actions/ci-pgtap-image/action.yml',
         '.github/actions/ci-pgtap-images/action.yml',
+        'apps/fieldops/app.config.ts',
+        'apps/fieldops/plugins/**',
+        'config/ci/fieldops-android.json',
+        '**/*.gradle',
+        '**/*.gradle.kts',
+        '**/gradle.properties',
+        '**/gradle-wrapper.properties',
+        '**/gradle.lockfile',
+        '**/libs.versions.toml',
+        'scripts/ops/mobile/fieldops-android-ci.sh',
+        'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
+        '.github/workflows/fieldops-android-ci.yml',
+        '.github/workflows/fieldops-android-detox.yml',
+        '.github/actions/fieldops-gradle-cache/action.yml',
         warmFile,
       ],
     },
@@ -141,9 +155,13 @@ test('database jobs restore every applicable pin before setup and only main push
     const restore = job.steps.findIndex(step => step.uses === action);
     expect(restore).toBeGreaterThan(-1);
     expect(restore).toBeLessThan(job.steps.findIndex(step => step.id === 'qualification'));
-    expect(job.steps[restore].with).toEqual(id === 'database-build' ? { integration: 'false' } : undefined);
+    expect(job.steps[restore].with).toEqual(id === 'database-build'
+      ? { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' } : undefined);
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
+  expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
+    jobs['database-build'].if,
+  );
   expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
   const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   expect(warmer.if).toContain(trusted);
@@ -164,4 +182,46 @@ test('database jobs restore every applicable pin before setup and only main push
   expect(save.if).toContain("steps.fill.outcome == 'success'");
   expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
   expect(save.with).toEqual({ path: restore.with.path, key: restore.with.key });
+});
+
+test('warms one checksummed Gradle dependency cache on main pushes and restores it before both builds', () => {
+  const action = './.github/actions/fieldops-gradle-cache';
+  const parse = file => yaml.parse(read(file));
+  const warm = parse('.github/workflows/warm-ci-npm-cache.yml').jobs['warm-fieldops-gradle'];
+  const android = parse('.github/workflows/fieldops-android-ci.yml').jobs.build;
+  const detox = parse('.github/workflows/fieldops-android-detox.yml').jobs;
+  const restoreAt = job => job.steps.findIndex(step => step.uses === action);
+  const buildAt = job => job.steps.findIndex(step => step.name?.startsWith('Build'));
+  for (const job of [android, detox['fixture-detox']]) {
+    expect(restoreAt(job)).toBeGreaterThanOrEqual(0);
+    expect(restoreAt(job)).toBeLessThan(buildAt(job));
+    expect(job.steps.filter(step => step.uses === action)).toHaveLength(1);
+    expect(job.steps[restoreAt(job)].if).toBeUndefined();
+  }
+  expect(restoreAt(detox.detox)).toBe(-1);
+  const build = detox['fixture-detox'].steps[buildAt(detox['fixture-detox'])];
+  expect(build.env.FIELDOPS_GRADLE_CACHE_HIT).toBe('${{ steps.gradle_cache.outputs.cache-hit }}');
+  const buildScript = read('tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh');
+  expect(buildScript).toContain('if [[ "${FIELDOPS_GRADLE_CACHE_HIT:-}" == true ]]; then\n  gradle_args+=(--offline)');
+  const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  expect(warm.if).toContain(trusted);
+  expect(warm.steps[restoreAt(warm)].with).toEqual({ 'lookup-only': 'true' });
+  expect(warm.steps.at(-2).run).toContain('build-fixture-apks.sh --warm-cache');
+  expect(warm.steps.at(-1)).toEqual({
+    uses: action,
+    if: "steps.gradle_cache.outputs.cache-hit != 'true'",
+    with: { 'save-key': '${{ steps.gradle_cache.outputs.cache-key }}' },
+  });
+
+  const { steps } = parse(action + '/action.yml').runs;
+  const [scope, restore, verify, checksum, save] = steps;
+  expect(scope.run).toContain('caches/modules-2,wrapper/dists,cache.sha256');
+  expect(restore.with.path).toBe('${{ steps.scope.outputs.paths }}');
+  expect(restore.with.key).toContain("hashFiles('package-lock.json', '.nvmrc'");
+  expect(restore.with['restore-keys']).toBeUndefined();
+  expect(restore.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
+  expect(verify.run).toContain('sha256sum --check --strict --quiet cache.sha256');
+  expect(checksum.if).toContain(trusted);
+  expect(save.if).toBe("steps.checksum.outcome == 'success'");
+  expect(save.with).toEqual({ path: restore.with.path, key: '${{ inputs.save-key }}' });
 });

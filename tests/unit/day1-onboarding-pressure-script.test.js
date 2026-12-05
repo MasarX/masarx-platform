@@ -3,30 +3,45 @@ const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
 
+function transpile(source) {
+  return ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
+  } }).outputText;
+}
+
 function loadProfile({ env = {}, policy = {}, responses = [], random = () => 0.5 } = {}) {
   const tenant = { org_id: 'synthetic-org', client_id: 'synthetic-client', sender_id: 'synthetic-sender' };
   const db = { close: jest.fn(), query: jest.fn((text) => {
     if (text.includes('AS policy')) return [{ policy: JSON.stringify(policy) }];
     if (text.includes('FROM public.organizations')) return [tenant];
+    if (text.includes('AS ttl')) return [{ ttl: 120 }];
+    if (text.includes('INSERT INTO public.organizations')) return [{ id: tenant.org_id }];
+    if (text.includes('INSERT INTO public.clients')) return [{ id: tenant.client_id }];
+    if (text.includes('INSERT INTO public.senders')) return [{ id: tenant.sender_id }];
     if (text.includes('INSERT INTO public.shipments')) return [{ id: 'synthetic-shipment' }];
     return [];
   }) };
   const sleep = jest.fn();
   const log = jest.fn();
   const post = jest.fn(() => responses.shift() || { status: 503, body: '{}' });
+  const loadDir = path.join(__dirname, '..', 'load');
+  const cleanup = {};
+  const cleanupFile = path.join(loadDir, 'helpers', 'delete-fixture-organization.js');
+  vm.runInNewContext(transpile(fs.readFileSync(cleanupFile, 'utf8')), { exports: cleanup });
   const modules = {
+    './helpers/delete-fixture-organization.js': cleanup,
     k6: { sleep, check: (data, checks) => Object.values(checks).every(check => check(data)) },
     'k6/metrics': { Rate: class { add() {} }, Trend: class { add() {} } },
     'k6/http': { post },
+    'k6/execution': { scenario: { iterationInTest: 0 } },
+    'k6/encoding': { b64decode: value => Buffer.from(value, 'base64') },
     'k6/x/sql': { open: () => db },
     'k6/x/sql/driver/postgres': {},
   };
-  const file = path.join(__dirname, '..', '..', 'tests', 'load', 'day1-onboarding-pressure.js');
+  const file = path.join(loadDir, 'day1-onboarding-pressure.js');
   const source = fs.readFileSync(file, 'utf8') +
     '\nexport { readDay1LabelPressurePolicy, resolveLabelRetryPolicy, computeLabelRetrySleepMs };';
-  const code = ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
-  } }).outputText;
+  const code = transpile(source);
   const exports = {};
   vm.runInNewContext(code, {
     exports, module: { exports }, require: name => {
@@ -83,6 +98,24 @@ describe('day1 onboarding pressure script', () => {
     expect(body).toMatch('closeCachedConnections();');
     expect(body).toMatch('teardown completed with ${cleanupSkippedStatements} skipped cleanup statement(s)');
     expect(body).toMatch('runTeardownQueryWithRetry(`DELETE FROM public.labels WHERE barcode LIKE $1`');
+  });
+
+  test('teardown removes onboarding artifacts only for organizations created by this run', () => {
+    const { run, db } = loadProfile({ env: { DAY1_CLEANUP_TENANTS: '1' } });
+    run.teardown({ tracking_prefix: 'SYNTHETIC', auto_created_org_ids: ['created-org'],
+      tenants: [{ org_id: 'existing-org' }] });
+
+    const organizationDeletes = db.query.mock.calls.filter(([sql]) => sql.includes('DELETE FROM public.organizations'));
+    expect(organizationDeletes).toEqual([[expect.stringContaining('DELETE FROM public.providers'), 'created-org']]);
+    const [[cleanup]] = organizationDeletes;
+    expect(cleanup).toContain('DELETE FROM public.api_routes AS route');
+    expect(cleanup).toContain('binding.organization_id = $1::uuid');
+    expect(cleanup).toContain('binding.runtime_resource_id = route.id');
+    expect(cleanup).toContain("route.managed_by = 'integration_plugin'");
+    expect(cleanup).toContain('DELETE FROM public.api_route_packs AS pack');
+    expect(cleanup).toContain('route.id NOT IN (SELECT id FROM deleted_routes)');
+    expect(cleanup).toContain('DELETE FROM public.webhook_sources');
+    expect(cleanup).toContain('DELETE FROM public.mapping_configs');
   });
 
   test('setup resolves the global row policy once and retains it for iterations', () => {
@@ -149,6 +182,37 @@ describe('day1 onboarding pressure script', () => {
     expect(data.label_pressure_policy.label_http_retry_attempts).toBe(10);
     f.run.default(data);
     expect(f.post).toHaveBeenCalledTimes(10);
+  });
+
+  test('uses authenticated synthetic storage and signed renderer requests in the hosted profile', () => {
+    const signed = { authorization: 'Bearer synthetic-renderer' };
+    const pdf = Buffer.from('synthetic-pdf');
+    const f = loadProfile({
+      env: {
+        DAY1_AUTO_CREATE_TENANTS: '1',
+        SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-role',
+        LOAD_RENDERER_HEADERS: JSON.stringify([signed]),
+        LOAD_SYNTHETIC_PDF: pdf.toString('base64'),
+      },
+      responses: [{ status: 200 }, { status: 200, body: '{"status":"ok"}' }],
+    });
+    const data = f.run.setup();
+    expect(data.label_pressure_policy.label_http_retry_attempts).toBe(1);
+    f.run.default(data);
+    expect(f.post).toHaveBeenCalledTimes(2);
+    expect(f.post).toHaveBeenNthCalledWith(1,
+      'https://synthetic.invalid/storage/v1/object/labels/synthetic-org/labels/synthetic-load.pdf', pdf, {
+        headers: {
+          'content-type': 'application/pdf',
+          authorization: 'Bearer synthetic-service-role',
+          apikey: 'synthetic-service-role',
+        },
+        redirects: 0,
+      });
+    expect(f.post).toHaveBeenNthCalledWith(2, 'https://synthetic.invalid/functions/v1/label-renderer',
+      expect.any(String), expect.objectContaining({
+        headers: { ...signed, 'content-type': 'application/json', apikey: 'synthetic-public' },
+      }));
   });
 
   test('forward migration adds only optional schema knobs and does not rewrite policy history', () => {

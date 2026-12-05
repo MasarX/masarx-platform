@@ -54,6 +54,8 @@ test.each([
     cache(10, active, activeCreatedDay),
     cache(11, superseded, oldCreatedDay),
     cache(12, imageCacheKey(edge), 1),
+    cache(13, "fieldops-gradle-v1-Linux-X64-" + "a".repeat(64), 1),
+    cache(14, "fieldops-gradle-v1-Linux-X64-" + "b".repeat(64), 2),
   ];
 
   const harness = `
@@ -90,7 +92,10 @@ print(json.dumps({'status': status, 'deleted': [call.args[0][-1] for call in del
     deleted: [
       'repos/example/cache-test/actions/caches/2',
       'repos/example/cache-test/actions/caches/3',
-      ...(mainMoved ? [] : ['repos/example/cache-test/actions/caches/11']),
+      ...(mainMoved ? [] : [
+        'repos/example/cache-test/actions/caches/11',
+        'repos/example/cache-test/actions/caches/13',
+      ]),
     ],
   });
 });

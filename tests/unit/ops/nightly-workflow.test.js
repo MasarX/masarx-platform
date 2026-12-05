@@ -8,6 +8,7 @@ const workflow = file => parse(readFileSync(resolve(root, '.github/workflows', f
 const nightly = workflow('nightly.yml');
 const publicCi = workflow('public-ci.yml');
 const rehearsal = workflow('renderer-upgrade-rehearsal.yml');
+const performance = workflow('load-performance.yml');
 const reporter = workflow('nightly-bug.yml');
 
 test('runs only on schedule or dispatch from main, with the complete hosted suite', () => {
@@ -31,7 +32,7 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
     "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
     + "(github.event_name != 'schedule' || github.ref == 'refs/heads/main')",
   );
-  expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name]);
+  expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
   expect(nightly.jobs['extended-tests'].steps.at(-1).run).toBe('bash scripts/ci/nightly-full.sh --hosted-extended');
   const mergeGate = publicCi.jobs['ci-gate'];
@@ -90,7 +91,7 @@ test('checks managed grants across active migrations when the schedule has no di
 
 test('reports only failed, timed-out or cancelled scheduled runs from the same repository', () => {
   expect(reporter.on).toEqual({
-    workflow_run: { workflows: [nightly.name, rehearsal.name], branches: ['main'], types: ['completed'] },
+    workflow_run: { workflows: [nightly.name, rehearsal.name, performance.name], branches: ['main'], types: ['completed'] },
   });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
@@ -100,7 +101,8 @@ test('reports only failed, timed-out or cancelled scheduled runs from the same r
     "github.event.workflow_run.head_branch == 'main'",
     'github.event.workflow_run.head_repository.full_name == github.repository',
     "(github.event.workflow_run.path == '.github/workflows/nightly.yml' || " +
-      "github.event.workflow_run.path == '.github/workflows/renderer-upgrade-rehearsal.yml')",
+      "github.event.workflow_run.path == '.github/workflows/renderer-upgrade-rehearsal.yml' || " +
+      "github.event.workflow_run.path == '.github/workflows/load-performance.yml')",
     `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
   ].join(' && '));
   expect(reporter.jobs.report.steps[0].with).toEqual({
@@ -182,10 +184,15 @@ test.each([
   expect(result.stdout).toContain('Failure details unavailable in Actions');
 });
 
-test.each([[false, '/issues'], [true, '/issues/91/comments']])('reports a scheduled renderer rehearsal failure (existing: %s)', (exists, endpoint) => {
-  const file = '.github/workflows/renderer-upgrade-rehearsal.yml';
+test.each([
+  ['renderer-upgrade-rehearsal', 'Renderer upgrade rehearsal', false, '/issues'],
+  ['renderer-upgrade-rehearsal', 'Renderer upgrade rehearsal', true, '/issues/91/comments'],
+  ['load-performance', 'Load performance', false, '/issues'],
+  ['load-performance', 'Load performance', true, '/issues/91/comments'],
+])('reports a scheduled %s failure (%s, existing: %s)', (workflowId, title, exists, endpoint) => {
+  const file = `.github/workflows/${workflowId}.yml`;
   expect(reporter.jobs.report.steps.at(-1).env.WORKFLOW_RUN_PATH).toBe('${{ github.event.workflow_run.path }}');
-  const marker = '<!-- masarx-renderer-upgrade-rehearsal-failure -->';
+  const marker = `<!-- masarx-${workflowId}-failure -->`;
   const user = { login: 'github-actions[bot]' };
   const issues = [{ number: 90, user, body: '<!-- masarx-nightly-full-suite-failure -->' }];
   if (exists) issues.push({ number: 91, user, body: marker });
@@ -196,7 +203,7 @@ test.each([[false, '/issues'], [true, '/issues/91/comments']])('reports a schedu
   expect(result.stdout).toContain('Owner: MasarX QA');
   expect(result.stdout).toContain('/actions/runs/17/attempts/2');
   expect(result.stdout).toContain('`rehearsal` (failure)');
-  expect(result.stdout.includes('title=Renderer upgrade rehearsal failed')).toBe(!exists);
+  expect(result.stdout.includes(`title=${title} failed`)).toBe(!exists);
   expect(result.stdout.includes(marker)).toBe(!exists);
   expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
 });

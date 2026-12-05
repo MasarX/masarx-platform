@@ -19,6 +19,8 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
   FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
   FIELDOPS_ANDROID_SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
@@ -340,6 +342,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.21+9'
+      - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Start and seed the disposable backend while the emulator boots
@@ -367,6 +371,8 @@ jobs:
           }
           exit "$backend_status"
       - name: Build and verify the test-only APK pair
+        env:
+          FIELDOPS_GRADLE_CACHE_HIT: ${{ steps.gradle_cache.outputs.cache-hit }}
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
