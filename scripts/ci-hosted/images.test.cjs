@@ -93,24 +93,38 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
   };
 }
 
-test('recognized Docker status on either stream allows a pull past the idle limit', async t => {
-  const f = setup(t);
-  const result = f.start();
-  const statuses = ['abcd1234: Downloading', 'abcd1234: Verifying Checksum', 'abcd1234: Download complete', 'abcd1234: Extracting',
-    'abcd1234: Pull complete', 'abcd1234: Already exists', 'Digest: sha256:fixture', 'Status: Downloaded newer image'];
-  for (const [index, status] of statuses.entries()) {
-    await f.tick(15000);
-    f.pulls[0][index % 2 ? 'stderr' : 'stdout'].write(`${status}\r\n`);
-  }
-  await f.tick(4000);
-  f.pulls[0].stdout.write('Status: Downloaded newer image');
-  f.pulls[0].finish();
-  await result;
-  await f.tick(120000);
-  assert.equal(f.pulls.length, 1);
-  assert.deepEqual(f.kills, []);
-  assert.deepEqual(f.diagnostics, []);
-});
+for (const [stream, status] of [
+  ['stdout', 'abcd1234: Downloading'],
+  ['stderr', 'abcd1234: Verifying Checksum'],
+  ['stdout', 'abcd1234: Download complete'],
+  ['stderr', 'abcd1234: Extracting'],
+  ['stdout', 'abcd1234: Pull complete'],
+  ['stderr', 'abcd1234: Already exists'],
+  ['stdout', 'Digest: sha256:fixture'],
+  ['stderr', 'Status: Downloaded newer image'],
+]) {
+  test(`Docker progress on ${stream} resets the idle timer: ${status}`, async t => {
+    const f = setup(t);
+    const result = f.start();
+    const [pull] = f.pulls;
+    await f.tick(60000);
+    pull[stream].write(`${status}\r\n`);
+    await f.tick(64000);
+    assert.deepEqual(f.kills, []);
+
+    const partial = 'Status: Image is up to date';
+    const partialLog = `[image-pull:${PIN.role}:${PIN.mirror}] ${partial}`;
+    pull.stdout.write(partial);
+    assert.ok(!f.messages.includes(partialLog));
+    pull.finish();
+    await result;
+    assert.ok(f.messages.includes(partialLog));
+    await f.tick(120000);
+    assert.equal(f.pulls.length, 1);
+    assert.deepEqual(f.kills, []);
+    assert.deepEqual(f.diagnostics, []);
+  });
+}
 
 test('120s of silence and no disk growth kills, captures diagnostics and falls back', async t => {
   const f = setup(t);
