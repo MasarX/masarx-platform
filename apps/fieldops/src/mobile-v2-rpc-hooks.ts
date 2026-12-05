@@ -332,6 +332,7 @@ export interface MobileV2ProfileEnvelope {
 }
 import {
   deriveMobileV2TaskCodCurrency,
+  parseMobileV2StopCloseout,
   parseMobileV2TaskList,
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
@@ -3577,7 +3578,9 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
           } satisfies MobileV2StopPaymentCollection);
         })()
       : undefined;
+  const closeout = parseMobileV2StopCloseout(r.closeout);
   return Object.freeze({
+    ...(closeout === undefined ? {} : { closeout }),
     id,
     seq,
     customerInitials,

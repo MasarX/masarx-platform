@@ -43,6 +43,7 @@ import {
   countMobileV2ResolvedScannedParcels,
   resolveMobileV2StopParcelStatus,
 } from "./mobile-v2-stop-parcel-status";
+import { getMobileV2StopCloseoutStateLabel, type MobileV2StopCloseout } from "./mobile-v2-tasks-types";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
 
 const Text = createFieldOpsText(NativeText);
@@ -66,6 +67,9 @@ export interface MobileV2StopParcel {
   readonly id: string;
   readonly code: string;
   readonly status: "pending" | "scanned" | "missing" | "damaged";
+  readonly state?: string;
+  readonly reason_code?: string | null;
+  readonly closed_at?: string | null;
   /**
    * Optional human-readable description / service-class line, e.g.
    * "Standard · ~1.2 kg". Renders as a muted sub-line beneath the parcel
@@ -128,6 +132,7 @@ export interface MobileV2StopDetail {
   readonly timeline: ReadonlyArray<MobileV2StopTimelineEntry>;
   readonly cod?: { readonly amount: number; readonly currency: string | null };
   readonly paymentCollection?: MobileV2StopPaymentCollection | null;
+  readonly closeout?: MobileV2StopCloseout;
 }
 
 export interface MobileV2StopScreenProps {
@@ -399,11 +404,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const formatCashAmount = (amount: number) => formatMobileV2Amount(amount, props.locale ?? "en");
   const terminalCopy =
     terminalState === "done"
-      ? { label: strings.stop.deliveryCompleted, icon: "check" as const, tone: "success" as const }
+      ? { label: getMobileV2StopCloseoutStateLabel("delivered", strings), icon: "check" as const, tone: "success" as const }
       : terminalState === "failed"
-        ? { label: strings.stop.deliveryFailed, icon: "alert" as const, tone: "danger" as const }
+        ? { label: getMobileV2StopCloseoutStateLabel("failed", strings), icon: "alert" as const, tone: "danger" as const }
         : terminalState === "partial"
-          ? { label: strings.stop.partialDeliveryRecorded, icon: "alert" as const, tone: "warning" as const }
+          ? { label: getMobileV2StopCloseoutStateLabel("partial", strings), icon: "alert" as const, tone: "warning" as const }
           : null;
   const intentReadback = props.intentReadback ?? null;
   const actionLoggedText =
