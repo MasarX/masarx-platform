@@ -60,6 +60,7 @@ Root Git attributes, the Node version pin and root npm configuration select all 
 - The Console build job also builds Console V2 in live mode and enforces its [bundle budgets](apps/console-v2/scripts/check-bundle-size.mjs).
 - Root Markdown changes select Unit Jest, which runs the public-source boundary test.
 - On ready pull requests, [CI](.github/workflows/public-ci.yml) can run up to six jobs including both Unit Jest shards. Unit Jest runs one shard at a time, and CodeQL runs one language at a time. Other events use the full matrix widths.
+- Hosted Unit and UI Jest list unexpected assertion paths and sanitized case names in the job summary. When the list is truncated, the summary names the complete result artifact and gives the omitted count.
 - Each Unit Jest shard lists per-file results and test counts in the run summary and in its `Report per-file Unit Jest results` step log.
 - Manual branch CI uses the merge base of the dispatched commit and the protected default branch for Lint. Pull requests and merge groups use the base supplied by their event. Scheduled CI runs full-tree Lint, including Edge checks and managed-grants checks across active migrations.
 - Append-only migrations checks the PR opener on `pull_request`. On `merge_group` it follows the squash commits back to the event base, fetching missing commits by SHA, and checks each author and committer. Both steps use the [identity allowlist](config/ci/commit-identities.json). A commit rejection reports its short SHA. Guard errors give a fixed reason without identity values.
