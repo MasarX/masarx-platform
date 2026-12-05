@@ -34,6 +34,7 @@ type ResourceDetailEditableProps = {
   showInternalIdHints?: boolean;
   resourceKey?: string | null;
   appBasePath?: string | null;
+  locale?: string | null;
   recordId?: string | null;
   onUpdate: (patch: Record<string, unknown>) => Promise<void>;
   testIdPrefix?: string | null;
@@ -47,11 +48,14 @@ export function ResourceDetailEditable({
   showInternalIdHints,
   resourceKey = null,
   appBasePath = null,
+  locale = null,
   recordId = null,
   onUpdate,
   testIdPrefix,
 }: ResourceDetailEditableProps) {
-  const t = createUiTranslator("ui.resourceDetail");
+  const t = locale
+    ? createUiTranslator("ui.resourceDetail", { locale })
+    : createUiTranslator("ui.resourceDetail");
   const resolvedTitle = title ?? t("title");
   const resolvedEmptyMessage = emptyMessage ?? t("emptyMessage");
   const generalLabel = t("sections.general");
@@ -96,7 +100,8 @@ export function ResourceDetailEditable({
     generalLabel,
     internalIdLabel,
     resolvedShowInternalIdHints,
-    appBasePath
+    appBasePath,
+    locale
   );
 
   return (
