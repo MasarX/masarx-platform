@@ -16,16 +16,24 @@ stack=
 network=
 interrupted=0
 step_output="$NIGHTLY_JOB/step-output"
+# A signal trap can run while a shell function's stderr is still redirected.
+exec {diagnostic_stderr}>&2
 
 flush_step_output() {
   cat -- "$step_output" >> nightly.log && rm -- "$step_output"
 }
 
+report_step_failure() {
+  node scripts/ci/nightly-result.cjs failure-output "$step_output" "$1" "$2" ||
+    printf '[nightly] could not report output for %s\n' "$1" >&2
+} 2>&"$diagnostic_stderr"
+
 finish() {
   local code=$?
   trap - EXIT
   if [[ $interrupted -ne 0 && -f $step_output ]]; then
-    flush_step_output || printf '[nightly] could not preserve interrupted setup output\n' >&2
+    report_step_failure 'Nightly interrupted' "$code"
+    flush_step_output || printf '[nightly] could not preserve interrupted suite output\n' >&2
   fi
   if [[ -n $stack && -f $stack/supabase/config.toml ]] &&
      ! run_suite 'Stop local Supabase' error '' supabase stop --workdir "$stack" --no-backup; then
@@ -50,24 +58,23 @@ export NPM_CONFIG_IGNORE_SCRIPTS=true NPM_CONFIG_FETCH_RETRIES=0 JEST_RETRY_TIME
 export EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1
 
 run_suite() {
-  local name=$1 status=$2 report=$3
+  local name=$1 status=$2 report=$3 code=0
   shift 3
   printf '[nightly] start %s\n' "$name" >> nightly.log
-  if [[ $status == error ]]; then
-    if "$@" > "$step_output" 2>&1; then
-      status=green
-    else
-      node scripts/ci/nightly-result.cjs failure-output "$step_output" "$name" "$?" ||
-        printf '[nightly] could not report output for %s\n' "$name" >&2
-    fi
-    flush_step_output
-  elif "$@" >> nightly.log 2>&1; then
+  if "$@" > "$step_output" 2>&1; then
     status=green
+  else
+    code=$?
   fi
   if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report"); then
+    flush_step_output
     echo 'Nightly could not record suite status.' >&2
     exit 1
   fi
+  if [[ $status != green ]]; then
+    report_step_failure "$name" "$code"
+  fi
+  flush_step_output
   printf '[nightly] %s %s\n' "$status" "$name" | tee -a nightly.log
   if [[ $status != green ]]; then result=1; fi
   [[ $status == green ]]
@@ -139,10 +146,13 @@ if [[ $hosted == 1 ]]; then
     echo 'Extended tests checked out a different commit from the scheduled run.' >&2
     exit 1
   fi
-elif ! node scripts/ci/nightly-local.cjs fresh-main "$sha" >> "$journal.preflight" 2>&1; then
+elif node scripts/ci/nightly-local.cjs fresh-main "$sha" > "$step_output" 2>&1; then
+  rm -- "$step_output"
+else
+  report_step_failure 'Fresh public main checkout' "$?"
   node scripts/ci/nightly-result.cjs record "$journal" 'Fresh public main checkout' error >/dev/null
   printf '[nightly] error Fresh public main checkout\n' > nightly.log
-  cat "$journal.preflight" >> nightly.log
+  flush_step_output
   result=1
   exit 1
 fi
