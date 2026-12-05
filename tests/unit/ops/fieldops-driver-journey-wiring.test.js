@@ -47,6 +47,10 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       const loader = '@disposable-backend @loader-session';
       return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
     }).map(({ name }) => name)).toEqual(['desktop-light']);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const damage = '@disposable-backend @damage';
+      return (!grep || grep.test(damage)) && !grepInvert?.test(damage);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
   });
 });
 

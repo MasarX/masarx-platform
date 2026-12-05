@@ -25,7 +25,7 @@ type Driver = {
   recipientOtp?: string;
   parcels: { id: string; barcode: string }[];
 } & Credentials;
-type DriverSession = 'a' | 'b' | 'failed-delivery';
+type DriverSession = 'a' | 'b' | 'failed-delivery' | 'damage-hold';
 type Loader = Credentials & { bay: string };
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
@@ -82,6 +82,7 @@ const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
   failedDeliveryDriver: Driver;
+  damageHoldDriver: Driver;
   loader: Loader;
   rider: Driver;
 } {
@@ -1348,4 +1349,92 @@ test.describe('rider delivery proof', () => {
       }
     }, evidence, 'rider');
   });
+});
+
+async function damageHolds(driver: Driver) {
+  const db = disposableDatabase();
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT h.id, h.parcel_id, h.organization_id, h.reported_by_user_id, h.status, h.decision_log_id,
+              d.organization_id AS decision_organization_id, d.decision_category, d.resource_type,
+              d.resource_id AS decision_resource_id, d.decision_outcome,
+              d.decision_inputs->>'actor_user_id' AS decision_actor_user_id,
+              d.decision_inputs->>'parcel_id' AS decision_parcel_id
+         FROM public.shipment_holds h
+         LEFT JOIN public.decision_log d ON d.id = h.decision_log_id
+        WHERE h.parcel_id = ANY($1::uuid[]) OR h.reported_by_user_id = $2
+        ORDER BY h.created_at, h.id`,
+      [driver.parcels.map(parcel => parcel.id), driver.id],
+    );
+    return rows;
+  } finally {
+    await db.end();
+  }
+}
+
+// #1718: the damage-hold driver holds the second parcel of a two-parcel stop; the hold names that parcel only.
+test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] }, async ({ browser, baseURL }, info) => {
+  const { drivers: [other], damageHoldDriver: driver, organizationId } = fixture();
+  const evidence: CaseEvidence = { drivers: [driver, other], rpcs: [] };
+  const { stop, damageHold: copy } = EN_STRINGS;
+  const { viewport, hasTouch, colorScheme } = info.project.use;
+  // The project's storageState is driver A's session and newContext inherits it; the damage-hold driver starts signed out.
+  const context = await browser.newContext({
+    baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await context.newPage();
+    await phase(info, 'damage-hold', async () => {
+      expect(driver.parcels).toHaveLength(2);
+      const [first, second] = driver.parcels;
+      await signIn(page, baseURL!, driver, 'damage-hold');
+      await routeTab(page).click();
+      const before = await openStop(page, driver, routeStop(page, driver));
+      expect(before.map(parcel => parcel.status)).toEqual(['pending', 'pending']);
+      await visibleParcels(page, before);
+      expect(await damageHolds(driver)).toEqual([]);
+
+      const damageHold = page.getByRole('button', { name: stop.reportDamagedParcel, exact: true });
+      await damageHold.click();
+      await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: `Parcel ${second.barcode} pending`, exact: true }).click();
+      await damageHold.click();
+      await expect(page.getByText(copy.subtitle.replace('{parcel}', () => second.barcode), { exact: true })).toBeVisible();
+      await page.getByPlaceholder(copy.notePlaceholder, { exact: true }).fill('Crushed corner');
+      await page.getByRole('button', { name: copy.capturePhoto, exact: true }).click();
+      await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
+      // The open camera adds a second button with the same name after the photo card.
+      await registerProofArtifact(page, page.getByRole('button', { name: copy.capturePhoto, exact: true }).last());
+      await expect(page.getByRole('button', { name: copy.photoRetakeLabel, exact: true })).toBeVisible();
+      const [response] = await Promise.all([
+        page.waitForResponse(rpc('submit_fieldops_damage_hold_v1')),
+        page.getByRole('button', { name: copy.quarantineLabel, exact: true }).click(),
+      ]);
+      expect(response.request().postDataJSON().p_parcel_id).toBe(second.id);
+      expect(response.status()).toBe(200);
+      const result = await responseRow(response);
+      expect(result).toEqual(expect.objectContaining({
+        ok: true, state: 'open', parcel_id: second.id,
+        hold_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
+      }));
+      await expect(page.getByText(copy.queueConfirmed, { exact: true })).toBeVisible();
+
+      const after = await reloadStop(page, driver);
+      await visibleParcels(page, after);
+      expect(after.find(parcel => parcel.code === first.barcode)).toEqual({ code: first.barcode, status: 'pending' });
+      // The pick does not survive the reload: Damage hold asks again.
+      await damageHold.click();
+      await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+      expect(await damageHolds(driver)).toEqual([{
+        id: result.hold_id, parcel_id: second.id, organization_id: organizationId, reported_by_user_id: driver.id,
+        status: 'open', decision_log_id: result.decision_log_id,
+        decision_organization_id: organizationId, decision_category: 'fieldops_damage_hold',
+        resource_type: 'shipment_hold', decision_resource_id: result.hold_id, decision_outcome: 'open',
+        decision_actor_user_id: driver.id, decision_parcel_id: second.id,
+      }]);
+    }, evidence);
+  } finally {
+    await context.close();
+  }
 });
