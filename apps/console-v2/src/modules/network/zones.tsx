@@ -39,7 +39,7 @@ import { lookupRow } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { zoneCountsAsActive, zoneCountsAsSuspended, zoneStatusOf } from './_zone-status';
 
 // Lazy-mount the heavy modal + drawer body so the entry chunk stays small.
@@ -471,7 +471,8 @@ export function ZonesModule() {
     () => zonesQuery.data?.rows ?? [],
     [zonesQuery.data],
   );
-  const focusParam = readUrlParam('focus');
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam ? zones.some((zone) => zone.id === focusParam) : false;
   const focusedZoneQuery = useResource<NetworkZoneRow>(
     'zones',

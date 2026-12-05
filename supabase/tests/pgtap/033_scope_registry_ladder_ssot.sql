@@ -73,23 +73,35 @@ SELECT ok(
   'edge resource -> tenant'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_def TEXT;
 BEGIN
   v_def := pg_get_functiondef('public.resolve_settings_row(text,text,uuid)'::regprocedure);
-  PERFORM ok(v_def LIKE '%resolve_scope_path_v1%', 'resolve_settings_row delegates to resolve_scope_path_v1');
-  PERFORM ok(v_def NOT LIKE '%p_scope_type = ''source''%', 'resolve_settings_row has no hardcoded source branch');
-END $$;
+  RETURN NEXT ok(v_def LIKE '%resolve_scope_path_v1%', 'resolve_settings_row delegates to resolve_scope_path_v1');
+  RETURN NEXT ok(v_def NOT LIKE '%p_scope_type = ''source''%', 'resolve_settings_row has no hardcoded source branch');
+END;
+$$;
 
-DO $$
+SELECT * FROM pg_temp.run_checks();
+
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_def TEXT;
 BEGIN
   v_def := pg_get_functiondef('public.resolve_webhook_ingest_policy(uuid)'::regprocedure);
-  PERFORM ok(v_def LIKE '%resolve_settings_row%', 'resolve_webhook_ingest_policy delegates to resolve_settings_row');
-  PERFORM ok(v_def NOT LIKE '%UNION ALL%', 'resolve_webhook_ingest_policy has no hardcoded UNION priorities');
-END $$;
+  RETURN NEXT ok(v_def LIKE '%resolve_settings_row%', 'resolve_webhook_ingest_policy delegates to resolve_settings_row');
+  RETURN NEXT ok(v_def NOT LIKE '%UNION ALL%', 'resolve_webhook_ingest_policy has no hardcoded UNION priorities');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT finish();
 

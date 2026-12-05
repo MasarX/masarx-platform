@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 function sleep(ms: number) {
+  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by the bounded lock-acquisition loop.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -91,6 +92,7 @@ async function acquireSingleLock(params: {
         continue;
       }
 
+      // eslint-disable-next-line no-restricted-syntax -- Pace bounded resource lock acquisition.
       await sleep(pollMs);
     }
   }

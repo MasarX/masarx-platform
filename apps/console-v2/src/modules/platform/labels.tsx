@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LabelCanvas } from '@masarx/ui/label-designer/canvas';
 import type { PageConfig, TemplateBlock } from '@masarx/ui/label-designer/canvas-types';
+import { draftStatusName } from '@masarx/ui/label-designer/utils';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
@@ -27,13 +28,15 @@ import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow, resolve_resource_download_url_v1 } from '@/lib/api';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
 import { labelReprintReasonOptions } from '@/lib/label-reprint';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, NUMERIC_DATE_TIME, useI18n, type Translate } from '@/lib/i18n';
 import {
   type LabelSpec,
   type LabelTypeOption,
   nonEmptyString,
   objectRecord,
   operatorTokenLabel,
+  labelTargetTypeName,
+  labelTokenName,
   specDisplayName,
   pageFromSpec,
   blocksFromSpec,
@@ -44,6 +47,10 @@ import {
 } from './label-design-template';
 
 const loadLabelDesignComposer = () => import('./label-design-composer');
+
+const LABEL_DATE_TIME: Intl.DateTimeFormatOptions = { ...NUMERIC_DATE_TIME, calendar: 'gregory', hour12: true };
+
+type FormatNumber = (value: number) => string;
 
 const LABEL_JOB_LIVE_REFRESH_MS = 2000;
 const ACTIVE_LABEL_JOB_STATUSES = new Set(['pending', 'queued', 'in_progress', 'rendering']);
@@ -283,56 +290,35 @@ function labelDesignSenderId(row: LabelDesignSenderScopeRow): string | null {
   return nonEmptyString(row.sender_id) ?? nonEmptyString(row.id);
 }
 
-function labelDesignSenderLabel(row: LabelDesignSenderScopeRow): string {
-  return nonEmptyString(row.sender_name) ?? nonEmptyString(row.name) ?? nonEmptyString(row.slug) ?? labelDesignSenderId(row) ?? 'Sender';
+function labelDesignSenderLabel(row: LabelDesignSenderScopeRow, senderId: string): string {
+  return nonEmptyString(row.sender_name) ?? nonEmptyString(row.name) ?? nonEmptyString(row.slug) ?? senderId;
 }
 
-function labelDesignScopeDisplay(scopeType: LabelDesignScopeType, scopeId: string | null, label?: string | null): string {
-  const resolvedLabel = nonEmptyString(label);
-  if (resolvedLabel) return `${scopeType}: ${resolvedLabel}`;
-  return scopeId ? `${scopeType}: ${scopeId}` : `${scopeType}: scope required`;
+function labelDesignScopeDisplay(t: Translate, scopeType: LabelDesignScopeType, scopeId: string | null, label?: string | null): string {
+  const value = nonEmptyString(label) ?? nonEmptyString(scopeId) ?? t('platformLabels.labelsModule.scopeRequired');
+  return fill(t(`platformLabels.labelDesign.scopeDisplay.${scopeType}`), { value });
 }
 
-function routeRunTargetLabel(row: RouteRunDirectoryRow | null | undefined): string {
-  if (!row) return 'Route run';
+// Picker rows always come from a loaded list, so each builder gets a row.
+function routeRunTargetLabel(row: RouteRunDirectoryRow, t: Translate): string {
   const displayId = nonEmptyString(row.run_display_id) ?? row.id;
   const branch = nonEmptyString(row.branch_label);
   const status = nonEmptyString(row.status);
-  return [displayId, branch, status].filter(Boolean).join(' - ');
+  return [displayId, branch, status && labelTokenName(t, 'statuses', status)].filter(Boolean).join(' - ');
 }
 
-function warehouseTransferTargetLabel(row: WarehouseTransferSummaryRow | null | undefined): string {
-  if (!row) return 'Warehouse transfer';
+function warehouseTransferTargetLabel(row: WarehouseTransferSummaryRow, t: Translate, tCount: (path: string, count: number) => string): string {
   const code = nonEmptyString(row.transfer_code) ?? row.id;
   const status = nonEmptyString(row.status);
-  const itemCount = typeof row.item_count === 'number' ? `${row.item_count} items` : null;
-  return [code, status, itemCount].filter(Boolean).join(' - ');
+  const itemCount = typeof row.item_count === 'number' ? tCount('platformLabels.labelDesign.itemCount', row.item_count) : null;
+  return [code, status && labelTokenName(t, 'statuses', status), itemCount].filter(Boolean).join(' - ');
 }
 
-function handlingUnitTargetLabel(row: HandlingUnitRow | null | undefined): string {
-  if (!row) return 'Handling unit';
+function handlingUnitTargetLabel(row: HandlingUnitRow, t: Translate): string {
   const code = nonEmptyString(row.code) ?? row.id;
   const unitType = nonEmptyString(row.unit_type);
   const status = nonEmptyString(row.status);
-  return [code, unitType, status].filter(Boolean).join(' - ');
-}
-
-function targetLabelTargetTypeLabel(value: TargetLabelTargetType): string {
-  if (value === 'warehouse_transfer') return 'Warehouse transfer';
-  if (value === 'handling_unit') return 'Container / handling unit';
-  return 'Route run';
-}
-
-function labelJobTargetTypeLabel(value: string): string {
-  if (value === 'warehouse_transfer') return 'Warehouse transfer';
-  if (value === 'handling_unit') return 'Container / handling unit';
-  if (value === 'route_run') return 'Route run';
-  if (value === 'shipment') return 'Shipment';
-  return value
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ') || 'Target';
+  return [code, unitType && labelTokenName(t, 'types', unitType), status && labelTokenName(t, 'statuses', status)].filter(Boolean).join(' - ');
 }
 
 function defaultLabelTypeForTarget(value: TargetLabelTargetType): string {
@@ -468,13 +454,13 @@ function labelJobHasFailureReadback(job: LabelJob): boolean {
   return status === 'failed' || Boolean(labelJobFailureReason(job));
 }
 
-function labelJobAttemptsLabel(job: LabelJob): string | null {
+function labelJobAttemptsLabel(job: LabelJob, fmtNumber: FormatNumber): string | null {
   const attempts = Number(job.attempts);
   const maxAttempts = Number(job.max_attempts);
   if (!Number.isFinite(attempts) && !Number.isFinite(maxAttempts)) return null;
-  if (Number.isFinite(attempts) && Number.isFinite(maxAttempts)) return `${attempts}/${maxAttempts}`;
-  if (Number.isFinite(attempts)) return `${attempts}`;
-  return `max ${maxAttempts}`;
+  if (Number.isFinite(attempts) && Number.isFinite(maxAttempts)) return `${fmtNumber(attempts)}/${fmtNumber(maxAttempts)}`;
+  if (Number.isFinite(attempts)) return fmtNumber(attempts);
+  return `max ${fmtNumber(maxAttempts)}`;
 }
 
 function labelJobTargetId(job: LabelJob): string | null {
@@ -502,19 +488,13 @@ function labelJobTargetId(job: LabelJob): string | null {
   return nonEmptyString(job.target_id);
 }
 
-function labelJobTargetSummary(job: LabelJob): string {
-  const targetType = targetTypeOf(job);
+function labelJobTargetSummary(job: LabelJob, t: Translate): string {
+  const targetLabel = labelTargetTypeName(t, targetTypeOf(job));
   const targetId = labelJobTargetId(job);
-  const targetLabel =
-    targetType === 'shipment' ? 'Shipment'
-      : targetType === 'route_run' ? 'Route run'
-        : targetType === 'warehouse_transfer' ? 'Warehouse transfer'
-          : targetType === 'handling_unit' ? 'Container'
-            : operatorTokenLabel(targetType);
-  return targetId ? `${targetLabel} ${targetId}` : `${targetLabel} target pending`;
+  return targetId ? `${targetLabel} ${targetId}` : fill(t('platformLabels.labelDesign.targetPending'), { value: targetLabel });
 }
 
-function labelJobLineageSummary(job: LabelJob): string {
+function labelJobLineageSummary(job: LabelJob, t: Translate): string {
   const meta = labelJobMetadata(job);
   const sourceVersionId = nonEmptyString(job.source_label_version_id);
   if (sourceVersionId) return `Source version ${sourceVersionId}`;
@@ -534,9 +514,11 @@ function labelJobLineageSummary(job: LabelJob): string {
   const parts = fields
     .map(([key, label]) => {
       const value = nonEmptyString(meta[key]);
-      const displayValue = key === 'manifest_kind' || key === 'reprint_reason' || key === 'target_type'
-        ? operatorTokenLabel(value)
-        : value;
+      const displayValue = key === 'target_type'
+        ? labelTargetTypeName(t, value)
+        : key === 'manifest_kind' || key === 'reprint_reason'
+          ? operatorTokenLabel(value)
+          : value;
       return value ? `${label} ${displayValue}` : null;
     })
     .filter((part): part is string => Boolean(part));
@@ -661,11 +643,11 @@ function labelTypeSupportsTarget(option: LabelTypeOption, targetType: TargetLabe
   return values.some((value) => String(value).trim() === targetType);
 }
 
-function labelDesignSummaryText(summary: LabelDesignTemplateSummary): string {
+function labelDesignSummaryText(summary: LabelDesignTemplateSummary, t: Translate, fmtNumber: FormatNumber): string {
   return [
-    `Blocks ${summary.blocks.length}`,
-    `Assets ${summary.assetsCount}`,
-    summary.firstBinding ? `Sample field ${summary.firstBinding}` : null,
+    fill(t('platformLabels.labelTemplateSpecDesignerPreview.blocks'), { length: fmtNumber(summary.blocks.length) }),
+    fill(t('platformLabels.labelTemplateSpecDesignerPreview.assets'), { assetsCount: fmtNumber(summary.assetsCount) }),
+    summary.firstBinding ? fill(t('platformLabels.labelDesign.sampleField'), { value: summary.firstBinding }) : null,
   ].filter(Boolean).join(' - ');
 }
 
@@ -678,7 +660,7 @@ function LabelDesignReadOnlyCanvas({
   compact?: boolean;
   ariaLabel?: string;
 }) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   if (!summary) {
     return (
       <div
@@ -709,6 +691,7 @@ function LabelDesignReadOnlyCanvas({
         blocks={blocks}
         page={summary.page}
         readOnly
+        formatNumber={fmtNumber}
         testIdPrefix="label-design-readonly-canvas"
       />
     </div>
@@ -792,7 +775,7 @@ function LabelTemplateSpecDesignerPreview({
   canWrite: boolean;
   onOpenDesigner: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const summary = useMemo(() => labelTemplateSpecPreviewSummary(spec), [spec]);
   return (
     <div data-testid="label-template-spec-shared-preview">
@@ -807,8 +790,8 @@ function LabelTemplateSpecDesignerPreview({
         {fill(t('platformLabels.labelTemplateSpecDesignerPreview.templateReferenceDpiBarcode'), { id: String(spec.id), value: String(spec.dpi ?? '-'), value2: String(spec.barcode_format ?? '-'), value3: String(activeVersionIdOf(spec) ?? '-') })}
       </div>
       <div className="dt-toolbar" style={{ marginTop: '12px' }}>
-        <Chip label={fill(t('platformLabels.labelTemplateSpecDesignerPreview.blocks'), { length: String(summary.blocks.length) })} size="xs" />
-        <Chip label={fill(t('platformLabels.labelTemplateSpecDesignerPreview.assets'), { assetsCount: String(summary.assetsCount) })} size="xs" />
+        <Chip label={fill(t('platformLabels.labelTemplateSpecDesignerPreview.blocks'), { length: fmtNumber(summary.blocks.length) })} size="xs" />
+        <Chip label={fill(t('platformLabels.labelTemplateSpecDesignerPreview.assets'), { assetsCount: fmtNumber(summary.assetsCount) })} size="xs" />
         <span className="dt-tb-spacer" />
         <Button
           label={t('platformLabels.labelTemplateSpecDesignerPreview.editInFullDesigner')}
@@ -834,7 +817,7 @@ function ReprintComposer({
   onClose: () => void;
   onQueued?: (result: { label_job_id?: string | null }, target: ReprintTarget) => void;
 }) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const reprint = useReprintLabel();
   const reasonOptions = useMemo(() => labelReprintReasonOptions(), []);
   const [reason, setReason] = useState<string>(() => reasonOptions.find((option) => option.isDefault)?.value ?? reasonOptions[0]?.value ?? '');
@@ -860,7 +843,7 @@ function ReprintComposer({
       const firstQueuedJobId = (results[0] as { label_job_id?: string | null } | undefined)?.label_job_id ?? null;
       void firstQueuedJobId;
       pushToast(
-        fill(t(jobIds.length === 1 ? 'platformLabels.reprintComposer.reprintQueuedForOne' : 'platformLabels.reprintComposer.reprintQueuedForOther'), { length: String(jobIds.length) }),
+        fill(t(jobIds.length === 1 ? 'platformLabels.reprintComposer.reprintQueuedForOne' : 'platformLabels.reprintComposer.reprintQueuedForOther'), { length: fmtNumber(jobIds.length) }),
         'good'
       );
       onClose();
@@ -885,7 +868,7 @@ function ReprintComposer({
       {skippedCount > 0 ? (
         <StateView
           kind="empty"
-          title={fill(t(skippedCount === 1 ? 'platformLabels.reprintComposer.printQueueRowSkippedOne' : 'platformLabels.reprintComposer.printQueueRowSkippedOther'), { skippedCount: String(skippedCount) })}
+          title={fill(t(skippedCount === 1 ? 'platformLabels.reprintComposer.printQueueRowSkippedOne' : 'platformLabels.reprintComposer.printQueueRowSkippedOther'), { skippedCount: fmtNumber(skippedCount) })}
           hint={t('platformLabels.reprintComposer.onlyShipmentLabelsOr')}
         />
       ) : null}
@@ -913,12 +896,12 @@ function ReprintComposer({
         />
       </div>
       <div style={{ marginTop: '8px' }}>
-        <div className="eyebrow" style={{ fontSize: '10.5px' }}>{fill(t('platformLabels.reprintComposer.targets'), { length: String(jobIds.length) })}</div>
+        <div className="eyebrow" style={{ fontSize: '10.5px' }}>{fill(t('platformLabels.reprintComposer.targets'), { length: fmtNumber(jobIds.length) })}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
           {jobIds.slice(0, 24).map((id) => (
             <Chip key={id} label={id} size="xs" />
           ))}
-          {jobIds.length > 24 ? <Chip label={fill(t('platformLabels.reprintComposer.more'), { value: String(jobIds.length - 24) })} size="xs" /> : null}
+          {jobIds.length > 24 ? <Chip label={fill(t('platformLabels.reprintComposer.more'), { value: fmtNumber(jobIds.length - 24) })} size="xs" /> : null}
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
@@ -947,7 +930,7 @@ function LabelDesignDraftsPanel({
   canWrite: boolean;
   onEditDraft: (draft: LabelDesignDraft) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale, fmtDateTime, fmtNumber } = useI18n();
   const draftsQuery = useLabelDesignDrafts(scopeType, scopeId);
   const archiveDraft = useArchiveLabelDesignDraft();
   const [archiveError, setArchiveError] = useState<string | null>(null);
@@ -958,19 +941,19 @@ function LabelDesignDraftsPanel({
     try {
       const result = await archiveDraft.mutateAsync({
         draft_id: draft.id,
-        archive_reason: `Archived stale label draft ${draft.draft_name ?? draft.id} from Console V2`,
+        archive_reason: fill(t('platformLabels.labelDesign.archiveReason'), { value: draft.draft_name ?? draft.id }),
         scopeType,
         scopeId,
       });
       if (!result.ok || result.draft?.status !== 'archived') {
-        const message = describeDraftError(result.error) || 'Draft archive confirmation did not return archived status';
+        const message = result.error ? describeDraftError(t, result.error) : t('platformLabels.labelDesign.errors.archiveNotConfirmed');
         setArchiveError(message);
         pushToast(message, 'danger', { durationMs: 12000 });
         return;
       }
       pushToast(fill(t('platformLabels.labelDesignDraftsPanel.labelDesignDraftArchived'), { id: String(result.draft.id) }), 'good');
     } catch (err) {
-      const message = (err as Error).message || 'Label design draft archive failed';
+      const message = (err as Error).message || t('platformLabels.labelDesign.errors.archiveFailed');
       setArchiveError(message);
       pushToast(message, 'danger', { durationMs: 12000 });
     }
@@ -985,6 +968,7 @@ function LabelDesignDraftsPanel({
     );
   }
   if (draftsQuery.isLoading) return <StateView kind="loading" />;
+  if (draftsQuery.isError) return <StateView kind="error" onRetry={() => { void draftsQuery.refetch(); }} />;
   if (drafts.length === 0) {
     return (
       <StateView
@@ -999,7 +983,7 @@ function LabelDesignDraftsPanel({
       <div className="dt-toolbar">
         <span className="eyebrow">{t('platformLabels.labelDesignDraftsPanel.recentDesigns')}</span>
         <span className="dt-tb-spacer" />
-        <span className="dt-tb-count mono">{fill(t(drafts.length === 1 ? 'platformLabels.labelDesignDraftsPanel.draftOne' : 'platformLabels.labelDesignDraftsPanel.draftOther'), { length: String(drafts.length) })}</span>
+        <span className="dt-tb-count mono">{fill(t(drafts.length === 1 ? 'platformLabels.labelDesignDraftsPanel.draftOne' : 'platformLabels.labelDesignDraftsPanel.draftOther'), { length: fmtNumber(drafts.length) })}</span>
       </div>
       {archiveError ? (
         <StateView kind="error" title={t('platformLabels.labelDesignDraftsPanel.draftArchiveFailed')} hint={archiveError} />
@@ -1022,11 +1006,11 @@ function LabelDesignDraftsPanel({
             >
               <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <Chip
-                  label={draft.status}
+                  label={draftStatusName(draft.status, locale)}
                   size="xs"
                   kind={draft.status === 'published' ? 'good' : draft.status === 'archived' ? 'warn' : 'neutral'}
                 />
-                <Chip label={draft.label_type} size="xs" />
+                <Chip label={labelTokenName(t, 'types', draft.label_type)} size="xs" />
               </div>
               <div className="mono" style={{ marginTop: '8px', fontSize: 12, overflowWrap: 'anywhere' }}>
                 {draft.draft_name ?? draft.label_type}
@@ -1036,7 +1020,7 @@ function LabelDesignDraftsPanel({
               </div>
               {designSummary ? (
                 <div className="state__hint mono" style={{ marginTop: '4px', fontSize: 11, overflowWrap: 'anywhere' }}>
-                  {labelDesignSummaryText(designSummary)}
+                  {labelDesignSummaryText(designSummary, t, fmtNumber)}
                 </div>
               ) : null}
               <LabelDesignReadOnlyCanvas
@@ -1046,12 +1030,12 @@ function LabelDesignDraftsPanel({
               />
               {publishedAt ? (
                 <div className="state__hint" style={{ marginTop: '4px', fontSize: 11 }}>
-                  {fill(t('platformLabels.labelDesignDraftsPanel.published'), { value: String(new Date(publishedAt).toLocaleString()) })}
+                  {fill(t('platformLabels.labelDesignDraftsPanel.published'), { value: fmtDateTime(publishedAt, LABEL_DATE_TIME) })}
                 </div>
               ) : null}
               {archivedAt ? (
                 <div className="state__hint" style={{ marginTop: '4px', fontSize: 11 }}>
-                  {fill(t('platformLabels.labelDesignDraftsPanel.archived'), { value: String(new Date(archivedAt).toLocaleString()), value2: String(draft.archive_reason ? ` - ${draft.archive_reason}` : '') })}
+                  {fill(t('platformLabels.labelDesignDraftsPanel.archived'), { value: fmtDateTime(archivedAt, LABEL_DATE_TIME), value2: String(draft.archive_reason ? ` - ${draft.archive_reason}` : '') })}
                 </div>
               ) : null}
               {canWrite && draft.status === 'draft' ? (
@@ -1089,6 +1073,7 @@ function LabelRendererReadinessCard({
   isLoading,
   isError,
   error,
+  onRetry,
   canRecordCertification,
   isRecordingCertification,
   onRecordCertification,
@@ -1097,6 +1082,7 @@ function LabelRendererReadinessCard({
   isLoading: boolean;
   isError: boolean;
   error?: unknown;
+  onRetry: () => void;
   canRecordCertification: boolean;
   isRecordingCertification: boolean;
   onRecordCertification: (args: {
@@ -1125,6 +1111,7 @@ function LabelRendererReadinessCard({
           kind="error"
           title={t('platformLabels.labelRendererReadinessCard.rendererReadinessDidNot')}
           hint={t('platformLabels.labelRendererReadinessCard.theLabelRendererStatus')}
+          onRetry={onRetry}
         />
       </div>
     );
@@ -1138,6 +1125,7 @@ function LabelRendererReadinessCard({
   const renderPolicyStatus = readinessStatus(renderPolicy);
   const printProfileStatus = readinessStatus(printProfile);
   const certificationStatus = readinessStatus(certification);
+  const readinessStatusName = (status: string) => t(`platformLabels.labelRendererReadinessCard.statuses.${status}`, operatorTokenLabel(status));
   const providerError = Boolean(nonEmptyString(provider.error));
   const canSubmitCertification = canRecordCertification
     && Boolean(nonEmptyString(evidenceReference))
@@ -1156,10 +1144,10 @@ function LabelRendererReadinessCard({
     >
       <div className="dt-toolbar">
         <span className="eyebrow">{t('platformLabels.labelRendererReadinessCard.rendererAndPrinterReadiness')}</span>
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.provider'), { value: String(operatorTokenLabel(providerStatus)) })} size="xs" kind={providerStatus === 'ready' ? 'good' : 'warn'} />
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.policy'), { value: String(operatorTokenLabel(renderPolicyStatus)) })} size="xs" kind={renderPolicyStatus === 'ready' ? 'good' : 'warn'} />
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.profile'), { value: String(operatorTokenLabel(printProfileStatus)) })} size="xs" kind={printProfileStatus === 'ready' ? 'good' : 'warn'} />
-        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.printerCertification'), { value: String(operatorTokenLabel(certificationStatus)) })} size="xs" kind={certificationStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.provider'), { value: readinessStatusName(providerStatus) })} size="xs" kind={providerStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.policy'), { value: readinessStatusName(renderPolicyStatus) })} size="xs" kind={renderPolicyStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.profile'), { value: readinessStatusName(printProfileStatus) })} size="xs" kind={printProfileStatus === 'ready' ? 'good' : 'warn'} />
+        <Chip label={fill(t('platformLabels.labelRendererReadinessCard.printerCertification'), { value: readinessStatusName(certificationStatus) })} size="xs" kind={certificationStatus === 'ready' ? 'good' : 'warn'} />
       </div>
       <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
         <div className="field">
@@ -1194,7 +1182,7 @@ function LabelRendererReadinessCard({
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.printerCertificationReadiness')}</label>
           <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
-            <div>{fill(t('platformLabels.labelRendererReadinessCard.status'), { value: String(operatorTokenLabel(certificationStatus)) })}</div>
+            <div>{fill(t('platformLabels.labelRendererReadinessCard.status'), { value: readinessStatusName(certificationStatus) })}</div>
             <div>{friendlyMissingList(certification)}</div>
             {certificationStatus === 'ready' ? (
               <textarea
@@ -1287,7 +1275,7 @@ function LabelRendererReadinessCard({
 }
 
 export function LabelsModule() {
-  const { t } = useI18n();
+  const { t, tCount, fmtDateTime, fmtNumber } = useI18n();
   const canRead = useCapability(CAP.LABELS_READ);
   const identity = useIdentity();
   const drawer = useDrawer();
@@ -1408,23 +1396,26 @@ export function LabelsModule() {
       .map((row) => ({
         id: row.id,
         label: labelDesignClientLabel(row),
-        sub: nonEmptyString(row.status) ?? undefined,
+        sub: nonEmptyString(row.status) ? labelTokenName(t, 'statuses', row.status) : undefined,
       }))
       .filter((option) => Boolean(option.id))
-  ), [clientScopeQuery.data]);
+  ), [clientScopeQuery.data, t]);
   const senderScopeOptions = useMemo<LabelDesignScopeOption[]>(() => (
     (senderScopeQuery.data?.rows ?? [])
       .flatMap((row) => {
         const id = labelDesignSenderId(row);
         if (!id) return [];
         const clientLabel = nonEmptyString(row.client_label);
+        const senderStatus = nonEmptyString(row.sender_status) ?? nonEmptyString(row.status);
         return [{
           id,
-          label: labelDesignSenderLabel(row),
-          sub: clientLabel ? `Client ${clientLabel}` : (nonEmptyString(row.sender_status) ?? nonEmptyString(row.status) ?? undefined),
+          label: labelDesignSenderLabel(row, id),
+          sub: clientLabel
+            ? fill(t('platformLabels.labelDesign.senderOptionClient'), { value: clientLabel })
+            : (senderStatus ? labelTokenName(t, 'statuses', senderStatus) : undefined),
         }];
       })
-  ), [senderScopeQuery.data]);
+  ), [senderScopeQuery.data, t]);
   const selectedClientScopeId = designClientScopeId || clientScopeOptions[0]?.id || '';
   const selectedSenderScopeId = designSenderScopeId || senderScopeOptions[0]?.id || '';
   const selectedClientScope = clientScopeOptions.find((option) => option.id === selectedClientScopeId) ?? null;
@@ -1435,7 +1426,7 @@ export function LabelsModule() {
       return warehouseTransfers.map((row) => ({
         type: 'warehouse_transfer',
         id: row.id,
-        label: warehouseTransferTargetLabel(row),
+        label: warehouseTransferTargetLabel(row, t, tCount),
         sub: nonEmptyString(row.transfer_code) ?? undefined,
       }));
     }
@@ -1443,17 +1434,17 @@ export function LabelsModule() {
       return handlingUnits.map((row) => ({
         type: 'handling_unit',
         id: row.id,
-        label: handlingUnitTargetLabel(row),
+        label: handlingUnitTargetLabel(row, t),
         sub: nonEmptyString(row.code) ?? undefined,
       }));
     }
     return routeRuns.map((row) => ({
       type: 'route_run',
       id: row.id,
-      label: routeRunTargetLabel(row),
+      label: routeRunTargetLabel(row, t),
       sub: nonEmptyString(row.run_display_id) ?? undefined,
     }));
-  }, [handlingUnits, routeRuns, targetLabelType, warehouseTransfers]);
+  }, [handlingUnits, routeRuns, t, targetLabelType, tCount, warehouseTransfers]);
   const targetLabelDefaultType = defaultLabelTypeForTarget(targetLabelType);
   const targetLabelTypeOptions = useMemo(() => {
     const compatible = labelTypes.filter((option) => labelTypeSupportsTarget(option, targetLabelType));
@@ -1503,10 +1494,10 @@ export function LabelsModule() {
       ? (selectedClientScopeId || null)
       : (selectedSenderScopeId || null);
   const designScopeLabel = designScopeType === 'tenant'
-    ? labelDesignScopeDisplay('tenant', activeTenantId, identity.scope.tenant?.label)
+    ? labelDesignScopeDisplay(t, 'tenant', activeTenantId, identity.scope.tenant?.label)
     : designScopeType === 'client'
-      ? labelDesignScopeDisplay('client', designScopeId, selectedClientScope?.label)
-      : labelDesignScopeDisplay('sender', designScopeId, selectedSenderScope?.label);
+      ? labelDesignScopeDisplay(t, 'client', designScopeId, selectedClientScope?.label)
+      : labelDesignScopeDisplay(t, 'sender', designScopeId, selectedSenderScope?.label);
   const designScopeReady = Boolean(designScopeId);
   const rendererReadinessQuery = useLabelRendererReadiness(designScopeType, designScopeId, {
     enabled: canRead && designScopeReady,
@@ -1519,6 +1510,17 @@ export function LabelsModule() {
     : designScopeType === 'sender'
       ? senderScopeQuery.isLoading
       : false;
+  const designScopeQuery = designScopeType === 'client'
+    ? clientScopeQuery
+    : designScopeType === 'sender'
+      ? senderScopeQuery
+      : null;
+  const designReadFailed = labelTypesQuery.isError || Boolean(designScopeQuery?.isError);
+  const targetQuery = targetLabelType === 'warehouse_transfer'
+    ? warehouseTransfersQuery
+    : targetLabelType === 'handling_unit'
+      ? handlingUnitsQuery
+      : routeRunsQuery;
   const designScopeKey = designScopeReady && designScopeId ? `${designScopeType}:${designScopeId}` : null;
   const directoryById = useMemo(() => {
     const m = new Map<string, LabelTemplateDirectoryRow>();
@@ -1583,6 +1585,7 @@ export function LabelsModule() {
     return Array.from(byId.values())
       .sort((a, b) => labelJobUpdatedAtMs(b) - labelJobUpdatedAtMs(a))[0] ?? null;
   }, [filteredJobs, jobs]);
+  const latestFailedPrintAttempts = latestFailedPrintJob ? labelJobAttemptsLabel(latestFailedPrintJob, fmtNumber) : null;
   const latestReprintBlockedJob = useMemo(() => {
     if (labelsQuery.isLoading || labelsQuery.isError) return null;
     const byId = new Map<string, LabelJob>();
@@ -1656,9 +1659,9 @@ export function LabelsModule() {
         const failed = dir?.failed_count ?? 0;
         return (
           <span className="mono" style={{ fontSize: 11 }}>
-            {`${total}`}
+            {fmtNumber(total)}
             {failed > 0 ? (
-              <span style={{ color: 'var(--ink-3)' }}>{` (${completed}/${failed})`}</span>
+              <span style={{ color: 'var(--ink-3)' }}>{` (${fmtNumber(completed)}/${fmtNumber(failed)})`}</span>
             ) : null}
           </span>
         );
@@ -1674,7 +1677,7 @@ export function LabelsModule() {
         if (!ts) return '—';
         return (
           <span className="mono" style={{ fontSize: 11 }}>
-            {new Date(ts).toLocaleDateString()}
+            {fmtDateTime(ts, { calendar: 'gregory', year: 'numeric', month: 'numeric', day: 'numeric' })}
           </span>
         );
       },
@@ -1692,7 +1695,7 @@ export function LabelsModule() {
       label: t('platformLabels.labelsModule.targetType'),
       sortable: true,
       filterable: true,
-      render: (_raw, row) => labelJobTargetTypeLabel(targetTypeOf(row)),
+      render: (_raw, row) => labelTargetTypeName(t, targetTypeOf(row)),
     },
     {
       key: 'target_id',
@@ -1700,7 +1703,7 @@ export function LabelsModule() {
       mono: true,
       sortable: true,
       filterable: true,
-      render: (_raw, row) => labelJobTargetSummary(row),
+      render: (_raw, row) => labelJobTargetSummary(row, t),
     },
     {
       key: 'spec_id',
@@ -1728,14 +1731,14 @@ export function LabelsModule() {
       label: t('platformLabels.labelsModule.lineage'),
       mono: true,
       filterable: true,
-      render: (_raw, row) => labelJobLineageSummary(row),
+      render: (_raw, row) => labelJobLineageSummary(row, t),
     },
     {
       key: 'status',
       label: t('platformLabels.labelsModule.status'),
       sortable: true,
       filterable: true,
-      render: (_raw, row) => renderStatusOptionForJob(row.status, statusOptions)?.label ?? row.status ?? '—',
+      render: (_raw, row) => renderStatusOptionForJob(row.status, statusOptions)?.label ?? (row.status ? labelTokenName(t, 'statuses', row.status) : '—'),
     },
     {
       key: 'error_reason',
@@ -1775,7 +1778,7 @@ export function LabelsModule() {
   const openReprint = (selectedJobs: LabelJob[]) => {
     const { targets, skipped } = resolveLabelReprintTargets(selectedJobs, labels);
     modal.open({
-      title: selectedJobs.length === 1 ? t('platformLabels.labelsModule.reprintLabel') : fill(t('platformLabels.labelsModule.reprintLabels'), { length: String(selectedJobs.length) }),
+      title: selectedJobs.length === 1 ? t('platformLabels.labelsModule.reprintLabel') : fill(t('platformLabels.labelsModule.reprintLabels'), { length: fmtNumber(selectedJobs.length) }),
       body: <ReprintComposer targets={targets} skippedCount={skipped.length} onClose={() => modal.close()} />,
     });
   };
@@ -1795,7 +1798,7 @@ export function LabelsModule() {
           targets={[{
             labelId: artifactId,
             sourceJobId: nonEmptyString(artifact.source_label_job_id) ?? artifactId,
-            targetLabel: `${operatorTokenLabel(targetType)} ${targetId}`,
+            targetLabel: `${labelTargetTypeName(t, targetType)} ${targetId}`,
           }]}
           skippedCount={0}
           onClose={() => modal.close()}
@@ -1838,7 +1841,7 @@ export function LabelsModule() {
       return;
     }
     if (!targetId) {
-      pushToast(fill(t('platformLabels.labelsModule.noIsVisibleFor'), { value: String(targetLabelTargetTypeLabel(targetLabelType).toLowerCase()) }), 'warn');
+      pushToast(fill(t('platformLabels.labelsModule.noIsVisibleFor'), { value: String(labelTargetTypeName(t, targetLabelType).toLowerCase()) }), 'warn');
       return;
     }
     const labelType = targetLabelLabelType || targetLabelTypeOptions[0]?.value || targetLabelDefaultType;
@@ -1854,7 +1857,7 @@ export function LabelsModule() {
       });
       setTargetLabelJobId(result.label_job_id);
       setStatusFilter('all');
-      pushToast(fill(t('platformLabels.labelsModule.labelQueuedAndConfirmed'), { value: String(targetLabelTargetTypeLabel(targetLabelType)) }), 'good');
+      pushToast(fill(t('platformLabels.labelsModule.labelQueuedAndConfirmed'), { value: String(labelTargetTypeName(t, targetLabelType)) }), 'good');
     } catch (err) {
       void err;
       const message = 'Target label request could not be completed. Check access or setup and try again.';
@@ -1936,7 +1939,7 @@ export function LabelsModule() {
         <div className="dt-toolbar">
           <span className="eyebrow">{t('platformLabels.labelsModule.downloadRequest')}</span>
           <Chip
-            label={fill(t('platformLabels.labelsModule.status2'), { status: String(downloadHandoff.status) })}
+            label={fill(t('platformLabels.labelsModule.status2'), { status: labelTokenName(t, 'statuses', downloadHandoff.status) })}
             size="xs"
             kind={downloadHandoff.status === 'ready' ? 'good' : downloadHandoff.status === 'failed' ? 'danger' : 'warn'}
           />
@@ -1948,7 +1951,7 @@ export function LabelsModule() {
             kind={downloadHandoff.status === 'ready' ? 'good' : undefined}
           />
           {downloadHandoff.expiresAt ? (
-            <Chip label={fill(t('platformLabels.labelsModule.expires'), { value: String(new Date(downloadHandoff.expiresAt).toLocaleString()) })} size="xs" />
+            <Chip label={fill(t('platformLabels.labelsModule.expires'), { value: fmtDateTime(downloadHandoff.expiresAt, LABEL_DATE_TIME) })} size="xs" />
           ) : null}
           {typeof downloadHandoff.opened === 'boolean' ? (
             <Chip label={downloadHandoff.opened ? t('platformLabels.labelsModule.opened') : t('platformLabels.labelsModule.popUpBlocked')} size="xs" />
@@ -2034,7 +2037,7 @@ export function LabelsModule() {
           <span className="eyebrow">{t('platformLabels.labelsModule.visualLabelDesigner')}</span>
           <Chip label={activeTenantId ? t('platformLabels.labelsModule.tenantScoped') : t('platformLabels.labelsModule.scopeRequired')} size="xs" kind={activeTenantId ? 'good' : 'warn'} />
           <Chip label={designScopeLabel} size="xs" kind={designScopeReady ? 'good' : 'warn'} />
-          <Chip label={labelTypesQuery.isLoading ? t('platformLabels.labelsModule.loadingLabelTypes') : fill(t('platformLabels.labelsModule.labelTypes'), { length: String(labelTypes.length) })} size="xs" />
+          <Chip label={labelTypesQuery.isLoading ? t('platformLabels.labelsModule.loadingLabelTypes') : fill(t('platformLabels.labelsModule.labelTypes'), { length: fmtNumber(labelTypes.length) })} size="xs" />
           <span className="dt-tb-spacer" />
           {designerComposer ? (
             <Chip label={t('platformLabels.labelsModule.designerOpen')} size="xs" kind="good" />
@@ -2059,9 +2062,9 @@ export function LabelsModule() {
               onChange={(event) => setDesignScopeType(event.target.value as LabelDesignScopeType)}
               disabled={!activeTenantId}
             >
-              <option value="tenant">{t('platformLabels.labelsModule.tenant')}</option>
-              <option value="client">{t('platformLabels.labelsModule.client')}</option>
-              <option value="sender">{t('platformLabels.labelsModule.sender')}</option>
+              <option value="tenant">{t('platformLabels.labelDesign.scopes.tenant')}</option>
+              <option value="client">{t('platformLabels.labelDesign.scopes.client')}</option>
+              <option value="sender">{t('platformLabels.labelDesign.scopes.sender')}</option>
             </select>
           </div>
           <div className="field">
@@ -2074,7 +2077,7 @@ export function LabelsModule() {
               disabled={!activeTenantId || designScopeType !== 'client' || clientScopeOptions.length === 0}
             >
               {clientScopeOptions.length === 0 ? (
-                <option value="">{t('platformLabels.labelsModule.noClientsVisible')}</option>
+                <option value="">{clientScopeQuery.isError ? t('states.error.title') : t('platformLabels.labelsModule.noClientsVisible')}</option>
               ) : clientScopeOptions.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.sub ? `${option.label} - ${option.sub}` : option.label}
@@ -2092,7 +2095,7 @@ export function LabelsModule() {
               disabled={!activeTenantId || designScopeType !== 'sender' || senderScopeOptions.length === 0}
             >
               {senderScopeOptions.length === 0 ? (
-                <option value="">{t('platformLabels.labelsModule.noSendersVisible')}</option>
+                <option value="">{senderScopeQuery.isError ? t('states.error.title') : t('platformLabels.labelsModule.noSendersVisible')}</option>
               ) : senderScopeOptions.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.sub ? `${option.label} - ${option.sub}` : option.label}
@@ -2101,12 +2104,22 @@ export function LabelsModule() {
             </select>
           </div>
         </div>
+        {designReadFailed ? (
+          <StateView
+            kind="error"
+            onRetry={() => {
+              if (labelTypesQuery.isError) void labelTypesQuery.refetch();
+              if (designScopeQuery?.isError) void designScopeQuery.refetch();
+            }}
+          />
+        ) : null}
         {designScopeReady ? (
           <LabelRendererReadinessCard
             readiness={rendererReadinessQuery.data ?? null}
             isLoading={rendererReadinessQuery.isLoading}
             isError={rendererReadinessQuery.isError}
             error={rendererReadinessQuery.error}
+            onRetry={() => { void rendererReadinessQuery.refetch(); }}
             canRecordCertification={canWriteDesign}
             isRecordingCertification={recordPrinterCertification.isPending}
             onRecordCertification={async ({ evidenceReference, printerModel, testArtifactRef }) => {
@@ -2185,7 +2198,7 @@ export function LabelsModule() {
       <div className="card" data-testid="route-run-label-workbench" style={{ padding: '12px', marginBottom: '10px' }}>
         <div className="dt-toolbar">
           <span className="eyebrow">{t('platformLabels.labelsModule.targetLabelRequest')}</span>
-          <Chip label={fill(t('platformLabels.labelsModule.target2'), { value: String(operatorTokenLabel(targetLabelType)) })} size="xs" />
+          <Chip label={fill(t('platformLabels.labelsModule.target2'), { value: labelTargetTypeName(t, targetLabelType) })} size="xs" />
           <Chip
             label={targetLabelArtifact ? t('platformLabels.labelsModule.labelReady') : targetLabelJob ? t('platformLabels.labelsModule.printRequestQueued') : t('platformLabels.labelsModule.ready')}
             size="xs"
@@ -2217,13 +2230,13 @@ export function LabelsModule() {
               }}
               disabled={!activeTenantId || requestTargetLabel.isPending}
             >
-              <option value="route_run">{t('platformLabels.labelsModule.routeRun')}</option>
-              <option value="warehouse_transfer">{t('platformLabels.labelsModule.warehouseTransfer')}</option>
-              <option value="handling_unit">{t('platformLabels.labelsModule.containerHandlingUnit')}</option>
+              <option value="route_run">{labelTargetTypeName(t, 'route_run')}</option>
+              <option value="warehouse_transfer">{labelTargetTypeName(t, 'warehouse_transfer')}</option>
+              <option value="handling_unit">{labelTargetTypeName(t, 'handling_unit')}</option>
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{targetLabelTargetTypeLabel(targetLabelType)}</label>
+            <label className="field__label">{labelTargetTypeName(t, targetLabelType)}</label>
             <select
               aria-label={t('platformLabels.labelsModule.labelTarget')}
               className="field"
@@ -2238,7 +2251,7 @@ export function LabelsModule() {
               disabled={!activeTenantId || targetLabelOptions.length === 0 || requestTargetLabel.isPending}
             >
               {targetLabelOptions.length === 0 ? (
-                <option value="">{fill(t('platformLabels.labelsModule.noTargetsVisible'), { value: String(targetLabelTargetTypeLabel(targetLabelType).toLowerCase()) })}</option>
+                <option value="">{targetQuery.isError ? t('states.error.title') : fill(t('platformLabels.labelsModule.noTargetsVisible'), { value: String(labelTargetTypeName(t, targetLabelType).toLowerCase()) })}</option>
               ) : targetLabelOptions.map((option) => (
                 <option key={`${option.type}:${option.id}`} value={option.id}>
                   {option.label}
@@ -2255,7 +2268,7 @@ export function LabelsModule() {
               onChange={(event) => setTargetLabelLabelType(event.target.value)}
               disabled={targetLabelTypeOptions.length === 0 || requestTargetLabel.isPending}
             >
-              {(targetLabelTypeOptions.length ? targetLabelTypeOptions : [{ value: targetLabelDefaultType, label: targetLabelTargetTypeLabel(targetLabelType) }]).map((option) => (
+              {(targetLabelTypeOptions.length ? targetLabelTypeOptions : [{ value: targetLabelDefaultType, label: labelTargetTypeName(t, targetLabelType) }]).map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
@@ -2268,9 +2281,9 @@ export function LabelsModule() {
               {targetLabelJob ? (
                 <div style={{ display: 'grid', gap: 4 }}>
                   <span className="mono">{fill(t('platformLabels.labelsModule.printRequest'), { id: String(targetLabelJob.id) })}</span>
-                  <span className="mono">{fill(t('platformLabels.labelsModule.target3'), { value: String(labelJobTargetId(targetLabelJob) ?? 'pending') })}</span>
-                  <span className="mono">{fill(t('platformLabels.labelsModule.status3'), { value: String(targetLabelJob.status ?? 'pending') })}</span>
-                  <span className="mono">{fill(t('platformLabels.labelsModule.savedLabel2'), { value: String(targetLabelArtifact?.id ?? 'pending') })}</span>
+                  <span className="mono">{fill(t('platformLabels.labelsModule.target3'), { value: labelJobTargetId(targetLabelJob) ?? labelTokenName(t, 'statuses', 'pending') })}</span>
+                  <span className="mono">{fill(t('platformLabels.labelsModule.status3'), { value: labelTokenName(t, 'statuses', targetLabelJob.status ?? 'pending') })}</span>
+                  <span className="mono">{fill(t('platformLabels.labelsModule.savedLabel2'), { value: targetLabelArtifact?.id ?? labelTokenName(t, 'statuses', 'pending') })}</span>
                   {nonEmptyString(labelJobMetadata(targetLabelJob).source_label_artifact_id) ? (
                     <span className="mono">{fill(t('platformLabels.labelsModule.previousSavedLabel'), { value: String(nonEmptyString(labelJobMetadata(targetLabelJob).source_label_artifact_id)) })}</span>
                   ) : null}
@@ -2288,11 +2301,15 @@ export function LabelsModule() {
         {targetLabelError ? (
           <StateView kind="error" title={t('platformLabels.labelsModule.targetLabelRequestFailed')} hint={targetLabelError} />
         ) : null}
+        {targetQuery.isError ? (
+          <StateView kind="error" onRetry={() => { void targetQuery.refetch(); }} />
+        ) : null}
         {artifactsQuery.isError ? (
           <StateView
             kind="error"
             title={t('platformLabels.labelsModule.targetLabelFilesDid')}
             hint={t('platformLabels.labelsModule.theLabelFileList')}
+            onRetry={() => { void artifactsQuery.refetch(); }}
           />
         ) : null}
       </div>
@@ -2335,7 +2352,7 @@ export function LabelsModule() {
               <div style={{ minWidth: 0 }}>
                 <div className="field__label">{t('platformLabels.labelsModule.target')}</div>
                 <div className="mono" style={{ overflowWrap: 'anywhere' }}>
-                  {`${operatorTokenLabel(nonEmptyString(artifact.target_type) ?? 'target')} ${nonEmptyString(artifact.target_id) ?? 'pending'}`}
+                  {`${labelTargetTypeName(t, nonEmptyString(artifact.target_type) ?? 'target')} ${nonEmptyString(artifact.target_id) ?? labelTokenName(t, 'statuses', 'pending')}`}
                 </div>
               </div>
               <div style={{ minWidth: 0 }}>
@@ -2354,7 +2371,7 @@ export function LabelsModule() {
                   void openLabelDownloadHandoff({
                     resource: 'label_artifacts',
                     id: artifact.id,
-                    label: fill(t('platformLabels.labelsModule.target3'), { value: String(nonEmptyString(artifact.target_id) ?? 'pending') }),
+                    label: fill(t('platformLabels.labelsModule.target3'), { value: nonEmptyString(artifact.target_id) ?? labelTokenName(t, 'statuses', 'pending') }),
                   });
                 }}
               />
@@ -2379,6 +2396,7 @@ export function LabelsModule() {
           kind="error"
           title={t('platformLabels.labelsModule.labelTemplateDirectoryDid')}
           hint={t('platformLabels.labelsModule.theTemplateDirectoryCould')}
+          onRetry={() => { void directoryQuery.refetch(); }}
         />
       ) : (
         <DataTable<LabelSpec>
@@ -2417,11 +2435,11 @@ export function LabelsModule() {
               onClick={() => setStatusFilter(f)}
               data-testid={`labels-status-${f}`}
             >
-              {f}
+              {labelTokenName(t, 'statuses', f)}
             </button>
           ))}
           <span className="dt-tb-spacer" />
-          <span className="dt-tb-count mono">{`${filteredJobs.length}/${jobs.length}`}</span>
+          <span className="dt-tb-count mono">{`${fmtNumber(filteredJobs.length)}/${fmtNumber(jobs.length)}`}</span>
         </div>
       )}
       {jobsQuery.isLoading ? (
@@ -2431,6 +2449,7 @@ export function LabelsModule() {
           kind="error"
           title={t('platformLabels.labelsModule.printQueueDidNot')}
           hint={t('platformLabels.labelsModule.thePrintQueueCould')}
+          onRetry={() => { void jobsQuery.refetch(); }}
         />
       ) : (
         <>
@@ -2439,6 +2458,7 @@ export function LabelsModule() {
             kind="error"
             title={t('platformLabels.labelsModule.shipmentLabelsDidNot')}
             hint={t('platformLabels.labelsModule.reprintActionsRequireActive')}
+            onRetry={() => { void labelsQuery.refetch(); }}
           />
         ) : null}
         {latestOpenablePrintJob ? (
@@ -2450,8 +2470,8 @@ export function LabelsModule() {
             <div className="dt-toolbar">
               <span className="eyebrow">{t('platformLabels.labelsModule.latestCompletedLabel')}</span>
               <Chip label={fill(t('platformLabels.labelsModule.printRequest'), { id: String(latestOpenablePrintJob.id) })} size="xs" kind="good" />
-              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: String(latestOpenablePrintJob.status ?? 'completed') })} size="xs" />
-              <Chip label={labelJobTargetSummary(latestOpenablePrintJob)} size="xs" />
+              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: labelTokenName(t, 'statuses', latestOpenablePrintJob.status ?? 'completed') })} size="xs" />
+              <Chip label={labelJobTargetSummary(latestOpenablePrintJob, t)} size="xs" />
               <span className="dt-tb-spacer" />
               <Button
                 label={t('platformLabels.labelsModule.openLabel')}
@@ -2476,18 +2496,18 @@ export function LabelsModule() {
             <div className="dt-toolbar">
               <span className="eyebrow">{t('platformLabels.labelsModule.latestLabelFailure')}</span>
               <Chip label={fill(t('platformLabels.labelsModule.printRequest'), { id: String(latestFailedPrintJob.id) })} size="xs" kind="danger" />
-              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: String(latestFailedPrintJob.status ?? 'unknown') })} size="xs" />
-              {labelJobAttemptsLabel(latestFailedPrintJob) ? (
-                <Chip label={fill(t('platformLabels.labelsModule.attempts'), { value: String(labelJobAttemptsLabel(latestFailedPrintJob)) })} size="xs" kind="warn" />
+              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: labelTokenName(t, 'statuses', latestFailedPrintJob.status ?? 'unknown') })} size="xs" />
+              {latestFailedPrintAttempts ? (
+                <Chip label={fill(t('platformLabels.labelsModule.attempts'), { value: latestFailedPrintAttempts })} size="xs" kind="warn" />
               ) : null}
-              <Chip label={labelJobTargetSummary(latestFailedPrintJob)} size="xs" />
+              <Chip label={labelJobTargetSummary(latestFailedPrintJob, t)} size="xs" />
             </div>
             <div className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
               {labelJobFailureReason(latestFailedPrintJob)}
             </div>
             {latestFailedPrintJob.scheduled_at ? (
               <p className="state__hint" style={{ marginTop: 6 }}>
-                {fill(t('platformLabels.labelsModule.nextRetryIsScheduled'), { value: String(new Date(latestFailedPrintJob.scheduled_at).toLocaleString()) })}
+                {fill(t('platformLabels.labelsModule.nextRetryIsScheduled'), { value: fmtDateTime(latestFailedPrintJob.scheduled_at, LABEL_DATE_TIME) })}
               </p>
             ) : null}
           </div>
@@ -2497,15 +2517,15 @@ export function LabelsModule() {
             className="card"
             data-testid="label-reprint-blocked-readback"
             data-label-job-id={latestReprintBlockedJob.id}
-            data-label-job-target={labelJobTargetSummary(latestReprintBlockedJob)}
+            data-label-job-target={labelJobTargetSummary(latestReprintBlockedJob, t)}
             data-label-reprint-blocked-reason={labelReprintDisabledReason(latestReprintBlockedJob, labels) ?? ''}
             style={{ padding: '12px', marginBottom: '10px' }}
           >
             <div className="dt-toolbar">
               <span className="eyebrow">{t('platformLabels.labelsModule.latestBlockedReprint')}</span>
               <Chip label={fill(t('platformLabels.labelsModule.printRequest'), { id: String(latestReprintBlockedJob.id) })} size="xs" kind="warn" />
-              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: String(latestReprintBlockedJob.status ?? 'unknown') })} size="xs" />
-              <Chip label={labelJobTargetSummary(latestReprintBlockedJob)} size="xs" />
+              <Chip label={fill(t('platformLabels.labelsModule.status3'), { value: labelTokenName(t, 'statuses', latestReprintBlockedJob.status ?? 'unknown') })} size="xs" />
+              <Chip label={labelJobTargetSummary(latestReprintBlockedJob, t)} size="xs" />
             </div>
             <div className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
               {labelReprintDisabledReason(latestReprintBlockedJob, labels)}

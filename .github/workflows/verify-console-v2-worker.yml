@@ -2,10 +2,14 @@ name: Verify Console V2 Worker
 
 'on':
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/deploy.yml
       - .github/workflows/verify-console-v2-worker.yml
       - apps/console-v2/**
+      - '!apps/console-v2/scripts/lint-capabilities.mjs'
+      - packages/api/**
+      - packages/auth/**
       - apps/shared/security-headers.js
       - packages/config/**
       - packages/ui/**
@@ -35,8 +39,9 @@ env:
 
 jobs:
   console-v2-worker:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 3
     env:
       CONSOLE_V2_DEV_ORIGIN: https://console.example.invalid
       CORS_ALLOW_ORIGIN: https://console.example.invalid

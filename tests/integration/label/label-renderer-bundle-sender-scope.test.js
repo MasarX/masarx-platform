@@ -23,7 +23,6 @@ const STORAGE_ADMIN_KEY =
   resolveStorageAdminKey() || SERVICE_ROLE_KEY;
 
 if (!SUPABASE_URL || !DATABASE_URL || !SUPABASE_ANON_KEY || !STORAGE_ADMIN_KEY) {
-  // eslint-disable-next-line jest/no-disabled-tests
   describe.skip('label renderer bundle sender scope', () => {
     test.skip('skipped: missing env', () => {});
   });

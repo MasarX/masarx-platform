@@ -568,6 +568,7 @@ describe('github-api-retry', () => {
     jest.useFakeTimers();
     const reader = {
       read: jest.fn(() => new Promise((resolve) => {
+        // eslint-disable-next-line no-restricted-syntax -- Simulate a response body arriving after the configured read deadline.
         setTimeout(() => resolve({ done: false, value: Buffer.from('late') }), 40);
       })),
       cancel: jest.fn(),

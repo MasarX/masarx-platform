@@ -9,7 +9,7 @@
     "runs": 32,
     "first_run": 46042073833,
     "last_run": 46067693391,
-    "basis": "First-attempt successful PR runs. Supplement UI with runs that captured signed-in previews, and measure PR-only dependency review."
+    "basis": "First-attempt successful PR runs. Supplement UI with runs that captured signed-in previews."
   },
   "jobs": {
     "database-build": {
@@ -85,11 +85,6 @@
       "status": "unsampled",
       "reason": "no successful run yet, #297"
     },
-    "dependency-review": {
-      "runs": 32,
-      "p95_minutes": 0.1,
-      "max_minutes": 0.1
-    },
     "ci-gate": {
       "measured_at": "2026-11-30",
       "runs": 39,
@@ -146,12 +141,14 @@
         "pull_request": {
           "runs": 16,
           "runtime_p95_seconds": 24,
-          "elapsed_p95_seconds": 27
+          "elapsed_p95_seconds": 27,
+          "basis": "Job timings predate folding dependency review into append-only. The review step p95 comes from the former PR-only job in the same cohort. Budgeting those 3 seconds alongside the historical 24-second PR runtime p95 plus the recorded completion delay and margin still fits the 6-minute limit."
         },
         "step_p95_seconds": {
           "Migrations are append-only": 6,
           "Check proposed helper behavior": 7,
-          "Check candidate commits and added content": 5
+          "Check candidate commits and added content": 5,
+          "Review dependency changes": 3
         }
       },
       "lint": {
@@ -250,31 +247,21 @@
           "Run browser tests: Console V2 seed-mode axe suite": 131,
           "Run browser tests: Console V2 seed-mode E2E": 53
         }
-      },
-      "dependency-review": {
-        "pull_request": {
-          "runs": 16,
-          "runtime_p95_seconds": 5,
-          "elapsed_p95_seconds": 7
-        },
-        "step_p95_seconds": {
-          "Review dependency changes": 3
-        }
       }
     }
   },
   "codeql": {
-    "measured_at": "2026-12-03",
+    "measured_at": "2026-12-05",
     "workflow": ".github/workflows/codeql.yml",
-    "runs": 50,
-    "first_run": 47039872265,
-    "last_run": 47133522078,
-    "basis": "First-attempt successful main pushes and pull requests, 25 per event. Take the slowest language per run and the larger event's nearest-rank p95 of job completion minus start. Scheduled scans use the same full analysis as main pushes.",
+    "runs": 4,
+    "first_run": 47446914021,
+    "last_run": 47475043143,
+    "basis": "First-attempt successful CodeQL runs with the one-minute restore segment bound from #1678. Take the slowest language per run and nearest-rank p95. The fix PR took 6m09s (47446914021), the merge groups took 8m00s and 7m01s (47473224080, 47475043143), and the main push took 8m55s (47475040469). Scheduled scans use the same full analysis as main pushes. The earlier 15m58s PR run (47136119015, job 144358573640) included a 10m10s init after a refused restore with the previous 10-minute timer. It records the pre-fix incident in #1672 and is outside the cohort with the new bound.",
     "jobs": {
       "analyze": {
-        "p95_minutes": 9.15,
-        "max_minutes": 9.216667,
-        "p95_job": 144068251266
+        "p95_minutes": 8.916667,
+        "max_minutes": 8.916667,
+        "p95_job": 145532362365
       }
     }
   },
@@ -294,8 +281,7 @@
         "ui",
         "build-console",
         "build-portal-landing",
-        "e2e",
-        "dependency-review"
+        "e2e"
       ],
       "source": "https://github.com/MasarX/masarx-platform/issues/1483",
       "reason": "The normal samples miss the largest observed completion delay. Use the larger of the observed p95 and the recorded runtime p95 plus that delay. Step limits bound the work independently."
@@ -309,6 +295,43 @@
       "current_decision": "https://github.com/MasarX/masarx-platform/issues/297#issuecomment-7228169275"
     }
   ],
+  "console_v2_auth_stack": {
+    "measured_at": "2026-12-03",
+    "workflow": ".github/workflows/console-v2-auth-stack.yml",
+    "runs": 19,
+    "first_run": 46537068407,
+    "last_run": 47096104396,
+    "basis": "Successful first-attempt pull request jobs after superseded-run cancellation was added. Use nearest-rank p95 of job completion minus start.",
+    "jobs": {
+      "stack": {
+        "p95_minutes": 5.55,
+        "max_minutes": 5.55,
+        "p95_job": 142593963001,
+        "stage_max_seconds": {
+          "setup": 16,
+          "lockedDependencies": 44.531,
+          "isolatedSupabase": 265.730,
+          "teardown": 11.085,
+          "after_proof": 6
+        }
+      }
+    }
+  },
+  "verify_console_v2_worker": {
+    "measured_at": "2026-12-03",
+    "workflow": ".github/workflows/verify-console-v2-worker.yml",
+    "runs": 19,
+    "first_run": 47084400077,
+    "last_run": 47131440945,
+    "basis": "Successful first-attempt pull request jobs after the dispatcher reuse change. Use nearest-rank p95 of job completion minus start.",
+    "jobs": {
+      "console-v2-worker": {
+        "p95_minutes": 1.966667,
+        "max_minutes": 1.966667,
+        "p95_job": 144222440513
+      }
+    }
+  },
   "nightly": {
     "workflow": ".github/workflows/nightly.yml",
     "jobs": {

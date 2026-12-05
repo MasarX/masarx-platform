@@ -8,7 +8,10 @@ SET search_path TO extensions, public, pg_temp;
 
 SELECT plan(5);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
     v_org_id UUID := gen_random_uuid();
     v_client_id UUID := gen_random_uuid();
@@ -105,10 +108,10 @@ BEGIN
 
     v_status := v_result_json->>'status';
 
-    PERFORM is(v_status, 'completed', 'finalize handler returns completed');
-    PERFORM is(v_result_json->'operation_result'->>'status', 'ok', 'operation_result signals ok status');
+    RETURN NEXT is(v_status, 'completed', 'finalize handler returns completed');
+    RETURN NEXT is(v_result_json->'operation_result'->>'status', 'ok', 'operation_result signals ok status');
 
-    PERFORM ok(
+    RETURN NEXT ok(
         EXISTS (
             SELECT 1
             FROM workflow_runs
@@ -124,9 +127,9 @@ BEGIN
       AND decision_category = 'label_print'
       AND resource_id = v_bundle_id;
 
-    PERFORM ok(v_decision_count > 0, 'decision_log entry recorded for bundle');
+    RETURN NEXT ok(v_decision_count > 0, 'decision_log entry recorded for bundle');
 
-    PERFORM ok(
+    RETURN NEXT ok(
         EXISTS (
             SELECT 1
             FROM decision_log
@@ -137,7 +140,10 @@ BEGIN
         ),
         'decision_log contains file_path in decision_inputs'
     );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 

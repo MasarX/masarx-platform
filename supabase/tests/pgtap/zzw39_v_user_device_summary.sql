@@ -79,7 +79,10 @@ SELECT ok(
 -- 8) Projection: insert a user_devices row with metadata.attestation jsonb,
 --    verify the view projects model + attestation_status + attestation_trusted_at
 --    + the derived is_attestation_trusted boolean.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000039a000';
   v_user UUID := '00000000-0000-0000-0000-00000039a001';
@@ -140,7 +143,7 @@ BEGIN
     FROM public.v_user_device_summary
    WHERE id = v_device;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_model = 'Pixel 8'
       AND v_status = 'trusted'
       AND v_trusted_at = '2026-04-01T08:00:00Z'::TIMESTAMPTZ
@@ -162,7 +165,7 @@ BEGIN
     FROM public.v_user_device_summary
    WHERE id = v_device;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_revoked_at = '2026-05-11T10:30:00Z'::TIMESTAMPTZ
       AND v_revoked_by = v_user
       AND v_revoked_reason = 'operator lost-phone test'
@@ -173,6 +176,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

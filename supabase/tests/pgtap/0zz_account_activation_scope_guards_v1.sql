@@ -8,7 +8,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(8);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_active UUID := gen_random_uuid();
   v_org_suspended UUID := gen_random_uuid();
@@ -95,12 +98,12 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', v_user_active::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM is(
+  RETURN NEXT is(
     public.current_user_org_id()::text,
     v_org_active::text,
     'active user resolves organization scope'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.resolve_access_control_policy_v1(NULL, NULL, FALSE)
@@ -111,19 +114,19 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', v_user_suspended::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM is(
+  RETURN NEXT is(
     public.current_user_org_id()::text,
     NULL::text,
     'suspended user resolves NULL organization scope'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
       FROM public.resolve_access_control_policy_v1(NULL, NULL, FALSE)
     ),
     'suspended user cannot resolve access_control_policy'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_can_write() = FALSE,
     'suspended user cannot write via capability gate'
   );
@@ -131,24 +134,27 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', v_user_org_suspended::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM is(
+  RETURN NEXT is(
     public.current_user_org_id()::text,
     NULL::text,
     'user in suspended organization resolves NULL organization scope'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
       FROM public.resolve_access_control_policy_v1(NULL, NULL, FALSE)
     ),
     'user in suspended organization cannot resolve access_control_policy'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_can_write() = FALSE,
     'user in suspended organization cannot write via capability gate'
   );
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 
