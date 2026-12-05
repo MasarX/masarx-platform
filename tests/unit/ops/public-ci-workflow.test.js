@@ -754,4 +754,12 @@ unzip() { printf 'unpacked\n'; }
     expect(paths.indexOf('apps/console-v2/**')).toBeLessThan(paths.indexOf('!apps/console-v2/scripts/lint-capabilities.mjs'));
     expect(paths).toEqual(expect.arrayContaining(['packages/api/**', 'packages/auth/**', 'packages/config/**', 'packages/ui/**']));
   });
+
+  test('sets the Console V2 Worker timeout from the combined build sample', () => {
+    const { verify_console_v2_worker: sample } = require('../../../.github/ci-timings.json');
+    const job = readWorkflow(path.basename(sample.workflow)).jobs['console-v2-worker'];
+    const { min_elapsed_seconds: min, max_elapsed_seconds: max } = sample.jobs['console-v2-worker'];
+    const spread = max - min;
+    expect(job['timeout-minutes']).toBe(Math.ceil((max + spread) * 1.25 / 60));
+  });
 });

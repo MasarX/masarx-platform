@@ -46,7 +46,7 @@ jobs:
   console-v2-worker:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 6
     env:
       DEPLOY_ENV: dev
       CONSOLE_V2_DEV_ORIGIN: https://console.example.invalid
