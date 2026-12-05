@@ -245,6 +245,8 @@ for (const [expected, files] of [
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
+    'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
+    'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
     'tests/e2e/portal-tracking-flow.spec.ts',
     'scripts/ci-hosted/portal-sender-fixture.cjs',
