@@ -136,17 +136,20 @@ test('database jobs restore every applicable pin before setup and only main push
   const action = './.github/actions/ci-pgtap-images';
   const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
   const warmer = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml')).jobs['warm-pgtap-images'];
-  for (const id of ['database-build', 'database-pgtap']) {
+  for (const id of ['database-build', 'database-replay-build', 'database-pgtap']) {
     const job = jobs[id];
     const restore = job.steps.findIndex(step => step.uses === action);
     expect(restore).toBeGreaterThan(-1);
     expect(restore).toBeLessThan(job.steps.findIndex(step => step.id === 'qualification'));
-    expect(job.steps[restore].with).toEqual(id === 'database-build'
-      ? { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' } : undefined);
+    expect(job.steps[restore].with).toEqual(id === 'database-pgtap'
+      ? undefined : { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' });
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
   expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
-    jobs['database-build'].if,
+    "${{ github.event_name != 'pull_request' }}",
+  );
+  expect(jobs['database-replay-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
+    "${{ github.event_name != 'pull_request' }}",
   );
   expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
   const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
