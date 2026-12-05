@@ -82,7 +82,10 @@ SELECT ok(
   'active access policy driver role includes trips.read'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_id UUID := gen_random_uuid();
   v_driver_id UUID := gen_random_uuid();
@@ -170,14 +173,14 @@ BEGIN
   );
   PERFORM set_config('request.jwt.claim.sub', v_driver_id::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('trips.read', 'tenant', v_org_id),
     'fieldops money driver has trips.read through access policy'
   );
 
   SELECT public.ui_navigation_v1('mobile') INTO v_nav;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(COALESCE(v_nav->'sections', '[]'::jsonb)) section,
@@ -189,7 +192,7 @@ BEGIN
     'ui_navigation returns enabled Mobile V2 Trips for fieldops money driver'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(COALESCE(v_nav->'sections', '[]'::jsonb)) section,
@@ -203,7 +206,10 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', '', TRUE);
   PERFORM set_config('request.jwt.claim.sub', '', TRUE);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -74,10 +74,11 @@ import { LiveChip, NewRowsStrip, StaleBanner, StaleLabel, useWritePause } from '
 import * as api from '@/lib/api';
 import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
+import { readLegacyResourceFocus } from '@/lib/legacy-routes';
 import { humanizeToken } from '@/lib/display-text';
 import { normalizeShipmentTimelineRows } from '@/lib/shipment-timeline';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
 import { todayDateInputValue } from '@/lib/date-input';
@@ -1407,9 +1408,10 @@ export function ShipmentsModule() {
   const modal = useModal();
 
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
-  const clientParam = readUrlParam('client');
-  const senderParam = readUrlParam('sender');
-  const recipientParam = readUrlParam('recipient');
+  const urlSource = useUrlSource();
+  const clientParam = readUrlParam('client', urlSource);
+  const senderParam = readUrlParam('sender', urlSource);
+  const recipientParam = readUrlParam('recipient', urlSource);
   const shipmentListOpts = useMemo(() => {
     const filter: Record<string, string> = {};
     if (tenantId) filter.organization_id = tenantId;
@@ -1480,12 +1482,15 @@ export function ShipmentsModule() {
     }
     return map;
   }, [shipmentLabelsReadbackQuery.data]);
-  const focusParam = typeof window === 'undefined'
-    ? null
-    : resolveShipmentFocus(window.location.search, window.location.hash);
-  const focusTabParam = typeof window === 'undefined'
-    ? 'timeline'
-    : new URLSearchParams(window.location.search).get('tab') ?? 'timeline';
+  const searchParams = new URLSearchParams(urlSource.search ?? '');
+  const legacyFocus = readLegacyResourceFocus(searchParams, '/operate/shipments');
+  const legacyShipmentChild = useResource<{ shipment_id?: string | null }>(
+    legacyFocus?.resource ?? 'shipment_boxes',
+    canRead ? legacyFocus?.id : undefined,
+  );
+  const directFocus = resolveShipmentFocus(urlSource.search ?? '', urlSource.hash ?? '');
+  const focusParam = legacyFocus ? firstText(legacyShipmentChild.data?.shipment_id) : directFocus;
+  const focusTabParam = searchParams.get('tab') ?? 'timeline';
   const focusedShipmentFromList = focusParam
     ? shipments.find((shipment) => shipment.id === focusParam || shipment.tracking_number === focusParam)
     : undefined;
@@ -1608,9 +1613,11 @@ export function ShipmentsModule() {
   function clearFocusedShipmentContext() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (!params.has('focus') && !params.has('tab')) return;
+    if (!params.has('focus') && !params.has('tab') && !readLegacyResourceFocus(params, '/operate/shipments')) return;
     params.delete('focus');
     params.delete('tab');
+    params.delete('legacy_resource');
+    params.delete('legacy_focus');
     openedFocusRef.current = null;
     const nextSearch = params.toString();
     const nextUrl = nextSearch ? `/operate/shipments?${nextSearch}` : '/operate/shipments';
@@ -2771,8 +2778,14 @@ export function ShipmentsModule() {
         if (typeof window === 'undefined') return;
         const params = new URLSearchParams(window.location.search);
         const currentFocus = params.get('focus');
-        if (currentFocus !== s.id && currentFocus !== s.tracking_number) return;
-        clearFocusedShipmentContext();
+        const currentLegacyFocus = readLegacyResourceFocus(params, '/operate/shipments');
+        const matchesLegacyFocus = legacyFocus?.id && currentLegacyFocus
+          && currentLegacyFocus.id === legacyFocus.id
+          && currentLegacyFocus.resource === legacyFocus.resource
+          && s.id === legacyShipmentChild.data?.shipment_id;
+        if (currentFocus === s.id || currentFocus === s.tracking_number || matchesLegacyFocus) {
+          clearFocusedShipmentContext();
+        }
       },
       body: <ShipmentDetail shipment={s} initialTab={initialTab} />,
       footer: (

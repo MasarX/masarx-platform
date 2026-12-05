@@ -153,14 +153,15 @@ BEGIN
       handler_key, handler_version, enabled)
     VALUES (v_template_step, v_template, v_sequence, 'execute_label_print', 'workflow', 'always', '{}',
       CASE WHEN v_lane = 'execute_async' THEN 'label_print_execute' ELSE 'label_bundle' END, 'v1', true);
-    FOR v_case IN SELECT * FROM pg_temp.label_http_cases LOOP
+    FOR v_case IN SELECT c.*, ids.request_id FROM pg_temp.label_http_cases c
+      CROSS JOIN (VALUES (16701::bigint), (-16701::bigint)) ids(request_id) LOOP
       TRUNCATE pg_temp.label_http_calls;
       PERFORM set_config('label_http.response', v_case.envelope::text, true);
       v_run_id := gen_random_uuid();
       v_step_id := gen_random_uuid();
-      v_label := 'ui/' || v_lane || '/' || v_case.name;
+      v_label := 'ui/' || v_lane || '/' || v_case.request_id || '/' || v_case.name;
       v_context := jsonb_build_object('organization_id', v_org, 'label_print',
-        jsonb_build_object(v_lane, jsonb_build_object('request_id', 16701)));
+        jsonb_build_object(v_lane, jsonb_build_object('request_id', v_case.request_id)));
       PERFORM set_config('app.workflow_run_id', v_run_id::text, true);
       INSERT INTO public.workflow_runs(id, workflow_template_id, workflow_template_version,
         entry_point, workflow_status, context, metadata)
@@ -173,10 +174,13 @@ BEGIN
       EXECUTE 'SET LOCAL ROLE authenticated';
       v_result := public.ui_get_workflow_run_output_status_v1(v_run_id, NULL);
       EXECUTE 'SET LOCAL ROLE postgres';
+      RETURN NEXT ok(EXISTS (SELECT 1 FROM pg_temp.label_http_calls
+        WHERE kind = 'poll' AND request_id = v_case.request_id),
+        v_label || ' polls the original signed request ID');
       SELECT count(*) INTO v_count FROM pg_temp.label_http_calls WHERE kind = 'callback';
       RETURN NEXT is(v_count, CASE WHEN (v_case.envelope->>'completed')::boolean THEN 1 ELSE 0 END,
         v_label || ' only reconciles completed transport');
-      IF (v_case.envelope->>'completed')::boolean THEN
+      IF v_count = 1 THEN
         SELECT payload INTO STRICT v_payload FROM pg_temp.label_http_calls WHERE kind = 'callback';
         RETURN NEXT is(v_payload->>'status', CASE WHEN v_case.failed THEN 'failed' ELSE 'completed' END,
           v_label || ' callback distinguishes HTTP failure');
@@ -216,6 +220,8 @@ BEGIN
       jsonb_build_object('organization_id', v_org));
     v_request_id := (v_receipt->>'request_id')::bigint;
     v_job_id := (v_receipt->>'edge_job_id')::uuid;
+    RETURN NEXT ok(v_request_id BETWEEN -9007199254740991 AND -1,
+      v_label || ' uses a negative JavaScript-safe request ID');
     RETURN NEXT ok(v_receipt @> '{"status":202,"completed":false}'::jsonb AND EXISTS (
       SELECT FROM public.outbound_calls o WHERE o.id = v_job_id AND o.renderer_request_id = v_request_id
         AND o.status = 'pending_edge'), v_label || ' creates the exact durable receipt');

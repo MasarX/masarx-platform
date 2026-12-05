@@ -67,7 +67,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert a dispute, verify metadata + label projections.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_open  UUID := '00000000-0000-0000-0000-00000025d001';
   v_org_cpty  UUID := '00000000-0000-0000-0000-00000025d002';
@@ -120,7 +123,7 @@ BEGIN
     FROM public.v_dispute_directory
    WHERE dispute_id = v_dispute;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_open_label = 'W25 Opener Org'
       AND v_cpty_label = 'W25 Counterparty Org'
       AND v_shipment = 'SHP-W25-1'
@@ -132,8 +135,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) Terminal + escalation flags: resolved dispute with escalation_count > 0.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_open  UUID := '00000000-0000-0000-0000-00000025d011';
   v_org_cpty  UUID := '00000000-0000-0000-0000-00000025d012';
@@ -185,12 +193,14 @@ BEGIN
     FROM public.v_dispute_directory
    WHERE dispute_id = v_dispute;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_terminal = TRUE AND v_escalated = TRUE AND v_count = 2,
     'v_dispute_directory.is_terminal/is_escalated/escalation_count for resolved+escalated dispute'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

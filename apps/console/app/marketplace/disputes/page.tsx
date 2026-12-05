@@ -1,3 +1,4 @@
+import { createUiTranslator } from "@masarx/ui";
 import { ResourcePage } from "../../_components/resource-page";
 import { withConsoleConfig } from "../../app-context";
 
@@ -13,6 +14,6 @@ export default withConsoleConfig<PageProps>(({ appBasePath }, { searchParams }) 
     appBasePath={appBasePath}
     baseHref={`${appBasePath}/marketplace/disputes`}
     testIdPrefix="console-marketplace-disputes"
-    description="Resolve marketplace commercial and execution disputes through the platform queue."
+    description={createUiTranslator("ui.marketplace.indexPages")("consoleDisputes")}
   />
 ));

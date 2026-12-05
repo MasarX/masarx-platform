@@ -2,9 +2,11 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Client } = require('pg');
+const { DOMParser } = require('@xmldom/xmldom');
 const { by, device, element, waitFor } = require('detox');
 const { connection, fixtureDirectory, reason } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
 const { nativeCase } = require('./native-case-evidence.cjs');
+const { readAndroidWindowHierarchy } = require('./android-window-hierarchy.cjs');
 
 const visible = matcher => waitFor(element(matcher)).toBeVisible().withTimeout(15_000);
 async function scrollTo(matcher, stage, name, testId) {
@@ -14,7 +16,17 @@ async function scrollTo(matcher, stage, name, testId) {
   await waitFor(element(matcher)).toBeVisible()
     .whileElement(by.type('android.widget.ScrollView').withDescendant(matcher)).scroll(200, 'down');
 }
-const startShift = by.id('mobile-v2-start-driver-shift');
+const startShiftId = 'mobile-v2-start-driver-shift';
+const startShift = by.id(startShiftId);
+const isStartShiftNode = node => node.getAttribute('resource-id') === startShiftId;
+
+function expectAndroidControlEnabled(matches, expected) {
+  // React Native Pressable exposes disabled on the accessibility node. Detox reads View.isEnabled.
+  const hierarchy = new DOMParser().parseFromString(readAndroidWindowHierarchy(), 'application/xml');
+  const controls = Array.from(hierarchy.getElementsByTagName('node')).filter(matches);
+  expect(controls.length).toBe(1);
+  expect(controls[0].getAttribute('enabled')).toBe(String(expected));
+}
 // Android's label matcher also finds the TextView inside each navigation tab.
 const tab = label => by.label(label).and(by.type('com.facebook.react.views.view.ReactViewGroup'));
 const more = tab('More');
@@ -46,10 +58,13 @@ function locationProviders() {
   }));
 }
 
-function tapScreenCenter({ x, y, width, height }) {
+function screenCenter({ x, y, width, height }) {
   expect([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0).toBe(true);
-  execFileSync('adb', ['-s', device.id, 'shell', 'input', 'tap',
-    String(Math.round(x + width / 2)), String(Math.round(y + height / 2))]);
+  return [Math.round(x + width / 2), Math.round(y + height / 2)];
+}
+
+function tapScreenCenter(frame) {
+  execFileSync('adb', ['-s', device.id, 'shell', 'input', 'tap', ...screenCenter(frame).map(String)]);
 }
 
 function foregroundPermissionGrants() {
@@ -112,6 +127,9 @@ async function writes(organizationId, driver) {
         (SELECT count(*)::int FROM public.ops_sessions
           WHERE organization_id = $1 AND actor_user_id = $2 AND device_id IN (SELECT id FROM devices)
             AND session_type = 'driver_shift' AND closed_at IS NULL) AS active_shift,
+        (SELECT count(*)::int FROM public.ops_sessions
+          WHERE organization_id = $1 AND actor_user_id = $2 AND device_id IN (SELECT id FROM devices)
+            AND session_type = 'driver_shift' AND status = 'closed' AND closed_at IS NOT NULL) AS closed_shift,
         (SELECT count(*)::int FROM public.location_pings
           WHERE organization_id = $1 AND actor_user_id = $2) AS locations,
         (SELECT count(*)::int FROM public.location_pings
@@ -173,12 +191,12 @@ describe('FieldOps Android disposable fixture', () => {
     await element(more).tap();
     await scrollTo(startShift, stage, 'registered-device-control', 'mobile-v2-start-driver-shift');
     stage('registered-device-enabled', 'toBe', 'mobile-v2-start-driver-shift');
-    expect((await element(startShift).getAttributes()).enabled).toBe(true);
+    expectAndroidControlEnabled(isStartShiftNode, true);
     stage('registration-readback', 'toBe');
     expect((await writes(organizationId, allowed)).devices).toBe(1);
   });
 
-  fixtureCase('driver-shift', 'persists the driver shift with enforcement off', async stage => {
+  fixtureCase('driver-shift', 'persists shift start and end with enforcement off', async stage => {
     await signIn(allowed, stage);
     stage('shift-baseline');
     const baseline = await writes(organizationId, allowed);
@@ -191,6 +209,20 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(by.text(/^Shift active since .+$/));
     stage('shift-readback', 'toBe');
     expect((await writes(organizationId, allowed)).active_shift).toBe(baseline.active_shift + 1);
+
+    const endShiftId = 'mobile-v2-end-driver-shift';
+    const endShift = by.id(endShiftId);
+    await scrollTo(endShift, stage, 'end-shift-control', endShiftId);
+    stage('end-shift', 'tap', endShiftId);
+    await element(endShift).tap();
+    stage('shift-closed', 'toBeVisible');
+    await visible(by.text('No active driver shift on this device.'));
+    stage('shift-close-readback', 'toMatchObject');
+    expect(await writes(organizationId, allowed)).toMatchObject({
+      active_shift: baseline.active_shift,
+      closed_shift: baseline.closed_shift + 1,
+      sessions: baseline.sessions + 1,
+    });
   });
 
   fixtureCase('route-location', 'persists the assigned route location with enforcement off', async (stage, diagnostics, readRpcs) => {
@@ -207,7 +239,8 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(by.label('Open route map'));
     stage('open-route-map', 'tap');
     await element(by.label('Open route map')).tap();
-    const saveLocation = element(by.label('Save current location')).atIndex(0);
+    const saveLocationLabel = 'Save current location';
+    const saveLocation = element(by.label(saveLocationLabel)).atIndex(0);
     stage('save-location-control', 'toBeVisible');
     await waitFor(saveLocation).toBeVisible().withTimeout(15_000);
     const packages = spawnSync('adb', ['-s', device.id, 'shell', 'pm', 'list', 'packages', 'com.google.android.gms'],
@@ -220,11 +253,17 @@ describe('FieldOps Android disposable fixture', () => {
     stage('location-permissions-before-save', 'toEqual');
     diagnostics.location.permissionsBeforeSave = foregroundPermissionGrants();
     expect(diagnostics.location.permissionsBeforeSave).toEqual({ coarse: false, fine: false });
-    stage('save-location', 'tap');
-    // Espresso waits for app idleness after tapping, but the permission dialog needs a response first.
-    const { enabled, frame } = await saveLocation.getAttributes();
-    expect(enabled).toBe(true);
+    stage('save-location-enabled', 'toBe');
+    const { frame } = await saveLocation.getAttributes();
     expect(frame).toBeDefined();
+    const [x, y] = screenCenter(frame);
+    expectAndroidControlEnabled(node => {
+      if (node.getAttribute('content-desc') !== saveLocationLabel) return false;
+      const [left, top, right, bottom] = node.getAttribute('bounds')?.match(/-?\d+/g)?.map(Number) ?? [];
+      return left <= x && x < right && top <= y && y < bottom;
+    }, true);
+    // Espresso waits for app idleness after tapping, but the permission dialog needs a response first.
+    stage('save-location', 'tap');
     tapScreenCenter(frame);
     const instrument = ['-s', device.id, 'shell', 'am', 'instrument', '-w'];
     const helper = `${process.env.FIELDOPS_LOCATION_FIXTURE_PACKAGE}/.LocationFixture`;
@@ -290,17 +329,39 @@ describe('FieldOps Android disposable fixture', () => {
     expect((await writes(organizationId, allowed)).parcel_scan).toBe(baseline.parcel_scan + 1);
   });
 
-  fixtureCase('enforcement-refusal', 'refuses emulator device registration under enforcement and persists no writes', async stage => {
+  async function expectEnforcementRefusal(stage, withReadinessBlockers = false) {
     stage('refusal-baseline', 'toMatchObject');
     const before = await writes(organizationId, denied);
     expect(before).toMatchObject({ devices: 0, sessions: 0, locations: 0, scans: 0 });
     await signIn(denied, stage);
     stage('open-more', 'tap');
     await element(more).tap();
+    if (withReadinessBlockers) {
+      await scrollTo(by.text('Readiness: Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift'),
+        stage, 'pre-shift-readiness-blockers');
+    }
     const refusalId = 'mobile-v2-more-device-registration-refusal';
     const refusal = by.id(refusalId).and(by.text('This device could not be registered. Contact your dispatcher.'));
     await scrollTo(refusal, stage, 'attestation-refusal-message', refusalId);
+    if (withReadinessBlockers) {
+      await scrollTo(startShift, stage, 'blocked-start-shift-control', 'mobile-v2-start-driver-shift');
+      stage('start-shift-disabled', 'toBe', 'mobile-v2-start-driver-shift');
+      expectAndroidControlEnabled(isStartShiftNode, false);
+      stage('attempt-blocked-start-shift', 'tap', startShiftId);
+      tapScreenCenter((await element(startShift).getAttributes()).frame);
+    }
     stage('refusal-readback', 'toEqual');
     expect(await writes(organizationId, denied)).toEqual(before);
+  }
+
+  // Run the blocked case before completing the enforcement driver's onboarding.
+  fixtureCase('enforcement-refusal-with-readiness-blockers',
+    'shows the enforced device refusal alongside the pre-shift readiness blockers',
+    stage => expectEnforcementRefusal(stage, true), 'b');
+
+  fixtureCase('enforcement-refusal', 'refuses emulator device registration under enforcement and persists no writes', async stage => {
+    stage('complete-enforcement-driver-onboarding');
+    execFileSync(process.execPath, ['scripts/ci-hosted/fieldops-fixture.cjs', 'onboard', 'b']);
+    await expectEnforcementRefusal(stage);
   }, 'b');
 });

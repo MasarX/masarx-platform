@@ -31,7 +31,7 @@
 // shape one-to-one (no FE-fictional columns). Production cutover is a
 // single getSupabaseClient() branch flip in ui_list_resource_v1.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { ScopePill } from '@/components/ScopePill';
 import { Button } from '@/components/Button';
@@ -68,6 +68,8 @@ import {
 } from '@/modules/workflows/workflow-run-context';
 import { ImportCancelReasonForm } from './imports-cancel';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+
+type FormatNumber = ReturnType<typeof useI18n>['fmtNumber'];
 
 // ---------- Domain types (mirror SSOT 1:1) ----------
 
@@ -224,24 +226,24 @@ function importSummaryLabel(key: string): string {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function importSummaryValue(value: unknown, t: Translate): string {
+function importSummaryValue(value: unknown, t: Translate, fmtNumber: FormatNumber): string {
   if (value == null || value === '') return '-';
   if (typeof value === 'boolean') return value ? t('platformImports.importSummary.yes') : t('platformImports.importSummary.no');
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '-';
+  if (typeof value === 'number') return Number.isFinite(value) ? fmtNumber(value) : '-';
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return fill(value.length === 1 ? t('platformImports.importSummary.itemsOne') : t('platformImports.importSummary.itemsOther'), { count: String(value.length) });
+  if (Array.isArray(value)) return fill(value.length === 1 ? t('platformImports.importSummary.itemsOne') : t('platformImports.importSummary.itemsOther'), { count: fmtNumber(value.length) });
   if (typeof value === 'object') {
     const count = Object.keys(objectRecord(value)).length;
-    return fill(count === 1 ? t('platformImports.importSummary.fieldsOne') : t('platformImports.importSummary.fieldsOther'), { count: String(count) });
+    return fill(count === 1 ? t('platformImports.importSummary.fieldsOne') : t('platformImports.importSummary.fieldsOther'), { count: fmtNumber(count) });
   }
   return String(value);
 }
 
-function importSummaryRows(value: Record<string, unknown>, t: Translate): KvRow[] {
+function importSummaryRows(value: Record<string, unknown>, t: Translate, fmtNumber: FormatNumber): KvRow[] {
   return Object.entries(value).map(([key, entry]) => ({
     key,
     label: importSummaryLabel(key),
-    value: importSummaryValue(entry, t),
+    value: importSummaryValue(entry, t, fmtNumber),
     editable: false,
   }));
 }
@@ -289,22 +291,29 @@ function resourceImportLimit(resourceKey: string, key: 'max_file_bytes' | 'max_r
   return positivePolicyInteger(resourceImportPolicy(resourceKey)[key]);
 }
 
-function formatByteLimit(bytes: number): string {
+function formatByteLimit(bytes: number, t: Translate, fmtNumber: FormatNumber): string {
+  const oneDecimal = { maximumFractionDigits: 1 };
   if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`;
+    return fill(t('platformImports.importSubmitPanel.megabytes'), { value: fmtNumber(bytes / (1024 * 1024), oneDecimal) });
   }
   if (bytes >= 1024) {
-    return `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KB`;
+    return fill(t('platformImports.importSubmitPanel.kilobytes'), { value: fmtNumber(bytes / 1024, oneDecimal) });
   }
-  return `${bytes.toLocaleString()} B`;
+  return fill(t('platformImports.importSubmitPanel.bytes'), { value: fmtNumber(bytes) });
+}
+
+// A numeric data value in the app's digits; a dash, code or other text stays as it is.
+function displayNumber(value: unknown, fmtNumber: FormatNumber): string {
+  const text = String(value ?? '').trim();
+  return text !== '' && Number.isFinite(Number(text)) ? fmtNumber(Number(text)) : text;
 }
 
 function acceptAttributeForFormats(formats: string[]): string {
   return formats.map((format) => `.${format}`).join(',');
 }
 
-function acceptedFormatsLabel(formats: string[]): string {
-  return formats.length > 0 ? formats.map((format) => format.toUpperCase()).join('/') : 'configured import';
+function acceptedFormatsLabel(formats: string[], t: Translate): string {
+  return formats.length > 0 ? formats.map((format) => format.toUpperCase()).join('/') : t('platformImports.importSubmitPanel.configuredImport');
 }
 
 function fileExtension(file: File): string {
@@ -677,12 +686,12 @@ function preparedHasBlockingIssues(result: ResourceImportStudioPrepareResult | n
   );
 }
 
-function diagnosticText(diagnostic: Record<string, unknown>, index: number, t: Translate): string {
+function diagnosticText(diagnostic: Record<string, unknown>, index: number, t: Translate, fmtNumber: FormatNumber): string {
   const message = String(diagnostic.message ?? '').trim();
   const code = String(diagnostic.code ?? '').trim();
   const field = String(diagnostic.fieldPath ?? diagnostic.field_path ?? diagnostic.field ?? '').trim();
-  const row = String(diagnostic.row ?? diagnostic.row_number ?? '').trim();
-  const body = message || (code ? importSummaryLabel(code) : fill(t('platformImports.importSummary.issue'), { number: String(index + 1) }));
+  const row = displayNumber(diagnostic.row ?? diagnostic.row_number, fmtNumber);
+  const body = message || (code ? importSummaryLabel(code) : fill(t('platformImports.importSummary.issue'), { number: fmtNumber(index + 1) }));
   const parts = [
     row ? fill(t('platformImports.importSummary.row'), { row }) : '',
     field,
@@ -699,9 +708,9 @@ function firstNumeric(...values: unknown[]): number | null {
   return null;
 }
 
-function countValue(value: unknown): number | string {
+function countValue(value: unknown, fmtNumber: FormatNumber): string {
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : '-';
+  return Number.isFinite(parsed) ? fmtNumber(parsed) : '-';
 }
 
 function lookupLabel(category: string, value: unknown): string {
@@ -765,7 +774,7 @@ function rowWorkflowStatus(row: TabularImportRunSampleRow): string {
   return String(row.workflow_status ?? primaryResult.workflow_status ?? '').trim();
 }
 
-function importHandoffRows(run: TabularImportRunDetailRow): Array<{
+function importHandoffRows(run: TabularImportRunDetailRow, t: Translate): Array<{
   key: string;
   label: string;
   resource: string;
@@ -818,7 +827,9 @@ function importHandoffRows(run: TabularImportRunDetailRow): Array<{
     const workflowRunId = rowWorkflowRunId(row);
     const workflowStatus = rowWorkflowStatus(row);
     add(
-      primaryResource === 'shipments' ? 'Shipment' : 'Target record',
+      primaryResource === 'shipments'
+        ? t('platformImports.importFileRunDrawerBody.shipmentRecord')
+        : t('platformImports.importFileRunDrawerBody.targetRecord'),
       primaryResource,
       row.target_record_id,
       row.row_number,
@@ -828,7 +839,7 @@ function importHandoffRows(run: TabularImportRunDetailRow): Array<{
     );
     for (const node of relatedNodes(row)) {
       add(
-        String(node.target_label ?? node.node_label ?? node.node_key ?? 'Related record'),
+        String(node.target_label ?? node.node_label ?? node.node_key ?? t('platformImports.importFileRunDrawerBody.relatedRecord')),
         String(node.target_resource ?? ''),
         node.target_record_id,
         row.row_number,
@@ -901,39 +912,47 @@ function profileName(profile: ImportMappingProfile | null | undefined): string {
   ).trim();
 }
 
-function profileMeta(profile: ImportMappingProfile | null | undefined): string {
+function profileMeta(profile: ImportMappingProfile | null | undefined, t: Translate): string {
   if (!profile) return '';
   const parts = [
-    profile.write_mode ? `mode=${String(profile.write_mode)}` : '',
-    profile.sheet_hint ? `sheet=${String(profile.sheet_hint)}` : '',
-    profile.header_fingerprint ? `fingerprint=${String(profile.header_fingerprint)}` : '',
+    profile.write_mode ? fill(t('platformImports.importSubmitPanel.profileMode'), { value: String(profile.write_mode) }) : '',
+    profile.sheet_hint ? fill(t('platformImports.importSubmitPanel.profileSheet'), { value: String(profile.sheet_hint) }) : '',
+    profile.header_fingerprint ? fill(t('platformImports.importSubmitPanel.profileFingerprint'), { value: String(profile.header_fingerprint) }) : '',
   ].filter(Boolean);
   return parts.join(' · ');
 }
 
-function fallbackProfileName(resourceKey: string): string {
+function fallbackProfileName(resourceKey: string, t: Translate): string {
   const trimmed = resourceKey.trim();
-  return trimmed ? `${trimmed} import` : 'tabular import';
+  return trimmed
+    ? fill(t('platformImports.importSubmitPanel.defaultProfileName'), { kind: trimmed })
+    : t('platformImports.importSubmitPanel.tabularImport');
 }
 
 function clientOptionId(row: ImportClientOptionRow): string {
   return String(row.client_id ?? row.id ?? '').trim();
 }
 
-function clientOptionLabel(row: ImportClientOptionRow): string {
+function clientOptionLabel(row: ImportClientOptionRow, t: Translate): string {
   const label = String(row.name ?? row.slug ?? clientOptionId(row) ?? '').trim();
   const status = String(row.status ?? '').trim();
-  return [label || 'Unnamed client', status ? `status=${status}` : ''].filter(Boolean).join(' - ');
+  return [
+    label || t('platformImports.importSubmitPanel.unnamedClient'),
+    status ? fill(t('platformImports.importSubmitPanel.clientStatus'), { value: status }) : '',
+  ].filter(Boolean).join(' - ');
 }
 
 function senderOptionId(row: ImportSenderOptionRow): string {
   return String(row.sender_id ?? row.id ?? '').trim();
 }
 
-function senderOptionLabel(row: ImportSenderOptionRow): string {
+function senderOptionLabel(row: ImportSenderOptionRow, t: Translate): string {
   const label = String(row.name ?? row.brand_name ?? senderOptionId(row) ?? '').trim();
   const client = String(row.client_label ?? '').trim();
-  return [label || 'Unnamed sender', client ? `client=${client}` : ''].filter(Boolean).join(' - ');
+  return [
+    label || t('platformImports.importSubmitPanel.unnamedSender'),
+    client ? fill(t('platformImports.importSubmitPanel.senderClient'), { value: client }) : '',
+  ].filter(Boolean).join(' - ');
 }
 
 function normalizeWriteMode(value: unknown): 'create' | 'upsert' {
@@ -980,7 +999,8 @@ function ImportSubmitPanel({
   onRunStarted?: (run: TabularImportRunRow, result: ResourceImportStudioStartResult) => void;
   organizationId?: string | null;
 }) {
-  const { t } = useI18n();
+  const fieldId = useId();
+  const { t, fmtNumber } = useI18n();
   const [kind, setKind] = useState('shipments');
   const [source, setSource] = useState(defaultImportSource);
   const [writeMode, setWriteMode] = useState<'create' | 'upsert'>(() => defaultImportWriteMode('shipments'));
@@ -1034,7 +1054,10 @@ function ImportSubmitPanel({
   const writeModeOptions = useMemo(() => importWriteModeOptions(kind, t), [kind, t]);
   const acceptedFormats = useMemo(() => acceptedImportFormats(kind), [kind]);
   const fileAccept = useMemo(() => acceptAttributeForFormats(acceptedFormats), [acceptedFormats]);
-  const fileLabel = useMemo(() => `${acceptedFormatsLabel(acceptedFormats)} file`, [acceptedFormats]);
+  const fileLabel = useMemo(
+    () => fill(t('platformImports.importSubmitPanel.formatsFile'), { formats: acceptedFormatsLabel(acceptedFormats, t) }),
+    [acceptedFormats, t],
+  );
   const maxFileBytes = useMemo(() => resourceImportLimit(kind, 'max_file_bytes'), [kind]);
   const maxImportRows = useMemo(() => resourceImportLimit(kind, 'max_rows'), [kind]);
   const acceptsCsv = acceptedFormats.includes('csv');
@@ -1130,13 +1153,13 @@ function ImportSubmitPanel({
   async function prepareFile() {
     const importFile = file ?? pastedCsvFile();
     if (!importFile) {
-      const error = new Error(`Choose a ${fileLabel} or paste CSV rows before preparing the import.`);
+      const error = new Error(fill(t('platformImports.importSubmitPanel.chooseFileOrPaste'), { file: fileLabel }));
       setLocalPrepareError(error);
       pushToast(error.message, 'warn');
       return;
     }
     if (acceptedFormats.length === 0) {
-      const error = new Error(`No accepted import formats are configured for ${kind}.`);
+      const error = new Error(fill(t('platformImports.importSubmitPanel.noAcceptedFormats'), { kind }));
       setLocalPrepareError(error);
       pushToast(error.message, 'danger');
       return;
@@ -1144,21 +1167,29 @@ function ImportSubmitPanel({
     const extension = fileExtension(importFile);
     if (!acceptedFormats.includes(extension)) {
       const error = new Error(
-        `File type .${extension || 'unknown'} is not accepted for ${kind}. Accepted formats: ${acceptedFormats.join(', ')}.`,
+        fill(t('platformImports.importSubmitPanel.fileTypeNotAccepted'), {
+          extension: extension || t('shell.unknown'),
+          kind,
+          formats: acceptedFormats.join(', '),
+        }),
       );
       setLocalPrepareError(error);
       pushToast(error.message, 'warn');
       return;
     }
     if (importFile.size <= 0) {
-      const error = new Error('The selected import file is empty. Add a header row and at least one data row before preparing it.');
+      const error = new Error(t('platformImports.importSubmitPanel.emptyFile'));
       setLocalPrepareError(error);
       pushToast(error.message, 'warn');
       return;
     }
     if (maxFileBytes != null && importFile.size > maxFileBytes) {
       const error = new Error(
-        `The selected import file is ${formatByteLimit(importFile.size)}, which is larger than the configured ${formatByteLimit(maxFileBytes)} limit for ${kind}. Split the file and try again.`,
+        fill(t('platformImports.importSubmitPanel.fileTooLarge'), {
+          size: formatByteLimit(importFile.size, t, fmtNumber),
+          limit: formatByteLimit(maxFileBytes, t, fmtNumber),
+          kind,
+        }),
       );
       setLocalPrepareError(error);
       pushToast(error.message, 'warn');
@@ -1195,9 +1226,9 @@ function ImportSubmitPanel({
           const defaultProfile = match ?? profiles[0] ?? null;
           setProfileMode('none');
           setSelectedProfileId(profileId(defaultProfile));
-          setSaveProfileName(profileName(defaultProfile) || fallbackProfileName(kind));
+          setSaveProfileName(profileName(defaultProfile) || fallbackProfileName(kind, t));
           const rows = preparedRowCount(res);
-          pushToast(fill(t('platformImports.importSubmitPanel.importFilePreparedRows'), { kind: String(kind), value: String(rows ?? 0) }), 'good');
+          pushToast(fill(t('platformImports.importSubmitPanel.importFilePreparedRows'), { kind: String(kind), value: fmtNumber(rows ?? 0) }), 'good');
         },
         onError: (err: Error) =>
           pushToast(fill(t('platformImports.importSubmitPanel.importFilePrepareFailed'), { message: String(err.message) }), 'danger'),
@@ -1234,7 +1265,7 @@ function ImportSubmitPanel({
           ? {
               mode: 'update',
               profile_id: selectedProfileId,
-              profile_name: saveProfileName.trim() || profileName(selectedProfile) || fallbackProfileName(kind),
+              profile_name: saveProfileName.trim() || profileName(selectedProfile) || fallbackProfileName(kind, t),
             }
           : null;
 
@@ -1354,7 +1385,7 @@ function ImportSubmitPanel({
                 const id = clientOptionId(client);
                 return (
                   <option key={id} value={id}>
-                    {clientOptionLabel(client)}
+                    {clientOptionLabel(client, t)}
                   </option>
                 );
               })}
@@ -1377,7 +1408,7 @@ function ImportSubmitPanel({
                 const id = senderOptionId(sender);
                 return (
                   <option key={id} value={id}>
-                    {senderOptionLabel(sender)}
+                    {senderOptionLabel(sender, t)}
                   </option>
                 );
               })}
@@ -1402,8 +1433,8 @@ function ImportSubmitPanel({
         <label className="mono">{t('platformImports.importSubmitPanel.importLimits')}</label>
         <div className="state__hint" data-testid="resource-import-studio-limits">
           {[
-            maxFileBytes == null ? null : `File ${formatByteLimit(maxFileBytes)}`,
-            maxImportRows == null ? null : `Rows ${maxImportRows.toLocaleString()}`,
+            maxFileBytes == null ? null : fill(t('platformImports.importSubmitPanel.fileLimit'), { value: formatByteLimit(maxFileBytes, t, fmtNumber) }),
+            maxImportRows == null ? null : fill(t('platformImports.importSubmitPanel.rowsLimit'), { value: fmtNumber(maxImportRows) }),
           ].filter(Boolean).join(' - ') || t('platformImports.importSubmitPanel.noRowDrivenLimits')}
         </div>
         {acceptsCsv ? (
@@ -1451,32 +1482,32 @@ function ImportSubmitPanel({
         ) : null}
         <label className="mono">{t('platformImports.importSubmitPanel.preparedRows')}</label>
         <div className="state__hint" data-testid="resource-import-studio-row-count">
-          {preparedRows == null ? t('platformImports.importSubmitPanel.notPrepared') : String(preparedRows)}
+          {preparedRows == null ? t('platformImports.importSubmitPanel.notPrepared') : fmtNumber(preparedRows)}
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.preparedRun')}</label>
         <div className="state__hint" data-testid="resource-import-studio-run">
-          {runId ? fill(t('platformImports.importSubmitPanel.rows'), { runId: String(runId), value: String(preparedRows ?? 0) }) : t('platformImports.importSubmitPanel.noPreparedFileRun')}
+          {runId ? fill(t('platformImports.importSubmitPanel.rows'), { runId: String(runId), value: fmtNumber(preparedRows ?? 0) }) : t('platformImports.importSubmitPanel.noPreparedFileRun')}
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.validation')}</label>
         <div className="state__hint" data-testid="resource-import-studio-validation">
           {!prepared ? (
             t('platformImports.importSubmitPanel.prepareAFileTo')
           ) : hasPreparedBlockingIssues ? (
-            fill(t('platformImports.importSubmitPanel.blockedRowsStartIs'), { value: String(preparedBlockedCount ?? 0) })
+            fill(t('platformImports.importSubmitPanel.blockedRowsStartIs'), { value: fmtNumber(preparedBlockedCount ?? 0) })
           ) : (
-            fill(t('platformImports.importSubmitPanel.readyRowsWarnings'), { value: String(preparedRows ?? 0), value2: String(preparedWarningCount ?? 0) })
+            fill(t('platformImports.importSubmitPanel.readyRowsWarnings'), { value: fmtNumber(preparedRows ?? 0), value2: fmtNumber(preparedWarningCount ?? 0) })
           )}
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.plan')}</label>
         <div className="state__hint" data-testid="resource-import-studio-plan">
           {!prepared
             ? t('platformImports.importSubmitPanel.noPreparedPlanYet')
-            : [
-                `create ${preparedWillCreate ?? 0}`,
-                `update ${preparedWillUpdate ?? 0}`,
-                `skip ${preparedWillSkip ?? 0}`,
-                `blocked ${preparedBlockedCount ?? 0}`,
-              ].join(' - ')}
+            : fill(t('platformImports.importSubmitPanel.planCounts'), {
+                create: fmtNumber(preparedWillCreate ?? 0),
+                update: fmtNumber(preparedWillUpdate ?? 0),
+                skip: fmtNumber(preparedWillSkip ?? 0),
+                blocked: fmtNumber(preparedBlockedCount ?? 0),
+              })}
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.mappingPreview')}</label>
         <div className="state__hint" data-testid="resource-import-studio-mapping-preview">
@@ -1512,7 +1543,7 @@ function ImportSubmitPanel({
           {matchedProfile ? (
             <span>
               <strong>{profileName(matchedProfile) || t('platformImports.importSubmitPanel.unnamedProfile')}</strong>
-              {profileMeta(matchedProfile) ? ` · ${profileMeta(matchedProfile)}` : ''}
+              {profileMeta(matchedProfile, t) ? ` · ${profileMeta(matchedProfile, t)}` : ''}
             </span>
           ) : prepared ? (
             t('platformImports.importSubmitPanel.noHeaderFingerprintMatch')
@@ -1520,8 +1551,9 @@ function ImportSubmitPanel({
             t('platformImports.importSubmitPanel.prepareAFileTo3')
           )}
         </div>
-        <label className="mono">{t('platformImports.importSubmitPanel.availableProfiles')}</label>
+        <label htmlFor={`${fieldId}-available-profiles`} className="mono">{t('platformImports.importSubmitPanel.availableProfiles')}</label>
         <select
+          id={`${fieldId}-available-profiles`}
           className="dt-inline-input"
           value={selectedProfileId}
           aria-label={t('platformImports.importSubmitPanel.availableMappingProfile')}
@@ -1532,7 +1564,7 @@ function ImportSubmitPanel({
             const nextProfile = availableProfiles.find((profile) => profileId(profile) === nextId) ?? null;
             setSelectedProfileId(nextId);
             if (profileMode !== 'new') {
-              setSaveProfileName(profileName(nextProfile) || fallbackProfileName(kind));
+              setSaveProfileName(profileName(nextProfile) || fallbackProfileName(kind, t));
             }
           }}
         >
@@ -1542,7 +1574,7 @@ function ImportSubmitPanel({
               return (
                 <option key={id} value={profileId(profile)}>
                   {profileName(profile) || id}
-                  {profileMeta(profile) ? ` · ${profileMeta(profile)}` : ''}
+                  {profileMeta(profile, t) ? ` · ${profileMeta(profile, t)}` : ''}
                 </option>
               );
             })
@@ -1550,11 +1582,11 @@ function ImportSubmitPanel({
             <option value="">{t('platformImports.importSubmitPanel.noReusableProfile')}</option>
           )}
         </select>
-        <label className="mono">{t('platformImports.importSubmitPanel.profileAction')}</label>
+        <label htmlFor={`${fieldId}-profile-action`} className="mono">{t('platformImports.importSubmitPanel.profileAction')}</label>
         <select
+          id={`${fieldId}-profile-action`}
           className="dt-inline-input"
           value={profileMode}
-          aria-label={t('platformImports.importSubmitPanel.profileAction')}
           data-testid="resource-import-studio-profile-action"
           disabled={!prepared}
           onChange={(e) => {
@@ -1562,9 +1594,9 @@ function ImportSubmitPanel({
             startMutation.reset();
             setProfileMode(mode);
             if (mode === 'new') {
-              setSaveProfileName(fallbackProfileName(kind));
+              setSaveProfileName(fallbackProfileName(kind, t));
             } else if (mode === 'update') {
-              setSaveProfileName(profileName(selectedProfile) || fallbackProfileName(kind));
+              setSaveProfileName(profileName(selectedProfile) || fallbackProfileName(kind, t));
             }
           }}
         >
@@ -1574,11 +1606,11 @@ function ImportSubmitPanel({
             {t('platformImports.importSubmitPanel.updateSelectedMappingProfile')}
           </option>
         </select>
-        <label className="mono">{t('platformImports.importSubmitPanel.profileName')}</label>
+        <label htmlFor={`${fieldId}-profile-name`} className="mono">{t('platformImports.importSubmitPanel.profileName')}</label>
         <input
+          id={`${fieldId}-profile-name`}
           className="dt-inline-input"
           value={saveProfileName}
-          aria-label={t('platformImports.importSubmitPanel.profileName')}
           data-testid="resource-import-studio-profile-name"
           disabled={!prepared || profileMode === 'none'}
           placeholder={t('platformImports.importSubmitPanel.requiredWhenSavingOr')}
@@ -1604,7 +1636,7 @@ function ImportSubmitPanel({
               <strong>{t('platformImports.importSubmitPanel.blockingIssues')}</strong>
               <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
                 {preparedBlockingDiagnostics.slice(0, 6).map((diagnostic, index) => (
-                  <li key={`blocking-${index}`}>{diagnosticText(diagnostic, index, t)}</li>
+                  <li key={`blocking-${index}`}>{diagnosticText(diagnostic, index, t, fmtNumber)}</li>
                 ))}
               </ul>
             </div>
@@ -1614,7 +1646,7 @@ function ImportSubmitPanel({
               <strong>{t('platformImports.importSubmitPanel.warnings')}</strong>
               <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
                 {preparedWarningDiagnostics.slice(0, 6).map((diagnostic, index) => (
-                  <li key={`warning-${index}`}>{diagnosticText(diagnostic, index, t)}</li>
+                  <li key={`warning-${index}`}>{diagnosticText(diagnostic, index, t, fmtNumber)}</li>
                 ))}
               </ul>
             </div>
@@ -1663,7 +1695,7 @@ function ImportFileRunDrawerBody({
   onOpenWorkflowRun: (workflowRunId: string, context: { importRunId: string; recordId: string; rowNumber: string }) => void;
   onRunRefresh?: () => Promise<unknown>;
 }) {
-  const { t } = useI18n();
+  const { t, fmtNumber, fmtDateTime } = useI18n();
   const detailQuery = useResource<TabularImportRunDetailRow>('tabular_import_runs', initialRun.id);
   const cancelMutation = useResourceImportStudioCancel();
   const modal = useModal();
@@ -1676,7 +1708,7 @@ function ImportFileRunDrawerBody({
   const report = runReport(run);
   const rows = runRows(run);
   const diagnostics = rowDiagnostics(run);
-  const handoffRows = importHandoffRows(run);
+  const handoffRows = importHandoffRows(run, t);
   const cancellationReason = runCancellationReason(run);
   const canCancelRun = isFileRunCancellable(run);
   const awaitingBackendProgress = isFileRunAwaitingBackendProgress(run);
@@ -1696,32 +1728,32 @@ function ImportFileRunDrawerBody({
   const runStatusLabel = lookupLabel('tabular_import_run_status', run.status);
 
   const kvRows: KvRow[] = [
-    { key: 'id', label: t('platformImports.importFileRunDrawerBody.runReference'), value: run.id ? 'Recorded' : '-', editable: false },
+    { key: 'id', label: t('platformImports.importFileRunDrawerBody.runReference'), value: run.id ? t('platformImports.importFileRunDrawerBody.recorded') : '-', editable: false },
     { key: 'resource_key', label: t('platformImports.importFileRunDrawerBody.resource'), value: run.resource_key ?? '-', editable: false },
-    { key: 'relation_name', label: t('platformImports.importFileRunDrawerBody.destination'), value: run.relation_name ? 'Configured' : '-', editable: false },
+    { key: 'relation_name', label: t('platformImports.importFileRunDrawerBody.destination'), value: run.relation_name ? t('platformImports.importFileRunDrawerBody.configured') : '-', editable: false },
     { key: 'write_mode', label: t('platformImports.importFileRunDrawerBody.writeMode'), value: run.write_mode ?? '-', lookup: 'tabular_import_write_mode', editable: false },
     { key: 'status', label: t('platformImports.importFileRunDrawerBody.status'), value: run.status ?? '-', lookup: 'tabular_import_run_status', editable: false },
     { key: 'source_file_name', label: t('platformImports.importFileRunDrawerBody.sourceFile'), value: run.source_file_name ?? '-', editable: false },
     { key: 'source_format', label: t('platformImports.importFileRunDrawerBody.sourceFormat'), value: run.source_format ?? '-', editable: false },
     { key: 'sheet_name', label: t('platformImports.importFileRunDrawerBody.sheet'), value: run.sheet_name ?? '-', editable: false },
-    { key: 'total_rows', label: t('platformImports.importFileRunDrawerBody.rows'), value: countValue(run.total_rows), mono: true, editable: false },
-    { key: 'will_create', label: t('platformImports.importFileRunDrawerBody.willCreate'), value: countValue(run.will_create), mono: true, editable: false },
-    { key: 'will_update', label: t('platformImports.importFileRunDrawerBody.willUpdate'), value: countValue(run.will_update), mono: true, editable: false },
-    { key: 'will_skip', label: t('platformImports.importFileRunDrawerBody.willSkip'), value: countValue(run.will_skip), mono: true, editable: false },
-    { key: 'processed_count', label: t('platformImports.importFileRunDrawerBody.processedRows'), value: processedCount, mono: true, editable: false },
-    { key: 'created_count', label: t('platformImports.importFileRunDrawerBody.created'), value: countValue(run.created_count), mono: true, editable: false },
-    { key: 'updated_count', label: t('platformImports.importFileRunDrawerBody.updated'), value: countValue(run.updated_count), mono: true, editable: false },
-    { key: 'skipped_count', label: t('platformImports.importFileRunDrawerBody.skipped'), value: countValue(run.skipped_count), mono: true, editable: false },
-    { key: 'failed_count', label: t('platformImports.importFileRunDrawerBody.failed'), value: countValue(run.failed_count), mono: true, editable: false },
-    { key: 'blocked_count', label: t('platformImports.importFileRunDrawerBody.blocked'), value: countValue(run.blocked_count), mono: true, editable: false },
-    { key: 'warning_count', label: t('platformImports.importFileRunDrawerBody.warnings'), value: countValue(run.warning_count), mono: true, editable: false },
+    { key: 'total_rows', label: t('platformImports.importFileRunDrawerBody.rows'), value: countValue(run.total_rows, fmtNumber), mono: true, editable: false },
+    { key: 'will_create', label: t('platformImports.importFileRunDrawerBody.willCreate'), value: countValue(run.will_create, fmtNumber), mono: true, editable: false },
+    { key: 'will_update', label: t('platformImports.importFileRunDrawerBody.willUpdate'), value: countValue(run.will_update, fmtNumber), mono: true, editable: false },
+    { key: 'will_skip', label: t('platformImports.importFileRunDrawerBody.willSkip'), value: countValue(run.will_skip, fmtNumber), mono: true, editable: false },
+    { key: 'processed_count', label: t('platformImports.importFileRunDrawerBody.processedRows'), value: fmtNumber(processedCount), mono: true, editable: false },
+    { key: 'created_count', label: t('platformImports.importFileRunDrawerBody.created'), value: countValue(run.created_count, fmtNumber), mono: true, editable: false },
+    { key: 'updated_count', label: t('platformImports.importFileRunDrawerBody.updated'), value: countValue(run.updated_count, fmtNumber), mono: true, editable: false },
+    { key: 'skipped_count', label: t('platformImports.importFileRunDrawerBody.skipped'), value: countValue(run.skipped_count, fmtNumber), mono: true, editable: false },
+    { key: 'failed_count', label: t('platformImports.importFileRunDrawerBody.failed'), value: countValue(run.failed_count, fmtNumber), mono: true, editable: false },
+    { key: 'blocked_count', label: t('platformImports.importFileRunDrawerBody.blocked'), value: countValue(run.blocked_count, fmtNumber), mono: true, editable: false },
+    { key: 'warning_count', label: t('platformImports.importFileRunDrawerBody.warnings'), value: countValue(run.warning_count, fmtNumber), mono: true, editable: false },
     { key: 'profile_name', label: t('platformImports.importFileRunDrawerBody.mappingProfile'), value: run.profile_name ?? '-', editable: false },
-    { key: 'mapping_config_id', label: t('platformImports.importFileRunDrawerBody.mappingProfileLink'), value: run.mapping_config_id ? 'Linked' : '-', editable: false },
-    { key: 'task_id', label: t('platformImports.importFileRunDrawerBody.taskLink'), value: run.task_id ? 'Linked' : '-', editable: false },
-    { key: 'report_id', label: t('platformImports.importFileRunDrawerBody.reportLink'), value: run.report_id ? 'Linked' : '-', editable: false },
-    { key: 'created_at', label: t('platformImports.importFileRunDrawerBody.preparedAt'), value: run.created_at ?? '-', mono: true, editable: false },
-    { key: 'started_at', label: t('platformImports.importFileRunDrawerBody.startedAt'), value: run.started_at ?? '-', mono: true, editable: false },
-    { key: 'completed_at', label: t('platformImports.importFileRunDrawerBody.completedAt'), value: run.completed_at ?? '-', mono: true, editable: false },
+    { key: 'mapping_config_id', label: t('platformImports.importFileRunDrawerBody.mappingProfileLink'), value: run.mapping_config_id ? t('platformImports.importFileRunDrawerBody.linked') : '-', editable: false },
+    { key: 'task_id', label: t('platformImports.importFileRunDrawerBody.taskLink'), value: run.task_id ? t('platformImports.importFileRunDrawerBody.linked') : '-', editable: false },
+    { key: 'report_id', label: t('platformImports.importFileRunDrawerBody.reportLink'), value: run.report_id ? t('platformImports.importFileRunDrawerBody.linked') : '-', editable: false },
+    { key: 'created_at', label: t('platformImports.importFileRunDrawerBody.preparedAt'), value: run.created_at ? fmtDateTime(run.created_at) : '-', mono: true, editable: false },
+    { key: 'started_at', label: t('platformImports.importFileRunDrawerBody.startedAt'), value: run.started_at ? fmtDateTime(run.started_at) : '-', mono: true, editable: false },
+    { key: 'completed_at', label: t('platformImports.importFileRunDrawerBody.completedAt'), value: run.completed_at ? fmtDateTime(run.completed_at) : '-', mono: true, editable: false },
     { key: 'cancel_reason', label: t('platformImports.importFileRunDrawerBody.cancelReason'), value: cancellationReason ?? '-', mono: true, editable: false },
   ];
 
@@ -1818,7 +1850,7 @@ function ImportFileRunDrawerBody({
       >
         <strong>{mixedOutcome ? t('platformImports.importFileRunDrawerBody.partialImportSummary') : fill(t('platformImports.importFileRunDrawerBody.importSummary'), { runStatusLabel: String(runStatusLabel) })}</strong>
         {' - '}
-        {fill(t('platformImports.importFileRunDrawerBody.outcomeCounts'), { createdCount: String(createdCount), updatedCount: String(updatedCount), skippedCount: String(skippedCount), failedCount: String(failedCount), blockedCount: String(blockedCount) })}
+        {fill(t('platformImports.importFileRunDrawerBody.outcomeCounts'), { createdCount: fmtNumber(createdCount), updatedCount: fmtNumber(updatedCount), skippedCount: fmtNumber(skippedCount), failedCount: fmtNumber(failedCount), blockedCount: fmtNumber(blockedCount) })}
         {' '}
         {t('platformImports.importFileRunDrawerBody.successfulShipmentHandoffRows')}
       </div>
@@ -1857,7 +1889,7 @@ function ImportFileRunDrawerBody({
                     <td>{handoff.label}</td>
                     <td className="mono">{handoff.resource}</td>
                     <td className="mono">{handoff.id}</td>
-                    <td className="mono">{handoff.rowNumber}</td>
+                    <td className="mono">{displayNumber(handoff.rowNumber, fmtNumber)}</td>
                     <td>{handoff.status}</td>
                     <td className="mono">{handoff.workflowRunId || '-'}</td>
                     <td className="mono">{handoff.workflowStatus || '-'}</td>
@@ -1915,7 +1947,7 @@ function ImportFileRunDrawerBody({
           style={{ margin: '4px 14px', maxHeight: 220, overflow: 'auto' }}
         >
           {diagnostics.slice(0, 20).map((diagnostic, index) => (
-            <li key={index}>{diagnosticText(objectRecord(diagnostic), index, t)}</li>
+            <li key={index}>{diagnosticText(objectRecord(diagnostic), index, t, fmtNumber)}</li>
           ))}
         </ul>
       ) : rows.length > 0 ? (
@@ -1933,7 +1965,7 @@ function ImportFileRunDrawerBody({
       </div>
       {summary ? (
         <div data-testid="imports-file-run-summary" style={{ margin: '4px 14px' }}>
-          <KvGrid rows={importSummaryRows(summary, t)} />
+          <KvGrid rows={importSummaryRows(summary, t, fmtNumber)} />
         </div>
       ) : (
         <div className="state__hint" style={{ padding: '6px 14px' }}>
@@ -1946,7 +1978,7 @@ function ImportFileRunDrawerBody({
       </div>
       {report ? (
         <div data-testid="imports-file-run-report" style={{ margin: '4px 14px' }}>
-          <KvGrid rows={importSummaryRows(report, t)} />
+          <KvGrid rows={importSummaryRows(report, t, fmtNumber)} />
         </div>
       ) : (
         <div className="state__hint" style={{ padding: '6px 14px' }}>
@@ -1960,7 +1992,8 @@ function ImportFileRunDrawerBody({
 // ---------- Module ----------
 
 export function ImportsModule() {
-  const { t } = useI18n();
+  const fieldId = useId();
+  const { t, fmtNumber, fmtDateTime } = useI18n();
   const jobColumns = useMemo(() => importJobColumns(t), [t]);
   const runColumns = useMemo(() => fileRunColumns(t), [t]);
   const drawer = useDrawer();
@@ -2027,10 +2060,10 @@ export function ImportsModule() {
       const dir = directoryById.get(row.id);
       return {
         ...row,
-        submitted_by_display: dir?.submitted_by_label ?? (row.submitted_by_user_id ? 'Recorded account' : '—'),
+        submitted_by_display: dir?.submitted_by_label ?? (row.submitted_by_user_id ? t('platformImports.importsModule.recordedAccount') : '—'),
       };
     }),
-    [directoryById, rows],
+    [directoryById, rows, t],
   );
 
   const kpis = useMemo(() => {
@@ -2091,19 +2124,19 @@ export function ImportsModule() {
     ]);
 
     if (!job?.id) {
-      throw new Error(`Import job ${importJobId} was cancelled but is not readable yet.`);
+      throw new Error(fill(t('platformImports.importsModule.cancelledNotReadable'), { id: importJobId }));
     }
     if (!directory?.id) {
-      throw new Error('The canceled import could not be confirmed yet.');
+      throw new Error(t('platformImports.importsModule.cancelledNotConfirmed'));
     }
     if (job.status !== 'cancelled') {
-      throw new Error(`The canceled import is currently ${job.status}.`);
+      throw new Error(fill(t('platformImports.importsModule.cancelledStatusMismatch'), { status: String(job.status) }));
     }
     if (job.cancelled_reason !== reason) {
-      throw new Error('The canceled import reason did not match.');
+      throw new Error(t('platformImports.importsModule.cancelledReasonMismatch'));
     }
     if (tenantId && job.organization_id && job.organization_id !== tenantId) {
-      throw new Error('The canceled import is outside the active tenant scope.');
+      throw new Error(t('platformImports.importsModule.cancelledOutsideScope'));
     }
 
     return { job, directory };
@@ -2146,28 +2179,29 @@ export function ImportsModule() {
     const dir = directoryOverride ?? directoryById.get(job.id);
     const formatSeconds = (s: number | null | undefined): string => {
       if (s == null) return '—';
-      if (s < 60) return `${Math.round(s)}s`;
-      if (s < 3600) return `${Math.round(s / 60)}m`;
-      return `${(s / 3600).toFixed(1)}h`;
+      const unit = { style: 'unit', unitDisplay: 'narrow' } as const;
+      if (s < 60) return fmtNumber(Math.round(s), { ...unit, unit: 'second' });
+      if (s < 3600) return fmtNumber(Math.round(s / 60), { ...unit, unit: 'minute' });
+      return fmtNumber(s / 3600, { ...unit, unit: 'hour', minimumFractionDigits: 1, maximumFractionDigits: 1 });
     };
     const kvRows: KvRow[] = [
-      { key: 'id',                   label: t('platformImports.importsModule.jobReference'),   value: job.id ? 'Recorded' : '—', editable: false },
+      { key: 'id',                   label: t('platformImports.importsModule.jobReference'),   value: job.id ? t('platformImports.importsModule.recorded') : '—', editable: false },
       { key: 'kind',                 label: t('platformImports.importsModule.kind'),            value: job.kind, lookup: 'import_job_kind', editable: false },
       { key: 'source',               label: t('platformImports.importsModule.source'),          value: job.source, lookup: 'import_job_source', editable: false },
       { key: 'status',               label: t('platformImports.importsModule.status'),          value: job.status, lookup: 'import_job_status', editable: false },
-      { key: 'row_count',            label: t('platformImports.importsModule.rows'),            value: job.row_count ?? '—', mono: true, editable: false },
-      { key: 'error_count',          label: t('platformImports.importsModule.errors'),          value: job.error_count ?? '—', mono: true, editable: false },
-      { key: 'submitted_at',         label: t('platformImports.importsModule.submitted'),       value: job.submitted_at, mono: true, editable: false },
-      { key: 'started_at',           label: t('platformImports.importsModule.started'),         value: job.started_at ?? '—', mono: true, editable: false },
-      { key: 'completed_at',         label: t('platformImports.importsModule.completed'),       value: job.completed_at ?? '—', mono: true, editable: false },
+      { key: 'row_count',            label: t('platformImports.importsModule.rows'),            value: job.row_count == null ? '—' : fmtNumber(job.row_count), mono: true, editable: false },
+      { key: 'error_count',          label: t('platformImports.importsModule.errors'),          value: job.error_count == null ? '—' : fmtNumber(job.error_count), mono: true, editable: false },
+      { key: 'submitted_at',         label: t('platformImports.importsModule.submitted'),       value: job.submitted_at ? fmtDateTime(job.submitted_at) : '—', mono: true, editable: false },
+      { key: 'started_at',           label: t('platformImports.importsModule.started'),         value: job.started_at ? fmtDateTime(job.started_at) : '—', mono: true, editable: false },
+      { key: 'completed_at',         label: t('platformImports.importsModule.completed'),       value: job.completed_at ? fmtDateTime(job.completed_at) : '—', mono: true, editable: false },
       // W28 directory projections (non-editable; surfaced to operator drawer).
-      { key: 'submitted_by_label',   label: t('platformImports.importsModule.submittedBy'),    value: dir?.submitted_by_label ?? (job.submitted_by_user_id ? 'Recorded account' : '—'), editable: false },
-      { key: 'tenant_label',         label: t('platformImports.importsModule.tenant'),          value: dir?.tenant_label ?? (job.organization_id ? 'Active tenant' : '—'), editable: false },
+      { key: 'submitted_by_label',   label: t('platformImports.importsModule.submittedBy'),    value: dir?.submitted_by_label ?? (job.submitted_by_user_id ? t('platformImports.importsModule.recordedAccount') : '—'), editable: false },
+      { key: 'tenant_label',         label: t('platformImports.importsModule.tenant'),          value: dir?.tenant_label ?? (job.organization_id ? t('platformImports.importsModule.activeTenant') : '—'), editable: false },
       { key: 'duration_seconds',     label: t('platformImports.importsModule.duration'),        value: formatSeconds(dir?.duration_seconds), mono: true, editable: false },
       { key: 'queue_wait_seconds',   label: t('platformImports.importsModule.queueWait'),      value: formatSeconds(dir?.queue_wait_seconds), mono: true, editable: false },
-      { key: 'error_summary_count',  label: t('platformImports.importsModule.errorEntries'),   value: dir?.error_summary_count ?? 0, mono: true, editable: false },
-      { key: 'submitted_by_user_id', label: t('platformImports.importsModule.submittedAccount'), value: job.submitted_by_user_id ? 'Recorded' : '—', mono: false, editable: false },
-      { key: 'correlation_id',       label: t('platformImports.importsModule.confirmation'),  value: job.correlation_id ? 'Recorded' : '—', mono: false, editable: false },
+      { key: 'error_summary_count',  label: t('platformImports.importsModule.errorEntries'),   value: fmtNumber(dir?.error_summary_count ?? 0), mono: true, editable: false },
+      { key: 'submitted_by_user_id', label: t('platformImports.importsModule.submittedAccount'), value: job.submitted_by_user_id ? t('platformImports.importsModule.recorded') : '—', mono: false, editable: false },
+      { key: 'correlation_id',       label: t('platformImports.importsModule.confirmation'),  value: job.correlation_id ? t('platformImports.importsModule.recorded') : '—', mono: false, editable: false },
       { key: 'cancelled_reason',     label: t('platformImports.importsModule.cancelledReason'),value: job.cancelled_reason ?? '—', mono: true, editable: false },
     ];
 
@@ -2187,7 +2221,7 @@ export function ImportsModule() {
           </div>
           {errSummary ? (
             <div data-testid="imports-job-error-summary" style={{ margin: '4px 14px' }}>
-              <KvGrid rows={importSummaryRows(errSummary, t)} />
+              <KvGrid rows={importSummaryRows(errSummary, t, fmtNumber)} />
             </div>
           ) : (
             <div className="state__hint" style={{ padding: '6px 14px' }}>
@@ -2219,7 +2253,7 @@ export function ImportsModule() {
   ): Promise<{ job: ImportJobRow; directory: ImportJobDirectoryRow }> {
     const importJobId = (result as { import_job_id?: unknown })?.import_job_id;
     if (typeof importJobId !== 'string' || !importJobId.trim()) {
-      throw new Error('The submitted import could not be confirmed yet.');
+      throw new Error(t('platformImports.importsModule.submittedNotConfirmed'));
     }
 
     const [job, directory] = await Promise.all([
@@ -2228,16 +2262,16 @@ export function ImportsModule() {
     ]);
 
     if (!job?.id) {
-      throw new Error(`Import job ${importJobId} was submitted but is not readable yet.`);
+      throw new Error(fill(t('platformImports.importsModule.submittedNotReadable'), { id: importJobId }));
     }
     if (!directory?.id) {
-      throw new Error('The submitted import details are not available yet.');
+      throw new Error(t('platformImports.importsModule.submittedDetailsUnavailable'));
     }
     if (job.kind !== submittedKind || job.source !== submittedSource) {
-      throw new Error('The submitted import details do not match the selected request.');
+      throw new Error(t('platformImports.importsModule.submittedDetailsMismatch'));
     }
     if (tenantId && job.organization_id && job.organization_id !== tenantId) {
-      throw new Error('The submitted import is outside the active tenant scope.');
+      throw new Error(t('platformImports.importsModule.submittedOutsideScope'));
     }
 
     return { job, directory };
@@ -2266,11 +2300,11 @@ export function ImportsModule() {
               marginTop: 8,
             }}
           >
-            <label className="mono">{t('platformImports.importsModule.kind')}</label>
+            <label htmlFor={`${fieldId}-kind`} className="mono">{t('platformImports.importsModule.kind')}</label>
             <select
+              id={`${fieldId}-kind`}
               className="dt-inline-input"
               defaultValue={kind}
-              aria-label={t('platformImports.importsModule.kind')}
               onChange={(e) => {
                 kind = e.target.value;
               }}
@@ -2281,11 +2315,11 @@ export function ImportsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('platformImports.importsModule.source')}</label>
+            <label htmlFor={`${fieldId}-source`} className="mono">{t('platformImports.importsModule.source')}</label>
             <select
+              id={`${fieldId}-source`}
               className="dt-inline-input"
               defaultValue={source}
-              aria-label={t('platformImports.importsModule.source')}
               onChange={(e) => {
                 source = e.target.value;
               }}
@@ -2296,13 +2330,13 @@ export function ImportsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('platformImports.importsModule.rowCount')}</label>
+            <label htmlFor={`${fieldId}-row-count`} className="mono">{t('platformImports.importsModule.rowCount')}</label>
             <input
+              id={`${fieldId}-row-count`}
               className="dt-inline-input"
               type="number"
               min={0}
               placeholder={t('platformImports.importsModule.optional')}
-              aria-label={t('platformImports.importsModule.rowCount')}
               onChange={(e) => {
                 rowCountRaw = e.target.value;
               }}
@@ -2339,7 +2373,7 @@ export function ImportsModule() {
                 openJobDrawer(job, directory);
                 pushToast(fill(t('platformImports.importsModule.importJobSubmitted'), { kind: String(kind), source: String(source), id: String(job.id) }), 'good');
               } catch (err) {
-                const message = err instanceof Error ? err.message : 'Unknown import submit error';
+                const message = err instanceof Error ? err.message : t('platformImports.importsModule.unknownSubmitError');
                 pushToast(fill(t('platformImports.importsModule.importJobSubmitFailed'), { message: String(message) }), 'danger');
               }
             }}
@@ -2383,9 +2417,9 @@ export function ImportsModule() {
         run: latestRun,
         events: latestEvents,
         contextRows: [
-          { label: t('platformImports.importsModule.importRun'), value: context.importRunId ? 'Recorded' : '-' },
-          { label: t('platformImports.importsModule.shipment'), value: context.recordId ? 'Recorded' : '-' },
-          { label: t('platformImports.importsModule.importRow'), value: context.rowNumber },
+          { label: t('platformImports.importsModule.importRun'), value: context.importRunId ? t('platformImports.importsModule.recorded') : '-' },
+          { label: t('platformImports.importsModule.shipment'), value: context.recordId ? t('platformImports.importsModule.recorded') : '-' },
+          { label: t('platformImports.importsModule.importRow'), value: displayNumber(context.rowNumber, fmtNumber) },
         ],
         deepLink: `/workflows/runs?focus=${encodeURIComponent(workflowRunId)}`,
         onOpenWorkflowModule: () => {
@@ -2519,7 +2553,7 @@ export function ImportsModule() {
 
       <div className="kpi-strip" data-testid="imports-kpi-strip">
         {kpis.map((k) => (
-          <KPICard key={k.key} label={k.label} value={k.value} tone={k.tone} />
+          <KPICard key={k.key} label={k.label} value={fmtNumber(k.value)} tone={k.tone} />
         ))}
       </div>
 
