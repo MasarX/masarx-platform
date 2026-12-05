@@ -288,6 +288,7 @@ import {
   formatMobileV2Amount,
   formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
   isolateFieldOpsValue,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
@@ -757,7 +758,7 @@ interface PreviewBodyProps {
 
 function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const ctx = useMobileV2Theme();
-  // Digits follow the same resolved app language as the strings.
+  // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
   const strings = getStrings(localeCode);
   const mobileRpc = useMobileV2Rpc();
@@ -965,7 +966,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ? `stop:${activeStopId}`
     : activeStopId;
   // Live rows come from the resolver. The showcase projects synthetic instants through the same clock.
-  const routeLocale = resolveLocaleCode(ctx.locale);
+  const routeLocale = ctx.locale;
   const routeFallback = React.useMemo(() => {
     const route = buildMobileV2PreviewRoute(routeLocale, props.timeZone);
     return {
@@ -1681,7 +1682,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const ledgerAmount = (amount: number, currency: string | null) =>
-    [formatMobileV2Amount(amount, localeCode), currency].filter(Boolean).join(" ");
+    [formatMobileV2Amount(amount, ctx.locale), currency].filter(Boolean).join(" ");
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -1690,14 +1691,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
     : strings.cashDrop.ledgerSubtitle
-        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
+        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, ctx.locale))
         .replace("{amount}", () => liveCodLedgerExpectedLabel);
   const liveCashDropHeaderLabel = liveCashDropCurrency === null
     ? liveCashDropMixed && !liveHasUnrecordedCash
       ? strings.eor.cashCurrencyUnavailable
       : strings.eor.cashUnassigned
     : strings.cashDrop.expectedAmount.replace("{amount}", () =>
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })),
+        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })),
       );
 
   // ---------------------------------------------------------------------
@@ -1833,14 +1834,16 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           isRetryable: isRetryableRpcError,
         });
       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
+      // `in` on the stop|pickup union leaves `picked` unknown; read it as a number once.
+      const picked = "picked" in outcome && typeof outcome.picked === "number" ? outcome.picked : null;
       setStopScanStatus(
         outcome.kind === "confirmed"
           ? {
             tone: "success",
-            text: pickup !== null && "picked" in outcome
+            text: pickup !== null && picked !== null
               ? strings.pickupDetail.scanPicked
-                .replace("{picked}", () => String(outcome.picked))
-                .replace("{expected}", () => String(pickup.expectedQty))
+                .replace("{picked}", () => formatMobileV2Number(picked, ctx.locale))
+                .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, ctx.locale))
               : copy.confirmed.replace("{code}", () => barcode),
           }
           : outcome.kind === "unconfirmed"
@@ -1856,6 +1859,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     activeStopTaskId,
+    ctx.locale,
     livePickups,
     pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
@@ -4454,8 +4458,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                           ? (eorRpc.data === undefined ? "" : [
                               liveEor.routeLabel,
                               strings.eor.deliveryProgress
-                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, localeCode))
-                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, localeCode)),
+                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, ctx.locale))
+                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, ctx.locale)),
                             ].filter(Boolean).join(" · "))
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
@@ -4704,7 +4708,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             // F1: supervisor-home right chip — pending-approvals count.
             supervisorQueueRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="alert" dense>
-              {String(liveSupervisorQueue.queue.length)}
+              {formatMobileV2Number(liveSupervisorQueue.queue.length, ctx.locale)}
             </FxChip>
             )
           ) : (
@@ -5232,7 +5236,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: localeCode })
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });
@@ -5334,7 +5338,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode }))
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale }))
                       ),
                       kind: "success",
                     });
@@ -7018,7 +7022,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             precomputedGroups={tasksViewResult.groups}
             precomputedTasks={tasksViewResult.rows}
             filterLabel={
-              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${tasksFilterCount}` : strings.tasksScreen.filters
+              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${formatMobileV2Number(tasksFilterCount, ctx.locale)}` : strings.tasksScreen.filters
             }
             filterActive={tasksFilterCount > 0}
             groupLabel={`${strings.taskControls.group}: ${getMobileV2TaskGroupLabel(tasksGroupKey, strings)}`}

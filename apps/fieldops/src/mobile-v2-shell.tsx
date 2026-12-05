@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   FxButton,
@@ -299,7 +300,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
     online: props.online,
     syncing: props.syncing,
     queueCount: props.queueCount,
-  }, shellStrings);
+  }, shellStrings, ctx.locale);
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
@@ -343,7 +344,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {shellStrings.queuedRequests.replace("{count}", String(state.count))}
+        {shellStrings.queuedRequests.replace("{count}", formatMobileV2Number(state.count, ctx.locale))}
       </Text>
     </Pressable>
   );
@@ -405,7 +406,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityRole="tab"
             accessibilityLabel={
               badgeCount > 0
-                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", String(badgeCount))
+                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", formatMobileV2Number(badgeCount, ctx.locale))
                 : tab.label
             }
             accessibilityState={{ selected: active }}
@@ -453,7 +454,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
                       lineHeight: 12,
                     }}
                   >
-                    {badgeCount > 99 ? "99+" : String(badgeCount)}
+                    {badgeCount > 99 ? `${formatMobileV2Number(99, ctx.locale)}+` : formatMobileV2Number(badgeCount, ctx.locale)}
                   </Text>
                 </View>
               ) : null}

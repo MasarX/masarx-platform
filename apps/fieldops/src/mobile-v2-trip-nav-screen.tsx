@@ -17,7 +17,7 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
-import { formatMobileV2Eta } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Eta, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { getStrings, resolveLocaleCode } from "./i18n";
 
 const Text = createFieldOpsText(NativeText);
@@ -122,7 +122,7 @@ export function MobileV2TripNavScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {s.distanceArrive.replace("{distance}", String(trip.distanceKm)).replace("{time}", trip.plannedArrive)}
+                {s.distanceArrive.replace("{distance}", formatMobileV2Number(trip.distanceKm, props.locale)).replace("{time}", trip.plannedArrive)}
               </Text>
             </FxCol>
             <View

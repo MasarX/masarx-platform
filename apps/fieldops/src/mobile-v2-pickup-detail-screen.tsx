@@ -22,6 +22,7 @@ import {
 } from "./mobile-v2-pickup-policy";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import {
@@ -156,7 +157,7 @@ export function MobileV2PickupDetailScreen(
                     letterSpacing: 0,
                   }}
                 >
-                  {pickup.picked}
+                  {formatMobileV2Number(pickup.picked, props.locale)}
                 </Text>
                 <Text
                   style={{
@@ -168,7 +169,7 @@ export function MobileV2PickupDetailScreen(
                     letterSpacing: 0,
                   }}
                 >
-                  /{pickup.expectedQty}
+                  /{formatMobileV2Number(pickup.expectedQty, props.locale)}
                 </Text>
               </View>
               <Text
@@ -181,7 +182,7 @@ export function MobileV2PickupDetailScreen(
               >
                 {(remaining === 1 ? strings.pickupDetail.parcelsRemainingOne : strings.pickupDetail.parcelsRemainingOther).replace(
                   "{n}",
-                  () => String(remaining),
+                  () => formatMobileV2Number(remaining, props.locale),
                 )}
               </Text>
             </FxCol>
@@ -234,7 +235,7 @@ export function MobileV2PickupDetailScreen(
                     color: theme.onChrome,
                   }}
                 >
-                  {pct}%
+                  {formatMobileV2Number(pct, props.locale)}%
                 </Text>
               </View>
             </View>
@@ -406,8 +407,8 @@ export function MobileV2PickupDetailScreen(
             </FxCol>
             <FxChip theme={theme} tone="neutral" dense mono>
               {strings.pickupDetail.pickedOfExpected
-                .replace("{picked}", () => String(pickup.picked))
-                .replace("{expected}", () => String(pickup.expectedQty))}
+                .replace("{picked}", () => formatMobileV2Number(pickup.picked, props.locale))
+                .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, props.locale))}
             </FxChip>
           </FxRow>
 
@@ -493,7 +494,7 @@ export function MobileV2PickupDetailScreen(
               onPress={props.onScanParcel}
               disabled={props.onScanParcel === undefined}
             >
-              {strings.pickupDetail.continueScanning.replace("{n}", () => String(remaining))}
+              {strings.pickupDetail.continueScanning.replace("{n}", () => formatMobileV2Number(remaining, props.locale))}
             </FxButton>
           ) : null}
 
