@@ -359,7 +359,7 @@ jobs:
             node scripts/ci-hosted/disposable-backend.cjs start &&
             node scripts/ci-hosted/fieldops-fixture.cjs seed &&
             node scripts/ci-hosted/fieldops-fixture.cjs attestation off &&
-            node scripts/ci-hosted/fieldops-fixture.cjs onboard
+            node scripts/ci-hosted/fieldops-fixture.cjs onboard a
           ) || backend_status=$?
 
           wait "$boot_pid" || {

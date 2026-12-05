@@ -4,7 +4,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(8);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid();
@@ -73,9 +76,9 @@ BEGIN
   );
   v_task_id := NULLIF(v_resp->>'dispatch_task_id', '')::uuid;
 
-  PERFORM ok((v_resp->>'state') = 'requested' AND (v_resp->>'ok')::boolean, 'Mobile V2 reassign returns requested state');
-  PERFORM ok(v_task_id IS NOT NULL, 'Mobile V2 reassign returns Dispatch task id');
-  PERFORM ok(
+  RETURN NEXT ok((v_resp->>'state') = 'requested' AND (v_resp->>'ok')::boolean, 'Mobile V2 reassign returns requested state');
+  RETURN NEXT ok(v_task_id IS NOT NULL, 'Mobile V2 reassign returns Dispatch task id');
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.tasks t
@@ -90,7 +93,7 @@ BEGIN
     ),
     'Mobile V2 reassign creates pending Dispatch recovery task with target driver context'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.decision_log dl
@@ -108,7 +111,7 @@ BEGIN
     'Flat tire; dispatch handoff needed',
     v_key
   );
-  PERFORM is(v_resp2->>'dispatch_task_id', v_task_id::text, 'Mobile V2 reassign replay returns same Dispatch task');
+  RETURN NEXT is(v_resp2->>'dispatch_task_id', v_task_id::text, 'Mobile V2 reassign replay returns same Dispatch task');
 
   INSERT INTO public.route_stop_reassignment_events (
     id,
@@ -135,12 +138,12 @@ BEGIN
     jsonb_build_object('target_assignment', jsonb_build_object('driver_user_id', v_target_driver))
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT t.status FROM public.tasks t WHERE t.id = v_task_id),
     'completed',
     'Canonical reassignment event completes pending Mobile V2 Dispatch task'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.task_events te
@@ -154,7 +157,10 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
   PERFORM set_config('request.jwt.claims', '', true);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT has_trigger(
   'public',

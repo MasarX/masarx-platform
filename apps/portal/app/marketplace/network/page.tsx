@@ -1,3 +1,4 @@
+import { createUiTranslator } from "@masarx/ui";
 import { ResourcePage } from "../../_components/resource-page";
 import { withPortalConfig } from "../../app-context";
 
@@ -13,6 +14,6 @@ export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) =
     appBasePath={appBasePath}
     baseHref={`${appBasePath}/marketplace/network`}
     testIdPrefix="portal-marketplace-network"
-    description="Manage the tenant network, freelancer profiles, and curated supply visibility."
+    description={createUiTranslator("ui.marketplace.indexPages")("portalNetwork")}
   />
 ));

@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { canonicalStorageKey, extractToken, isStorageBucketId, parseRequestBody, parseStorageObjectUrl, readEnv } from "../_shared/mod.mjs";
 import { buildCorsHeaders, withCorsJson } from "../_shared/cors.mjs";
+import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -25,6 +26,7 @@ type WorkflowOutputStatus = {
 };
 
 const SUPABASE_URL = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
+const PUBLIC_SUPABASE_URL = readEnv("EDGE_PUBLIC_SUPABASE_URL");
 const SUPABASE_ANON_KEY = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
 const SUPABASE_SERVICE_ROLE_KEY = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", [
   "SUPABASE_SERVICE_ROLE_KEY",
@@ -38,6 +40,9 @@ const DEFAULT_EXPIRES_SECONDS = Number.parseInt(
   readEnv("LABEL_DOWNLOAD_EXPIRES_SECONDS", ["LABEL_SIGNED_URL_EXPIRES_SECONDS"]),
   10,
 );
+
+const publicStorageUrl = (signedUrl: string) =>
+  projectSignedStorageUrlForResponse(signedUrl, SUPABASE_URL, PUBLIC_SUPABASE_URL);
 
 const parsePositiveInt = (value: number, fallback: number) => {
   if (!Number.isFinite(value) || value <= 0) return fallback;
@@ -188,7 +193,7 @@ Deno.serve(async (req: Request) => {
     }
 
     return withCorsJson(200, {
-      url: signedUrl,
+      url: publicStorageUrl(signedUrl),
       expires_at: signedRecord?.expires_at ?? signedRecord?.expiration ?? null,
     }, corsHeaders);
   }
@@ -245,7 +250,7 @@ Deno.serve(async (req: Request) => {
     }
 
     return withCorsJson(200, {
-      url: signedUrl,
+      url: publicStorageUrl(signedUrl),
       expires_at: signedRecord?.expires_at ?? signedRecord?.expiration ?? null,
       file_name: getString(podAssetRecord?.file_name) || null,
       mime_type: getString(podAssetRecord?.mime_type) || null,
@@ -329,7 +334,7 @@ Deno.serve(async (req: Request) => {
   }
 
   return withCorsJson(200, {
-    url: urlValue,
+    url: publicStorageUrl(urlValue),
     expires_at: signedRecord?.expires_at ?? signedRecord?.expiration ?? null,
   }, corsHeaders);
 });

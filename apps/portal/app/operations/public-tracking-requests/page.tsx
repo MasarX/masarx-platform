@@ -1,3 +1,4 @@
+import { createUiTranslator } from "@masarx/ui";
 import { CustomerShipmentChangesPage } from "../../_components/customer-shipment-changes-page";
 import { withPortalConfig } from "../../app-context";
 
@@ -12,7 +13,7 @@ export default withPortalConfig<PageProps>(({ appBasePath, appKey }, { searchPar
     searchParams={searchParams}
     baseHref={`${appBasePath}/operations/public-tracking-requests`}
     defaultOutcome="pending_review"
-    description="Review customer shipment changes that still need an operator decision."
+    description={createUiTranslator("ui.customerShipmentChanges")("pendingReviewDescription")}
     testIdPrefix="portal-public-tracking-requests"
   />
 ));

@@ -11,7 +11,10 @@ SELECT has_function(
   'canonical shipment-box label merge helper exists'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -111,10 +114,10 @@ BEGIN
     NULL
   );
 
-  PERFORM is((SELECT count(*)::int FROM public.labels WHERE shipment_id = v_shipment_one), 1, 'legacy tracking-only label is repaired in place for one-box shipment');
-  PERFORM is((SELECT barcode FROM public.labels WHERE id = v_legacy_label AND shipment_id = v_shipment_one), 'PGBXONE001:1', 'legacy label row is moved to canonical box barcode');
-  PERFORM is((SELECT label_id::text FROM public.label_jobs WHERE id = v_job_one), v_legacy_label::text, 'completed job points at repaired stable label identity');
-  PERFORM is((SELECT count(*)::int FROM public.label_versions WHERE shipment_id = v_shipment_one AND barcode <> 'PGBXONE001:1'), 0, 'label versions are normalized to box barcode');
+  RETURN NEXT is((SELECT count(*)::int FROM public.labels WHERE shipment_id = v_shipment_one), 1, 'legacy tracking-only label is repaired in place for one-box shipment');
+  RETURN NEXT is((SELECT barcode FROM public.labels WHERE id = v_legacy_label AND shipment_id = v_shipment_one), 'PGBXONE001:1', 'legacy label row is moved to canonical box barcode');
+  RETURN NEXT is((SELECT label_id::text FROM public.label_jobs WHERE id = v_job_one), v_legacy_label::text, 'completed job points at repaired stable label identity');
+  RETURN NEXT is((SELECT count(*)::int FROM public.label_versions WHERE shipment_id = v_shipment_one AND barcode <> 'PGBXONE001:1'), 0, 'label versions are normalized to box barcode');
 
   INSERT INTO labels (
     id, shipment_id, organization_id, client_id, label_type, barcode, barcode_format,
@@ -148,12 +151,12 @@ BEGIN
     NULL
   );
 
-  PERFORM is((SELECT count(*)::int FROM public.labels WHERE shipment_id = v_shipment_two), 1, 'duplicate tracking-only label is merged into canonical box label');
-  PERFORM is((SELECT id::text FROM public.labels WHERE shipment_id = v_shipment_two), v_canonical_label::text, 'canonical box label row is retained');
-  PERFORM is((SELECT count(*)::int FROM public.label_versions WHERE label_id = v_canonical_label AND version_status = 'active'), 1, 'merged label lineage keeps exactly one active version');
-  PERFORM is((SELECT label_id::text FROM public.label_jobs WHERE id = v_job_two), v_canonical_label::text, 'reprint job points at canonical box label after merge');
-  PERFORM is((SELECT count(*)::int FROM public.label_versions WHERE shipment_id = v_shipment_two AND barcode <> 'PGBXTWO001:1'), 0, 'merged versions are normalized to canonical box barcode');
-  PERFORM ok(NOT EXISTS (SELECT 1 FROM public.labels WHERE shipment_id = v_shipment_two AND barcode = 'PGBXTWO001'), 'base tracking label identity is removed after merge');
+  RETURN NEXT is((SELECT count(*)::int FROM public.labels WHERE shipment_id = v_shipment_two), 1, 'duplicate tracking-only label is merged into canonical box label');
+  RETURN NEXT is((SELECT id::text FROM public.labels WHERE shipment_id = v_shipment_two), v_canonical_label::text, 'canonical box label row is retained');
+  RETURN NEXT is((SELECT count(*)::int FROM public.label_versions WHERE label_id = v_canonical_label AND version_status = 'active'), 1, 'merged label lineage keeps exactly one active version');
+  RETURN NEXT is((SELECT label_id::text FROM public.label_jobs WHERE id = v_job_two), v_canonical_label::text, 'reprint job points at canonical box label after merge');
+  RETURN NEXT is((SELECT count(*)::int FROM public.label_versions WHERE shipment_id = v_shipment_two AND barcode <> 'PGBXTWO001:1'), 0, 'merged versions are normalized to canonical box barcode');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.labels WHERE shipment_id = v_shipment_two AND barcode = 'PGBXTWO001'), 'base tracking label identity is removed after merge');
 
   INSERT INTO labels (
     id, shipment_id, organization_id, client_id, label_type, barcode, barcode_format,
@@ -187,10 +190,10 @@ BEGIN
     NULL
   );
 
-  PERFORM is((SELECT count(*)::int FROM public.labels WHERE shipment_id = v_shipment_direct), 1, 'direct shipment completion keeps one stable label identity for one-box shipment');
-  PERFORM is((SELECT id::text FROM public.labels WHERE shipment_id = v_shipment_direct), v_canonical_direct_label::text, 'direct shipment completion reuses canonical box label row');
-  PERFORM is((SELECT barcode FROM public.labels WHERE shipment_id = v_shipment_direct), 'PGBXDIR001:1', 'direct shipment completion resolves renderer base barcode to box barcode');
-  PERFORM ok(NOT EXISTS (SELECT 1 FROM public.labels WHERE shipment_id = v_shipment_direct AND barcode = 'PGBXDIR001'), 'direct shipment completion does not create base tracking label identity');
+  RETURN NEXT is((SELECT count(*)::int FROM public.labels WHERE shipment_id = v_shipment_direct), 1, 'direct shipment completion keeps one stable label identity for one-box shipment');
+  RETURN NEXT is((SELECT id::text FROM public.labels WHERE shipment_id = v_shipment_direct), v_canonical_direct_label::text, 'direct shipment completion reuses canonical box label row');
+  RETURN NEXT is((SELECT barcode FROM public.labels WHERE shipment_id = v_shipment_direct), 'PGBXDIR001:1', 'direct shipment completion resolves renderer base barcode to box barcode');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.labels WHERE shipment_id = v_shipment_direct AND barcode = 'PGBXDIR001'), 'direct shipment completion does not create base tracking label identity');
 
   INSERT INTO label_jobs (
     id, organization_id, client_id, shipment_id, label_type, template_id, template_version,
@@ -212,13 +215,16 @@ BEGIN
       jsonb_build_object('barcode', 'PGBXMUL001', 'engine', 'pgtap'),
       NULL
     );
-    PERFORM ok(FALSE, 'multi-box completion without shipment_box_id fails closed');
+    RETURN NEXT ok(FALSE, 'multi-box completion without shipment_box_id fails closed');
   EXCEPTION WHEN OTHERS THEN
-    PERFORM ok(SQLERRM LIKE '%requires shipment_box_id%', 'multi-box completion without shipment_box_id fails closed');
+    RETURN NEXT ok(SQLERRM LIKE '%requires shipment_box_id%', 'multi-box completion without shipment_box_id fails closed');
   END;
 
-  PERFORM is((SELECT status FROM public.label_jobs WHERE id = v_job_multi), 'in_progress', 'multi-box failed completion does not mark job succeeded');
-END $$;
+  RETURN NEXT is((SELECT status FROM public.label_jobs WHERE id = v_job_multi), 'in_progress', 'multi-box failed completion does not mark job succeeded');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -59,7 +59,10 @@ SELECT ok(
 );
 
 -- 7) Projection: template + steps + active run resolves counters through the view.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_template UUID := '00000000-0000-0000-0000-00000022b001';
   v_step1   UUID := '00000000-0000-0000-0000-00000022b002';
@@ -108,7 +111,7 @@ BEGIN
     FROM public.v_workflow_template_directory
    WHERE id = v_template;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_step_count = 2
       AND v_active_run_count = 1
       AND v_total_run_count = 1
@@ -119,8 +122,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) is_published = FALSE when status='active' but published_at IS NULL.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_template UUID := '00000000-0000-0000-0000-00000022b011';
   v_is_published BOOLEAN;
@@ -140,12 +148,14 @@ BEGIN
     FROM public.v_workflow_template_directory
    WHERE id = v_template;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_is_published = FALSE,
     'v_workflow_template_directory.is_published = FALSE when published_at IS NULL even if status=active'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;
