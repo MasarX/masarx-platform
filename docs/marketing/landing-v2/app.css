@@ -402,6 +402,7 @@ html.js[data-motion="on"] .reveal.is-focus-revealed {
   opacity: 1;
   transform: none;
   transition: none;
+  animation: none;
 }
 
 /* --- Hero --- */
@@ -527,6 +528,7 @@ html.js[data-motion="on"] .hero.is-inview .hero-ctas a:focus,
 html.js[data-motion="on"] .hero.is-inview .hero-ctas a:focus-visible {
   opacity: 1;
   transform: none;
+  transition: none;
   animation: none;
 }
 
@@ -721,6 +723,7 @@ html.js[data-motion="on"] .reveal:focus-within .compare-card,
 html.js[data-motion="on"] .reveal.is-focus-revealed .compare-card {
   opacity: 1;
   transform: none;
+  transition: none;
   animation: none;
 }
 
@@ -815,6 +818,7 @@ html.js[data-motion="on"] .reveal:focus-within .step-card,
 html.js[data-motion="on"] .reveal.is-focus-revealed .step-card {
   opacity: 1;
   transform: none;
+  transition: none;
   animation: none;
 }
 
@@ -890,6 +894,7 @@ html.js[data-motion="on"] .reveal:focus-within .cap-card,
 html.js[data-motion="on"] .reveal.is-focus-revealed .cap-card {
   opacity: 1;
   transform: none;
+  transition: none;
   animation: none;
 }
 
@@ -911,6 +916,7 @@ html.js[data-motion="on"] .section.reveal:focus-within .grid-2 .card,
 html.js[data-motion="on"] .section.reveal.is-focus-revealed .grid-2 .card {
   opacity: 1;
   transform: none;
+  transition: none;
   animation: none;
 }
 
@@ -1136,6 +1142,11 @@ html.js[data-motion="on"] .step-connector::after {
 }
 html.js[data-motion="on"] .step-connector.is-connector-drawn::after {
   background-size: 100% 100%;
+}
+html.js[data-motion="on"] .reveal:focus-within .step-connector::after,
+html.js[data-motion="on"] .reveal.is-focus-revealed .step-connector::after {
+  background-size: 100% 100%;
+  transition: none;
 }
 
 /* --- Typewriter lifecycle replay (C7) --- */

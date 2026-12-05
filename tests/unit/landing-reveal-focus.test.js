@@ -213,6 +213,7 @@ describe('landing reveal sections on keyboard focus (#1888)', () => {
     expect(focusWithinMatch[1]).toMatch(/opacity:\s*1\b/);
     expect(focusWithinMatch[1]).toMatch(/transform:\s*none\b/);
     expect(focusWithinMatch[1]).toMatch(/transition:\s*none\b/);
+    expect(focusWithinMatch[1]).toMatch(/animation:\s*none\b/);
 
     for (const pattern of [
       /html\.js\[data-motion="on"\]\s+\.hero\.is-inview\s+\.hero-ctas\s+a:focus[\s\S]*?\{([^}]*)\}/,
@@ -225,6 +226,7 @@ describe('landing reveal sections on keyboard focus (#1888)', () => {
       expect(match).not.toBeNull();
       expect(match[1]).toMatch(/opacity:\s*1\b/);
       expect(match[1]).toMatch(/transform:\s*none\b/);
+      expect(match[1]).toMatch(/transition:\s*none\b/);
       expect(match[1]).toMatch(/animation:\s*none\b/);
     }
 
