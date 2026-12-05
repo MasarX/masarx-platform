@@ -6,7 +6,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(10);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -82,7 +85,7 @@ BEGIN
   );
 
   v_before := api.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_before) AS item(row)
@@ -94,7 +97,7 @@ BEGIN
   v_resp := api.submit_fieldops_hold_decision_v1(v_hold, 'reinduct', NULL, v_idem);
   v_after := api.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_resp->>'ok')::boolean
     AND v_resp->>'state' = 'reinduct'
     AND v_resp->>'hold_status' = 'resolved'
@@ -102,7 +105,7 @@ BEGIN
     'submit_fieldops_hold_decision_v1 returns resolved readback metadata'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_after) AS item(row)
@@ -113,7 +116,7 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.shipment_holds h
@@ -127,7 +130,7 @@ BEGIN
     'shipment_holds carries canonical resolved status and decision metadata'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.decision_log d
@@ -143,7 +146,7 @@ BEGIN
 
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT api.submit_fieldops_hold_decision_v1(%L::uuid, %L, NULL, %L::uuid)',
       v_hold,
@@ -164,7 +167,7 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_discard_resp->>'hold_status' = 'discarded'
     AND EXISTS (
       SELECT 1
@@ -178,7 +181,7 @@ BEGIN
 
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT api.submit_fieldops_hold_decision_v1(%L::uuid, %L, NULL, %L::uuid)',
       gen_random_uuid(),
@@ -190,18 +193,21 @@ BEGIN
     'unknown or cross-tenant hold is denied'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     has_function_privilege('authenticated', 'api.submit_fieldops_hold_decision_v1(uuid,text,text,uuid)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'api.submit_fieldops_hold_decision_v1(uuid,text,text,uuid)', 'EXECUTE'),
     'api.submit_fieldops_hold_decision_v1 grants authenticated only'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     has_function_privilege('authenticated', 'api.resolve_fieldops_hold_v1(text,jsonb)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'api.resolve_fieldops_hold_v1(text,jsonb)', 'EXECUTE'),
     'api.resolve_fieldops_hold_v1 grants authenticated only'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

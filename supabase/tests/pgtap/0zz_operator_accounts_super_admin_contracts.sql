@@ -57,7 +57,10 @@ SELECT ok(
   'lookup metadata pins super_admin default_scope_type=platform'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -105,9 +108,12 @@ BEGIN
     'super_admin'
   );
 
-  PERFORM ok(v_allowed IS TRUE, 'super_admin resolves organizations.write through wildcard capability');
-  PERFORM ok(COALESCE(v_caps, ARRAY[]::text[]) @> ARRAY['*']::text[], 'super_admin capability set contains "*"');
-END $$;
+  RETURN NEXT ok(v_allowed IS TRUE, 'super_admin resolves organizations.write through wildcard capability');
+  RETURN NEXT ok(COALESCE(v_caps, ARRAY[]::text[]) @> ARRAY['*']::text[], 'super_admin capability set contains "*"');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT ok(
   EXISTS (

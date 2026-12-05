@@ -5,7 +5,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(5);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_one UUID := gen_random_uuid();
   v_org_two UUID := gen_random_uuid();
@@ -41,7 +44,7 @@ BEGIN
       NULL
     );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
         FROM public.settings s
@@ -58,17 +61,17 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE authenticated';
   v_result := public.ui_list_resource_v1('organizations', '{}'::jsonb, 100, 0, NULL);
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT count(*)::INT FROM jsonb_array_elements(COALESCE(v_result->'items', '[]'::jsonb))),
     1,
     'tenant-scoped ui_list_resource_v1(organizations) returns one organization'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT count(*)::INT FROM jsonb_array_elements(COALESCE(v_result->'items', '[]'::jsonb)) AS item WHERE item->>'id' = v_org_one::text),
     1,
     'tenant-scoped organizations list contains the caller organization'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT count(*)::INT FROM jsonb_array_elements(COALESCE(v_result->'items', '[]'::jsonb)) AS item WHERE item->>'id' = v_org_two::text),
     0,
     'tenant-scoped organizations list excludes other organizations'
@@ -78,7 +81,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_platform_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   v_result := public.ui_list_resource_v1('organizations', '{}'::jsonb, 100, 0, NULL);
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(COALESCE(v_result->'items', '[]'::jsonb)) AS item
@@ -92,7 +95,10 @@ BEGIN
     'platform-scoped organizations list still includes multiple organizations'
   );
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

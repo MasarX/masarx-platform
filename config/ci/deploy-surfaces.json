@@ -1513,6 +1513,21 @@
         "propagates_to_surface_ids": []
       },
       {
+        "impact_id": "load-performance",
+        "display_name": "Hosted load performance",
+        "impact_tags": ["load_performance"],
+        "include_re": [
+          "^tests/load/",
+          "^scripts/qa/run-load-test\\.js$",
+          "^scripts/ci-hosted/load-performance\\.cjs$",
+          "^config/ci/load-performance\\.json$",
+          "^\\.github/workflows/load-performance\\.yml$"
+        ],
+        "exclude_re": [],
+        "required_suites": ["load_performance"],
+        "propagates_to_surface_ids": []
+      },
+      {
         "impact_id": "shared_client_runtime",
         "display_name": "Shared client runtime fanout",
         "impact_tags": [

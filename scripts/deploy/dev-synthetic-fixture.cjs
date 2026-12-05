@@ -2,6 +2,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const supabase = require('../ops/workspace/supabase-api');
+const { primarySessionPoolerHost } = require('../utils/supabase-pooler');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { decodeJwtPayload } = require('../utils/jwt');
 const { stagingTarget } = require('./stg-database.cjs');
@@ -208,13 +209,11 @@ async function withDevFixture(env, options, use) {
   const serviceKey = keyFor('service_role');
   const poolers = await jsonRequest(`${management}/config/database/pooler`, managementHeaders, exit.database)
     .catch(() => { throw new FixtureError(exit.database, 'pooler-api'); });
-  requireFixture(Array.isArray(poolers), exit.database, 'pooler-config');
-  const primary = poolers.filter((pooler) => pooler?.database_type === 'PRIMARY');
-  requireFixture(primary.length === 1 && supabase.isCanonicalSupabasePoolerHost(primary[0].db_host),
-    exit.database, 'pooler-config');
+  const poolerHost = primarySessionPoolerHost(poolers);
+  requireFixture(poolerHost, exit.database, 'pooler-config');
   const { Client } = require('pg');
   const db = new Client({
-    host: primary[0].db_host, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
+    host: poolerHost, port: 5432, database: 'postgres', user: `postgres.${projectRef}`,
     password: env.SUPABASE_DB_PASSWORD, connectionTimeoutMillis: 8000, query_timeout: 25_000,
     ssl: { ca: readFileSync(join(__dirname, '../../config/certs/supabase-prod-ca-2021.crt')), rejectUnauthorized: true },
   });
