@@ -18,12 +18,15 @@ import {
   useLabelDesignDrafts,
   useLabelRendererReadiness,
   useRecordLabelPrinterCertification,
+  useResource,
   useResourceList,
   useRequestTargetLabel,
   useReprintLabel,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { readLegacyResourceFocus } from '@/lib/legacy-routes';
+import { useUrlSource } from '@/lib/url-params';
 import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow, resolve_resource_download_url_v1 } from '@/lib/api';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
@@ -1285,7 +1288,18 @@ export function LabelsModule() {
   const drawer = useDrawer();
   const modal = useModal();
 
-  const jobsQuery = useResourceList<LabelJob>('label_jobs', undefined, { enabled: canRead });
+  const urlSource = useUrlSource();
+  const searchParams = new URLSearchParams(urlSource.search ?? '');
+  const legacyFocus = readLegacyResourceFocus(searchParams, '/platform/labels');
+  const jobId = legacyFocus?.resource === 'label_jobs' ? legacyFocus.id : undefined;
+  const labelId = legacyFocus?.resource === 'labels' ? legacyFocus.id : undefined;
+  const jobsListQuery = useResourceList<LabelJob>(
+    'label_jobs',
+    labelId ? { filter: { label_id: labelId } } : undefined,
+    { enabled: canRead && !jobId },
+  );
+  const focusedJobQuery = useResource<LabelJob>('label_jobs', canRead ? jobId : undefined);
+  const jobsQuery = jobId ? focusedJobQuery : jobsListQuery;
   const labelsQuery = useResourceList<ShipmentLabelRow>('labels', undefined, { enabled: canRead });
   const labelTypesQuery = useResourceList<LookupValueRegistryRow>('lookup_values', {
     filter: { category: 'label_type', status: 'active' },
@@ -1378,7 +1392,10 @@ export function LabelsModule() {
     };
   }, [artifactsQuery.refetch, directoryQuery.refetch, jobsQuery.refetch, labelsQuery.refetch]);
 
-  const jobs = useMemo(() => jobsQuery.data?.rows ?? [], [jobsQuery.data]);
+  const jobs = useMemo(() => {
+    if (!jobId) return jobsListQuery.data?.rows ?? [];
+    return focusedJobQuery.data ? [focusedJobQuery.data] : [];
+  }, [focusedJobQuery.data, jobId, jobsListQuery.data]);
   const labels = useMemo(() => labelsQuery.data?.rows ?? [], [labelsQuery.data]);
   const routeRuns = useMemo(() => routeRunsQuery.data?.rows ?? [], [routeRunsQuery.data]);
   const warehouseTransfers = useMemo(() => warehouseTransfersQuery.data?.rows ?? [], [warehouseTransfersQuery.data]);
