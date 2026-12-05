@@ -51,6 +51,8 @@ export interface MobileV2RouteStop {
   readonly customer: string;
   readonly address: string;
   readonly sla: string;
+  readonly etaTimestamp?: number | null;
+  readonly etaLocalHour?: number | null;
   readonly status: MobileV2RouteStopStatus;
   readonly cod: number;
   /** #600: the stop's COD currency (live `meta.cod_currency`); fixtures omit it and use the route currency. */

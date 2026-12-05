@@ -15,7 +15,10 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_view_count INT;
 BEGIN
@@ -36,9 +39,11 @@ BEGIN
 
   -- One assertion per public view + one for the "no public view exists
   -- without security_invoker=true" aggregate check.
-  PERFORM plan(v_view_count + 1);
-END
+  RETURN NEXT plan(v_view_count + 1);
+END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 CREATE OR REPLACE FUNCTION test_w42_public_views_security_invoker()
 RETURNS SETOF TEXT

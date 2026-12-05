@@ -7,6 +7,7 @@ import { z } from "zod";
 import { getUiDefaults } from "@masarx/config";
 import { useTranslations } from "next-intl";
 import { Button } from "./button";
+import { classifySignInError } from "./auth-errors";
 import { AuthMfa } from "./auth-mfa";
 import { Form, FormField, useZodForm } from "./form";
 import { Input } from "./input";
@@ -166,6 +167,16 @@ export function AuthSignIn({
     status !== "loading" &&
     hasEmail &&
     (method !== "password" || hasPassword);
+  // A disabled Sign in says which field it waits for (#427); while loading, the button label says why.
+  const submitReason =
+    status === "loading"
+      ? null
+      : !hasEmail
+        ? t("submitReason.email")
+        : method === "password" && !hasPassword
+          ? t("submitReason.password")
+          : null;
+  const submitReasonId = `${testIdPrefix}-sign-in-submit-reason`;
   const isMountedRef = React.useRef(false);
   const signInRootRef = React.useRef<HTMLDivElement>(null);
 
@@ -205,7 +216,9 @@ export function AuthSignIn({
 
     const setFailure = (error: unknown) => {
       nextStatus = "error";
-      nextMessage = formatUiError(error, t("errors.signInFailed"));
+      // Catalog copy by the auth error's code (#427): only a wrong email or password asks the user to check them.
+      const failure = classifySignInError(error);
+      nextMessage = formatUiError(error, t(failure === "other" ? "errors.signInFailed" : `failure.${failure}`));
       reportClientError(
         error instanceof Error ? error : new Error(getUiErrorMessage(error) ?? t("errors.signInFailed")),
         {
@@ -343,7 +356,7 @@ export function AuthSignIn({
                 {resolvedMethods.map((option) => (
                   <label
                     key={option}
-                    className="flex items-center gap-2 rounded-full border border-ui-border bg-ui-surface/70 px-3 py-1 text-xs"
+                    className="flex min-h-[44px] items-center gap-2 rounded-full border border-ui-border bg-ui-surface/70 px-3 py-1 text-xs"
                   >
                     <RadioGroupItem
                       name="method"
@@ -391,7 +404,11 @@ export function AuthSignIn({
             />
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={!canSubmit}>
+            <Button
+              type="submit"
+              disabled={!canSubmit}
+              aria-describedby={submitReason ? submitReasonId : undefined}
+            >
               {status === "loading" ? t("submitting") : t("submit")}
             </Button>
             <span className="text-xs text-ui-muted">
@@ -400,6 +417,11 @@ export function AuthSignIn({
                 : t("magicLinkHint")}
             </span>
           </div>
+          {submitReason ? (
+            <p id={submitReasonId} className="text-xs text-ui-muted">
+              {submitReason}
+            </p>
+          ) : null}
           {message ? (
             <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm">
               {message}

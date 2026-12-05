@@ -6,7 +6,8 @@ const { randomUUID } = require('crypto');
 const { spawnSync } = require('child_process');
 const { Client } = require('pg');
 const { PDFDocument, StandardFonts } = require('pdf-lib');
-const fontkit = require('@pdf-lib/fontkit');
+const { create } = require('fontkit');
+const { createPdfFontkit } = require('../../supabase/functions/_shared/pdf-fontkit.mjs');
 const { createClient } = require('@supabase/supabase-js');
 const { loadEnv } = require('../utils/load-env');
 const { overlaps, leftFromAlign, blockBox } = require('../render/layout-sim');
@@ -382,7 +383,7 @@ const main = async () => {
       }
       await pg.query('COMMIT');
 
-      pdfDoc.registerFontkit(fontkit);
+      pdfDoc.registerFontkit(createPdfFontkit(create));
       arabicFonts = {
         regular: await pdfDoc.embedFont(regularBytes, { subset: true }),
         bold: await pdfDoc.embedFont(boldBytes, { subset: true }),

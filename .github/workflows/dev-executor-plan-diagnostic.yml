@@ -4,11 +4,18 @@ name: DEV executor plan diagnostic
   workflow_dispatch:
     inputs:
       mode:
-        description: DEV catalog diagnostic
+        description: DEV diagnostic
         type: choice
         required: true
         default: executor-plan
-        options: [executor-plan, find-extent-acl, extension-public-acl]
+        options: [executor-plan, find-extent-acl, extension-public-acl, outbound-wake-readback]
+      probe_run_id:
+        description: DEV outbound probe run ID for outbound-wake-readback
+        type: number
+      probe_run_attempt:
+        description: DEV outbound probe run attempt for outbound-wake-readback
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -34,23 +41,29 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Read the selected DEV catalog diagnostic
+      - name: Read the selected DEV diagnostic
         shell: bash
         env:
           DIAGNOSTIC_MODE: ${{ inputs.mode }}
+          PROBE_RUN_ID: ${{ inputs.probe_run_id }}
+          PROBE_RUN_ATTEMPT: ${{ inputs.probe_run_attempt }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
           set -euo pipefail
           case "$DIAGNOSTIC_MODE" in
-            executor-plan|find-extent-acl|extension-public-acl) ;;
+            executor-plan|find-extent-acl|extension-public-acl|outbound-wake-readback) ;;
             *) exit 1 ;;
           esac
           unreadable() {
             printf '%s=UNREADABLE reason=%s\n' "${DIAGNOSTIC_MODE//-/_}" "$1" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           }
+          if [[ "$DIAGNOSTIC_MODE" == outbound-wake-readback ]] &&
+             [[ ! "$PROBE_RUN_ID" =~ ^[1-9][0-9]*$ || ! "$PROBE_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            unreadable probe-run
+          fi
           [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z]{20}$ && -n "$SUPABASE_ACCESS_TOKEN" && -n "$PGPASSWORD" ]] || unreadable configuration
           printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
           pooler="$(
@@ -69,6 +82,15 @@ jobs:
               PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 \
               timeout 20s psql -X -w -A -q -t -v ON_ERROR_STOP=1 "$@" 2>/dev/null
           }
+          if [[ "$DIAGNOSTIC_MODE" == outbound-wake-readback ]]; then
+            readout="$(read_catalog -v "probe_run=$PROBE_RUN_ID-$PROBE_RUN_ATTEMPT" \
+              -c "BEGIN READ ONLY; SET LOCAL statement_timeout = '8s'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE 'UTC';" \
+              -f scripts/deploy/dev-outbound-wake-readback.sql \
+              -c 'ROLLBACK;' -c '\echo :outbound_wake_readback_report')" || unreadable catalog-query
+            readout="$(jq -sce -f scripts/deploy/dev-outbound-wake-readback.jq <<< "$readout" 2>/dev/null)" || unreadable evidence-format
+            printf '%s\n' "$readout" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [[ "$DIAGNOSTIC_MODE" == find-extent-acl ]]; then
             acl="$(read_catalog -f scripts/deploy/dev-find-extent-acl.sql)" || unreadable catalog-query
             acl="$(jq -sce 'select(length == 1) | .[0] | select(

@@ -123,20 +123,20 @@ function reportScheduledFailure(file, jobs, issues) {
   const mock = [
     'gh() {',
     '  case "${4:-}" in',
-    '    repos/*/actions/runs/*/attempts/*/jobs*) printf "%s\\n" "$JOBS" ;;',
+    '    repos/*/actions/runs/*/attempts/*/jobs*) [[ "$JOBS_READ_FAILS" == false ]] && printf "%s\\n" "$JOBS" ;;',
     '    repos/*/issues?state=open*) printf "%s\\n" "$ISSUES" ;;',
     '    *) printf "%s\\n" "$@" ;;',
     '  esac',
     '}',
   ].join('\n');
-  return spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nsource scripts/ci-hosted/report-workflow-bug.sh nightly`], {
+  return spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
     cwd: root, encoding: 'utf8',
     env: {
       ...process.env,
       GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'example/repo',
       RUN_ID: '17', RUN_ATTEMPT: '2', RUN_CREATED_AT: '2026-01-01T02:17:00Z',
       WORKFLOW_RUN_PATH: file,
-      JOBS: JSON.stringify([jobs]), ISSUES: JSON.stringify([issues]),
+      JOBS: JSON.stringify([jobs]), JOBS_READ_FAILS: String(jobs === undefined), ISSUES: JSON.stringify([issues]),
     },
   });
 }
@@ -163,6 +163,23 @@ test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a boun
   expect(result.stdout).toContain('`Job #92` (timed_out)');
   expect(result.stdout).not.toMatch(/example\.invalid|Skipped job/);
   expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
+});
+
+test.each([
+  ['nightly', 'the jobs read fails', 'Nightly full suite failed', '<!-- masarx-nightly-full-suite-failure -->', undefined],
+  ['renderer-upgrade-rehearsal', 'the jobs read fails', 'Renderer upgrade rehearsal failed',
+    '<!-- masarx-renderer-upgrade-rehearsal-failure -->', undefined],
+  ['nightly', 'job details are malformed', 'Nightly full suite failed',
+    '<!-- masarx-nightly-full-suite-failure -->', { jobs: ['invalid-job'] }],
+])('reports %s when %s', (file, _scenario, title, marker, jobs) => {
+  const result = reportScheduledFailure(`.github/workflows/${file}.yml`, jobs, []);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/example/repo/issues\n');
+  expect(result.stdout).toContain(`title=${title}`);
+  expect(result.stdout).toContain(marker);
+  expect(result.stdout).toContain('Date: 2026-01-01 UTC');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
 });
 
 test.each([[false, '/issues'], [true, '/issues/91/comments']])('reports a scheduled renderer rehearsal failure (existing: %s)', (exists, endpoint) => {
