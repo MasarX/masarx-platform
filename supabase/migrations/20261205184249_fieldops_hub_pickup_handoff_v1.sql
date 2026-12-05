@@ -164,8 +164,9 @@ REVOKE ALL ON FUNCTION public.fieldops_hub_pickup_ready_v1(public.shipments, uui
 GRANT EXECUTE ON FUNCTION public.fieldops_hub_pickup_ready_v1(public.shipments, uuid) TO postgres;
 
 -- Each caller holds the shipment lock before enqueueing or replacing a challenge.
+-- The shared JSON renderer resolves its recursive calls and path helper in public.
 CREATE FUNCTION public.fieldops_hub_pickup_enqueue_v1(p_shipment public.shipments, p_branch uuid, p_scan uuid)
-RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp
+RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, public, pg_temp
 AS $function$
 DECLARE
   v_previous public.fieldops_hub_pickups%ROWTYPE;
@@ -480,7 +481,6 @@ BEGIN
     'method', COALESCE(upper(v_dispatch->>'method'), upper(v_spec->>'method'), 'POST'),
     'headers', v_spec->'headers',
     'body', COALESCE(v_dispatch->'body', v_spec->'body', '{}'::jsonb),
-    'sensitive_recipient_message', COALESCE(v_job.context->>'source' = 'fieldops_hub_pickup', false),
     'timeout_seconds', COALESCE(
       NULLIF(v_dispatch->>'timeout_seconds', '')::INT,
       NULLIF(v_spec->>'timeout_seconds', '')::INT,
@@ -489,6 +489,9 @@ BEGIN
   ) || CASE WHEN v_spec->>'url' COLLATE "C" ~* '^http://' THEN
     jsonb_build_object('http_allowed_host',
       substring(lower((v_spec->>'url') COLLATE "C") FROM '^http://([a-z0-9.-]+)'))
+  ELSE '{}'::jsonb END
+  || CASE WHEN v_job.context->>'source' = 'fieldops_hub_pickup' THEN
+    jsonb_build_object('sensitive_recipient_message', true)
   ELSE '{}'::jsonb END;
 END;
 $function$;

@@ -206,7 +206,7 @@ BEGIN
   END LOOP;
   RETURN NEXT is(cardinality(array_remove(v_codes,NULL)), 4, 'Dispatch renders the issued six-digit codes');
   UPDATE public.fieldops_hub_pickups SET expires_at = statement_timestamp() - interval '1 second' WHERE id = v_ids[3];
-  UPDATE public.shipments SET status = 'canceled' WHERE (id,client_id) = (v_shipments[4],v_client);
+  UPDATE public.shipments SET status = 'cancelled' WHERE (id,client_id) = (v_shipments[4],v_client);
   RETURN NEXT ok(EXISTS (SELECT 1 FROM api.return_to_branch_shipments_v1
     WHERE shipment_id = v_shipments[1] AND client_id = v_client), 'Active pickup is present in the branch projection before release');
 

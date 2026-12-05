@@ -1,11 +1,19 @@
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, status)
+SELECT ld.id, 'fieldops_hub_pickup_code_reissue', 'FieldOps hub pickup code reissue',
+  'Manual pickup code issuance, replacement and recovery decisions.', 9310, FALSE, 'active'
+FROM public.lookup_definitions ld
+WHERE ld.category = 'decision_category'
+ON CONFLICT (lookup_definition_id, value) DO NOTHING;
+
 -- Callers hold the shipment lock before recording intake or replacing a challenge.
+-- The shared JSON renderer resolves its recursive calls and path helper in public.
 CREATE OR REPLACE FUNCTION public.fieldops_hub_pickup_enqueue_v2(
   p_shipment public.shipments, p_branch uuid, p_scan uuid, p_issue_allowed boolean, p_replace boolean
 )
-RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp
+RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, public, pg_temp
 AS $function$
 DECLARE
   v_previous public.fieldops_hub_pickups%ROWTYPE;
