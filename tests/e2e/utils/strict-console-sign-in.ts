@@ -6,7 +6,7 @@ import { findSupabaseSessionIdentity } from "./auth-session";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./base-urls";
 
 export const CONSOLE_AUTH_GATE = "console-auth-required";
-export const CONSOLE_SIGNED_IN_SHELL = "ui-context-strip-sign-out";
+export const CONSOLE_SIGNED_IN_SHELL = "console-app-shell-account-open";
 
 type SweepRole = keyof typeof sweepRoles;
 const portalAccounts = { rows: "sender_user", "other-rows": "sender_user_other", empty: "sender_user_empty" } as const;
@@ -147,7 +147,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
       failure = "SIGN_IN_FAILED/SHELL_NOT_READY";
       await Promise.all([
         gate.waitFor({ state: "detached", timeout }),
-        page.getByTestId(CONSOLE_SIGNED_IN_SHELL).waitFor({ state: "visible", timeout }),
+        page.getByTestId(app + "-app-shell-account-open").waitFor({ state: "visible", timeout }),
       ]);
       failure = "SIGN_IN_FAILED/IDENTITY_MISMATCH";
       const cookies = await context.cookies(url.origin);

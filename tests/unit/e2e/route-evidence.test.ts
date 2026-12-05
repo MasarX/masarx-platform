@@ -132,13 +132,13 @@ test("captures allowlisted Portal shipment evidence and masks its reference", as
     toHaveCount: jest.fn(),
     toBeAttached: jest.fn(),
   } as unknown as ReturnType<typeof browserExpect>);
-  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValue(viewport) };
+  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValueOnce(viewport).mockResolvedValueOnce(null) };
   const sidebar = {
     locator: jest.fn(),
     getByTestId: () => ({ getByRole: () => ({ first: () => ({}) }) }),
   };
   const identityMask = { count: async () => 1 };
-  const mask = {};
+  const mask = { evaluateAll: jest.fn().mockResolvedValue(null) };
   const page = {
     locator: jest.fn((selector: string) => selector === "[data-evidence-mask]" ? mask : identityMask),
     getByTestId: jest.fn((id: string) => id === "portal-app-shell-sidebar" ? sidebar : {
