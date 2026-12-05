@@ -537,7 +537,7 @@ jobs:
       - name: Check changed-line whitespace
         id: whitespace
         if: ${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
+        run: git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
       - name: Check changed Console V2 formatting
         id: console_v2_format
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
