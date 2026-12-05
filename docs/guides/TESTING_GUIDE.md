@@ -146,7 +146,7 @@ npm run test:unit
 
 Use this when editing scripts, plan tooling, or small helpers.
 
-The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer and Node label tools use the same [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. An encoder exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
+The [renderer unit regression](../../tests/unit/edge/label-renderer-startup-imports.test.js) and [hosted Edge preview](../../scripts/edge/verify-label-renderer-preview.cjs) render the locked Noto Sans Arabic WOFF fixture into a PDF with an embedded TrueType font. The Edge renderer embeds TrueType assets whole and converts TrueType WOFF 1 assets to standalone TrueType before embedding. Other asset formats and the Node label tools use the [font subset adapter](../../supabase/functions/_shared/pdf-fontkit.mjs). Every renderer response includes an `x-correlation-id`. A font embedding or PDF save exception returns a classified job failure without uploading a PDF. The [hosted Arabic label journey](https://github.com/MasarX/masarx-platform/issues/514) also checks shaping and right-to-left order.
 
 Lint, Unit Jest and the DEV dry-run use pinned Deno and
 [verify its esbuild archive during setup](../../scripts/edge/prepare-frozen-lock-fixture.sh).
@@ -258,7 +258,15 @@ Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact 
 
 ### 5) Load Tests (k6)
 
-The load runner uses Docker when available, and can fall back to a local Go toolchain
+[Load performance](../../.github/workflows/load-performance.yml) runs daily and
+on manual dispatch. The [full hosted CI suite](../../DELIVERY.md#checks) runs
+the same scenarios in the database-build job. Each run uses a disposable
+loopback Supabase stack with generated data and uploads commit-bound metrics
+and threshold comparisons.
+See [load performance validation](../tests/workflows/load-performance.md)
+for the profile, limits and baseline evidence.
+
+For operator-run scenarios on a dedicated test stack, the load runner uses Docker when available, and can fall back to a local Go toolchain
 build for xk6 when Docker is unavailable.
 
 ```bash
@@ -330,6 +338,7 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
 Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
+The hosted config also bounds idle worker shutdown and the whole suite. On a deadline the log names the active test and its named step when available, or the last test a worker completed. The browser job has a separate process deadline for a Playwright command that cannot shut down.
 
 #### Disposable backend for signed-in journeys
 
@@ -445,6 +454,16 @@ The return case marks a generated failed stop as returned, then checks the
 route stop, the driver-scoped returns list and the linked audit decision after
 reload. It captures the returned list in English and Arabic on desktop and
 phone in light and dark.
+
+The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against the disposable backend. Sign-in uses generated sender accounts. The
+test searches by reference, checks the returned shipment and status, and
+verifies another sender's reference returns an empty result. The Portal
+journey artifact contains masked screenshots from the Arabic, right-to-left
+run on desktop and phone in light and dark. A failed signed-in case records its
+checkpoint, completed checks and locator observations, with a masked screenshot
+when Chromium can capture it. The nightly workflow runs this case through the
+hosted job, which provisions the exact sender accounts.
 
 The policy cases observe the V2 shell's real RPC requests in each driver's
 signed-in browser context. The fixture seeds tenant rows for map, scan, POD,

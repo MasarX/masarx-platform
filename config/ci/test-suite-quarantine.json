@@ -59,15 +59,6 @@
   },
   {
     "match": [
-      "package.json#test:load*",
-      "tests/load/*.js"
-    ],
-    "owner": "MasarX QA",
-    "reason": "Load tests need an isolated target with generated data and a planned rate budget (#135).",
-    "expires": "2026-12-11"
-  },
-  {
-    "match": [
       "package.json#test:edge-smoke*",
       "package.json#test:qa:cases*"
     ],

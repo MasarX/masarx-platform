@@ -22,6 +22,11 @@ function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw new Error(`${command} failed`);
 }
+async function runLandingE2e() {
+  // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
+  await checked(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c',
+    browserSuites['landing-e2e']], { timeout: 165_000 });
+}
 function npmScript(name, prefix) {
   const manifest = prefix ? read(`${prefix}/package.json`) : read('package.json');
   if (!manifest.scripts?.[name]) throw new Error(`Missing script ${prefix || '.'}:${name}`);
@@ -113,6 +118,7 @@ async function main() {
     npmScript('build', 'apps/console-v2');
     return appSpeed('console-v2');
   }
+  if (command === 'landing-e2e') return runLandingE2e();
   if (command === 'browser-install' || browserSuites[command]) {
     const args = command === 'browser-install' ? ['install', '--with-deps', 'chromium']
       : ['test', '-c', browserSuites[command]];
@@ -138,4 +144,4 @@ async function main() {
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig };
+module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e };

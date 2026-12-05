@@ -20,7 +20,7 @@ function select(files, event = 'pull_request') {
     else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file) || file.startsWith('tests/ui/')) {
       affected.unit = affected.ui = true;
     } else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
-    else if (/^(?:supabase|tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
+    else if (/^(?:supabase|tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox|load)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
       || /^scripts\/frontend\/(?:design-speed-budgets\.cjs|(?:build|serve)-landing\.js)$/.test(file)
       || /^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)
       || file === 'playwright.landing.config.ts'

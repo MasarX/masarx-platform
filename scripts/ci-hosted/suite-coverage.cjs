@@ -132,6 +132,16 @@ function ciCoverage(files, quarantine) {
     addScripts('package.json', ['test:' + kind]);
   }
 
+  ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  const { scenarios } = readJson('config/ci/load-performance.json');
+  addFiles(covered, Object.values(scenarios).map(row => row.file));
+  const loadScripts = ['test:load', 'test:load:cloud'];
+  for (const name of loadScripts) {
+    assert.equal(readJson('package.json').scripts[name], 'node scripts/qa/run-load-test.js', 'Incorrect load entry point: ' + name);
+  }
+  addScripts('package.json', loadScripts);
+
   const workspace = 'apps/console-v2';
   const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
@@ -157,8 +167,17 @@ function ciCoverage(files, quarantine) {
     covered.add(config);
   }
   const signedInBrowser = workflow('signed-in-browser');
+  const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalJourney = ciStep(signedInBrowser, 'fieldops',
+    'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
+  addFiles(covered, playwrightFiles(portalConfig, {
+    ...sweepEnv, ...portalJourney.env, GITHUB_EVENT_NAME: 'merge_group',
+    SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
+    SUPABASE_ANON_KEY: 'listing-only',
+  }));
   const journeyConfig = 'playwright.fieldops.config.ts';
   const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
+  // The hosted mode covers these specs. The default mode still has its own inventory.
   for (const [command, mode] of [
     [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
     [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],

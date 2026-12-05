@@ -76,6 +76,26 @@ test('the signed-in workflow selects both shipment specs and their evidence help
   });
 });
 
+test('the signed-in workflow selects the disposable Portal sender spec', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'portal-journeys');
+  expect(journey.env.SWEEP_PORTAL_JOURNEYS).toBe('1');
+  expect(journey.run).toContain('node scripts/ci-hosted/portal-sender-fixture.cjs');
+  expect(journey.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
+});
+
+test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const upload = workflow.jobs.fieldops.steps.find((step) => step.name === 'Upload Portal sender journey evidence');
+  expect(upload.if).toContain("steps.portal-journeys.outcome == 'failure'");
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.png',
+    '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.json',
+    '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.png',
+    '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.json',
+  ]);
+});
+
 test('includes the signed-in journey and both Android lanes in the full CI gate', () => {
   const { jobs } = parse(read('.github/workflows/public-ci.yml'));
   const signedIn = jobs['signed-in-browser'];

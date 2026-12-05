@@ -6,6 +6,8 @@ Keep real data in approved production databases, identity services, private obje
 
 Use `logStructured` for Edge diagnostics and `emitTraceWithContext` for Node worker diagnostics. Pass fixed events, controlled status values and opaque IDs. Keep URLs, headers, payloads and exception text outside the log context. The hosted Lint job rejects newly introduced direct console diagnostics and recognized private fields in the covered runtime paths.
 
+The [server role access matrix](../security/role-access-matrix.md) links server authorization and public-repository privacy checks to their test evidence.
+
 ## Personal data inventory
 
 Personal data handled by MasarX includes:

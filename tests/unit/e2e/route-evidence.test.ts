@@ -7,6 +7,7 @@ import {
   isFullyInView,
   readServedAppSha,
   validateRouteEvidenceOptions,
+  waitForDialogClose,
 } from "../../e2e/utils/evidence";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
@@ -86,6 +87,28 @@ test("builds an entry with exactly the fields for its route", () => {
       outcome: "CAPTURED",
       image: "dispatcher-pickup-requests-desktop-light.png",
     });
+});
+
+test("requires focus restoration after the dialog detaches before continuing to capture", async () => {
+  const dialog = {} as Locator;
+  const trigger = {} as Locator;
+  const toHaveCount = jest.fn().mockResolvedValue(undefined);
+  const focusFailure = new Error("Focus has not returned to the trigger");
+  const toBeFocused = jest.fn(async () => {
+    expect(toHaveCount).toHaveBeenCalledWith(0);
+    throw focusFailure;
+  });
+  jest.mocked(browserExpect)
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(dialog);
+      return { toHaveCount } as unknown as ReturnType<typeof browserExpect>;
+    })
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(trigger);
+      return { toBeFocused } as unknown as ReturnType<typeof browserExpect>;
+    });
+
+  await expect(waitForDialogClose(dialog, trigger)).rejects.toBe(focusFailure);
 });
 
 test("requires a nonempty box fully inside the viewport and free of ancestor clipping", () => {
