@@ -60,7 +60,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert a workflow + run, verify projections resolve through the view.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_template UUID := '00000000-0000-0000-0000-00000022a001';
   v_run     UUID := '00000000-0000-0000-0000-00000022a002';
@@ -98,7 +101,7 @@ BEGIN
     FROM public.v_workflow_run_directory
    WHERE id = v_run;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_run_id_proj LIKE 'WFR-%'
       AND v_template_name = 'W22 Run Directory Test'
       AND v_duration_ms = 1500
@@ -108,8 +111,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) duration_ms = NULL when completed_at is NULL (running run).
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_template UUID := '00000000-0000-0000-0000-00000022a011';
   v_run_running UUID := '00000000-0000-0000-0000-00000022a012';
@@ -144,12 +152,14 @@ BEGIN
     FROM public.v_workflow_run_directory
    WHERE id = v_run_running;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_duration IS NULL,
     'v_workflow_run_directory.duration_ms = NULL for in-progress run (no completed_at)'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

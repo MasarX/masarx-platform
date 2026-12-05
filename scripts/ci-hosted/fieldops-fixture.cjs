@@ -311,13 +311,15 @@ async function main() {
           id, shipmentId, routeRunId, routeStopId, parcelIds: parcels.map(parcel => parcel.id),
         })),
       }));
-    } else if (command === 'onboard' && mode === undefined) {
-      stage = 'load generated drivers for onboarding';
-      const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
-      await onboardDrivers(db, fixture, value => { stage = value; });
+    } else if (command === 'onboard') {
+      stage = 'select generated drivers for onboarding';
+      assert(mode === undefined || mode === 'a' || mode === 'b');
+      const { organizationId, drivers } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const selectedDrivers = mode === undefined ? drivers : [drivers[mode === 'a' ? 0 : 1]];
+      await onboardDrivers(db, { organizationId, drivers: selectedDrivers }, value => { stage = value; });
       stage = 'commit generated driver onboarding';
       await db.query('COMMIT');
-      console.log('FieldOps onboarding readback verified for both generated drivers.');
+      console.log(`FieldOps onboarding readback verified for ${selectedDrivers.length} generated driver(s).`);
     } else {
       stage = 'apply and read back tenant attestation policy';
       assert(command === 'attestation' && ['enforce', 'off'].includes(mode));
