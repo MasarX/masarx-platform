@@ -81,7 +81,7 @@ test('the pooler helper rejects an unknown mode', () => {
 const workflow = name => parse(readFileSync(join(root, '.github/workflows', name + '.yml'), 'utf8'));
 const renderer = workflow('deploy').jobs['api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims');
 const diagnostic = workflow('dev-executor-plan-diagnostic').jobs['executor-plan'].steps
-  .find(step => step.name === 'Read the selected DEV catalog diagnostic');
+  .find(step => step.name === 'Read the selected DEV diagnostic');
 
 test.each([
   ['renderer readout', renderer.run, 'renderer_jwt=UNREADABLE reason=pooler\n'],
