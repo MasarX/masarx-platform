@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
-const { shardOption } = require('./jest.cjs');
+const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
@@ -40,10 +40,11 @@ function integrationEdgeEnvironment(apiPort) {
   } };
 }
 
-function integrationFunctionConfig() {
+function integrationFunctionConfig(only) {
   const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
   // The disposable stack exercises the same public entry points as local development.
-  return planDeploy(loadRegistry(), 'dev').noVerifyJwt.flatMap(({ name }) => {
+  const functions = planDeploy(loadRegistry(), 'dev').noVerifyJwt;
+  return functions.filter(({ name }) => !only || name === only).flatMap(({ name }) => {
     if (!/^[a-z0-9_-]+$/.test(name)) throw new Error('Invalid hosted Edge function name');
     return ['[functions.' + name + ']', 'verify_jwt = false'];
   });
@@ -235,7 +236,7 @@ async function runIntegration(selected, env, checked, remaining, raw) {
       failed: Math.max(suite.assertionResults.filter(test => test.status === 'failed').length,
         Number(suite.status === 'failed' || Boolean(suite.failureMessage || suite.testExecError || suite.message))),
       skipped: suite.assertionResults.filter(test => ['pending', 'todo', 'skipped', 'disabled'].includes(test.status)).length,
-      durationMs: Math.max(0, suite.endTime - suite.startTime) || 0,
+      durationMs: suiteRuntimeMs(suite),
     }));
     const failed = files.filter(file => file.failed > 0).length;
     // Only a completed Jest report can explain exit 1. Startup and timeout errors still fail the shard.

@@ -2,6 +2,7 @@
 // missing keys return the path so they're easy to spot in screenshots.
 import { Fragment, createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { formatDateTimeRange } from '@masarx/ui/pickup-operations-utils';
 import { useIdentity } from './identity';
 import { useResolveSettings } from './queries';
 import { reportError } from './telemetry';
@@ -28,6 +29,8 @@ interface I18nCtx {
   fmtDateTime: (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => string;
   /** Clock time (hours, minutes, seconds) in the app locale; `fields` replaces the default time fields. */
   fmtTime: (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => string;
+  /** Stop window in the app locale and display zone. */
+  fmtTimeRange: (start?: string | null, end?: string | null) => string;
   fmtCurrency: (amount: number, currency?: string) => string;
   fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string;
   tCount: (path: string, count: number) => string;
@@ -102,6 +105,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         timeZone,
       }).format(d);
     },
+    [intlLocale, timeZone]
+  );
+  const fmtTimeRange = useCallback(
+    (start?: string | null, end?: string | null) =>
+      formatDateTimeRange(start, end, intlLocale, timeZone, HOUR_MINUTE) ?? '—',
     [intlLocale, timeZone]
   );
   const fmtCurrency = useCallback(
@@ -181,12 +189,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       timeZone,
       fmtDateTime,
       fmtTime,
+      fmtTimeRange,
       fmtCurrency,
       fmtNumber,
       fmtRelative,
       tCount,
     }),
-    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtCurrency, fmtNumber, fmtRelative, tCount]
+    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtTimeRange, fmtCurrency, fmtNumber, fmtRelative, tCount]
   );
 
   // After every hook, so the hook order is the same on every render.

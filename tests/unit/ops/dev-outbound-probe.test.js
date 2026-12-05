@@ -63,12 +63,11 @@ function runProbe(env = {}) {
     input: String.raw`
 curl() {
   case "$*" in
-    */config/database/pooler) cat >/dev/null ;;
+    */config/database/pooler) cat >/dev/null; printf '[{"database_type":"PRIMARY","db_host":"%s"}]\n' "$MOCK_POOLER" ;;
     *--output*) ;;
     *) exit 91 ;;
   esac
 }
-jq() { cat >/dev/null; printf '%s\n' "$MOCK_POOLER"; }
 sha256sum() { cat >/dev/null; }
 timeout() { shift; "$@"; }
 sleep() { METRICS="$AFTER_WAIT"; SECONDS=600; }

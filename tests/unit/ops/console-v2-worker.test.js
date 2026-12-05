@@ -1,8 +1,8 @@
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { resolve } = require('node:path');
+const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { buildSecurityHeaders, buildStaticSecurityHeaders } = require('../../../apps/shared/security-headers');
 const { dispatcher } = require('../../../config/dev/sweep-roles.json');
@@ -20,6 +20,8 @@ let readDispatcher;
 let targetOrigin;
 let customDomainFailures;
 let checkDomain;
+let confirmWorkerDeployment;
+let readWranglerDeploymentId;
 let checkDispatcherStage;
 let verifyServedRoutes;
 let assetRouting;
@@ -30,7 +32,8 @@ let env;
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    readDispatcher, verifyServedRoutes, assetRouting, checkAssetLimits, fieldopsPwaFailures } =
+    readDispatcher, verifyServedRoutes, confirmWorkerDeployment, readWranglerDeploymentId,
+    assetRouting, checkAssetLimits, fieldopsPwaFailures } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -134,6 +137,87 @@ test.each([
   const cf = jest.fn().mockResolvedValueOnce([customDomain]).mockResolvedValueOnce(flags);
   await expect(checkDomain(cf, customDomain.hostname, customDomain.service))
     .rejects.toThrow('Worker provider subdomain and preview URLs before deploying.');
+});
+
+const deploymentId = '10000000-0000-4000-8000-000000000001';
+const versionId = '10000000-0000-4000-8000-000000000002';
+const workerScript = '/scripts/fixture-console';
+const buildTag = 'a'.repeat(40) + '-19-1';
+const buildDigest = 'b'.repeat(64);
+const rollout = { id: deploymentId, versions: [{ version_id: versionId, percentage: 100 }] };
+const deployedVersion = { id: versionId, annotations: { 'workers/tag': buildTag, 'workers/message': buildDigest } };
+
+const workerName = 'fixture-console';
+const wranglerReceipt = { type: 'version-deploy', version: 1, worker_name: workerName, deployment_id: deploymentId };
+
+test.each([
+  ['valid receipt', [{ type: 'wrangler-session' }, wranglerReceipt], null],
+  ['missing receipt file', null, 'receipt could not be read'],
+  ['no version-deploy entry', [{ ...wranglerReceipt, type: 'deploy' }], 'for the configured Worker'],
+  ['wrong schema version', [{ ...wranglerReceipt, version: 2 }], 'for the configured Worker'],
+  ['wrong Worker name', [{ ...wranglerReceipt, worker_name: 'different-worker' }], 'for the configured Worker'],
+  ['missing deployment ID', [{ ...wranglerReceipt, deployment_id: undefined }], 'valid Console V2 deployment ID'],
+  ['invalid deployment ID', [{ ...wranglerReceipt, deployment_id: 'invalid' }], 'valid Console V2 deployment ID'],
+  ['conflicting receipts', [wranglerReceipt, { ...wranglerReceipt, deployment_id: versionId }], 'for the configured Worker'],
+])('reads Wrangler deployment evidence: %s', (_case, records, failure) => {
+  const directory = mkdtempSync(join(tmpdir(), 'console-v2-deploy-'));
+  const output = join(directory, 'deploy.ndjson');
+  try {
+    if (records) writeFileSync(output, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+    const read = () => readWranglerDeploymentId(output, workerName);
+    if (failure) expect(read).toThrow(failure);
+    else expect(read()).toBe(deploymentId);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejects a provider deployment ID that differs from the Wrangler receipt', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'console-v2-deploy-'));
+  try {
+    const output = join(directory, 'deploy.ndjson');
+    writeFileSync(output, JSON.stringify(wranglerReceipt) + '\n');
+    const id = readWranglerDeploymentId(output, workerName);
+    const cf = jest.fn().mockResolvedValueOnce({ ...rollout, id: versionId });
+    await expect(confirmWorkerDeployment(cf, workerScript, id, buildTag, buildDigest)).rejects.toThrow('100% traffic');
+    expect(cf).toHaveBeenCalledTimes(1);
+    expect(cf.mock.calls[0][0]).toBe(workerScript + '/deployments/' + deploymentId);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('confirms the exact Worker deployment instead of depending on list order', async () => {
+  const cf = jest.fn()
+    .mockResolvedValueOnce(rollout)
+    .mockResolvedValueOnce(deployedVersion);
+  await expect(confirmWorkerDeployment(cf, workerScript, deploymentId, buildTag, buildDigest))
+    .resolves.toBe(versionId);
+  expect(cf.mock.calls.map(([path]) => path)).toEqual([
+    workerScript + '/deployments/' + deploymentId, workerScript + '/versions/' + versionId,
+  ]);
+});
+
+test.each([
+  [{ ...rollout, versions: [{ version_id: versionId, percentage: 50 }] }, deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: [...rollout.versions, { version_id: deploymentId, percentage: 0 }] },
+    deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: { 0: rollout.versions[0], length: 1 } }, deployedVersion, '100% traffic'],
+  [rollout, { ...deployedVersion, id: deploymentId }, 'checkout and asset digest'],
+  [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/tag': 'previous' } },
+    'checkout and asset digest'],
+  [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/message': 'different' } },
+    'checkout and asset digest'],
+])('rejects mismatched Worker deployment evidence (case %#)', async (deployment, version, message) => {
+  const cf = jest.fn().mockResolvedValueOnce(deployment).mockResolvedValueOnce(version);
+  await expect(confirmWorkerDeployment(cf, workerScript, deploymentId, buildTag, buildDigest)).rejects.toThrow(message);
+});
+
+test('rejects an invalid Worker deployment ID before calling the provider', async () => {
+  const cf = jest.fn();
+  await expect(confirmWorkerDeployment(cf, workerScript, 'invalid', buildTag, buildDigest))
+    .rejects.toThrow('valid Console V2 deployment ID');
+  expect(cf).not.toHaveBeenCalled();
 });
 
 test('rejects requests from a different origin before fetching assets', async () => {
