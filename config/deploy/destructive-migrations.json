@@ -30,5 +30,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-01T03:40:26Z",
     "reason": "The apply-time helper reconciles append-only ledger guards by creating or replacing guard triggers and dropping only non-internal, parentless guard triggers with the generated names."
+  },
+  {
+    "file": "20261204054710_console_settings_read_v1.sql",
+    "sha256": "445c9bab6a183c3a88159cb3edb25198284e3c88143054a78148a933734c566e",
+    "issue": 1611,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-04T18:20:14Z",
+    "reason": "Validate the settings registry CHECK constraint that rejects null and empty entries in the new console_read_capabilities array. The empty-array default satisfies the check for existing rows and callers that omit the column."
   }
 ]

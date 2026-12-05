@@ -237,6 +237,7 @@ test('nightly shell preserves later suite results after a test failure and recor
   expect(validResult(result)).toBe(true);
   expect(result.status).toBe('error');
   expect(result.suites).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: 'Frozen Edge lock fixture', status: 'green' }),
     expect.objectContaining({ name: 'Jest unit', status: 'red' }),
     expect.objectContaining({ name: 'pgTAP shard 1 of 2', status: 'green' }),
     expect.objectContaining({ name: 'pgTAP shard 2 of 2', status: 'green' }),
@@ -318,6 +319,14 @@ function runNightlyShell(signal, supabase = 'exit 1') {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.resolve(__dirname, '../../..', file), destination);
   }
+  const edgeFixture = path.join(root, 'scripts/edge/prepare-frozen-lock-fixture.sh');
+  fs.mkdirSync(path.dirname(edgeFixture), { recursive: true });
+  fs.writeFileSync(edgeFixture, [
+    'set -eu',
+    'touch "$RUNNER_TEMP/edge-lock-esbuild.tgz"',
+    'printf "EDGE_LOCK_ESBUILD_ARCHIVE=%s/edge-lock-esbuild.tgz\\n" "$RUNNER_TEMP" >> "$GITHUB_ENV"',
+    '',
+  ].join('\n'));
   const command = (name, source) => {
     fs.writeFileSync(path.join(root, 'bin', name), '#!/usr/bin/env bash\n' + source + '\n', { mode: 0o700 });
   };
@@ -333,7 +342,7 @@ function runNightlyShell(signal, supabase = 'exit 1') {
     '  "scripts/ci-hosted/backend.cjs")',
     '    if [ -n "$PGTAP_SHARD" ]; then echo "[]" > ci-reports/pgtap-files.json',
     '    else echo "{}" > ci-reports/backend.json; fi ;;',
-    '  "scripts/ci-hosted/jest.cjs unit") exit 7 ;;',
+    '  "scripts/ci-hosted/jest.cjs unit") [ ! -f "$EDGE_LOCK_ESBUILD_ARCHIVE" ] || exit 7 ;;',
     'esac',
   ].join('\n'));
   command('npm', '[ -z "${NIGHTLY_PRIVATE_FIXTURE+x}" ] && [ "$HOME" = "$NIGHTLY_JOB/home" ] || exit 1\n' +

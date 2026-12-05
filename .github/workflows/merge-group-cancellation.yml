@@ -11,7 +11,7 @@ concurrency:
   group: >-
     public-ci-${{ github.event_name }}-${{
       (github.event.reason == 'invalidated' || github.event.reason == 'dequeued') &&
-      github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
+      github.event.merge_group && github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
       format('{0}-{1}', github.event.merge_group.head_ref, github.event.merge_group.head_sha) ||
       github.run_id }}
   cancel-in-progress: true
