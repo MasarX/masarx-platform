@@ -8,6 +8,21 @@ jest.mock('../../../scripts/utils/load-env.js', () => ({ loadEnv: jest.fn() }));
 const root = path.resolve(__dirname, '../../..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
 
+function withHostedPlaywrightConfig(journeyEnv, verify) {
+  const env = jest.replaceProperty(process, 'env', { ...journeyEnv, RUNNER_TEMP: tmpdir() });
+  try {
+    jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
+    jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
+    jest.isolateModules(() => {
+      verify(require('../../../playwright.fieldops.config.ts').default);
+    });
+  } finally {
+    jest.dontMock('@playwright/test');
+    jest.dontMock('node:path');
+    env.restore();
+  }
+}
+
 test('the signed-in workflow selects the disposable driver spec', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
@@ -18,31 +33,47 @@ test('the signed-in workflow selects the disposable driver spec', () => {
   expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
   expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
 
-  const env = jest.replaceProperty(process, 'env', { ...journey.env, RUNNER_TEMP: tmpdir() });
-  try {
-    jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
-    jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
-    jest.isolateModules(() => {
-      const { default: config } = require('../../../playwright.fieldops.config.ts');
-      expect(config.testDir).toBe('./tests/fieldops-e2e');
-      expect(config.testMatch).toBe('**/fieldops-driver-smoke.spec.ts');
-      expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
-      const desktop = config.projects.find(({ name }) => name === 'desktop-light');
-      expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
-      expect(config.projects.filter(({ grep, grepInvert }) => {
-        const proof = '@disposable-backend @proof';
-        return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
-      }).map(({ name }) => name)).toEqual(['desktop-light']);
-      expect(config.projects.filter(({ grep, grepInvert }) => {
-        const loader = '@disposable-backend @loader-session';
-        return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
-      }).map(({ name }) => name)).toEqual(['desktop-light']);
-    });
-  } finally {
-    jest.dontMock('@playwright/test');
-    jest.dontMock('node:path');
-    env.restore();
-  }
+  withHostedPlaywrightConfig(journey.env, config => {
+    expect(config.testDir).toBe('./tests/fieldops-e2e');
+    expect(config.testMatch).toBe('**/fieldops-driver-smoke.spec.ts');
+    expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
+    const desktop = config.projects.find(({ name }) => name === 'desktop-light');
+    expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const proof = '@disposable-backend @proof';
+      return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const loader = '@disposable-backend @loader-session';
+      return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
+  });
+});
+
+test('the signed-in workflow selects both shipment specs and their evidence helpers', () => {
+  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
+  const shipment = jobs.fieldops.steps.find(step => step.id === 'shipments');
+  expect(shipment.env.SHIPMENT_HOSTED_JOURNEY).toBe('1');
+  expect(shipment.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
+  const evidence = jobs.fieldops.steps.find(step => step.id === 'shipment_evidence');
+  expect(evidence.run).toContain('scripts/ci-hosted/shipment-browser-evidence.py');
+
+  withHostedPlaywrightConfig(shipment.env, config => {
+    expect(config.testDir).toBe('./tests/e2e');
+    expect(config.retries).toBe(0);
+    const [console, portal, cancel] = config.projects;
+    expect(config.projects.map(project => project.name)).toEqual(['console', 'portal', 'portal-cancel']);
+    for (const project of [console, portal]) {
+      const file = `${project.name}-shipment-amend-cancel.spec.ts`;
+      expect(project.testMatch).toBe(`**/${file}`);
+      expect(existsSync(path.join(root, config.testDir, file))).toBe(true);
+    }
+    expect(cancel.testMatch).toBe(portal.testMatch);
+    expect(portal.grepInvert.test('@portal-cancel')).toBe(true);
+    expect(cancel.grep.test('@portal-cancel')).toBe(true);
+    expect(cancel.repeatEach).toBe(10);
+    expect(config.webServer.map(server => server.command)).toContain('node scripts/ci-hosted/deny-egress.cjs');
+  });
 });
 
 test('the signed-in workflow selects the disposable Portal sender spec', () => {

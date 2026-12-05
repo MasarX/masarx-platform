@@ -208,6 +208,18 @@
           "runtime_p95_seconds": 256,
           "elapsed_p95_seconds": 259
         },
+        "merge_group_single_shard": {
+          "measured_at": "2026-12-04",
+          "runs": 20,
+          "first_run": 47312757685,
+          "last_run": 47326956392,
+          "runtime_p95_seconds": 367,
+          "combined_elapsed_p95_seconds": 421,
+          "step_p95_seconds": {
+            "Run subject": 314
+          },
+          "basis": "Nearest-rank p95 across 20 first attempts with both Unit Jest shards successful. For each run, sum the Run subject durations for the step input. For the projected single-shard runtime, sum the runtimes through the final non-skipped step and subtract the shorter of the two start-to-Run-subject intervals, retaining the slower setup and both report intervals. Use the observed two-job elapsed sum as a floor and apply the recorded completion delay to the projected runtime."
+        },
         "pull_request": {
           "runs": 16,
           "runtime_p95_seconds": 260,
@@ -381,18 +393,36 @@
     }
   },
   "verify_console_v2_worker": {
-    "measured_at": "2026-12-03",
+    "measured_at": "2026-12-05",
     "workflow": ".github/workflows/verify-console-v2-worker.yml",
-    "runs": 19,
-    "first_run": 47084400077,
-    "last_run": 47131440945,
-    "basis": "Successful first-attempt pull request jobs after the dispatcher reuse change. Use nearest-rank p95 of job completion minus start.",
+    "runs": 6,
+    "first_run": 47225024267,
+    "last_run": 47484234732,
+    "basis": "First-attempt PR #1776 jobs that built Console V2 and exported FieldOps web. Use job completion minus start. Five passed and one hit the 3-minute limit. Treat the cancelled elapsed time as a lower bound. For the interim limit, add the observed elapsed-time spread to the observed maximum to account for the small sample and the cancellation, then apply the standard 25% margin. Resample the combined job under #1044.",
     "jobs": {
       "console-v2-worker": {
-        "p95_minutes": 1.966667,
-        "max_minutes": 1.966667,
-        "p95_job": 144222440513
+        "min_elapsed_seconds": 117,
+        "max_elapsed_seconds": 181,
+        "cancelled_at_limit": [
+          {
+            "run": 47484234732,
+            "job": 145562044400,
+            "elapsed_seconds": 181,
+            "install_seconds": 48,
+            "build_and_bundle_seconds": 122
+          }
+        ]
       }
+    },
+    "console_only_sample": {
+      "measured_at": "2026-12-03",
+      "runs": 19,
+      "first_run": 47084400077,
+      "last_run": 47131440945,
+      "basis": "Successful first-attempt pull request jobs after the dispatcher reuse change, before adding the FieldOps export. Use nearest-rank p95 of job completion minus start.",
+      "p95_minutes": 1.966667,
+      "max_minutes": 1.966667,
+      "p95_job": 144222440513
     }
   },
   "nightly": {

@@ -192,6 +192,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 accessibilityLabel={label}
                 accessibilityHint={cash ? subtitle : undefined}
                 accessibilityState={{ checked: on }}
+                aria-checked={on}
                 style={{
                   backgroundColor: theme.surface,
                   paddingHorizontal: 16,

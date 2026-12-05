@@ -247,6 +247,8 @@ for (const [expected, files] of [
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
+    'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
+    'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
     'tests/e2e/portal-tracking-flow.spec.ts',
     'scripts/ci-hosted/portal-sender-fixture.cjs',
@@ -356,9 +358,9 @@ assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
     './.github/workflows/codeql.yml': 2,
-    './.github/workflows/public-ci.yml': 17,
+    './.github/workflows/public-ci.yml': 16,
   },
-  perBuild: 19,
+  perBuild: 18,
 });
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
@@ -380,7 +382,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 18, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
@@ -388,6 +390,9 @@ const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ in
 assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);
 assert.throws(() => countHostedJobs({ shard: { strategy: { matrix: syntheticMatrix } } }, 'pull_request'),
   /include can add jobs/);
+
+const unsupportedAxis = { job: { strategy: { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } } } };
+assert.throws(() => countHostedJobs(unsupportedAxis, 'merge_group'), /expected literal or event-selected axes/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };

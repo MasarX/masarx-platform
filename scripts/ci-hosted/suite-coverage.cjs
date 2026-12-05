@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { parse } = require('yaml');
-const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
+const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
@@ -102,8 +102,7 @@ function listJson(command, args, options) {
 }
 
 function playwrightFiles(config, env) {
-  const cli = require.resolve('@playwright/test/cli');
-  const report = listJson(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json'], { env });
+  const report = listPlaywrightReport(config, { env });
   return report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
 }
 
@@ -175,13 +174,21 @@ function ciCoverage(files, quarantine) {
     SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
     SUPABASE_ANON_KEY: 'listing-only',
   }));
-  const fieldopsJourney = 'playwright.fieldops.config.ts';
-  const journey = ciStep(signedInBrowser, 'fieldops',
-    `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
-  // The hosted mode covers this spec. The default mode still has its own inventory.
-  addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const journeyConfig = 'playwright.fieldops.config.ts';
+  const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
+  // The hosted mode covers these specs. The default mode still has its own inventory.
+  for (const [command, mode] of [
+    [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
+    [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],
+  ]) {
+    const journey = ciStep(signedInBrowser, 'fieldops', command);
+    if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
+    addFiles(covered, playwrightFiles(journeyConfig, {
+      ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
+    }));
+  }
   const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
-  const portalDetail = ciStep(workflow('signed-in-browser'), 'fieldops',
+  const portalDetail = ciStep(signedInBrowser, 'fieldops',
     `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
   const { origin, ports } = require('./preview-sweep-fixture.cjs');
   addFiles(covered, playwrightFiles(portalDetailConfig, {

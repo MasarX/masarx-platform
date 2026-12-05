@@ -19,8 +19,7 @@ const {
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
 const { run, TERMINATE_GRACE_MS } = require('./process.cjs');
-const { assertLoopbackOnly, loadLaneConfig, readSupabaseConfig } = candidate('./scripts/ops/ci/cloud-pool-db-local.js');
-const { readSpeedBudgets } = candidate('./scripts/frontend/design-speed-budgets.cjs');
+const { assertLoopbackOnly, loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
 const checks = ['liveStartup', 'demoStartup', 'signIn', 'restore', 'refresh', 'signOut', 'mfa', 'startupP75'];
 const loopback = '127.0.0.1';
 const jwtExpirySeconds = 180;
@@ -169,9 +168,9 @@ async function qualify(stackOnly) {
         digest: 'sha256:5922bde07147b82b1c9d8f749e48c1e5b99ebb233f3888bb7ab65f07cf4ac82d',
         image_id: 'sha256:eb4951a2f9ac02288100937995af3cb7fb64c296b1228405de5d77ca4dd3410d',
       });
-      const { exclude, psqlClientMajor } = loadLaneConfig();
+      const { exclude, psqlClientMajor } = loadLaneConfig(candidate('./config/ci/cloud-pool-db-local.json'));
       assert(exclude.includes('postgrest'));
-      const { major } = readSupabaseConfig();
+      const { major } = readSupabaseConfig(fs.readFileSync('supabase/config.toml', 'utf8'));
       assert.equal(String(major), String(psqlClientMajor));
       mark('cliInstall');
       fs.mkdirSync(path.dirname(cli));
@@ -369,7 +368,9 @@ async function qualify(stackOnly) {
       }
       report.qa = { ...results, startupP75: 'NOT_RUN' };
       if (refreshReason) report.qaRefreshReason = refreshReason;
-      const budget = readSpeedBudgets().find(row => row.screen === 'Console V2 Dashboard `/`');
+      const { readSpeedBudgets } = require('../frontend/design-speed-budgets.cjs');
+      const budgets = readSpeedBudgets(fs.readFileSync('DESIGN.md', 'utf8'));
+      const budget = budgets.find(row => row.screen === 'Console V2 Dashboard `/`');
       assert(budget);
       const limit = {
         lcpMs: Math.round(budget.lcpMs * (1 + budget.toleranceRatio)),

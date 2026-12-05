@@ -228,6 +228,14 @@ against a pristine, isolated Supabase snapshot. Hosted CI uses
 with `test:integration`. The CI gate checks that every suite reports exactly once
 and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
 
+The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
+uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
+connected glyphs and right-to-left positioning in the stored label PDF.
+For an HTTP failure, open the shard's pgtap summary artifact and find the
+request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
+`labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
+access row to read the upstream status and response time.
+
 The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
 sign in through the disposable stack's loopback gateway. They check that Integration
 Plugin Studio parses a nested webhook sample without saving a draft and Resource
@@ -331,6 +339,8 @@ For the protected DEV journeys, pass the verified Console and Portal build SHAs 
 Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
 Use a sweep configuration with automatic screenshots, traces and video disabled.
 
+The deploy surface registry uses the Playwright project, repository-relative spec path, and full test title for each browser diagnostic case. Include any enclosing describe titles, joined with ` › `. Hosted unit CI checks those selectors with Playwright's test listing, which requires no browser or app server. With the project dependencies installed, run `node scripts/ops/ci/deploy-surface-registry.js --validate-browser-cases` to check the registry directly. [Deploy surface registry](../../config/ci/deploy-surfaces.json) · [Playwright CLI](https://playwright.dev/docs/test-cli)
+
 #### Landing E2E
 
 The `landing` project covers `tests/landing-e2e/`. By default it uses one worker and starts `dev:landing` locally with a preferred port of `3333`. Use `LANDING_BASE_URL` to select an existing environment or `LANDING_E2E_PORT` to set the preferred local port. `LANDING_E2E_WORKERS` accepts integers from `1` through `4`. [Landing Playwright config](../../playwright.landing.config.ts)
@@ -374,6 +384,16 @@ anon key and the role's generated sign-in inputs to the test app or test
 process as needed. Keep the connection file and credentials out of logs
 and artifacts.
 
+For a tenant invite journey, set the job's deployment identity to
+`DEPLOY_ENV=ci` and set `CI_INVITE_CALLBACK_ORIGIN` to the canonical
+loopback origin of the root-served Console before starting the disposable
+backend. The backend supplies that origin to Supabase Auth and writes
+a copy of the recovery template scoped to that callback.
+Start the Console with the same settings and use that origin as
+`CONSOLE_BASE_URL`. Use the disposable connection file's `SUPABASE_URL`
+for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
+Auth endpoint are required for the Console to use the CI origin.
+
 Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 once after startup. It creates a synthetic tenant, drivers A and B with
 separate assigned stops, and their parcels. Its standard output contains
@@ -398,6 +418,17 @@ cleanup step in the same job. It removes the stack, volumes, network and
 connection file, including the seeded accounts and records.
 [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
 [Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
+The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
+starts Console and Portal against the disposable backend. Each case generates a
+tenant operator and shipments. The tests check persisted amendments, soft
+cancellations, the expired cancellation guard and audit attribution. The
+specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
+as the FieldOps driver journey. Each job runs ten independent Portal
+cancellation cases with fresh fixtures and zero retries. Failure artifacts
+retain the tested commit, screenshots
+and a Playwright action trace with network and credential-bearing fields
+removed for one day.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back

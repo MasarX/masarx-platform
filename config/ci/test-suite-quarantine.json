@@ -15,7 +15,7 @@
       "tests/e2e/**/*.spec.ts"
     ],
     "owner": "MasarX QA",
-    "reason": "The post-DEV report runs the anonymous subset. Full signed-in Console and Portal coverage is tracked in #130. The two shipment amend/cancel specs (#116) require the isolated hosted lane tracked in #518.",
+    "reason": "The post-DEV report runs the anonymous subset. Full signed-in Console and Portal coverage is tracked in #130.",
     "expires": "2026-12-11"
   },
   {
