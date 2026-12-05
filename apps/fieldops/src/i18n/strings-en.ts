@@ -721,7 +721,7 @@ export const EN_STRINGS = {
     loaderSessionReady: "Loader session ready - Bay {bay}",
     noActiveShift: "No active driver shift on this device.",
     activeShift: "Shift active",
-    shiftOpenedAt: "Opened",
+    shiftOpenedAt: "Opened {time}",
     startShift: "Start shift",
     endShift: "End shift",
     taskVisibility: "Task visibility",

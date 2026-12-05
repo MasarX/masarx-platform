@@ -26,6 +26,8 @@ const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
 
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/m, 'the merge queue runs the full database suite');
+  assert.match(workflow, /^  workflow_call:$/m, 'nightly can call the full database suite');
   const jobStartedAt = 1800000000;
   const jobStartedAtMs = jobStartedAt * 1000;
   const shardStartedAt = jobStartedAtMs + 240000;

@@ -17,6 +17,8 @@ PLAYWRIGHT_JSON_OUTPUT_FILE="$PWD/test-results/console-v2.json" \
   npm run test:e2e -- --config scripts/ci-hosted/playwright.console-seed.config.cjs --reporter=json
 ```
 
+For a synthetic COD shipment created without a currency, check the stored currency against the global `tenant_currency` setting. When that setting is absent in the test database, verify the currency is null. An explicitly supplied currency should be stored as provided.
+
 ### Console and Portal
 
 Run in the GitHub-hosted UI job of the [full suite](../../DELIVERY.md#checks), with the dependencies and browser from the [signed-in journey step](../../.github/workflows/public-ci.yml). The [preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs) launches both Next.js apps, a synthetic auth and data fixture, and an egress guard. It runs signed-in journeys on desktop and phone in light and dark. Set `SWEEP_LOCALE=ar` when verifying Arabic.
