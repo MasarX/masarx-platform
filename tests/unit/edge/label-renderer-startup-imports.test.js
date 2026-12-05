@@ -16,12 +16,14 @@ let cors;
 let edgeHelpers;
 let errorResponse;
 let pdfFontkit;
+let inlineWake;
 
 beforeAll(async () => {
   cors = await import('../../../supabase/functions/_shared/cors.mjs');
   edgeHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
   errorResponse = await import('../../../supabase/functions/label-renderer/error-response.mjs');
   pdfFontkit = await import('../../../supabase/functions/_shared/pdf-fontkit.mjs');
+  inlineWake = await import('../../../supabase/functions/_shared/inline-outbound-wake.mjs');
 });
 
 // Execute the real entrypoint and private construction boundaries with substituted
@@ -64,6 +66,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './_shared/mod.mjs': { ...edgeHelpers, logStructured, readEnv: key => env[key] ?? '' },
     './_shared/cors.mjs': { ...cors, resolveCorsPolicy },
     './_shared/pdf-fontkit.mjs': pdfFontkit,
+    './_shared/inline-outbound-wake.mjs': inlineWake,
     './error-response.mjs': errorResponse,
     './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',

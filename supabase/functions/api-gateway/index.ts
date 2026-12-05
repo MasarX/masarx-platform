@@ -11,6 +11,7 @@ import {
   resolveTraceContext,
 } from "./_shared/mod.mjs";
 import { applyCorsHeaders, resolveCorsPolicy } from "./_shared/cors.mjs";
+import { hasReservedInlineOutboundWake, signalInlineOutboundWake } from "./_shared/inline-outbound-wake.mjs";
 import { readApiCallerResult } from "./api-caller-response.mjs";
 
 type JsonRecord = Record<string, unknown>;
@@ -295,8 +296,8 @@ const progressApiGatewayWorkflow = async ({
   correlationId: string;
   requestId?: string | null;
   stage: string;
-}): Promise<unknown> => {
-  if (!SUPABASE_URL || !workflowRunId || !apiGatewayRequestId || !authAttempts.length) return null;
+}): Promise<boolean> => {
+  if (!SUPABASE_URL || !workflowRunId || !apiGatewayRequestId || !authAttempts.length) return false;
 
   try {
     const result = await invokeSupabaseRpcWithAuthFallback({
@@ -318,7 +319,7 @@ const progressApiGatewayWorkflow = async ({
       rpc_status: result.response?.status ?? null,
       ok: result.ok,
     });
-    return result.body ?? null;
+    return result.ok && hasReservedInlineOutboundWake(result.response);
   } catch (error) {
     logStructured("warn", "edge.workflow.progress_failed", {
       service: SERVICE_NAME,
@@ -329,7 +330,7 @@ const progressApiGatewayWorkflow = async ({
       stage,
       error,
     });
-    return null;
+    return false;
   }
 };
 
@@ -360,6 +361,7 @@ const runAcceptedAsyncDispatch = ({
   requestId,
   traceId,
   spanId,
+  intakeWakeReserved,
 }: {
   workflowRunId?: string | null;
   apiGatewayRequestId?: string | null;
@@ -372,21 +374,24 @@ const runAcceptedAsyncDispatch = ({
   requestId?: string | null;
   traceId?: string | null;
   spanId?: string | null;
+  intakeWakeReserved: boolean;
 }): Promise<void> => {
-  if (!INTERNAL_JWT) return Promise.resolve();
+  if (!INTERNAL_JWT && !intakeWakeReserved) return Promise.resolve();
 
+  let wakeReserved = intakeWakeReserved;
   const task = (async () => {
+    if (!INTERNAL_JWT) return;
     if (workflowRunId && apiGatewayRequestId) {
       let jobs: Array<{ job_id?: string; timeout_seconds?: number | null }> = [];
       for (let attempt = 1; attempt <= 2; attempt += 1) {
-        await progressApiGatewayWorkflow({
+        wakeReserved = await progressApiGatewayWorkflow({
           workflowRunId,
           apiGatewayRequestId,
           authAttempts,
           correlationId,
           requestId,
           stage: `before_dispatch_${attempt}`,
-        });
+        }) || wakeReserved;
         jobs = await resolveApiGatewayEdgeDispatchJobs(apiGatewayRequestId, authAttempts);
         if (jobs.length) break;
       }
@@ -403,14 +408,14 @@ const runAcceptedAsyncDispatch = ({
         );
       }
 
-      await progressApiGatewayWorkflow({
+      wakeReserved = await progressApiGatewayWorkflow({
         workflowRunId,
         apiGatewayRequestId,
         authAttempts,
         correlationId,
         requestId,
         stage: "after_dispatch",
-      });
+      }) || wakeReserved;
     } else if (jobId) {
       await invokeApiCaller(
         jobId,
@@ -442,6 +447,10 @@ const runAcceptedAsyncDispatch = ({
       outbound_call_id: jobId ?? null,
       error,
     });
+  }).finally(async () => {
+    // Progress can hand off work outside the request's job-specific lookup.
+    // Signal after specific dispatch so the batch cannot race it for that job.
+    if (wakeReserved) await signalInlineOutboundWake(SUPABASE_URL, SERVICE_NAME);
   });
 
   const edgeRuntime = (globalThis as any).EdgeRuntime;
@@ -703,6 +712,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         requestId,
         traceId: trace.trace_id,
         spanId: trace.span_id,
+        intakeWakeReserved: hasReservedInlineOutboundWake(rpcResult.response),
       });
     }
     const normalizedBody = action === "error"

@@ -26,7 +26,7 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
   const calls = [];
   let handler;
   const sandbox = vm.createContext({
-    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController,
+    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
     performance, crypto: webcrypto, setTimeout, clearTimeout, btoa, atob,
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [
       level, line => logs.push(JSON.parse(line)),
@@ -36,7 +36,10 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
     EdgeRuntime: { waitUntil: promise => background.push(promise) },
     fetch: async (url, options) => {
       const target = new URL(url);
-      const call = { url: String(url), headers: new Headers(options.headers), body: JSON.parse(options.body) };
+      const call = {
+        url: String(url), headers: new Headers(options.headers), body: JSON.parse(options.body),
+        method: options.method, redirect: options.redirect, signal: options.signal,
+      };
       calls.push(call);
       const expectedOrigin = new URL(environment.EDGE_SUPABASE_URL).origin;
       if (target.origin !== expectedOrigin) throw new Error('Unexpected network origin');
@@ -86,6 +89,14 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
   load(entrypointName === 'webhook-receiver' ? entrypoint : path.join(functionsRoot, entrypointName, 'index.ts'));
   if (typeof handler !== 'function') throw new Error('Production Deno.serve was not registered');
   return { handler, calls, logs, drain: () => Promise.all(background) };
+}
+
+const inlineWake = '/functions/v1/outbound-wake';
+
+function expectInlineWake(call) {
+  expect(new URL(call.url).search).toBe('?inline=1');
+  expect(call).toMatchObject({ method: 'POST', redirect: 'error', body: {}, signal: expect.any(AbortSignal) });
+  expect([...call.headers]).toEqual([['content-type', 'application/json']]);
 }
 
 function request({ method = 'POST', headers = {}, body = '{"event":{"id":"evt-identity","type":"shipment.created"}}' } = {}) {
@@ -241,6 +252,34 @@ describe('gateway full entrypoint auth composition', () => {
     await app.drain();
     expect(response.status).toBe(202);
     expect(app.logs.some(log => log.event === 'edge.accepted_async.background_failed')).toBe(false);
+  });
+
+  test('signals the inline relay after committed workflow progress without a direct job', async () => {
+    const app = gateway(target => {
+      if (target.pathname === intake) return json({
+        action: 'accepted_async', status: 202, body: {},
+        workflow_run_id: INBOX_ID, api_gateway_request_id: CANONICAL_ID,
+      });
+      if (target.pathname === lookup) return json([]);
+      if (target.pathname === progress) {
+        const response = json({ status: 'completed' });
+        if (app.calls.filter(call => call.url.endsWith(progress)).length === 1) {
+          response.headers.set('x-masarx-inline-outbound-wake', '1');
+        }
+        return response;
+      }
+      if (target.pathname === inlineWake) return new Response(null, { status: 202 });
+      throw new Error('Unexpected request');
+    });
+
+    const response = await app.handler(gatewayRequest());
+    await app.drain();
+
+    expect(response.status).toBe(202);
+    expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
+      intake, progress, lookup, progress, lookup, progress, inlineWake,
+    ]);
+    expectInlineWake(app.calls.at(-1));
   });
 
   test('gateway local lifetime admission is sourced from process configuration', () => {
@@ -417,6 +456,60 @@ describe('webhook full entrypoint canonical identity', () => {
     for (const secret of ['fixture-source-token', 'private-source', 'private-org', 'private-record']) {
       expect(JSON.stringify(app.logs)).not.toContain(secret);
     }
+  });
+
+  test('acknowledges committed webhook intake before its credential-free inline wake completes', async () => {
+    let finishWake;
+    const wakeResponse = new Promise(resolve => { finishWake = resolve; });
+    const intake = '/rest/v1/rpc/workflow_intake_webhook';
+    const lookup = '/rest/v1/rpc/get_webhook_edge_dispatch_jobs';
+    const app = loadHandler({
+      fetchImpl: target => {
+        if (target.pathname === intake) {
+          return Response.json({ status: 202, webhook_id: INBOX_ID, body: { status: 'accepted_async' } }, {
+            headers: { 'x-masarx-inline-outbound-wake': '1' },
+          });
+        }
+        if (target.pathname === lookup) return Response.json([]);
+        if (target.pathname === inlineWake) return wakeResponse;
+        throw new Error('Unexpected request');
+      },
+    });
+
+    const response = await app.handler(request());
+    expect(response.status).toBe(202);
+    expect(response.headers.has('x-masarx-inline-outbound-wake')).toBe(false);
+    finishWake(new Response(null, { status: 202 }));
+    await app.drain();
+
+    expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
+      intake, lookup, inlineWake,
+    ]);
+    expectInlineWake(app.calls.at(-1));
+  });
+
+  test('preserves the committed webhook acknowledgement if the inline signal fails', async () => {
+    const failureBody = 'private fixture failure';
+    const app = loadHandler({
+      fetchImpl: target => {
+        if (target.pathname.endsWith('/workflow_intake_webhook')) {
+          return Response.json({ status: 202, webhook_id: INBOX_ID }, {
+            headers: { 'x-masarx-inline-outbound-wake': '1' },
+          });
+        }
+        if (target.pathname.endsWith('/get_webhook_edge_dispatch_jobs')) return Response.json([]);
+        if (target.pathname === inlineWake) return new Response(failureBody, { status: 503 });
+        throw new Error('Unexpected request');
+      },
+    });
+
+    const response = await app.handler(request());
+    await app.drain();
+    expect(response.status).toBe(202);
+    expect(app.logs.find(log => log.event === 'edge.inline_wake.signal_failed')).toMatchObject({
+      service: 'webhook-receiver',
+    });
+    expect(JSON.stringify(app.logs) + await response.text()).not.toContain(failureBody);
   });
 
   test.each([401, 403])('reuses configured JWT then allowed secret fallback after %s auth rejection for intake and dispatch lookup', async rejectDbJwtStatus => {

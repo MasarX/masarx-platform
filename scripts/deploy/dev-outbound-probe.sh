@@ -103,8 +103,16 @@ SELECT public.enqueue_outbound_call_from_operation_template_v1(:'operation_id'::
     ROLLBACK;
     \quit
   \endif
+  SELECT COALESCE(NULLIF(current_setting('response.headers', true), '')::jsonb
+    @> '[{"x-masarx-inline-outbound-wake":"1"}]'::jsonb, false) AS wake_reserved
+  \gset
 \endif
 COMMIT;
+\if :use_inline
+  \if :wake_reserved
+    \echo inline_committed
+  \endif
+\endif
 SQL
   done
   printf '\\echo complete\n'
@@ -171,11 +179,23 @@ SQL
 enqueue_status=0
 enqueue_output="$(enqueue_sql | probe_psql 60s -v "probe_base=$probe_base")" || enqueue_status=$?
 setup_stage=ready
+inline_committed=false
 while IFS= read -r stage; do
   case "$stage" in
     ready|not_ready|fixture|enqueue_relay|enqueue_inline|handoff|complete) setup_stage="$stage" ;;
+    inline_committed) inline_committed=true ;;
   esac
 done <<< "$enqueue_output"
+
+if "$inline_committed"; then
+  # The SQL connection has finished. Signal the same lease relay as the Edge producers.
+  wake_status="$(curl --silent --fail --max-time 10 --output /dev/null --write-out '%{http_code}' \
+    --request POST --header 'content-type: application/json' --data '{}' \
+    "$probe_base/outbound-wake?inline=1")" || wake_status=
+  if [[ "$wake_status" != 202 && "$setup_stage" == complete ]]; then
+    setup_stage=inline_wake
+  fi
+fi
 # Leave room for the last sleep and query within the 10-minute wait.
 deadline=$((SECONDS + 575))
 count='(0|[1-9][0-9]?)'
