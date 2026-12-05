@@ -20,15 +20,6 @@
   },
   {
     "match": [
-      "playwright.tenant-invite.config.ts",
-      "package.json#test:e2e:tenant-invite"
-    ],
-    "owner": "MasarX QA",
-    "reason": "The invite scenarios require isolated tenant Auth fixtures and email delivery capture (#685).",
-    "expires": "2026-12-15"
-  },
-  {
-    "match": [
       "playwright.fieldops.config.ts",
       "package.json#test:e2e:fieldops",
       "tests/fieldops-e2e/**/*.spec.ts",
